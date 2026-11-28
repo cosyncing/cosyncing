@@ -115,7 +115,6 @@ import {
   webSemantic,
   OwnershipConflictError,
   SessionNotFoundError,
-  TranscriptExportTooLargeError,
   canonicalPath,
   containedStorePath,
   openRegularFileSync,
@@ -134,6 +133,7 @@ import { CLAUDE_NO_AUTOUPDATE_ENV, diagnoseClaudeSetup } from './diagnostics.ts'
 import { JsonlHistorySource } from './history-source.ts';
 import { ClaudeHistoryStore, type ClaudeHistoryState, acquireClaudeHistoryStore, historyRecords, historyGuards } from './history-store.ts';
 import { claudeAnswerRows } from './question-answers.ts';
+import { writeClaudeTranscriptExport } from './transcript-export.ts';
 import {
   CLAUDE_MOD_LIVE_CONFLICT,
   CLAUDE_MOD_LIVE_REFUSAL,
@@ -1420,10 +1420,12 @@ export class ClaudeAdapter implements AgentBackend {
 
   /**
    * Gated R2 transcriptExport (the Slice-6 export pipeline). Claude has no native export command — the
-   * session JSONL IS the transcript — so we copy it into the broker-owned `opts.tempDir` and let the
+   * session JSONL IS the transcript — so we write it into the broker-owned `opts.tempDir` and let the
    * broker's mandatory redaction pass + `export-attachment` delivery do the rest (generic, no
    * Claude-specific broker code). Path-contained to a known Claude store root (the SAME guard as
-   * `attach`) so a crafted id cannot exfiltrate an arbitrary file; size-guarded before the copy.
+   * `attach`) so a crafted id cannot exfiltrate an arbitrary file; size-guarded before it is read.
+   * The copy leaves out the records that identify the account (and the request journals), and replaces
+   * the account e-mail and ids where other records repeat them: see {@link writeClaudeTranscriptExport}.
    * Subagent transcripts (the sibling `<uuid>/subagents` tree) are NOT included — main transcript only.
    */
   async exportTranscript(
@@ -1434,13 +1436,12 @@ export class ClaudeAdapter implements AgentBackend {
     // Export REQUIRES existence, so a missing file (helper's string-fallback branch) is rejected here.
     const r = containedClaudePath(dec(sessionId));
     if (!r.endsWith('.jsonl') || !existsSync(r)) throw new Error('Claude transcript file not found.');
-    const st = statSync(r);
-    if (!st.isFile()) throw new Error('Claude transcript path is not a regular file.');
-    if (st.size > opts.maxBytes) throw new TranscriptExportTooLargeError('Claude transcript exceeds the export size cap.', opts.maxBytes);
     // The `.json` artifact carries newline-delimited JSON (JSONL) — Claude's native transcript format;
     // it is a text download, not a single JSON document (Fable review #4, accepted as-is with this note).
     const outPath = join(opts.tempDir, 'export.json');
-    copyFileSync(r, outPath); // copies the realpath-resolved source (no symlink re-follow)
+    // Reads the realpath-resolved source through one descriptor (no symlink re-follow), checks it is a
+    // regular file within `maxBytes`, and stops at `timeoutMs`.
+    writeClaudeTranscriptExport(r, outPath, { maxBytes: opts.maxBytes, timeoutMs: opts.timeoutMs });
     return { path: outPath, format: 'json' };
   }
 

@@ -68,6 +68,19 @@ order for the window instead:
 A session cosyncing only reads cannot see `CLAUDE_CODE_DISABLE_1M_CONTEXT`, so
 its meter can divide by 1M while Claude compacts at 200k.
 
+## Transcript export
+
+When transcript export is turned on, a Claude session exports as its own
+transcript file, newline-delimited JSON, with every conversation record kept as
+Claude wrote it. The export leaves out the records Claude Code writes to name
+the account and organization a session runs under (`session-owner`,
+`hybrid-organization`, `history-suppression`) and its request journals
+(`api-request` and the other `api-request-*` records). Where other records
+repeat the account e-mail address or an account or organization id, such as
+the `session_context` and `credential_org` attachments, the value is replaced.
+A line that is not a complete JSON record, such as the last line of a session
+that is still being written, is left out.
+
 Direct agent-to-user file delivery is not currently available from a local
 Claude CLI/Drive session because that mode does not expose the native
 `SendUserFile` tool. cosyncing can render a `SendUserFile` record when one is
