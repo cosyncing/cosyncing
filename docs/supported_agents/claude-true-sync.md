@@ -64,9 +64,13 @@ stays off on that installation.
 
 While the session runs, the mod keeps one request open to the broker. The broker
 uses that channel to send a prompt, a stop request, or an answer when one
-arrives, and the mod reports turn and tool events back. A session whose mod stops
-reporting stops advertising true sync within about a minute and returns to
-Observe.
+arrives, and the mod reports turn and tool events back. When the terminal
+connects and after each turn, the mod also reports the context window Claude
+Code measures the session against and the size of its last model call, so the
+app's context meter divides by Claude's own window. It sends those two numbers
+only, not the rate limits or cost Claude reports beside them. A session whose
+mod stops reporting stops advertising true sync within about a minute and
+returns to Observe.
 
 One session has one synced terminal. If a second terminal opens the same
 session, for example with `claude --resume` while the first is still running,

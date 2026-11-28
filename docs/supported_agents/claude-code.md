@@ -55,8 +55,11 @@ shows Claude Code's own count of the context after each turn, the figure
 session. That window follows a `[1m]` model name,
 `CLAUDE_CODE_DISABLE_1M_CONTEXT`, and a configured compaction window. A
 stopped turn keeps the previous reading until Claude Code counts again. In
-Observe mode, in true sync, and on an older Claude Code, the meter uses this
-order for the window instead:
+[true sync](claude-true-sync.md), the mod reads the same window from Claude
+Code when the terminal connects and after each turn, and the meter divides by
+it from then on. In Observe mode, in true sync before that first reading, and
+on an older Claude Code in Take over, the meter uses this order for the window
+instead:
 
 1. A `[1m]` model name, a model Claude runs at 1M by default, or a reading
    already over 200k: 1M.

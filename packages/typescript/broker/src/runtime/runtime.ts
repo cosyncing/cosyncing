@@ -1245,6 +1245,8 @@ registry.register(new ClaudeAdapter({
     // The cards still open for the session, for a seat that attaches after they were drawn: a
     // question is offered whether or not a seat is open yet.
     openCards: (sessionId) => claudeModService.openCards(sessionId),
+    // Claude's own reading of the context window, for a seat that attaches between two mod reports.
+    contextUsage: (sessionId) => claudeModService.contextUsage(sessionId),
   } : undefined,
 })); // Claude Code — observe (transcript-JSONL tail); resume is Take over; live is the cosyncing mod
 // Kimi Code — observe for every session (kimi web HTTP + WS), plus Drive for

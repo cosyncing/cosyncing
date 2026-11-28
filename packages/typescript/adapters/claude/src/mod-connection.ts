@@ -51,6 +51,7 @@ import {
   type ClaudeModCardNote,
   type ClaudeModCommand,
   type ClaudeModCommandResult,
+  type ClaudeModContextUsage,
 } from './mod-presence.ts';
 
 /** A steering or prompt write, without the queue's own stamp. */
@@ -158,6 +159,11 @@ export interface ClaudeModConnectionOptions {
    * has to be handed the ones still open.
    */
   openCards?: () => { generation: number; cards: ModConnectionRequest[] } | undefined;
+  /**
+   * Claude's latest reading of the session's context, as the mod last reported it to the broker. A
+   * seat opened between two reports starts from it.
+   */
+  contextUsage?: () => ClaudeModContextUsage | undefined;
 }
 
 /** The turn-stop action, spelled the way the app looks it up (`stop` preferred over `abort`). */
@@ -191,10 +197,31 @@ export class ClaudeModConnection implements SessionConnection {
   private modGeneration = 0;
   /** While set, this attach is read-only: its mod is away. See {@link noteModLive}. */
   private modGone = false;
+  /**
+   * The window Claude reported for each model this session ran, by the model id its transcript rows
+   * carry. The transcript names no window, so without this the meter divides by the window the model
+   * implies, which is not the one Claude uses under a configured compaction window or the 1M opt-out.
+   */
+  private readonly reportedWindows = new Map<string, number>();
+  /**
+   * The mod's latest reading, until the transcript shows the call it counted. A reading names no
+   * model, so it is matched to the transcript's reading of the same call by its count, and the window
+   * belongs to the model that call ran on. Before the match the transcript may still be on an earlier
+   * call, of another model.
+   */
+  private pendingUsage?: ClaudeModContextUsage;
+  /** The meter this connection last sent: the transcript's count, the window it was divided by, and
+   *  the model it was read for. */
+  private lastMeter?: { used: number; max: number; model?: string };
 
   constructor(options: ClaudeModConnectionOptions) {
     this.options = options;
     this.info = options.info;
+    try {
+      this.pendingUsage = options.contextUsage?.();
+    } catch {
+      this.pendingUsage = undefined;
+    }
     this.content = new ClaudeObserveConnection(
       options.transcriptPath,
       options.info,
@@ -247,9 +274,58 @@ export class ClaudeModConnection implements SessionConnection {
     }
     // The transcript's resolution says what was answered and not who answered it. It arrives after
     // the broker's own, which did say, and it replaces that one in every seat.
-    const outgoing = this.withCardNote(message);
+    const outgoing = this.withMeter(this.withCardNote(message), true);
     if (outgoing.type === 'question-resolved') this.rememberTranscriptResolution(outgoing);
     this.fan(outgoing);
+  }
+
+  /** The model the session runs now, as its transcript last said: the one a meter reading is for. */
+  private meterModel(): string | undefined {
+    const model = this.info.currentModel?.modelID ?? this.info.model;
+    return typeof model === 'string' && model ? model : undefined;
+  }
+
+  /**
+   * A transcript meter reading, divided by the window Claude reported for its model when it has
+   * reported one, and the match for a pending report of the same call. `learn` is set for readings in
+   * the order the session made them, the live tail and a whole history read: the latest of those is
+   * the reading the next report is matched against. A page of stored history can be read in any
+   * order, so it never becomes that reading.
+   */
+  private withMeter(message: AgentMessage, learn: boolean): AgentMessage {
+    if (message.type !== 'metadata-update' || message.key !== 'contextUsage') return message;
+    const value = message.value as { used?: unknown; max?: unknown } | undefined;
+    if (!value || typeof value.used !== 'number' || typeof value.max !== 'number') return message;
+    const model = this.meterModel();
+    if (model && this.pendingUsage && this.pendingUsage.tokens === value.used) {
+      this.reportedWindows.set(model, this.pendingUsage.window);
+      this.pendingUsage = undefined;
+    }
+    const window = model ? this.reportedWindows.get(model) : undefined;
+    const max = window ?? value.max;
+    if (learn) this.lastMeter = { used: value.used, max, ...(model ? { model } : {}) };
+    return window === undefined ? message : { ...message, value: { used: Math.min(value.used, window), max: window } };
+  }
+
+  /**
+   * Claude's own reading of the session's context, which the mod reports after a registration and
+   * after each main turn: the window `/context` divides by, and the last call's count.
+   *
+   * When the transcript has already shown that call, its model is the one the window is for, and the
+   * meter is restated against it at once. When it has not, the reading waits for that call's row, and
+   * the row's own reading is divided by it as it passes.
+   */
+  noteModContextUsage(usage: ClaudeModContextUsage): void {
+    const last = this.lastMeter;
+    if (!last?.model || last.used !== usage.tokens) {
+      this.pendingUsage = usage;
+      return;
+    }
+    this.pendingUsage = undefined;
+    this.reportedWindows.set(last.model, usage.window);
+    if (last.max === usage.window) return;
+    this.lastMeter = { ...last, max: usage.window };
+    this.fan({ type: 'metadata-update', key: 'contextUsage', value: { used: Math.min(usage.tokens, usage.window), max: usage.window } });
   }
 
   private nextRequestId(): string {
@@ -281,7 +357,7 @@ export class ClaudeModConnection implements SessionConnection {
   }
 
   async getHistory(): Promise<AgentMessage[]> {
-    const history = this.withCardNotes(await this.content.getHistory());
+    const history = this.withCardNotes(await this.content.getHistory()).map((message) => this.withMeter(message, true));
     // A turn stopped from the app writes no interruption row, so the file alone replays it as still
     // running: a reload, a resync or a fresh attach drew a spinner for a turn that had ended. The
     // mod is what knows: when it says no turn is running, and it said the turn ended after the newest
@@ -311,7 +387,9 @@ export class ClaudeModConnection implements SessionConnection {
       retainedBytes: snapshot.reader.retainedBytes,
       read: async (locations, query) => {
         const result = await snapshot.reader.read(locations, query);
-        return result && !('refusal' in result) ? { ...result, messages: this.withCardNotes(result.messages) } : result;
+        return result && !('refusal' in result)
+          ? { ...result, messages: this.withCardNotes(result.messages).map((message) => this.withMeter(message, false)) }
+          : result;
       },
     } };
   }

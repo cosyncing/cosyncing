@@ -7,8 +7,8 @@
 // The API authority is the build's own declarations, laid into .claude-plugin/types/
 // when this mod loads. The calls this file makes, and nothing beside them:
 //   $.env.get  $.http.fetch  $.session.id  $.session.version  $.session.cwd
-//   $.session.surfaces  $.session.append  $.prompt.submit  $.turn.abort  $.ui.resolve
-//   $.ui.invalidate  $.ui.log  $.clock.after
+//   $.session.surfaces  $.session.usage  $.session.append  $.prompt.submit  $.turn.abort
+//   $.ui.resolve  $.ui.invalidate  $.ui.log  $.clock.after
 //
 // COSYNCING_CLAUDE_DISABLE=1 is this terminal's own off switch, read at session start (and on a
 // loop revived by a hot reload). It turns the whole mod off: no registration, no poll, no event,
@@ -446,6 +446,9 @@ async function registerSession($) {
     state.killSwitch = reply.killSwitch === true;
     state.registeredId = id;
     log($, 'registered ' + id + ' as ' + reply.state + ' peer ' + reply.peerPid);
+    // A registration is the broker's first word from this terminal: a new session, a reload, a
+    // broker that restarted. Each of those starts from no reading of the context window.
+    void reportUsage($);
     return true;
   } catch (error) {
     // Refused -- most often `session_claimed`, another live terminal on the same session. The
@@ -821,6 +824,50 @@ async function sendEvent($, sessionId, kind, payload) {
   } catch (error) {
     log($, kind + ' event refused: ' + String(error.message || error));
   }
+}
+
+/**
+ * Tell the broker the context window Claude measures this session against, and how much of it the
+ * session's last model call used.
+ *
+ * `$.session.usage()` is the build's own reading, present from the 2.1.288 floor on: `context.window`
+ * is the window `/context` divides by (the model's own, or a smaller compaction window the person
+ * configured, which no transcript records), and `context.tokens` is the last call's input with its
+ * cache reads and writes, the figure `/context` shows. The reading also carries the account's rate
+ * limits and the session's cost; neither leaves this terminal. A build that lacks the call, refuses
+ * it, or has no count yet sends nothing, and the app keeps the window it reads from the transcript.
+ */
+async function reportUsage($) {
+  if (state.disabled || state.retired || state.spawned || state.refusedForGood) return;
+  let usage = null;
+  try {
+    usage = await $.session.usage();
+  } catch (error) {
+    log($, 'usage unavailable: ' + String(error.message || error));
+    return;
+  }
+  const reading = usageReading(usage);
+  if (reading) report($, 'context.usage', undefined, reading);
+}
+
+/** The most a window or a count may be: well past any model's window, short of nonsense. */
+const MAX_REPORTED_TOKENS = 100000000;
+
+function tokenCount(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_REPORTED_TOKENS ? value : undefined;
+}
+
+/**
+ * The two numbers of a `$.session.usage()` reading the broker is told, or null when the reading has
+ * no window or no count yet: a session that has made no model call is answered `{ window }` alone.
+ */
+export function usageReading(usage) {
+  const context = usage && typeof usage === 'object' ? usage.context : undefined;
+  if (!context || typeof context !== 'object') return null;
+  const window = tokenCount(context.window);
+  const tokens = tokenCount(context.tokens);
+  if (!window || tokens === undefined) return null;
+  return { window, tokens };
 }
 
 async function runCommand($, command) {
@@ -1371,6 +1418,8 @@ export function register(on) {
     state.turnEndedAt = Date.now();
     state.betweenTurns = true;
     report($, 'turn.complete', undefined, turnId ? { turnId } : undefined);
+    // The turn's last model call is in the session now, so Claude's count is the one `/context` shows.
+    void reportUsage($);
     return next(e);
   });
 

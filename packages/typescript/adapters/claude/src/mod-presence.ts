@@ -88,6 +88,33 @@ export interface ClaudeModBridge {
    * A question is offered before any app seat exists, so a seat that attaches later is handed these.
    */
   openCards?: (sessionId: string) => { generation: number; cards: ModConnectionRequest[] } | undefined;
+  /** Claude's own latest reading of this session's context, as the mod last reported it. */
+  contextUsage?: (sessionId: string) => ClaudeModContextUsage | undefined;
+}
+
+/**
+ * Claude's own reading of a synced session's context, which the mod reports after each registration
+ * and each main turn (`$.session.usage()`).
+ */
+export interface ClaudeModContextUsage {
+  /** The window Claude measures the session against: the model's own, or a configured compaction window. */
+  window: number;
+  /** What the session's last model call used: its input, cache reads and cache writes. */
+  tokens: number;
+}
+
+/** The most a reported window or count may be: well past any model's window, short of nonsense. */
+const CLAUDE_MOD_MAX_REPORTED_TOKENS = 100_000_000;
+
+/** A `context.usage` report as the mod sent it, or undefined for anything that is not one. */
+export function claudeModContextUsage(detail: unknown): ClaudeModContextUsage | undefined {
+  const value = detail as { window?: unknown; tokens?: unknown } | null | undefined;
+  if (!value || typeof value !== 'object') return undefined;
+  const count = (n: unknown): number | undefined =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= CLAUDE_MOD_MAX_REPORTED_TOKENS ? n : undefined;
+  const window = count(value.window);
+  const tokens = count(value.tokens);
+  return window && tokens !== undefined ? { window, tokens } : undefined;
 }
 
 /** The part of a mod card's story that only the broker saw. */

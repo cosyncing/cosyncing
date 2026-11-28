@@ -28,8 +28,10 @@ import {
   claudePermissionDialogOpen,
   claudeSessionId,
   claudeTranscriptPath,
+  claudeModContextUsage,
   readLatestPermissionMode,
   type ClaudeModCardNote,
+  type ClaudeModContextUsage,
 } from '@cosyncing/adapter-claude';
 import { ModAuditStore, type ModAuditRow } from './mod-audit.ts';
 import { ModHoldStore, type ModHoldRecord } from './mod-holds.ts';
@@ -106,6 +108,8 @@ export interface ModHubConnection {
   noteModTurnEnded?: (ended: { turnId: string; aborted: boolean; endedAt?: number }) => void;
   /** The terminal's main turn started; publish Working before its transcript catches up. */
   noteModTurnStarted?: () => void;
+  /** Claude's own reading of the session's context window and the last call's count. */
+  noteModContextUsage?: (usage: ClaudeModContextUsage) => void;
   /**
    * Whether this seat is one a permission is held for. A seat the app opened as a live co-writer is;
    * a plain tab of the same session (a resident or background one) shows and answers every card but
@@ -273,6 +277,12 @@ export class ClaudeModService {
    * started before this: the mod's word that it ended. The mod knowing of no turn is not that word.
    */
   private readonly turnEnds = new Map<string, number>();
+  /**
+   * Claude's latest reading of each session's context, as the mod reported it, newest last and
+   * bounded. A seat that attaches between two reports starts from it rather than from the window the
+   * transcript implies.
+   */
+  private readonly contextReadings = new Map<string, ClaudeModContextUsage>();
   /** Permission notes waiting on Claude's own dialog, per session. */
   private readonly awaitingDialog = new Map<string, DialogWait[]>();
   private dialogTimer: ReturnType<typeof setInterval> | undefined;
@@ -366,6 +376,8 @@ export class ClaudeModService {
     if ((event.kind === 'turn.complete' && !child) || event.kind === 'session.end') {
       this.noteTurnEnded(event);
     }
+    if (event.kind === 'session.end') this.contextReadings.delete(this.sessionKeyFor(event.sessionId));
+    if (event.kind === 'context.usage' && !child) this.noteContextUsage(event);
     // A Stop that stopped nothing, or a turn that is not the one it was aimed at, is no longer an
     // app Stop waiting for its end. Left in place it would be read as the app's doing later.
     if (event.kind === 'turn.start') {
@@ -460,6 +472,32 @@ export class ClaudeModService {
         (row?.conn as ModHubConnection | undefined)?.noteModTurnEnded?.({ turnId, aborted });
       } catch (error) {
         this.options.log?.warn(`mod turn end not settled for ${key}: ${String((error as Error)?.message ?? error).slice(0, 120)}`);
+      }
+    }
+  }
+
+  /**
+   * Claude's own reading of the session's context, from the mod: the window `/context` divides by and
+   * the last call's count. Kept for a seat that attaches later, and handed to every row now. An older
+   * mod never sends one, and an older broker ignores it as an event kind it does not know; either way
+   * the rows keep the window they read from the transcript.
+   */
+  private noteContextUsage(event: ModSocketEvent): void {
+    const usage = claudeModContextUsage(event.detail);
+    if (!usage) return;
+    const key = this.sessionKeyFor(event.sessionId);
+    this.contextReadings.delete(key);
+    this.contextReadings.set(key, usage);
+    if (this.contextReadings.size > TURN_END_SESSIONS) {
+      const oldest = this.contextReadings.keys().next().value;
+      if (oldest !== undefined) this.contextReadings.delete(oldest);
+    }
+    const rows = this.options.hubAll ? this.safeRows(event.sessionId) : [this.row(event.sessionId)];
+    for (const row of rows) {
+      try {
+        (row?.conn as ModHubConnection | undefined)?.noteModContextUsage?.(usage);
+      } catch (error) {
+        this.options.log?.warn(`mod context reading not published for ${key}: ${String((error as Error)?.message ?? error).slice(0, 120)}`);
       }
     }
   }
@@ -1181,6 +1219,11 @@ export class ClaudeModService {
   /** When the mod last said this session's main turn ended, or undefined when it has not said so. */
   turnEndedAt(sessionId: string): number | undefined {
     return this.turnEnds.get(this.sessionKeyFor(sessionId));
+  }
+
+  /** Claude's latest reading of this session's context, as the mod last reported it. */
+  contextUsage(sessionId: string): ClaudeModContextUsage | undefined {
+    return this.contextReadings.get(this.sessionKeyFor(sessionId));
   }
 
   /** The turn the mod says is running for this session, or ''. What decides prompt versus steer. */

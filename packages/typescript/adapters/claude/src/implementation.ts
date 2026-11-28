@@ -2026,6 +2026,7 @@ export class ClaudeAdapter implements AgentBackend {
       ...(bridge?.cardNote ? { cardNote: (requestId: string) => bridge.cardNote!(uuid, requestId) } : {}),
       ...(bridge?.turnEndedAt ? { turnEndedAt: () => bridge.turnEndedAt!(uuid) } : {}),
       ...(bridge?.openCards ? { openCards: () => bridge.openCards!(uuid) } : {}),
+      ...(bridge?.contextUsage ? { contextUsage: () => bridge.contextUsage!(uuid) } : {}),
       // Both control shapes are the adapter's readings, handed over as closures so the row that
       // comes back after a mod returns is the same reading that made the attach legitimate.
       syncedControl: modControl,
