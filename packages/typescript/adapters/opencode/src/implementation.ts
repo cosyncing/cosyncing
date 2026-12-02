@@ -3330,7 +3330,9 @@ class SessionStatusTracker {
     if (!ids.length || this.abort.signal.aborted || signal?.aborted) return;
     const generation = ++this.nextReconcileGeneration;
     const revisions = new Map(ids.map((id) => [id, this.eventRevision.get(id) ?? 0]));
+    const previous = new Map(ids.map((id) => [id, this.reconcileGeneration.get(id)]));
     for (const id of ids) this.reconcileGeneration.set(id, generation);
+    let answered = false;
     try {
       const query = directory ? `?directory=${encodeURIComponent(directory)}` : '';
       // Compose the per-request timeout with the adapter's teardown signal so
@@ -3343,6 +3345,7 @@ class SessionStatusTracker {
       if (!res.ok) return; // inconclusive evidence must preserve the last confirmed state
       const snapshot = (await res.json()) as Record<string, { type?: string }>;
       if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
+      answered = true;
       for (const id of ids) {
         // A newer SSE event or newer reconciliation request always wins over this response.
         if ((this.eventRevision.get(id) ?? 0) !== revisions.get(id)) continue;
@@ -3357,6 +3360,18 @@ class SessionStatusTracker {
       }
     } catch {
       /* server gone / unsupported route / timeout → preserve last confirmed state */
+    } finally {
+      // A request that brought no answer, such as one whose roster leg stopped waiting, must not
+      // stand in the way of an older one still in flight (a reconnect's): that answer is still the
+      // newest there is, and without it a stale Working could stay until the next reconcile.
+      if (!answered) {
+        for (const id of ids) {
+          if (this.reconcileGeneration.get(id) !== generation) continue;
+          const before = previous.get(id);
+          if (before === undefined) this.reconcileGeneration.delete(id);
+          else this.reconcileGeneration.set(id, before);
+        }
+      }
     }
   }
 
