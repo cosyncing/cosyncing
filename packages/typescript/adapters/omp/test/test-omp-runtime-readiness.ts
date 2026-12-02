@@ -14,11 +14,13 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { SetupDiagnosisContext } from '@cosyncing/adapter-api';
+import { createPiFamilyVersionProbe, PI_FAMILY_VERSION_FAILURE_TTL_MS } from '@cosyncing/pi-engine';
 import {
   diagnoseOmpBunRuntime,
   inspectOmpRuntimeReadiness,
@@ -70,7 +72,7 @@ try {
   const newerBun = makeBun('1.4.0', 'bun-newer');
   const pathOmp = makeOmpPackage('path-omp');
 
-  const old = inspectOmpRuntimeReadiness({
+  const old = await inspectOmpRuntimeReadiness({
     PATH: `${dirname(oldBun)}:${pathOmp.binDir}`,
   });
   assert.equal(old.ready, false);
@@ -79,7 +81,7 @@ try {
   assert.equal(old.requiredBunVersion, OMP_DEFAULT_BUN_MINIMUM_VERSION);
   assert.match(old.message, /effective interpreter is Bun 1\.3\.8/);
 
-  const floor = inspectOmpRuntimeReadiness({
+  const floor = await inspectOmpRuntimeReadiness({
     PATH: `${dirname(floorBun)}:${pathOmp.binDir}`,
   });
   assert.equal(floor.ready, true);
@@ -88,13 +90,13 @@ try {
   assert.equal(floor.executable, pathOmp.executable, 'PATH symlink must resolve to the package launcher');
   assert.equal(floor.packageVersion, '17.4.2');
 
-  const newer = inspectOmpRuntimeReadiness({
+  const newer = await inspectOmpRuntimeReadiness({
     PATH: `${dirname(newerBun)}:${pathOmp.binDir}`,
   });
   assert.equal(newer.ready, true);
 
   const futureOmp = makeOmpPackage('future-omp', { version: '17.4.3' });
-  const futurePackage = inspectOmpRuntimeReadiness({
+  const futurePackage = await inspectOmpRuntimeReadiness({
     PATH: `${dirname(floorBun)}:${futureOmp.binDir}`,
   });
   assert.equal(futurePackage.ready, false, 'an uncaptured future RPC surface must not be writable');
@@ -139,7 +141,7 @@ try {
   assert.equal(prefixBytes, 4096, 'doctor reads only the bounded launcher prefix');
 
   const oldOmp = makeOmpPackage('old-version-omp', { version: '17.4.1' });
-  const oldOmpResult = inspectOmpRuntimeReadiness({
+  const oldOmpResult = await inspectOmpRuntimeReadiness({
     PATH: `${dirname(newerBun)}:${oldOmp.binDir}`,
   });
   assert.equal(oldOmpResult.ready, false,
@@ -150,19 +152,19 @@ try {
 
   // The installed package's own engines.bun RAISES the floor above the built-in default.
   const strictEngine = makeOmpPackage('strict-engine-omp', { bunEngine: '>=1.4.0' });
-  const strict = inspectOmpRuntimeReadiness({
+  const strict = await inspectOmpRuntimeReadiness({
     PATH: `${dirname(floorBun)}:${strictEngine.binDir}`,
   });
   assert.equal(strict.ready, false, 'the package engines.bun floor governs over the built-in default');
   assert.equal(strict.requiredBunVersion, '1.4.0');
-  const strictOk = inspectOmpRuntimeReadiness({
+  const strictOk = await inspectOmpRuntimeReadiness({
     PATH: `${dirname(newerBun)}:${strictEngine.binDir}`,
   });
   assert.equal(strictOk.ready, true);
 
   // COSYNCING_OMP_BIN with a DIRECT bun shebang binds the interpreter to that exact bun.
   const override = makeExecutable(join(root, 'override', 'omp-custom'), `#!${newerBun}\n// custom fixture\n`);
-  const explicit = inspectOmpRuntimeReadiness({
+  const explicit = await inspectOmpRuntimeReadiness({
     PATH: '/usr/bin:/bin',
     COSYNCING_OMP_BIN: override,
   }, {
@@ -175,7 +177,7 @@ try {
   assert.equal(explicit.requiredBunVersion, OMP_DEFAULT_BUN_MINIMUM_VERSION);
   assert.equal(explicit.packageVersion, '17.4.2');
 
-  const unverifiedOverride = inspectOmpRuntimeReadiness({
+  const unverifiedOverride = await inspectOmpRuntimeReadiness({
     PATH: '/usr/bin:/bin',
     COSYNCING_OMP_BIN: override,
   }, {
@@ -196,7 +198,7 @@ try {
     ['17.4.1\n', false, 'fail', 'bun-runtime-launcher-below-minimum'],
     ['unrelated Bun tool\n', false, 'fail', 'bun-runtime-launcher-identity-unverified'],
   ] as const) {
-    const readiness = inspectOmpRuntimeReadiness({
+    const readiness = await inspectOmpRuntimeReadiness({
       PATH: '/usr/bin:/bin',
       COSYNCING_OMP_BIN: override,
     }, {
@@ -221,22 +223,22 @@ try {
   // ones stays Observe-only.
   const bun144 = makeBun('1.4.4', 'bun-1.4.4');
   const omp19 = makeOmpPackage('omp-19', { version: '19.1.0', bunEngine: `>=${OMP_VERIFIED_VERSION_BUN_FLOOR}` });
-  const omp19OldBun = inspectOmpRuntimeReadiness({ PATH: `${dirname(floorBun)}:${omp19.binDir}` });
+  const omp19OldBun = await inspectOmpRuntimeReadiness({ PATH: `${dirname(floorBun)}:${omp19.binDir}` });
   assert.equal(omp19OldBun.ready, false, 'omp 19.1.0 needs the Bun its package declares');
   assert.equal(omp19OldBun.detailCode, 'omp-bun-version-below-minimum');
   assert.equal(omp19OldBun.requiredBunVersion, '1.4.4');
-  const omp19Ready = inspectOmpRuntimeReadiness({ PATH: `${dirname(bun144)}:${omp19.binDir}` });
+  const omp19Ready = await inspectOmpRuntimeReadiness({ PATH: `${dirname(bun144)}:${omp19.binDir}` });
   assert.equal(omp19Ready.ready, true, 'omp 19.1.0 on Bun 1.4.4 is a verified runtime');
   assert.equal(omp19Ready.packageVersion, '19.1.0');
   const between = makeOmpPackage('omp-between', { version: '18.2.0', bunEngine: `>=${OMP_VERIFIED_VERSION_BUN_FLOOR}` });
-  const betweenResult = inspectOmpRuntimeReadiness({ PATH: `${dirname(bun144)}:${between.binDir}` });
+  const betweenResult = await inspectOmpRuntimeReadiness({ PATH: `${dirname(bun144)}:${between.binDir}` });
   assert.equal(betweenResult.ready, false, 'a release between two captured builds is not captured');
   assert.equal(betweenResult.detailCode, 'omp-package-version-above-verified');
   assert.match(betweenResult.message, /verified only for omp 17\.4\.2 and 19\.1\.0/);
   assert.match(betweenResult.message, /Bun 1\.4\.4/, 'the refusal names the Bun omp 19.1.0 needs');
   const futureNineteen = makeOmpPackage('omp-19-next', { version: '19.2.0', bunEngine: `>=${OMP_VERIFIED_VERSION_BUN_FLOOR}` });
   assert.equal(
-    inspectOmpRuntimeReadiness({ PATH: `${dirname(bun144)}:${futureNineteen.binDir}` }).detailCode,
+    (await inspectOmpRuntimeReadiness({ PATH: `${dirname(bun144)}:${futureNineteen.binDir}` })).detailCode,
     'omp-package-version-above-verified',
   );
 
@@ -244,7 +246,7 @@ try {
   assert.equal(ompIdentityVersion('omp/19.1.0\n'), '19.1.0');
   assert.equal(ompIdentityVersion('17.4.2\n'), '17.4.2');
   assert.equal(ompIdentityVersion('other/19.1.0\n'), undefined, "a version beside another tool's name is not omp");
-  const native19 = inspectOmpRuntimeReadiness(
+  const native19 = await inspectOmpRuntimeReadiness(
     { COSYNCING_OMP_BIN: makeExecutable(join(root, 'native-19', 'omp'), 'native fixture — no shebang\n'), PATH: '' },
     { probeVersionOutput: () => ({ output: 'omp/19.1.0\n' }) },
   );
@@ -291,13 +293,13 @@ try {
   assert.deepEqual(ompInstallAdvice(undefined).command, 'bun install -g @oh-my-pi/pi-coding-agent@17.4.2',
     'an unknown Bun gets the omp that runs on the default floor');
 
-  const missing = inspectOmpRuntimeReadiness({ PATH: join(root, 'empty') });
+  const missing = await inspectOmpRuntimeReadiness({ PATH: join(root, 'empty') });
   assert.equal(missing.ready, false);
   assert.equal(missing.detailCode, 'omp-binary-missing');
 
   // A non-Bun shebang is not a supported omp launcher.
   const nodeShebang = makeExecutable(join(root, 'node-shebang', 'omp'), '#!/usr/bin/env node\n// fixture\n');
-  const unresolved = inspectOmpRuntimeReadiness({ COSYNCING_OMP_BIN: nodeShebang, PATH: process.env.PATH });
+  const unresolved = await inspectOmpRuntimeReadiness({ COSYNCING_OMP_BIN: nodeShebang, PATH: process.env.PATH });
   assert.equal(unresolved.ready, false);
   assert.equal(unresolved.detailCode, 'omp-bun-interpreter-unresolved');
 
@@ -307,7 +309,7 @@ try {
   const nativeProbe = (output: string | undefined): Partial<OmpRuntimeHost> => ({
     probeVersionOutput: () => (output === undefined ? {} : { output }),
   });
-  const nativeBare = inspectOmpRuntimeReadiness(
+  const nativeBare = await inspectOmpRuntimeReadiness(
     { COSYNCING_OMP_BIN: nativeBin, PATH: '' },
     nativeProbe('17.4.2'),
   );
@@ -315,13 +317,13 @@ try {
   assert.equal(nativeBare.detailCode, 'omp-native-runtime-ready');
   assert.equal(nativeBare.packageVersion, '17.4.2');
 
-  const nativeNamed = inspectOmpRuntimeReadiness(
+  const nativeNamed = await inspectOmpRuntimeReadiness(
     { COSYNCING_OMP_BIN: nativeBin, PATH: '' },
     nativeProbe('oh-my-pi 17.4.2'),
   );
   assert.equal(nativeNamed.ready, true, 'a name-line identity is equally accepted');
 
-  const nativeBelow = inspectOmpRuntimeReadiness(
+  const nativeBelow = await inspectOmpRuntimeReadiness(
     { COSYNCING_OMP_BIN: nativeBin, PATH: '' },
     nativeProbe('17.3.9'),
   );
@@ -329,21 +331,21 @@ try {
   assert.equal(nativeBelow.detailCode, 'omp-native-version-below-minimum');
   assert.equal(nativeBelow.packageVersion, '17.3.9');
 
-  const nativeFuture = inspectOmpRuntimeReadiness(
+  const nativeFuture = await inspectOmpRuntimeReadiness(
     { COSYNCING_OMP_BIN: nativeBin, PATH: '' },
     nativeProbe('17.4.3'),
   );
   assert.equal(nativeFuture.ready, false);
   assert.equal(nativeFuture.detailCode, 'omp-native-version-above-verified');
 
-  const nativeForeign = inspectOmpRuntimeReadiness(
+  const nativeForeign = await inspectOmpRuntimeReadiness(
     { COSYNCING_OMP_BIN: nativeBin, PATH: '' },
     nativeProbe('unrelated-tool 17.4.2'),
   );
   assert.equal(nativeForeign.ready, false, "a version inside another tool's output is not omp");
   assert.equal(nativeForeign.detailCode, 'omp-native-identity-unverified');
 
-  const nativeSilent = inspectOmpRuntimeReadiness(
+  const nativeSilent = await inspectOmpRuntimeReadiness(
     { COSYNCING_OMP_BIN: nativeBin, PATH: '' },
     nativeProbe(undefined),
   );
@@ -418,7 +420,7 @@ try {
     files: { [packageJsonPath]: ompPackageJson() },
     versions: { [SHIM]: '17.4.2', [BUN_EXE]: '1.4.0' },
   });
-  const shimReady = inspectOmpRuntimeReadiness(PREFIX_ON_PATH, supportedShim.host);
+  const shimReady = await inspectOmpRuntimeReadiness(PREFIX_ON_PATH, supportedShim.host);
   assert.equal(shimReady.ready, true, 'a Windows shim beside its package is a Bun launcher');
   assert.equal(shimReady.detailCode, 'omp-bun-runtime-supported');
   assert.equal(shimReady.executable, SHIM);
@@ -433,7 +435,7 @@ try {
     files: { [packageJsonPath]: ompPackageJson('17.0.0') },
     versions: { [SHIM]: '17.0.0', [BUN_EXE]: '1.4.0' },
   });
-  const belowFloor = inspectOmpRuntimeReadiness(PREFIX_ON_PATH, oldPackage.host);
+  const belowFloor = await inspectOmpRuntimeReadiness(PREFIX_ON_PATH, oldPackage.host);
   assert.equal(belowFloor.ready, false, 'the adapter floor applies to a batch launcher too');
   assert.equal(belowFloor.detailCode, 'omp-batch-version-below-minimum');
   assert.equal(belowFloor.packageVersion, '17.0.0');
@@ -444,7 +446,7 @@ try {
     files: { [packageJsonPath]: ompPackageJson('18.0.0') },
     versions: { [SHIM]: '18.0.0', [BUN_EXE]: '1.4.0' },
   });
-  const futureWindows = inspectOmpRuntimeReadiness(PREFIX_ON_PATH, futureWindowsPackage.host);
+  const futureWindows = await inspectOmpRuntimeReadiness(PREFIX_ON_PATH, futureWindowsPackage.host);
   assert.equal(futureWindows.ready, false);
   assert.equal(futureWindows.detailCode, 'omp-batch-version-above-verified');
 
@@ -453,7 +455,7 @@ try {
     files: { [packageJsonPath]: ompPackageJson() },
     versions: { [SHIM]: 'other-tool 1.2.3', [BUN_EXE]: '1.4.0' },
   });
-  const replaced = inspectOmpRuntimeReadiness(PREFIX_ON_PATH, replacedShim.host);
+  const replaced = await inspectOmpRuntimeReadiness(PREFIX_ON_PATH, replacedShim.host);
   assert.equal(replaced.ready, false,
     "a shim replaced beside a legitimate omp installation must not pass on its neighbour's evidence");
   assert.equal(replaced.detailCode, 'omp-batch-identity-mismatch');
@@ -462,9 +464,89 @@ try {
     executables: [SHIM, BUN_EXE],
     versions: { [SHIM]: '17.4.2', [BUN_EXE]: '1.4.0' },
   });
-  const missingPackage = inspectOmpRuntimeReadiness(PREFIX_ON_PATH, noPackage.host);
+  const missingPackage = await inspectOmpRuntimeReadiness(PREFIX_ON_PATH, noPackage.host);
   assert.equal(missingPackage.ready, false, 'a shim with no package beside it proves no omp identity');
   assert.equal(missingPackage.detailCode, 'omp-package-identity-missing');
+
+  // -------------------------------------------------------------------------
+  // The Bun probe runs beside the broker's event loop, never in front of it, and is shared per
+  // interpreter identity. The interpreters are shell fakes that log each start.
+  // -------------------------------------------------------------------------
+  const spawnLog = (name: string): string => join(root, `${name}.spawns`);
+  const spawnCount = (name: string): number => {
+    try {
+      return readFileSync(spawnLog(name), 'utf8').length;
+    } catch {
+      return 0;
+    }
+  };
+  const makeLoggedBun = (name: string, body: string): string =>
+    makeExecutable(join(root, name, 'bun'), `#!/bin/sh\nprintf x >> '${spawnLog(name)}'\n${body}\n`);
+  const probedOmp = makeOmpPackage('probed-omp');
+  const envFor = (bun: string): NodeJS.ProcessEnv => ({ PATH: `${dirname(bun)}:${probedOmp.binDir}` });
+
+  /** Runs `work` while a 10 ms interval keeps time, and reports the longest gap between its ticks. */
+  async function watchEventLoop<T>(work: () => Promise<T>): Promise<{ value: T; elapsedMs: number; maxGapMs: number }> {
+    let last = performance.now();
+    let maxGapMs = 0;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      maxGapMs = Math.max(maxGapMs, now - last);
+      last = now;
+    }, 10);
+    try {
+      const started = performance.now();
+      const value = await work();
+      const elapsedMs = performance.now() - started;
+      // A few more turns, so a stall that ended together with the work is measured too.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { value, elapsedMs, maxGapMs };
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  const slowBun = makeLoggedBun('bun-slow', `/bin/sleep 2\nprintf '%s\\n' '1.3.14'`);
+  const slow = await watchEventLoop(() => inspectOmpRuntimeReadiness(envFor(slowBun)));
+  assert.equal(slow.value.ready, true, 'a slow Bun still qualifies once it answers');
+  assert.equal(slow.value.bunVersion, '1.3.14');
+  assert.ok(slow.elapsedMs >= 1_900, `readiness waited for Bun's answer (${Math.round(slow.elapsedMs)} ms)`);
+  // Ten times below the two seconds a blocked loop would show, with room for a busy CI runner.
+  assert.ok(slow.maxGapMs < 200,
+    `the event loop kept turning while Bun answered (longest gap ${Math.round(slow.maxGapMs)} ms)`);
+  assert.equal(spawnCount('bun-slow'), 1);
+
+  const sharedBun = makeLoggedBun('bun-shared', `printf '%s\\n' '1.3.14'`);
+  const [sharedFirst, sharedSecond] = await Promise.all([
+    inspectOmpRuntimeReadiness(envFor(sharedBun)),
+    inspectOmpRuntimeReadiness(envFor(sharedBun)),
+  ]);
+  assert.equal(sharedFirst.ready && sharedSecond.ready, true);
+  assert.equal(spawnCount('bun-shared'), 1, 'two callers asking at once share one Bun probe');
+
+  let clockMs = 1_000_000;
+  const probingHost: Partial<OmpRuntimeHost> = {
+    probeVersionOutput: createPiFamilyVersionProbe({ clock: () => clockMs, timeoutMs: 300 }),
+  };
+  const failingBun = makeLoggedBun('bun-failing', 'exit 3');
+  assert.equal((await inspectOmpRuntimeReadiness(envFor(failingBun), probingHost)).detailCode,
+    'omp-bun-version-unavailable');
+  clockMs += PI_FAMILY_VERSION_FAILURE_TTL_MS - 1;
+  assert.equal((await inspectOmpRuntimeReadiness(envFor(failingBun), probingHost)).detailCode,
+    'omp-bun-version-unavailable');
+  assert.equal(spawnCount('bun-failing'), 1, 'a failed Bun probe is not spawned again within its window');
+  clockMs += 1;
+  await inspectOmpRuntimeReadiness(envFor(failingBun), probingHost);
+  assert.equal(spawnCount('bun-failing'), 2, 'Bun is asked again once that window has passed');
+
+  const changingBun = makeLoggedBun('bun-changing', `printf '%s\\n' '1.3.14'`);
+  await inspectOmpRuntimeReadiness(envFor(changingBun), probingHost);
+  await inspectOmpRuntimeReadiness(envFor(changingBun), probingHost);
+  assert.equal(spawnCount('bun-changing'), 1, 'an answer is held while the Bun file is unchanged');
+  const touched = new Date(Date.now() + 60_000);
+  utimesSync(changingBun, touched, touched);
+  await inspectOmpRuntimeReadiness(envFor(changingBun), probingHost);
+  assert.equal(spawnCount('bun-changing'), 2, 'a changed mtime is asked again');
 
   console.log('PASS: omp readiness qualifies the effective Bun launcher on POSIX shebangs, native bare-version executables, and Windows shims');
 } finally {

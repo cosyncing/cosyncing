@@ -12,12 +12,12 @@ import {
   resolveInvocation,
   resolvedInvocationKind,
   semanticVersionFromText,
-  spawnSyncResolvedInvocation,
   type ResolvedInvocation,
   type SetupCheck,
   type SetupCommandProbe,
   type SetupDiagnosisContext,
 } from '@cosyncing/adapter-api';
+import { createPiFamilyVersionProbe } from '@cosyncing/pi-engine';
 
 export const PI_DEFAULT_NODE_MINIMUM_VERSION = '22.19.0';
 export const PI_MINIMUM_SUPPORTED_VERSION = '0.78.1';
@@ -50,8 +50,8 @@ export type PiBoundedTextRead =
   | { ok: false; reason: 'missing' | 'unreadable' | 'too-large' };
 
 /**
- * The host surface Pi readiness touches: PATH resolution, two bounded reads, and one bounded
- * version probe.
+ * The host surface Pi readiness touches: PATH resolution, two bounded reads, and bounded,
+ * asynchronous version probes.
  *
  * Injectable because a launcher shape is a property of the host, not of the code under test.
  * Windows resolves `pi` to a `.cmd` shim with no shebang, no symlink, and a package directory
@@ -72,10 +72,21 @@ export interface PiRuntimeHost {
    *
    * Takes the INVOCATION rather than a path: a Windows `.cmd` launcher is only safely spawnable
    * through the shared boundary's private cmd.exe encoding, and probing it is now part of proving
-   * its identity.
+   * its identity. `discriminator` is what the answer will be checked against (the package version
+   * beside a Windows shim); the default host probes again when it changes.
    */
-  probeVersionOutput: (invocation: ResolvedInvocation, env: NodeJS.ProcessEnv) => PiVersionProbe;
+  probeVersionOutput: (
+    invocation: ResolvedInvocation,
+    env: NodeJS.ProcessEnv,
+    discriminator?: string,
+  ) => PiVersionProbe | Promise<PiVersionProbe>;
 }
+
+/**
+ * The default host's version probe: asynchronous, so a slow launcher never holds the broker's event
+ * loop, and shared per executable identity (see `createPiFamilyVersionProbe`).
+ */
+const piVersionProbe = createPiFamilyVersionProbe();
 
 function canonical(path: string): string {
   try { return realpathSync(path); } catch { return path; }
@@ -96,7 +107,7 @@ function defaultPiRuntimeHost(): PiRuntimeHost {
         return { ok: false, reason: code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unreadable' };
       }
     },
-    probeVersionOutput: (invocation, env) => boundedVersionProbe(invocation, env),
+    probeVersionOutput: (invocation, env, discriminator) => piVersionProbe(invocation, env, discriminator),
   };
 }
 
@@ -270,56 +281,6 @@ export interface PiVersionProbe {
   timedOut?: boolean;
 }
 
-/** Attempts for a probe that times out. See {@link boundedVersionProbe}. */
-const VERSION_PROBE_ATTEMPTS = 2;
-
-function runVersionProbe(
-  invocation: ResolvedInvocation,
-  env: NodeJS.ProcessEnv,
-): PiVersionProbe {
-  try {
-    const probe = spawnSyncResolvedInvocation(invocation, ['--version'], {
-      encoding: 'utf8',
-      env: { ...env },
-      input: '',
-      timeout: 3_000,
-      killSignal: 'SIGKILL',
-      maxBuffer: 64 * 1024,
-      windowsHide: true,
-    });
-    // A killed probe is a DEADLINE, not an answer. Node reports the timeout kill through `signal`
-    // (and an ETIMEDOUT `error` on some hosts); either way nothing was learned about the launcher.
-    const timedOut = !!probe.signal
-      || (probe.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
-    if (timedOut) return { timedOut: true };
-    if (probe.error || probe.status !== 0) return {};
-    return { output: `${probe.stdout ?? ''}\n${probe.stderr ?? ''}`.trim() };
-  } catch {
-    return {};
-  }
-}
-
-/**
- * One retry, and only for a timeout.
- *
- * The probe's budget is three seconds against an operation that takes about one on a Windows npm
- * shim — Node start, plus `cmd.exe`. That margin disappears when the machine is busy: a native
- * Phase 6 lane starting a broker beside this call had session creation refused, telling the
- * operator to reinstall a perfectly good Pi. A busy host gets a second chance; a launcher that
- * cannot answer still fails fast, and a launcher that answers wrongly is never retried at all.
- */
-function boundedVersionProbe(
-  invocation: ResolvedInvocation,
-  env: NodeJS.ProcessEnv,
-): PiVersionProbe {
-  let probe: PiVersionProbe = {};
-  for (let attempt = 1; attempt <= VERSION_PROBE_ATTEMPTS; attempt += 1) {
-    probe = runVersionProbe(invocation, env);
-    if (!probe.timedOut) return probe;
-  }
-  return probe;
-}
-
 function piIdentityVersion(output: string): string | undefined {
   const version = semanticVersionFromText(output);
   if (!version) return undefined;
@@ -328,10 +289,10 @@ function piIdentityVersion(output: string): string | undefined {
   return identifiesPi ? version : undefined;
 }
 
-export function inspectPiRuntimeReadiness(
+export async function inspectPiRuntimeReadiness(
   env: NodeJS.ProcessEnv = process.env,
   overrides: Partial<PiRuntimeHost> = {},
-): PiRuntimeReadiness {
+): Promise<PiRuntimeReadiness> {
   const host: PiRuntimeHost = { ...defaultPiRuntimeHost(), ...overrides };
   const configured = env.COSYNCING_PI_BIN?.trim() || 'pi';
   const invocation = resolveInvocation(configured, {
@@ -382,7 +343,7 @@ export function inspectPiRuntimeReadiness(
     // shared boundary's own cmd.exe encoding rather than by reading the batch file, and its answer
     // must be the version installed beside it.
     const declaredVersion = semanticVersionFromText(identity.contract.version ?? '');
-    const versionProbe = host.probeVersionOutput(invocation, env);
+    const versionProbe = await host.probeVersionOutput(invocation, env, identity.contract.version ?? '');
     if (versionProbe.timedOut) {
       return unsupportedReadiness(
         'pi-version-probe-timed-out',
@@ -426,7 +387,7 @@ export function inspectPiRuntimeReadiness(
     }
     const nodeCommand = nodeCommandFromShebang(prefix);
     if (nodeCommand === null) {
-      const nativeProbe = host.probeVersionOutput(invocation, env);
+      const nativeProbe = await host.probeVersionOutput(invocation, env);
       if (nativeProbe.timedOut) {
         return unsupportedReadiness(
           'pi-version-probe-timed-out',
@@ -492,7 +453,7 @@ export function inspectPiRuntimeReadiness(
     );
   }
 
-  const nodeProbe = host.probeVersionOutput(nodeInvocation, env);
+  const nodeProbe = await host.probeVersionOutput(nodeInvocation, env);
   // Same rule as the launcher above: a probe that ran out of time says nothing about Node, and
   // "Repair Node" is the wrong instruction for a machine that was merely busy.
   if (nodeProbe.timedOut) {
@@ -528,20 +489,39 @@ export function inspectPiRuntimeReadiness(
 }
 
 let readinessCache: { key: string; at: number; value: PiRuntimeReadiness } | undefined;
+let readinessFlight: { key: string; value: Promise<PiRuntimeReadiness> } | undefined;
+let readinessGeneration = 0;
 
-export function currentPiRuntimeReadiness(): PiRuntimeReadiness {
+/**
+ * The broker's Pi readiness: held for {@link RUNTIME_CACHE_TTL_MS} after it is answered, and shared
+ * by every caller while it is being answered. The version probes behind it are cached per executable
+ * identity, so a fresh answer usually spawns nothing.
+ */
+export function currentPiRuntimeReadiness(): Promise<PiRuntimeReadiness> {
   const key = `${process.env.COSYNCING_PI_BIN ?? ''}\0${process.env.PATH ?? ''}`;
-  const now = Date.now();
-  if (readinessCache && readinessCache.key === key && now - readinessCache.at < RUNTIME_CACHE_TTL_MS) {
-    return readinessCache.value;
+  if (readinessCache && readinessCache.key === key && Date.now() - readinessCache.at < RUNTIME_CACHE_TTL_MS) {
+    return Promise.resolve(readinessCache.value);
   }
-  const value = inspectPiRuntimeReadiness(process.env);
-  readinessCache = { key, at: now, value };
+  if (readinessFlight?.key === key) return readinessFlight.value;
+  const generation = readinessGeneration;
+  const value = inspectPiRuntimeReadiness(process.env)
+    .then((answer) => {
+      // Timed from the answer, so a slow probe does not arrive already expired.
+      if (generation === readinessGeneration) readinessCache = { key, at: Date.now(), value: answer };
+      return answer;
+    })
+    .finally(() => {
+      if (readinessFlight?.value === value) readinessFlight = undefined;
+    });
+  readinessFlight = { key, value };
   return value;
 }
 
 export function resetPiRuntimeReadinessCache(): void {
+  readinessGeneration += 1;
   readinessCache = undefined;
+  readinessFlight = undefined;
+  piVersionProbe.clear();
 }
 
 /**

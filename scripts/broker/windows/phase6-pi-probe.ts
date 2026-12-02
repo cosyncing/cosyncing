@@ -82,7 +82,7 @@ try {
   //    adapter actually reports on this host, and a not-ready verdict is a finding rather than a
   //    reason to abandon the remaining evidence. The launcher facts are recorded alongside it so a
   //    not-ready verdict can be attributed rather than guessed at.
-  const readiness = inspectPiRuntimeReadiness();
+  const readiness = await inspectPiRuntimeReadiness();
   const launcherPrefix = readFileSync(invocation.originalPath, 'utf8').slice(0, 512);
   const packageJsonBesideShim = win32.join(
     win32.dirname(invocation.originalPath),

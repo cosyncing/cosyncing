@@ -123,8 +123,8 @@ try {
   process.env.PI_CODING_AGENT_SESSION_DIR = sessionsRoot;
   const blockedSessions = await adapter.discoverSessions();
   check('a live adapter suppresses discovery when shared Pi variables collide',
-    blockedSessions.length === 0 && adapter.canCreateSession() === false,
-    `${blockedSessions.length}/${adapter.canCreateSession()}`);
+    blockedSessions.length === 0 && (await adapter.canCreateSession()) === false,
+    `${blockedSessions.length}/${await adapter.canCreateSession()}`);
   const blockedTitle = await adapter.resolveSessionTitle(idOf(sessionB)).then(
     () => false, () => true,
   );
@@ -153,8 +153,8 @@ process.exit(73);
     futureSessions.length === 5
       && futureParent?.control?.drive.supported === false
       && futureParent.control.terminalSync?.supported === false
-      && futureAdapter.canCreateSession() === false
-      && futureAdapter.canRenameNative() === false,
+      && (await futureAdapter.canCreateSession()) === false
+      && (await futureAdapter.canRenameNative()) === false,
     JSON.stringify(futureParent?.control));
   const futureObserve = await futureAdapter.attach(idOf(sessionA), 'observe');
   const futureHistory = await futureObserve.getHistory();
@@ -172,7 +172,7 @@ process.exit(73);
     /verified only for omp 17\.4\.2 and 19\.1\.0/.test(futureResumeRefusal)
       && /verified only for omp 17\.4\.2 and 19\.1\.0/.test(futureRenameRefusal)
       && /verified only for omp 17\.4\.2 and 19\.1\.0/.test(futureForkRefusal)
-      && futureAdapter.canForkSession() === false
+      && (await futureAdapter.canForkSession()) === false
       && !existsSync(futureSpawnMarker),
     JSON.stringify({ futureResumeRefusal, futureRenameRefusal, futureForkRefusal }));
   check('future omp discovery does not auto-install its bridge',
@@ -289,7 +289,7 @@ process.exit(73);
   await newerObserve.close();
   // Fork runs the configured omp as well. omp 17.4.2 has no RPC fork, so the refusal shows with omp
   // 19.1.0 configured and a later omp's entry (the captured shape, a version past the captured ones).
-  const olderCanFork = olderAdapter.canForkSession();
+  const olderCanFork = await olderAdapter.canForkSession();
   const nineteenBin = join(root, 'omp-nineteen');
   const nineteenSpawnMarker = join(root, 'nineteen-runtime-spawned');
   writeFileSync(nineteenBin, `#!/usr/bin/env bun
@@ -306,7 +306,7 @@ process.exit(73);
   const newerFork = await refusalOf(() => nineteenAdapter.forkSession(idOf(sessionD)));
   check('omp 17.4.2 offers no fork, and omp 19.1.0 refuses to fork a file a later omp wrote (unresumable: the broker answers 409), before spawning',
     olderCanFork === false
-      && nineteenAdapter.canForkSession() === true
+      && (await nineteenAdapter.canForkSession()) === true
       && newerFork.name === 'NativeSessionUnresumableError'
       && /written by omp 19\.2\.0, which is newer than the omp 19\.1\.0/.test(newerFork.message)
       && !existsSync(nineteenSpawnMarker),
