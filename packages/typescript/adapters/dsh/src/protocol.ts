@@ -224,7 +224,18 @@ export interface DshHostProtocol {
 export type DshProtocolDecision =
   | { family: 'remote-0.2'; authenticated: boolean; probe: DshContractProbe }
   | { family: 'legacy-0.1'; probe: DshContractProbe }
-  | { family: null; detail: string; probe: DshContractProbe };
+  /** `timedOut`: a GET reached the probe's own deadline, so something holds the port without answering. */
+  | { family: null; detail: string; probe: DshContractProbe; timedOut?: true };
+
+/**
+ * How long each fingerprint GET may wait for its status line.
+ *
+ * The GETs ask for nothing but a status code, which a local host answers in
+ * milliseconds. Without a bound, a port that accepts connections and never
+ * answers held its caller for good: the roster leg that asked never finished,
+ * and every later sweep started another request that never would either.
+ */
+export const DSH_PROTOCOL_PROBE_TIMEOUT_MS = 3_000;
 
 /**
  * Which family to speak, from two GETs and nothing else.
@@ -233,18 +244,59 @@ export type DshProtocolDecision =
  * adapter is talking to a 0.2 host it has not enrolled, whose remedy is
  * `cosy dsh connect`, not another probe. `null` is the only answer that says
  * "nothing recognizable is here", and it never silently becomes legacy.
+ *
+ * Each GET is bounded by `timeoutMs` and by `signal`. An injected `fetchImpl`
+ * that ignores the signal is still raced against both, so a hung answer cannot
+ * hold the caller past either.
  */
 export async function selectDshProtocol(options: {
   baseUrl: string;
   fetchImpl?: DshProbeFetch;
   headers?: Readonly<Record<string, string>>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<DshProtocolDecision> {
   const fetchImpl: DshProbeFetch = options.fetchImpl
-    ?? ((url, init) => fetch(url, init as unknown as RequestInit).then((response) => ({ status: response.status })));
-  const probe = await probeDshContract(options.baseUrl, fetchImpl, options.headers ?? {});
+    ?? ((url, init) => fetch(url, init as unknown as RequestInit).then(async (response) => {
+      // Only the status is read. Releasing the body returns the connection.
+      await response.body?.cancel().catch(() => undefined);
+      return { status: response.status };
+    }));
+  const timeoutMs = options.timeoutMs !== undefined && options.timeoutMs > 0
+    ? options.timeoutMs
+    : DSH_PROTOCOL_PROBE_TIMEOUT_MS;
+  let timedOut = false;
+  const bounded: DshProbeFetch = (url, init) => new Promise((resolve, reject) => {
+    const controller = new AbortController();
+    const settle = (): void => {
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = (): void => {
+      settle();
+      controller.abort();
+      reject(new Error('DeepSeek Harness contract probe was abandoned by its caller.'));
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      settle();
+      controller.abort();
+      reject(new Error('DeepSeek Harness contract probe timed out.'));
+    }, timeoutMs);
+    if (options.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    fetchImpl(url, { ...init, signal: controller.signal }).then(
+      (value) => { settle(); resolve(value); },
+      (error: unknown) => { settle(); reject(error); },
+    );
+  });
+  const probe = await probeDshContract(options.baseUrl, bounded, options.headers ?? {});
   if (probe.family === 'remote-0.2') return { family: 'remote-0.2', authenticated: probe.authenticated, probe };
   if (probe.family === 'legacy-0.1' && mayFallBackToLegacyAfterProbe(probe)) return { family: 'legacy-0.1', probe };
-  return { family: null, probe, detail: describeProbe(probe) };
+  return { family: null, probe, detail: describeProbe(probe), ...(timedOut ? { timedOut: true as const } : {}) };
 }
 
 function describeProbe(probe: DshContractProbe): string {

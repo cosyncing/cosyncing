@@ -1134,6 +1134,44 @@ for (const cause of ['abort', 'credential'] as const) {
 }
 
 {
+  // A roster leg asks availability and then discovery with the leg's one signal.
+  // Availability already read the authenticated roster, so discovery in that leg
+  // takes the same answer; the next leg, or a caller without the leg's signal,
+  // reads it again.
+  const host = new ScriptedHost();
+  const scope = dshCredentialScope(BASE_URL, '/fixture/dsh-home');
+  host.unaryHandlers.set('session/list', () => ({
+    value: {
+      items: [{
+        sessionId: 'session-fixture-011',
+        updatedAt: 1_759_449_700_000,
+        agentAvailable: true,
+        running: false,
+        blank: false,
+        cwd: '/fixture/workspace',
+        projections: { kind: 'sequenced', asOfSeq: 0, values: {} },
+      }],
+    },
+  }));
+  const adapter = adapterOver(host, memoryStore({ [scope]: COOKIE }));
+  const rosterReads = () => host.unaryCalls.filter((call) => call.endpoint === 'session/list').length;
+  const leg = new AbortController();
+  const available = await adapter.isAvailable({ signal: leg.signal });
+  const rows = await adapter.discoverSessions({ signal: leg.signal });
+  check('one roster leg reads the host roster once, for availability and discovery together',
+    available && rosterReads() === 1 && rows.some((row) => row.id === 'session-fixture-011'),
+    JSON.stringify({ available, reads: rosterReads(), rows: rows.map((row) => row.id) }));
+  const nextLeg = new AbortController();
+  await adapter.isAvailable({ signal: nextLeg.signal });
+  await adapter.discoverSessions({ signal: nextLeg.signal });
+  const direct = await adapter.discoverSessions();
+  check('the next leg reads it afresh, and so does discovery asked outside a leg',
+    rosterReads() === 3 && direct.some((row) => row.id === 'session-fixture-011'),
+    JSON.stringify({ reads: rosterReads() }));
+  (adapter as unknown as { remoteHost?: DshRemoteHostLink }).remoteHost?.stop();
+}
+
+{
   // A host with no credential is not creatable, and that answer must not arrive
   // as an exception on the way to the roster.
   const host = new ScriptedHost();

@@ -304,7 +304,7 @@ export const DSH_LEGACY_MUX_PROBE_PATH = dshApiPath(DSH_MUX_ROUTE);
 export const DSH_UPGRADE_REQUIRED_STATUS = 426;
 
 /** The one HTTP verb this module uses. Any other would be an effect. */
-export type DshProbeFetch = (url: string, init: { method: 'GET'; headers: Record<string, string> })
+export type DshProbeFetch = (url: string, init: { method: 'GET'; headers: Record<string, string>; signal?: AbortSignal })
   => Promise<{ status: number }>;
 
 /**
