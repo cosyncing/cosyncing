@@ -384,8 +384,19 @@ export class GrokAdapter implements AgentBackend {
 
   private authReadinessFlight?: Promise<boolean>;
 
+  /**
+   * Create asks the binary now, before the broker reads {@link canCreateSession}. What it learns
+   * replaces the cached answer, so a build that changed since the last roster read is refused here
+   * exactly as before.
+   */
+  async prepareCreateSession(): Promise<void> {
+    await this.versionGate.fresh();
+  }
+
+  /** Create availability, also read for every agent list: it reads the version from the roster's
+   *  cache, and a Create asks the binary first in {@link prepareCreateSession}. */
   async canCreateSession(): Promise<boolean> {
-    if (!await this.hasPinnedBinaryVersion()) return false;
+    if (!await this.versionGate.forRoster()) return false;
     const cached = this.authReadiness;
     if (cached) {
       const age = this.now() - cached.checkedAt;

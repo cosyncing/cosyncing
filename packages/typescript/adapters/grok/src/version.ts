@@ -104,11 +104,12 @@ function invocationIdentity(invocation: ResolvedInvocation): string | undefined 
 
 /**
  * The version gate for one adapter: fresh for every mutable decision, cached for
- * the roster.
+ * the roster and for create availability.
  *
  * Discovery asked {@link grokBinaryMatchesVerifiedVersion} on every sweep, about a
  * second of `grok --version` each time, for an answer that only decides how a
- * row describes Drive. {@link forRoster} keeps that answer per executable
+ * row describes Drive, and the agent list asked it again for create
+ * availability. {@link forRoster} keeps that answer per executable
  * identity ({@link GROK_VERSION_SUCCESS_TTL_MS}, failures
  * {@link GROK_VERSION_FAILURE_TTL_MS}) and shares one probe between concurrent
  * callers. {@link fresh} always asks the binary, and what it learns replaces the

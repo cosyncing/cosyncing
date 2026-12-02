@@ -891,6 +891,36 @@ try {
       tree.cleanup();
     }
   }
+
+  // Create availability is read for every agent list. It shares the roster's version answer, so
+  // after a roster read it starts no `grok --version`; once sign-in readiness is known too, it starts
+  // nothing at all. A Create still asks the binary first.
+  {
+    const tree = buildGrokFixtureTree();
+    try {
+      const listFake = writeFakeGrokBinary(join(root, 'create-list-bin'), tree.root);
+      const listAdapter = new GrokAdapter({ command: listFake.path, env: listFake.env, requestTimeoutMs: 2_000 });
+      const starts = () => listFake.events().filter((event) => event.kind === 'spawn' || event.kind === 'version-probe');
+      const versionProbes = () => starts().filter((event) => event.kind === 'version-probe').length;
+      await listAdapter.discoverSessions();
+      const probesAfterRoster = versionProbes();
+      const firstReady = await listAdapter.canCreateSession();
+      check('a create-availability read after a roster read starts no version probe',
+        probesAfterRoster === 1 && firstReady && versionProbes() === 1,
+        JSON.stringify({ probesAfterRoster, firstReady, probes: versionProbes() }));
+      await listAdapter.discoverSessions();
+      const startsBefore = starts().length;
+      const secondReady = await listAdapter.canCreateSession();
+      check('and once sign-in readiness is known, a roster read and a create-availability read start nothing',
+        secondReady && starts().length === startsBefore && versionProbes() === 1,
+        JSON.stringify({ secondReady, startsBefore, starts: starts().length }));
+      await listAdapter.prepareCreateSession();
+      check('a Create asks the binary before the create-availability read',
+        versionProbes() === 2, JSON.stringify({ probes: versionProbes() }));
+    } finally {
+      tree.cleanup();
+    }
+  }
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
