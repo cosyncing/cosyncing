@@ -10044,9 +10044,9 @@ const liveStatusCache = new Map<string, { at: number; map: LiveStatusMap }>();
 const liveStatusInflight = new Map<string, Promise<LiveStatusMap>>();
 /** A store whose probe has not answered yet is waited for, up to the probe's 2 s kill. While its last
  *  probe failed less than this long ago, a sweep takes the empty map that failure gave and the next
- *  probe runs beside it, so a CLI that hangs costs one wait instead of one per sweep (two waves of
- *  stores, about 4 s, on every sweep before). Two roster sweeps, which start 15 s after the last one
- *  ends, so the memory outlives the gap to the next sweep. */
+ *  probe runs beside it, so a CLI that hangs costs one wait instead of one per sweep (two rounds of
+ *  four stores, about 4 s, on every sweep before). Two roster sweeps, which start 15 s after the
+ *  last one ends, so the memory outlives the gap to the next sweep. */
 const LIVE_STATUS_FAILURE_RETRY_MS = 30_000;
 const liveStatusFailedAt = new Map<string, number>();
 
@@ -10224,9 +10224,20 @@ function runAgentsJson(store: ClaudeStore): Promise<LiveStatusProbe> {
     };
     // execFile's `timeout` signalled the handle, which on Windows is the shim and not the process
     // doing the work — the same orphan this adapter's drive path had. Take the tree.
-    const timer = setTimeout(() => {
-      if (child.pid) terminateHostProcessTree(child.pid, true);
-      finish({ ok: false, map: m });
+    let timer = setTimeout(() => {
+      // Timers run before the I/O that reports an exit, so a probe that exited while the event loop
+      // was busy elsewhere would read as hung. Decide after that I/O: settled by then; exited with
+      // its output still to read (`close` settles it, bounded since a descendant can hold the output
+      // open; nothing is killed, as the exited pid may be reused); or still running.
+      setImmediate(() => {
+        if (settled) return;
+        if (child.exitCode !== null || child.signalCode !== null) {
+          timer = setTimeout(() => finish({ ok: false, map: m }), 500);
+          return;
+        }
+        if (child.pid) terminateHostProcessTree(child.pid, true);
+        finish({ ok: false, map: m });
+      });
     }, 2000);
     child.stdout?.on('data', (b: Buffer) => {
       if (stdout.length < 16 * 1024 * 1024) stdout += b.toString('utf8');
