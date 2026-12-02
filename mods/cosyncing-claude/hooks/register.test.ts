@@ -7,7 +7,7 @@
 // summary it puts on a card, and how it finds the socket.
 
 import { expect, test } from 'claude-code/testing';
-import { briefInput, fullInput, resolveSocketPath, splitLabels, steerRoute, terminalAnswers, validateAnswers, withoutPreviews } from './register.js';
+import { briefInput, fullInput, resolveSocketPath, splitLabels, steerRoute, terminalAnswers, usageReading, validateAnswers, withoutPreviews } from './register.js';
 
 const ONE = {
   question: 'Which report should I send?',
@@ -216,4 +216,29 @@ test('the reported answers are bounded the way an app answer is', () => {
   } } };
   // A non-string answer and one past Claude's own limit are left out; four questions at most.
   expect(terminalAnswers(picked)).toEqual({ 'One?': 'a', 'Four?': 'x'.repeat(8192), 'Five?': 'e', 'Six?': 'f' });
+});
+
+// What `$.session.usage()` answers, in the shape the build itself returns it (2.1.288 through
+// 2.1.332): the start time, the context reading, the account's rate-limit windows, the cost. Only the
+// window and the count leave the terminal.
+test('a usage reading is told to the broker as its window and count, and nothing else', () => {
+  const usage = {
+    startedAt: '2026-11-27T06:54:17.000Z',
+    context: { tokens: 23374, window: 1000000, percent: 2 },
+    rateLimits: [{ kind: 'five_hour', percentUsed: 4, resetsAt: '2026-11-27T10:00:00.000Z' }],
+    cost: { usd: 0.0312 },
+  };
+  expect(usageReading(usage)).toEqual({ window: 1000000, tokens: 23374 });
+});
+
+test('a session that has made no model call yet has a window and no count, and sends nothing', () => {
+  expect(usageReading({ startedAt: '2026-11-27T06:54:17.000Z', context: { window: 200000 }, rateLimits: [], cost: { usd: 0 } })).toBe(null);
+});
+
+test('a usage reading that is not the build\'s shape sends nothing rather than throwing', () => {
+  for (const shape of [undefined, null, 7, 'x', {}, { context: null }, { context: { tokens: 5, window: 0 } },
+    { context: { tokens: -1, window: 200000 } }, { context: { tokens: 1.5, window: 200000 } },
+    { context: { tokens: 5, window: '200000' } }, { context: { tokens: 5, window: 1e12 } }]) {
+    expect(usageReading(shape)).toBe(null);
+  }
 });

@@ -115,7 +115,6 @@ import {
   webSemantic,
   OwnershipConflictError,
   SessionNotFoundError,
-  TranscriptExportTooLargeError,
   canonicalPath,
   containedStorePath,
   openRegularFileSync,
@@ -134,6 +133,7 @@ import { CLAUDE_NO_AUTOUPDATE_ENV, diagnoseClaudeSetup } from './diagnostics.ts'
 import { JsonlHistorySource } from './history-source.ts';
 import { ClaudeHistoryStore, type ClaudeHistoryState, acquireClaudeHistoryStore, historyRecords, historyGuards } from './history-store.ts';
 import { claudeAnswerRows } from './question-answers.ts';
+import { writeClaudeTranscriptExport } from './transcript-export.ts';
 import {
   CLAUDE_MOD_LIVE_CONFLICT,
   CLAUDE_MOD_LIVE_REFUSAL,
@@ -1420,10 +1420,12 @@ export class ClaudeAdapter implements AgentBackend {
 
   /**
    * Gated R2 transcriptExport (the Slice-6 export pipeline). Claude has no native export command — the
-   * session JSONL IS the transcript — so we copy it into the broker-owned `opts.tempDir` and let the
+   * session JSONL IS the transcript — so we write it into the broker-owned `opts.tempDir` and let the
    * broker's mandatory redaction pass + `export-attachment` delivery do the rest (generic, no
    * Claude-specific broker code). Path-contained to a known Claude store root (the SAME guard as
-   * `attach`) so a crafted id cannot exfiltrate an arbitrary file; size-guarded before the copy.
+   * `attach`) so a crafted id cannot exfiltrate an arbitrary file; size-guarded before it is read.
+   * The copy leaves out the records that identify the account (and the request journals), and replaces
+   * the account e-mail and ids where other records repeat them: see {@link writeClaudeTranscriptExport}.
    * Subagent transcripts (the sibling `<uuid>/subagents` tree) are NOT included — main transcript only.
    */
   async exportTranscript(
@@ -1434,13 +1436,12 @@ export class ClaudeAdapter implements AgentBackend {
     // Export REQUIRES existence, so a missing file (helper's string-fallback branch) is rejected here.
     const r = containedClaudePath(dec(sessionId));
     if (!r.endsWith('.jsonl') || !existsSync(r)) throw new Error('Claude transcript file not found.');
-    const st = statSync(r);
-    if (!st.isFile()) throw new Error('Claude transcript path is not a regular file.');
-    if (st.size > opts.maxBytes) throw new TranscriptExportTooLargeError('Claude transcript exceeds the export size cap.', opts.maxBytes);
     // The `.json` artifact carries newline-delimited JSON (JSONL) — Claude's native transcript format;
     // it is a text download, not a single JSON document (Fable review #4, accepted as-is with this note).
     const outPath = join(opts.tempDir, 'export.json');
-    copyFileSync(r, outPath); // copies the realpath-resolved source (no symlink re-follow)
+    // Reads the realpath-resolved source through one descriptor (no symlink re-follow), checks it is a
+    // regular file within `maxBytes`, and stops at `timeoutMs`.
+    writeClaudeTranscriptExport(r, outPath, { maxBytes: opts.maxBytes, timeoutMs: opts.timeoutMs });
     return { path: outPath, format: 'json' };
   }
 
@@ -2025,6 +2026,7 @@ export class ClaudeAdapter implements AgentBackend {
       ...(bridge?.cardNote ? { cardNote: (requestId: string) => bridge.cardNote!(uuid, requestId) } : {}),
       ...(bridge?.turnEndedAt ? { turnEndedAt: () => bridge.turnEndedAt!(uuid) } : {}),
       ...(bridge?.openCards ? { openCards: () => bridge.openCards!(uuid) } : {}),
+      ...(bridge?.contextUsage ? { contextUsage: () => bridge.contextUsage!(uuid) } : {}),
       // Both control shapes are the adapter's readings, handed over as closures so the row that
       // comes back after a mod returns is the same reading that made the attach legitimate.
       syncedControl: modControl,
@@ -4612,6 +4614,18 @@ export class ClaudeResumeConnection implements SessionConnection {
         // ({@link learnClaudeContextWindow}): `result.usage` sums every model call of the turn.
         this.readContextWindow();
         if (o.is_error && !interrupted && typeof o.result === 'string' && o.result) this.emit({ type: 'error', message: oneLine(o.result) });
+        else if (
+          o.is_error && !interrupted && o.subtype === 'error_during_execution'
+          && !String(o.terminal_reason ?? '').startsWith('aborted')
+        ) {
+          // The run failed before or outside a model reply, and says why only in `errors`. Claude Code's
+          // own engine shows these the same way, except after an abort: any `aborted_*` reason, read as
+          // `aborted` above reads it. A run with no reason is not one. Measured on 2.1.332: resuming a
+          // session started in Code Mode without Code Mode ends here, before any model call, with the
+          // reason as its one entry, no `result` text and no `terminal_reason`.
+          const why = claudeResultErrors(o.errors);
+          if (why) this.emit({ type: 'error', message: why });
+        }
         // Turn over → the NEXT assistant event without a message_start is a local-command reply, not a
         // late per-block re-delivery of this turn's streamed message (see emitFinalAssistant).
         this.streamedThisMessage = false;
@@ -4806,9 +4820,7 @@ export class ClaudeResumeConnection implements SessionConnection {
             continue;
           }
           if (taskToolKind(b.name, b.input)) continue;
-          const toolName = String(b.name ?? 'tool');
-          const semantic = claudeToolSemantic(toolName, b.input, undefined, { hasResult: false });
-          this.emit({ type: 'tool-call', callId: String(b.id ?? ''), toolName, toolClass: claudeToolDisplayClass(toolName), args: b.input, ...(semantic ? { semantic } : {}) });
+          this.emit(claudeToolCallMessage(b));
         }
       }
     }
@@ -5588,13 +5600,17 @@ export const CLAUDE_KNOWN_LINE_TYPES: ReadonlySet<string> = new Set([
   // UUIDs; like every member here they are skipped, and nothing else in the adapter reads them, so
   // that content never leaves the transcript. `derived-from` is lineage (a session another session
   // launched), which no row shows yet. `progress` and `summary` are older shapes the table still
-  // names. `host-row` is deliberately absent: Code Mode writes the calls a script made as host rows,
-  // the app shows none of them yet, and that is what the unknown-type event exists to say.
+  // names.
   'api-request', 'api-request-blob', 'api-request-resumed', 'api-request-shape', 'tools-used',
   'data-flow-records', 'data-flow-incomplete', 'content-replacement', 'resume-head-vouch', 'observer-ref',
   'session-owner', 'hybrid-organization', 'history-suppression', 'attribution-snapshot', 'isolation-latch',
   'dev-mods', 'memory-mode', 'agent-color', 'tag', 'ended-by-model', 'repl-mode', 'derived-from',
   'progress', 'summary',
+  // Code Mode's copy of each call a script made, and of its result, keyed by the script's call
+  // (`ranByToolUseId`). Measured on Claude Code 2.1.332: a `-p` run writes these AND the same call and
+  // result as an ordinary assistant/user pair (`isVirtual`, model `<synthetic>`), which maps to its own
+  // tool card; an interactive run writes only the pair. The pair is the row, so this copy is skipped.
+  'host-row',
 ]);
 
 /** The drift alarm for one transcript line: the first line of a type this adapter has never decided
@@ -5932,11 +5948,7 @@ function mapAssistant(
       // question-request in Observe/history (the answer is owned by the terminal or the live Drive turn).
       const q = b.name === 'AskUserQuestion' ? askUserQuestionCard(b, true) : null;
       if (q) out.push(q);
-      else {
-        const toolName = String(b.name ?? 'tool');
-        const semantic = claudeToolSemantic(toolName, b.input, undefined, { hasResult: false });
-        out.push({ type: 'tool-call', callId: String(b.id ?? ''), toolName, toolClass: claudeToolDisplayClass(toolName), args: b.input, ...(semantic ? { semantic } : {}) });
-      }
+      else out.push(claudeToolCallMessage(b));
     } else if (b?.type === 'image') {
       const art = inlineImageArtifact(b, uuid, i); // an assistant-emitted inline image → render it
       if (art) out.push(art);
@@ -5944,9 +5956,10 @@ function mapAssistant(
   });
 
   // token-count ONCE per message.id (usage is byte-identical on every line of a multi-line turn).
+  // A virtual call row's all-zero usage is no model call ({@link claudeVirtualCallRow}).
   const id = messageId(ln);
   const u = msg.usage;
-  if (id && u && typeof u === 'object' && !seenTokenIds.has(id)) {
+  if (id && u && typeof u === 'object' && !seenTokenIds.has(id) && !claudeVirtualCallRow(ln)) {
     seenTokenIds.add(id);
     out.push({
       type: 'token-count',
@@ -6343,10 +6356,61 @@ function claudeToolSemantic(
   }
 }
 
+const CLAUDE_RESULT_ERRORS_MAX = 600;
+
+/** A failed run's `errors` as one line: the non-empty entries joined, bounded. */
+function claudeResultErrors(errors: unknown): string | undefined {
+  if (!Array.isArray(errors)) return undefined;
+  const text = errors
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map((entry) => entry.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('; ');
+  if (!text) return undefined;
+  return text.length > CLAUDE_RESULT_ERRORS_MAX ? `${text.slice(0, CLAUDE_RESULT_ERRORS_MAX - 1)}…` : text;
+}
+
+/** One `tool_use` block as a tool card, the same on the live stream and in a transcript. */
+function claudeToolCallMessage(b: any): Extract<AgentMessage, { type: 'tool-call' }> {
+  const toolName = String(b.name ?? 'tool');
+  const semantic = claudeToolSemantic(toolName, b.input, undefined, { hasResult: false });
+  const title = claudeScriptTitle(toolName, b.input);
+  return {
+    type: 'tool-call',
+    callId: String(b.id ?? ''),
+    toolName,
+    ...(title ? { title } : {}),
+    toolClass: claudeToolDisplayClass(toolName),
+    args: b.input,
+    ...(semantic ? { semantic } : {}),
+  };
+}
+
+const CLAUDE_SCRIPT_TOOLS = new Set(['REPL', 'Eval']);
+const CLAUDE_SCRIPT_TITLE_MAX = 160;
+
+/**
+ * The title of a Code Mode script card: the model's own one-line `description` of the script.
+ *
+ * Code Mode's script tool is `REPL`; Claude Code also accepts `Eval` for it. Its input is `code`
+ * and, when the model wrote one, `description`. Claude Code 2.1.332 recorded a description on the
+ * script call of a `-p` run and none on an interactive one, so a card without one keeps the plain
+ * tool name. Each tool the script calls is written as its own call and result, and has its own card.
+ */
+function claudeScriptTitle(toolName: string, input: unknown): string | undefined {
+  if (!CLAUDE_SCRIPT_TOOLS.has(toolName) || !input || typeof input !== 'object') return undefined;
+  const description = (input as { description?: unknown }).description;
+  if (typeof description !== 'string') return undefined;
+  const line = description.replace(/\s+/g, ' ').trim();
+  if (!line) return undefined;
+  return line.length > CLAUDE_SCRIPT_TITLE_MAX ? `${line.slice(0, CLAUDE_SCRIPT_TITLE_MAX - 1)}…` : line;
+}
+
 /** Claude owns this native-name mapping; clients consume only the canonical semantic class. */
 function claudeToolDisplayClass(toolName: string): ToolDisplayClass {
   const name = String(toolName || '').toLowerCase();
-  if (/^(bash|shell|exec|monitor|agent|workflow)$/.test(name)) return 'execute';
+  // `repl` and `eval`: Code Mode's script tool, which runs code that calls the other tools.
+  if (/^(bash|shell|exec|monitor|agent|workflow|repl|eval)$/.test(name)) return 'execute';
   if (/(^|__|[_-])(edit|write|patch|create|delete|move|rename)([_-]|$)/.test(name)) return 'edit';
   if (
     /^(read|grep|glob|ls|webfetch|websearch|toolsearch|skill|tasklist|taskget|cronlist)$/.test(name)
@@ -6580,8 +6644,32 @@ function mapSystem(ln: any): AgentMessage[] {
     const msg = typeof ln.content === 'string' && ln.content ? ln.content : 'API error';
     return [{ type: 'error', message: oneLine(msg) }];
   }
+  if (sub === 'session_writes_lost') return [{ type: 'error', message: claudeWritesLostMessage(ln) }];
   // turn_duration / stop_hook_summary / away_summary / local_command / scheduled_task_fire → skip
   return [];
+}
+
+/**
+ * The error for Claude Code's `session_writes_lost`: a run that could not save part of its transcript,
+ * or its changes to `~/.claude.json`, because the disk or the quota was full.
+ *
+ * Only a `-p` run with stream-json output sends it, on stdout as the run exits, so it reaches a
+ * Take over session and never a transcript. Measured on Claude Code 2.1.332 with the session's
+ * folder on a full disk: `{error_code:"ENOSPC", lost:["transcript"], transcript_session_ids:[…]}`,
+ * after the turn's `result`. The schema adds `EDQUOT` and `global_config`, and says more may come.
+ */
+function claudeWritesLostMessage(ln: any): string {
+  const lost: unknown[] = Array.isArray(ln.lost) ? ln.lost : [];
+  const transcript = lost.includes('transcript');
+  const what = [
+    ...(transcript ? ["this session's transcript"] : []),
+    ...(lost.includes('global_config') ? ['its settings (~/.claude.json)'] : []),
+  ];
+  const why = ln.error_code === 'EDQUOT' ? 'the disk quota is used up (EDQUOT)'
+    : ln.error_code === 'ENOSPC' ? 'the disk is full (ENOSPC)'
+    : 'a write failed';
+  return `Claude Code could not save all of ${what.length > 0 ? what.join(' or ') : 'its files'} because ${why}.`
+    + (transcript ? ' If this session is resumed, part of the conversation may be missing.' : '');
 }
 
 /**
@@ -6743,7 +6831,7 @@ export class ClaudeRuntimeTracker {
       return this.close('cancelled', completedAt);
     }
     if (mapped.some((m) => m.type === 'error')) return this.close('error', completedAt);
-    const stopStatus = ln?.type === 'assistant' ? claudeStopRunStatus(ln?.message?.stop_reason) : undefined;
+    const stopStatus = ln?.type === 'assistant' && !claudeVirtualCallRow(ln) ? claudeStopRunStatus(ln?.message?.stop_reason) : undefined;
     if (stopStatus) {
       const run = this.current!;
       const out = this.close(stopStatus, completedAt);
@@ -6787,7 +6875,9 @@ export class ClaudeRuntimeTracker {
   }
 
   private accumulateTokens(ln: any): void {
-    if (!this.current) return;
+    // A virtual call row's all-zero usage is no model call ({@link claudeVirtualCallRow}): it gives a
+    // run no token total of its own.
+    if (!this.current || claudeVirtualCallRow(ln)) return;
     const id = ln?.message?.id;
     const u = ln?.message?.usage;
     if (typeof id !== 'string' || !id || !u || typeof u !== 'object' || this.tokenSeen.has(id)) return;
@@ -8520,6 +8610,17 @@ type ClaudeAuthorityTail =
 
 const claudeTurnAuthorityCache = new Map<string, ClaudeTurnAuthorityEntry>();
 
+/**
+ * A call Claude Code wrote on the model's behalf while a tool was running: an assistant row marked
+ * `isVirtual` whose model is `<synthetic>`. Code Mode writes each call a script makes this way, paired
+ * with an `isVirtual` result row. Measured on Claude Code 2.1.332 (interactive and `-p`): its
+ * `stop_reason` is a placeholder `stop_sequence` and its usage is all zero. It is not the model's
+ * reply, so it never ends the turn and is not a model call; its tool call is still a card.
+ */
+function claudeVirtualCallRow(line: any): boolean {
+  return line?.type === 'assistant' && line.isVirtual === true && line.message?.model === '<synthetic>';
+}
+
 function claudeStopRunStatus(stopReason: unknown): 'done' | 'error' | undefined {
   if (typeof stopReason !== 'string' || !stopReason) return undefined;
   if (stopReason === 'tool_use' || stopReason === 'pause_turn') return undefined;
@@ -8563,7 +8664,7 @@ function claudeTaskNotificationNotice(line: any): AgentMessage {
 
 function claudeLineTurnAuthority(line: any): Exclude<ClaudeTranscriptTurnAuthority, 'unknown'> | undefined {
   if (line.type === 'assistant') {
-    if (line.isApiErrorMessage || claudeStopRunStatus(line.message?.stop_reason)) return 'terminal';
+    if (line.isApiErrorMessage || (!claudeVirtualCallRow(line) && claudeStopRunStatus(line.message?.stop_reason))) return 'terminal';
     const content = line.message?.content;
     if (line.message && (Array.isArray(content) ? content.length > 0 : content != null)) return 'active';
     return undefined;

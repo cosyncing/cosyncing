@@ -1234,6 +1234,47 @@ async function main(): Promise<void> {
       JSON.stringify(h.msgs.filter((m: any) => m.type === 'status')));
     await h.conn.close();
   }
+
+  // ── a run Claude Code ends without a reply says why ─────────────────────────────────────
+  // Both frames are Claude Code 2.1.332's own, captured from a scratch `-p` stream-json child
+  // (2026-12-02); only the long usage block of the first is shortened to its zero counts.
+  {
+    // Resuming a session started in Code Mode, in a run without Code Mode: refused before any model
+    // call, with the reason only in `errors`.
+    const refused = {
+      type: 'result', subtype: 'error_during_execution', duration_ms: 0, duration_api_ms: 0, is_error: true, num_turns: 0,
+      stop_reason: null, session_id: '1c6545f1-970c-4d49-92a0-cb7a2a7754fe', total_cost_usd: 0,
+      usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0, iterations: [] },
+      modelUsage: {}, permission_denials: [], uuid: 'c7ae4602-afb3-49de-816d-8029123684a7',
+      errors: ["Failed to resume session: This session was started in Code Mode (experimental), which is off in this run, so it can't be resumed. To resume it, set CLAUDE_CODE_EXPERIMENTAL_CODE_MODE to 1 in the env block of --settings (the Agent SDK's settings option)."],
+      result_index: 0,
+    };
+    const h = newConn();
+    (h.conn as any).handleEvent(refused);
+    const errors = h.msgs.filter((m: any) => m.type === 'error') as any[];
+    check('a run refused before any model call shows its reason as one error',
+      errors.length === 1 && errors[0].message === refused.errors[0],
+      JSON.stringify(errors));
+    // An aborted run shows no error, as in Claude Code's own engine. The captured aborted results
+    // above carry no `errors`; these are given an entry so the check proves the abort is what
+    // keeps them quiet. `aborted_elsewhere` is no reason a capture showed: it stands for any other
+    // `aborted_*` a later build adds.
+    for (const reason of ['aborted_streaming', 'aborted_tools', 'aborted_elsewhere']) {
+      h.msgs.length = 0;
+      (h.conn as any).handleEvent({ type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: reason, errors: ['an entry added for this check'] });
+      check(`an aborted run shows no error (${reason})`, !h.msgs.some((m: any) => m.type === 'error'), JSON.stringify(h.msgs));
+    }
+
+    // The run's transcript folder was full: sent after the turn's `result`, as the child exits.
+    h.msgs.length = 0;
+    (h.conn as any).handleEvent({ type: 'system', subtype: 'session_writes_lost', error_code: 'ENOSPC', lost: ['transcript'], transcript_session_ids: ['fe20a544-c651-45ba-9b52-151a74cf42ae'], uuid: 'bb64d77b-44fe-4d5f-9527-94e82b3677de', session_id: 'fe20a544-c651-45ba-9b52-151a74cf42ae' });
+    const lost = h.msgs.filter((m: any) => m.type === 'error') as any[];
+    check('lost transcript writes show one error naming the full disk',
+      lost.length === 1
+        && lost[0].message === "Claude Code could not save all of this session's transcript because the disk is full (ENOSPC). If this session is resumed, part of the conversation may be missing.",
+      JSON.stringify(lost));
+    await h.conn.close();
+  }
 }
 
 await main().catch((e) => check('test threw', false, String(e)));

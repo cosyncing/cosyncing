@@ -81,6 +81,11 @@ const INTENDED_CALLS = [
   '$.session.cwd',
   '$.session.id',
   '$.session.surfaces',
+  // The context window Claude measures the session against, and the last call's count, read after
+  // each registration and each main turn. The build's own figures, which a transcript cannot give
+  // (a configured compaction window is recorded nowhere else). Only those two numbers are sent; the
+  // rate limits and cost the same reading carries stay in the terminal.
+  '$.session.usage',
   '$.session.version',
   '$.turn.abort',
   '$.ui.invalidate',

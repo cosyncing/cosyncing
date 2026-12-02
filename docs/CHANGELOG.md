@@ -53,6 +53,15 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   model usage.
 - omp 19.1.0: a prompt sent while a turn runs is accepted as soon as omp
   queues it.
+- Claude Code: a transcript export leaves out the records that name the
+  account and organization a session runs under, and Claude's per-request
+  journals. Where other records repeat the account e-mail address or an
+  organization id, the value is replaced. A line that is not a complete record,
+  such as the last line of a session still being written, is left out.
+- Claude Code true sync: the context meter divides by the window Claude Code
+  reports for the session, read after each turn, so a session on the 200k
+  window (`CLAUDE_CODE_DISABLE_1M_CONTEXT`) no longer shows against 1M. Only
+  the window and the count leave the terminal.
 
 ### Fixed
 
@@ -81,6 +90,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   from its `model` id keeps Drive; before, Resume was refused. The title Grok
   generates after the first prompt replaces the session title while the app
   drives it, unless you named the session when you created it.
+- Claude Code's experimental Code Mode: a session stays Working until the model
+  answers, instead of turning idle when a script calls its first tool. Each
+  script is a card, titled with the model's description of it when the model
+  gave one, and each tool call the script makes has its own card.
+- Claude Code: Take over shows Claude Code's reason when it ends a turn without
+  a reply, such as refusing to resume a session started in Code Mode, and says
+  when Claude Code could not save part of the transcript because the disk was
+  full.
 
 ## 0.9.0 — 2026-11-27
 

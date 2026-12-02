@@ -1,0 +1,42 @@
+{
+  "history": [
+    {"type":"user-message","text":"Use the REPL tool to run one short script that prints the result of 2+2 and lists the files in the current directory. Then reply with the single word DONE.","key":"queued:2026-12-02T13:58:48.109Z:155","queued":true,"sentAt":1796219928109},
+    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:queued:2026-12-02T13:58:48.109Z:155","turnId":"queued:2026-12-02T13:58:48.109Z:155","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"running","startedAt":1796219928109,"source":"claude-transcript"},
+    {"type":"user-message","text":"Use the REPL tool to run one short script that prints the result of 2+2 and lists the files in the current directory. Then reply with the single word DONE.","key":"queued:2026-12-02T13:58:48.109Z:155","turnId":"5b754d41-b4c3-4850-8dc9-93c70d96150b","sentAt":1796219928185},
+    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:queued:2026-12-02T13:58:48.109Z:155","turnId":"queued:2026-12-02T13:58:48.109Z:155","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"cancelled","startedAt":1796219928109,"source":"claude-transcript"},
+    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:5b754d41-b4c3-4850-8dc9-93c70d96150b","turnId":"5b754d41-b4c3-4850-8dc9-93c70d96150b","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"running","startedAt":1796219928185,"source":"claude-transcript"}
+  ],
+  "live": [
+    {"type":"metadata-update","key":"sessionInfo","value":{"model":"claude-opus-5-5","currentModel":{"providerID":"anthropic","modelID":"claude-opus-5-5","label":"Opus 5.5"}}},
+    {"type":"tool-call","callId":"toolu_01Fwsc69QFspup6yA1Pt7URo","toolName":"REPL","title":"Print 2+2 and list directory files","toolClass":"execute","args":{"code":"log(2+2); (await $`ls -la`.text())","description":"Print 2+2 and list directory files"}},
+    {"type":"token-count","input":2,"output":96,"cacheRead":0,"cacheWrite":15230},
+    {"type":"metadata-update","key":"contextUsage","value":{"used":15232,"max":1000000}},
+    {"type":"tool-result","callId":"toolu_01Fwsc69QFspup6yA1Pt7URo","toolName":"REPL","toolClass":"execute","isError":false,"result":"<repl-output>\n<tools-used-before-summary>Bash</tools-used-before-summary>\n<log>4</log>\n<result>total 8\ndrwxr-xr-x 2 user user 4096 Dec  2 21:58 .\ndrwxr-xr-x 6 user user 4096 Dec  2 21:58 ..</result>\n</repl-output>"},
+    {"type":"tool-call","callId":"toolu_cc_c0909acefb744fb5b4291975b92d23f0","toolName":"Bash","toolClass":"execute","args":{"command":"ls -la"},"semantic":{"kind":"command","command":"ls -la","state":"running"}},
+    {"type":"tool-result","callId":"toolu_cc_c0909acefb744fb5b4291975b92d23f0","toolName":"Bash","toolClass":"execute","semantic":{"kind":"command","command":"ls -la","state":"completed","stdout":{"text":"total 8\ndrwxr-xr-x 2 user user 4096 Dec  2 21:58 .\ndrwxr-xr-x 6 user user 4096 Dec  2 21:58 ..","totalBytes":94}},"isError":false,"result":""},
+    {"type":"model-output","text":"DONE","final":true,"key":"claude:msg_011Chd22Q2h5QspKaedLEiUa:0:t"},
+    {"type":"token-count","input":2,"output":5,"cacheRead":15230,"cacheWrite":1980},
+    {"type":"metadata-update","key":"contextUsage","value":{"used":17212,"max":1000000}},
+    {"type":"status","status":"idle"},
+    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:5b754d41-b4c3-4850-8dc9-93c70d96150b","turnId":"5b754d41-b4c3-4850-8dc9-93c70d96150b","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","assistantMessageKey":"claude:msg_011Chd22Q2h5QspKaedLEiUa:0:t","status":"done","startedAt":1796219928185,"completedAt":1796219931465,"totalRuntimeMs":3280,"tokens":{"input":4,"output":101,"cacheRead":15230,"cacheWrite":17210},"source":"claude-transcript"},
+    {"type":"metadata-update","key":"runtimeTotals","value":{"totalRuntimeMs":3280,"turnCount":1,"updatedAt":1796219931465,"source":"claude-transcript"}}
+  ],
+  "replay": [
+    {"type":"user-message","text":"Use the REPL tool to run one short script that prints the result of 2+2 and lists the files in the current directory. Then reply with the single word DONE.","key":"queued:2026-12-02T13:58:48.109Z:155","queued":true,"sentAt":1796219928109},
+    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:queued:2026-12-02T13:58:48.109Z:155","turnId":"queued:2026-12-02T13:58:48.109Z:155","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"running","startedAt":1796219928109,"source":"claude-transcript"},
+    {"type":"user-message","text":"Use the REPL tool to run one short script that prints the result of 2+2 and lists the files in the current directory. Then reply with the single word DONE.","key":"queued:2026-12-02T13:58:48.109Z:155","turnId":"5b754d41-b4c3-4850-8dc9-93c70d96150b","sentAt":1796219928185},
+    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:queued:2026-12-02T13:58:48.109Z:155","turnId":"queued:2026-12-02T13:58:48.109Z:155","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"cancelled","startedAt":1796219928109,"source":"claude-transcript"},
+    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:5b754d41-b4c3-4850-8dc9-93c70d96150b","turnId":"5b754d41-b4c3-4850-8dc9-93c70d96150b","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"running","startedAt":1796219928185,"source":"claude-transcript"},
+    {"type":"tool-call","callId":"toolu_01Fwsc69QFspup6yA1Pt7URo","toolName":"REPL","title":"Print 2+2 and list directory files","toolClass":"execute","args":{"code":"log(2+2); (await $`ls -la`.text())","description":"Print 2+2 and list directory files"}},
+    {"type":"token-count","input":2,"output":96,"cacheRead":0,"cacheWrite":15230},
+    {"type":"metadata-update","key":"contextUsage","value":{"used":15232,"max":1000000}},
+    {"type":"tool-result","callId":"toolu_01Fwsc69QFspup6yA1Pt7URo","toolName":"REPL","toolClass":"execute","isError":false,"result":"<repl-output>\n<tools-used-before-summary>Bash</tools-used-before-summary>\n<log>4</log>\n<result>total 8\ndrwxr-xr-x 2 user user 4096 Dec  2 21:58 .\ndrwxr-xr-x 6 user user 4096 Dec  2 21:58 ..</result>\n</repl-output>"},
+    {"type":"tool-call","callId":"toolu_cc_c0909acefb744fb5b4291975b92d23f0","toolName":"Bash","toolClass":"execute","args":{"command":"ls -la"},"semantic":{"kind":"command","command":"ls -la","state":"running"}},
+    {"type":"tool-result","callId":"toolu_cc_c0909acefb744fb5b4291975b92d23f0","toolName":"Bash","toolClass":"execute","semantic":{"kind":"command","command":"ls -la","state":"completed","stdout":{"text":"total 8\ndrwxr-xr-x 2 user user 4096 Dec  2 21:58 .\ndrwxr-xr-x 6 user user 4096 Dec  2 21:58 ..","totalBytes":94}},"isError":false,"result":""},
+    {"type":"model-output","text":"DONE","final":true,"key":"claude:msg_011Chd22Q2h5QspKaedLEiUa:0:t"},
+    {"type":"token-count","input":2,"output":5,"cacheRead":15230,"cacheWrite":1980},
+    {"type":"metadata-update","key":"contextUsage","value":{"used":17212,"max":1000000}},
+    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:5b754d41-b4c3-4850-8dc9-93c70d96150b","turnId":"5b754d41-b4c3-4850-8dc9-93c70d96150b","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","assistantMessageKey":"claude:msg_011Chd22Q2h5QspKaedLEiUa:0:t","status":"done","startedAt":1796219928185,"completedAt":1796219931465,"totalRuntimeMs":3280,"tokens":{"input":4,"output":101,"cacheRead":15230,"cacheWrite":17210},"source":"claude-transcript"},
+    {"type":"metadata-update","key":"runtimeTotals","value":{"totalRuntimeMs":3280,"turnCount":1,"updatedAt":1796219931465,"source":"claude-transcript"}}
+  ]
+}

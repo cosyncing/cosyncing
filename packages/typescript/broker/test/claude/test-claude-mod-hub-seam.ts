@@ -105,6 +105,10 @@ interface HubStackOptions {
    * mod's cards is re-attached through the adapter on a registration and on a card it cannot draw.
    */
   upgradeSeats?: boolean;
+  /** What the terminal's `$.session.usage()` answers. Absent, the build has no such call. */
+  sessionUsage?: () => unknown;
+  /** The model the session row names, as discovery reads it from the transcript. */
+  model?: string;
 }
 
 /** Whether a connection is a seat in a mod sync: one that can draw the mod's cards. The runtime's test. */
@@ -161,7 +165,10 @@ async function hubStack(label: string, options: HubStackOptions = {}): Promise<H
     { type: 'permission-mode', permissionMode: 'default' },
   ].map((row) => JSON.stringify(row)).join('\n') + '\n');
   const hubId = claudeSessionId(transcript);
-  const info = (): SessionInfo => ({ id: hubId, nativeId: sessionId, tool: 'claude', status: 'idle', attachMode: 'observe', cwd: '/work', title: label } as unknown as SessionInfo);
+  const info = (): SessionInfo => ({
+    id: hubId, nativeId: sessionId, tool: 'claude', status: 'idle', attachMode: 'observe', cwd: '/work', title: label,
+    ...(options.model ? { model: options.model, currentModel: { providerID: 'anthropic', modelID: options.model } } : {}),
+  } as unknown as SessionInfo);
 
   let service!: ClaudeModService;
   // cosyncing's own true-sync switch, read on every gate check and on every poll reply.
@@ -182,6 +189,8 @@ async function hubStack(label: string, options: HubStackOptions = {}): Promise<H
     turnEndedAt: () => service.turnEndedAt(sessionId),
     // The cards still open, for a seat that opens after they were drawn: the runtime's bridge.
     openCards: () => service.openCards(sessionId),
+    // Claude's latest reading of the context, for a seat that opens between two reports: the same.
+    contextUsage: () => service.contextUsage(sessionId),
     ...(options.turnEndGraceMs !== undefined ? { turnEndGraceMs: options.turnEndGraceMs } : {}),
   });
   const registry = new AgentRegistry();
@@ -231,6 +240,7 @@ async function hubStack(label: string, options: HubStackOptions = {}): Promise<H
     env,
     // Claude's own picker stays open beneath a question until a test answers it at the "keyboard".
     openPicker: true,
+    ...(options.sessionUsage ? { sessionUsage: options.sessionUsage } : {}),
     beforeFetch: async (sent) => {
       if (sent.route === 'register') await registrationGate;
     },
@@ -377,6 +387,105 @@ async function workingStatusSection(): Promise<void> {
     s.hub.liveSnapshot().find((row) => row.info.id === s.hubId)?.status === 'idle'
       && s.liveFrames.some((f) => f.message.type === 'status' && f.message.status === 'idle')
       && s.liveSessions.at(-1)?.status === 'idle');
+  await s.close();
+}
+
+// ── The synced meter divides by the window Claude itself reports ────────────────────────────────
+/** One assistant line of a model call, with the usage Claude records for it. */
+function modelCall(uuid: string, messageId: string, model: string, usage: Record<string, number>): Record<string, unknown> {
+  return {
+    type: 'assistant', uuid, isSidechain: false, timestamp: new Date().toISOString(),
+    message: { id: messageId, role: 'assistant', model, content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn', usage },
+  };
+}
+const meterReadings = (frames: Received[], from = 0) => frames.slice(from)
+  .filter((f) => f.message.type === 'metadata-update' && f.message.key === 'contextUsage')
+  .map((f) => (f.message as { value?: { used?: number; max?: number } }).value);
+
+async function contextWindowSection(): Promise<void> {
+  // `$.session.usage()` in the build's own shape (2.1.288 through 2.1.332). Opus 5.5 runs at 1M, and
+  // with `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` Claude Code 2.1.330 measures it against 200,000, which the
+  // transcript does not record. The count is the call's input with its cache reads and writes.
+  let usage: unknown;
+  const s = await hubStack('ctx-window', { sessionUsage: () => usage, model: 'claude-opus-5-5' });
+  check('context window seam: a session with no count yet reports nothing',
+    !s.mod.record.requests.some((r) => r.route === 'event' && r.body.kind === 'context.usage'));
+
+  await startTurn(s, 'turn-ctx', 'u-ctx', [modelCall('a-ctx-1', 'msg_ctx_1', 'claude-opus-5-5', {
+    input_tokens: 2, cache_creation_input_tokens: 780, cache_read_input_tokens: 22592, output_tokens: 5,
+  })]);
+  check('context window seam: before Claude reports, the meter divides by the window the model implies',
+    await until(() => meterReadings(s.liveFrames).some((v) => v?.used === 23374 && v?.max === 1_000_000)),
+    JSON.stringify(meterReadings(s.liveFrames)));
+
+  usage = {
+    startedAt: new Date().toISOString(),
+    context: { tokens: 23374, window: 200_000, percent: 12 },
+    rateLimits: [{ kind: 'five_hour', percentUsed: 4, resetsAt: new Date(Date.now() + 3_600_000).toISOString() }],
+    cost: { usd: 0.0312 },
+  };
+  const before = s.liveFrames.length;
+  await s.mod.fire('turn.complete', { turnId: 'turn-ctx', answer: 'Done.', durationMs: 300, isAborted: false });
+  check('context window seam: after the turn, the synced meter divides by the window Claude reported',
+    await until(() => meterReadings(s.liveFrames, before).some((v) => v?.used === 23374 && v?.max === 200_000)),
+    JSON.stringify(meterReadings(s.liveFrames, before)));
+  const reported = s.mod.record.requests.filter((r) => r.route === 'event' && r.body.kind === 'context.usage');
+  check('context window seam: the mod tells the broker the window and the count, and nothing else',
+    reported.length === 1 && JSON.stringify(reported[0]!.body.detail) === JSON.stringify({ window: 200_000, tokens: 23374 }),
+    JSON.stringify(reported.map((r) => r.body)));
+
+  // The next call of the same model, read from the transcript alone, keeps Claude's window.
+  await startTurn(s, 'turn-ctx-2', 'u-ctx-2', [modelCall('a-ctx-2', 'msg_ctx_2', 'claude-opus-5-5', {
+    input_tokens: 2, cache_creation_input_tokens: 410, cache_read_input_tokens: 23372, output_tokens: 7,
+  })]);
+  check('context window seam: a later call of that model is divided by the same window',
+    await until(() => meterReadings(s.liveFrames).some((v) => v?.used === 23784 && v?.max === 200_000))
+      && !meterReadings(s.liveFrames).some((v) => v?.used === 23784 && v?.max === 1_000_000),
+    JSON.stringify(meterReadings(s.liveFrames)));
+
+  // A tab opened now has not heard a report: it starts from the broker's last one.
+  const plain = await s.attachPlain();
+  const plainHistory = await plain.managed.conn.getHistory();
+  const lastInHistory = meterReadings(plainHistory.map((message) => ({ at: 0, message } as Received))).at(-1);
+  check('context window seam: a tab opened later reads the same window from its history',
+    lastInHistory?.max === 200_000 && lastInHistory?.used === 23784, JSON.stringify(lastInHistory));
+
+  // `/model` in the terminal, to the `[1m]` variant of the same model, written as the command row the
+  // Drive model-switch checks use. The transcript names the same model id after it, so the 200k Claude
+  // reported before no longer says which window applies: until Claude reports again, the meter divides
+  // by the window the model implies rather than holding a larger call at 200k of 200k.
+  const beforeSwitch = s.liveFrames.length;
+  s.write({
+    type: 'user', uuid: 'u-ctx-model', parentUuid: null, isSidechain: false, timestamp: new Date().toISOString(),
+    message: { role: 'user', content: '<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>opus[1m]</command-args>' },
+  });
+  await startTurn(s, 'turn-ctx-3', 'u-ctx-3', [modelCall('a-ctx-3', 'msg_ctx_3', 'claude-opus-5-5', {
+    input_tokens: 2, cache_creation_input_tokens: 1000, cache_read_input_tokens: 249_000, output_tokens: 7,
+  })]);
+  check('context window seam: after /model, a call is not divided by the window reported before it',
+    await until(() => meterReadings(s.liveFrames, beforeSwitch).some((v) => v?.used === 250_002 && v?.max === 1_000_000))
+      && !meterReadings(s.liveFrames, beforeSwitch).some((v) => v?.max === 200_000),
+    JSON.stringify(meterReadings(s.liveFrames, beforeSwitch)));
+
+  // The terminal registers again on the session, as a reload or a resume in a new terminal does.
+  // That process may run under another window, and Claude has not counted in it yet: its reading has
+  // a window and no count, so its mod reports nothing. The broker keeps none of the old one for it.
+  const kept = s.service.contextUsage(s.sessionId);
+  s.mod.kill();
+  const again = await loadMod('ctx-window-2', {
+    sessionId: s.sessionId,
+    env: s.env,
+    sessionUsage: () => ({ startedAt: new Date().toISOString(), context: { window: 1_000_000 }, rateLimits: [], cost: { usd: 0 } }),
+  });
+  cleanups.push(() => again.kill());
+  (again.exports.tuneForTest as (o: Record<string, unknown>) => void)({ backoffMs: [100, 200, 300], pollWaitMs: 300 });
+  await again.fire('session.start', { cwd: '/work', surface: 'terminal', isInteractive: true });
+  const registered = await until(() => again.record.requests.some((r) => r.route === 'poll'));
+  check('context window seam: a new registration starts from no reading of the context',
+    kept?.window === 200_000 && registered
+      && !again.record.requests.some((r) => r.route === 'event' && r.body.kind === 'context.usage')
+      && s.service.contextUsage(s.sessionId) === undefined,
+    JSON.stringify({ kept, registered, after: s.service.contextUsage(s.sessionId) ?? null }));
   await s.close();
 }
 
@@ -1388,6 +1497,7 @@ try {
   } else {
     if (section) throw new Error(`Unknown section: ${section}`);
     await workingStatusSection();
+    await contextWindowSection();
     await appStopSection();
     await terminalCancelSection();
     await questionIdentitySection();

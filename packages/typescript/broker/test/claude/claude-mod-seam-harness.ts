@@ -65,6 +65,11 @@ export interface LoadModOptions {
   version?: string;
   /** What `$.session.append` answers. Default: a stored row. */
   appendResult?: () => unknown;
+  /**
+   * What `$.session.usage()` answers. Absent, the handle has no such call, which is what a build
+   * without it gives the mod.
+   */
+  sessionUsage?: () => unknown;
   /** What `$.prompt.submit` answers, or throws. Default: accepted. */
   promptSubmit?: (input: { text?: string; asUser?: boolean }) => unknown;
   /**
@@ -333,6 +338,7 @@ export async function loadMod(label: string, options: LoadModOptions): Promise<M
       version: async () => ({ base: options.version ?? '2.1.289', version: options.version ?? '2.1.289' }),
       cwd: async () => options.cwd ?? '/',
       surfaces: async () => [options.surface ?? 'terminal'],
+      ...(options.sessionUsage ? { usage: async () => options.sessionUsage!() } : {}),
       append: async (message: unknown) => {
         record.appends.push(message);
         return options.appendResult ? options.appendResult() : { uuid: `row-${record.appends.length}` };

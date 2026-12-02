@@ -840,6 +840,18 @@ try {
       sentPrompt.ok && messaged.present && await gone(messaged.id) && await until(() => deadReported.includes(messaged.id), 2_000)
         && deadReported.filter((id) => id === messaged.id).length === 1,
       JSON.stringify({ sentPrompt, deliveredAfterMs: Date.now() - deliveredAt, deadReported }));
+
+    // A terminal whose mod reported Claude's reading of the context, killed: no `session.end` comes
+    // to drop the reading. A terminal resumed later on the session may run under another window, so
+    // a seat opened before its own first report must not start from the dead one's.
+    const counted = await terminal(true);
+    following.noteModEvent({ sessionId: counted.id, kind: 'context.usage', detail: { window: 200_000, tokens: 23_374 } });
+    const readingKept = following.contextUsage(counted.id);
+    await kill(counted.child);
+    check('a dead terminal\'s context reading goes with its row',
+      counted.present && readingKept?.window === 200_000 && readingKept.tokens === 23_374
+        && await gone(counted.id) && following.contextUsage(counted.id) === undefined,
+      JSON.stringify({ present: counted.present, readingKept, after: following.contextUsage(counted.id) ?? null }));
     following.close();
   }
 
