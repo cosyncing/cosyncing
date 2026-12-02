@@ -59,9 +59,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   organization id, the value is replaced. A line that is not a complete record,
   such as the last line of a session still being written, is left out.
 - Claude Code true sync: the context meter divides by the window Claude Code
-  reports for the session, read after each turn. It follows a `[1m]` model,
-  `CLAUDE_CODE_DISABLE_1M_CONTEXT` and a configured compaction window. Only the
-  window and the count leave the terminal.
+  reports for the session, read after each turn. It follows a `[1m]` model and
+  `CLAUDE_CODE_DISABLE_1M_CONTEXT`. Only the window and the count leave the
+  terminal.
 
 ### Fixed
 

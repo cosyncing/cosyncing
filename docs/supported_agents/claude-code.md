@@ -56,8 +56,8 @@ session. That window follows a `[1m]` model name,
 `CLAUDE_CODE_DISABLE_1M_CONTEXT`, and a configured compaction window. A
 stopped turn keeps the previous reading until Claude Code counts again. In
 [true sync](claude-true-sync.md), the mod reads the same window from Claude
-Code after each turn, and when the terminal connects to a session Claude has
-already counted, and the meter divides by it from then on. In Observe mode, in
+Code after each turn, and the meter divides by it from then on. The first
+reading follows Claude Code's first count in the session. In Observe mode, in
 true sync before that first reading, and on an older Claude Code in Take over,
 the meter uses this order for the window instead:
 
