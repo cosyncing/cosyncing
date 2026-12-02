@@ -1675,13 +1675,17 @@ class OpenCodeObserveConnection implements SessionConnection {
   }
 }
 
+/** A started `opencode run` turn. */
+type OpenCodeRunLaunch = { proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>; startedAt: number; turnId: string; userKey: string };
+
 class OpenCodeRunConnection extends OpenCodeObserveConnection {
   private retiredForV2 = false;
   private running?: Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
   /** A turn is past the busy check and waiting on its launch gate; a second prompt is refused. */
   private launching = false;
   private closed = false;
-  /** The user stopped the running turn: the child's signal exit is that outcome, not a failure. */
+  /** The user stopped the turn, while it ran or while it was still launching: the child's signal
+   *  exit is that outcome, not a failure. */
   private stopRequested = false;
 
   constructor(
@@ -1703,11 +1707,18 @@ class OpenCodeRunConnection extends OpenCodeObserveConnection {
     if (this.retiredForV2) throw new NativeSessionUnresumableError('This V1 seat was replaced by the shared OpenCode service. Reopen the session to continue.');
     if (this.running || this.launching) throw new Error('OpenCode Drive is already running a turn for this session.');
     this.launching = true;
-    const { proc, startedAt, turnId, userKey } = await this.launchRun(input).finally(() => { this.launching = false; });
-    this.running = proc;
     this.stopRequested = false;
-    // Closed while the launch gate was being read: the turn must not outlive its connection.
-    if (this.closed) proc.kill();
+    let launched: OpenCodeRunLaunch;
+    try {
+      launched = await this.launchRun(input);
+    } finally {
+      this.launching = false;
+    }
+    const { proc, startedAt, turnId, userKey } = launched;
+    this.running = proc;
+    // Closed, or stopped, while the launch gate was being read: the turn must not outlive its
+    // connection, and a Stop the user already saw acknowledged must hold.
+    if (this.closed || this.stopRequested) proc.kill();
     let stderr = '';
     try {
       const stdoutP = this.consumeRunStdout(proc.stdout);
@@ -1749,9 +1760,7 @@ class OpenCodeRunConnection extends OpenCodeObserveConnection {
   }
 
   /** Checks the installed generation, announces the turn and starts `opencode run` for it. */
-  private async launchRun(input: PromptInput): Promise<{
-    proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>; startedAt: number; turnId: string; userKey: string;
-  }> {
+  private async launchRun(input: PromptInput): Promise<OpenCodeRunLaunch> {
     if (!opencodeAllowsV1(await opencodeGeneration(process.env, process.platform, this.bin))) {
       throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
     }
@@ -1811,7 +1820,12 @@ class OpenCodeRunConnection extends OpenCodeObserveConnection {
     if (name !== 'stop' && name !== 'abort') {
       throw new ControlRefusedError(`OpenCode private Drive does not support /${name}.`, 'command-unsupported');
     }
-    if (!this.running) return { notice: 'No private Drive turn is running.' };
+    if (!this.running) {
+      if (!this.launching) return { notice: 'No private Drive turn is running.' };
+      // The turn is announced but its child is not started yet: it is stopped as soon as it is.
+      this.stopRequested = true;
+      return { notice: 'Stopped the private Drive turn.' };
+    }
     this.stopRequested = true;
     this.running.kill();
     return { notice: 'Stopped the private Drive turn.' };
