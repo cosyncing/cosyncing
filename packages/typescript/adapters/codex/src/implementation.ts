@@ -163,6 +163,15 @@ const ROLLOUT_AUTHORITY_SAMPLE_BYTES = 1024;
 const ROLLOUT_AUTHORITY_CACHE_MAX = 8192;
 const ROLLOUT_SURFACE_SCAN_BYTES = 1024 * 1024;
 const LIVE_THREAD_CACHE_MS = 5000;
+/**
+ * How long a failed daemon read stands for the roster before the control socket is asked again.
+ *
+ * A success is reused for {@link LIVE_THREAD_CACHE_MS}, shorter than the roster's own cadence, and
+ * a failure was not kept at all, so every sweep dialled a dead or silent socket again: a silent one
+ * cost the RPC deadline twice (loaded ids and activity) per sweep. The memory speaks only for the
+ * socket file it failed against, and any answer the daemon gives ends it.
+ */
+export const CODEX_DAEMON_READ_FAILURE_RETRY_MS = 30_000;
 const CODEX_LOADED_ACTIVITY_MAX = 256;
 const CODEX_NATIVE_ACTIVITY_FAILURE_GRACE_MS = 10_000;
 const CODEX_SYNC_WATCH_MS = Math.max(250, Number(process.env.COSYNCING_CODEX_SYNC_WATCH_MS ?? 2500) || 2500);
@@ -285,6 +294,8 @@ export class CodexAdapter implements AgentBackend {
   private daemonListenerProbe: { socket: string; key: string; verdict: Promise<CodexRuntimeSocketListener> } | undefined;
   /** Bumped each time the daemon answers, so a probe that started before an answer records nothing. */
   private daemonAnswers = 0;
+  /** The last loaded-thread or activity read the daemon did not answer, against which socket file. */
+  private daemonReadFailure: { socket: string; key: string; at: number } | undefined;
   /** Connections this adapter handed out and that are still open, for the R0c.4 owner self-check.
    *  Bounded by the number of live owners; every connection removes itself on close. */
   private readonly openOwners = new Set<CodexRepairableOwner>();
@@ -419,6 +430,9 @@ export class CodexAdapter implements AgentBackend {
     /** Test seam, never set by the broker runtime: the clock an Observe history read measures its
      *  wait for a trailing answer's paired record on (default `Date.now`). */
     historySettleClock?: () => number;
+    /** Test seam, never set by the broker runtime: the clock a failed daemon read's memory ages on
+     *  (default `Date.now`). */
+    daemonReadClock?: () => number;
   } = {}) {}
 
   private reportAttachDiagnostic(diagnostic: CodexAttachDiagnostic): void {
@@ -1262,6 +1276,7 @@ export class CodexAdapter implements AgentBackend {
       () => {
         this.liveThreadCache = undefined;
         this.liveActivityCache = undefined;
+        this.daemonReadFailure = undefined;
       },
       this.options.goalPauseTurnWaitMs,
       (name) => this.resumeTitle(path, threadId, name),
@@ -1360,6 +1375,9 @@ export class CodexAdapter implements AgentBackend {
   private async liveLoadedThreadIds(): Promise<Set<string>> {
     if (!this.capabilities.supportsLiveAttach) return new Set();
     if (this.liveThreadCache && Date.now() - this.liveThreadCache.at < LIVE_THREAD_CACHE_MS) return this.liveThreadCache.ids;
+    // The daemon just failed to answer: the same answer as that failure gave, without dialling it
+    // again. A daemon proven gone already cleared the last-known set, so this is empty for it.
+    if (this.recentDaemonReadFailure()) return this.liveThreadCache?.ids ?? new Set();
     try {
       return await this.refreshLiveLoadedThreadIds();
     } catch (error) {
@@ -1384,7 +1402,13 @@ export class CodexAdapter implements AgentBackend {
    */
   private async refreshLiveLoadedThreadIds(purpose: 'publish' | 'decide' = 'publish'): Promise<Set<string>> {
     const epoch = this.createEpoch;
-    const ids = await (this.options.queryLoadedThreadIds ?? (() => queryCodexLoadedThreadIds(this.options.daemonProbeTimeoutMs)))();
+    let ids: Set<string>;
+    try {
+      ids = await (this.options.queryLoadedThreadIds ?? (() => queryCodexLoadedThreadIds(this.options.daemonProbeTimeoutMs)))();
+    } catch (error) {
+      this.noteDaemonReadFailure();
+      throw error;
+    }
     this.daemonAnswered();
     if (this.createSpanned(epoch)) {
       if (purpose === 'publish') throw new CodexUnsettledDaemonRead('Codex loaded threads were read while a create was in flight.');
@@ -1403,6 +1427,8 @@ export class CodexAdapter implements AgentBackend {
     if (this.liveActivityCache && Date.now() - this.liveActivityCache.at < LIVE_THREAD_CACHE_MS) {
       return this.liveActivityCache.activities;
     }
+    // As for the loaded set: a failure that still stands answers as that failure did.
+    if (this.recentDaemonReadFailure()) return this.activitiesAfterFailedRead();
     try {
       return await this.refreshLiveLoadedThreadActivities();
     } catch (error) {
@@ -1411,13 +1437,17 @@ export class CodexAdapter implements AgentBackend {
         this.liveActivityCache = undefined;
         return new Map();
       }
-      // A point-in-time native status failure is unknown. Preserve a recent successful snapshot;
-      // otherwise the rollout/process qualification below fails open rather than inventing Idle.
-      const previous = this.liveActivityCache;
-      return previous && Date.now() - previous.at <= CODEX_NATIVE_ACTIVITY_FAILURE_GRACE_MS
-        ? previous.activities
-        : new Map();
+      return this.activitiesAfterFailedRead();
     }
+  }
+
+  /** A point-in-time native status failure is unknown. Preserve a recent successful snapshot;
+   *  otherwise the rollout/process qualification fails open rather than inventing Idle. */
+  private activitiesAfterFailedRead(): Map<string, CodexThreadActivityStatus> {
+    const previous = this.liveActivityCache;
+    return previous && Date.now() - previous.at <= CODEX_NATIVE_ACTIVITY_FAILURE_GRACE_MS
+      ? previous.activities
+      : new Map();
   }
 
   private async refreshLiveLoadedThreadActivities(): Promise<Map<string, CodexThreadActivityStatus>> {
@@ -1425,7 +1455,13 @@ export class CodexAdapter implements AgentBackend {
     // from those fixtures; absence from this map means unknown, not Idle.
     if (this.options.queryLoadedThreadIds && !this.options.queryLoadedThreadActivities) return new Map();
     const epoch = this.createEpoch;
-    const rows = await (this.options.queryLoadedThreadActivities ?? (() => queryCodexLoadedThreadActivitiesStrict(this.options.daemonProbeTimeoutMs)))();
+    let rows: CodexLoadedThreadActivity[];
+    try {
+      rows = await (this.options.queryLoadedThreadActivities ?? (() => queryCodexLoadedThreadActivitiesStrict(this.options.daemonProbeTimeoutMs)))();
+    } catch (error) {
+      this.noteDaemonReadFailure();
+      throw error;
+    }
     this.daemonAnswered();
     // Activity of a thread a create holds only until it releases it is no more settled than its
     // being loaded (see refreshLiveLoadedThreadIds).
@@ -1439,6 +1475,32 @@ export class CodexAdapter implements AgentBackend {
   private daemonAnswered(): void {
     this.daemonAnswers += 1;
     this.daemonListener = undefined;
+    this.daemonReadFailure = undefined;
+  }
+
+  private daemonReadNow(): number {
+    return (this.options.daemonReadClock ?? Date.now)();
+  }
+
+  /** A loaded-thread or activity read went unanswered (refused, timed out, or the socket is gone). */
+  private noteDaemonReadFailure(): void {
+    const socket = codexDaemonSocketPath();
+    this.daemonReadFailure = { socket, key: codexSocketObservationKey(socket), at: this.daemonReadNow() };
+  }
+
+  /**
+   * The roster's reads skip the daemon while its last failure stands: for
+   * {@link CODEX_DAEMON_READ_FAILURE_RETRY_MS}, and only while the same socket file is in place. A
+   * daemon that starts again binds a new file, so it is asked at once. Drive decisions never consult
+   * this: they always ask the daemon now.
+   */
+  private recentDaemonReadFailure(): boolean {
+    const failure = this.daemonReadFailure;
+    if (!failure) return false;
+    const socket = codexDaemonSocketPath();
+    if (failure.socket !== socket || failure.key !== codexSocketObservationKey(socket)) return false;
+    const age = this.daemonReadNow() - failure.at;
+    return age >= 0 && age < CODEX_DAEMON_READ_FAILURE_RETRY_MS;
   }
 
   /**
