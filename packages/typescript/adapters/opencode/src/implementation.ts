@@ -106,6 +106,9 @@ const CAPS: AgentCapabilities = {
  *  "working" only while the persisted storage is fresh; old crashed/incomplete rows otherwise linger
  *  forever. Mirrors the Claude freshness-gate rationale. */
 const OPENCODE_PRIVATE_WORKING_FRESH_MS = 30 * 60 * 1000;
+/** The OpenCode 1 roster asks the live server about a directory only when the store shows a session
+ *  there updated within this window, the live pane's 7 days. See `liveDirectoryScope`. */
+const OPENCODE_LIVE_DIRECTORY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const OPENCODE_SSE_IDLE_DEFAULT_MS = 120_000;
 const OPENCODE_SSE_RECONNECT_DEFAULT_MS = 15_000;
 const OPENCODE_RUN_RECORD_LIMIT = 128;
@@ -371,6 +374,9 @@ export class OpenCodeAdapter implements AgentBackend {
   private modelCatalogCache: ModelOption[] = [];
   /** Present only when the source authoritatively names the connected providers. */
   private modelCatalogProviders?: Set<string>;
+  /** Each legacy session file's directory, kept per version of the file so a roster leg stats it
+   *  instead of parsing it again. */
+  private legacySessionDirectories = new Map<string, { mtimeMs: number; size: number; directory?: string }>();
   private readonly v1LiveConnections = new Set<WeakRef<OpenCodeConnection | OpenCodeRunConnection>>();
   private readonly bindingResolver: BindingResolver;
   private readonly v2: OpenCodeV2Backend;
@@ -586,8 +592,12 @@ export class OpenCodeAdapter implements AgentBackend {
     // directory that was never a registered /project worktree (e.g. a Windows home /mnt/c/Users/…)
     // are invisible to /project, but a direct ?directory= query DOES return them — with their live
     // title/model — so they're better fetched via the API than rebuilt from the (stale-title) disk row.
+    // Every one of those requests, and the status and pending reads below, is limited to the
+    // directories `liveDirectoryScope` lets the leg ask about; the rest come from the store.
     const disk = this.readPrivateSessions(options, allowsV1);
-    const dirs = serverOk ? [...new Set([...(await this.listProjectDirs(signal)), ...disk.dirs])] : [];
+    const scope = serverOk ? this.liveDirectoryScope(allowsV1) : undefined;
+    const asks = (directory: string | undefined): boolean => scope?.(directory ?? '') ?? true;
+    const dirs = serverOk ? [...new Set([...(await this.listProjectDirs(signal)), ...disk.dirs])].filter(asks) : [];
     signal?.throwIfAborted();
     const lists = serverOk
       ? await Promise.all(
@@ -623,19 +633,20 @@ export class OpenCodeAdapter implements AgentBackend {
     // full set, so we fill these from disk. We only ADD ids the API didn't return (API rows win —
     // they carry live model/time/title) and only top-level sessions (no parentID), to avoid flooding
     // the roster with sub-agent children. Attach still works: GET /session/:id and /session/:id/message
-    // resolve cross-projectID.
+    // resolve cross-projectID. The same fill gives a session in a directory the leg did not ask about
+    // its row from the store.
     for (const s of disk.parents) if (isOpaqueSessionId(s.id) && !byId.has(s.id)) byId.set(s.id, s);
     const list = [...byId.values()];
     // The global event stream is edge-triggered: if cosyncing starts or reconnects while a turn is
     // already running, there may be no fresh `session.status` event to seed the roster. Reconcile
     // against OpenCode's directory-scoped point-in-time status map before rendering the snapshot.
     // The tracker also repeats this reconciliation after every SSE reconnect.
-    if (serverOk) await this.tracker.reconcile(list, signal);
+    if (serverOk) await this.tracker.reconcile(list, signal, scope);
     signal?.throwIfAborted();
     // needs-input is authoritative from the CURRENT pending list (a question/permission may have
     // been asked before the tracker started or across a restart, which live events wouldn't show).
     // working/idle come from the live tracker.
-    const pending = serverOk ? await this.pendingSessionIds(list, signal) : new Set<string>();
+    const pending = serverOk ? await this.pendingSessionIds(list.filter((s) => asks(s.directory)), signal) : new Set<string>();
     signal?.throwIfAborted();
     const activity = new PrivateActivityReader(this.storageRoot);
     return finalRowsInSlices(list, (s): SessionInfo[] => {
@@ -690,6 +701,95 @@ export class OpenCodeAdapter implements AgentBackend {
     } catch {
       return ['']; // server gone / no /project route → degrade to the single default listing
     }
+  }
+
+  /**
+   * Which directories a roster leg asks the live server about: its session listing, status, pending
+   * questions and pending permissions. Each of those requests names a directory, and the server loads
+   * that directory's project to answer it, so asking about every directory ever used loaded every
+   * project on each refresh.
+   *
+   * A directory is asked about when the store shows a session in it updated within the last 7 days
+   * ({@link OPENCODE_LIVE_DIRECTORY_WINDOW_MS}, the live pane's window). A running session, a pending
+   * question or a pending permission writes to the store, so a directory untouched for 7 days cannot
+   * hold one. Its sessions are listed from the store, as a session the server does not list is.
+   *
+   * The store can only speak for directories it has sessions in or below. Any other directory (the
+   * server's default listing, or a server that keeps its sessions in another store) is asked as
+   * before. With no local store, one that cannot be read, or one OpenCode 2 has taken over, this
+   * returns undefined and every directory is asked.
+   */
+  private liveDirectoryScope(allowsV1: boolean, now = Date.now()): ((directory: string) => boolean) | undefined {
+    if (!this.dataDir) return undefined;
+    const cutoff = now - OPENCODE_LIVE_DIRECTORY_WINDOW_MS;
+    const known = new Set<string>();
+    const recent = new Set<string>();
+    const db = this.openDb();
+    if (db) {
+      try {
+        if (this.dbMigrated(db, allowsV1)) return undefined;
+        // Sub-agent and archived sessions count too: whichever session is running writes its own row.
+        const rows = db
+          .query('select directory, max(coalesce(time_updated, time_created)) as updated from session group by directory')
+          .all() as Array<{ directory?: unknown; updated?: unknown }>;
+        for (const row of rows) {
+          if (typeof row.directory !== 'string' || !row.directory) continue;
+          known.add(row.directory);
+          const updated = Number(row.updated);
+          if (Number.isFinite(updated) && updated >= cutoff) recent.add(row.directory);
+        }
+      } catch {
+        return undefined;
+      } finally {
+        db.close();
+      }
+    }
+    // A legacy session file is rewritten when its session is, so its modification time dates it,
+    // as it does for the store's own `updatedAfter` read.
+    for (const { directory, modifiedAt } of this.readLegacySessionDirectories()) {
+      known.add(directory);
+      if (modifiedAt >= cutoff) recent.add(directory);
+    }
+    if (!known.size) return undefined;
+    // A project's worktree is often a parent of the directories its sessions ran in.
+    const knownBelow = new Set<string>();
+    for (const directory of known) {
+      for (let child = directory, parent = dirname(directory); parent !== child && !knownBelow.has(parent); child = parent, parent = dirname(parent)) {
+        knownBelow.add(parent);
+      }
+    }
+    return (directory) => !directory || recent.has(directory) || !(known.has(directory) || knownBelow.has(directory));
+  }
+
+  /** Every legacy session file's directory and modification time. A file is parsed again only when it
+   *  changes, so a roster leg costs a stat per file. */
+  private readLegacySessionDirectories(): Array<{ directory: string; modifiedAt: number }> {
+    if (!this.sessionStoreDir) return [];
+    let files: string[];
+    try {
+      files = this.walkJson(this.sessionStoreDir, 2);
+    } catch {
+      return []; // no legacy tree (a database-only store) or an unreadable one: no legacy sessions
+    }
+    const seen = new Map<string, { mtimeMs: number; size: number; directory?: string }>();
+    const found: Array<{ directory: string; modifiedAt: number }> = [];
+    for (const file of files) {
+      try {
+        const stat = statSync(file);
+        let entry = this.legacySessionDirectories.get(file);
+        if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
+          const session = JSON.parse(readRegularFileSync(file, 'utf8')) as OcSession;
+          const directory = typeof session?.directory === 'string' && session.directory ? session.directory : undefined;
+          entry = { mtimeMs: stat.mtimeMs, size: stat.size, ...(directory ? { directory } : {}) };
+        }
+        seen.set(file, entry);
+        if (entry.directory) found.push({ directory: entry.directory, modifiedAt: entry.mtimeMs });
+      } catch {
+        /* an unreadable or partly written file is read again next time */
+      }
+    }
+    this.legacySessionDirectories = seen;
+    return found;
   }
 
   private readPrivateSessions(options: SessionDiscoveryOptions | undefined, allowsV1: boolean): { parents: OcSession[]; dirs: string[] } {
@@ -3113,6 +3213,9 @@ class SessionStatusTracker {
   private readonly pendingPerm = new Map<string, Set<string>>();
   /** Top-level roster sessions and their directory scope, retained for reconnect reconciliation. */
   private readonly knownSessions = new Map<string, string>();
+  /** The directories the last roster leg asked about (see `liveDirectoryScope`); undefined asks every
+   *  directory. Reconnect reconciliation keeps to the same directories. */
+  private asksDirectory?: (directory: string) => boolean;
   /** Incremented by every SSE lifecycle event so an older REST snapshot cannot overwrite it. */
   private readonly eventRevision = new Map<string, number>();
   /** Latest REST reconciliation generation per session; prevents out-of-order snapshot responses. */
@@ -3140,7 +3243,11 @@ class SessionStatusTracker {
    *  directory-scoped, so group the roster exactly as discovery groups `/session` requests. A
    *  session omitted from the map is idle in OpenCode's lifecycle store; applying that absence is
    *  what clears a stale Working state after a missed idle edge or reconnect. */
-  async reconcile(sessions: readonly Pick<OcSession, 'id' | 'directory'>[], signal?: AbortSignal): Promise<void> {
+  async reconcile(
+    sessions: readonly Pick<OcSession, 'id' | 'directory'>[],
+    signal?: AbortSignal,
+    asksDirectory?: (directory: string) => boolean,
+  ): Promise<void> {
     // The caller passes the full current roster (server + disk orphans, deduped
     // by id). Any id previously in knownSessions that is not in this roster was
     // deleted while cosyncing was offline (or dropped by OpenCode); either way
@@ -3162,6 +3269,7 @@ class SessionStatusTracker {
         this.reconcileGeneration.delete(id);
       }
     }
+    this.asksDirectory = asksDirectory;
     await this.reconcileKnownSessions(signal);
   }
 
@@ -3193,6 +3301,9 @@ class SessionStatusTracker {
   private async reconcileKnownSessions(signal?: AbortSignal): Promise<void> {
     const byDirectory = new Map<string, string[]>();
     for (const [id, directory] of this.knownSessions) {
+      // A session the roster lists from the store keeps its place here, so it is not dropped as
+      // deleted, but its directory is not asked about.
+      if (this.asksDirectory && !this.asksDirectory(directory)) continue;
       const ids = byDirectory.get(directory) ?? [];
       ids.push(id);
       byDirectory.set(directory, ids);

@@ -1,10 +1,12 @@
 /**
- * The OpenCode 1 roster leg stops when the roster stops waiting. A fake serve and a fake CLI
- * stand in for OpenCode, and the private store is a generated legacy JSON tree: no installed
- * OpenCode is run and no real store is read.
+ * The OpenCode 1 roster leg stops when the roster stops waiting, and asks the live server only about
+ * directories with recent sessions. A fake serve and a fake CLI stand in for OpenCode, and the private
+ * store is generated (a legacy JSON tree or a database): no installed OpenCode is run and no real
+ * store is read.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { Database } from 'bun:sqlite';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SessionInfo } from '@cosyncing/adapter-api';
@@ -173,3 +175,94 @@ test.skipIf(!posix)('a private-store leg hands over finished rows in slices and 
     serve.stop();
   }
 });
+
+type StoredSession = { id: string; slug: string; directory: string; title: string; time: { created: number; updated: number } };
+
+/** A store with the given sessions, as OpenCode's database or as legacy JSON files. A legacy file is
+ *  dated by its modification time, so each one is set to its session's update time. */
+function storeWith(name: string, layout: 'sqlite' | 'json', sessions: readonly StoredSession[]): string {
+  const data = join(root, name);
+  mkdirSync(join(data, 'storage', 'session', 'project'), { recursive: true });
+  if (layout === 'sqlite') {
+    const db = new Database(join(data, 'opencode.db'));
+    try {
+      db.exec(`create table session (id text primary key, parent_id text, slug text, directory text, title text, model text, revert text, time_created integer, time_updated integer, time_archived integer);
+        create table message (id text primary key, session_id text, time_created integer, time_updated integer, data text);
+        create table part (id text primary key, message_id text, session_id text, time_created integer, time_updated integer, data text);`);
+      const insert = db.query('insert into session (id, slug, directory, title, time_created, time_updated) values (?, ?, ?, ?, ?, ?)');
+      for (const s of sessions) insert.run(s.id, s.slug, s.directory, s.title, s.time.created, s.time.updated);
+    } finally {
+      db.close();
+    }
+    return data;
+  }
+  for (const s of sessions) {
+    const file = join(data, 'storage', 'session', 'project', `${s.id}.json`);
+    writeFileSync(file, JSON.stringify(s));
+    const updated = new Date(s.time.updated);
+    utimesSync(file, updated, updated);
+  }
+  return data;
+}
+
+for (const layout of ['sqlite', 'json'] as const) {
+  test.skipIf(!posix)(`the live server is asked only about directories with a session in the last 7 days (${layout} store)`, async () => {
+    const now = Date.now();
+    const hourAgo = now - 60 * 60 * 1000;
+    const monthAgo = now - 30 * 24 * 60 * 60 * 1000;
+    const session = (key: string, title: string, at: number): StoredSession => ({
+      id: `ses_scope_${layout}_${key}`,
+      slug: `scope-${key}`,
+      directory: join(root, 'work', `scope-${layout}-${key}`),
+      title,
+      time: { created: at, updated: at },
+    });
+    const recent = session('recent', 'Recent session', hourAgo);
+    const stale = session('stale', 'Stale session', monthAgo);
+    // The store has never seen this directory, so it cannot say the directory is idle.
+    const serverOnly = session('server-only', 'Server-only session', hourAgo);
+    const data = storeWith(`scope-${layout}`, layout, [recent, stale]);
+    let lists = true;
+    const serve = fakeServe((_request, url) => {
+      const directory = url.searchParams.get('directory');
+      if (url.pathname === '/project') {
+        return Response.json([{ worktree: stale.directory }, { worktree: recent.directory }, { worktree: serverOnly.directory }]);
+      }
+      if (url.pathname === '/session') {
+        if (!lists) return Response.json([]);
+        return Response.json([recent, stale, serverOnly]
+          .filter((s) => s.directory === directory)
+          .map((s) => ({ ...s, title: `${s.title} (live)` })));
+      }
+      if (url.pathname === '/session/status') return Response.json({});
+      if (url.pathname === '/question' || url.pathname === '/permission') return Response.json([]);
+      return new Response('not found', { status: 404 });
+    });
+    // Which routes were asked about a directory. The status subscription may reconcile once more
+    // when it connects, so each route is counted once.
+    const askedAbout = (directory: string): string[] => [...new Set(serve.seen
+      .map((path) => new URL(path, serve.baseUrl))
+      .filter((url) => url.searchParams.get('directory') === directory)
+      .map((url) => url.pathname))]
+      .sort();
+    try {
+      const rows = await new OpenCodeAdapter({ baseUrl: serve.baseUrl, storageDir: data }).discoverSessions();
+      const byId = new Map(rows.map((row) => [row.id, row]));
+
+      // No listing, status, question or permission request names the stale directory.
+      expect(askedAbout(stale.directory)).toEqual([]);
+      expect(askedAbout(recent.directory)).toEqual(['/permission', '/question', '/session', '/session/status']);
+      expect(askedAbout(serverOnly.directory)).toEqual(['/permission', '/question', '/session', '/session/status']);
+
+      expect(byId.get(recent.id)).toMatchObject({ attachMode: 'live', title: 'Recent session (live)', cwd: recent.directory });
+      expect(byId.get(serverOnly.id)).toMatchObject({ attachMode: 'live', title: 'Server-only session (live)' });
+      // The stale session is still listed, from the store, exactly as when the server does not list it.
+      expect(byId.get(stale.id)).toMatchObject({ attachMode: 'observe', title: 'Stale session', cwd: stale.directory, status: 'idle' });
+      lists = false;
+      const unlisted = await new OpenCodeAdapter({ baseUrl: serve.baseUrl, storageDir: data }).discoverSessions();
+      expect(byId.get(stale.id)).toEqual(unlisted.find((row) => row.id === stale.id));
+    } finally {
+      serve.stop();
+    }
+  });
+}
