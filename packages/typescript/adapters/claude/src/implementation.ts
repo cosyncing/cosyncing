@@ -6875,7 +6875,9 @@ export class ClaudeRuntimeTracker {
   }
 
   private accumulateTokens(ln: any): void {
-    if (!this.current) return;
+    // A virtual call row's all-zero usage is no model call ({@link claudeVirtualCallRow}): it gives a
+    // run no token total of its own.
+    if (!this.current || claudeVirtualCallRow(ln)) return;
     const id = ln?.message?.id;
     const u = ln?.message?.usage;
     if (typeof id !== 'string' || !id || !u || typeof u !== 'object' || this.tokenSeen.has(id)) return;
