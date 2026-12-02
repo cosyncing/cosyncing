@@ -10535,9 +10535,11 @@ function primeClaudeTailFacts(path: string, withLedger: boolean): void {
   const near = rows.slice(tail.innerFrom);
   if (needTs) facts.set(LAST_CONVERSATION_TS_FACT, claudeLastConversationTsOf(near));
   if (needModel) {
+    // Newest first through every line already read: the near window's, then, with the ledger, the
+    // older whole lines of 512 KiB, which the 4 MiB window holds in the same order. The wider window
+    // is read only when none holds a model, as the model's reader does.
     let model: string | undefined;
-    for (let index = near.length - 1; index >= 0 && model === undefined; index -= 1) model = claudeRealAssistantModel(near[index]);
-    // The wider window is read only when the near one holds no model, as the model's reader does.
+    for (let index = rows.length - 1; index >= 0 && model === undefined; index -= 1) model = claudeRealAssistantModel(rows[index]);
     facts.set(LATEST_MODEL_FACT, model ?? (st.size > CLAUDE_TAIL_FACT_BYTES ? computeLatestModel(path, CLAUDE_MODEL_TAIL_WINDOWS.slice(1)) : undefined));
   }
   if (needLedger) facts.set(BACKGROUND_AGENT_LEDGER_FACT, claudeBackgroundAgentLedgerOf(rows));
