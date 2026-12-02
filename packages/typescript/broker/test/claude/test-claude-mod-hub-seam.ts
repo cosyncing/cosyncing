@@ -450,6 +450,23 @@ async function contextWindowSection(): Promise<void> {
   check('context window seam: a tab opened later reads the same window from its history',
     lastInHistory?.max === 200_000 && lastInHistory?.used === 23784, JSON.stringify(lastInHistory));
 
+  // `/model` in the terminal, to the `[1m]` variant of the same model, written as the command row the
+  // Drive model-switch checks use. The transcript names the same model id after it, so the 200k Claude
+  // reported before no longer says which window applies: until Claude reports again, the meter divides
+  // by the window the model implies rather than holding a larger call at 200k of 200k.
+  const beforeSwitch = s.liveFrames.length;
+  s.write({
+    type: 'user', uuid: 'u-ctx-model', parentUuid: null, isSidechain: false, timestamp: new Date().toISOString(),
+    message: { role: 'user', content: '<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>opus[1m]</command-args>' },
+  });
+  await startTurn(s, 'turn-ctx-3', 'u-ctx-3', [modelCall('a-ctx-3', 'msg_ctx_3', 'claude-opus-5-5', {
+    input_tokens: 2, cache_creation_input_tokens: 1000, cache_read_input_tokens: 249_000, output_tokens: 7,
+  })]);
+  check('context window seam: after /model, a call is not divided by the window reported before it',
+    await until(() => meterReadings(s.liveFrames, beforeSwitch).some((v) => v?.used === 250_002 && v?.max === 1_000_000))
+      && !meterReadings(s.liveFrames, beforeSwitch).some((v) => v?.max === 200_000),
+    JSON.stringify(meterReadings(s.liveFrames, beforeSwitch)));
+
   // The terminal registers again on the session, as a reload or a resume in a new terminal does.
   // That process may run under another window, and Claude has not counted in it yet: its reading has
   // a window and no count, so its mod reports nothing. The broker keeps none of the old one for it.

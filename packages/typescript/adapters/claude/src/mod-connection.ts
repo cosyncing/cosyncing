@@ -169,6 +169,9 @@ export interface ClaudeModConnectionOptions {
 /** The turn-stop action, spelled the way the app looks it up (`stop` preferred over `abort`). */
 const CLAUDE_STOP_COMMANDS = new Set(['stop', 'abort', 'interrupt']);
 
+/** A `/model` command row, as the transcript tail draws it: the command and its arguments, if any. */
+const CLAUDE_MODEL_COMMAND = /^\/model(?:\s|$)/;
+
 let requestSeq = 0;
 
 export class ClaudeModConnection implements SessionConnection {
@@ -272,6 +275,11 @@ export class ClaudeModConnection implements SessionConnection {
     if (message.type === 'question-resolved' && this.pending.delete(message.requestId)) {
       this.markResolved(message.requestId);
     }
+    // A `/model` run in the terminal. The `[1m]` variant of a model and its 200k one write the same
+    // model id, so a window Claude reported before the switch may not be the one after it: the meter
+    // divides by the window the model implies until Claude reports again, after the next turn. Only
+    // the live tail does this; a history read is a replay of reports already matched.
+    if (message.type === 'user-message' && CLAUDE_MODEL_COMMAND.test(message.text)) this.reportedWindows.clear();
     // The transcript's resolution says what was answered and not who answered it. It arrives after
     // the broker's own, which did say, and it replaces that one in every seat.
     const outgoing = this.withMeter(this.withCardNote(message), true);
