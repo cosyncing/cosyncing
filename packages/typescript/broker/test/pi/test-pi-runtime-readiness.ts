@@ -801,7 +801,7 @@ try {
 
   const changingNode = makeLoggedNode('node-changing', `printf '%s\\n' 'v22.19.0'`);
   assert.equal((await inspectPiRuntimeReadiness(envFor(changingNode), probingHost)).nodeVersion, '22.19.0');
-  clockMs += 10 * 60_000;
+  clockMs += PI_FAMILY_VERSION_ANSWER_TTL_MS - 1;
   await inspectPiRuntimeReadiness(envFor(changingNode), probingHost);
   assert.equal(spawnCount('node-changing'), 1, 'an answer is held while the interpreter file is unchanged');
   const touched = new Date(Date.now() + 60_000);
