@@ -394,6 +394,9 @@ async function boundedResponseJson(response: Response, maxBytes = CLINE_HUB_MAX_
   try { return record(JSON.parse(body)); } catch { return undefined; }
 }
 
+/** How long one `/health` probe may wait for the Hub when its caller sets no deadline of its own. */
+export const CLINE_HUB_PROBE_TIMEOUT_MS = 3_000;
+
 export async function probeClineHub(options: {
   env?: Readonly<Record<string, string | undefined>>;
   homeDir?: string;
@@ -402,7 +405,7 @@ export async function probeClineHub(options: {
 } = {}): Promise<ClineHubDiscovery | undefined> {
   const discovery = await readClineHubDiscovery(options);
   if (!discovery) return undefined;
-  const signal = options.signal ?? AbortSignal.timeout(3_000);
+  const signal = options.signal ?? AbortSignal.timeout(CLINE_HUB_PROBE_TIMEOUT_MS);
   try {
     const response = await (options.fetcher ?? globalThis.fetch)(
       `http://127.0.0.1:${discovery.port}/health`,
@@ -781,11 +784,20 @@ export function clineHubHistoryIdentity(
     digest.update('\0');
   }
   return {
-    sourceId: `${resolve(profileRoot)}:${sessionId}:${hubEpoch}`,
+    sourceId: clineHubHistorySourceId(profileRoot, sessionId, hubEpoch),
     revision: `${messages.length}:${digest.digest('hex')}`,
     appendPosition: messages.length,
     rewriteToken: first,
   };
+}
+
+/**
+ * The source a managed session's history boundary names: its profile, its id
+ * and the Hub epoch it was read under. A boundary recorded under one Hub never
+ * matches a history read from another.
+ */
+export function clineHubHistorySourceId(profileRoot: string, sessionId: string, hubEpoch: string): string {
+  return `${resolve(profileRoot)}:${sessionId}:${hubEpoch}`;
 }
 
 export function clineHubEpoch(discovery: ClineHubDiscovery): string {

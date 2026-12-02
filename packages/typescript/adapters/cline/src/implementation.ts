@@ -61,12 +61,14 @@ import {
   isTurnInternalRow,
 } from './hub-drive.ts';
 import {
+  CLINE_HUB_PROBE_TIMEOUT_MS,
   CLINE_HUB_READY_TIMEOUT_MS,
   CLINE_HUB_STOP_GRACE_MS,
   ClineHubClient,
   clineChildEnvWithoutHubLaunch,
   clineHubEpoch,
   clineHubHistoryIdentity,
+  clineHubHistorySourceId,
   clineHubOffersProviderCatalog,
   clineManagedDataRoot,
   clineManagedHubDiscoveryPath,
@@ -77,6 +79,7 @@ import {
   parseClineHubMessages,
   parseClineHubProviderModels,
   probeClineHub,
+  readClineHubDiscovery,
   type ClineHubClientOptions,
   type ClineHubDiscovery,
   type ClineHubSocketFactory,
@@ -196,6 +199,47 @@ export const CLINE_HUB_CATALOG_FAILURE_TTL_MS = 15_000;
 /** The whole catalog read, from opening the socket to the last model list. `GET /api/agents` asks
  *  Create availability of every agent and waits for it, so the read must not outlast this. */
 const CLINE_HUB_CATALOG_TIMEOUT_MS = 10_000;
+/**
+ * How long a roster sweep does not ask again a managed Hub whose `/health`
+ * probe waited out its deadline. Two sweeps at the roster's cadence. Only a
+ * probe that waited is remembered (a refused or absent Hub answers at once and
+ * costs nothing to ask again), only for the discovery record it was asked
+ * about (a restarted Hub writes a new one and is asked at once), and only by
+ * the roster: readiness, Create, the picker and every Drive path ask afresh.
+ */
+export const CLINE_STALLED_HUB_RETRY_MS = 30_000;
+/** A failed probe that took at least this long waited on the Hub rather than being refused by it. */
+const CLINE_STALLED_HUB_MIN_MS = CLINE_HUB_PROBE_TIMEOUT_MS / 2;
+
+/** What identifies the Hub a discovery record describes: a restart rewrites every one of these. */
+function clineHubRecordKey(discovery: ClineHubDiscovery): string {
+  return JSON.stringify([
+    discovery.hubId,
+    discovery.pid,
+    discovery.port,
+    discovery.startedAt,
+    discovery.updatedAt,
+    discovery.coreVersion,
+  ]);
+}
+
+/** `work`, or a rejection as soon as `signal` aborts, whichever settles first. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) {
+    // Settled by the caller's cleanup; its outcome is no longer anyone's.
+    work.catch(() => undefined);
+    return Promise.reject(new Error('Cline roster reconciliation was cancelled.'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('Cline roster reconciliation was cancelled.'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error: unknown) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
 
 /**
  * The models Create may use and the providers Resume accepts. `environment` is the
@@ -512,11 +556,17 @@ export class ClineAdapter implements AgentBackend {
     // See `currentHistoryBoundary` for the measurement.
     let hubProbe: Promise<ClineHubDiscovery | undefined> | undefined;
     const sharedHubProbe = (): Promise<ClineHubDiscovery | undefined> =>
-      (hubProbe ??= this.probeManagedHub(options?.signal));
+      (hubProbe ??= this.rosterHubProbe(options?.signal));
+    // ONE ownership proof for the pass too, on the same terms: the writer check
+    // and every stale row below share it. Each proof is a listener lookup
+    // (`lsof` on Linux and macOS), and with the writer unavailable each stale
+    // row used to run its own for the same answer.
+    let ownership: Promise<boolean> | undefined;
+    const sharedOwnership = (): Promise<boolean> => (ownership ??= this.managedHostOwned());
     // Only a managed, non-subagent row can be written to, so only such a row
     // makes the writer check ask the Hub; without one it stops at the version.
     const writable = sessions.some((session) => session.origin !== 'subagent' && this.isManagedSession(session));
-    const writer = await this.managedWriter(writable ? sharedHubProbe : async () => undefined);
+    const writer = await this.managedWriter(writable ? sharedHubProbe : async () => undefined, sharedOwnership);
     const writerAvailable = writer !== undefined;
     // The roster also sweeps on a timer, so it never reads the Hub's provider catalog: Create,
     // the picker and Resume read it when asked. Labels come from the pair or a still-cached read.
@@ -543,16 +593,20 @@ export class ClineAdapter implements AgentBackend {
         && (activeDriving || (currentBoundary !== undefined
           && sameHistoryBoundary(stored.historyBoundary, currentBoundary)));
       let storedBoundaryInvalid = false;
-      if (managed && stored?.historyBoundary && currentBoundary && !storedBoundaryValid) {
-        // `writerAvailable` includes one exact listener/process ownership proof
-        // for this roster snapshot. Reusing it here avoids launching `lsof`
-        // once per stale durable row during post-restart reconciliation. These
-        // calls only read native state; attach and every mutation still prove
-        // ownership afresh.
+      const sweepHub = currentBoundary ? await sharedHubProbe() : undefined;
+      if (managed && stored?.historyBoundary && currentBoundary && sweepHub && !storedBoundaryValid) {
+        // The sweep's one ownership proof (already made when `writerAvailable`)
+        // and its one Hub probe serve every stale durable row. These calls only
+        // read native state; attach and every mutation still prove ownership
+        // afresh.
         const reconciliation = await this.reconcileStoredManagedAssistantAppend(
           session,
           stored.historyBoundary,
-          writerAvailable,
+          {
+            discovery: sweepHub,
+            owned: writerAvailable ? async () => true : sharedOwnership,
+            ...(options?.signal ? { signal: options.signal } : {}),
+          },
         );
         if (reconciliation.status === 'advanced') {
           currentBoundary = reconciliation.boundary;
@@ -629,6 +683,47 @@ export class ClineAdapter implements AgentBackend {
     });
   }
 
+  /** A roster probe that waited out its deadline: the record it was asked about, and when. */
+  private stalledHub?: { record: string; at: number };
+
+  /**
+   * The roster's managed-Hub probe.
+   *
+   * Bounded by the probe's own deadline as well as the sweep's signal. Given a
+   * signal, `probeClineHub` used it INSTEAD of its three-second deadline, so a
+   * Hub that accepted and never answered held the roster leg until the
+   * registry abandoned it at its ceiling, every sweep. A probe that waited out
+   * that deadline is then not repeated by the roster for
+   * {@link CLINE_STALLED_HUB_RETRY_MS} while the discovery record is unchanged.
+   * An answer is never kept: every sweep asks a Hub that answered, so one that
+   * went away is noticed by the next sweep.
+   */
+  private async rosterHubProbe(signal?: AbortSignal): Promise<ClineHubDiscovery | undefined> {
+    const record = await readClineHubDiscovery({ env: this.env, ...(this.homeDir ? { homeDir: this.homeDir } : {}) });
+    if (!record) return undefined;
+    const key = clineHubRecordKey(record);
+    const stalled = this.stalledHub;
+    if (stalled?.record === key) {
+      const age = this.now() - stalled.at;
+      if (age >= 0 && age < CLINE_STALLED_HUB_RETRY_MS) return undefined;
+    }
+    const deadline = AbortSignal.timeout(CLINE_HUB_PROBE_TIMEOUT_MS);
+    const startedAt = this.now();
+    const discovery = await this.probeManagedHub(signal ? AbortSignal.any([signal, deadline]) : deadline);
+    // A probe the sweep abandoned says nothing about the Hub.
+    if (signal?.aborted) return discovery;
+    this.stalledHub = !discovery && this.now() - startedAt >= CLINE_STALLED_HUB_MIN_MS
+      ? { record: key, at: this.now() }
+      : undefined;
+    return discovery;
+  }
+
+  /** One ownership proof of the managed Hub's listener: a listener lookup and a process read. */
+  private async managedHostOwned(): Promise<boolean> {
+    const descriptor = await this.describeManagedHost();
+    return await this.isManagedHostOwned?.(descriptor.identityKey) === true;
+  }
+
   /**
    * The broker-owned, ready managed Hub a writer would use, or `undefined`: an
    * off-version binary, no ready or no owned Hub, or neither the pair nor a
@@ -639,12 +734,12 @@ export class ClineAdapter implements AgentBackend {
    */
   private async managedWriter(
     probe: () => Promise<ClineHubDiscovery | undefined> = () => this.probeManagedHub(),
+    owned: () => Promise<boolean> = () => this.managedHostOwned(),
   ): Promise<{ discovery: ClineHubDiscovery } | undefined> {
     if (await clineVerifiedInvocation(this.command, this.env, this.now) === undefined) return undefined;
     const discovery = await probe();
     if (!discovery || (!this.configuredHubModel() && !clineHubOffersProviderCatalog(discovery))) return undefined;
-    const descriptor = await this.describeManagedHost();
-    if (await this.isManagedHostOwned?.(descriptor.identityKey) !== true) return undefined;
+    if (!await owned()) return undefined;
     return { discovery };
   }
 
@@ -756,13 +851,8 @@ export class ClineAdapter implements AgentBackend {
     }
   }
 
-  private async newOwnedManagementClient(
-    cwd: string,
-    ownershipAlreadyProven = false,
-  ): Promise<ClineHubClient> {
-    const descriptor = await this.describeManagedHost();
-    if (!ownershipAlreadyProven
-      && await this.isManagedHostOwned?.(descriptor.identityKey) !== true) {
+  private async newOwnedManagementClient(cwd: string): Promise<ClineHubClient> {
+    if (!await this.managedHostOwned()) {
       throw new Error('Cline managed Hub ownership is no longer proven.');
     }
     const discovery = await probeClineHub({
@@ -1429,10 +1519,20 @@ export class ClineAdapter implements AgentBackend {
       : undefined;
   }
 
+  /**
+   * @param sweep given by a roster sweep: the Hub its one probe found, its one
+   *   ownership proof, and its signal. A boundary recorded under another Hub
+   *   is then answered from the epoch alone, without a Hub client: its source
+   *   names that Hub, so no history this Hub returns can ever match it. That
+   *   is the answer the reads below always reached, after a socket and four
+   *   Hub commands per row, for every stored row on every sweep after a Hub
+   *   restart until each had been read. Omitted by attach, which proves
+   *   ownership and probes the Hub afresh.
+   */
   private async reconcileStoredManagedAssistantAppend(
     session: ClineStoredSession,
     stored: HistorySourceIdentity,
-    ownershipAlreadyProven = false,
+    sweep?: { discovery: ClineHubDiscovery; owned: () => Promise<boolean>; signal?: AbortSignal },
   ): Promise<
     | { status: 'advanced'; boundary: HistorySourceIdentity }
     | { status: 'invalid' }
@@ -1444,26 +1544,36 @@ export class ClineAdapter implements AgentBackend {
     let client: ClineHubClient | undefined;
     let foreignOwnershipSeen = false;
     let unsubscribe: (() => void) | undefined;
+    const step = <T>(work: Promise<T>): Promise<T> => untilAborted(work, sweep?.signal);
     try {
-      client = await this.newOwnedManagementClient(session.cwd, ownershipAlreadyProven);
+      if (sweep) {
+        if (!await step(sweep.owned())) return { status: 'unavailable' };
+        const profileRoot = clineManagedDataRoot(this.env, this.homeDir);
+        if (stored.sourceId !== clineHubHistorySourceId(profileRoot, session.nativeId, clineHubEpoch(sweep.discovery))) {
+          return { status: 'invalid' };
+        }
+        client = this.newHubClient(sweep.discovery, session.cwd);
+      } else {
+        client = await this.newOwnedManagementClient(session.cwd);
+      }
       unsubscribe = client.subscribe((event) => {
         if (event.sessionId === session.nativeId
           && (event.event === 'run.enqueued' || event.event === 'run.started')) {
           foreignOwnershipSeen = true;
         }
       });
-      await client.connect();
+      await step(client.connect());
       const readStatus = async (): Promise<string | undefined> => {
-        const reply = await client!.command('session.get', {
+        const reply = await step(client!.command('session.get', {
           includeSnapshot: false,
-        }, session.nativeId, this.renameTimeoutMs);
+        }, session.nativeId, this.renameTimeoutMs));
         const native = recordOf(reply.session);
         return typeof native?.status === 'string' ? native.status : undefined;
       };
       const readMessages = async () => {
-        const reply = await client!.command('session.messages', {
+        const reply = await step(client!.command('session.messages', {
           sessionId: session.nativeId,
-        }, session.nativeId, this.renameTimeoutMs);
+        }, session.nativeId, this.renameTimeoutMs));
         if (reply.sessionId !== undefined && reply.sessionId !== session.nativeId) return undefined;
         return parseClineHubMessages(session.nativeId, reply.messages);
       };
