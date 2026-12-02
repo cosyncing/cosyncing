@@ -42,8 +42,11 @@ export const GROK_VERSION_FAILURE_TTL_MS = 30_000;
 /**
  * The exact-version gate, asked of the binary NOW.
  *
- * Every mutable decision asks this: Create, the model and mode catalogs, a
- * Resume attach, and every lazy child start (`drive.ts`). Grok self-updates in
+ * Every mutable decision asks the binary now: Create, the model and mode
+ * catalogs, a Resume attach, and every lazy child start (`drive.ts`). An
+ * adapter asks through {@link GrokVersionGate.fresh}, which runs the same probe
+ * and keeps its answer for the roster; this is the direct form for a caller
+ * without a gate. Grok self-updates in
  * place, so a write-capable ACP child must never be opened on an answer read
  * before the binary changed under us; `test-grok-identity` pins "every lazy
  * child start revalidates the native version and revokes ownership on drift".

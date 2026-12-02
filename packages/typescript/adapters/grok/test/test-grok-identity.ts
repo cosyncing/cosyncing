@@ -740,13 +740,22 @@ try {
   const evolvingCreated = await evolvingAdapter.createSession({ directory: cwd });
   const evolvingDrive = await evolvingAdapter.attach(evolvingCreated.id, 'resume');
   const spawnsBeforeUpdate = evolvingBin.spawnCount();
+  const evolvingProbes = () => evolvingBin.events().filter((event) => event.kind === 'version-probe').length;
   evolvingBin.setVersion('0.2.115');
   let changedBeforeChildRefused = false;
   try { await evolvingDrive.sendPrompt({ text: 'must not start updated binary' }); } catch { changedBeforeChildRefused = true; }
+  const probesAfterStart = evolvingProbes();
+  const evolvedRow = (await evolvingAdapter.discoverSessions()).find((row) => row.id === evolvingCreated.id);
   check('every lazy child start revalidates the native version and revokes ownership on drift',
     changedBeforeChildRefused
       && evolvingBin.spawnCount() === spawnsBeforeUpdate
-      && (await evolvingAdapter.discoverSessions()).find((row) => row.id === evolvingCreated.id)?.control?.drive.supported === false);
+      && evolvedRow?.control?.drive.supported === false);
+  // The binary file did not change (the fake reads its version from config), so only the start's
+  // own answer can tell the roster about the drift.
+  check('the version a lazy child start found is what the next roster row shows, without another probe',
+    (evolvedRow?.control?.terminalSync.reason ?? '').includes('requires Grok Build')
+      && evolvingProbes() === probesAfterStart,
+    JSON.stringify({ reason: evolvedRow?.control?.terminalSync.reason, probes: evolvingProbes(), probesAfterStart }));
   await evolvingDrive.close();
 
   fake.setVersion('1.0.13');

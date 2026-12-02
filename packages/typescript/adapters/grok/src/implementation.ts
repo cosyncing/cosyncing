@@ -662,6 +662,9 @@ export class GrokAdapter implements AgentBackend {
       if (title) info.title = title;
       const connection = await GrokDriveConnection.open(session, info, {
         command: this.command,
+        // Every lazy child start asks the binary through the gate, so what it finds is what the
+        // roster shows next.
+        verifyVersion: () => this.versionGate.fresh(),
         // Deliberately the live reference, NOT `grokChildEnv(this.env)`. The
         // connection holds this object and re-reads it on every lazy child
         // start, so wrapping here would hand it a snapshot taken at open time

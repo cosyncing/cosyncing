@@ -86,6 +86,12 @@ export interface GrokDriveOpenOptions extends Omit<GrokObserveOptions, 'session'
   /** How long a stopped turn may take to answer `session/prompt` before Drive fails closed
    *  (default {@link GROK_STOP_SETTLE_MS}). */
   stopSettleMs?: number;
+  /**
+   * Asked before every lazy child start: does the binary still qualify? The adapter passes its
+   * version gate, which asks the binary now and keeps the answer for the roster, so drift a start
+   * finds is what the next row shows. Without it the binary is asked directly.
+   */
+  verifyVersion?: () => Promise<boolean>;
 }
 
 interface GrokLazyHooks {
@@ -389,7 +395,10 @@ class LazyGrokAcpTransport implements GrokAcpTransport {
       this.starting = (async () => {
         const command = this.options.command ?? 'grok';
         const env = grokChildEnv(this.options.env ?? process.env);
-        if (!await grokBinaryMatchesVerifiedVersion(command, env)) {
+        const qualified = this.options.verifyVersion
+          ? await this.options.verifyVersion()
+          : await grokBinaryMatchesVerifiedVersion(command, env);
+        if (!qualified) {
           throw new Error('Grok binary changed from the exact native-contract-measured version before child start.');
         }
         const abort = new AbortController();
