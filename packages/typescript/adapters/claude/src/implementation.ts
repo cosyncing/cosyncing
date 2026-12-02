@@ -888,8 +888,12 @@ export function claudeControl(opts: {
   driving?: boolean;
   /** Whether this store can do true-sync at all (first-party Anthropic; see {@link eligibleForChannels}). */
   channelsEligible: boolean;
+  /** Whether a workspace directory exists. Discovery passes one memo per sweep, since many rows share
+   *  a workspace; the default asks the filesystem every time. */
+  workspaceExists?: (dir: string) => boolean;
 }): SessionControlState {
   const { store, uuid, cwd, bridged, driving, channelsEligible } = opts;
+  const workspaceExists = opts.workspaceExists ?? existsSync;
   let drive: SessionDriveControl;
   if (driving) {
     drive = { state: 'driving', supported: true };
@@ -899,7 +903,7 @@ export function claudeControl(opts: {
       supported: false,
       reason: 'Under Claude Remote Control (mobile/web) — observed only, so two owners never collide.',
     };
-  } else if (cwd && !existsSync(cwd)) {
+  } else if (cwd && !workspaceExists(cwd)) {
     drive = { state: 'unavailable', supported: false, reason: 'Workspace no longer exists — cannot resume.' };
   } else {
     // A live TUI owner no longer forks the drive (issue 15a — demote, never fork): takeover attaches
@@ -1604,6 +1608,15 @@ export class ClaudeAdapter implements AgentBackend {
     // sessions below. A reading is not free -- it can sweep holds, probe the pid and retire the row --
     // so two readings of one row could describe two different terminals.
     const modReadings = new Map<string, ClaudeModStatus | undefined>();
+    // Whether each row's workspace still exists, asked once per directory per sweep: rows share a
+    // few workspaces, and a check of a missing or slow mount is not free. The next sweep asks again,
+    // so a workspace removed or created shows there.
+    const workspaceSeen = new Map<string, boolean>();
+    const workspaceExists = (dir: string): boolean => {
+      let exists = workspaceSeen.get(dir);
+      if (exists === undefined) { exists = existsSync(dir); workspaceSeen.set(dir, exists); }
+      return exists;
+    };
     for (let storeIndex = 0; storeIndex < stores.length; storeIndex += 1) {
       const store = stores[storeIndex]!;
       throwIfClaudeDiscoveryAborted(options?.signal);
@@ -1738,7 +1751,7 @@ export class ClaudeAdapter implements AgentBackend {
               // channel sync archived → a live socket no longer flips terminalSync.active (syncedSet dormant).
               // driving comes from the ADAPTER's registry (issue 15b) so every client's roster row shows
               // the drive, not just the client holding the resume connection.
-              return claudeControl({ store, uuid, cwd, bridged: bridged.has(uuid), driving: this.drivenSessions.has(rowId), channelsEligible: eligible });
+              return claudeControl({ store, uuid, cwd, bridged: bridged.has(uuid), driving: this.drivenSessions.has(rowId), channelsEligible: eligible, workspaceExists });
             })(),
             updatedAt: conversationTs,
           });

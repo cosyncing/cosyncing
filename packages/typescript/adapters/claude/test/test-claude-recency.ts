@@ -303,6 +303,30 @@ check('  while recency stays within the last 256 KiB',
 check('  and the background launch 300 KiB from the end still keeps its agent\'s row working',
   tailChildRow?.status === 'working', `status=${tailChildRow?.status}`);
 
+// Rows that share a workspace ask the filesystem about it once per sweep, never across sweeps: a
+// workspace created or removed shows on the next sweep.
+const sharedWorkspace = join(ROOT, 'shared-workspace');
+const sharedIds = ['14141414-1111-4222-8333-141414141411', '14141414-1111-4222-8333-141414141412'].map((sessionUuid) => {
+  const path = join(projectDir, `${sessionUuid}.jsonl`);
+  writeFileSync(path, JSON.stringify({ type: 'user', uuid: `${sessionUuid}-u`, cwd: sharedWorkspace, timestamp: '2026-07-04T09:00:00.000Z', message: { content: 'Shared workspace prompt' } }) + '\n');
+  return Buffer.from(path).toString('base64url');
+});
+const sharedDriveStates = async (): Promise<(string | undefined)[]> => {
+  const swept = await adapter.discoverSessions();
+  return sharedIds.map((sharedId) => swept.find((row) => row.id === sharedId)?.control?.drive?.state);
+};
+const missingStates = await sharedDriveStates();
+mkdirSync(sharedWorkspace, { recursive: true });
+const createdStates = await sharedDriveStates();
+rmSync(sharedWorkspace, { recursive: true, force: true });
+const removedStates = await sharedDriveStates();
+check('a missing workspace leaves both of its rows undrivable',
+  missingStates.every((state) => state === 'unavailable'), JSON.stringify(missingStates));
+check('  a created one shows on the next sweep',
+  createdStates.every((state) => state === 'observing'), JSON.stringify(createdStates));
+check('  and so does its removal',
+  removedStates.every((state) => state === 'unavailable'), JSON.stringify(removedStates));
+
 const cancelTranscript = join(wrapperProjectDir, 'ffffffff-ffff-4fff-8fff-ffffffffffff.jsonl');
 writeFileSync(cancelTranscript, JSON.stringify({ type: 'user', uuid: 'cancel-user', cwd, message: { content: 'Cancel this scan' } }) + '\n');
 const padding = JSON.stringify({ type: 'progress', data: 'x'.repeat(256 * 1024) }) + '\n';
