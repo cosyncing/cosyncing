@@ -4614,6 +4614,17 @@ export class ClaudeResumeConnection implements SessionConnection {
         // ({@link learnClaudeContextWindow}): `result.usage` sums every model call of the turn.
         this.readContextWindow();
         if (o.is_error && !interrupted && typeof o.result === 'string' && o.result) this.emit({ type: 'error', message: oneLine(o.result) });
+        else if (
+          o.is_error && !interrupted && o.subtype === 'error_during_execution'
+          && o.terminal_reason !== 'aborted_streaming' && o.terminal_reason !== 'aborted_tools'
+        ) {
+          // The run failed before or outside a model reply, and says why only in `errors`. Claude Code's
+          // own engine shows these the same way, except after an abort. Measured on 2.1.332: resuming a
+          // session started in Code Mode without Code Mode ends here, before any model call, with the
+          // reason as its one entry and no `result` text.
+          const why = claudeResultErrors(o.errors);
+          if (why) this.emit({ type: 'error', message: why });
+        }
         // Turn over → the NEXT assistant event without a message_start is a local-command reply, not a
         // late per-block re-delivery of this turn's streamed message (see emitFinalAssistant).
         this.streamedThisMessage = false;
@@ -6344,6 +6355,20 @@ function claudeToolSemantic(
   }
 }
 
+const CLAUDE_RESULT_ERRORS_MAX = 600;
+
+/** A failed run's `errors` as one line: the non-empty entries joined, bounded. */
+function claudeResultErrors(errors: unknown): string | undefined {
+  if (!Array.isArray(errors)) return undefined;
+  const text = errors
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map((entry) => entry.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('; ');
+  if (!text) return undefined;
+  return text.length > CLAUDE_RESULT_ERRORS_MAX ? `${text.slice(0, CLAUDE_RESULT_ERRORS_MAX - 1)}…` : text;
+}
+
 /** One `tool_use` block as a tool card, the same on the live stream and in a transcript. */
 function claudeToolCallMessage(b: any): Extract<AgentMessage, { type: 'tool-call' }> {
   const toolName = String(b.name ?? 'tool');
@@ -6618,8 +6643,32 @@ function mapSystem(ln: any): AgentMessage[] {
     const msg = typeof ln.content === 'string' && ln.content ? ln.content : 'API error';
     return [{ type: 'error', message: oneLine(msg) }];
   }
+  if (sub === 'session_writes_lost') return [{ type: 'error', message: claudeWritesLostMessage(ln) }];
   // turn_duration / stop_hook_summary / away_summary / local_command / scheduled_task_fire → skip
   return [];
+}
+
+/**
+ * The error for Claude Code's `session_writes_lost`: a run that could not save part of its transcript,
+ * or its changes to `~/.claude.json`, because the disk or the quota was full.
+ *
+ * Only a `-p` run with stream-json output sends it, on stdout as the run exits, so it reaches a
+ * Take over session and never a transcript. Measured on Claude Code 2.1.332 with the session's
+ * folder on a full disk: `{error_code:"ENOSPC", lost:["transcript"], transcript_session_ids:[…]}`,
+ * after the turn's `result`. The schema adds `EDQUOT` and `global_config`, and says more may come.
+ */
+function claudeWritesLostMessage(ln: any): string {
+  const lost: unknown[] = Array.isArray(ln.lost) ? ln.lost : [];
+  const transcript = lost.includes('transcript');
+  const what = [
+    ...(transcript ? ["this session's transcript"] : []),
+    ...(lost.includes('global_config') ? ['its settings (~/.claude.json)'] : []),
+  ];
+  const why = ln.error_code === 'EDQUOT' ? 'the disk quota is used up (EDQUOT)'
+    : ln.error_code === 'ENOSPC' ? 'the disk is full (ENOSPC)'
+    : 'a write failed';
+  return `Claude Code could not save all of ${what.length > 0 ? what.join(' or ') : 'its files'} because ${why}.`
+    + (transcript ? ' If this session is resumed, part of the conversation may be missing.' : '');
 }
 
 /**

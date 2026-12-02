@@ -80,6 +80,18 @@ description of the script when it gave one, and each tool call the script
 makes is its own card with its result. A question or background work started
 from inside a script may not show as a question card or as background work.
 
+Take over cannot continue a session that was started in Code Mode: Claude Code
+refuses to resume it without Code Mode, and the session shows Claude Code's
+reason as an error.
+
+## Errors in Take over
+
+When Claude Code ends a Take over turn with a reason and no reply, the session
+shows the reason as an error. When Claude Code reports, as it exits, that it
+could not save part of the session's transcript because the disk or the disk
+quota was full, the session shows that as an error too. Resuming the session
+later may miss part of the conversation.
+
 ## Transcript export
 
 When transcript export is turned on, a Claude session exports as its own
