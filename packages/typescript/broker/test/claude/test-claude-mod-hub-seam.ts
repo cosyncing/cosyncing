@@ -449,6 +449,26 @@ async function contextWindowSection(): Promise<void> {
   const lastInHistory = meterReadings(plainHistory.map((message) => ({ at: 0, message } as Received))).at(-1);
   check('context window seam: a tab opened later reads the same window from its history',
     lastInHistory?.max === 200_000 && lastInHistory?.used === 23784, JSON.stringify(lastInHistory));
+
+  // The terminal registers again on the session, as a reload or a resume in a new terminal does.
+  // That process may run under another window, and Claude has not counted in it yet: its reading has
+  // a window and no count, so its mod reports nothing. The broker keeps none of the old one for it.
+  const kept = s.service.contextUsage(s.sessionId);
+  s.mod.kill();
+  const again = await loadMod('ctx-window-2', {
+    sessionId: s.sessionId,
+    env: s.env,
+    sessionUsage: () => ({ startedAt: new Date().toISOString(), context: { window: 1_000_000 }, rateLimits: [], cost: { usd: 0 } }),
+  });
+  cleanups.push(() => again.kill());
+  (again.exports.tuneForTest as (o: Record<string, unknown>) => void)({ backoffMs: [100, 200, 300], pollWaitMs: 300 });
+  await again.fire('session.start', { cwd: '/work', surface: 'terminal', isInteractive: true });
+  const registered = await until(() => again.record.requests.some((r) => r.route === 'poll'));
+  check('context window seam: a new registration starts from no reading of the context',
+    kept?.window === 200_000 && registered
+      && !again.record.requests.some((r) => r.route === 'event' && r.body.kind === 'context.usage')
+      && s.service.contextUsage(s.sessionId) === undefined,
+    JSON.stringify({ kept, registered, after: s.service.contextUsage(s.sessionId) ?? null }));
   await s.close();
 }
 

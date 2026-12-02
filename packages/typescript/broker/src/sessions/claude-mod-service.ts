@@ -320,6 +320,10 @@ export class ClaudeModService {
       onEvent: (event) => this.noteModEvent(event),
       onRegister: (sessionId, info) => {
         this.registrations.set(sessionId, info);
+        // A registration starts from no reading of the context: the terminal may be a new process
+        // on a resumed session, under another window. Its mod reports one after it registers when
+        // Claude has counted, and after each turn.
+        this.contextReadings.delete(sessionId);
         this.noteRegisteredTurnEnd(sessionId, info);
         this.options.onRegister?.(sessionId, info);
         // A tab opened before this registration -- a new session, or every tab after a broker
@@ -620,6 +624,8 @@ export class ClaudeModService {
       }
       this.registry.deregister(sessionId);
       this.registrations.delete(sessionId);
+      // The reading was that process's. A dead terminal sends no `session.end` to drop it.
+      this.contextReadings.delete(sessionId);
     }
     return status;
   }
