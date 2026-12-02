@@ -71,6 +71,18 @@ the meter uses this order for the window instead:
 A session cosyncing only reads cannot see `CLAUDE_CODE_DISABLE_1M_CONTEXT`, so
 its meter can divide by 1M while Claude compacts at 200k.
 
+Direct agent-to-user file delivery is not currently available from a local
+Claude CLI/Drive session because that mode does not expose the native
+`SendUserFile` tool. cosyncing can render a `SendUserFile` record when one is
+already present in a Claude transcript, but the installed skill cannot create
+one.
+
+Ask Claude to write the file into the workspace instead. A successful Write of a
+deliverable inside the session's own directory is surfaced as a downloadable
+file artifact on that session, bound to the write that produced it. Source
+churn, a write outside the session directory, and a write that failed all
+surface nothing. Do not use a shared `.cosyncing/outbox` directory.
+
 ## Code Mode
 
 Claude Code's experimental Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`)
@@ -104,17 +116,5 @@ repeat the account e-mail address or an account or organization id, such as
 the `session_context` and `credential_org` attachments, the value is replaced.
 A line that is not a complete JSON record, such as the last line of a session
 that is still being written, is left out.
-
-Direct agent-to-user file delivery is not currently available from a local
-Claude CLI/Drive session because that mode does not expose the native
-`SendUserFile` tool. cosyncing can render a `SendUserFile` record when one is
-already present in a Claude transcript, but the installed skill cannot create
-one.
-
-Ask Claude to write the file into the workspace instead. A successful Write of a
-deliverable inside the session's own directory is surfaced as a downloadable
-file artifact on that session, bound to the write that produced it. Source
-churn, a write outside the session directory, and a write that failed all
-surface nothing. Do not use a shared `.cosyncing/outbox` directory.
 
 See Anthropic's [Claude Code setup guide](https://docs.anthropic.com/en/docs/claude-code/getting-started).
