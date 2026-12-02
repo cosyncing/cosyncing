@@ -92,8 +92,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   drives it, unless you named the session when you created it.
 - Claude Code's experimental Code Mode: a session stays Working until the model
   answers, instead of turning idle when a script calls its first tool. Each
-  script is a card titled with the model's description of it, and each tool
-  call the script makes has its own card.
+  script is a card, titled with the model's description of it when the model
+  gave one, and each tool call the script makes has its own card.
 - Claude Code: Take over shows Claude Code's reason when it ends a turn without
   a reply, such as refusing to resume a session started in Code Mode, and says
   when Claude Code could not save part of the transcript because the disk was
