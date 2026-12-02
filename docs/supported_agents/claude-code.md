@@ -71,6 +71,15 @@ instead:
 A session cosyncing only reads cannot see `CLAUDE_CODE_DISABLE_1M_CONTEXT`, so
 its meter can divide by 1M while Claude compacts at 200k.
 
+## Code Mode
+
+Claude Code's experimental Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`)
+has the model write scripts that call its tools. In a Code Mode session
+cosyncing reads, each script is one card, titled with the model's own
+description of the script when it gave one, and each tool call the script
+makes is its own card with its result. A question or background work started
+from inside a script may not show as a question card or as background work.
+
 ## Transcript export
 
 When transcript export is turned on, a Claude session exports as its own

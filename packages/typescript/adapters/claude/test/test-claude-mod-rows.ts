@@ -495,8 +495,7 @@ check(
 
 // Claude Code 2.1.330 resumes from a table naming every record type it writes (read from the build on
 // 2026-11-24; 2.1.331's is the same), plus `repl-mode`, `hybrid-organization` and `host-row` handled beside
-// it. Each one is a decision here, except `host-row`: Code Mode's record of the calls a script made,
-// which the app does not show yet, so the unknown-type event is still the honest answer for it.
+// it. Each one is a decision here.
 const writtenBy2_1_330 = [
   'agent-color', 'agent-name', 'agent-setting', 'ai-title', 'api-request', 'api-request-blob', 'api-request-resumed',
   'api-request-shape', 'artifact-autoreact-ledger', 'artifact-comment-monitor', 'assistant', 'atis-latch', 'attachment',
@@ -505,22 +504,60 @@ const writtenBy2_1_330 = [
   'file-history-snapshot', 'fork-context-ref', 'frame-link', 'history-suppression', 'isolation-latch', 'last-prompt',
   'memory-mode', 'mode', 'observer-ref', 'permission-mode', 'pr-link', 'progress', 'queue-operation', 'relocated',
   'resume-head-vouch', 'session-owner', 'summary', 'system', 'tag', 'tools-used', 'user', 'worktree-state',
-  'repl-mode', 'hybrid-organization',
+  'repl-mode', 'hybrid-organization', 'host-row',
 ];
 const undecided = writtenBy2_1_330.filter((type) => !CLAUDE_KNOWN_LINE_TYPES.has(type));
-check('every record type Claude Code 2.1.330 writes, but host-row, is a decision', undecided.length === 0, JSON.stringify(undecided));
+check('every record type Claude Code 2.1.330 writes is a decision', undecided.length === 0, JSON.stringify(undecided));
 // The account record's shape as the host's transcripts carry it (500 rows); the identifiers are zeroed.
 const owner = mapLine(
   { type: 'session-owner', accountUuid: '00000000-0000-4000-8000-000000000000', organizationUuid: '00000000-0000-4000-8000-000000000000', sessionId: '00000000-0000-4000-8000-000000000001' },
   callMeta, new Set(), undefined, undefined, undefined, new Set(),
 );
 check('a session-owner row maps to nothing at all: its account and organization ids go nowhere', owner.length === 0, JSON.stringify(owner));
-const hostRow = mapLine({ type: 'host-row', ranByToolUseId: 'toolu_x' }, callMeta, new Set(), undefined, undefined, undefined, new Set());
-check(
-  'a Code Mode host-row is still reported, because the app shows none of it',
-  !CLAUDE_KNOWN_LINE_TYPES.has('host-row') && hostRow.length === 1 && hostRow[0]?.type === 'event',
-  JSON.stringify(hostRow),
-);
+// Code Mode, captured on Claude Code 2.1.332 (2026-12-02; the whole `-p` transcript is the mapping corpus
+// case `captured-2.1.332-code-mode`). Fields these checks do not read are left out of each line. The
+// model's script is a `REPL` call. Each call the script made is written twice: as `host-row` records,
+// and as an `isVirtual` assistant/user pair with the `<synthetic>` model, which is the row.
+{
+  const script = {
+    type: 'assistant', uuid: '15505540-5c9c-4422-90f6-9de1fdc644b6', isSidechain: false, madeBy: 'model',
+    message: { model: 'claude-opus-5-5', id: 'msg_011Chd22H8TfeDj5ubTBZzLM', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_01Fwsc69QFspup6yA1Pt7URo', name: 'REPL', input: { code: 'log(2+2); (await $`ls -la`.text())', description: 'Print 2+2 and list directory files' }, caller: { type: 'direct' } }], stop_reason: 'tool_use', usage: { input_tokens: 2, output_tokens: 96, cache_creation_input_tokens: 15230, cache_read_input_tokens: 0 } },
+  };
+  const hostRows = [
+    { type: 'host-row', ranByToolUseId: 'toolu_01Fwsc69QFspup6yA1Pt7URo', rowUuid: '56ec9462-fbc1-4d81-843f-0b97a7374e26', block: { type: 'tool_use', id: 'toolu_cc_c0909acefb744fb5b4291975b92d23f0', name: 'Bash', input: { command: 'ls -la' } } },
+    { type: 'host-row', ranByToolUseId: 'toolu_01Fwsc69QFspup6yA1Pt7URo', rowUuid: 'e03389af-465a-4873-8ef7-a091a7b11110', block: { type: 'tool_result', tool_use_id: 'toolu_cc_c0909acefb744fb5b4291975b92d23f0', content: 'This call finished. Its result was not saved.', is_error: false } },
+  ];
+  const virtualCall = {
+    type: 'assistant', uuid: '56ec9462-fbc1-4d81-843f-0b97a7374e26', isVirtual: true, isSidechain: false, ranByToolUseId: 'toolu_01Fwsc69QFspup6yA1Pt7URo', madeBy: 'other',
+    message: { model: '<synthetic>', id: '2b069ac2-9927-4055-8a51-47b9fcb9a972', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_cc_c0909acefb744fb5b4291975b92d23f0', name: 'Bash', input: { command: 'ls -la' } }], stop_reason: 'stop_sequence', usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } },
+  };
+  // The same build's interactive Code Mode wrote its script call with no description.
+  const interactiveScript = {
+    type: 'assistant', uuid: '03e6900b-5993-43f7-a7a3-d5aba328e501', isSidechain: false, madeBy: 'model',
+    message: { model: 'claude-opus-5-5', id: 'msg_011Chd2GPnSupX5L7G53b37x', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_01CNi63y6n5s1zcUwrtAUKXy', name: 'REPL', input: { code: 'log(2+2); (await $`ls -a`).stdout' }, caller: { type: 'direct' } }], stop_reason: 'tool_use', usage: { input_tokens: 2, output_tokens: 65, cache_creation_input_tokens: 8459, cache_read_input_tokens: 14365 } },
+  };
+
+  const reported = new Set<string>();
+  const fromHostRows = hostRows.flatMap((line) => mapLine(line, callMeta, new Set(), undefined, undefined, undefined, reported));
+  check('a Code Mode host-row is known and maps to nothing: the virtual pair is the row',
+    CLAUDE_KNOWN_LINE_TYPES.has('host-row') && fromHostRows.length === 0 && reported.size === 0,
+    JSON.stringify(fromHostRows));
+
+  const scriptCard = mapLine(script, callMeta, new Set()).find((m) => m.type === 'tool-call') as any;
+  check('a script call is an execute card titled with the description the model gave it',
+    scriptCard?.toolName === 'REPL' && scriptCard.toolClass === 'execute' && scriptCard.title === 'Print 2+2 and list directory files',
+    JSON.stringify(scriptCard));
+  const plainCard = mapLine(interactiveScript, callMeta, new Set()).find((m) => m.type === 'tool-call') as any;
+  check('a script call with no description keeps the tool name and no title',
+    plainCard?.toolName === 'REPL' && plainCard.toolClass === 'execute' && !('title' in plainCard),
+    JSON.stringify(plainCard));
+
+  const fromVirtual = mapLine(virtualCall, callMeta, new Set());
+  check('the call a script made is its own card, and its zero usage is no model call',
+    fromVirtual.length === 1 && fromVirtual[0]?.type === 'tool-call' && (fromVirtual[0] as any).toolName === 'Bash'
+      && (fromVirtual[0] as any).callId === 'toolu_cc_c0909acefb744fb5b4291975b92d23f0',
+    JSON.stringify(fromVirtual));
+}
 
 // ── R4-8: one reading of the mod per row per roster tick ─────────────────────
 // A reading is not free: the broker's status read sweeps holds, probes the pid and can retire the row.

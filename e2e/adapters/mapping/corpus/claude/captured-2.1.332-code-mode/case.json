@@ -1,0 +1,8 @@
+{
+  "provenance": "captured claude 2.1.332 2026-12-02 (a scratch-home -p stream-json session with Code Mode turned on through --settings, model claude-opus-5-5; every line kept in order; account and organization ids zeroed, the account e-mail, the scratch home path and the user name replaced; api-request* journals and prompt_snapshot attachments trimmed: tool entries keep only their names, strings over 240 characters are cut with a marker)",
+  "description": "a real Claude Code 2.1.332 Code Mode transcript: one turn in which the model runs one script with the REPL tool, which calls Bash once, then replies DONE. The script's call is an execute card titled with the description the model gave it. The Bash call the script made is written twice, as two host-row records and as an assistant/user pair marked isVirtual (model <synthetic>); only the pair has a card, with the command's output. repl-mode, host-row and the other side records raise no transcript.unknown-type, at attach or on the tail",
+  "userTexts": [
+    "Use the REPL tool to run one short script that prints the result of 2+2 and lists the files in the current directory. Then reply with the single word DONE."
+  ],
+  "sessionId": "3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c"
+}

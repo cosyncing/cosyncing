@@ -4808,9 +4808,7 @@ export class ClaudeResumeConnection implements SessionConnection {
             continue;
           }
           if (taskToolKind(b.name, b.input)) continue;
-          const toolName = String(b.name ?? 'tool');
-          const semantic = claudeToolSemantic(toolName, b.input, undefined, { hasResult: false });
-          this.emit({ type: 'tool-call', callId: String(b.id ?? ''), toolName, toolClass: claudeToolDisplayClass(toolName), args: b.input, ...(semantic ? { semantic } : {}) });
+          this.emit(claudeToolCallMessage(b));
         }
       }
     }
@@ -5590,13 +5588,17 @@ export const CLAUDE_KNOWN_LINE_TYPES: ReadonlySet<string> = new Set([
   // UUIDs; like every member here they are skipped, and nothing else in the adapter reads them, so
   // that content never leaves the transcript. `derived-from` is lineage (a session another session
   // launched), which no row shows yet. `progress` and `summary` are older shapes the table still
-  // names. `host-row` is deliberately absent: Code Mode writes the calls a script made as host rows,
-  // the app shows none of them yet, and that is what the unknown-type event exists to say.
+  // names.
   'api-request', 'api-request-blob', 'api-request-resumed', 'api-request-shape', 'tools-used',
   'data-flow-records', 'data-flow-incomplete', 'content-replacement', 'resume-head-vouch', 'observer-ref',
   'session-owner', 'hybrid-organization', 'history-suppression', 'attribution-snapshot', 'isolation-latch',
   'dev-mods', 'memory-mode', 'agent-color', 'tag', 'ended-by-model', 'repl-mode', 'derived-from',
   'progress', 'summary',
+  // Code Mode's copy of each call a script made, and of its result, keyed by the script's call
+  // (`ranByToolUseId`). Measured on Claude Code 2.1.332: a `-p` run writes these AND the same call and
+  // result as an ordinary assistant/user pair (`isVirtual`, model `<synthetic>`), which maps to its own
+  // tool card; an interactive run writes only the pair. The pair is the row, so this copy is skipped.
+  'host-row',
 ]);
 
 /** The drift alarm for one transcript line: the first line of a type this adapter has never decided
@@ -5934,11 +5936,7 @@ function mapAssistant(
       // question-request in Observe/history (the answer is owned by the terminal or the live Drive turn).
       const q = b.name === 'AskUserQuestion' ? askUserQuestionCard(b, true) : null;
       if (q) out.push(q);
-      else {
-        const toolName = String(b.name ?? 'tool');
-        const semantic = claudeToolSemantic(toolName, b.input, undefined, { hasResult: false });
-        out.push({ type: 'tool-call', callId: String(b.id ?? ''), toolName, toolClass: claudeToolDisplayClass(toolName), args: b.input, ...(semantic ? { semantic } : {}) });
-      }
+      else out.push(claudeToolCallMessage(b));
     } else if (b?.type === 'image') {
       const art = inlineImageArtifact(b, uuid, i); // an assistant-emitted inline image → render it
       if (art) out.push(art);
@@ -5946,9 +5944,10 @@ function mapAssistant(
   });
 
   // token-count ONCE per message.id (usage is byte-identical on every line of a multi-line turn).
+  // A virtual call row's all-zero usage is no model call ({@link claudeVirtualCallRow}).
   const id = messageId(ln);
   const u = msg.usage;
-  if (id && u && typeof u === 'object' && !seenTokenIds.has(id)) {
+  if (id && u && typeof u === 'object' && !seenTokenIds.has(id) && !claudeVirtualCallRow(ln)) {
     seenTokenIds.add(id);
     out.push({
       type: 'token-count',
@@ -6345,10 +6344,47 @@ function claudeToolSemantic(
   }
 }
 
+/** One `tool_use` block as a tool card, the same on the live stream and in a transcript. */
+function claudeToolCallMessage(b: any): Extract<AgentMessage, { type: 'tool-call' }> {
+  const toolName = String(b.name ?? 'tool');
+  const semantic = claudeToolSemantic(toolName, b.input, undefined, { hasResult: false });
+  const title = claudeScriptTitle(toolName, b.input);
+  return {
+    type: 'tool-call',
+    callId: String(b.id ?? ''),
+    toolName,
+    ...(title ? { title } : {}),
+    toolClass: claudeToolDisplayClass(toolName),
+    args: b.input,
+    ...(semantic ? { semantic } : {}),
+  };
+}
+
+const CLAUDE_SCRIPT_TOOLS = new Set(['REPL', 'Eval']);
+const CLAUDE_SCRIPT_TITLE_MAX = 160;
+
+/**
+ * The title of a Code Mode script card: the model's own one-line `description` of the script.
+ *
+ * Code Mode's script tool is `REPL`; Claude Code also accepts `Eval` for it. Its input is `code`
+ * and, when the model wrote one, `description`. Claude Code 2.1.332 recorded a description on the
+ * script call of a `-p` run and none on an interactive one, so a card without one keeps the plain
+ * tool name. Each tool the script calls is written as its own call and result, and has its own card.
+ */
+function claudeScriptTitle(toolName: string, input: unknown): string | undefined {
+  if (!CLAUDE_SCRIPT_TOOLS.has(toolName) || !input || typeof input !== 'object') return undefined;
+  const description = (input as { description?: unknown }).description;
+  if (typeof description !== 'string') return undefined;
+  const line = description.replace(/\s+/g, ' ').trim();
+  if (!line) return undefined;
+  return line.length > CLAUDE_SCRIPT_TITLE_MAX ? `${line.slice(0, CLAUDE_SCRIPT_TITLE_MAX - 1)}…` : line;
+}
+
 /** Claude owns this native-name mapping; clients consume only the canonical semantic class. */
 function claudeToolDisplayClass(toolName: string): ToolDisplayClass {
   const name = String(toolName || '').toLowerCase();
-  if (/^(bash|shell|exec|monitor|agent|workflow)$/.test(name)) return 'execute';
+  // `repl` and `eval`: Code Mode's script tool, which runs code that calls the other tools.
+  if (/^(bash|shell|exec|monitor|agent|workflow|repl|eval)$/.test(name)) return 'execute';
   if (/(^|__|[_-])(edit|write|patch|create|delete|move|rename)([_-]|$)/.test(name)) return 'edit';
   if (
     /^(read|grep|glob|ls|webfetch|websearch|toolsearch|skill|tasklist|taskget|cronlist)$/.test(name)
@@ -6745,7 +6781,7 @@ export class ClaudeRuntimeTracker {
       return this.close('cancelled', completedAt);
     }
     if (mapped.some((m) => m.type === 'error')) return this.close('error', completedAt);
-    const stopStatus = ln?.type === 'assistant' ? claudeStopRunStatus(ln?.message?.stop_reason) : undefined;
+    const stopStatus = ln?.type === 'assistant' && !claudeVirtualCallRow(ln) ? claudeStopRunStatus(ln?.message?.stop_reason) : undefined;
     if (stopStatus) {
       const run = this.current!;
       const out = this.close(stopStatus, completedAt);
@@ -8522,6 +8558,17 @@ type ClaudeAuthorityTail =
 
 const claudeTurnAuthorityCache = new Map<string, ClaudeTurnAuthorityEntry>();
 
+/**
+ * A call Claude Code wrote on the model's behalf while a tool was running: an assistant row marked
+ * `isVirtual` whose model is `<synthetic>`. Code Mode writes each call a script makes this way, paired
+ * with an `isVirtual` result row. Measured on Claude Code 2.1.332 (interactive and `-p`): its
+ * `stop_reason` is a placeholder `stop_sequence` and its usage is all zero. It is not the model's
+ * reply, so it never ends the turn and is not a model call; its tool call is still a card.
+ */
+function claudeVirtualCallRow(line: any): boolean {
+  return line?.type === 'assistant' && line.isVirtual === true && line.message?.model === '<synthetic>';
+}
+
 function claudeStopRunStatus(stopReason: unknown): 'done' | 'error' | undefined {
   if (typeof stopReason !== 'string' || !stopReason) return undefined;
   if (stopReason === 'tool_use' || stopReason === 'pause_turn') return undefined;
@@ -8565,7 +8612,7 @@ function claudeTaskNotificationNotice(line: any): AgentMessage {
 
 function claudeLineTurnAuthority(line: any): Exclude<ClaudeTranscriptTurnAuthority, 'unknown'> | undefined {
   if (line.type === 'assistant') {
-    if (line.isApiErrorMessage || claudeStopRunStatus(line.message?.stop_reason)) return 'terminal';
+    if (line.isApiErrorMessage || (!claudeVirtualCallRow(line) && claudeStopRunStatus(line.message?.stop_reason))) return 'terminal';
     const content = line.message?.content;
     if (line.message && (Array.isArray(content) ? content.length > 0 : content != null)) return 'active';
     return undefined;
