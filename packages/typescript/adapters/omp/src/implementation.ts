@@ -45,7 +45,8 @@ export const OMP_RUNTIME: PiDialectRuntime = resolvePiDialectRuntime(OMP_DIALECT
       return currentOmpRuntimeReadiness();
     },
     // A file a newer omp wrote is not continued by an older configured omp (Resume, rename, fork).
-    nativeWriteRefusal: (sessionFile) => ompNativeWriteRefusal(sessionFile, currentOmpRuntimeReadiness().packageVersion),
+    nativeWriteRefusal: async (sessionFile) =>
+      ompNativeWriteRefusal(sessionFile, (await currentOmpRuntimeReadiness()).packageVersion),
     diagnose: (context, inspectBridge) => diagnoseOmpSetup(context, { inspectBridge }),
   },
   bridgeAsset: {
@@ -74,13 +75,13 @@ export class OmpAdapter extends PiEngineAdapter {
   }
 
   /** Fork is offered only while the configured omp is ready and is a build whose RPC has `fork`. */
-  canForkSession(): boolean {
-    const readiness = this.rt.hooks.readiness() as OmpRuntimeReadiness;
+  async canForkSession(): Promise<boolean> {
+    const readiness = (await this.rt.hooks.readiness()) as OmpRuntimeReadiness;
     return readiness.ready && ompSupportsRpcFork(readiness.packageVersion);
   }
 
   async forkSession(sessionId: string, opts: { messageId?: string | null } = {}): Promise<SessionInfo> {
-    const readiness = this.rt.hooks.readiness() as OmpRuntimeReadiness;
+    const readiness = (await this.rt.hooks.readiness()) as OmpRuntimeReadiness;
     if (!readiness.ready) throw new Error(readiness.message);
     if (!ompSupportsRpcFork(readiness.packageVersion)) {
       const installed = readiness.packageVersion ? `omp ${readiness.packageVersion}` : 'This omp';

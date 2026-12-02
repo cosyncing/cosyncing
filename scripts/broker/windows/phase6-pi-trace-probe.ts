@@ -257,7 +257,7 @@ try {
   observations.exclusiveUse = guard.exclusiveUse;
   observations.availability = {
     isAvailable: await adapter.isAvailable(),
-    canCreateSession: adapter.canCreateSession(),
+    canCreateSession: await adapter.canCreateSession(),
     capabilities: Object.entries(adapter.capabilities)
       .filter(([, value]) => value === true)
       .map(([key]) => key)
@@ -266,11 +266,11 @@ try {
   };
   const capabilities = Object.entries(adapter.capabilities)
     .filter(([, value]) => value === true).map(([key]) => key).sort();
-  assertRequired('adapter.available', (await adapter.isAvailable()) && adapter.canCreateSession());
+  assertRequired('adapter.available', (await adapter.isAvailable()) && (await adapter.canCreateSession()));
   // Exact, not superset: a capability appearing without a native trace behind it is the release
   // blocker this slice exists to keep closed.
   assertRequired('adapter.capabilitiesAsExpected', sameList(capabilities, EXPECTED_CAPABILITIES));
-  if (!adapter.canCreateSession()) {
+  if (!(await adapter.canCreateSession())) {
     throw new Error('Pi runtime readiness refused session creation on this host');
   }
 

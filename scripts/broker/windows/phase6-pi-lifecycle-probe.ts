@@ -150,8 +150,8 @@ try {
     entriesBefore: guard.entryCount,
   };
   observations.exclusiveUse = guard.exclusiveUse;
-  assertRequired('adapter.available', (await adapter.isAvailable()) && adapter.canCreateSession());
-  if (!adapter.canCreateSession()) {
+  assertRequired('adapter.available', (await adapter.isAvailable()) && (await adapter.canCreateSession()));
+  if (!(await adapter.canCreateSession())) {
     throw new Error('Pi runtime readiness refused session creation on this host');
   }
 

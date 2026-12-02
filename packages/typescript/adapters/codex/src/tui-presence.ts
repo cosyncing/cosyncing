@@ -40,6 +40,10 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 
 export const CODEX_TUI_BIRTH_WINDOW_MS = 15 * 60_000;
 const CODEX_SOCKET_DIAG_MAX_BYTES = 1024 * 1024;
+/** How long the synchronous `ss` read may hold the caller, as for the listener read in
+ *  `implementation.ts`. A read that runs out of time is killed and answers nothing, like any other
+ *  failed read. */
+const CODEX_SOCKET_DIAG_SYNC_TIMEOUT_MS = 5_000;
 export const CODEX_MAC_SCAN_CANDIDATE_LIMIT = 64;
 const CODEX_MAC_WRAPPER_PREFILTER_LIMIT = 1024;
 export const CODEX_MAC_SCAN_OUTPUT_MAX_BYTES = 1024 * 1024;
@@ -377,7 +381,9 @@ function runCodexSocketDiag(): string | undefined {
       encoding: 'utf8',
       maxBuffer: CODEX_SOCKET_DIAG_MAX_BYTES,
       stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: CODEX_SOCKET_DIAG_SYNC_TIMEOUT_MS,
     });
+    // A timeout sets `error` (or leaves a signal and no status): unknown, as any failed read is.
     if (proc.error) return undefined;
     if (proc.status !== 0) return undefined;
     return proc.stdout?.toString();

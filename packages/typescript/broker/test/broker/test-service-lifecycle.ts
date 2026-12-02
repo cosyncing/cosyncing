@@ -1176,7 +1176,7 @@ try {
       `  opencodeCreate: await opencode.canCreateSession(),`,
       `  codexCreate: codex.canCreateSession(),`,
       `  claudeCreate: new ClaudeAdapter().canCreateSession(),`,
-      `  piCreate: new PiAdapter().canCreateSession(),`,
+      `  piCreate: await new PiAdapter().canCreateSession(),`,
       `  piRuns: Bun.spawnSync([process.env.COSYNCING_PI_BIN || 'pi', '--version'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0,`,
       `  codexDaemonStarted: existsSync(${JSON.stringify(codexLog)}) && readFileSync(${JSON.stringify(codexLog)}, 'utf8').includes('app-server daemon start'),`,
       `  opencodeAutoserved: existsSync(${JSON.stringify(opencodeLog)}) && readFileSync(${JSON.stringify(opencodeLog)}, 'utf8').includes('serve --hostname'),`,

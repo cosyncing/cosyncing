@@ -15,15 +15,25 @@ export type V2Binding = Readonly<{
 }>;
 export type OpenCodeBinding = { generation: 1; baseUrl: string; explicit: boolean } | V2Binding | { generation: 'none'; reason: BindingReason; detail?: string };
 
+/** One service check shared by every caller waiting for the same answer. */
+type PendingProbe = { key: string; promise: Promise<OpenCodeBinding>; abort: AbortController; waiters: number };
+
 export class BindingResolver {
   private cached?: { key: string; at: number; binding: OpenCodeBinding };
-  private pending?: { key: string; promise: Promise<OpenCodeBinding> };
+  private pending?: PendingProbe;
   constructor(private readonly baseUrl: string, private readonly explicit: boolean, private readonly ownedV1: () => boolean = () => false) {}
 
   invalidate(): void { this.cached = undefined; }
 
-  async resolve(fresh = false): Promise<OpenCodeBinding> {
-    const generation = opencodeGeneration();
+  /**
+   * The service this adapter talks to. A caller's `signal` stops its wait at once: the service check
+   * it shares with other callers goes on for them, and is cancelled when every caller that started
+   * or joined it has stopped waiting. A cancelled check is never remembered, since its fallback is
+   * not the service's answer.
+   */
+  async resolve(fresh = false, signal?: AbortSignal): Promise<OpenCodeBinding> {
+    signal?.throwIfAborted();
+    const generation = await untilAborted(opencodeGeneration(), signal);
     const registration = readRegistration();
     const legacy = { generation: 1 as const, baseUrl: this.baseUrl, explicit: this.explicit };
     if (!this.explicit) {
@@ -48,19 +58,30 @@ export class BindingResolver {
     // This key stays private: it contains a credential and must never enter logs or diagnostics.
     const key = JSON.stringify([base, this.explicit, record]);
     if (!fresh && this.cached?.key === key && Date.now() - this.cached.at < 5000) return this.cached.binding;
-    if (this.pending?.key === key) return this.pending.promise;
-    const promise = this.probe(base, record, legacy).then((binding) => {
-      this.cached = { key, at: Date.now(), binding };
-      return binding;
-    }).finally(() => { if (this.pending?.promise === promise) this.pending = undefined; });
-    this.pending = { key, promise };
-    return promise;
+    let pending = this.pending;
+    if (!pending || pending.key !== key || pending.abort.signal.aborted) {
+      const abort = new AbortController();
+      const promise: Promise<OpenCodeBinding> = this.probe(base, record, legacy, abort.signal).then((binding) => {
+        abort.signal.throwIfAborted();
+        this.cached = { key, at: Date.now(), binding };
+        return binding;
+      }).finally(() => { if (this.pending?.promise === promise) this.pending = undefined; });
+      // A check every caller left rejects with nobody waiting for it.
+      promise.catch(() => {});
+      pending = { key, promise, abort, waiters: 0 };
+      this.pending = pending;
+    }
+    const joined = pending;
+    joined.waiters++;
+    return untilAborted(joined.promise, signal, () => {
+      if (--joined.waiters === 0) joined.abort.abort();
+    });
   }
 
-  private async probe(base: string, registration: V2Registration | undefined, legacy: Extract<OpenCodeBinding, { generation: 1 }>): Promise<OpenCodeBinding> {
+  private async probe(base: string, registration: V2Registration | undefined, legacy: Extract<OpenCodeBinding, { generation: 1 }>, signal: AbortSignal): Promise<OpenCodeBinding> {
     const auth = registrationAuthorization(registration);
     try {
-      const info = await new V2Transport(base, auth).json('/api/info', { timeoutMs: 1500, maxBytes: 64 * 1024 });
+      const info = await new V2Transport(base, auth).json('/api/info', { timeoutMs: 1500, maxBytes: 64 * 1024, signal });
       if (typeof info?.version !== 'string' || !Number.isSafeInteger(info.pid) || info.pid <= 0 || compareSemanticVersions(info.version, info.version) === undefined) {
         if (this.explicit) return legacy;
         return { generation: 'none', reason: 'v2-service-not-running' };
@@ -81,4 +102,25 @@ export class BindingResolver {
       return { generation: 'none', reason: 'v2-service-not-running' };
     }
   }
+}
+
+/** `promise`, or a rejection with the signal's reason as soon as the signal aborts. Only this wait
+ *  stops: the work behind the promise is shared, and `onAbort` decides what happens to it. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, onAbort?: () => void): Promise<T> {
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const abandon = (): void => {
+      onAbort?.();
+      reject(signal.reason);
+    };
+    if (signal.aborted) {
+      abandon();
+      return;
+    }
+    signal.addEventListener('abort', abandon, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', abandon); resolve(value); },
+      (error: unknown) => { signal.removeEventListener('abort', abandon); reject(error); },
+    );
+  });
 }

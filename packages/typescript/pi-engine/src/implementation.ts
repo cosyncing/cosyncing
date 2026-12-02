@@ -316,32 +316,32 @@ export class PiEngineAdapter implements AgentBackend {
     this.onBridgeInstalled = opts.onBridgeInstalled;
   }
 
-  private terminalSyncCommand(file: string): string {
-    return piTerminalSyncCommand(this.rt, file, this.brokerUrl, this.bridgeUsesIntegrationFile);
+  private terminalSyncCommand(file: string, executable: string | null): string {
+    return piTerminalSyncCommand(this.rt, executable, file, this.brokerUrl, this.bridgeUsesIntegrationFile);
   }
 
-  private ensureBridgeExtension(): void {
+  private ensureBridgeExtension(readiness: PiEngineReadiness): void {
     if (this.bridgeEnsured) return;
     // Keep readable stores observable, but never install executable integration code into an
     // unverified mutable runtime.
-    if (!this.rt.hooks.readiness().ready) return;
+    if (!readiness.ready) return;
     this.bridgeEnsured = true;
-    ensurePiBridgeExtension(this.rt, this.onBridgeInstalled);
+    ensurePiBridgeExtension(this.rt, readiness, this.onBridgeInstalled);
   }
 
-  private sessionAccessBlock(): PiEngineReadiness | undefined {
-    const readiness = this.rt.hooks.readiness();
+  private async sessionAccessBlock(): Promise<PiEngineReadiness | undefined> {
+    const readiness = await this.rt.hooks.readiness();
     return !readiness.ready && readiness.blocksSessionAccess ? readiness : undefined;
   }
 
-  private assertSessionAccess(): void {
-    const blocked = this.sessionAccessBlock();
+  private async assertSessionAccess(): Promise<void> {
+    const blocked = await this.sessionAccessBlock();
     if (blocked) throw new Error(blocked.message);
   }
 
   async isAvailable(): Promise<boolean> {
-    if (this.sessionAccessBlock()) return false;
-    return existsSync(this.rt.sessionsRoot) || resolveBin(this.rt) !== null;
+    if (await this.sessionAccessBlock()) return false;
+    return existsSync(this.rt.sessionsRoot) || (await resolveBin(this.rt)) !== null;
   }
 
   async diagnoseSetup(context: SetupDiagnosisContext): Promise<AgentSetupDiagnosis> {
@@ -355,16 +355,16 @@ export class PiEngineAdapter implements AgentBackend {
     return resolveInvocation(process.env[binEnvOverride]?.trim() || bin, { env: process.env }) !== undefined;
   }
 
-  canCreateSession(): boolean {
-    return this.rt.hooks.readiness().ready;
+  async canCreateSession(): Promise<boolean> {
+    return (await this.rt.hooks.readiness()).ready;
   }
 
-  canRenameNative(): boolean {
-    return this.rt.hooks.readiness().ready;
+  async canRenameNative(): Promise<boolean> {
+    return (await this.rt.hooks.readiness()).ready;
   }
 
   async prepareCreateSession(): Promise<void> {
-    const readiness = this.rt.hooks.readiness();
+    const readiness = await this.rt.hooks.readiness();
     if (readiness.ready) return;
     throw new SessionCreateTemporarilyUnavailableError(
       readiness.message,
@@ -430,17 +430,19 @@ export class PiEngineAdapter implements AgentBackend {
         canDrive: true,
         driveState: 'observing',
         terminalSyncActive: false,
-        terminalSyncCommand: this.terminalSyncCommand(file),
+        terminalSyncCommand: this.terminalSyncCommand(file, await resolveBin(this.rt)),
         extensionInstalled: piBridgeExtensionInstalled(this.rt),
       }),
     };
   }
 
   async discoverSessions(options?: SessionDiscoveryOptions): Promise<SessionInfo[]> {
-    const readiness = this.rt.hooks.readiness();
+    const readiness = await this.rt.hooks.readiness();
     if (!readiness.ready && readiness.blocksSessionAccess) return [];
     if (!existsSync(this.rt.sessionsRoot)) return [];
-    this.ensureBridgeExtension(); // sync-on-by-default: bundled bridge auto-installed/refreshed once
+    this.ensureBridgeExtension(readiness); // sync-on-by-default: bundled bridge auto-installed/refreshed once
+    // Every row of one sweep answers Drive from the same readiness.
+    const driveBin = readyExecutable(readiness);
     const out: SessionInfo[] = [];
     let decodedFiles = 0;
     for (const discovered of await piSessionFiles(this.rt.sessionsRoot, options?.signal)) {
@@ -483,10 +485,10 @@ export class PiEngineAdapter implements AgentBackend {
         model: surface.model,
         currentModel: surface.currentModel,
         control: piControlState(this.rt.dialect, {
-          canDrive: !isSubagent && resolveBin(this.rt) !== null,
+          canDrive: !isSubagent && driveBin !== null,
           driveState: 'observing',
           terminalSyncActive: false,
-          terminalSyncCommand: this.terminalSyncCommand(full),
+          terminalSyncCommand: this.terminalSyncCommand(full, driveBin),
           extensionInstalled: piBridgeExtensionInstalled(this.rt),
           agentOwned: isSubagent,
           mutableRuntimeReady: readiness.ready,
@@ -499,8 +501,8 @@ export class PiEngineAdapter implements AgentBackend {
   }
 
   async attach(sessionId: string, mode: AttachMode = 'observe'): Promise<SessionConnection> {
-    this.assertSessionAccess();
-    const readiness = this.rt.hooks.readiness();
+    await this.assertSessionAccess();
+    const readiness = await this.rt.hooks.readiness();
     const path = sessionFileOf(this.rt, sessionId);
     const parentFile = piParentSessionFile(path);
     const parentThreadId = parentFile
@@ -511,7 +513,8 @@ export class PiEngineAdapter implements AgentBackend {
       throw new Error(`${this.rt.dialect.displayName} subagent sessions are owned by their parent and can only be observed.`);
     }
     const cwd = readSessionCwd(path) ?? decodeCwdDir(baseDir(path)); // authoritative cwd from the file
-    const canDrive = !isSubagent && resolveBin(this.rt) !== null;
+    const driveBin = readyExecutable(readiness);
+    const canDrive = !isSubagent && driveBin !== null;
     const surface = readSessionSurface(this.rt, path);
     const nativeId = readSessionNativeId(path);
     if (mode === 'live') {
@@ -535,7 +538,7 @@ export class PiEngineAdapter implements AgentBackend {
         canDrive,
         driveState: mode === 'resume' ? 'driving' : 'observing',
         terminalSyncActive: false,
-        terminalSyncCommand: this.terminalSyncCommand(path),
+        terminalSyncCommand: this.terminalSyncCommand(path, driveBin),
         extensionInstalled: piBridgeExtensionInstalled(this.rt),
         agentOwned: isSubagent,
         mutableRuntimeReady: readiness.ready,
@@ -581,13 +584,13 @@ export class PiEngineAdapter implements AgentBackend {
   }
 
   async resolveSessionTitle(sessionId: string): Promise<string | undefined> {
-    this.assertSessionAccess();
+    await this.assertSessionAccess();
     return readSessionTitle(this.rt, sessionFileOf(this.rt, sessionId));
   }
 
   async renameSession(sessionId: string, title: string | null): Promise<SessionInfo> {
-    this.assertSessionAccess();
-    const readiness = this.rt.hooks.readiness();
+    await this.assertSessionAccess();
+    const readiness = await this.rt.hooks.readiness();
     if (!readiness.ready) throw new Error(readiness.message);
     const path = sessionFileOf(this.rt, sessionId);
     if (piParentSessionFile(path)) {
@@ -607,6 +610,7 @@ export class PiEngineAdapter implements AgentBackend {
       (typeof state.sessionName === 'string' && state.sessionName.trim()) ||
       (requested || undefined) ||
       naming.title;
+    const driveBin = await resolveBin(this.rt);
     return {
       id: sessionIdForFile(path),
       ...(nativeId ? { nativeId } : {}),
@@ -621,10 +625,10 @@ export class PiEngineAdapter implements AgentBackend {
       createdAt: st?.birthtimeMs || st?.ctimeMs,
       updatedAt: naming.activityAt ?? st?.mtimeMs,
       control: piControlState(this.rt.dialect, {
-        canDrive: resolveBin(this.rt) !== null,
+        canDrive: driveBin !== null,
         driveState: 'observing',
         terminalSyncActive: false,
-        terminalSyncCommand: this.terminalSyncCommand(path),
+        terminalSyncCommand: this.terminalSyncCommand(path, driveBin),
         extensionInstalled: piBridgeExtensionInstalled(this.rt),
       }),
     };
@@ -641,7 +645,7 @@ export class PiEngineAdapter implements AgentBackend {
     sessionId: string,
     opts: { tempDir: string; maxBytes: number; timeoutMs: number },
   ): Promise<{ path: string; format: 'html' }> {
-    this.assertSessionAccess();
+    await this.assertSessionAccess();
     const sessionFile = sessionFileOf(this.rt, sessionId);
     const outputPath = join(opts.tempDir, 'export.html');
     const returned = await runPiExportHtmlRpc(this.rt, sessionFile, outputPath, opts.timeoutMs);
@@ -711,7 +715,7 @@ async function createPiSessionViaRpc(
   cwd: string,
   options: PiCreateRpcOptions = {},
 ): Promise<PiRpcSessionState> {
-  const bin = resolveBin(rt);
+  const bin = await resolveBin(rt);
   if (!bin) throw new Error(`${rt.dialect.displayName} CLI is not available on PATH; cannot create a ${rt.dialect.displayName} session.`);
   const args = ['--mode', 'rpc'];
   // piProcessEnv already sets PI_CODING_AGENT_SESSION_DIR to this override, and only to it.
@@ -923,7 +927,7 @@ function piCreateAnsweredExistingSession(file: string, startedAt: number, sessio
 }
 
 async function renamePiSessionViaRpc(rt: PiDialectRuntime, sessionFile: string, title: string): Promise<PiRpcSessionState> {
-  const bin = resolveBin(rt);
+  const bin = await resolveBin(rt);
   if (!bin) throw new Error(`${rt.dialect.displayName} CLI is not available on PATH; cannot rename a ${rt.dialect.displayName} session.`);
   const proc = await spawnPi(rt.dialect, bin, ['--mode', 'rpc', '--session', sessionFile], {
     stdin: 'pipe',
@@ -1002,7 +1006,7 @@ async function runPiLifecycleRpc(
   action: 'fork' | 'clone',
   opts: { messageId?: string | null } = {},
 ): Promise<PiRpcSessionState> {
-  const bin = resolveBin(rt);
+  const bin = await resolveBin(rt);
   if (!bin) throw new Error(`${rt.dialect.displayName} CLI is not available on PATH; cannot ${action} a ${rt.dialect.displayName} session.`);
   const proc = await spawnPi(rt.dialect, bin, ['--mode', 'rpc', '--session', sessionFile], {
     stdin: 'pipe',
@@ -1130,7 +1134,7 @@ async function runPiLifecycleRpc(
  * argv, no shell; structured RPC fields only (rule 9). The process is always torn down in `finally`.
  */
 async function runPiExportHtmlRpc(rt: PiDialectRuntime, sessionFile: string, outputPath: string, timeoutMs: number): Promise<string> {
-  const bin = resolveBin(rt);
+  const bin = await resolveBin(rt);
   if (!bin) throw new Error(`${rt.dialect.displayName} CLI is not available on PATH; cannot export transcript.`);
   const proc = await spawnPi(rt.dialect, bin, ['--mode', 'rpc', '--session', sessionFile], {
     stdin: 'pipe',
@@ -1235,6 +1239,7 @@ async function piSessionInfoFromState(
   const title =
     (typeof state.sessionName === 'string' && state.sessionName.trim()) ||
     naming.title;
+  const driveBin = await resolveBin(rt);
   return {
     id: sessionIdForFile(file),
     tool,
@@ -1248,10 +1253,10 @@ async function piSessionInfoFromState(
     createdAt: st?.birthtimeMs || st?.ctimeMs,
     updatedAt: naming.activityAt ?? st?.mtimeMs,
     control: piControlState(rt.dialect, {
-      canDrive: resolveBin(rt) !== null,
+      canDrive: driveBin !== null,
       driveState: 'observing',
       terminalSyncActive: false,
-      terminalSyncCommand: piTerminalSyncCommand(rt, file, brokerUrl, bridgeUsesIntegrationFile),
+      terminalSyncCommand: piTerminalSyncCommand(rt, driveBin, file, brokerUrl, bridgeUsesIntegrationFile),
       extensionInstalled: piBridgeExtensionInstalled(rt),
     }),
   };
@@ -1577,7 +1582,7 @@ class PiConnection implements SessionConnection {
   async start(): Promise<void> {
     // Resolve the absolute binary path so Windows picks up `pi.cmd`/`pi.exe` (Bun.spawn won't append
     // those itself); fall back to the bare binary name for PATH lookup elsewhere.
-    const bin = resolveBin(this.rt);
+    const bin = await resolveBin(this.rt);
     if (!bin) {
       throw new Error(`${this.rt.dialect.displayName} mutable runtime is not ready, so this session cannot be driven.`);
     }
@@ -4295,9 +4300,10 @@ function piBridgeExtensionInstalled(rt: PiDialectRuntime): boolean {
 // override opts out. A file this call created is reported to `onInstalled` so the broker can receipt it.
 function ensurePiBridgeExtension(
   rt: PiDialectRuntime,
+  readiness: PiEngineReadiness,
   onInstalled?: PiAdapterOptions['onBridgeInstalled'],
 ): void {
-  if (!rt.hooks.readiness().ready) return;
+  if (!readiness.ready) return;
   if (/^(0|false|no|off)$/i.test((process.env[rt.dialect.bridgeAutoinstallEnvOverride] ?? '').trim())) return;
   let created: string | undefined;
   try {
@@ -4319,10 +4325,16 @@ function ensurePiBridgeExtension(
   }
 }
 
-function piTerminalSyncCommand(rt: PiDialectRuntime, file: string, brokerUrl: string, bridgeUsesIntegrationFile = false): string {
+function piTerminalSyncCommand(
+  rt: PiDialectRuntime,
+  readyBin: string | null,
+  file: string,
+  brokerUrl: string,
+  bridgeUsesIntegrationFile = false,
+): string {
   // Use the exact executable qualified by readiness. A dialect-specific override must not produce
   // a handoff command that falls back to a different, unverified binary on the user's shell PATH.
-  const executable = resolveBin(rt) ?? rt.dialect.bin;
+  const executable = readyBin ?? rt.dialect.bin;
   const resume = `${shellQuote(executable)} --session ${shellQuote(canonicalSessionFile(file))}`;
   return bridgeUsesIntegrationFile || isDefaultBrokerUrl(brokerUrl)
     ? resume
@@ -5176,12 +5188,16 @@ function baseName(p: string): string {
 function baseDir(p: string): string {
   return basename(dirname(p));
 }
+/** The executable a ready runtime qualified, or null. */
+function readyExecutable(readiness: PiEngineReadiness): string | null {
+  return readiness.ready ? readiness.executable ?? null : null;
+}
+
 /** Absolute path to the dialect binary, or null. The readiness hook owns the resolution (PATH,
  *  env override, shebang interpreter) so the engine spawns exactly what the gate validated. */
-function resolveBin(rt: PiDialectRuntime): string | null {
+async function resolveBin(rt: PiDialectRuntime): Promise<string | null> {
   try {
-    const readiness = rt.hooks.readiness();
-    return readiness.ready ? readiness.executable ?? null : null;
+    return readyExecutable(await rt.hooks.readiness());
   } catch {
     return null;
   }

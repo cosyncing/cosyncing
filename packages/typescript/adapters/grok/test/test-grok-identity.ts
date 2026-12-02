@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 export {};
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentMessage } from '@cosyncing/adapter-api';
@@ -16,7 +16,8 @@ import {
   discoverGrokStore,
   grokHistorySourceIdentity,
 } from '../src/store.ts';
-import { writeFakeGrokBinary } from './fixtures/tree.ts';
+import { GROK_VERSION_FAILURE_TTL_MS, GROK_VERSION_SUCCESS_TTL_MS } from '../src/version.ts';
+import { buildGrokFixtureTree, writeFakeGrokBinary } from './fixtures/tree.ts';
 
 const results: Array<{ name: string; ok: boolean; detail: string }> = [];
 function check(name: string, ok: boolean, detail = ''): void {
@@ -739,13 +740,22 @@ try {
   const evolvingCreated = await evolvingAdapter.createSession({ directory: cwd });
   const evolvingDrive = await evolvingAdapter.attach(evolvingCreated.id, 'resume');
   const spawnsBeforeUpdate = evolvingBin.spawnCount();
+  const evolvingProbes = () => evolvingBin.events().filter((event) => event.kind === 'version-probe').length;
   evolvingBin.setVersion('0.2.115');
   let changedBeforeChildRefused = false;
   try { await evolvingDrive.sendPrompt({ text: 'must not start updated binary' }); } catch { changedBeforeChildRefused = true; }
+  const probesAfterStart = evolvingProbes();
+  const evolvedRow = (await evolvingAdapter.discoverSessions()).find((row) => row.id === evolvingCreated.id);
   check('every lazy child start revalidates the native version and revokes ownership on drift',
     changedBeforeChildRefused
       && evolvingBin.spawnCount() === spawnsBeforeUpdate
-      && (await evolvingAdapter.discoverSessions()).find((row) => row.id === evolvingCreated.id)?.control?.drive.supported === false);
+      && evolvedRow?.control?.drive.supported === false);
+  // The binary file did not change (the fake reads its version from config), so only the start's
+  // own answer can tell the roster about the drift.
+  check('the version a lazy child start found is what the next roster row shows, without another probe',
+    (evolvedRow?.control?.terminalSync.reason ?? '').includes('requires Grok Build')
+      && evolvingProbes() === probesAfterStart,
+    JSON.stringify({ reason: evolvedRow?.control?.terminalSync.reason, probes: evolvingProbes(), probesAfterStart }));
   await evolvingDrive.close();
 
   fake.setVersion('1.0.13');
@@ -833,6 +843,93 @@ try {
   }
 
   // 1.0.13 and a build newer than any measured one qualify: conformance C16 (banner-polluted current, newer).
+
+  // The roster reads the version gate from a cache keyed on the binary's file identity, so a
+  // sweep does not start `grok --version` (about a second) every time. Every write path still
+  // asks the binary now, and what it learns is what the next row shows.
+  {
+    const tree = buildGrokFixtureTree();
+    try {
+      const gateFake = writeFakeGrokBinary(join(root, 'gate-bin'), tree.root);
+      let gateClock = Date.parse('2026-12-02T00:00:00.000Z');
+      const gateAdapter = new GrokAdapter({ command: gateFake.path, env: gateFake.env, now: () => gateClock });
+      const probes = () => gateFake.events().filter((event) => event.kind === 'version-probe').length;
+      const qualifiedRow = async (): Promise<boolean | undefined> => {
+        const row = (await gateAdapter.discoverSessions()).find((candidate) => candidate.id === tree.id);
+        const reason = row?.control?.drive.reason ?? '';
+        return row === undefined ? undefined : !reason.includes('requires Grok Build');
+      };
+
+      const [first, second] = await Promise.all([qualifiedRow(), qualifiedRow()]);
+      check('two concurrent sweeps share one version probe',
+        first === true && second === true && probes() === 1, JSON.stringify({ first, second, probes: probes() }));
+      gateClock += GROK_VERSION_SUCCESS_TTL_MS - 1;
+      const withinHour = await qualifiedRow();
+      check('an unchanged binary is not probed again by the roster inside the hour',
+        withinHour === true && probes() === 1, JSON.stringify({ withinHour, probes: probes() }));
+      gateClock += 1;
+      await qualifiedRow();
+      check('and is probed again once the hour has passed', probes() === 2, JSON.stringify({ probes: probes() }));
+
+      // A self-update rewrites the binary: a new mtime is a new identity, read at once.
+      gateFake.setVersion('1.0.12');
+      const rewrittenAt = new Date(gateClock + 1_000);
+      utimesSync(gateFake.path, rewrittenAt, rewrittenAt);
+      const belowFloor = await qualifiedRow();
+      check('a rewritten binary is probed again at once, and a build below the floor shows on the row',
+        belowFloor === false && probes() === 3, JSON.stringify({ belowFloor, probes: probes() }));
+      gateFake.setVersion('1.0.13');
+      gateClock += GROK_VERSION_FAILURE_TTL_MS - 1;
+      const stillRefused = await qualifiedRow();
+      check('a refused version is not re-probed by the roster inside its failure window',
+        stillRefused === false && probes() === 3, JSON.stringify({ stillRefused, probes: probes() }));
+      gateClock += 1;
+      const requalified = await qualifiedRow();
+      check('and is probed again once that window has passed',
+        requalified === true && probes() === 4, JSON.stringify({ requalified, probes: probes() }));
+
+      // A write path asks now, whatever the roster holds, and the row follows what it learned.
+      gateFake.setVersion('1.0.12');
+      const modes = await gateAdapter.listModes();
+      check('a write path probes the binary even while the roster answer is fresh',
+        modes.length === 0 && probes() === 5, JSON.stringify({ modes: modes.length, probes: probes() }));
+      const followed = await qualifiedRow();
+      check('and the next row shows what that probe learned, without another probe',
+        followed === false && probes() === 5, JSON.stringify({ followed, probes: probes() }));
+    } finally {
+      tree.cleanup();
+    }
+  }
+
+  // Create availability is read for every agent list. It shares the roster's version answer, so
+  // after a roster read it starts no `grok --version`; once sign-in readiness is known too, it starts
+  // nothing at all. A Create still asks the binary first.
+  {
+    const tree = buildGrokFixtureTree();
+    try {
+      const listFake = writeFakeGrokBinary(join(root, 'create-list-bin'), tree.root);
+      const listAdapter = new GrokAdapter({ command: listFake.path, env: listFake.env, requestTimeoutMs: 2_000 });
+      const starts = () => listFake.events().filter((event) => event.kind === 'spawn' || event.kind === 'version-probe');
+      const versionProbes = () => starts().filter((event) => event.kind === 'version-probe').length;
+      await listAdapter.discoverSessions();
+      const probesAfterRoster = versionProbes();
+      const firstReady = await listAdapter.canCreateSession();
+      check('a create-availability read after a roster read starts no version probe',
+        probesAfterRoster === 1 && firstReady && versionProbes() === 1,
+        JSON.stringify({ probesAfterRoster, firstReady, probes: versionProbes() }));
+      await listAdapter.discoverSessions();
+      const startsBefore = starts().length;
+      const secondReady = await listAdapter.canCreateSession();
+      check('and once sign-in readiness is known, a roster read and a create-availability read start nothing',
+        secondReady && starts().length === startsBefore && versionProbes() === 1,
+        JSON.stringify({ secondReady, startsBefore, starts: starts().length }));
+      await listAdapter.prepareCreateSession();
+      check('a Create asks the binary before the create-availability read',
+        versionProbes() === 2, JSON.stringify({ probes: versionProbes() }));
+    } finally {
+      tree.cleanup();
+    }
+  }
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

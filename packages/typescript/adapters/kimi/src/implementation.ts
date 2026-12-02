@@ -99,6 +99,7 @@ import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { diagnoseKimiSetup, KIMI_SUPPORTED_RANGE } from './diagnostics.ts';
 import {
+  KIMI_HTTP_TIMEOUT_MS,
   KIMI_INSTANCE_SCAN_MAX_FILES,
   KimiReadOnlyHttp,
   boundedDirectoryListing,
@@ -182,6 +183,45 @@ export const KIMI_MANAGED_HOST_READY_MS = 20_000;
 
 /** How long a stop waits after SIGTERM before escalating. */
 export const KIMI_MANAGED_HOST_STOP_MS = 5_000;
+
+/**
+ * How long a roster read that waited on a silent server is not repeated.
+ *
+ * Every request already gives up after {@link KIMI_HTTP_TIMEOUT_MS}, but a
+ * server that accepts and never answers made every roster sweep wait that long
+ * again. Thirty seconds is two sweeps at the roster's cadence; a host that
+ * starts answering again is listed again within that, a restarted host (a new
+ * registry record) or a changed token is asked at once, and readiness checks
+ * and lookups outside the sweep always ask.
+ */
+export const KIMI_STALLED_HOST_RETRY_MS = 30_000;
+
+/**
+ * A failed availability read that took at least this long waited on the server
+ * rather than being refused by it. A refused or closed port answers in
+ * milliseconds and is cheap to ask again, so it is never remembered.
+ */
+const KIMI_STALLED_HOST_MIN_MS = KIMI_HTTP_TIMEOUT_MS / 2;
+
+/**
+ * Which server an availability answer was read from: the one live registry
+ * record and the token it was asked with. `undefined` when the scan names no
+ * single server, where the gate refuses without a request and nothing needs
+ * remembering.
+ */
+function availabilitySubject(scan: KimiInstanceScan, token: string | undefined): string | undefined {
+  if (scan.truncated || scan.live.length !== 1) return undefined;
+  const instance = scan.live[0]!;
+  return JSON.stringify([
+    instance.baseUrl,
+    instance.pid,
+    instance.serverId,
+    instance.startedAt ?? null,
+    instance.hostVersion ?? null,
+    instance.product ?? null,
+    token ?? null,
+  ]);
+}
 
 /** One instance record is a handful of scalars; anything larger is not one. */
 const INSTANCE_RECORD_MAX_BYTES = 8 * 1024;
@@ -728,9 +768,12 @@ export class KimiAdapter implements AgentBackend {
    * identity, so a rotation between two reads cannot split one connection
    * across two credentials.
    */
-  private async verifiedInstance(cancel?: AbortSignal): Promise<{ resolved: KimiVerifiedInstance; token: string | undefined }> {
-    const token = this.token();
-    const scan = this.scan();
+  private async verifiedInstance(
+    cancel?: AbortSignal,
+    snapshot?: { token: string | undefined; scan: KimiInstanceScan },
+  ): Promise<{ resolved: KimiVerifiedInstance; token: string | undefined }> {
+    const token = snapshot ? snapshot.token : this.token();
+    const scan = snapshot ? snapshot.scan : this.scan();
     const resolved = await resolveVerifiedInstance(scan, (instance) => this.client(instance, token, cancel), this.kap);
     if (!resolved.ok && isUnsupportedHost(resolved.reason)) this.noteUnsupportedHost(scan.live[0]);
     return { resolved, token };
@@ -926,11 +969,82 @@ export class KimiAdapter implements AgentBackend {
     return resolve(join(this.homeDir, '.kimi-code', 'bin', 'kimi'));
   }
 
+  /**
+   * A server that made a roster read wait out its deadline, and when. See
+   * {@link KIMI_STALLED_HOST_RETRY_MS}.
+   */
+  private stalledHost?: { subject: string; at: number };
+
+  /**
+   * The verified server one roster leg's availability read resolved, held for
+   * that leg's discovery. The broker asks `isAvailable` and then
+   * `discoverSessions` with the same signal, and both verified the server, so
+   * every sweep asked `/api/v1/meta` twice. Discovery reuses this only for the
+   * same signal and only while the registry still names the same server under
+   * the same token; anything else verifies afresh.
+   */
+  private legVerification?: { signal: AbortSignal; subject: string; resolved: KimiVerifiedInstance };
+
+  private clock(): number {
+    return (this.options.now ?? Date.now)();
+  }
+
+  /**
+   * Whether the one live server is verified and healthy.
+   *
+   * The roster's legs pass their signal, and only they are answered from a
+   * stalled-server memory: while a server that made a read wait out its
+   * deadline stands within {@link KIMI_STALLED_HOST_RETRY_MS}, the answer is
+   * `false` without a request. A caller with no signal (a single-session lookup
+   * outside the sweep) is always answered from the server.
+   */
   async isAvailable(options?: AvailabilityOptions): Promise<boolean> {
-    const { resolved } = await this.verifiedInstance(options?.signal);
-    if (!resolved.ok) return false;
-    const health = await resolved.http.getJson<{ ok?: unknown }>('/api/v1/healthz');
-    return health.ok && health.data?.ok === true;
+    return this.availability(options?.signal, true);
+  }
+
+  /**
+   * Readiness of a host the broker launched or supervises: always asked of the
+   * server, and a stalled-server memory is dropped first, because a managed
+   * start polls until the host answers and must see it the moment it does.
+   */
+  async isManagedHostReady(options?: AvailabilityOptions): Promise<boolean> {
+    this.stalledHost = undefined;
+    return this.availability(options?.signal, false);
+  }
+
+  private async availability(signal: AbortSignal | undefined, roster: boolean): Promise<boolean> {
+    this.legVerification = undefined;
+    const snapshot = { token: this.token(), scan: this.scan() };
+    const subject = availabilitySubject(snapshot.scan, snapshot.token);
+    const stalled = this.stalledHost;
+    if (roster && signal && subject !== undefined && stalled?.subject === subject) {
+      const age = this.clock() - stalled.at;
+      if (age >= 0 && age < KIMI_STALLED_HOST_RETRY_MS) return false;
+    }
+    const startedAt = this.clock();
+    const { resolved } = await this.verifiedInstance(signal, snapshot);
+    let available = false;
+    if (resolved.ok) {
+      const health = await resolved.http.getJson<{ ok?: unknown }>('/api/v1/healthz');
+      available = health.ok && health.data?.ok === true;
+      if (available && roster && signal && subject !== undefined) {
+        this.legVerification = { signal, subject, resolved };
+      }
+    }
+    // A read the caller abandoned says nothing about the server.
+    if (signal?.aborted) return available;
+    const waited = this.clock() - startedAt >= KIMI_STALLED_HOST_MIN_MS;
+    if (!available && waited && subject !== undefined) this.stalledHost = { subject, at: this.clock() };
+    else this.stalledHost = undefined;
+    return available;
+  }
+
+  /** The leg's held verification, when `signal` is its leg's and the registry still names that server. */
+  private legVerified(signal: AbortSignal | undefined): KimiVerifiedInstance | undefined {
+    const held = this.legVerification;
+    this.legVerification = undefined;
+    if (!held || !signal || held.signal !== signal || signal.aborted) return undefined;
+    return availabilitySubject(this.scan(), this.token()) === held.subject ? held.resolved : undefined;
   }
 
   /**
@@ -997,7 +1111,7 @@ export class KimiAdapter implements AgentBackend {
    * see {@link KimiObserveConnection.getHistory}.
    */
   async discoverSessions(options?: SessionDiscoveryOptions): Promise<SessionInfo[]> {
-    const { resolved } = await this.verifiedInstance(options?.signal);
+    const resolved = this.legVerified(options?.signal) ?? (await this.verifiedInstance(options?.signal)).resolved;
     if (!resolved.ok) return [];
     return this.discoverFrom(resolved.http, options);
   }

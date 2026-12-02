@@ -13,12 +13,12 @@ import {
   resolveInvocation,
   resolvedInvocationKind,
   semanticVersionFromText,
-  spawnSyncResolvedInvocation,
   type ResolvedInvocation,
   type SetupCheck,
   type SetupCommandProbe,
   type SetupDiagnosisContext,
 } from '@cosyncing/adapter-api';
+import { createPiFamilyVersionProbe } from '@cosyncing/pi-engine';
 
 export const OMP_DEFAULT_BUN_MINIMUM_VERSION = '1.3.14';
 /**
@@ -339,8 +339,8 @@ export type OmpBoundedTextRead =
   | { ok: false; reason: 'missing' | 'unreadable' | 'too-large' };
 
 /**
- * The host surface omp readiness touches: PATH resolution, two bounded reads, and one bounded
- * version probe. Same injection rule as the pi gate: a launcher shape is a property of the host,
+ * The host surface omp readiness touches: PATH resolution, two bounded reads, and bounded,
+ * asynchronous version probes. Same injection rule as the pi gate: a launcher shape is a property of the host,
  * not of the code under test, so Windows-shaped fixtures inject this surface rather than being
  * approximated on a POSIX runner.
  */
@@ -357,10 +357,21 @@ export interface OmpRuntimeHost {
    *
    * Takes the INVOCATION rather than a path: a Windows `.cmd` launcher is only safely spawnable
    * through the shared boundary's private cmd.exe encoding, and probing it is now part of proving
-   * its identity.
+   * its identity. `discriminator` is what the answer will be checked against (the package version
+   * beside a Windows shim); the default host probes again when it changes.
    */
-  probeVersionOutput: (invocation: ResolvedInvocation, env: NodeJS.ProcessEnv) => OmpVersionProbe;
+  probeVersionOutput: (
+    invocation: ResolvedInvocation,
+    env: NodeJS.ProcessEnv,
+    discriminator?: string,
+  ) => OmpVersionProbe | Promise<OmpVersionProbe>;
 }
+
+/**
+ * The default host's version probe: asynchronous, so a slow launcher never holds the broker's event
+ * loop, and shared per executable identity (see `createPiFamilyVersionProbe`).
+ */
+const ompVersionProbe = createPiFamilyVersionProbe();
 
 function canonical(path: string): string {
   try { return realpathSync(path); } catch { return path; }
@@ -381,7 +392,7 @@ function defaultOmpRuntimeHost(): OmpRuntimeHost {
         return { ok: false, reason: code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unreadable' };
       }
     },
-    probeVersionOutput: (invocation, env) => boundedVersionProbe(invocation, env),
+    probeVersionOutput: (invocation, env, discriminator) => ompVersionProbe(invocation, env, discriminator),
   };
 }
 
@@ -549,51 +560,6 @@ export interface OmpVersionProbe {
   timedOut?: boolean;
 }
 
-/** Attempts for a probe that times out. See {@link boundedVersionProbe}. */
-const VERSION_PROBE_ATTEMPTS = 2;
-
-function runVersionProbe(
-  invocation: ResolvedInvocation,
-  env: NodeJS.ProcessEnv,
-): OmpVersionProbe {
-  try {
-    const probe = spawnSyncResolvedInvocation(invocation, ['--version'], {
-      encoding: 'utf8',
-      env: { ...env },
-      input: '',
-      timeout: 3_000,
-      killSignal: 'SIGKILL',
-      maxBuffer: 64 * 1024,
-      windowsHide: true,
-    });
-    // A killed probe is a DEADLINE, not an answer. Node reports the timeout kill through `signal`
-    // (and an ETIMEDOUT `error` on some hosts); either way nothing was learned about the launcher.
-    const timedOut = !!probe.signal
-      || (probe.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
-    if (timedOut) return { timedOut: true };
-    if (probe.error || probe.status !== 0) return {};
-    return { output: `${probe.stdout ?? ''}\n${probe.stderr ?? ''}`.trim() };
-  } catch {
-    return {};
-  }
-}
-
-/**
- * One retry, and only for a timeout. Same rule as the pi gate: a probe's three-second budget
- * disappears when the machine is busy, and "reinstall omp" is the wrong instruction for that.
- */
-function boundedVersionProbe(
-  invocation: ResolvedInvocation,
-  env: NodeJS.ProcessEnv,
-): OmpVersionProbe {
-  let probe: OmpVersionProbe = {};
-  for (let attempt = 1; attempt <= VERSION_PROBE_ATTEMPTS; attempt += 1) {
-    probe = runVersionProbe(invocation, env);
-    if (!probe.timedOut) return probe;
-  }
-  return probe;
-}
-
 /**
  * Recognize omp's `--version` answer. omp 17.4.2 prints a BARE version (`17.4.2\n`) with no name
  * token, so the pi-style "name on the version line" rule alone would reject a genuine omp; omp
@@ -609,10 +575,10 @@ export function ompIdentityVersion(output: string): string | undefined {
   return output.trim() === version ? version : undefined;
 }
 
-export function inspectOmpRuntimeReadiness(
+export async function inspectOmpRuntimeReadiness(
   env: NodeJS.ProcessEnv = process.env,
   overrides: Partial<OmpRuntimeHost> = {},
-): OmpRuntimeReadiness {
+): Promise<OmpRuntimeReadiness> {
   const host: OmpRuntimeHost = { ...defaultOmpRuntimeHost(), ...overrides };
   const configured = env.COSYNCING_OMP_BIN?.trim() || 'omp';
   const invocation = resolveInvocation(configured, {
@@ -662,7 +628,7 @@ export function inspectOmpRuntimeReadiness(
     // pass on its neighbour's evidence. So the launcher is asked what it is, through the shared
     // boundary's own cmd.exe encoding, and its answer must be the version installed beside it.
     const declaredVersion = semanticVersionFromText(identity.contract.version ?? '');
-    const versionProbe = host.probeVersionOutput(invocation, env);
+    const versionProbe = await host.probeVersionOutput(invocation, env, identity.contract.version ?? '');
     if (versionProbe.timedOut) {
       return unsupportedReadiness(
         'omp-version-probe-timed-out',
@@ -707,7 +673,7 @@ export function inspectOmpRuntimeReadiness(
     }
     const bunCommand = bunCommandFromShebang(prefix);
     if (bunCommand === null) {
-      const nativeProbe = host.probeVersionOutput(invocation, env);
+      const nativeProbe = await host.probeVersionOutput(invocation, env);
       if (nativeProbe.timedOut) {
         return unsupportedReadiness(
           'omp-version-probe-timed-out',
@@ -752,7 +718,7 @@ export function inspectOmpRuntimeReadiness(
       return read.ok ? read.text : undefined;
     });
     if (!contract.version) {
-      const launcherProbe = host.probeVersionOutput(invocation, env);
+      const launcherProbe = await host.probeVersionOutput(invocation, env);
       if (launcherProbe.timedOut) {
         return unsupportedReadiness(
           'omp-version-probe-timed-out',
@@ -819,7 +785,7 @@ export function inspectOmpRuntimeReadiness(
     );
   }
 
-  const bunProbe = host.probeVersionOutput(bunInvocation, env);
+  const bunProbe = await host.probeVersionOutput(bunInvocation, env);
   // Same rule as the launcher above: a probe that ran out of time says nothing about Bun, and
   // "Repair Bun" is the wrong instruction for a machine that was merely busy.
   if (bunProbe.timedOut) {
@@ -855,20 +821,39 @@ export function inspectOmpRuntimeReadiness(
 }
 
 let readinessCache: { key: string; at: number; value: OmpRuntimeReadiness } | undefined;
+let readinessFlight: { key: string; value: Promise<OmpRuntimeReadiness> } | undefined;
+let readinessGeneration = 0;
 
-export function currentOmpRuntimeReadiness(): OmpRuntimeReadiness {
+/**
+ * The broker's omp readiness: held for {@link RUNTIME_CACHE_TTL_MS} after it is answered, and shared
+ * by every caller while it is being answered. The version probes behind it are cached per executable
+ * identity, so a fresh answer usually spawns nothing.
+ */
+export function currentOmpRuntimeReadiness(): Promise<OmpRuntimeReadiness> {
   const key = `${process.env.COSYNCING_OMP_BIN ?? ''}\0${process.env.PATH ?? ''}`;
-  const now = Date.now();
-  if (readinessCache && readinessCache.key === key && now - readinessCache.at < RUNTIME_CACHE_TTL_MS) {
-    return readinessCache.value;
+  if (readinessCache && readinessCache.key === key && Date.now() - readinessCache.at < RUNTIME_CACHE_TTL_MS) {
+    return Promise.resolve(readinessCache.value);
   }
-  const value = inspectOmpRuntimeReadiness(process.env);
-  readinessCache = { key, at: now, value };
+  if (readinessFlight?.key === key) return readinessFlight.value;
+  const generation = readinessGeneration;
+  const value = inspectOmpRuntimeReadiness(process.env)
+    .then((answer) => {
+      // Timed from the answer, so a slow probe does not arrive already expired.
+      if (generation === readinessGeneration) readinessCache = { key, at: Date.now(), value: answer };
+      return answer;
+    })
+    .finally(() => {
+      if (readinessFlight?.value === value) readinessFlight = undefined;
+    });
+  readinessFlight = { key, value };
   return value;
 }
 
 export function resetOmpRuntimeReadinessCache(): void {
+  readinessGeneration += 1;
   readinessCache = undefined;
+  readinessFlight = undefined;
+  ompVersionProbe.clear();
 }
 
 /**

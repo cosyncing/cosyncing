@@ -64,7 +64,8 @@ import type { DshMuxSocketFactory } from './mux.ts';
 import { DshRemoteArgs, DshRemoteClient } from './remote.ts';
 import { DshRemoteHostLink } from './remote-host.ts';
 import { describeDshFailure, type DshOutcome } from './envelope.ts';
-import { selectDshProtocol } from './protocol.ts';
+import { DSH_PROTOCOL_PROBE_TIMEOUT_MS, selectDshProtocol } from './protocol.ts';
+import { DshExecutableVersionReader } from './executable-version.ts';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -277,14 +278,17 @@ export interface DshAdapterOptions {
    *
    * Injected so a suite can describe a machine with or without a given dsh
    * installed; when injected it is the answer for both checks below. Without it
-   * the managed-launch preflight reads `<executable> --version`, which the
-   * installed host answers with a bare version and nothing else, and the
-   * readiness check reads the package manifest beside the executable and never
-   * runs dsh (it is asked on every roster sweep).
+   * the managed-launch preflight reads `<executable> --version` asynchronously
+   * and caches it per executable identity, which the installed host answers with
+   * a bare version and nothing else, and the readiness check reads the package
+   * manifest beside the executable and never runs dsh (it is asked on every
+   * roster sweep).
    */
   readExecutableVersion?: (command: string) => string | undefined;
   /** The user's home directory; injected so a suite never depends on the real one. */
   homeDir?: string;
+  /** Test seam: the clock the fingerprint and version caches age against (default `Date.now`). */
+  now?: () => number;
   /**
    * Where a verified 0.2 session cookie lives between broker runs.
    *
@@ -588,7 +592,16 @@ export class DshAdapter implements AgentBackend {
   /** The authenticated probe's result, never the anonymous family fingerprint. */
   private remoteReadiness?: DshOutcome<unknown>;
   /** The last contract fingerprint, with the moment it was taken. */
-  private protocolChoice?: { family: DshContractFamily | null; at: number; detail?: string };
+  private protocolChoice?: { family: DshContractFamily | null; at: number; detail?: string; timedOut?: true };
+  /**
+   * The availability read's roster, for the discovery that follows it in the same
+   * roster leg. The registry hands both calls the leg's one signal, so that signal
+   * is the key: nothing outside that leg can match it.
+   */
+  private legRoster?: { signal: AbortSignal; outcome: Awaited<ReturnType<DshRemoteHostLink['roster']>> };
+  /** `dsh --version` for the managed-launch preflight, off the event loop and cached per executable. */
+  private readonly executableVersion: DshExecutableVersionReader;
+  private readonly now: () => number;
   /** Bytes of child output not yet completed into a line, across announcement chunks. */
   private readonly managedOutput = new DshLaunchScanner();
   /**
@@ -617,6 +630,8 @@ export class DshAdapter implements AgentBackend {
   constructor(options: DshAdapterOptions = {}) {
     this.options = options;
     this.env = options.env ?? process.env;
+    this.now = options.now ?? Date.now;
+    this.executableVersion = new DshExecutableVersionReader({ now: this.now, env: process.env });
   }
 
   private baseUrl(): string {
@@ -775,21 +790,17 @@ export class DshAdapter implements AgentBackend {
     // readiness check refuses a host at this address for the same version (see
     // `installedVersionRefusal`) rather than connecting to one somebody else
     // started.
-    const readVersion = this.options.readExecutableVersion ?? ((command: string) => {
-      // A missing or unusable executable is an absent fact, not an exception:
-      // the describe path runs during discovery, where a throw would surface as
-      // an adapter failure rather than as a host that cannot be started. Bun
-      // raises ENOENT here instead of reporting a failed spawn, so it is caught
-      // rather than inspected.
-      try {
-        const probe = Bun.spawnSync([command, '--version'], { stdout: 'pipe', stderr: 'pipe' });
-        if (!probe.success) return undefined;
-        return `${probe.stdout.toString()}${probe.stderr.toString()}`.trim() || undefined;
-      } catch {
-        return undefined;
-      }
-    });
-    const executableVersion = executable === undefined ? undefined : readVersion(executable);
+    //
+    // A missing or unusable executable is an absent fact, not an exception: the
+    // broker describes the host on every readiness poll and supervision tick,
+    // where a throw would surface as an adapter failure rather than as a host
+    // that cannot be started. The default read never runs on the event loop and
+    // is cached per executable identity; see `DshExecutableVersionReader`.
+    const executableVersion = executable === undefined
+      ? undefined
+      : this.options.readExecutableVersion
+        ? this.options.readExecutableVersion(executable)
+        : await this.executableVersion.read(executable);
     const launchDecision = executable === undefined
       ? { allowed: false as const }
       : decideManagedLaunch(executableVersion, port);
@@ -852,6 +863,19 @@ export class DshAdapter implements AgentBackend {
    * "upgrade and wait for cosyncing to notice" window an operator would tolerate.
    */
   private static readonly DSH_PROTOCOL_TTL_MS = 5 * 60_000;
+
+  /**
+   * How long a fingerprint that TIMED OUT answers the roster's availability
+   * read before the port is asked again.
+   *
+   * Only a timeout is kept. A refused connection or an unrecognised answer
+   * costs milliseconds and is the state most likely to change (an operator
+   * starting `dsh web`), so it is re-read on every call as before. A port that
+   * accepts and never answers costs the whole probe deadline each time; without
+   * this every roster sweep paid it again. Only the roster's read consults it:
+   * readiness, attach, Create and every other path fingerprint afresh.
+   */
+  private static readonly DSH_PROTOCOL_TIMEOUT_RETRY_MS = 30_000;
 
   /** The configured address, or undefined when it cannot be resolved at all. */
   private baseUrlOrUndefined(): string | undefined {
@@ -966,7 +990,7 @@ export class DshAdapter implements AgentBackend {
   private async protocolFamily(signal?: AbortSignal): Promise<DshContractFamily> {
     const baseUrl = this.baseUrlOrUndefined();
     if (baseUrl === undefined) return 'legacy-0.1';
-    const now = Date.now();
+    const now = this.now();
     const cached = this.protocolChoice;
     if (cached && cached.family !== null && now - cached.at < DshAdapter.DSH_PROTOCOL_TTL_MS) return cached.family;
     const decision = await selectDshProtocol({
@@ -974,14 +998,24 @@ export class DshAdapter implements AgentBackend {
       ...(this.options.fetchImpl
         ? { fetchImpl: this.options.fetchImpl as unknown as DshProbeFetch }
         : {}),
+      ...(signal ? { signal } : {}),
     });
     this.protocolChoice = {
       family: decision.family,
       at: now,
       ...('detail' in decision ? { detail: decision.detail } : {}),
+      ...('timedOut' in decision && decision.timedOut ? { timedOut: true as const } : {}),
     };
     if (signal?.aborted && decision.family) return decision.family;
     return decision.family ?? 'legacy-0.1';
+  }
+
+  /** The last fingerprint timed out, recently enough to stand (see {@link DSH_PROTOCOL_TIMEOUT_RETRY_MS}). */
+  private fingerprintTimedOut(): boolean {
+    const cached = this.protocolChoice;
+    if (!cached?.timedOut) return false;
+    const age = this.now() - cached.at;
+    return age >= 0 && age < DshAdapter.DSH_PROTOCOL_TIMEOUT_RETRY_MS;
   }
 
   /** Why this endpoint has no recognized contract, when that is the finding. */
@@ -1231,8 +1265,44 @@ export class DshAdapter implements AgentBackend {
     return this.managedLaunchUrl === 'awaiting';
   }
 
+  /**
+   * Readiness for a managed start or a supervision check: {@link isAvailable},
+   * minus the remembered fingerprint timeout. A host the broker is starting or
+   * judging is asked afresh, so a timeout from before it was (re)started can
+   * never fail its readiness window; the roster's own reads keep the memory.
+   */
+  async isManagedHostReady(options?: AvailabilityOptions): Promise<boolean> {
+    if (this.protocolChoice?.timedOut) this.protocolChoice = undefined;
+    return (await this.availability(options, false)) === true;
+  }
+
+  /**
+   * The roster's legs pass their signal, and only they are answered from a
+   * remembered fingerprint timeout (see {@link DSH_PROTOCOL_TIMEOUT_RETRY_MS}).
+   * A caller with no signal, such as a single-session lookup, asks the port.
+   *
+   * A timeout, fresh or remembered, throws instead of answering false. Something
+   * holds the port and has not said what it is, so this is no refusal: the
+   * registry counts the leg as failed and keeps the sessions it last listed, as
+   * it did when such a leg ran until it was abandoned. Answering false would be
+   * recorded as a good sweep with no sessions, and every dsh row would vanish. A
+   * definite refusal (nothing listening, an unrecognised contract) still answers
+   * false.
+   */
   async isAvailable(options?: AvailabilityOptions): Promise<boolean> {
+    const answer = await this.availability(options, options?.signal !== undefined);
+    if (answer === 'timed-out') {
+      throw new Error(
+        `The DeepSeek Harness address accepted a connection but did not answer its contract check within ${DSH_PROTOCOL_PROBE_TIMEOUT_MS / 1000} s.`,
+      );
+    }
+    return answer;
+  }
+
+  private async availability(options: AvailabilityOptions | undefined, roster: boolean): Promise<boolean | 'timed-out'> {
     this.remoteReadiness = undefined;
+    this.legRoster = undefined;
+    if (roster && this.fingerprintTimedOut()) return 'timed-out';
     // Before any request. An unqualified install is unavailable however well its
     // host answers: the 0.2 routes and auth survived the upgrade that broke live
     // updates, so a host that answers is exactly the case that half-works.
@@ -1243,13 +1313,23 @@ export class DshAdapter implements AgentBackend {
     } catch {
       return false; // an unusable configured base URL is "not available", not a crash
     }
-    if (await this.usingRemoteHost(options?.signal)) {
+    const remote = await this.usingRemoteHost(options?.signal);
+    // Something holds the port and did not answer a status-only GET within its
+    // deadline. It cannot serve a roster either, and asking it over the legacy
+    // RPC would wait for that request's own, much longer, deadline.
+    // Only a fingerprint taken just now can carry `timedOut`: a stored one is
+    // probed again unless it named a family.
+    if (this.protocolChoice?.timedOut) return 'timed-out';
+    if (remote) {
       // An authenticated roster read, not a socket: availability answers "can
       // this endpoint serve cosyncing", and opening the carrier to ask it would
       // make every roster sweep a WebSocket handshake against a host nobody has
       // opened a session for.
       const outcome = await this.remote().roster(options?.signal);
       this.remoteReadiness = outcome;
+      // The discovery that follows in this leg reads the same roster; it takes
+      // this answer instead of asking the host a second time.
+      if (outcome.ok && options?.signal) this.legRoster = { signal: options.signal, outcome };
       return outcome.ok;
     }
     // Host-scoped, so a downlink generation rotating mid-probe must not answer
@@ -1325,7 +1405,11 @@ export class DshAdapter implements AgentBackend {
    *    no invented host-wide default.
    */
   private async discoverRemoteSessions(options?: SessionDiscoveryOptions): Promise<SessionInfo[]> {
-    const list = await this.remote().roster(options?.signal);
+    const held = this.legRoster;
+    this.legRoster = undefined;
+    const list = held && options?.signal && held.signal === options.signal
+      ? held.outcome
+      : await this.remote().roster(options?.signal);
     if (!list.ok) return [];
     const titles = await this.remoteWorkspaceTitles(options?.signal);
     // Cached roster projections can predate durable title/model changes. The
@@ -1617,7 +1701,8 @@ export class DshAdapter implements AgentBackend {
 
   /** Create is available only while a host is reachable and owns at least one workspace. */
   async canCreateSession(): Promise<boolean> {
-    if (!(await this.isAvailable())) return false;
+    // A port that did not answer its contract check in time cannot create either.
+    if (!(await this.isAvailable().catch(() => false))) return false;
     if (await this.usingRemoteHost()) {
       // An authenticated 0.2 host answers `session/create` with an empty request
       // — captured, not inferred, from 0.2.0-rc.2, where the host created a

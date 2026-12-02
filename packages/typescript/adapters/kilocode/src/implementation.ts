@@ -102,6 +102,18 @@ const KILO_SERVE_RECOVERY_MS = 120_000;
 const KILO_STORE_WATCH_DEBOUNCE_MS = 250;
 const KILO_STORE_WATCH_RETRY_MS = 500;
 const KILO_STORE_WATCH_RETRIES = 3;
+/**
+ * How long the roster reuses a health answer. A ready answer stands briefly, so the sweeps of two
+ * windows that run back to back share one check. A check that ran into its own timeout stands for
+ * {@link KILO_SWEEP_TIMEOUT_TTL_MS}: a serve that accepts and never answers then costs the roster
+ * one timeout in that time, not one per sweep. Any other answer is never reused, and every fresh
+ * check (a create, the managed-host readiness check) replaces whatever the roster had.
+ */
+const KILO_SWEEP_READY_TTL_MS = 2_000;
+/** How long a roster request that ran into its own timeout is not sent again (see above). */
+const KILO_SWEEP_TIMEOUT_TTL_MS = 15_000;
+/** Per-directory listings in roster discovery: the request timeout. */
+const KILO_LIVE_LIST_TIMEOUT_MS = 3_000;
 
 type KiloLiveReadiness =
   | { kind: 'ready' }
@@ -1079,6 +1091,10 @@ export class KiloAdapter implements AgentBackend {
   private readonly revokeStoredDriveEligibility?: KiloAdapterOptions['revokeStoredDriveEligibility'];
   private readonly recordStoredDriveBoundary?: KiloAdapterOptions['recordStoredDriveBoundary'];
   private readonly driven = new Map<string, OpenCodeLiveConnection>();
+  /** The health answer roster discovery may reuse, and until when (see KILO_SWEEP_READY_TTL_MS). */
+  private sweepReadiness?: { ready: boolean; until: number };
+  /** Roster requests (route and directory) that timed out, and until when they are not sent. */
+  private readonly sweepTimeouts = new Map<string, number>();
   private readonly opening = new Set<string>();
   private cachedModels: ModelOption[] = [];
   private readonly candidateSelections = new Map<string, {
@@ -1238,7 +1254,7 @@ export class KiloAdapter implements AgentBackend {
     // differs from what the session's Drive last proved.
     const ownedHistoryChanged = new Set(sessions.flatMap((session) => session.ownedHistoryChanged ? [session.id] : []));
     const local = sessions.map(sessionInfo);
-    if (!await this.liveServerAvailable(signal)) return local;
+    if (!await this.sweepServerReady(signal)) return local;
     const live = await this.listLiveSessions(
       [...liveDirectories, ...local.flatMap((info) => info.cwd ? [info.cwd] : [])],
       signal,
@@ -1471,13 +1487,31 @@ export class KiloAdapter implements AgentBackend {
     }
   }
 
+  /** Roster discovery's readiness: a recent answer when one may be reused, a fresh check otherwise. */
+  private async sweepServerReady(signal?: AbortSignal): Promise<boolean> {
+    const remembered = this.sweepReadiness;
+    if (remembered && Date.now() < remembered.until) return remembered.ready;
+    return (await this.probeLiveServer(signal)).kind === 'ready';
+  }
+
   private async probeLiveServer(signal?: AbortSignal): Promise<KiloLiveReadiness> {
+    const timeout = AbortSignal.timeout(1_500);
+    const readiness = await this.readLiveServer(timeout, signal);
+    // Only this request's own timeout says the serve hangs: a caller that stopped waiting says nothing.
+    const ttl = readiness.kind === 'ready'
+      ? KILO_SWEEP_READY_TTL_MS
+      : timeout.aborted && !signal?.aborted ? KILO_SWEEP_TIMEOUT_TTL_MS : 0;
+    this.sweepReadiness = ttl > 0 ? { ready: readiness.kind === 'ready', until: Date.now() + ttl } : undefined;
+    return readiness;
+  }
+
+  private async readLiveServer(timeout: AbortSignal, signal?: AbortSignal): Promise<KiloLiveReadiness> {
     if (signal?.aborted) return { kind: 'temporary', detail: 'the readiness request was cancelled.' };
     if (!this.serverPassword) return { kind: 'incompatible', detail: 'the managed-server credential is missing.' };
     let response: Response;
     try {
       response = await this.fetcher(`${this.baseUrl}/global/health`, {
-        signal: requestSignal(signal, 1_500),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -1792,6 +1826,39 @@ export class KiloAdapter implements AgentBackend {
     return [...merged.values()];
   }
 
+  /**
+   * GET one roster route with its own timeout and read its bounded JSON body. A request that ran
+   * into that timeout fails again, as it did, for the next {@link KILO_SWEEP_TIMEOUT_TTL_MS}
+   * without being sent; a caller that stopped waiting is not a timeout and is not remembered.
+   */
+  private async sweepJson(route: string, signal?: AbortSignal): Promise<{ ok: boolean; body: unknown }> {
+    const until = this.sweepTimeouts.get(route);
+    if (until !== undefined && Date.now() < until) throw new Error(`Kilo ${route.split('?')[0]} timed out recently.`);
+    const timeout = AbortSignal.timeout(KILO_LIVE_LIST_TIMEOUT_MS);
+    try {
+      const response = await this.fetcher(`${this.baseUrl}${route}`, {
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        this.sweepTimeouts.delete(route);
+        return { ok: false, body: undefined };
+      }
+      const body = await readBoundedJson(response);
+      this.sweepTimeouts.delete(route);
+      return { ok: true, body };
+    } catch (error) {
+      if (timeout.aborted && !signal?.aborted) {
+        const timedOutAt = Date.now();
+        if (this.sweepTimeouts.size >= 1_024) {
+          for (const [key, expiry] of this.sweepTimeouts) if (expiry <= timedOutAt) this.sweepTimeouts.delete(key);
+        }
+        this.sweepTimeouts.set(route, timedOutAt + KILO_SWEEP_TIMEOUT_TTL_MS);
+      }
+      throw error;
+    }
+  }
+
   private async listLiveSessionsInDirectory(
     directory?: string,
     signal?: AbortSignal,
@@ -1799,18 +1866,13 @@ export class KiloAdapter implements AgentBackend {
   ): Promise<SessionInfo[]> {
     if (signal?.aborted) return [];
     const suffix = directory ? `?directory=${encodeURIComponent(directory)}` : '';
-    const [response, statusResponse] = await Promise.all([
-      this.fetcher(`${this.baseUrl}/session${suffix}`, { signal: requestSignal(signal, 3_000) }),
-      this.fetcher(`${this.baseUrl}/session/status${suffix}`, { signal: requestSignal(signal, 3_000) }).catch(() => undefined),
+    const [listing, statusListing] = await Promise.all([
+      this.sweepJson(`/session${suffix}`, signal),
+      this.sweepJson(`/session/status${suffix}`, signal).catch(() => undefined),
     ]);
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
-      await statusResponse?.body?.cancel().catch(() => undefined);
-      return [];
-    }
-    const raw = await readBoundedJson(response);
-    const rawStatuses = statusResponse?.ok ? await readBoundedJson(statusResponse) : undefined;
-    if (statusResponse && !statusResponse.ok) await statusResponse.body?.cancel().catch(() => undefined);
+    if (!listing.ok) return [];
+    const raw = listing.body;
+    const rawStatuses = statusListing?.ok ? statusListing.body : undefined;
     const statuses = rawStatuses && typeof rawStatuses === 'object' && !Array.isArray(rawStatuses)
       ? Object.fromEntries(Object.entries(rawStatuses).slice(0, KILO_LIVE_MAX_STATUS_ENTRIES)) as Record<string, { type?: string }>
       : {};

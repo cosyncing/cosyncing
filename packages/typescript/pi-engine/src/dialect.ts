@@ -38,7 +38,11 @@ export interface PiEngineReadiness {
 
 /** Per-dialect behavior the engine cannot express as data: the readiness gate and doctor. */
 export interface PiEngineHooks {
-  readiness(): PiEngineReadiness;
+  /**
+   * The configured runtime's readiness. Asynchronous in the adapters, because answering it can mean
+   * asking a launcher its version, and that must never hold the broker's event loop.
+   */
+  readiness(): Promise<PiEngineReadiness> | PiEngineReadiness;
   /**
    * Why the configured runtime must not open this session file to continue or change it (Resume,
    * native rename, fork), or undefined when it may. omp: a file a newer omp wrote, whose replay

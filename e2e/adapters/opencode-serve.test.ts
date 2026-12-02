@@ -406,15 +406,15 @@ test('a failed version probe expires, recovers V2, and prevents a managed spawn'
     Object.assign(process.env, overrides);
     __setOpencodeBinOverrideForTest(opencode.executable);
     setSystemTime(start);
-    const failed = readGeneration();
+    const failed = await readGeneration();
     expect(failed.kind).toBe('unparsable');
     expect(opencodeAllowsV1(failed)).toBe(true);
     setSystemTime(start + 59_999);
-    expect(readGeneration().kind).toBe('unparsable');
+    expect((await readGeneration()).kind).toBe('unparsable');
     expect(probes()).toEqual([['--version']]);
 
     setSystemTime(start + 60_000);
-    const recovered = readGeneration();
+    const recovered = await readGeneration();
     expect(recovered).toMatchObject({ kind: 'v2', version: '2.1.4' });
     expect(opencodeAllowsV1(recovered)).toBe(false);
     setSystemTime(); // Keep the asynchronous launch boundary on the real clock.
@@ -424,12 +424,12 @@ test('a failed version probe expires, recovers V2, and prevents a managed spawn'
 
     // Successful probes have no expiry, whether recognized or unrecognized.
     setSystemTime(start + 86_400_000);
-    expect(readGeneration()).toMatchObject({ kind: 'v2', version: '2.1.4' });
+    expect(await readGeneration()).toMatchObject({ kind: 'v2', version: '2.1.4' });
     expect(probes()).toHaveLength(2);
     opencode.configure({ installed: 'development-build' });
-    expect(readGeneration()).toMatchObject({ kind: 'unparsable', version: 'development-build' });
+    expect(await readGeneration()).toMatchObject({ kind: 'unparsable', version: 'development-build' });
     setSystemTime(start + 2 * 86_400_000);
-    expect(readGeneration()).toMatchObject({ kind: 'unparsable', version: 'development-build' });
+    expect(await readGeneration()).toMatchObject({ kind: 'unparsable', version: 'development-build' });
     expect(probes()).toHaveLength(3);
 
     // Startup must recover a transient probe failure before it can launch V2, without
@@ -446,8 +446,8 @@ test('a failed version probe expires, recovers V2, and prevents a managed spawn'
     opencode.configure({ installed: '2.1.5' });
     rmSync(join(opencode.state, 'failed-version-probe'));
     const cachedFailureOffset = probes().length;
-    expect(readGeneration().kind).toBe('unparsable');
-    expect(readGeneration().kind).toBe('unparsable');
+    expect((await readGeneration()).kind).toBe('unparsable');
+    expect((await readGeneration()).kind).toBe('unparsable');
     expect(probes().slice(cachedFailureOffset)).toEqual([['--version']]);
     await ensureManagedOpencodeServe();
     expect(opencode.serves()).toEqual([]);

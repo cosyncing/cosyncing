@@ -4,17 +4,22 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { resolveInvocation, type SetupDiagnosisContext } from '@cosyncing/adapter-api';
 import {
+  createPiFamilyVersionProbe,
   diagnosePiNodeRuntime,
   inspectPiRuntimeReadiness,
   PI_DEFAULT_NODE_MINIMUM_VERSION,
+  PI_FAMILY_VERSION_ANSWER_TTL_MS,
+  PI_FAMILY_VERSION_FAILURE_TTL_MS,
   PI_MINIMUM_SUPPORTED_VERSION,
   type PiRuntimeHost,
 } from '../../../adapters/pi/src/index.ts';
@@ -58,7 +63,7 @@ try {
   const newerNode = makeNode('24.1.0', 'node-newer');
   const pathPi = makePiPackage('path-pi');
 
-  const old = inspectPiRuntimeReadiness({
+  const old = await inspectPiRuntimeReadiness({
     PATH: `${dirname(oldNode)}:${pathPi.binDir}`,
   });
   assert.equal(old.ready, false);
@@ -67,25 +72,25 @@ try {
   assert.equal(old.requiredNodeVersion, '22.19.0');
   assert.match(old.message, /effective interpreter is Node 22\.14\.0/);
 
-  const floor = inspectPiRuntimeReadiness({
+  const floor = await inspectPiRuntimeReadiness({
     PATH: `${dirname(goodNode)}:${pathPi.binDir}`,
   });
   assert.equal(floor.ready, true);
   assert.equal(floor.nodeVersion, '22.19.0');
   assert.equal(floor.executable, pathPi.executable, 'PATH symlink must resolve to the package launcher');
 
-  const newer = inspectPiRuntimeReadiness({
+  const newer = await inspectPiRuntimeReadiness({
     PATH: `${dirname(newerNode)}:${pathPi.binDir}`,
   });
   assert.equal(newer.ready, true);
 
   const splitEnvPi = makePiPackage('split-env-pi', '#!/usr/bin/env -S node --no-warnings');
-  assert.equal(inspectPiRuntimeReadiness({
+  assert.equal((await inspectPiRuntimeReadiness({
     PATH: `${dirname(goodNode)}:${splitEnvPi.binDir}`,
-  }).ready, true, 'env -S launchers must resolve Node through the effective PATH');
+  })).ready, true, 'env -S launchers must resolve Node through the effective PATH');
 
   const override = makeExecutable(join(root, 'override', 'pi-custom'), `#!${goodNode}\n// custom fixture\n`);
-  const explicit = inspectPiRuntimeReadiness({
+  const explicit = await inspectPiRuntimeReadiness({
     PATH: '/usr/bin:/bin',
     COSYNCING_PI_BIN: override,
   });
@@ -96,19 +101,19 @@ try {
   const nonExecutable = join(root, 'native', 'README.md');
   mkdirSync(dirname(nonExecutable), { recursive: true });
   writeFileSync(nonExecutable, '# not an executable\n');
-  const arbitraryFile = inspectPiRuntimeReadiness({ COSYNCING_PI_BIN: nonExecutable, PATH: '' });
+  const arbitraryFile = await inspectPiRuntimeReadiness({ COSYNCING_PI_BIN: nonExecutable, PATH: '' });
   assert.equal(arbitraryFile.ready, false, 'an arbitrary non-executable file is never a usable Pi binary');
   assert.equal(arbitraryFile.detailCode, 'pi-binary-missing');
 
   const wrongNative = makeExecutable(join(root, 'native-wrong', 'pi'),
     '#!/usr/bin/env bun\nconsole.log("unrelated-tool 0.84.0");\n');
-  const wrongIdentity = inspectPiRuntimeReadiness({ COSYNCING_PI_BIN: wrongNative, PATH: process.env.PATH });
+  const wrongIdentity = await inspectPiRuntimeReadiness({ COSYNCING_PI_BIN: wrongNative, PATH: process.env.PATH });
   assert.equal(wrongIdentity.ready, false, 'an executable with an unrelated version response is not Pi');
   assert.equal(wrongIdentity.detailCode, 'pi-native-identity-unverified');
 
   const nativeOverride = makeExecutable(join(root, 'native', 'pi'),
     '#!/usr/bin/env bun\nconsole.log("Pi 0.84.0");\n');
-  const native = inspectPiRuntimeReadiness({ COSYNCING_PI_BIN: nativeOverride, PATH: process.env.PATH });
+  const native = await inspectPiRuntimeReadiness({ COSYNCING_PI_BIN: nativeOverride, PATH: process.env.PATH });
   assert.equal(native.ready, true, 'a native custom Pi executable remains available after bounded identity proof');
   assert.equal(native.detailCode, 'pi-native-runtime-ready');
   assert.equal(native.packageVersion, '0.84.0');
@@ -298,7 +303,7 @@ try {
     files: { [packageJsonPath(PI_PACKAGE)]: piPackageJson(PI_PACKAGE) },
     versions: { [SHIM]: '0.84.2', [NODE_EXE]: 'v24.19.0' },
   });
-  const shimReady = inspectPiRuntimeReadiness(PREFIX_ON_PATH, supportedShim.host);
+  const shimReady = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, supportedShim.host);
   assert.equal(shimReady.ready, true, 'a Windows npm shim is a Node launcher, not a native executable');
   assert.equal(shimReady.detailCode, 'pi-node-runtime-supported');
   assert.equal(shimReady.executable, SHIM, 'case-insensitive PATH/PATHEXT resolution keeps the on-disk casing');
@@ -348,7 +353,7 @@ try {
     files: { [packageJsonPath(LEGACY_PI_PACKAGE)]: piPackageJson(LEGACY_PI_PACKAGE, '0.80.0') },
     versions: { [SHIM]: '0.80.0', [NODE_EXE]: 'v24.19.0' },
   });
-  const legacyReady = inspectPiRuntimeReadiness(PREFIX_ON_PATH, legacyShim.host);
+  const legacyReady = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, legacyShim.host);
   assert.equal(legacyReady.ready, true, 'the legacy Pi package name is equally supported');
   assert.equal(legacyReady.packageVersion, '0.80.0');
 
@@ -360,7 +365,7 @@ try {
     },
     versions: { [SHIM]: '0.84.2', [NODE_EXE]: 'v24.19.0' },
   });
-  const ambiguous = inspectPiRuntimeReadiness(PREFIX_ON_PATH, ambiguousShim.host);
+  const ambiguous = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, ambiguousShim.host);
   assert.equal(ambiguous.ready, false, 'two installed Pi packages leave no single runtime contract');
   assert.equal(ambiguous.detailCode, 'pi-package-identity-ambiguous');
 
@@ -368,7 +373,7 @@ try {
     executables: [SHIM, NODE_EXE],
     versions: { [SHIM]: '0.84.2', [NODE_EXE]: 'v24.19.0' },
   });
-  const missingPackage = inspectPiRuntimeReadiness(PREFIX_ON_PATH, noPackage.host);
+  const missingPackage = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, noPackage.host);
   assert.equal(missingPackage.ready, false, 'a shim with no package beside it proves no Pi identity');
   assert.equal(missingPackage.detailCode, 'pi-package-identity-missing');
   assert.equal(missingPackage.executable, SHIM);
@@ -383,7 +388,7 @@ try {
     versions: { [NODE_EXE]: 'v24.19.0' },
     versionTimeouts: [SHIM],
   });
-  const busy = inspectPiRuntimeReadiness(PREFIX_ON_PATH, busyShim.host);
+  const busy = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, busyShim.host);
   assert.equal(busy.ready, false, 'an unanswered version probe cannot qualify a launcher');
   assert.equal(busy.detailCode, 'pi-version-probe-timed-out',
     'a probe that ran out of time is not a launcher that answered wrongly');
@@ -399,7 +404,7 @@ try {
     files: { [packageJsonPath(PI_PACKAGE)]: piPackageJson(PI_PACKAGE, '0.84.2') },
     versions: { [SHIM]: 'other-tool 1.2.3', [NODE_EXE]: 'v24.19.0' },
   });
-  const replaced = inspectPiRuntimeReadiness(PREFIX_ON_PATH, replacedShim.host);
+  const replaced = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, replacedShim.host);
   assert.equal(replaced.ready, false,
     'a shim replaced beside a legitimate Pi installation must not pass on its neighbour\'s evidence');
   assert.equal(replaced.detailCode, 'pi-batch-identity-mismatch');
@@ -411,7 +416,7 @@ try {
     files: { [packageJsonPath(PI_PACKAGE)]: piPackageJson(PI_PACKAGE) },
     versions: { [NODE_EXE]: 'v24.19.0' },
   });
-  const silent = inspectPiRuntimeReadiness(PREFIX_ON_PATH, silentShim.host);
+  const silent = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, silentShim.host);
   assert.equal(silent.ready, false, 'a launcher that answers nothing has proven nothing');
   assert.equal(silent.detailCode, 'pi-batch-version-unverified');
 
@@ -421,7 +426,7 @@ try {
     versions: { [SHIM]: 'usage: pi [options]', [NODE_EXE]: 'v24.19.0' },
   });
   assert.equal(
-    inspectPiRuntimeReadiness(PREFIX_ON_PATH, noisyShim.host).detailCode,
+    (await inspectPiRuntimeReadiness(PREFIX_ON_PATH, noisyShim.host)).detailCode,
     'pi-batch-version-unverified',
     'an unparsable launcher response is not an identity',
   );
@@ -431,7 +436,7 @@ try {
     files: { [packageJsonPath(PI_PACKAGE)]: piPackageJson(PI_PACKAGE, '0.70.0') },
     versions: { [SHIM]: '0.70.0', [NODE_EXE]: 'v24.19.0' },
   });
-  const belowPiFloor = inspectPiRuntimeReadiness(PREFIX_ON_PATH, oldPi.host);
+  const belowPiFloor = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, oldPi.host);
   assert.equal(belowPiFloor.ready, false, 'the adapter floor applies to a batch launcher too');
   assert.equal(belowPiFloor.detailCode, 'pi-batch-version-below-minimum');
   assert.equal(belowPiFloor.packageVersion, '0.70.0');
@@ -453,7 +458,7 @@ try {
       files: { [packageJsonPath(PI_PACKAGE)]: text },
       versions: { [SHIM]: '0.84.2', [NODE_EXE]: 'v24.19.0' },
     });
-    const invalid = inspectPiRuntimeReadiness(PREFIX_ON_PATH, invalidHost.host);
+    const invalid = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, invalidHost.host);
     assert.equal(invalid.ready, false, `${label} must fail closed`);
     assert.equal(invalid.detailCode, 'pi-package-metadata-invalid', label);
     assert.equal(invalid.requiredNodeVersion, undefined,
@@ -465,7 +470,7 @@ try {
     files: { [packageJsonPath(PI_PACKAGE)]: piPackageJson(PI_PACKAGE, '0.84.2', undefined) },
     versions: { [SHIM]: '0.84.2', [NODE_EXE]: 'v24.19.0' },
   });
-  const noEngine = inspectPiRuntimeReadiness(PREFIX_ON_PATH, noEngineHost.host);
+  const noEngine = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, noEngineHost.host);
   assert.equal(noEngine.ready, true);
   assert.equal(noEngine.requiredNodeVersion, PI_DEFAULT_NODE_MINIMUM_VERSION,
     'a package without an engines floor keeps the conservative default');
@@ -475,7 +480,7 @@ try {
     files: { [packageJsonPath(PI_PACKAGE)]: piPackageJson(PI_PACKAGE, '0.84.2', '>=22.19.0') },
     versions: { [SHIM]: '0.84.2', [NODE_EXE]: 'v20.11.0' },
   });
-  const belowFloor = inspectPiRuntimeReadiness(PREFIX_ON_PATH, belowFloorHost.host);
+  const belowFloor = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, belowFloorHost.host);
   assert.equal(belowFloor.ready, false);
   assert.equal(belowFloor.detailCode, 'pi-node-version-below-minimum');
   assert.equal(belowFloor.nodeVersion, '20.11.0');
@@ -486,7 +491,7 @@ try {
     files: { [packageJsonPath(PI_PACKAGE)]: piPackageJson(PI_PACKAGE) },
     versions: { [SHIM]: '0.84.2' },
   });
-  const noNode = inspectPiRuntimeReadiness(PREFIX_ON_PATH, noNodeHost.host);
+  const noNode = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, noNodeHost.host);
   assert.equal(noNode.ready, false);
   assert.equal(noNode.detailCode, 'pi-node-interpreter-missing');
   assert.equal(noNode.packageVersion, '0.84.2', 'the package is still identified without an interpreter');
@@ -497,7 +502,7 @@ try {
     files: { [packageJsonPath(PI_PACKAGE, ROAMING_PREFIX)]: piPackageJson(PI_PACKAGE) },
     versions: { [roamingShim]: '0.84.2', [NODE_EXE]: 'v24.19.0' },
   });
-  const roaming = inspectPiRuntimeReadiness(
+  const roaming = await inspectPiRuntimeReadiness(
     windowsEnv(`${ROAMING_PREFIX};${NPM_PREFIX}`),
     roamingHost.host,
   );
@@ -511,7 +516,7 @@ try {
     files: { [packageJsonPath(PI_PACKAGE)]: piPackageJson(PI_PACKAGE) },
     versions: { [SHIM]: '0.84.2', [NODE_EXE]: 'v24.19.0', [shadowedNode]: 'v18.20.0' },
   });
-  const besideWins = inspectPiRuntimeReadiness(
+  const besideWins = await inspectPiRuntimeReadiness(
     windowsEnv(`C:\\Windows\\System32;${NPM_PREFIX}`),
     besideWinsHost.host,
   );
@@ -525,7 +530,7 @@ try {
     prefixes: { [nativeWindowsPi]: 'MZ\u0090\u0000\u0003' },
     versions: { [nativeWindowsPi]: 'pi 0.84.2' },
   });
-  const nativeWindows = inspectPiRuntimeReadiness(
+  const nativeWindows = await inspectPiRuntimeReadiness(
     { ...windowsEnv('C:\\Windows\\System32'), COSYNCING_PI_BIN: nativeWindowsPi },
     nativeWindowsHost.host,
   );
@@ -538,7 +543,7 @@ try {
     prefixes: { [nativeWindowsPi]: 'MZ\u0090\u0000\u0003' },
     versions: { [nativeWindowsPi]: '0.84.2' },
   });
-  const bareSemver = inspectPiRuntimeReadiness(
+  const bareSemver = await inspectPiRuntimeReadiness(
     { ...windowsEnv('C:\\Windows\\System32'), COSYNCING_PI_BIN: nativeWindowsPi },
     bareSemverHost.host,
   );
@@ -549,7 +554,7 @@ try {
   // The whole batch branch is gated on the resolver's kind, which only win32 produces. A POSIX host
   // that happens to hold a `.cmd`-named launcher keeps the shebang branch unchanged.
   const posixDotCmd = makeExecutable(join(root, 'posix-cmd', 'pi.cmd'), '#!/usr/bin/env node\n// fixture\n');
-  const posixCmd = inspectPiRuntimeReadiness({
+  const posixCmd = await inspectPiRuntimeReadiness({
     PATH: `${dirname(goodNode)}:${dirname(posixDotCmd)}`,
     COSYNCING_PI_BIN: posixDotCmd,
   });
@@ -650,7 +655,7 @@ try {
     versions: { [SHIM]: '0.84.2' },
     versionTimeouts: [NODE_EXE],
   });
-  const busyNode = inspectPiRuntimeReadiness(PREFIX_ON_PATH, busyNodeReadiness.host);
+  const busyNode = await inspectPiRuntimeReadiness(PREFIX_ON_PATH, busyNodeReadiness.host);
   assert.equal(busyNode.ready, false, 'an unanswered interpreter probe cannot qualify Node');
   assert.equal(busyNode.detailCode, 'pi-version-probe-timed-out',
     'the effective Node probe classifies a timeout exactly as the launcher probe does');
@@ -702,6 +707,114 @@ try {
   assert.equal(doctorBusyNative.status, 'fail');
   assert.equal(doctorBusyNative.detailCode, 'node-runtime-probe-timed-out',
     'the native doctor branch does not report a busy host as an unverifiable identity');
+
+  // -------------------------------------------------------------------------
+  // The version probe runs beside the broker's event loop, never in front of it, and an
+  // interpreter is asked once per identity rather than once per caller. The interpreters below
+  // are shell fakes that log each start, so every assertion counts real spawns.
+  // -------------------------------------------------------------------------
+
+  const spawnLog = (name: string): string => join(root, `${name}.spawns`);
+  const spawnCount = (name: string): number => {
+    try {
+      return readFileSync(spawnLog(name), 'utf8').length;
+    } catch {
+      return 0;
+    }
+  };
+  const makeLoggedNode = (name: string, body: string): string =>
+    makeExecutable(join(root, name, 'node'), `#!/bin/sh\nprintf x >> '${spawnLog(name)}'\n${body}\n`);
+  const probedPi = makePiPackage('probed-pi');
+  const envFor = (node: string): NodeJS.ProcessEnv => ({ PATH: `${dirname(node)}:${probedPi.binDir}` });
+
+  /** Runs `work` while a 10 ms interval keeps time, and reports the longest gap between its ticks. */
+  async function watchEventLoop<T>(work: () => Promise<T>): Promise<{ value: T; elapsedMs: number; maxGapMs: number }> {
+    let last = performance.now();
+    let maxGapMs = 0;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      maxGapMs = Math.max(maxGapMs, now - last);
+      last = now;
+    }, 10);
+    try {
+      const started = performance.now();
+      const value = await work();
+      const elapsedMs = performance.now() - started;
+      // A few more turns, so a stall that ended together with the work is measured too.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { value, elapsedMs, maxGapMs };
+    } finally {
+      clearInterval(timer);
+    }
+  }
+  // Ten times below the two seconds a blocked loop would show, with room for a busy CI runner.
+  const LOOP_GAP_LIMIT_MS = 200;
+
+  const slowNode = makeLoggedNode('node-slow', `/bin/sleep 2\nprintf '%s\\n' 'v22.19.0'`);
+  const slow = await watchEventLoop(() => inspectPiRuntimeReadiness(envFor(slowNode)));
+  assert.equal(slow.value.ready, true, 'a slow interpreter still qualifies once it answers');
+  assert.equal(slow.value.nodeVersion, '22.19.0');
+  assert.ok(slow.elapsedMs >= 1_900,
+    `readiness waited for the interpreter's answer (${Math.round(slow.elapsedMs)} ms)`);
+  assert.ok(slow.maxGapMs < LOOP_GAP_LIMIT_MS,
+    `the event loop kept turning while the interpreter answered (longest gap ${Math.round(slow.maxGapMs)} ms)`);
+  assert.equal(spawnCount('node-slow'), 1);
+
+  const sharedNode = makeLoggedNode('node-shared', `printf '%s\\n' 'v22.19.0'`);
+  const [sharedFirst, sharedSecond] = await Promise.all([
+    inspectPiRuntimeReadiness(envFor(sharedNode)),
+    inspectPiRuntimeReadiness(envFor(sharedNode)),
+  ]);
+  assert.equal(sharedFirst.ready && sharedSecond.ready, true);
+  assert.equal(spawnCount('node-shared'), 1, 'two callers asking at once share one interpreter probe');
+  await inspectPiRuntimeReadiness(envFor(sharedNode));
+  assert.equal(spawnCount('node-shared'), 1, 'a later caller reuses the answer for the unchanged interpreter');
+
+  // Cache windows run on a controlled clock: a probe of its own, with a short deadline, handed to
+  // readiness through the same host seam the default probe uses.
+  let clockMs = 1_000_000;
+  const probe = createPiFamilyVersionProbe({ clock: () => clockMs, timeoutMs: 300 });
+  const probingHost: Partial<PiRuntimeHost> = { probeVersionOutput: probe };
+
+  const failingNode = makeLoggedNode('node-failing', 'exit 3');
+  const failed = await inspectPiRuntimeReadiness(envFor(failingNode), probingHost);
+  assert.equal(failed.detailCode, 'pi-node-version-unavailable');
+  assert.equal(spawnCount('node-failing'), 1);
+  clockMs += PI_FAMILY_VERSION_FAILURE_TTL_MS - 1;
+  const failedAgain = await inspectPiRuntimeReadiness(envFor(failingNode), probingHost);
+  assert.equal(failedAgain.detailCode, 'pi-node-version-unavailable', 'a held failure gives the same verdict');
+  assert.equal(spawnCount('node-failing'), 1, 'a failed probe is not spawned again within its window');
+  clockMs += 1;
+  await inspectPiRuntimeReadiness(envFor(failingNode), probingHost);
+  assert.equal(spawnCount('node-failing'), 2, 'the interpreter is asked again once that window has passed');
+
+  const hungNode = makeLoggedNode('node-hung', 'exec /bin/sleep 30');
+  const hung = await watchEventLoop(() => inspectPiRuntimeReadiness(envFor(hungNode), probingHost));
+  assert.equal(hung.value.detailCode, 'pi-version-probe-timed-out');
+  assert.equal(spawnCount('node-hung'), 2, 'a timed-out probe is retried exactly once');
+  assert.ok(hung.maxGapMs < LOOP_GAP_LIMIT_MS,
+    `a hung interpreter does not hold the event loop (longest gap ${Math.round(hung.maxGapMs)} ms)`);
+  clockMs += 1_000;
+  const hungAgain = await inspectPiRuntimeReadiness(envFor(hungNode), probingHost);
+  assert.equal(hungAgain.detailCode, 'pi-version-probe-timed-out');
+  assert.equal(spawnCount('node-hung'), 2, 'a hung interpreter costs one timeout per window, not one per caller');
+
+  const changingNode = makeLoggedNode('node-changing', `printf '%s\\n' 'v22.19.0'`);
+  assert.equal((await inspectPiRuntimeReadiness(envFor(changingNode), probingHost)).nodeVersion, '22.19.0');
+  clockMs += PI_FAMILY_VERSION_ANSWER_TTL_MS - 1;
+  await inspectPiRuntimeReadiness(envFor(changingNode), probingHost);
+  assert.equal(spawnCount('node-changing'), 1, 'an answer is held while the interpreter file is unchanged');
+  const touched = new Date(Date.now() + 60_000);
+  utimesSync(changingNode, touched, touched);
+  await inspectPiRuntimeReadiness(envFor(changingNode), probingHost);
+  assert.equal(spawnCount('node-changing'), 2, 'a changed mtime is asked again');
+  makeLoggedNode('node-changing', `printf '%s\\n' 'v24.1.0'`);
+  assert.equal((await inspectPiRuntimeReadiness(envFor(changingNode), probingHost)).nodeVersion, '24.1.0',
+    'an interpreter replaced in place is reported at its new version');
+  assert.equal(spawnCount('node-changing'), 3);
+  clockMs += PI_FAMILY_VERSION_ANSWER_TTL_MS;
+  await inspectPiRuntimeReadiness(envFor(changingNode), probingHost);
+  assert.equal(spawnCount('node-changing'), 4, 'an answer is asked again after its window, even unchanged');
 
   console.log(
     'PASS: Pi readiness qualifies the effective Node launcher on POSIX shebangs and Windows npm shims,'

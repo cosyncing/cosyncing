@@ -95,6 +95,8 @@ export function kiloChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 const cache = new Map<string, { standing: KiloVersionStanding; expiresAt: number }>();
+/** One running `--version` per binary identity; concurrent callers await the same one. */
+const inflight = new Map<string, Promise<KiloVersionStanding>>();
 
 function key(invocation: ResolvedInvocation): string | undefined {
   try {
@@ -112,17 +114,32 @@ export interface KiloProbe {
 }
 
 /**
- * The one version probe, cached by path, size and mtime. A failed or unparsable probe is
- * `unreadable`. Callers that need only the gate use {@link kiloVerifiedInvocation}; a refusal that
- * has to say WHY reads the standing from here, from the same cached probe, never a second launch.
+ * The one version probe, cached by path, size and mtime, and shared by concurrent callers. A failed
+ * or unparsable probe is `unreadable`. Callers that need only the gate use
+ * {@link kiloVerifiedInvocation}; a refusal that has to say WHY reads the standing from here, from
+ * the same cached probe, never a second launch.
  */
 export async function probeKilo(command: string, env: NodeJS.ProcessEnv): Promise<KiloProbe> {
   const invocation = resolveInvocation(command, { env });
   if (!invocation) return { standing: 'missing' };
   const identity = key(invocation);
-  const now = Date.now();
   const remembered = identity ? cache.get(identity) : undefined;
-  if (remembered && remembered.expiresAt > now) return { invocation, standing: remembered.standing };
+  if (remembered && remembered.expiresAt > Date.now()) return { invocation, standing: remembered.standing };
+  if (!identity) return { invocation, standing: await probeStanding(invocation, env, undefined) };
+  let running = inflight.get(identity);
+  if (!running) {
+    running = probeStanding(invocation, env, identity).finally(() => inflight.delete(identity));
+    inflight.set(identity, running);
+  }
+  return { invocation, standing: await running };
+}
+
+async function probeStanding(
+  invocation: ResolvedInvocation,
+  env: NodeJS.ProcessEnv,
+  identity: string | undefined,
+): Promise<KiloVersionStanding> {
+  const now = Date.now();
   let standing: KiloVersionStanding = 'unreadable';
   try {
     const probe = await probeResolvedInvocation(invocation, ['--version'], {
@@ -147,7 +164,7 @@ export async function probeKilo(command: string, env: NodeJS.ProcessEnv): Promis
     cache.set(identity, { standing, expiresAt: now + (kiloStandingAllowsDrive(standing) ? 300_000 : 30_000) });
     while (cache.size > 64) cache.delete(cache.keys().next().value!);
   }
-  return { invocation, standing };
+  return standing;
 }
 
 /** Whether a probed standing may Drive: the same rule as {@link kiloVersionAllowsDrive}. */

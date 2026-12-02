@@ -33,6 +33,12 @@ With OpenCode 1, setup may route terminal `opencode` through cosyncing's
 managed shared `serve`. An independently started server remains unowned and
 is not stopped or replaced.
 
+With OpenCode 1, the session list asks the shared server only about folders
+where OpenCode's storage shows a session updated in the last 7 days. A session
+in another folder is listed from that storage, like a session the server does
+not list: it opens in Observe, and Drive sends its prompts through
+`opencode run`. Folders the storage has no session in are still asked.
+
 With OpenCode 2, first run `opencode` or `opencode service start` on the broker
 host. cosyncing discovers that user's running service from its local
 registration and uses its credentials. cosyncing does not start, stop,

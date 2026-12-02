@@ -62,6 +62,35 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   reports for the session, read after each turn, so a session on the 200k
   window (`CLAUDE_CODE_DISABLE_1M_CONTEXT`) no longer shows against 1M. Only
   the window and the count leave the terminal.
+- Session list speed: slow agents no longer hold up the rest of the list.
+  - OpenCode: the installed version is read in the background, once per
+    binary, so a slow or hung `opencode --version` no longer pauses the
+    broker. A check that fails or hangs is stopped after 3 seconds and tried
+    again a minute later.
+  - OpenCode 1: the session list stops reading as soon as the refresh stops
+    waiting for it, and shows finished rows while the rest are still being
+    read. It asks the OpenCode server only about folders with a session
+    updated in the last 7 days; other sessions are listed from OpenCode's
+    storage. Listing from storage is faster, most of all on older installs
+    without a database.
+  - Kilo Code: a health check or folder listing that timed out is skipped
+    for 15 seconds, and sessions from Kilo's storage are still listed
+    meanwhile.
+  - DeepSeek Harness: `dsh --version` is read in the background and reused
+    until the executable changes. A dsh port that accepts connections but
+    never answers is given up after 3 seconds; the list keeps the sessions it
+    last read, and later refreshes skip the port for 30 seconds.
+  - Grok: the version check is cached for the session list until the binary
+    changes. Creating, resuming and starting a Grok session still check it.
+  - Codex: an app-server socket that does not answer is not dialled again on
+    every refresh.
+  - Kimi Code: the server is checked once per refresh instead of twice, and a
+    server that stops answering no longer costs every refresh the full
+    request timeout.
+  - Cline: a managed Hub that stops answering its health check no longer
+    holds the list; its sessions are listed without Drive. After a Hub
+    restart, stale Resume records are retired without opening a connection
+    per session.
 
 ### Fixed
 
@@ -98,6 +127,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   a reply, such as refusing to resume a session started in Code Mode, and says
   when Claude Code could not save part of the transcript because the disk was
   full.
+- Pi and omp: checking whether they can start sessions no longer pauses the
+  broker while their launcher or interpreter answers a version check. The
+  answer is reused for up to five minutes while the executable is unchanged,
+  and a check that fails or times out is retried at most every 30 seconds.
 
 ## 0.9.0 — 2026-11-27
 

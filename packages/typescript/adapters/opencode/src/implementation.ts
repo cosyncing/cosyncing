@@ -19,6 +19,7 @@ import type {
   AgentOption,
   AgentSetupDiagnosis,
   AttachMode,
+  AvailabilityOptions,
   CommandResult,
   FileInput,
   HistorySourceIdentity,
@@ -56,7 +57,7 @@ import { Database } from 'bun:sqlite';
 import { attachedTuiSessions, tuiPresenceSupported, TUI_PRESENCE_WATCH_MS } from './tui-presence.ts';
 import { OPENCODE_SHARED_ACTIONS } from './commands.ts';
 import { diagnoseOpenCodeSetup } from './diagnostics.ts';
-import { normalizeOpencodeVersion, opencodeAllowsV1, opencodeChildEnv, opencodeGeneration, opencodeGenerationForLaunch, OPENCODE_V1_READ_ONLY_REASON } from './generation.ts';
+import { cachedOpencodeGeneration, normalizeOpencodeVersion, opencodeAllowsV1, opencodeChildEnv, opencodeGeneration, opencodeGenerationForLaunch, OPENCODE_V1_READ_ONLY_REASON } from './generation.ts';
 import { mapOpenCodePart as mapSharedOpenCodePart } from '@cosyncing/opencode-wire';
 import { nativeMessageId } from './native-id.ts';
 export { nativeMessageId } from './native-id.ts';
@@ -105,6 +106,9 @@ const CAPS: AgentCapabilities = {
  *  "working" only while the persisted storage is fresh; old crashed/incomplete rows otherwise linger
  *  forever. Mirrors the Claude freshness-gate rationale. */
 const OPENCODE_PRIVATE_WORKING_FRESH_MS = 30 * 60 * 1000;
+/** The OpenCode 1 roster asks the live server about a directory only when the store shows a session
+ *  there updated within this window, the live pane's 7 days. See `liveDirectoryScope`. */
+const OPENCODE_LIVE_DIRECTORY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const OPENCODE_SSE_IDLE_DEFAULT_MS = 120_000;
 const OPENCODE_SSE_RECONNECT_DEFAULT_MS = 15_000;
 const OPENCODE_RUN_RECORD_LIMIT = 128;
@@ -370,6 +374,9 @@ export class OpenCodeAdapter implements AgentBackend {
   private modelCatalogCache: ModelOption[] = [];
   /** Present only when the source authoritatively names the connected providers. */
   private modelCatalogProviders?: Set<string>;
+  /** Each legacy session file's directory, kept per version of the file so a roster leg stats it
+   *  instead of parsing it again. */
+  private legacySessionDirectories = new Map<string, { mtimeMs: number; size: number; directory?: string }>();
   private readonly v1LiveConnections = new Set<WeakRef<OpenCodeConnection | OpenCodeRunConnection>>();
   private readonly bindingResolver: BindingResolver;
   private readonly v2: OpenCodeV2Backend;
@@ -381,14 +388,17 @@ export class OpenCodeAdapter implements AgentBackend {
     this.v1LiveConnections.add(new WeakRef(connection));
   }
 
+  /** Read before every leg, so it never waits on a version probe. Until the installed binary has
+   *  answered once, a service registration is what says the leg may cross to an external host. */
   get discoveryBudgetMs(): number | undefined {
-    const kind = opencodeGeneration().kind;
-    return this.v2.binding || kind === 'v2' || kind === 'future' || (kind === 'absent' && readRegistration().kind !== 'absent')
+    const kind = cachedOpencodeGeneration()?.kind;
+    return this.v2.binding || kind === 'v2' || kind === 'future' || ((kind === 'absent' || kind === undefined) && readRegistration().kind !== 'absent')
       ? EXTERNAL_HOST_DISCOVERY_BUDGET_MS : undefined;
   }
 
-  private async resolveBinding(): Promise<OpenCodeBinding> {
-    const binding = await this.bindingResolver.resolve();
+  /** `signal` is a roster leg's: an abort stops the wait for the service check at once. */
+  private async resolveBinding(signal?: AbortSignal): Promise<OpenCodeBinding> {
+    const binding = await this.bindingResolver.resolve(false, signal);
     if (binding.generation === 2) {
       for (const reference of this.v1LiveConnections) reference.deref()?.retireForV2();
       this.v1LiveConnections.clear();
@@ -432,7 +442,7 @@ export class OpenCodeAdapter implements AgentBackend {
     this.v2 = new OpenCodeV2Backend(this.bindingResolver, {
       sseIdleMs: this.sseIdleMs,
       sseReconnectMs: this.sseReconnectMs,
-      legacySessions: (options) => this.readDbSessions(options, true).parents,
+      legacySessions: (options) => this.readDbSessions(options, true, true).parents,
     });
   }
 
@@ -511,15 +521,15 @@ export class OpenCodeAdapter implements AgentBackend {
     return attachedTuiSessions(this.baseUrl).has(id);
   }
 
-  async isAvailable(): Promise<boolean> {
-    const binding = await this.resolveBinding();
+  async isAvailable(options?: AvailabilityOptions): Promise<boolean> {
+    const binding = await this.resolveBinding(options?.signal);
     if (binding.generation === 2) return true;
     if (binding.generation === 'none') {
       if (binding.reason === 'v2-service-starting') this.unavailable(binding);
-      return this.readPrivateSessions().parents.length > 0;
+      return this.hasPrivateSessions(opencodeAllowsV1(await opencodeGeneration()));
     }
     if (this.sessionStoreDir || this.opencodeBin) return true;
-    return this.serverAvailable();
+    return this.serverAvailable(options?.signal);
   }
 
   async diagnoseSetup(context: SetupDiagnosisContext): Promise<AgentSetupDiagnosis> {
@@ -530,10 +540,10 @@ export class OpenCodeAdapter implements AgentBackend {
     });
   }
 
-  private async serverAvailable(): Promise<boolean> {
+  private async serverAvailable(signal?: AbortSignal): Promise<boolean> {
     try {
       const res = await fetch(this.url('/session'), {
-        signal: AbortSignal.timeout(1500),
+        signal: requestSignal(1500, signal),
       });
       return res.ok;
     } catch {
@@ -547,27 +557,34 @@ export class OpenCodeAdapter implements AgentBackend {
    *  `discoverSessions` hasn't polled recently. Used by the broker-owned serve watcher to defer a
    *  config-reload restart until idle. */
   anySessionBusy(): boolean {
-    if ((this.v2.binding || !opencodeAllowsV1(opencodeGeneration())) && !hasManagedOpencodeServe()) return this.v2.anyBusy();
+    const generation = cachedOpencodeGeneration();
+    if ((this.v2.binding || (generation !== undefined && !opencodeAllowsV1(generation))) && !hasManagedOpencodeServe()) return this.v2.anyBusy();
     this.tracker.ensureStarted();
     return this.tracker.anyBusy();
   }
 
   async discoverSessions(options?: SessionDiscoveryOptions): Promise<SessionInfo[]> {
-    const binding = await this.resolveBinding();
+    const binding = await this.resolveBinding(options?.signal);
     if (binding.generation === 2) {
       try { return await this.v2.discover(options); }
       catch (error) { this.bindingResolver.invalidate(); throw error; }
     }
+    // One generation read for the whole leg: every row below is projected through it.
+    const allowsV1 = opencodeAllowsV1(await opencodeGeneration());
+    const signal = options?.signal;
     if (binding.generation === 'none') {
       if (binding.reason === 'v2-service-starting') this.unavailable(binding);
-      return this.readPrivateSessions(options).parents.map((session): SessionInfo => ({
+      signal?.throwIfAborted();
+      const activity = new PrivateActivityReader(this.storageRoot);
+      return finalRowsInSlices(this.readPrivateSessions(options, allowsV1).parents, (session): SessionInfo[] => [{
         id: session.id, tool: this.id, title: session.title || '', cwd: session.directory,
-        status: this.diskActivity(session.id), attachMode: 'observe', createdAt: session.time?.created, updatedAt: session.time?.updated,
+        status: activity.status(session.id), attachMode: 'observe', createdAt: session.time?.created, updatedAt: session.time?.updated,
         currentModel: currentModelOf(session), currentAgent: currentAgentOf(session),
-        control: opencodePrivateControlState({ canDrive: false }),
-      }));
+        control: opencodePrivateControlState({ canDrive: false, allowsV1 }),
+      }], options).finally(() => activity.close());
     }
-    const serverOk = await this.serverAvailable();
+    const serverOk = await this.serverAvailable(signal);
+    signal?.throwIfAborted();
     if (serverOk) this.tracker.ensureStarted(); // begin (or keep) the global status subscription
     // GET /session is scoped to the serve's DEFAULT project (its CWD) — it returns only that one
     // project's sessions (≈3 of hundreds). To surface the FULL roster, enumerate every project via
@@ -576,14 +593,19 @@ export class OpenCodeAdapter implements AgentBackend {
     // directory that was never a registered /project worktree (e.g. a Windows home /mnt/c/Users/…)
     // are invisible to /project, but a direct ?directory= query DOES return them — with their live
     // title/model — so they're better fetched via the API than rebuilt from the (stale-title) disk row.
-    const disk = this.readPrivateSessions(options);
-    const dirs = serverOk ? [...new Set([...(await this.listProjectDirs()), ...disk.dirs])] : [];
+    // Every one of those requests, and the status and pending reads below, is limited to the
+    // directories `liveDirectoryScope` lets the leg ask about; the rest come from the store.
+    const disk = this.readPrivateSessions(options, allowsV1);
+    const scope = serverOk ? this.liveDirectoryScope(allowsV1) : undefined;
+    const asks = (directory: string | undefined): boolean => scope?.(directory ?? '') ?? true;
+    const dirs = serverOk ? [...new Set([...(await this.listProjectDirs(signal)), ...disk.dirs])].filter(asks) : [];
+    signal?.throwIfAborted();
     const lists = serverOk
       ? await Promise.all(
           dirs.map(async (dir) => {
             try {
               const q = dir ? `?directory=${encodeURIComponent(dir)}` : '';
-              const r = await fetch(this.url(`/session${q}`), { signal: AbortSignal.timeout(4000) });
+              const r = await fetch(this.url(`/session${q}`), { signal: requestSignal(4000, signal) });
               return r.ok ? ((await r.json()) as OcSession[]) : [];
             } catch {
               return []; // a slow/failed project must not sink the whole roster
@@ -591,6 +613,7 @@ export class OpenCodeAdapter implements AgentBackend {
           }),
         )
       : [];
+    signal?.throwIfAborted();
     // Dedupe by id (a session shows up under exactly one worktree, but '' = default project may
     // overlap the CWD project's listing). Last-writer-wins is fine — same row either way.
     const byId = new Map<string, OcSession>();
@@ -611,23 +634,27 @@ export class OpenCodeAdapter implements AgentBackend {
     // full set, so we fill these from disk. We only ADD ids the API didn't return (API rows win —
     // they carry live model/time/title) and only top-level sessions (no parentID), to avoid flooding
     // the roster with sub-agent children. Attach still works: GET /session/:id and /session/:id/message
-    // resolve cross-projectID.
+    // resolve cross-projectID. The same fill gives a session in a directory the leg did not ask about
+    // its row from the store.
     for (const s of disk.parents) if (isOpaqueSessionId(s.id) && !byId.has(s.id)) byId.set(s.id, s);
     const list = [...byId.values()];
     // The global event stream is edge-triggered: if cosyncing starts or reconnects while a turn is
     // already running, there may be no fresh `session.status` event to seed the roster. Reconcile
     // against OpenCode's directory-scoped point-in-time status map before rendering the snapshot.
     // The tracker also repeats this reconciliation after every SSE reconnect.
-    if (serverOk) await this.tracker.reconcile(list);
+    if (serverOk) await this.tracker.reconcile(list, signal, scope);
+    signal?.throwIfAborted();
     // needs-input is authoritative from the CURRENT pending list (a question/permission may have
     // been asked before the tracker started or across a restart, which live events wouldn't show).
     // working/idle come from the live tracker.
-    const pending = serverOk ? await this.pendingSessionIds(list) : new Set<string>();
-    return list.flatMap((s): SessionInfo[] => {
+    const pending = serverOk ? await this.pendingSessionIds(list.filter((s) => asks(s.directory)), signal) : new Set<string>();
+    signal?.throwIfAborted();
+    const activity = new PrivateActivityReader(this.storageRoot);
+    return finalRowsInSlices(list, (s): SessionInfo[] => {
       const live = this.tracker.get(s.id);
       const fromServer = serverIds.has(s.id);
       const syncHint = serverOk ? this.syncHint(s.id, s.directory) : undefined;
-      const diskStatus = fromServer ? undefined : this.diskActivity(s.id);
+      const diskStatus = fromServer ? undefined : activity.status(s.id);
       const status = pending.has(s.id) || live === 'needs-input'
         ? 'needs-input'
         : live === 'working' ? 'working' : diskStatus ?? 'idle';
@@ -657,17 +684,17 @@ export class OpenCodeAdapter implements AgentBackend {
         terminalSyncHint: syncHint,
         control: fromServer
           ? this.controlState(s.id, s.directory)
-          : opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint }),
+          : opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint, allowsV1 }),
       } satisfies SessionInfo];
-    });
+    }, options).finally(() => activity.close());
   }
 
   /** Every project worktree OpenCode knows about, plus '' (the serve's default project). GET /project
    *  lists all projects with their `worktree`; we enumerate sessions per worktree to build the full
    *  roster. Skips the synthetic 'global' project (worktree '/'), which isn't a real session home. */
-  private async listProjectDirs(): Promise<string[]> {
+  private async listProjectDirs(signal?: AbortSignal): Promise<string[]> {
     try {
-      const r = await fetch(this.url('/project'), { signal: AbortSignal.timeout(4000) });
+      const r = await fetch(this.url('/project'), { signal: requestSignal(4000, signal) });
       if (!r.ok) return ['']; // fall back to the default-scoped listing
       const projs = (await r.json()) as Array<{ worktree?: string }>;
       const dirs = projs.map((p) => p?.worktree).filter((w): w is string => !!w && w !== '/');
@@ -677,8 +704,97 @@ export class OpenCodeAdapter implements AgentBackend {
     }
   }
 
-  private readPrivateSessions(options?: SessionDiscoveryOptions): { parents: OcSession[]; dirs: string[] } {
-    const db = this.readDbSessions(options);
+  /**
+   * Which directories a roster leg asks the live server about: its session listing, status, pending
+   * questions and pending permissions. Each of those requests names a directory, and the server loads
+   * that directory's project to answer it, so asking about every directory ever used loaded every
+   * project on each refresh.
+   *
+   * A directory is asked about when the store shows a session in it updated within the last 7 days
+   * ({@link OPENCODE_LIVE_DIRECTORY_WINDOW_MS}, the live pane's window). A running session, a pending
+   * question or a pending permission writes to the store, so a directory untouched for 7 days cannot
+   * hold one. Its sessions are listed from the store, as a session the server does not list is.
+   *
+   * The store can only speak for directories it has sessions in or below. Any other directory (the
+   * server's default listing, or a server that keeps its sessions in another store) is asked as
+   * before. With no local store, one that cannot be read, or one OpenCode 2 has taken over, this
+   * returns undefined and every directory is asked.
+   */
+  private liveDirectoryScope(allowsV1: boolean, now = Date.now()): ((directory: string) => boolean) | undefined {
+    if (!this.dataDir) return undefined;
+    const cutoff = now - OPENCODE_LIVE_DIRECTORY_WINDOW_MS;
+    const known = new Set<string>();
+    const recent = new Set<string>();
+    const db = this.openDb();
+    if (db) {
+      try {
+        if (this.dbMigrated(db, allowsV1)) return undefined;
+        // Sub-agent and archived sessions count too: whichever session is running writes its own row.
+        const rows = db
+          .query('select directory, max(coalesce(time_updated, time_created)) as updated from session group by directory')
+          .all() as Array<{ directory?: unknown; updated?: unknown }>;
+        for (const row of rows) {
+          if (typeof row.directory !== 'string' || !row.directory) continue;
+          known.add(row.directory);
+          const updated = Number(row.updated);
+          if (Number.isFinite(updated) && updated >= cutoff) recent.add(row.directory);
+        }
+      } catch {
+        return undefined;
+      } finally {
+        db.close();
+      }
+    }
+    // A legacy session file is rewritten when its session is, so its modification time dates it,
+    // as it does for the store's own `updatedAfter` read.
+    for (const { directory, modifiedAt } of this.readLegacySessionDirectories()) {
+      known.add(directory);
+      if (modifiedAt >= cutoff) recent.add(directory);
+    }
+    if (!known.size) return undefined;
+    // A project's worktree is often a parent of the directories its sessions ran in.
+    const knownBelow = new Set<string>();
+    for (const directory of known) {
+      for (let child = directory, parent = dirname(directory); parent !== child && !knownBelow.has(parent); child = parent, parent = dirname(parent)) {
+        knownBelow.add(parent);
+      }
+    }
+    return (directory) => !directory || recent.has(directory) || !(known.has(directory) || knownBelow.has(directory));
+  }
+
+  /** Every legacy session file's directory and modification time. A file is parsed again only when it
+   *  changes, so a roster leg costs a stat per file. */
+  private readLegacySessionDirectories(): Array<{ directory: string; modifiedAt: number }> {
+    if (!this.sessionStoreDir) return [];
+    let files: string[];
+    try {
+      files = this.walkJson(this.sessionStoreDir, 2);
+    } catch {
+      return []; // no legacy tree (a database-only store) or an unreadable one: no legacy sessions
+    }
+    const seen = new Map<string, { mtimeMs: number; size: number; directory?: string }>();
+    const found: Array<{ directory: string; modifiedAt: number }> = [];
+    for (const file of files) {
+      try {
+        const stat = statSync(file);
+        let entry = this.legacySessionDirectories.get(file);
+        if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
+          const session = JSON.parse(readRegularFileSync(file, 'utf8')) as OcSession;
+          const directory = typeof session?.directory === 'string' && session.directory ? session.directory : undefined;
+          entry = { mtimeMs: stat.mtimeMs, size: stat.size, ...(directory ? { directory } : {}) };
+        }
+        seen.set(file, entry);
+        if (entry.directory) found.push({ directory: entry.directory, modifiedAt: entry.mtimeMs });
+      } catch {
+        /* an unreadable or partly written file is read again next time */
+      }
+    }
+    this.legacySessionDirectories = seen;
+    return found;
+  }
+
+  private readPrivateSessions(options: SessionDiscoveryOptions | undefined, allowsV1: boolean): { parents: OcSession[]; dirs: string[] } {
+    const db = this.readDbSessions(options, allowsV1);
     if (db.migrated) return { parents: [], dirs: [] };
     const legacy = this.readDiskSessions(options);
     const byId = new Map<string, OcSession>();
@@ -691,14 +807,52 @@ export class OpenCodeAdapter implements AgentBackend {
     };
   }
 
-  private readDbSessions(options?: SessionDiscoveryOptions, allowMigrated = false): { parents: OcSession[]; dirs: string[]; migrated?: boolean } {
+  /** Whether {@link readPrivateSessions} would list any session, without reading them all. */
+  private hasPrivateSessions(allowsV1: boolean): boolean {
+    const db = this.openDb();
+    if (db) {
+      try {
+        if (this.dbMigrated(db, allowsV1)) return false;
+        // The same rows and the same parent test as readDbSessions, stopping at the first parent.
+        for (const row of db.query('select parent_id from session where time_archived is null').iterate() as Iterable<{ parent_id?: unknown }>) {
+          if (!(row.parent_id ?? undefined)) return true;
+        }
+      } catch {
+        /* an unreadable database lists nothing, as readDbSessions does */
+      } finally {
+        db.close();
+      }
+    }
+    if (!this.sessionStoreDir) return false;
+    let files: string[];
+    try {
+      files = this.walkJson(this.sessionStoreDir, 2);
+    } catch {
+      return false;
+    }
+    for (const f of files) {
+      try {
+        const s = JSON.parse(readRegularFileSync(f, 'utf8')) as OcSession;
+        if (s?.id && !s.parentID) return true;
+      } catch {
+        /* skip an unreadable/partial file */
+      }
+    }
+    return false;
+  }
+
+  /** V2's presence makes its roster authoritative. Inspect only the DB the V1 reader opened,
+   *  read-only, and suppress legacy JSON too so already-imported sessions cannot leak back in. */
+  private dbMigrated(db: Database, allowsV1: boolean): boolean {
+    return !allowsV1
+      && !!db.query("select 1 from sqlite_master where type = 'table' and name = 'session_v2' limit 1").get();
+  }
+
+  private readDbSessions(options: SessionDiscoveryOptions | undefined, allowsV1: boolean, allowMigrated = false): { parents: OcSession[]; dirs: string[]; migrated?: boolean } {
     const db = this.openDb();
     if (!db) return { parents: [], dirs: [] };
     try {
-      // V2's presence makes its roster authoritative. Inspect only the DB the V1 reader opened,
-      // read-only, and suppress legacy JSON too so already-imported sessions cannot leak back in.
-      if (!allowMigrated && !opencodeAllowsV1(opencodeGeneration(process.env, process.platform))
-          && db.query("select 1 from sqlite_master where type = 'table' and name = 'session_v2' limit 1").get()) {
+      if (!allowMigrated && this.dbMigrated(db, allowsV1)) {
         return { parents: [], dirs: [], migrated: true };
       }
       const cutoff = options?.updatedAfter;
@@ -828,7 +982,7 @@ export class OpenCodeAdapter implements AgentBackend {
   }
 
   /** sessionIDs that have a pending question or permission right now (queried per unique directory). */
-  private async pendingSessionIds(list: OcSession[]): Promise<Set<string>> {
+  private async pendingSessionIds(list: OcSession[], signal?: AbortSignal): Promise<Set<string>> {
     const dirs = new Set<string>();
     for (const s of list) if (s.directory) dirs.add(s.directory);
     const ids = new Set<string>();
@@ -837,7 +991,7 @@ export class OpenCodeAdapter implements AgentBackend {
         const q = `?directory=${encodeURIComponent(dir)}`;
         return ['/question', '/permission'].map(async (base) => {
           try {
-            const r = await fetch(this.url(base + q), { signal: AbortSignal.timeout(2500) });
+            const r = await fetch(this.url(base + q), { signal: requestSignal(2500, signal) });
             if (r.ok) for (const x of ((await r.json()) as any[]) ?? []) if (x?.sessionID) ids.add(x.sessionID);
           } catch {
             /* ignore a slow/failed directory */
@@ -861,8 +1015,9 @@ export class OpenCodeAdapter implements AgentBackend {
         return followV2Import(this.v2, new OpenCodeObserveConnection(this.storageRoot, row), mode === 'observe');
       }
     }
+    const allowsV1 = opencodeAllowsV1(await opencodeGeneration());
     if (binding.generation === 'none') {
-      const info = this.privateSessionInfo(sessionId, false);
+      const info = this.privateSessionInfo(sessionId, false, allowsV1);
       if (!info) this.unavailable(binding);
       if (mode === 'resume' || mode === 'live') throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
       return new OpenCodeObserveConnection(this.storageRoot, info);
@@ -878,10 +1033,10 @@ export class OpenCodeAdapter implements AgentBackend {
     const info =
       list.find((s) => s.id === sessionId) ??
       (serverOk ? await this.fetchSessionInfo(sessionId) : undefined) ??
-      this.privateSessionInfo(sessionId, serverOk);
+      this.privateSessionInfo(sessionId, serverOk, allowsV1);
     if (!info) throw new SessionNotFoundError('OpenCode does not list this session.');
     if (mode === 'resume') {
-      if (!opencodeAllowsV1(opencodeGeneration(process.env, process.platform))) {
+      if (!opencodeAllowsV1(await opencodeGeneration(process.env, process.platform))) {
         throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
       }
       if (!this.opencodeBin) throw new Error(`OpenCode CLI is not available on PATH, so ${PRODUCT_IDENTITY.productName} cannot Drive this session.`);
@@ -889,7 +1044,7 @@ export class OpenCodeAdapter implements AgentBackend {
         ...info,
         attachMode: 'resume',
         control: {
-          ...opencodePrivateControlState({ canDrive: true, terminalSyncHint: info.terminalSyncHint }),
+          ...opencodePrivateControlState({ canDrive: true, terminalSyncHint: info.terminalSyncHint, allowsV1 }),
           drive: { supported: true, state: 'driving' },
         },
       });
@@ -900,7 +1055,7 @@ export class OpenCodeAdapter implements AgentBackend {
       return new OpenCodeObserveConnection(this.storageRoot, {
         ...info,
         attachMode: 'observe',
-        control: info.control ?? opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: info.terminalSyncHint }),
+        control: info.control ?? opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: info.terminalSyncHint, allowsV1 }),
       });
     }
     // A session that names no model of its own runs a model-less prompt on OpenCode's default. The
@@ -925,10 +1080,10 @@ export class OpenCodeAdapter implements AgentBackend {
     return conn;
   }
 
-  private privateSessionInfo(id: string, serverOk: boolean): SessionInfo | undefined {
-    const s = opencodeAllowsV1(opencodeGeneration(process.env, process.platform))
+  private privateSessionInfo(id: string, serverOk: boolean, allowsV1: boolean): SessionInfo | undefined {
+    const s = allowsV1
       ? this.readDbSession(id) ?? this.readDiskSession(id)
-      : this.readPrivateSessions().parents.find((session) => session.id === id);
+      : this.readPrivateSessions(undefined, allowsV1).parents.find((session) => session.id === id);
     if (!s) return undefined;
     const syncHint = serverOk ? this.syncHint(s.id, s.directory) : undefined;
     return {
@@ -946,7 +1101,7 @@ export class OpenCodeAdapter implements AgentBackend {
       createdAt: s.time?.created,
       updatedAt: s.time?.updated,
       terminalSyncHint: syncHint,
-      control: opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint }),
+      control: opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint, allowsV1 }),
     };
   }
 
@@ -1047,10 +1202,9 @@ export class OpenCodeAdapter implements AgentBackend {
    *  last confirmed set rather than synthesizing a mass detach. */
   watchSessionInfo(onChange: (info: SessionInfo, observationStartedAt?: number) => void): Unsubscribe {
     const stopV2 = this.v2.watch(onChange);
-    const generation = opencodeGeneration();
-    if (!opencodeAllowsV1(generation) || (generation.kind === 'absent' && readRegistration().kind !== 'absent')) return stopV2;
     if (!tuiPresenceSupported(this.baseUrl)) return stopV2;
     let stopped = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
     let prev: Set<string> | undefined;
     const poll = async () => {
       if (stopped) return;
@@ -1069,12 +1223,16 @@ export class OpenCodeAdapter implements AgentBackend {
         onChange(info, observationStartedAt);
       }
     };
-    const timer = setInterval(() => void poll(), TUI_PRESENCE_WATCH_MS);
-    void poll();
+    // Watching starts once the installed generation is known; the version probe never blocks here.
+    void opencodeGeneration().then((generation) => {
+      if (stopped || !opencodeAllowsV1(generation) || (generation.kind === 'absent' && readRegistration().kind !== 'absent')) return;
+      timer = setInterval(() => void poll(), TUI_PRESENCE_WATCH_MS);
+      void poll();
+    });
     return () => {
       stopV2();
       stopped = true;
-      clearInterval(timer);
+      if (timer !== undefined) clearInterval(timer);
     };
   }
 
@@ -1231,11 +1389,11 @@ export class OpenCodeAdapter implements AgentBackend {
     if (!this.opencodeBin) throw new Error('OpenCode CLI is not available on PATH; cannot export transcript.');
     // The id becomes an argv word: one that is not a session id must never reach the CLI.
     if (!isOpaqueSessionId(sessionId)) throw new SessionNotFoundError('This OpenCode session id is not a session id.');
-    if (!opencodeAllowsV1(opencodeGeneration(process.env, process.platform, this.opencodeBin))) {
+    if (!opencodeAllowsV1(await opencodeGeneration(process.env, process.platform, this.opencodeBin))) {
       throw new ControlRefusedError(OPENCODE_V1_READ_ONLY_REASON, 'command-unsupported');
     }
     const outPath = join(opts.tempDir, 'export.json');
-    const proc = spawnOpenCode(this.opencodeBin, ['export', sessionId, '--sanitize'], {
+    const proc = await spawnOpenCode(this.opencodeBin, ['export', sessionId, '--sanitize'], {
       stdout: 'pipe',
       stderr: 'pipe',
       env: process.env,
@@ -1329,12 +1487,14 @@ export function opencodeControlState(terminalSyncHint: SessionInfo['terminalSync
 function opencodePrivateControlState(opts: {
   canDrive: boolean;
   terminalSyncHint?: SessionInfo['terminalSyncHint'];
+  /** Whether the installed OpenCode is still OpenCode 1, read once by the caller. */
+  allowsV1: boolean;
 }): SessionControlState {
   return {
     // Private bare OpenCode TUI sessions have no reachable runtime. Observe tails disk; Drive starts
     // a broker-owned continuation. Only terminalSync.active proves same-live-owner control.
     // Contract: docs/architecture/client-ui.md
-    drive: !opencodeAllowsV1(opencodeGeneration(process.env, process.platform))
+    drive: !opts.allowsV1
       ? { supported: false, state: 'observing', reason: OPENCODE_V1_READ_ONLY_REASON }
       : opts.canDrive
       ? { supported: true, state: 'observing' }
@@ -1515,10 +1675,17 @@ class OpenCodeObserveConnection implements SessionConnection {
   }
 }
 
+/** A started `opencode run` turn. */
+type OpenCodeRunLaunch = { proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>; startedAt: number; turnId: string; userKey: string };
+
 class OpenCodeRunConnection extends OpenCodeObserveConnection {
   private retiredForV2 = false;
   private running?: Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
-  /** The user stopped the running turn: the child's signal exit is that outcome, not a failure. */
+  /** A turn is past the busy check and waiting on its launch gate; a second prompt is refused. */
+  private launching = false;
+  private closed = false;
+  /** The user stopped the turn, while it ran or while it was still launching: the child's signal
+   *  exit is that outcome, not a failure. */
   private stopRequested = false;
 
   constructor(
@@ -1538,35 +1705,20 @@ class OpenCodeRunConnection extends OpenCodeObserveConnection {
 
   override async sendPrompt(input: PromptInput): Promise<void> {
     if (this.retiredForV2) throw new NativeSessionUnresumableError('This V1 seat was replaced by the shared OpenCode service. Reopen the session to continue.');
-    if (this.running) throw new Error('OpenCode Drive is already running a turn for this session.');
-    if (!opencodeAllowsV1(opencodeGeneration(process.env, process.platform, this.bin))) {
-      throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
-    }
-    const filePaths = (input.files ?? []).map((file) => {
-      const path = writeInboxFile(this.info.cwd, file);
-      if (!path) throw new Error(`OpenCode could not materialize attachment ${file.name}.`);
-      return path;
-    });
-    const startedAt = Date.now();
-    const turnId = `drive:${startedAt}`;
-    const userKey = `drive:${startedAt}`;
-    this.emitRun({ type: 'user-message', text: input.text, key: userKey, turnId, sentAt: startedAt, ...(input.clientMessageId ? { clientKey: input.clientMessageId } : {}) });
-    this.emitRun({ type: 'run-summary', key: `opencode:run:${turnId}`, turnId, userMessageKey: userKey, status: 'running', startedAt, source: 'opencode-run' });
-    this.emitRun({ type: 'status', status: 'running' });
-    const args = ['run', '--session', this.info.id, '--format', 'json'];
-    if (this.info.cwd) args.push('--dir', this.info.cwd);
-    if (input.model?.providerID && input.model?.modelID) args.push('--model', `${input.model.providerID}/${input.model.modelID}`);
-    if (input.agent) args.push('--agent', input.agent);
-    for (const path of filePaths) args.push('--file', path);
-    if (input.text) args.push(input.text);
-    const proc = spawnOpenCode(this.bin, args, {
-      cwd: this.info.cwd,
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: process.env,
-    });
-    this.running = proc;
+    if (this.running || this.launching) throw new Error('OpenCode Drive is already running a turn for this session.');
+    this.launching = true;
     this.stopRequested = false;
+    let launched: OpenCodeRunLaunch;
+    try {
+      launched = await this.launchRun(input);
+    } finally {
+      this.launching = false;
+    }
+    const { proc, startedAt, turnId, userKey } = launched;
+    this.running = proc;
+    // Closed, or stopped, while the launch gate was being read: the turn must not outlive its
+    // connection, and a Stop the user already saw acknowledged must hold.
+    if (this.closed || this.stopRequested) proc.kill();
     let stderr = '';
     try {
       const stdoutP = this.consumeRunStdout(proc.stdout);
@@ -1607,6 +1759,37 @@ class OpenCodeRunConnection extends OpenCodeObserveConnection {
     }
   }
 
+  /** Checks the installed generation, announces the turn and starts `opencode run` for it. */
+  private async launchRun(input: PromptInput): Promise<OpenCodeRunLaunch> {
+    if (!opencodeAllowsV1(await opencodeGeneration(process.env, process.platform, this.bin))) {
+      throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
+    }
+    const filePaths = (input.files ?? []).map((file) => {
+      const path = writeInboxFile(this.info.cwd, file);
+      if (!path) throw new Error(`OpenCode could not materialize attachment ${file.name}.`);
+      return path;
+    });
+    const startedAt = Date.now();
+    const turnId = `drive:${startedAt}`;
+    const userKey = `drive:${startedAt}`;
+    this.emitRun({ type: 'user-message', text: input.text, key: userKey, turnId, sentAt: startedAt, ...(input.clientMessageId ? { clientKey: input.clientMessageId } : {}) });
+    this.emitRun({ type: 'run-summary', key: `opencode:run:${turnId}`, turnId, userMessageKey: userKey, status: 'running', startedAt, source: 'opencode-run' });
+    this.emitRun({ type: 'status', status: 'running' });
+    const args = ['run', '--session', this.info.id, '--format', 'json'];
+    if (this.info.cwd) args.push('--dir', this.info.cwd);
+    if (input.model?.providerID && input.model?.modelID) args.push('--model', `${input.model.providerID}/${input.model.modelID}`);
+    if (input.agent) args.push('--agent', input.agent);
+    for (const path of filePaths) args.push('--file', path);
+    if (input.text) args.push(input.text);
+    const proc = await spawnOpenCode(this.bin, args, {
+      cwd: this.info.cwd,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: process.env,
+    });
+    return { proc, startedAt, turnId, userKey };
+  }
+
   override async respondPermission(): Promise<void> {
     throw new Error(
       'OpenCode private Drive runs `opencode run --format json`, which is non-interactive: ask-permission requests are auto-rejected by OpenCode instead of left pending for the app. Use the shared-server True Sync path for interactive approvals.',
@@ -1637,13 +1820,19 @@ class OpenCodeRunConnection extends OpenCodeObserveConnection {
     if (name !== 'stop' && name !== 'abort') {
       throw new ControlRefusedError(`OpenCode private Drive does not support /${name}.`, 'command-unsupported');
     }
-    if (!this.running) return { notice: 'No private Drive turn is running.' };
+    if (!this.running) {
+      if (!this.launching) return { notice: 'No private Drive turn is running.' };
+      // The turn is announced but its child is not started yet: it is stopped as soon as it is.
+      this.stopRequested = true;
+      return { notice: 'Stopped the private Drive turn.' };
+    }
     this.stopRequested = true;
     this.running.kill();
     return { notice: 'Stopped the private Drive turn.' };
   }
 
   override async close(): Promise<void> {
+    this.closed = true;
     this.running?.kill();
     await super.close();
   }
@@ -3039,6 +3228,9 @@ class SessionStatusTracker {
   private readonly pendingPerm = new Map<string, Set<string>>();
   /** Top-level roster sessions and their directory scope, retained for reconnect reconciliation. */
   private readonly knownSessions = new Map<string, string>();
+  /** The directories the last roster leg asked about (see `liveDirectoryScope`); undefined asks every
+   *  directory. Reconnect reconciliation keeps to the same directories. */
+  private asksDirectory?: (directory: string) => boolean;
   /** Incremented by every SSE lifecycle event so an older REST snapshot cannot overwrite it. */
   private readonly eventRevision = new Map<string, number>();
   /** Latest REST reconciliation generation per session; prevents out-of-order snapshot responses. */
@@ -3066,7 +3258,11 @@ class SessionStatusTracker {
    *  directory-scoped, so group the roster exactly as discovery groups `/session` requests. A
    *  session omitted from the map is idle in OpenCode's lifecycle store; applying that absence is
    *  what clears a stale Working state after a missed idle edge or reconnect. */
-  async reconcile(sessions: readonly Pick<OcSession, 'id' | 'directory'>[]): Promise<void> {
+  async reconcile(
+    sessions: readonly Pick<OcSession, 'id' | 'directory'>[],
+    signal?: AbortSignal,
+    asksDirectory?: (directory: string) => boolean,
+  ): Promise<void> {
     // The caller passes the full current roster (server + disk orphans, deduped
     // by id). Any id previously in knownSessions that is not in this roster was
     // deleted while cosyncing was offline (or dropped by OpenCode); either way
@@ -3088,7 +3284,8 @@ class SessionStatusTracker {
         this.reconcileGeneration.delete(id);
       }
     }
-    await this.reconcileKnownSessions();
+    this.asksDirectory = asksDirectory;
+    await this.reconcileKnownSessions(signal);
   }
 
   /** True if ANY tracked session is mid-turn (working) or blocked on input (needs-input) — i.e. a
@@ -3116,32 +3313,39 @@ class SessionStatusTracker {
     this.activity.set(id, this.hasPending(id) ? 'needs-input' : activity);
   }
 
-  private async reconcileKnownSessions(): Promise<void> {
+  private async reconcileKnownSessions(signal?: AbortSignal): Promise<void> {
     const byDirectory = new Map<string, string[]>();
     for (const [id, directory] of this.knownSessions) {
+      // A session the roster lists from the store keeps its place here, so it is not dropped as
+      // deleted, but its directory is not asked about.
+      if (this.asksDirectory && !this.asksDirectory(directory)) continue;
       const ids = byDirectory.get(directory) ?? [];
       ids.push(id);
       byDirectory.set(directory, ids);
     }
-    await Promise.all([...byDirectory].map(([directory, ids]) => this.reconcileDirectory(directory, ids)));
+    await Promise.all([...byDirectory].map(([directory, ids]) => this.reconcileDirectory(directory, ids, signal)));
   }
 
-  private async reconcileDirectory(directory: string, ids: string[]): Promise<void> {
-    if (!ids.length || this.abort.signal.aborted) return;
+  private async reconcileDirectory(directory: string, ids: string[], signal?: AbortSignal): Promise<void> {
+    if (!ids.length || this.abort.signal.aborted || signal?.aborted) return;
     const generation = ++this.nextReconcileGeneration;
     const revisions = new Map(ids.map((id) => [id, this.eventRevision.get(id) ?? 0]));
+    const previous = new Map(ids.map((id) => [id, this.reconcileGeneration.get(id)]));
     for (const id of ids) this.reconcileGeneration.set(id, generation);
+    let answered = false;
     try {
       const query = directory ? `?directory=${encodeURIComponent(directory)}` : '';
       // Compose the per-request timeout with the adapter's teardown signal so
       // an in-flight reconcile is cancelled promptly on stop() rather than
-      // running to its 2.5s ceiling. AbortSignal.any is available on Node 20+.
+      // running to its 2.5s ceiling, and with the roster's own signal, which
+      // aborts when the sweep stops waiting. AbortSignal.any is available on Node 20+.
       const res = await fetch(this.baseUrl + '/session/status' + query, {
-        signal: AbortSignal.any([AbortSignal.timeout(2500), this.abort.signal]),
+        signal: AbortSignal.any([AbortSignal.timeout(2500), this.abort.signal, ...(signal ? [signal] : [])]),
       });
       if (!res.ok) return; // inconclusive evidence must preserve the last confirmed state
       const snapshot = (await res.json()) as Record<string, { type?: string }>;
       if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
+      answered = true;
       for (const id of ids) {
         // A newer SSE event or newer reconciliation request always wins over this response.
         if ((this.eventRevision.get(id) ?? 0) !== revisions.get(id)) continue;
@@ -3156,6 +3360,18 @@ class SessionStatusTracker {
       }
     } catch {
       /* server gone / unsupported route / timeout → preserve last confirmed state */
+    } finally {
+      // A request that brought no answer, such as one whose roster leg stopped waiting, must not
+      // stand in the way of an older one still in flight (a reconnect's): that answer is still the
+      // newest there is, and without it a stale Working could stay until the next reconcile.
+      if (!answered) {
+        for (const id of ids) {
+          if (this.reconcileGeneration.get(id) !== generation) continue;
+          const before = previous.get(id);
+          if (before === undefined) this.reconcileGeneration.delete(id);
+          else this.reconcileGeneration.set(id, before);
+        }
+      }
     }
   }
 
@@ -3420,8 +3636,83 @@ function opencodePrivateActivity(storageRoot: string, sessionId: string): Sessio
   return opencodeDbActivity(storageRoot, sessionId) ?? opencodeDiskActivity(storageRoot, sessionId);
 }
 
-function opencodeDbActivity(storageRoot: string, sessionId: string): SessionInfo['status'] | undefined {
-  const db = openOpenCodeDb(storageRoot);
+/** How long one roster slice may map rows before it reports them and yields the event loop. */
+const ROSTER_ROW_SLICE_MS = 25;
+
+/**
+ * One roster sweep's reads for the private activity check. Opening the database once per sweep,
+ * rather than once per row, is what keeps a large private roster cheap: bun:sqlite keeps every
+ * statement prepared on its connection, and a fresh connection re-reads the schema before its first
+ * statement. The legacy session files' revert pointers are likewise read once, not once per row.
+ */
+class PrivateActivityReader {
+  /** `null` once there is no database to open. */
+  private database?: Database | null;
+  private reverts?: Map<unknown, string | undefined>;
+
+  constructor(private readonly storageRoot: string) {}
+
+  status(sessionId: string): SessionInfo['status'] {
+    if (this.database === undefined) this.database = openOpenCodeDb(this.storageRoot) ?? null;
+    return opencodeDbActivity(this.storageRoot, sessionId, this.database)
+      ?? opencodeDiskActivity(this.storageRoot, sessionId, (id) => this.revertOf(id));
+  }
+
+  close(): void {
+    this.database?.close();
+    this.database = null;
+  }
+
+  /** The first legacy session file naming this id decides, as {@link opencodeDiskRevertMessageId}. */
+  private revertOf(sessionId: string): string | undefined {
+    if (!this.reverts) {
+      this.reverts = new Map();
+      for (const s of readJsonTree(join(this.storageRoot, 'session'), 2)) {
+        if (this.reverts.has(s?.id)) continue;
+        this.reverts.set(s?.id, s?.revert?.messageID ? String(s.revert.messageID) : undefined);
+      }
+    }
+    return this.reverts.get(sessionId);
+  }
+}
+
+function requestSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([timeout, signal]) : timeout;
+}
+
+/**
+ * Map roster rows in slices of about {@link ROSTER_ROW_SLICE_MS}. Each slice's rows are final when
+ * mapped, so they are reported through `onPartialRows` and kept if the registry stops waiting; a
+ * macrotask turn between slices lets the abort land, and an aborted leg stops at the next slice.
+ */
+async function finalRowsInSlices<T>(
+  items: readonly T[],
+  map: (item: T) => SessionInfo[],
+  options?: SessionDiscoveryOptions,
+): Promise<SessionInfo[]> {
+  const rows: SessionInfo[] = [];
+  let reported = 0;
+  let sliceStartedAt = performance.now();
+  for (const item of items) {
+    for (const row of map(item)) rows.push(row);
+    if (performance.now() - sliceStartedAt < ROSTER_ROW_SLICE_MS) continue;
+    if (rows.length > reported) options?.onPartialRows?.(rows.slice(reported));
+    reported = rows.length;
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+    options?.signal?.throwIfAborted();
+    sliceStartedAt = performance.now();
+  }
+  return rows;
+}
+
+function opencodeDbActivity(
+  storageRoot: string,
+  sessionId: string,
+  /** A connection the caller owns and closes; `null` when it found no database. */
+  shared?: Database | null,
+): SessionInfo['status'] | undefined {
+  const db = shared === undefined ? openOpenCodeDb(storageRoot) : shared ?? undefined;
   if (!db) return undefined;
   try {
     const session = db.query(`select id, time_updated, revert from session where id = ?`).get(sessionId) as any;
@@ -3457,13 +3748,17 @@ function opencodeDbActivity(storageRoot: string, sessionId: string): SessionInfo
   } catch {
     return undefined;
   } finally {
-    db.close();
+    if (shared === undefined) db.close();
   }
 }
 
-function opencodeDiskActivity(storageRoot: string, sessionId: string): SessionInfo['status'] {
+function opencodeDiskActivity(
+  storageRoot: string,
+  sessionId: string,
+  revertOf?: (sessionId: string) => string | undefined,
+): SessionInfo['status'] {
   if (!storageRoot) return 'idle';
-  const messages = opencodeDiskMessages(storageRoot, sessionId);
+  const messages = opencodeDiskMessages(storageRoot, sessionId, revertOf);
   const latest = messages.at(-1);
   if (!latest) return 'idle';
   const parts = readJsonDir(join(storageRoot, 'part', latest.id)).filter((p: any) => p?.messageID === latest.id);
@@ -3505,11 +3800,15 @@ function opencodeDbMessageIds(storageRoot: string, sessionId: string): string[] 
   }
 }
 
-function opencodeDiskMessages(storageRoot: string, sessionId: string): any[] {
+function opencodeDiskMessages(
+  storageRoot: string,
+  sessionId: string,
+  revertOf: (sessionId: string) => string | undefined = (id) => opencodeDiskRevertMessageId(storageRoot, id),
+): any[] {
   let messages = readJsonDir(join(storageRoot, 'message', sessionId))
     .filter((m: any) => m?.sessionID === sessionId)
     .sort(compareOpenCodeMessages);
-  const revertId = opencodeDiskRevertMessageId(storageRoot, sessionId);
+  const revertId = revertOf(sessionId);
   if (revertId) {
     const cut = messages.findIndex((m: any) => m?.id === revertId);
     if (cut >= 0) messages = messages.slice(0, cut);
@@ -4133,7 +4432,7 @@ function resolveBin(bin: string): string | null {
   return resolveInvocation(bin, { env: process.env, platform: process.platform })?.originalPath ?? null;
 }
 
-function spawnOpenCode<
+async function spawnOpenCode<
   const In extends Bun.SpawnOptions.Writable,
   const Out extends Bun.SpawnOptions.Readable,
   const Err extends Bun.SpawnOptions.Readable,
@@ -4141,12 +4440,12 @@ function spawnOpenCode<
   executable: string,
   args: readonly string[],
   options: Bun.SpawnOptions.SpawnOptions<In, Out, Err>,
-): Bun.Subprocess<In, Out, Err> {
+): Promise<Bun.Subprocess<In, Out, Err>> {
   const env = (options.env ?? process.env) as Readonly<Record<string, string | undefined>>;
   // Revalidate both PATH and the resolved child immediately before dispatch. A package-manager
   // symlink can move to V2 while an existing Resume connection still holds the old V1 target.
-  if (!opencodeAllowsV1(opencodeGenerationForLaunch(env, process.platform))
-      || !opencodeAllowsV1(opencodeGenerationForLaunch(env, process.platform, executable))) {
+  if (!opencodeAllowsV1(await opencodeGenerationForLaunch(env, process.platform))
+      || !opencodeAllowsV1(await opencodeGenerationForLaunch(env, process.platform, executable))) {
     if (args[0] === 'run') throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
     throw new ControlRefusedError(OPENCODE_V1_READ_ONLY_REASON, 'command-unsupported');
   }
