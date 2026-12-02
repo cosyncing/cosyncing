@@ -441,7 +441,7 @@ async function ensureManagedOpencodeServeInternal(shouldContinue: () => boolean)
     platform: process.platform,
   });
   if (!invocation) return; // not installed → OpenCode stays observe/resume only
-  const generation = opencodeGenerationForLaunch(process.env, process.platform, invocation.originalPath);
+  const generation = await opencodeGenerationForLaunch(process.env, process.platform, invocation.originalPath);
   if (generation.kind === 'v2' || generation.kind === 'future') {
     console.log(`${LOG_PREFIX} OpenCode ${generation.version} is detected but not supported; leaving managed serve stopped.`);
     return;
@@ -567,15 +567,15 @@ async function managedOpencodeRunningVersion(): Promise<string | undefined> {
   }
 }
 
-function installedOpencodeVersion(): string | undefined {
-  return opencodeGeneration(process.env, process.platform).version;
+async function installedOpencodeVersion(): Promise<string | undefined> {
+  return (await opencodeGeneration(process.env, process.platform)).version;
 }
 
 export async function readManagedOpencodeVersions(): Promise<{ managed: boolean; installedVersion?: string; runningVersion?: string; detail?: string }> {
   if (!managed) return { managed: false, detail: 'OpenCode serve is external, disabled, unavailable, or not yet broker-managed.' };
   const [runningVersion, installedVersion] = await Promise.all([
     managedOpencodeRunningVersion(),
-    Promise.resolve(installedOpencodeVersion()),
+    installedOpencodeVersion(),
   ]);
   const installedMajor = installedVersion?.match(/^(\d+)\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/)?.[1];
   const runningMajor = runningVersion?.match(/^(\d+)\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/)?.[1];
@@ -595,7 +595,7 @@ export async function restartManagedOpencodeRuntime(shouldContinue: () => boolea
   if (!managed) throw new Error('OpenCode serve is not managed by this broker.');
   managedLifecycleRestart = (async () => {
     if (!shouldContinue()) return;
-    if (!opencodeAllowsV1(opencodeGenerationForLaunch(process.env, process.platform))) {
+    if (!opencodeAllowsV1(await opencodeGenerationForLaunch(process.env, process.platform))) {
       throw new Error('The installed OpenCode generation is not supported; refusing to restart the managed V1 serve.');
     }
     await stopManagedOpencodeServe();
@@ -741,7 +741,9 @@ export function startOpencodeConfigWatch(opts: OpencodeConfigWatchOptions = {}):
   configWatchTimer = setInterval(() => {
     void (async () => {
       if (opts.shouldContinue?.() === false || restartInFlight || !managed || managedStartedAt === 0) return;
-      const generation = opencodeGeneration(process.env, process.platform);
+      const generation = await opencodeGeneration(process.env, process.platform);
+      // The read can wait on a version probe; the serve may have been restarted or stopped meanwhile.
+      if (opts.shouldContinue?.() === false || restartInFlight || !managed || managedStartedAt === 0) return;
       let busy = !opencodeAllowsV1(generation);
       try {
         busy = opts.isBusy?.() ?? false;

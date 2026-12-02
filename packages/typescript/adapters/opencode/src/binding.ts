@@ -23,7 +23,7 @@ export class BindingResolver {
   invalidate(): void { this.cached = undefined; }
 
   async resolve(fresh = false): Promise<OpenCodeBinding> {
-    const generation = opencodeGeneration();
+    const generation = await opencodeGeneration();
     const registration = readRegistration();
     const legacy = { generation: 1 as const, baseUrl: this.baseUrl, explicit: this.explicit };
     if (!this.explicit) {

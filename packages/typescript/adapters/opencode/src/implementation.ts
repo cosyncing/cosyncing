@@ -56,7 +56,7 @@ import { Database } from 'bun:sqlite';
 import { attachedTuiSessions, tuiPresenceSupported, TUI_PRESENCE_WATCH_MS } from './tui-presence.ts';
 import { OPENCODE_SHARED_ACTIONS } from './commands.ts';
 import { diagnoseOpenCodeSetup } from './diagnostics.ts';
-import { normalizeOpencodeVersion, opencodeAllowsV1, opencodeChildEnv, opencodeGeneration, opencodeGenerationForLaunch, OPENCODE_V1_READ_ONLY_REASON } from './generation.ts';
+import { cachedOpencodeGeneration, normalizeOpencodeVersion, opencodeAllowsV1, opencodeChildEnv, opencodeGeneration, opencodeGenerationForLaunch, OPENCODE_V1_READ_ONLY_REASON } from './generation.ts';
 import { mapOpenCodePart as mapSharedOpenCodePart } from '@cosyncing/opencode-wire';
 import { nativeMessageId } from './native-id.ts';
 export { nativeMessageId } from './native-id.ts';
@@ -381,9 +381,11 @@ export class OpenCodeAdapter implements AgentBackend {
     this.v1LiveConnections.add(new WeakRef(connection));
   }
 
+  /** Read before every leg, so it never waits on a version probe. Until the installed binary has
+   *  answered once, a service registration is what says the leg may cross to an external host. */
   get discoveryBudgetMs(): number | undefined {
-    const kind = opencodeGeneration().kind;
-    return this.v2.binding || kind === 'v2' || kind === 'future' || (kind === 'absent' && readRegistration().kind !== 'absent')
+    const kind = cachedOpencodeGeneration()?.kind;
+    return this.v2.binding || kind === 'v2' || kind === 'future' || ((kind === 'absent' || kind === undefined) && readRegistration().kind !== 'absent')
       ? EXTERNAL_HOST_DISCOVERY_BUDGET_MS : undefined;
   }
 
@@ -432,7 +434,7 @@ export class OpenCodeAdapter implements AgentBackend {
     this.v2 = new OpenCodeV2Backend(this.bindingResolver, {
       sseIdleMs: this.sseIdleMs,
       sseReconnectMs: this.sseReconnectMs,
-      legacySessions: (options) => this.readDbSessions(options, true).parents,
+      legacySessions: (options) => this.readDbSessions(options, true, true).parents,
     });
   }
 
@@ -516,7 +518,7 @@ export class OpenCodeAdapter implements AgentBackend {
     if (binding.generation === 2) return true;
     if (binding.generation === 'none') {
       if (binding.reason === 'v2-service-starting') this.unavailable(binding);
-      return this.readPrivateSessions().parents.length > 0;
+      return this.readPrivateSessions(undefined, opencodeAllowsV1(await opencodeGeneration())).parents.length > 0;
     }
     if (this.sessionStoreDir || this.opencodeBin) return true;
     return this.serverAvailable();
@@ -547,7 +549,8 @@ export class OpenCodeAdapter implements AgentBackend {
    *  `discoverSessions` hasn't polled recently. Used by the broker-owned serve watcher to defer a
    *  config-reload restart until idle. */
   anySessionBusy(): boolean {
-    if ((this.v2.binding || !opencodeAllowsV1(opencodeGeneration())) && !hasManagedOpencodeServe()) return this.v2.anyBusy();
+    const generation = cachedOpencodeGeneration();
+    if ((this.v2.binding || (generation !== undefined && !opencodeAllowsV1(generation))) && !hasManagedOpencodeServe()) return this.v2.anyBusy();
     this.tracker.ensureStarted();
     return this.tracker.anyBusy();
   }
@@ -558,13 +561,15 @@ export class OpenCodeAdapter implements AgentBackend {
       try { return await this.v2.discover(options); }
       catch (error) { this.bindingResolver.invalidate(); throw error; }
     }
+    // One generation read for the whole leg: every row below is projected through it.
+    const allowsV1 = opencodeAllowsV1(await opencodeGeneration());
     if (binding.generation === 'none') {
       if (binding.reason === 'v2-service-starting') this.unavailable(binding);
-      return this.readPrivateSessions(options).parents.map((session): SessionInfo => ({
+      return this.readPrivateSessions(options, allowsV1).parents.map((session): SessionInfo => ({
         id: session.id, tool: this.id, title: session.title || '', cwd: session.directory,
         status: this.diskActivity(session.id), attachMode: 'observe', createdAt: session.time?.created, updatedAt: session.time?.updated,
         currentModel: currentModelOf(session), currentAgent: currentAgentOf(session),
-        control: opencodePrivateControlState({ canDrive: false }),
+        control: opencodePrivateControlState({ canDrive: false, allowsV1 }),
       }));
     }
     const serverOk = await this.serverAvailable();
@@ -576,7 +581,7 @@ export class OpenCodeAdapter implements AgentBackend {
     // directory that was never a registered /project worktree (e.g. a Windows home /mnt/c/Users/…)
     // are invisible to /project, but a direct ?directory= query DOES return them — with their live
     // title/model — so they're better fetched via the API than rebuilt from the (stale-title) disk row.
-    const disk = this.readPrivateSessions(options);
+    const disk = this.readPrivateSessions(options, allowsV1);
     const dirs = serverOk ? [...new Set([...(await this.listProjectDirs()), ...disk.dirs])] : [];
     const lists = serverOk
       ? await Promise.all(
@@ -657,7 +662,7 @@ export class OpenCodeAdapter implements AgentBackend {
         terminalSyncHint: syncHint,
         control: fromServer
           ? this.controlState(s.id, s.directory)
-          : opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint }),
+          : opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint, allowsV1 }),
       } satisfies SessionInfo];
     });
   }
@@ -677,8 +682,8 @@ export class OpenCodeAdapter implements AgentBackend {
     }
   }
 
-  private readPrivateSessions(options?: SessionDiscoveryOptions): { parents: OcSession[]; dirs: string[] } {
-    const db = this.readDbSessions(options);
+  private readPrivateSessions(options: SessionDiscoveryOptions | undefined, allowsV1: boolean): { parents: OcSession[]; dirs: string[] } {
+    const db = this.readDbSessions(options, allowsV1);
     if (db.migrated) return { parents: [], dirs: [] };
     const legacy = this.readDiskSessions(options);
     const byId = new Map<string, OcSession>();
@@ -691,13 +696,13 @@ export class OpenCodeAdapter implements AgentBackend {
     };
   }
 
-  private readDbSessions(options?: SessionDiscoveryOptions, allowMigrated = false): { parents: OcSession[]; dirs: string[]; migrated?: boolean } {
+  private readDbSessions(options: SessionDiscoveryOptions | undefined, allowsV1: boolean, allowMigrated = false): { parents: OcSession[]; dirs: string[]; migrated?: boolean } {
     const db = this.openDb();
     if (!db) return { parents: [], dirs: [] };
     try {
       // V2's presence makes its roster authoritative. Inspect only the DB the V1 reader opened,
       // read-only, and suppress legacy JSON too so already-imported sessions cannot leak back in.
-      if (!allowMigrated && !opencodeAllowsV1(opencodeGeneration(process.env, process.platform))
+      if (!allowMigrated && !allowsV1
           && db.query("select 1 from sqlite_master where type = 'table' and name = 'session_v2' limit 1").get()) {
         return { parents: [], dirs: [], migrated: true };
       }
@@ -861,8 +866,9 @@ export class OpenCodeAdapter implements AgentBackend {
         return followV2Import(this.v2, new OpenCodeObserveConnection(this.storageRoot, row), mode === 'observe');
       }
     }
+    const allowsV1 = opencodeAllowsV1(await opencodeGeneration());
     if (binding.generation === 'none') {
-      const info = this.privateSessionInfo(sessionId, false);
+      const info = this.privateSessionInfo(sessionId, false, allowsV1);
       if (!info) this.unavailable(binding);
       if (mode === 'resume' || mode === 'live') throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
       return new OpenCodeObserveConnection(this.storageRoot, info);
@@ -878,10 +884,10 @@ export class OpenCodeAdapter implements AgentBackend {
     const info =
       list.find((s) => s.id === sessionId) ??
       (serverOk ? await this.fetchSessionInfo(sessionId) : undefined) ??
-      this.privateSessionInfo(sessionId, serverOk);
+      this.privateSessionInfo(sessionId, serverOk, allowsV1);
     if (!info) throw new SessionNotFoundError('OpenCode does not list this session.');
     if (mode === 'resume') {
-      if (!opencodeAllowsV1(opencodeGeneration(process.env, process.platform))) {
+      if (!opencodeAllowsV1(await opencodeGeneration(process.env, process.platform))) {
         throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
       }
       if (!this.opencodeBin) throw new Error(`OpenCode CLI is not available on PATH, so ${PRODUCT_IDENTITY.productName} cannot Drive this session.`);
@@ -889,7 +895,7 @@ export class OpenCodeAdapter implements AgentBackend {
         ...info,
         attachMode: 'resume',
         control: {
-          ...opencodePrivateControlState({ canDrive: true, terminalSyncHint: info.terminalSyncHint }),
+          ...opencodePrivateControlState({ canDrive: true, terminalSyncHint: info.terminalSyncHint, allowsV1 }),
           drive: { supported: true, state: 'driving' },
         },
       });
@@ -900,7 +906,7 @@ export class OpenCodeAdapter implements AgentBackend {
       return new OpenCodeObserveConnection(this.storageRoot, {
         ...info,
         attachMode: 'observe',
-        control: info.control ?? opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: info.terminalSyncHint }),
+        control: info.control ?? opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: info.terminalSyncHint, allowsV1 }),
       });
     }
     // A session that names no model of its own runs a model-less prompt on OpenCode's default. The
@@ -925,10 +931,10 @@ export class OpenCodeAdapter implements AgentBackend {
     return conn;
   }
 
-  private privateSessionInfo(id: string, serverOk: boolean): SessionInfo | undefined {
-    const s = opencodeAllowsV1(opencodeGeneration(process.env, process.platform))
+  private privateSessionInfo(id: string, serverOk: boolean, allowsV1: boolean): SessionInfo | undefined {
+    const s = allowsV1
       ? this.readDbSession(id) ?? this.readDiskSession(id)
-      : this.readPrivateSessions().parents.find((session) => session.id === id);
+      : this.readPrivateSessions(undefined, allowsV1).parents.find((session) => session.id === id);
     if (!s) return undefined;
     const syncHint = serverOk ? this.syncHint(s.id, s.directory) : undefined;
     return {
@@ -946,7 +952,7 @@ export class OpenCodeAdapter implements AgentBackend {
       createdAt: s.time?.created,
       updatedAt: s.time?.updated,
       terminalSyncHint: syncHint,
-      control: opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint }),
+      control: opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint, allowsV1 }),
     };
   }
 
@@ -1047,10 +1053,9 @@ export class OpenCodeAdapter implements AgentBackend {
    *  last confirmed set rather than synthesizing a mass detach. */
   watchSessionInfo(onChange: (info: SessionInfo, observationStartedAt?: number) => void): Unsubscribe {
     const stopV2 = this.v2.watch(onChange);
-    const generation = opencodeGeneration();
-    if (!opencodeAllowsV1(generation) || (generation.kind === 'absent' && readRegistration().kind !== 'absent')) return stopV2;
     if (!tuiPresenceSupported(this.baseUrl)) return stopV2;
     let stopped = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
     let prev: Set<string> | undefined;
     const poll = async () => {
       if (stopped) return;
@@ -1069,12 +1074,16 @@ export class OpenCodeAdapter implements AgentBackend {
         onChange(info, observationStartedAt);
       }
     };
-    const timer = setInterval(() => void poll(), TUI_PRESENCE_WATCH_MS);
-    void poll();
+    // Watching starts once the installed generation is known; the version probe never blocks here.
+    void opencodeGeneration().then((generation) => {
+      if (stopped || !opencodeAllowsV1(generation) || (generation.kind === 'absent' && readRegistration().kind !== 'absent')) return;
+      timer = setInterval(() => void poll(), TUI_PRESENCE_WATCH_MS);
+      void poll();
+    });
     return () => {
       stopV2();
       stopped = true;
-      clearInterval(timer);
+      if (timer !== undefined) clearInterval(timer);
     };
   }
 
@@ -1231,11 +1240,11 @@ export class OpenCodeAdapter implements AgentBackend {
     if (!this.opencodeBin) throw new Error('OpenCode CLI is not available on PATH; cannot export transcript.');
     // The id becomes an argv word: one that is not a session id must never reach the CLI.
     if (!isOpaqueSessionId(sessionId)) throw new SessionNotFoundError('This OpenCode session id is not a session id.');
-    if (!opencodeAllowsV1(opencodeGeneration(process.env, process.platform, this.opencodeBin))) {
+    if (!opencodeAllowsV1(await opencodeGeneration(process.env, process.platform, this.opencodeBin))) {
       throw new ControlRefusedError(OPENCODE_V1_READ_ONLY_REASON, 'command-unsupported');
     }
     const outPath = join(opts.tempDir, 'export.json');
-    const proc = spawnOpenCode(this.opencodeBin, ['export', sessionId, '--sanitize'], {
+    const proc = await spawnOpenCode(this.opencodeBin, ['export', sessionId, '--sanitize'], {
       stdout: 'pipe',
       stderr: 'pipe',
       env: process.env,
@@ -1329,12 +1338,14 @@ export function opencodeControlState(terminalSyncHint: SessionInfo['terminalSync
 function opencodePrivateControlState(opts: {
   canDrive: boolean;
   terminalSyncHint?: SessionInfo['terminalSyncHint'];
+  /** Whether the installed OpenCode is still OpenCode 1, read once by the caller. */
+  allowsV1: boolean;
 }): SessionControlState {
   return {
     // Private bare OpenCode TUI sessions have no reachable runtime. Observe tails disk; Drive starts
     // a broker-owned continuation. Only terminalSync.active proves same-live-owner control.
     // Contract: docs/architecture/client-ui.md
-    drive: !opencodeAllowsV1(opencodeGeneration(process.env, process.platform))
+    drive: !opts.allowsV1
       ? { supported: false, state: 'observing', reason: OPENCODE_V1_READ_ONLY_REASON }
       : opts.canDrive
       ? { supported: true, state: 'observing' }
@@ -1518,6 +1529,9 @@ class OpenCodeObserveConnection implements SessionConnection {
 class OpenCodeRunConnection extends OpenCodeObserveConnection {
   private retiredForV2 = false;
   private running?: Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
+  /** A turn is past the busy check and waiting on its launch gate; a second prompt is refused. */
+  private launching = false;
+  private closed = false;
   /** The user stopped the running turn: the child's signal exit is that outcome, not a failure. */
   private stopRequested = false;
 
@@ -1538,35 +1552,13 @@ class OpenCodeRunConnection extends OpenCodeObserveConnection {
 
   override async sendPrompt(input: PromptInput): Promise<void> {
     if (this.retiredForV2) throw new NativeSessionUnresumableError('This V1 seat was replaced by the shared OpenCode service. Reopen the session to continue.');
-    if (this.running) throw new Error('OpenCode Drive is already running a turn for this session.');
-    if (!opencodeAllowsV1(opencodeGeneration(process.env, process.platform, this.bin))) {
-      throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
-    }
-    const filePaths = (input.files ?? []).map((file) => {
-      const path = writeInboxFile(this.info.cwd, file);
-      if (!path) throw new Error(`OpenCode could not materialize attachment ${file.name}.`);
-      return path;
-    });
-    const startedAt = Date.now();
-    const turnId = `drive:${startedAt}`;
-    const userKey = `drive:${startedAt}`;
-    this.emitRun({ type: 'user-message', text: input.text, key: userKey, turnId, sentAt: startedAt, ...(input.clientMessageId ? { clientKey: input.clientMessageId } : {}) });
-    this.emitRun({ type: 'run-summary', key: `opencode:run:${turnId}`, turnId, userMessageKey: userKey, status: 'running', startedAt, source: 'opencode-run' });
-    this.emitRun({ type: 'status', status: 'running' });
-    const args = ['run', '--session', this.info.id, '--format', 'json'];
-    if (this.info.cwd) args.push('--dir', this.info.cwd);
-    if (input.model?.providerID && input.model?.modelID) args.push('--model', `${input.model.providerID}/${input.model.modelID}`);
-    if (input.agent) args.push('--agent', input.agent);
-    for (const path of filePaths) args.push('--file', path);
-    if (input.text) args.push(input.text);
-    const proc = spawnOpenCode(this.bin, args, {
-      cwd: this.info.cwd,
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: process.env,
-    });
+    if (this.running || this.launching) throw new Error('OpenCode Drive is already running a turn for this session.');
+    this.launching = true;
+    const { proc, startedAt, turnId, userKey } = await this.launchRun(input).finally(() => { this.launching = false; });
     this.running = proc;
     this.stopRequested = false;
+    // Closed while the launch gate was being read: the turn must not outlive its connection.
+    if (this.closed) proc.kill();
     let stderr = '';
     try {
       const stdoutP = this.consumeRunStdout(proc.stdout);
@@ -1607,6 +1599,39 @@ class OpenCodeRunConnection extends OpenCodeObserveConnection {
     }
   }
 
+  /** Checks the installed generation, announces the turn and starts `opencode run` for it. */
+  private async launchRun(input: PromptInput): Promise<{
+    proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>; startedAt: number; turnId: string; userKey: string;
+  }> {
+    if (!opencodeAllowsV1(await opencodeGeneration(process.env, process.platform, this.bin))) {
+      throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
+    }
+    const filePaths = (input.files ?? []).map((file) => {
+      const path = writeInboxFile(this.info.cwd, file);
+      if (!path) throw new Error(`OpenCode could not materialize attachment ${file.name}.`);
+      return path;
+    });
+    const startedAt = Date.now();
+    const turnId = `drive:${startedAt}`;
+    const userKey = `drive:${startedAt}`;
+    this.emitRun({ type: 'user-message', text: input.text, key: userKey, turnId, sentAt: startedAt, ...(input.clientMessageId ? { clientKey: input.clientMessageId } : {}) });
+    this.emitRun({ type: 'run-summary', key: `opencode:run:${turnId}`, turnId, userMessageKey: userKey, status: 'running', startedAt, source: 'opencode-run' });
+    this.emitRun({ type: 'status', status: 'running' });
+    const args = ['run', '--session', this.info.id, '--format', 'json'];
+    if (this.info.cwd) args.push('--dir', this.info.cwd);
+    if (input.model?.providerID && input.model?.modelID) args.push('--model', `${input.model.providerID}/${input.model.modelID}`);
+    if (input.agent) args.push('--agent', input.agent);
+    for (const path of filePaths) args.push('--file', path);
+    if (input.text) args.push(input.text);
+    const proc = await spawnOpenCode(this.bin, args, {
+      cwd: this.info.cwd,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: process.env,
+    });
+    return { proc, startedAt, turnId, userKey };
+  }
+
   override async respondPermission(): Promise<void> {
     throw new Error(
       'OpenCode private Drive runs `opencode run --format json`, which is non-interactive: ask-permission requests are auto-rejected by OpenCode instead of left pending for the app. Use the shared-server True Sync path for interactive approvals.',
@@ -1644,6 +1669,7 @@ class OpenCodeRunConnection extends OpenCodeObserveConnection {
   }
 
   override async close(): Promise<void> {
+    this.closed = true;
     this.running?.kill();
     await super.close();
   }
@@ -4133,7 +4159,7 @@ function resolveBin(bin: string): string | null {
   return resolveInvocation(bin, { env: process.env, platform: process.platform })?.originalPath ?? null;
 }
 
-function spawnOpenCode<
+async function spawnOpenCode<
   const In extends Bun.SpawnOptions.Writable,
   const Out extends Bun.SpawnOptions.Readable,
   const Err extends Bun.SpawnOptions.Readable,
@@ -4141,12 +4167,12 @@ function spawnOpenCode<
   executable: string,
   args: readonly string[],
   options: Bun.SpawnOptions.SpawnOptions<In, Out, Err>,
-): Bun.Subprocess<In, Out, Err> {
+): Promise<Bun.Subprocess<In, Out, Err>> {
   const env = (options.env ?? process.env) as Readonly<Record<string, string | undefined>>;
   // Revalidate both PATH and the resolved child immediately before dispatch. A package-manager
   // symlink can move to V2 while an existing Resume connection still holds the old V1 target.
-  if (!opencodeAllowsV1(opencodeGenerationForLaunch(env, process.platform))
-      || !opencodeAllowsV1(opencodeGenerationForLaunch(env, process.platform, executable))) {
+  if (!opencodeAllowsV1(await opencodeGenerationForLaunch(env, process.platform))
+      || !opencodeAllowsV1(await opencodeGenerationForLaunch(env, process.platform, executable))) {
     if (args[0] === 'run') throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
     throw new ControlRefusedError(OPENCODE_V1_READ_ONLY_REASON, 'command-unsupported');
   }
