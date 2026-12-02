@@ -7850,7 +7850,7 @@ server = Bun.serve<WsData>({
     // while a runtime refusal (the broker's configured omp) can clear without restarting the terminal.
     const ompHello = path === '/omp/bridge/hello' && req.method === 'POST';
     if (path.startsWith('/omp/bridge/') && !ompHello) {
-      const readiness = currentOmpRuntimeReadiness();
+      const readiness = await currentOmpRuntimeReadiness();
       if (!readiness.ready) {
         return json({ ok: false, code: readiness.detailCode, error: readiness.message }, 409);
       }
@@ -7866,7 +7866,7 @@ server = Bun.serve<WsData>({
           error: `OMP bridge registration requires a verified native version (${ompVerifiedVersionsText()}).`,
         }, 409);
       }
-      const readiness = currentOmpRuntimeReadiness();
+      const readiness = await currentOmpRuntimeReadiness();
       if (!readiness.ready) {
         return json({ ok: false, code: readiness.detailCode, error: readiness.message }, 409);
       }
