@@ -223,24 +223,6 @@ function clineHubRecordKey(discovery: ClineHubDiscovery): string {
   ]);
 }
 
-/** `work`, or a rejection as soon as `signal` aborts, whichever settles first. */
-function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (!signal) return work;
-  if (signal.aborted) {
-    // Settled by the caller's cleanup; its outcome is no longer anyone's.
-    work.catch(() => undefined);
-    return Promise.reject(new Error('Cline roster reconciliation was cancelled.'));
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new Error('Cline roster reconciliation was cancelled.'));
-    signal.addEventListener('abort', onAbort, { once: true });
-    work.then(
-      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
-      (error: unknown) => { signal.removeEventListener('abort', onAbort); reject(error); },
-    );
-  });
-}
-
 /**
  * The models Create may use and the providers Resume accepts. `environment` is the
  * `COSYNCING_CLINE_PROVIDER`/`_MODEL` pair, which wins whenever it is set: Cline's own catalog
@@ -1544,7 +1526,10 @@ export class ClineAdapter implements AgentBackend {
     let client: ClineHubClient | undefined;
     let foreignOwnershipSeen = false;
     let unsubscribe: (() => void) | undefined;
-    const step = <T>(work: Promise<T>): Promise<T> => untilAborted(work, sweep?.signal);
+    // Settles when the work does, or rejects once the sweep stops waiting; the catch below reads
+    // either rejection as unavailable.
+    const sweepSignal = sweep?.signal;
+    const step = <T>(work: Promise<T>): Promise<T> => (sweepSignal ? untilAborted(work, sweepSignal) : work);
     try {
       if (sweep) {
         if (!await step(sweep.owned())) return { status: 'unavailable' };
