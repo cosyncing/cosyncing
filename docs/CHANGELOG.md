@@ -63,6 +63,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   window (`CLAUDE_CODE_DISABLE_1M_CONTEXT`) no longer shows against 1M. Only
   the window and the count leave the terminal.
 - Session list speed: slow agents no longer hold up the rest of the list.
+  - Claude Code: the session list is faster to build. A first read of about
+    3,000 sessions takes about a third less time, and later refreshes about
+    half. A configuration whose `claude agents --json` does not answer costs
+    one bounded wait after the broker starts instead of delaying every
+    refresh.
   - OpenCode: the installed version is read in the background, once per
     binary, so a slow or hung `opencode --version` no longer pauses the
     broker. A check that fails or hangs is stopped after 3 seconds and tried
@@ -131,6 +136,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   broker while their launcher or interpreter answers a version check. The
   answer is reused for up to five minutes while the executable is unchanged,
   and a check that fails or times out is retried at most every 30 seconds.
+- Claude Code: a session in which Claude read an image file no longer stays
+  without a title.
 
 ## 0.9.0 — 2026-11-27
 
