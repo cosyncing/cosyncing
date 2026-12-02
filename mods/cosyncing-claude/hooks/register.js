@@ -871,10 +871,10 @@ function tokenCount(value) {
 export function usageReading(usage) {
   const context = usage && typeof usage === 'object' ? usage.context : undefined;
   if (!context || typeof context !== 'object') return null;
-  const window = tokenCount(context.window);
+  const contextWindow = tokenCount(context.window);
   const tokens = tokenCount(context.tokens);
-  if (!window || tokens === undefined) return null;
-  return { window, tokens };
+  if (!contextWindow || tokens === undefined) return null;
+  return { window: contextWindow, tokens };
 }
 
 async function runCommand($, command) {
