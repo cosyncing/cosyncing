@@ -148,27 +148,30 @@ describe('the contract fingerprint', () => {
       fetchImpl,
       now: () => clock,
     });
-    // The roster's availability read: the registry always hands it the leg's signal.
-    const sweep = () => adapter.isAvailable({ signal: new AbortController().signal });
+    // The roster's availability read: the registry always hands it the leg's signal. A timeout
+    // fails the read, so the registry keeps the last rows; a refusal answers false.
+    const sweep = (): Promise<boolean | 'failed'> =>
+      adapter.isAvailable({ signal: new AbortController().signal }).catch(() => 'failed' as const);
 
     const startedAt = performance.now();
     const { value: available, gap } = await withTimerGap(sweep);
     const elapsed = performance.now() - startedAt;
-    expect(available).toBe(false);
+    expect(available).toBe('failed');
     expect(elapsed).toBeGreaterThanOrEqual(2_900);
     expect(elapsed).toBeLessThan(8_000);
     expect(gap).toBeLessThan(400);
     expect(gets).toBe(1);
 
-    // Later sweeps inside the window answer at once, without asking the port.
+    // Later sweeps inside the window fail at once, without asking the port.
     const repeatedAt = performance.now();
-    expect(await sweep()).toBe(false);
+    expect(await sweep()).toBe('failed');
     expect(performance.now() - repeatedAt).toBeLessThan(500);
     clock += 29_999;
-    expect(await sweep()).toBe(false);
+    expect(await sweep()).toBe('failed');
     expect(gets).toBe(1);
 
-    // Once the window has passed the port is asked again; a refused connection is cheap and is not remembered.
+    // Once the window has passed the port is asked again; a refused connection is cheap, answers
+    // false, and is not remembered.
     clock += 1;
     answering = 'refused';
     expect(await sweep()).toBe(false);
@@ -177,18 +180,43 @@ describe('the contract fingerprint', () => {
 
     // A lookup outside the sweep asks the port even while a timeout stands.
     answering = 'never';
-    expect(await sweep()).toBe(false);
+    expect(await sweep()).toBe('failed');
     expect(gets).toBe(4);
     answering = 'refused';
     expect(await adapter.isAvailable()).toBe(false);
     expect(gets).toBe(5);
 
-    // So does a managed start or supervision check.
+    // So does a managed start or supervision check, which reads a timeout as not ready.
     answering = 'never';
-    expect(await sweep()).toBe(false);
+    expect(await sweep()).toBe('failed');
     expect(gets).toBe(6);
     answering = 'refused';
     expect(await adapter.isManagedHostReady()).toBe(false);
     expect(gets).toBe(7);
   }, 40_000);
+
+  test('a timeout fails the roster read with a reason, and create availability reads it as unavailable', async () => {
+    let gets = 0;
+    const fetchImpl = ((_url: string, init: { method?: string }) => {
+      if ((init.method ?? 'POST') !== 'GET') return Promise.resolve({ status: 404, text: async () => 'no route' });
+      gets += 1;
+      return new Promise(() => {});
+    }) as unknown as DshFetch;
+    const adapter = new DshAdapter({
+      baseUrl: FAKE_BASE_URL,
+      homeDir: root,
+      env: {},
+      resolveExecutable: () => undefined,
+      fetchImpl,
+    });
+    const failure = await adapter.isAvailable({ signal: new AbortController().signal }).then(
+      (value) => `answered ${value}`,
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    expect(failure).toContain('did not answer its contract check');
+    expect(gets).toBe(1);
+    // Create availability asks the port afresh and answers false rather than throwing.
+    expect(await adapter.canCreateSession()).toBe(false);
+    expect(gets).toBe(2);
+  }, 20_000);
 });

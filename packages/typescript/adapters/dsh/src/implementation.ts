@@ -64,7 +64,7 @@ import type { DshMuxSocketFactory } from './mux.ts';
 import { DshRemoteArgs, DshRemoteClient } from './remote.ts';
 import { DshRemoteHostLink } from './remote-host.ts';
 import { describeDshFailure, type DshOutcome } from './envelope.ts';
-import { selectDshProtocol } from './protocol.ts';
+import { DSH_PROTOCOL_PROBE_TIMEOUT_MS, selectDshProtocol } from './protocol.ts';
 import { DshExecutableVersionReader } from './executable-version.ts';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -1273,22 +1273,36 @@ export class DshAdapter implements AgentBackend {
    */
   async isManagedHostReady(options?: AvailabilityOptions): Promise<boolean> {
     if (this.protocolChoice?.timedOut) this.protocolChoice = undefined;
-    return this.availability(options, false);
+    return (await this.availability(options, false)) === true;
   }
 
   /**
    * The roster's legs pass their signal, and only they are answered from a
    * remembered fingerprint timeout (see {@link DSH_PROTOCOL_TIMEOUT_RETRY_MS}).
    * A caller with no signal, such as a single-session lookup, asks the port.
+   *
+   * A timeout, fresh or remembered, throws instead of answering false. Something
+   * holds the port and has not said what it is, so this is no refusal: the
+   * registry counts the leg as failed and keeps the sessions it last listed, as
+   * it did when such a leg ran until it was abandoned. Answering false would be
+   * recorded as a good sweep with no sessions, and every dsh row would vanish. A
+   * definite refusal (nothing listening, an unrecognised contract) still answers
+   * false.
    */
   async isAvailable(options?: AvailabilityOptions): Promise<boolean> {
-    return this.availability(options, options?.signal !== undefined);
+    const answer = await this.availability(options, options?.signal !== undefined);
+    if (answer === 'timed-out') {
+      throw new Error(
+        `The DeepSeek Harness address accepted a connection but did not answer its contract check within ${DSH_PROTOCOL_PROBE_TIMEOUT_MS / 1000} s.`,
+      );
+    }
+    return answer;
   }
 
-  private async availability(options: AvailabilityOptions | undefined, roster: boolean): Promise<boolean> {
+  private async availability(options: AvailabilityOptions | undefined, roster: boolean): Promise<boolean | 'timed-out'> {
     this.remoteReadiness = undefined;
     this.legRoster = undefined;
-    if (roster && this.fingerprintTimedOut()) return false;
+    if (roster && this.fingerprintTimedOut()) return 'timed-out';
     // Before any request. An unqualified install is unavailable however well its
     // host answers: the 0.2 routes and auth survived the upgrade that broke live
     // updates, so a host that answers is exactly the case that half-works.
@@ -1305,7 +1319,7 @@ export class DshAdapter implements AgentBackend {
     // RPC would wait for that request's own, much longer, deadline.
     // Only a fingerprint taken just now can carry `timedOut`: a stored one is
     // probed again unless it named a family.
-    if (this.protocolChoice?.timedOut) return false;
+    if (this.protocolChoice?.timedOut) return 'timed-out';
     if (remote) {
       // An authenticated roster read, not a socket: availability answers "can
       // this endpoint serve cosyncing", and opening the carrier to ask it would
@@ -1687,7 +1701,8 @@ export class DshAdapter implements AgentBackend {
 
   /** Create is available only while a host is reachable and owns at least one workspace. */
   async canCreateSession(): Promise<boolean> {
-    if (!(await this.isAvailable())) return false;
+    // A port that did not answer its contract check in time cannot create either.
+    if (!(await this.isAvailable().catch(() => false))) return false;
     if (await this.usingRemoteHost()) {
       // An authenticated 0.2 host answers `session/create` with an empty request
       // — captured, not inferred, from 0.2.0-rc.2, where the host created a
