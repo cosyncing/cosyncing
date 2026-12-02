@@ -8851,6 +8851,7 @@ async function scanClaudeTranscriptTurnAuthorityResult(
     entry.resolution = advanced.kind;
     entry.fallbackReason = advanced.kind === 'fallback' ? advanced.reason : undefined;
   }
+  settleOpaqueClaudeTitleBacklog(entry);
   const bytesLeft = (options.maxSourceBytes ?? CLAUDE_TURN_AUTHORITY_MAX_SOURCE_BYTES) - scannedBytes;
   const timeLeft = (options.maxElapsedMs ?? CLAUDE_TURN_AUTHORITY_MAX_ELAPSED_MS) - (Date.now() - started);
   if (entry.titleProcessedSize < entry.titleInitialEnd && bytesLeft > 0 && timeLeft > 0) {
@@ -8868,6 +8869,7 @@ async function scanClaudeTranscriptTurnAuthorityResult(
     entry.titleTail = advanced.tail;
     if (advanced.titleFacts) entry.titleFacts = advanced.titleFacts;
     entry.titleOpaque ||= advanced.titleOpaque;
+    settleOpaqueClaudeTitleBacklog(entry);
   }
   entry.size = st.size;
   entry.titleResolved = !entry.titleOpaque && entry.titleTail.kind === 'complete'
@@ -8880,6 +8882,23 @@ async function scanClaudeTranscriptTurnAuthorityResult(
     ? { kind: 'authority', authority: entry.authority, continuationOpenedAt: entry.continuationOpenedAt, scannedBytes }
     : { kind: 'fallback', authority: entry.authority, continuationOpenedAt: entry.continuationOpenedAt,
       reason: entry.fallbackReason ?? 'source-limit', scannedBytes };
+}
+
+/**
+ * Close the title backlog of a transcript whose title is opaque: a record the title projection could
+ * not bound (a record over 1 MiB with a long string in a field that is not text, such as a pasted
+ * image's base64 copy in `toolUseResult`).
+ *
+ * Nothing later in the backlog can change what the row shows. `titleOpaque` is never cleared for
+ * this entry (a replaced or rewritten source starts a new one), and while it is set no title is
+ * published: {@link cachedClaudeTitle} keeps the title published before, or none, and the row stays
+ * pending. Reading and projecting the rest of the backlog was most of the cold title pass's cost on
+ * transcripts like these, and kept the next appends on the backlog's reduced budget.
+ */
+function settleOpaqueClaudeTitleBacklog(entry: ClaudeTurnAuthorityEntry): void {
+  if (!entry.titleOpaque) return;
+  entry.titleProcessedSize = Math.max(entry.titleProcessedSize, entry.titleInitialEnd);
+  entry.titleTail = { kind: 'complete' };
 }
 
 type ClaudeColdAuthorityScan = (
@@ -9170,6 +9189,7 @@ async function scanClaudeAuthorityRange(
       ? cached.tail.projection.clone() : new TitleRecordProjection();
     let skippingOversized = cached.tail.kind === 'opaque';
     let boundedReason: ClaudeTurnAuthorityFallbackReason | undefined;
+    let titleSettledAt: number | undefined;
 
     const scanEnd = Math.min(st.size, options.end ?? st.size);
     // One read buffer for the whole pass. Every fragment below is copied out of it (the projection
@@ -9259,10 +9279,21 @@ async function scanClaudeAuthorityRange(
         projection = new TitleRecordProjection();
         segmentStart = newline + 1;
         recordStart = pos + segmentStart;
+        // An opaque title is final, so the rest of a title-only pass is left unread; the caller
+        // closes the backlog (see `settleOpaqueClaudeTitleBacklog`).
+        if (options.titleFactsOnly && titleOpaque) {
+          titleSettledAt = recordStart;
+          break;
+        }
         if (await titleCheckpointExpired(recordStart)) {
           stoppedAt = recordStart;
           break;
         }
+      }
+      if (titleSettledAt !== undefined) {
+        scannedBytes -= pos + len - titleSettledAt;
+        pos = titleSettledAt;
+        break;
       }
       if (stoppedAt === undefined) {
         const trailing = chunk.subarray(segmentStart);

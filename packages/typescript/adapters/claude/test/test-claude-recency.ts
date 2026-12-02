@@ -8,7 +8,7 @@
  *   bun packages/typescript/adapters/claude/test/test-claude-recency.ts
  */
 export {};
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -151,7 +151,7 @@ process.env.CLAUDE_CONFIG_DIR = configDir;
 process.env.COSYNCING_CLAUDE_BIN = fakeClaude;
 process.env.COSYNCING_CLAUDE_WRAPPER_DIR = wrapperBinDir;
 
-const { ClaudeAdapter, drainClaudeLiveStatusProbes } = await import('../src/index.ts');
+const { ClaudeAdapter, claudeTranscriptTurnAuthorityResult, drainClaudeLiveStatusProbes } = await import('../src/index.ts');
 const adapter = new ClaudeAdapter();
 const rows = await adapter.discoverSessions();
 const id = Buffer.from(transcript).toString('base64url');
@@ -240,6 +240,33 @@ check('a custom title deep in the cold title backlog is found, and a record that
   backlogRows[0]?.title === 'Mid backlog title' && !backlogRows[0]?.titlePending, JSON.stringify(backlogRows[0]));
 check('a first prompt only the backlog can see outranks a later prompt at the tail',
   backlogRows[1]?.title === 'Early real prompt' && !backlogRows[1]?.titlePending, JSON.stringify(backlogRows[1]));
+
+// A record over 1 MiB with a long string in a field that is not text (a pasted image's base64 copy)
+// leaves the title projection opaque, and an opaque title is never published. A custom title written
+// after it does not change that, so the cold title pass stops at that record instead of reading the
+// rest of the transcript, and the row is the same as before.
+const opaqueTranscript = join(wrapperProjectDir, '99999999-1111-4222-8333-999999999993.jsonl');
+writeFileSync(opaqueTranscript, [
+  JSON.stringify({ type: 'user', uuid: 'opaque-user', cwd, timestamp: '2026-07-01T11:00:00.000Z', message: { content: 'Opaque head prompt' } }),
+  JSON.stringify({ type: 'user', uuid: 'opaque-image', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'read-image', content: 'image' }] },
+    toolUseResult: { type: 'image', file: { base64: 'A'.repeat(1100 * 1024), type: 'image/png' } } }),
+  JSON.stringify({ type: 'custom-title', customTitle: 'Written after the image', sessionId: '99999999-1111-4222-8333-999999999993' }),
+  ...backlogFiller('opaque', 680),
+  JSON.stringify({ type: 'assistant', uuid: 'opaque-end', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { model: 'claude-backlog', role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' } }),
+].join('\n') + '\n');
+let opaqueScanned = 0;
+for (let call = 0; call < 20; call += 1) {
+  const scanned = (await claudeTranscriptTurnAuthorityResult(opaqueTranscript)).scannedBytes;
+  opaqueScanned += scanned;
+  if (scanned === 0) break;
+}
+const opaqueRow = (await adapter.discoverSessions()).find((row) => row.id === Buffer.from(opaqueTranscript).toString('base64url'));
+check('a title the projection cannot bound stays unpublished, even with a custom title after it',
+  !!opaqueRow && !opaqueRow.title && opaqueRow.titlePending === true, JSON.stringify(opaqueRow));
+check('  and the title pass leaves the rest of that transcript unread',
+  opaqueScanned < 3 * 1024 * 1024, `scanned=${opaqueScanned} of ${statSync(opaqueTranscript).size}`);
 
 const cancelTranscript = join(wrapperProjectDir, 'ffffffff-ffff-4fff-8fff-ffffffffffff.jsonl');
 writeFileSync(cancelTranscript, JSON.stringify({ type: 'user', uuid: 'cancel-user', cwd, message: { content: 'Cancel this scan' } }) + '\n');
