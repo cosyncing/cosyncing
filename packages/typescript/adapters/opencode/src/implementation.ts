@@ -396,8 +396,9 @@ export class OpenCodeAdapter implements AgentBackend {
       ? EXTERNAL_HOST_DISCOVERY_BUDGET_MS : undefined;
   }
 
-  private async resolveBinding(): Promise<OpenCodeBinding> {
-    const binding = await this.bindingResolver.resolve();
+  /** `signal` is a roster leg's: an abort stops the wait for the service check at once. */
+  private async resolveBinding(signal?: AbortSignal): Promise<OpenCodeBinding> {
+    const binding = await this.bindingResolver.resolve(false, signal);
     if (binding.generation === 2) {
       for (const reference of this.v1LiveConnections) reference.deref()?.retireForV2();
       this.v1LiveConnections.clear();
@@ -521,7 +522,7 @@ export class OpenCodeAdapter implements AgentBackend {
   }
 
   async isAvailable(options?: AvailabilityOptions): Promise<boolean> {
-    const binding = await this.resolveBinding();
+    const binding = await this.resolveBinding(options?.signal);
     if (binding.generation === 2) return true;
     if (binding.generation === 'none') {
       if (binding.reason === 'v2-service-starting') this.unavailable(binding);
@@ -563,7 +564,7 @@ export class OpenCodeAdapter implements AgentBackend {
   }
 
   async discoverSessions(options?: SessionDiscoveryOptions): Promise<SessionInfo[]> {
-    const binding = await this.resolveBinding();
+    const binding = await this.resolveBinding(options?.signal);
     if (binding.generation === 2) {
       try { return await this.v2.discover(options); }
       catch (error) { this.bindingResolver.invalidate(); throw error; }

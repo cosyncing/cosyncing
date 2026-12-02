@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SessionInfo } from '@cosyncing/adapter-api';
+import { BindingResolver } from '../src/binding.ts';
 import { OpenCodeAdapter } from '../src/index.ts';
 
 const posix = process.platform !== 'win32';
@@ -41,7 +42,8 @@ function legacyStore(name: string, sessions: number, messages: number): string {
 }
 
 type Route = (request: Request, url: URL) => Response | Promise<Response>;
-function fakeServe(route: Route): { baseUrl: string; seen: string[]; stop(): void } {
+/** `info` answers the service check (`/api/info`); without it the address is an OpenCode 1 serve. */
+function fakeServe(route: Route, info?: Route): { baseUrl: string; seen: string[]; stop(): void } {
   const seen: string[] = [];
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -49,7 +51,7 @@ function fakeServe(route: Route): { baseUrl: string; seen: string[]; stop(): voi
     fetch(request) {
       const url = new URL(request.url);
       seen.push(`${url.pathname}${url.search}`);
-      if (url.pathname === '/api/info') return new Response('not found', { status: 404 });
+      if (url.pathname === '/api/info') return info ? info(request, url) : new Response('not found', { status: 404 });
       if (url.pathname === '/global/event') return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
       return route(request, url);
     },
@@ -266,3 +268,85 @@ for (const layout of ['sqlite', 'json'] as const) {
     }
   });
 }
+
+/** A service check that answers only when released, and counts the requests that were cancelled. */
+function heldServiceCheck(answer: () => Response): { route: Route; requests(): number; cancelled(): number; release(): void } {
+  let requests = 0;
+  let cancelled = 0;
+  const waiting: Array<() => void> = [];
+  return {
+    route: (request) => {
+      requests++;
+      return new Promise<Response>((resolve) => {
+        request.signal.addEventListener('abort', () => {
+          cancelled++;
+          resolve(new Response('aborted', { status: 499 }));
+        }, { once: true });
+        waiting.push(() => resolve(answer()));
+      });
+    },
+    requests: () => requests,
+    cancelled: () => cancelled,
+    release: () => { for (const answerNow of waiting.splice(0)) answerNow(); },
+  };
+}
+
+const outcome = (promise: Promise<unknown>): Promise<string> =>
+  promise.then(() => 'resolved', (error: unknown) => (error as { name?: string })?.name ?? 'rejected');
+
+test.skipIf(!posix)('an aborted leg stops waiting for the service check at an explicit address, and cancels it', async () => {
+  const data = legacyStore('service-check', 1, 1);
+  const check = heldServiceCheck(() => new Response('not found', { status: 404 }));
+  const serve = fakeServe(() => Response.json([]), check.route);
+  try {
+    // An address given explicitly is asked which OpenCode generation answers there.
+    const adapter = new OpenCodeAdapter({ baseUrl: serve.baseUrl, storageDir: data });
+    const controller = new AbortController();
+    const settled = outcome(adapter.discoverSessions({ signal: controller.signal }));
+    await until('the service check to be in flight', () => check.requests() === 1);
+    const abortedAt = performance.now();
+    controller.abort();
+    expect(await settled).toBe('AbortError');
+    expect(performance.now() - abortedAt).toBeLessThan(200);
+    // Nothing else waited for the check, so its request is cancelled, well inside its own 1.5 s limit.
+    await until('the service check to be cancelled', () => check.cancelled() === 1, 1_000);
+    expect(serve.seen).toEqual(['/api/info']);
+  } finally {
+    serve.stop();
+  }
+});
+
+test.skipIf(!posix)('a service check goes on for a caller still waiting, and a check every caller left is not remembered', async () => {
+  const check = heldServiceCheck(() => Response.json({ version: '2.3.2', pid: 4321 }));
+  const serve = fakeServe(() => new Response('not found', { status: 404 }), check.route);
+  try {
+    // Two callers share one check. The one that stops waiting does not stop it for the other.
+    const shared = new BindingResolver(serve.baseUrl, true);
+    const leaving = new AbortController();
+    const left = outcome(shared.resolve(false, leaving.signal));
+    const staying = shared.resolve();
+    await until('the shared check to be in flight', () => check.requests() === 1);
+    leaving.abort();
+    expect(await left).toBe('AbortError');
+    check.release();
+    expect(await staying).toMatchObject({ generation: 2, source: 'explicit', version: '2.3.2', pid: 4321 });
+    expect(check.requests()).toBe(1);
+    expect(check.cancelled()).toBe(0);
+
+    // A check its only caller leaves is cancelled. Its fallback answer is not served afterwards: the
+    // next caller asks the service again and gets the real answer.
+    const alone = new BindingResolver(serve.baseUrl, true);
+    const abandoning = new AbortController();
+    const abandoned = outcome(alone.resolve(false, abandoning.signal));
+    await until('the second check to be in flight', () => check.requests() === 2);
+    abandoning.abort();
+    expect(await abandoned).toBe('AbortError');
+    await until('the abandoned check to be cancelled', () => check.cancelled() === 1, 1_000);
+    const next = alone.resolve();
+    await until('a new check to be in flight', () => check.requests() === 3);
+    check.release();
+    expect(await next).toMatchObject({ generation: 2, source: 'explicit', version: '2.3.2' });
+  } finally {
+    serve.stop();
+  }
+});
