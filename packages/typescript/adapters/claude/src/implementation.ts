@@ -4616,12 +4616,13 @@ export class ClaudeResumeConnection implements SessionConnection {
         if (o.is_error && !interrupted && typeof o.result === 'string' && o.result) this.emit({ type: 'error', message: oneLine(o.result) });
         else if (
           o.is_error && !interrupted && o.subtype === 'error_during_execution'
-          && o.terminal_reason !== 'aborted_streaming' && o.terminal_reason !== 'aborted_tools'
+          && !String(o.terminal_reason ?? '').startsWith('aborted')
         ) {
           // The run failed before or outside a model reply, and says why only in `errors`. Claude Code's
-          // own engine shows these the same way, except after an abort. Measured on 2.1.332: resuming a
+          // own engine shows these the same way, except after an abort: any `aborted_*` reason, read as
+          // `aborted` above reads it. A run with no reason is not one. Measured on 2.1.332: resuming a
           // session started in Code Mode without Code Mode ends here, before any model call, with the
-          // reason as its one entry and no `result` text.
+          // reason as its one entry, no `result` text and no `terminal_reason`.
           const why = claudeResultErrors(o.errors);
           if (why) this.emit({ type: 'error', message: why });
         }

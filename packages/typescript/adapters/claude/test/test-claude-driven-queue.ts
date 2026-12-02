@@ -1256,11 +1256,14 @@ async function main(): Promise<void> {
       errors.length === 1 && errors[0].message === refused.errors[0],
       JSON.stringify(errors));
     // An aborted run shows no error, as in Claude Code's own engine. The captured aborted results
-    // above carry no `errors`; this one is given an entry so the check proves the abort is what
-    // keeps it quiet.
-    h.msgs.length = 0;
-    (h.conn as any).handleEvent({ type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_tools', errors: ['an entry added for this check'] });
-    check('an aborted run shows no error', !h.msgs.some((m: any) => m.type === 'error'), JSON.stringify(h.msgs));
+    // above carry no `errors`; these are given an entry so the check proves the abort is what
+    // keeps them quiet. `aborted_elsewhere` is no reason a capture showed: it stands for any other
+    // `aborted_*` a later build adds.
+    for (const reason of ['aborted_streaming', 'aborted_tools', 'aborted_elsewhere']) {
+      h.msgs.length = 0;
+      (h.conn as any).handleEvent({ type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: reason, errors: ['an entry added for this check'] });
+      check(`an aborted run shows no error (${reason})`, !h.msgs.some((m: any) => m.type === 'error'), JSON.stringify(h.msgs));
+    }
 
     // The run's transcript folder was full: sent after the turn's `result`, as the child exits.
     h.msgs.length = 0;
