@@ -46,11 +46,12 @@ const VERSION_PROBE_ATTEMPTS = 2;
 /**
  * How long an answer is trusted for one executable identity.
  *
- * It can be this long because the identity key changes whenever the resolved file is rewritten or
- * replaced. The window is only the backstop for what the key cannot see, such as a version-manager
- * shim whose own file stays the same while the version it selects changes.
+ * The identity key changes whenever the resolved file is rewritten or replaced, so the window is
+ * only the backstop for what the key cannot see, such as a version-manager shim whose own file
+ * stays the same while the version it selects changes. Five minutes bounds how long such a switch
+ * goes unseen; the re-probe runs off the event loop, so its cost is one short child process.
  */
-export const PI_FAMILY_VERSION_ANSWER_TTL_MS = 60 * 60_000;
+export const PI_FAMILY_VERSION_ANSWER_TTL_MS = 5 * 60_000;
 
 /** How long a failed or timed-out probe is remembered before the same identity is asked again. */
 export const PI_FAMILY_VERSION_FAILURE_TTL_MS = 30_000;
