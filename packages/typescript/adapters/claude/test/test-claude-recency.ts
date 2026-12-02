@@ -284,7 +284,22 @@ for (let call = 0; call < 20; call += 1) {
   promptScanned += scanned;
   if (scanned === 0) break;
 }
-const largeRecordIds = [imageTranscript, promptTranscript].map((path) => Buffer.from(path).toString('base64url'));
+// A tool's result nested deeper than the projection follows is not read for its kind either, so it
+// keeps the projection's rules too.
+const nested = (depth: number, inner: unknown): unknown => depth === 0 ? inner : [nested(depth - 1, inner)];
+const deepTranscript = join(wrapperProjectDir, '99999999-1111-4222-8333-999999999995.jsonl');
+writeFileSync(deepTranscript, [
+  JSON.stringify({ type: 'user', uuid: 'deep-user', cwd, timestamp: '2026-07-01T11:00:00.000Z', message: { content: 'Deep head prompt' } }),
+  JSON.stringify({ type: 'user', uuid: 'deep-result', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { role: 'user', content: [{ tool_use_id: 'deep', type: 'tool_result', content: nested(70, imageBytes) }] } }),
+  JSON.stringify({ type: 'custom-title', customTitle: 'Written after the deep result', sessionId: '99999999-1111-4222-8333-999999999995' }),
+  JSON.stringify({ type: 'assistant', uuid: 'deep-end', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { model: 'claude-backlog', role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' } }),
+].join('\n') + '\n');
+for (let call = 0; call < 20; call += 1) {
+  if ((await claudeTranscriptTurnAuthorityResult(deepTranscript)).scannedBytes === 0) break;
+}
+const largeRecordIds = [imageTranscript, promptTranscript, deepTranscript].map((path) => Buffer.from(path).toString('base64url'));
 let largeRecordRows: any[] = [];
 for (let sweep = 0; sweep < 20; sweep += 1) {
   const swept = await adapter.discoverSessions();
@@ -297,6 +312,8 @@ check('a record over 1 MiB that can hold a prompt still leaves the title unpubli
   !!largeRecordRows[1] && !largeRecordRows[1].title && largeRecordRows[1].titlePending === true, JSON.stringify(largeRecordRows[1]));
 check('  and the title pass leaves the rest of that transcript unread',
   promptScanned < statSync(promptTranscript).size, `scanned=${promptScanned} of ${statSync(promptTranscript).size}`);
+check('a tool result nested past the projection\'s depth limit keeps its rules',
+  !!largeRecordRows[2] && !largeRecordRows[2].title && largeRecordRows[2].titlePending === true, JSON.stringify(largeRecordRows[2]));
 
 // One tail read serves three facts with three windows. The newest model and a later timestamp sit
 // between 256 and 512 KiB from the end, a background launch with them, and the last 256 KiB hold

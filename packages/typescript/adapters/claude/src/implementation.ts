@@ -9212,12 +9212,14 @@ async function scanClaudeAuthorityRange(
     let reproject: { from: number; handledThrough: number } | undefined;
 
     const scanEnd = Math.min(st.size, options.end ?? st.size);
-    // One read buffer for the whole pass. Every fragment below is copied out of it (the projection
+    // One read buffer for the whole pass (grown once if a record read again needs it). Every
+    // fragment below is copied out of it (the projection
     // keeps strings, never the bytes) before the next read reuses it. A fresh zero-filled buffer per
     // chunk cost about a sixth of a cold all-history Claude leg in allocation alone. The title-only
     // pass reads larger chunks so that most records fall wholly inside one and can be skipped.
     const chunkBytes = options.titleFactsOnly ? CLAUDE_TITLE_BACKLOG_CHUNK_BYTES : CLAUDE_TURN_AUTHORITY_CHUNK_BYTES;
-    const readBuffer = Buffer.allocUnsafe(Math.max(1, Math.min(chunkBytes, scanEnd - pos)));
+    const readSizeFrom = (from: number): number => Math.max(1, Math.min(chunkBytes, scanEnd - from));
+    let readBuffer = Buffer.allocUnsafe(readSizeFrom(pos));
     // The larger title-pass reads keep the authority passes' rhythm: after every 128 KiB of the file
     // handled, parsed or skipped, a macrotask turn, an abort check and a deadline check, including
     // partway through a long record. True when the deadline has passed at `handledThrough`.
@@ -9278,6 +9280,7 @@ async function scanClaudeAuthorityRange(
         } else if (
           titleMarkers
           && projection.bytes === 0
+          && !projection.readAgain
           && !claudeRecordMayCarryTitle(titleMarkers, segmentStart, newline, recordStart, titleFacts)
         ) {
           // Wholly inside this chunk and provably no title fact: nothing to parse. The authority
@@ -9337,6 +9340,8 @@ async function scanClaudeAuthorityRange(
         recordStart = reproject.from;
         projection = new ClaudeTitleRecordProjection(false, true);
         reproject = undefined;
+        // A pass that began just before the record's end sized its reads to what was left then.
+        if (readBuffer.length < readSizeFrom(pos)) readBuffer = Buffer.allocUnsafe(readSizeFrom(pos));
         continue;
       }
       if (stoppedAt === undefined) {
@@ -9497,6 +9502,8 @@ const CLAUDE_TITLE_PROJECTION_WHOLE_BYTES = 1024 * 1024;
 /** Longest key or value {@link ClaudeRecordKindScan} keeps; longer ones are none of the names it
  *  compares. */
 const CLAUDE_RECORD_KIND_NAME_BYTES = 32;
+/** Deepest nesting {@link ClaudeRecordKindScan} follows, as the title projection's own limit. */
+const CLAUDE_RECORD_KIND_MAX_DEPTH = 64;
 
 interface ClaudeRecordKindFrame {
   array: boolean;
@@ -9519,8 +9526,8 @@ interface ClaudeRecordKindFrame {
  *
  * Read from the bytes as they stream past, following the JSON only as deep as
  * `message.content[].type` and crossing each string with a search for its closing quote. Exact for
- * valid JSON; a repeated or escaped name it compares answers "no". Invalid JSON carries no title
- * whatever the answer.
+ * valid JSON; a repeated or escaped name it compares, or nesting past the projection's depth limit,
+ * answers "no". Invalid JSON carries no title whatever the answer.
  */
 class ClaudeRecordKindScan {
   private frames: ClaudeRecordKindFrame[] = [];
@@ -9648,6 +9655,7 @@ class ClaudeRecordKindScan {
     } else if (this.valuePending) {
       role = this.value(true, array);
     }
+    if (this.frames.length >= CLAUDE_RECORD_KIND_MAX_DEPTH) { this.unsure = true; return; }
     this.frames.push({ array, ...(role ? { role } : {}) });
     this.expectKey = !array;
     this.valuePending = array;
