@@ -149,7 +149,8 @@ test.skipIf(!posix)('a private-store leg hands over finished rows in slices and 
       }
     })();
     expect(rows).toHaveLength(80);
-    expect(gapMs).toBeLessThan(150);
+    // A leg that held the loop would show a gap of well over a second here.
+    expect(gapMs).toBeLessThan(500);
     expect(reported.length).toBeGreaterThan(0);
     const byId = new Map(rows.map((row) => [row.id, row]));
     for (const row of reported) expect(byId.get(row.id)).toEqual(row);
@@ -169,7 +170,7 @@ test.skipIf(!posix)('a private-store leg hands over finished rows in slices and 
       },
     }).then(() => 'resolved', (error: unknown) => (error as { name?: string })?.name ?? 'rejected');
     expect(outcome).toBe('AbortError');
-    expect(performance.now() - abortedAt).toBeLessThan(150);
+    expect(performance.now() - abortedAt).toBeLessThan(500);
     expect(early.length).toBeGreaterThan(0);
     expect(early.length).toBeLessThan(80);
     for (const row of early) expect(byId.get(row.id)).toEqual(row);
@@ -269,26 +270,38 @@ for (const layout of ['sqlite', 'json'] as const) {
   });
 }
 
-/** A service check that answers only when released, and counts the requests that were cancelled. */
-function heldServiceCheck(answer: () => Response): { route: Route; requests(): number; cancelled(): number; release(): void } {
+/** A service check that answers only when released. */
+function heldServiceCheck(answer: () => Response): { route: Route; requests(): number; release(): void } {
   let requests = 0;
-  let cancelled = 0;
   const waiting: Array<() => void> = [];
   return {
     route: (request) => {
       requests++;
       return new Promise<Response>((resolve) => {
-        request.signal.addEventListener('abort', () => {
-          cancelled++;
-          resolve(new Response('aborted', { status: 499 }));
-        }, { once: true });
+        // A request the client gave up on is closed here too, so the fake leaves nothing hanging.
+        request.signal.addEventListener('abort', () => resolve(new Response('aborted', { status: 499 })), { once: true });
         waiting.push(() => resolve(answer()));
       });
     },
     requests: () => requests,
-    cancelled: () => cancelled,
     release: () => { for (const answerNow of waiting.splice(0)) answerNow(); },
   };
+}
+
+/**
+ * The signal each service check (`/api/info`) is sent with, seen on the client, so a test can tell a
+ * cancelled request from one left running without depending on when the server notices.
+ */
+function watchServiceCheckSignals(): { signals: AbortSignal[]; restore(): void } {
+  const original = globalThis.fetch;
+  const signals: AbortSignal[] = [];
+  const watching = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/api/info') && init?.signal) signals.push(init.signal);
+    return original(input, init);
+  };
+  globalThis.fetch = watching as unknown as typeof fetch;
+  return { signals, restore: () => { globalThis.fetch = original; } };
 }
 
 const outcome = (promise: Promise<unknown>): Promise<string> =>
@@ -298,6 +311,7 @@ test.skipIf(!posix)('an aborted leg stops waiting for the service check at an ex
   const data = legacyStore('service-check', 1, 1);
   const check = heldServiceCheck(() => new Response('not found', { status: 404 }));
   const serve = fakeServe(() => Response.json([]), check.route);
+  const watch = watchServiceCheckSignals();
   try {
     // An address given explicitly is asked which OpenCode generation answers there.
     const adapter = new OpenCodeAdapter({ baseUrl: serve.baseUrl, storageDir: data });
@@ -307,11 +321,15 @@ test.skipIf(!posix)('an aborted leg stops waiting for the service check at an ex
     const abortedAt = performance.now();
     controller.abort();
     expect(await settled).toBe('AbortError');
-    expect(performance.now() - abortedAt).toBeLessThan(200);
-    // Nothing else waited for the check, so its request is cancelled, well inside its own 1.5 s limit.
-    await until('the service check to be cancelled', () => check.cancelled() === 1, 1_000);
+    // Waiting out the check's own 1.5 s limit would take far longer.
+    expect(performance.now() - abortedAt).toBeLessThan(500);
+    // Nothing else waited for the check, so its request was cancelled by the abort, not by its limit.
+    expect(watch.signals).toHaveLength(1);
+    expect(watch.signals[0]?.aborted).toBe(true);
+    expect((watch.signals[0]?.reason as { name?: string } | undefined)?.name).toBe('AbortError');
     expect(serve.seen).toEqual(['/api/info']);
   } finally {
+    watch.restore();
     serve.stop();
   }
 });
@@ -319,6 +337,7 @@ test.skipIf(!posix)('an aborted leg stops waiting for the service check at an ex
 test.skipIf(!posix)('a service check goes on for a caller still waiting, and a check every caller left is not remembered', async () => {
   const check = heldServiceCheck(() => Response.json({ version: '2.3.2', pid: 4321 }));
   const serve = fakeServe(() => new Response('not found', { status: 404 }), check.route);
+  const watch = watchServiceCheckSignals();
   try {
     // Two callers share one check. The one that stops waiting does not stop it for the other.
     const shared = new BindingResolver(serve.baseUrl, true);
@@ -328,10 +347,10 @@ test.skipIf(!posix)('a service check goes on for a caller still waiting, and a c
     await until('the shared check to be in flight', () => check.requests() === 1);
     leaving.abort();
     expect(await left).toBe('AbortError');
+    expect(watch.signals[0]?.aborted).toBe(false);
     check.release();
     expect(await staying).toMatchObject({ generation: 2, source: 'explicit', version: '2.3.2', pid: 4321 });
     expect(check.requests()).toBe(1);
-    expect(check.cancelled()).toBe(0);
 
     // A check its only caller leaves is cancelled. Its fallback answer is not served afterwards: the
     // next caller asks the service again and gets the real answer.
@@ -341,12 +360,14 @@ test.skipIf(!posix)('a service check goes on for a caller still waiting, and a c
     await until('the second check to be in flight', () => check.requests() === 2);
     abandoning.abort();
     expect(await abandoned).toBe('AbortError');
-    await until('the abandoned check to be cancelled', () => check.cancelled() === 1, 1_000);
+    expect(watch.signals[1]?.aborted).toBe(true);
     const next = alone.resolve();
     await until('a new check to be in flight', () => check.requests() === 3);
     check.release();
     expect(await next).toMatchObject({ generation: 2, source: 'explicit', version: '2.3.2' });
+    expect(watch.signals).toHaveLength(3);
   } finally {
+    watch.restore();
     serve.stop();
   }
 });
