@@ -1677,6 +1677,13 @@ export class ClaudeAdapter implements AgentBackend {
           }
           options?.onWork?.({ kind: 'decode-file', source: full });
           const { cwd, firstUserUuid, model: headModel } = readHeadInfo(full);
+          // DEPTH-2 roster lineage. Walked HERE and only here — after the cutoff `continue` above — so a
+          // windowed discovery never pays for a cold session's subagent tree, and the walk is the same
+          // bounded readdir the activity cards already do.
+          const subagents = claudeSubagentTranscripts(full);
+          // One tail read for the model, the recency below and, when a child's status will ask, the
+          // background-agent ledger (see `claudeSubagentBackground`).
+          primeClaudeTailFacts(full, subagents.some((child) => child.meta.finished !== true));
           // CURRENT model = the latest assistant turn (tail), not the model the session was BORN on
           // (head). A long-lived session started on opus-4-6 and since continued on opus-4-8 must be
           // labelled by what it runs NOW. Falls back to the head model when the tail has none yet.
@@ -1689,10 +1696,6 @@ export class ClaudeAdapter implements AgentBackend {
           const naming = cachedClaudeTitle(full);
           const title = naming.title;
           const rowId = enc(full); // base64url of the transcript path — attach re-opens the exact file (like Codex/Pi)
-          // DEPTH-2 roster lineage. Walked HERE and only here — after the cutoff `continue` above — so a
-          // windowed discovery never pays for a cold session's subagent tree, and the walk is the same
-          // bounded readdir the activity cards already do.
-          const subagents = claudeSubagentTranscripts(full);
           // A child's parentThreadId must equal the parent's PUBLISHED nativeId. A parent with children
           // and no bridge identity publishes its own session id instead; a parent with no children keeps
           // exactly the row it had before this feature.
@@ -9892,8 +9895,17 @@ function runAgentsJson(store: ClaudeStore): Promise<LiveStatusProbe> {
 const FILE_FACT_CACHE_MAX = 8192;
 const fileFactCache = new Map<string, { size: number; mtimeMs: number; sourceKey: string; facts: Map<string, unknown> }>();
 function cachedFileFact<T>(path: string, kind: string, compute: () => T): T {
-  const st = statSafe(path);
-  if (!st) return compute(); // missing/unreadable file: never cache
+  const facts = fileFacts(path, statSafe(path));
+  if (!facts) return compute(); // missing/unreadable file: never cache
+  if (facts.has(kind)) return facts.get(kind) as T;
+  const value = compute();
+  facts.set(kind, value);
+  return value;
+}
+
+/** The fact memo of the file as `st` finds it, or undefined when it could not be stat'd. */
+function fileFacts(path: string, st: ReturnType<typeof statSafe>): Map<string, unknown> | undefined {
+  if (!st) return undefined;
   let entry = fileFactCache.get(path);
   const sourceKey = claudeAuthoritySourceKey(st);
   if (!entry || entry.sourceKey !== sourceKey || entry.size !== st.size || entry.mtimeMs !== st.mtimeMs) {
@@ -9901,10 +9913,7 @@ function cachedFileFact<T>(path: string, kind: string, compute: () => T): T {
     entry = { size: st.size, mtimeMs: st.mtimeMs, sourceKey, facts: new Map() };
     fileFactCache.set(path, entry);
   }
-  if (entry.facts.has(kind)) return entry.facts.get(kind) as T;
-  const value = compute();
-  entry.facts.set(kind, value);
-  return value;
+  return entry.facts;
 }
 
 /** First lines of a file, bounded to maxBytes (drops a final partial line when capped). */
@@ -9939,6 +9948,41 @@ function readTailLines(path: string, maxBytes: number): string[] {
   if (segs.length && segs[segs.length - 1] === '') segs.pop();
   if (start > 0 && segs.length) segs.shift(); // possibly-partial leading line
   return segs;
+}
+
+/**
+ * {@link readTailLines} for two windows from one read: the lines of the trailing `outerBytes`, and
+ * the index in them where the lines of the trailing `innerBytes` begin. A window's first line is the
+ * one after the first newline at or past its start, since the line before may be cut. A newline is
+ * one byte in UTF-8 and never part of another character, so counting newline bytes counts lines,
+ * and every line after a window's first newline decodes the same whichever window it is read in.
+ */
+function readTailWindows(
+  path: string,
+  size: number,
+  outerBytes: number,
+  innerBytes: number,
+): { lines: string[]; innerFrom: number } {
+  const start = size > outerBytes ? size - outerBytes : 0;
+  let bytes: Buffer;
+  try {
+    bytes = readBytesFrom(path, start, size - start);
+  } catch {
+    return { lines: [], innerFrom: 0 };
+  }
+  const lines = bytes.toString('utf8').split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  if (start > 0 && lines.length) lines.shift();
+  let innerFrom = 0;
+  if (size > innerBytes) {
+    const innerStart = size - innerBytes - start;
+    let newlines = 0;
+    for (let at = bytes.indexOf(0x0a); at >= 0 && at < innerStart; at = bytes.indexOf(0x0a, at + 1)) newlines += 1;
+    // Counting the read's first, possibly cut, line as line 0, line k begins after the k-th newline,
+    // so the inner window begins at line `newlines + 1`; one less once line 0 was dropped above.
+    innerFrom = Math.min(lines.length, newlines + 1 - (start > 0 ? 1 : 0));
+  }
+  return { lines, innerFrom };
 }
 
 /** cwd (authoritative, from the first conversation line) + a first-real-user-message title fallback,
@@ -10026,47 +10070,91 @@ async function readTitle(path: string, signal?: AbortSignal): Promise<string> {
   return cachedClaudeTitle(path).title;
 }
 
+/** Tail windows of the per-file facts: the conversation timestamp and the latest model read the last
+ *  256 KiB (the model widens to 4 MiB when those hold none), the background-agent ledger 512 KiB. */
+const CLAUDE_TAIL_FACT_BYTES = 256 * 1024;
+const CLAUDE_MODEL_TAIL_WINDOWS: readonly number[] = [CLAUDE_TAIL_FACT_BYTES, 4 * 1024 * 1024];
+const CLAUDE_BACKGROUND_LEDGER_TAIL_BYTES = 512 * 1024;
+const LATEST_MODEL_FACT = 'latest-model';
+const LAST_CONVERSATION_TS_FACT = 'last-conversation-ts';
+const BACKGROUND_AGENT_LEDGER_FACT = 'background-agent-ledger';
+
 /** The session's CURRENT model: the most-recent NON-synthetic assistant `message.model` in the
  *  transcript. Unlike readHeadInfo's cwd/first-user (inherently head facts), the running model can change
  *  over a session's life — one started on opus-4-6 and later continued on opus-4-8 must report opus-4-8 —
  *  so this reads the TAIL. A single final assistant line can be multi-MB, so the window escalates; returns
  *  undefined if no real model is found (the caller falls back to the head model). */
 export function readLatestModel(path: string): string | undefined {
-  return cachedFileFact(path, 'latest-model', () => computeLatestModel(path));
+  return cachedFileFact(path, LATEST_MODEL_FACT, () => computeLatestModel(path));
 }
-function computeLatestModel(path: string): string | undefined {
+function computeLatestModel(path: string, windows: readonly number[] = CLAUDE_MODEL_TAIL_WINDOWS): string | undefined {
   const st = statSafe(path);
   if (!st) return undefined;
-  for (const win of [256 * 1024, 4 * 1024 * 1024]) {
+  for (const win of windows) {
     // Newest first, so the first real model found IS the most recent and the lines before it are
     // never parsed.
     const segs = readTailLines(path, win);
     for (let index = segs.length - 1; index >= 0; index -= 1) {
-      const o = parseLineOrNull(segs[index]!);
-      if (!o || o.type !== 'assistant') continue;
-      const md = o.message?.model;
-      if (typeof md === 'string' && md && md !== '<synthetic>') return md;
+      const md = claudeRealAssistantModel(parseLineOrNull(segs[index]!));
+      if (md) return md;
     }
     if (win >= st.size) break; // already read the whole file; a bigger window cannot help
   }
   return undefined;
+}
+/** A real model's assistant row's model; injected `<synthetic>` rows name none. */
+function claudeRealAssistantModel(o: any): string | undefined {
+  if (!o || o.type !== 'assistant') return undefined;
+  const md = o.message?.model;
+  return typeof md === 'string' && md && md !== '<synthetic>' ? md : undefined;
 }
 
 /** Last timestamped conversation event in the transcript tail. Claude sidecar churn can rewrite
  *  timestamp-less lines (`permission-mode`, `bridge-session`) and bump mtime without a real turn; roster
  *  recency and the busy freshness gate must ignore that. */
 export function lastConversationTs(path: string): number | undefined {
-  return cachedFileFact(path, 'last-conversation-ts', () => computeLastConversationTs(path));
+  return cachedFileFact(path, LAST_CONVERSATION_TS_FACT, () => computeLastConversationTs(path));
 }
 function computeLastConversationTs(path: string): number | undefined {
+  return claudeLastConversationTsOf(readTailLines(path, CLAUDE_TAIL_FACT_BYTES).map(parseLineOrNull));
+}
+function claudeLastConversationTsOf(rows: readonly any[]): number | undefined {
   let latest: number | undefined;
-  for (const seg of readTailLines(path, 256 * 1024)) {
-    const o = parseLineOrNull(seg);
+  for (const o of rows) {
     if (!o || (o.type !== 'user' && o.type !== 'assistant' && o.type !== 'system')) continue;
     const ts = timestampToMs(o.timestamp);
     if (ts !== undefined && (latest === undefined || ts > latest)) latest = ts;
   }
   return latest;
+}
+
+/**
+ * Read a transcript's tail once for the facts discovery takes from it: the last conversation
+ * timestamp, the latest model and, when `withLedger`, the background-agent ledger. Each fact keeps
+ * its own window and comes out exactly as its own reader would compute it, and is cached under that
+ * reader's key, so {@link lastConversationTs}, {@link readLatestModel} and
+ * {@link claudeBackgroundAgentLedger} then answer from the cache. Every line is parsed once.
+ */
+function primeClaudeTailFacts(path: string, withLedger: boolean): void {
+  const st = statSafe(path);
+  const facts = fileFacts(path, st);
+  if (!st || !facts) return; // missing file: each reader answers for it uncached, as before
+  const needTs = !facts.has(LAST_CONVERSATION_TS_FACT);
+  const needModel = !facts.has(LATEST_MODEL_FACT);
+  const needLedger = withLedger && !facts.has(BACKGROUND_AGENT_LEDGER_FACT);
+  // Alone, the model is cheaper newest first, from its own reader.
+  if (!needTs && !needLedger) return;
+  const tail = readTailWindows(path, st.size, needLedger ? CLAUDE_BACKGROUND_LEDGER_TAIL_BYTES : CLAUDE_TAIL_FACT_BYTES, CLAUDE_TAIL_FACT_BYTES);
+  const rows = tail.lines.map(parseLineOrNull);
+  const near = rows.slice(tail.innerFrom);
+  if (needTs) facts.set(LAST_CONVERSATION_TS_FACT, claudeLastConversationTsOf(near));
+  if (needModel) {
+    let model: string | undefined;
+    for (let index = near.length - 1; index >= 0 && model === undefined; index -= 1) model = claudeRealAssistantModel(near[index]);
+    // The wider window is read only when the near one holds no model, as the model's reader does.
+    facts.set(LATEST_MODEL_FACT, model ?? (st.size > CLAUDE_TAIL_FACT_BYTES ? computeLatestModel(path, CLAUDE_MODEL_TAIL_WINDOWS.slice(1)) : undefined));
+  }
+  if (needLedger) facts.set(BACKGROUND_AGENT_LEDGER_FACT, claudeBackgroundAgentLedgerOf(rows));
 }
 
 /** What a parent transcript's tail says about the background agents it launched. */
@@ -10081,17 +10169,20 @@ interface ClaudeBackgroundAgentLedger {
 }
 
 function claudeBackgroundAgentLedger(path: string): ClaudeBackgroundAgentLedger {
-  return cachedFileFact(path, 'background-agent-ledger', () => computeBackgroundAgentLedger(path));
+  return cachedFileFact(path, BACKGROUND_AGENT_LEDGER_FACT, () => computeBackgroundAgentLedger(path));
 }
 
 function computeBackgroundAgentLedger(path: string): ClaudeBackgroundAgentLedger {
+  return claudeBackgroundAgentLedgerOf(readTailLines(path, CLAUDE_BACKGROUND_LEDGER_TAIL_BYTES).map(parseLineOrNull));
+}
+
+function claudeBackgroundAgentLedgerOf(rows: readonly any[]): ClaudeBackgroundAgentLedger {
   const resolved = new Set<string>();
   const background = new Set<string>();
   const notified = new Set<string>();
   const spawnMs = new Map<string, number>();
   const extra = { killedAgentIds: new Set<string>(), agentIdToToolUseId: new Map<string, string>(), stopRequests: new Map<string, string>() };
-  for (const seg of readTailLines(path, 512 * 1024)) {
-    const o = parseLineOrNull(seg);
+  for (const o of rows) {
     if (o) collectParentActivity(o, resolved, background, notified, spawnMs, extra);
   }
   let newest: number | undefined;

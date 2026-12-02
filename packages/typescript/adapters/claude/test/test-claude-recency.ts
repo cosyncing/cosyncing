@@ -268,6 +268,41 @@ check('a title the projection cannot bound stays unpublished, even with a custom
 check('  and the title pass leaves the rest of that transcript unread',
   opaqueScanned < 3 * 1024 * 1024, `scanned=${opaqueScanned} of ${statSync(opaqueTranscript).size}`);
 
+// One tail read serves three facts with three windows. The newest model and a later timestamp sit
+// between 256 and 512 KiB from the end, a background launch with them, and the last 256 KiB hold
+// neither model nor anything newer than an old timestamp: the model widens past 256 KiB, the
+// recency stays inside it, and the background-agent ledger reads 512 KiB.
+const tailUuid = '13131313-1111-4222-8333-131313131313';
+const tailTranscript = join(projectDir, `${tailUuid}.jsonl`);
+const nearTs = '2026-07-03T10:00:00.000Z';
+writeFileSync(tailTranscript, [
+  JSON.stringify({ type: 'user', uuid: 'tail-user', cwd, timestamp: '2026-07-03T09:00:00.000Z', message: { content: 'Tail windows prompt' } }),
+  JSON.stringify({ type: 'assistant', uuid: 'tail-deep', cwd, timestamp: '2026-07-03T09:01:00.000Z',
+    message: { model: 'claude-deep-model', content: [{ type: 'text', text: 'deep' }] } }),
+  ...Array.from({ length: 50 }, (_, index) => JSON.stringify({ type: 'progress', uuid: `tail-deep-${index}`, data: 'd'.repeat(6 * 1024) })),
+  JSON.stringify({ type: 'assistant', uuid: 'tail-band', cwd, timestamp: new Date(now - 5 * 60_000).toISOString(),
+    message: { model: 'claude-band-model', content: [{ type: 'tool_use', id: 'toolu_band', name: 'Task', input: { description: 'band worker', run_in_background: true } }] } }),
+  JSON.stringify({ type: 'user', uuid: 'tail-band-ack', cwd, timestamp: new Date(now - 60_000).toISOString(),
+    message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_band', content: 'Async agent launched successfully.' }] } }),
+  ...Array.from({ length: 50 }, (_, index) => JSON.stringify({ type: 'user', uuid: `tail-near-${index}`, cwd, timestamp: nearTs,
+    message: { content: [{ type: 'tool_result', tool_use_id: `near-${index}`, content: 'n'.repeat(6 * 1024) }] } })),
+].join('\n') + '\n');
+const tailSubagents = join(projectDir, tailUuid, 'subagents');
+mkdirSync(tailSubagents, { recursive: true });
+writeFileSync(join(tailSubagents, 'agent-bandworker.meta.json'), JSON.stringify({ agentType: 'general-purpose', description: 'band worker', toolUseId: 'toolu_band' }));
+const tailChild = join(tailSubagents, 'agent-bandworker.jsonl');
+writeFileSync(tailChild, JSON.stringify({ type: 'user', uuid: 'band-child', isSidechain: true, timestamp: new Date(now - 4 * 60_000).toISOString(), message: { content: 'band worker' } }) + '\n');
+utimesSync(tailChild, new Date(now - 10_000), new Date(now - 10_000));
+const tailRows = await adapter.discoverSessions();
+const tailRow = tailRows.find((row) => row.id === Buffer.from(tailTranscript).toString('base64url'));
+const tailChildRow = tailRows.find((row) => row.id === Buffer.from(tailChild).toString('base64url'));
+check('the latest model is read past the last 256 KiB when those hold none',
+  tailRow?.model === 'claude-band-model', `model=${tailRow?.model}`);
+check('  while recency stays within the last 256 KiB',
+  tailRow?.updatedAt === Date.parse(nearTs), `updatedAt=${tailRow?.updatedAt} expected=${Date.parse(nearTs)}`);
+check('  and the background launch 300 KiB from the end still keeps its agent\'s row working',
+  tailChildRow?.status === 'working', `status=${tailChildRow?.status}`);
+
 const cancelTranscript = join(wrapperProjectDir, 'ffffffff-ffff-4fff-8fff-ffffffffffff.jsonl');
 writeFileSync(cancelTranscript, JSON.stringify({ type: 'user', uuid: 'cancel-user', cwd, message: { content: 'Cancel this scan' } }) + '\n');
 const padding = JSON.stringify({ type: 'progress', data: 'x'.repeat(256 * 1024) }) + '\n';
