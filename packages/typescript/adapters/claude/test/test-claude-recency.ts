@@ -241,32 +241,62 @@ check('a custom title deep in the cold title backlog is found, and a record that
 check('a first prompt only the backlog can see outranks a later prompt at the tail',
   backlogRows[1]?.title === 'Early real prompt' && !backlogRows[1]?.titlePending, JSON.stringify(backlogRows[1]));
 
-// A record over 1 MiB with a long string in a field that is not text (a pasted image's base64 copy)
-// leaves the title projection opaque, and an opaque title is never published. A custom title written
-// after it does not change that, so the cold title pass stops at that record instead of reading the
-// rest of the transcript, and the row is the same as before.
-const opaqueTranscript = join(wrapperProjectDir, '99999999-1111-4222-8333-999999999993.jsonl');
-writeFileSync(opaqueTranscript, [
-  JSON.stringify({ type: 'user', uuid: 'opaque-user', cwd, timestamp: '2026-07-01T11:00:00.000Z', message: { content: 'Opaque head prompt' } }),
-  JSON.stringify({ type: 'user', uuid: 'opaque-image', cwd, timestamp: '2026-07-01T11:00:00.000Z',
-    message: { content: [{ type: 'tool_result', tool_use_id: 'read-image', content: 'image' }] },
-    toolUseResult: { type: 'image', file: { base64: 'A'.repeat(1100 * 1024), type: 'image/png' } } }),
+// A record over 1 MiB with a long string in a field that is not text leaves the title projection
+// opaque. An image the Read tool returned is such a record (its base64 copy in `toolUseResult`), but it
+// is a tool's result, a kind the title rules never read a title from, so the session keeps its title:
+// here the custom title written after it.
+const imageBytes = 'A'.repeat(1100 * 1024);
+const imageTranscript = join(wrapperProjectDir, '99999999-1111-4222-8333-999999999993.jsonl');
+writeFileSync(imageTranscript, [
+  JSON.stringify({ type: 'user', uuid: 'image-user', cwd, timestamp: '2026-07-01T11:00:00.000Z', message: { content: 'Image head prompt' } }),
+  JSON.stringify({ type: 'user', uuid: 'image-read', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { role: 'user', content: [{ tool_use_id: 'read-image', type: 'tool_result',
+      content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageBytes } }] }] },
+    toolUseResult: { type: 'image', file: { base64: imageBytes, type: 'image/png' } } }),
   JSON.stringify({ type: 'custom-title', customTitle: 'Written after the image', sessionId: '99999999-1111-4222-8333-999999999993' }),
-  ...backlogFiller('opaque', 680),
-  JSON.stringify({ type: 'assistant', uuid: 'opaque-end', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+  ...backlogFiller('image', 680),
+  JSON.stringify({ type: 'assistant', uuid: 'image-end', cwd, timestamp: '2026-07-01T11:00:00.000Z',
     message: { model: 'claude-backlog', role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' } }),
 ].join('\n') + '\n');
-let opaqueScanned = 0;
+
+// A record of a kind that can be a title keeps the projection's rules: a tool's result followed by a
+// text part (a prompt) is opaque the same way, and an opaque title is never published, even with a
+// custom title after it. The text part comes after the first megabyte, so the title pass reads that
+// record again, projected, and then stops there instead of reading the rest of the transcript.
+const promptTranscript = join(wrapperProjectDir, '99999999-1111-4222-8333-999999999994.jsonl');
+writeFileSync(promptTranscript, [
+  JSON.stringify({ type: 'user', uuid: 'prompt-user', cwd, timestamp: '2026-07-01T11:00:00.000Z', message: { content: 'Prompt head prompt' } }),
+  JSON.stringify({ type: 'user', uuid: 'prompt-image', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { role: 'user', content: [
+      { tool_use_id: 'read-image', type: 'tool_result',
+        content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(1600 * 1024) } }] },
+      { type: 'text', text: 'Sent with the image' },
+    ] },
+    toolUseResult: { type: 'image', file: { base64: imageBytes, type: 'image/png' } } }),
+  JSON.stringify({ type: 'custom-title', customTitle: 'Written after the prompt', sessionId: '99999999-1111-4222-8333-999999999994' }),
+  ...backlogFiller('prompt', 1000),
+  JSON.stringify({ type: 'assistant', uuid: 'prompt-end', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { model: 'claude-backlog', role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' } }),
+].join('\n') + '\n');
+let promptScanned = 0;
 for (let call = 0; call < 20; call += 1) {
-  const scanned = (await claudeTranscriptTurnAuthorityResult(opaqueTranscript)).scannedBytes;
-  opaqueScanned += scanned;
+  const scanned = (await claudeTranscriptTurnAuthorityResult(promptTranscript)).scannedBytes;
+  promptScanned += scanned;
   if (scanned === 0) break;
 }
-const opaqueRow = (await adapter.discoverSessions()).find((row) => row.id === Buffer.from(opaqueTranscript).toString('base64url'));
-check('a title the projection cannot bound stays unpublished, even with a custom title after it',
-  !!opaqueRow && !opaqueRow.title && opaqueRow.titlePending === true, JSON.stringify(opaqueRow));
+const largeRecordIds = [imageTranscript, promptTranscript].map((path) => Buffer.from(path).toString('base64url'));
+let largeRecordRows: any[] = [];
+for (let sweep = 0; sweep < 20; sweep += 1) {
+  const swept = await adapter.discoverSessions();
+  largeRecordRows = largeRecordIds.map((id) => swept.find((row) => row.id === id));
+  if (largeRecordRows[0] && !largeRecordRows[0].titlePending) break;
+}
+check('an image the Read tool returned, over 1 MiB, does not take the session\'s title away',
+  largeRecordRows[0]?.title === 'Written after the image' && !largeRecordRows[0]?.titlePending, JSON.stringify(largeRecordRows[0]));
+check('a record over 1 MiB that can hold a prompt still leaves the title unpublished, as before',
+  !!largeRecordRows[1] && !largeRecordRows[1].title && largeRecordRows[1].titlePending === true, JSON.stringify(largeRecordRows[1]));
 check('  and the title pass leaves the rest of that transcript unread',
-  opaqueScanned < 3 * 1024 * 1024, `scanned=${opaqueScanned} of ${statSync(opaqueTranscript).size}`);
+  promptScanned < statSync(promptTranscript).size, `scanned=${promptScanned} of ${statSync(promptTranscript).size}`);
 
 // One tail read serves three facts with three windows. The newest model and a later timestamp sit
 // between 256 and 512 KiB from the end, a background launch with them, and the last 256 KiB hold

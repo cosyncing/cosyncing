@@ -43,7 +43,7 @@
  *    bounded depth-2 walk in {@link claudeSubagentTranscripts}. The main file shows just the Agent
  *    tool call/result.
  */
-import { sessionPromptPreview, isSessionInstruction, TitleRecordProjection } from '@cosyncing/adapter-api';
+import { sessionPromptPreview, isSessionInstruction, TitleRecordProjection, type TitleRecordProjectionResult } from '@cosyncing/adapter-api';
 
 import { homedir } from 'node:os';
 import {
@@ -8623,7 +8623,7 @@ interface ClaudeTurnAuthorityEntry {
 
 type ClaudeAuthorityTail =
   | { kind: 'complete' }
-  | { kind: 'partial'; start: number; projection?: TitleRecordProjection }
+  | { kind: 'partial'; start: number; projection?: ClaudeTitleRecordProjection }
   | { kind: 'opaque' };
 
 const claudeTurnAuthorityCache = new Map<string, ClaudeTurnAuthorityEntry>();
@@ -8904,8 +8904,8 @@ async function scanClaudeTranscriptTurnAuthorityResult(
 
 /**
  * Close the title backlog of a transcript whose title is opaque: a record the title projection could
- * not bound (a record over 1 MiB with a long string in a field that is not text, such as a pasted
- * image's base64 copy in `toolUseResult`).
+ * not bound (a record over 1 MiB with a long string in a field that is not text) and that is not one
+ * of the kinds the title rules never read a title from (see {@link ClaudeRecordKindScan}).
  *
  * Nothing later in the backlog can change what the row shows. `titleOpaque` is never cleared for
  * this entry (a replaced or rewritten source starts a new one), and while it is set no title is
@@ -9203,11 +9203,13 @@ async function scanClaudeAuthorityRange(
     const start = cached.tail.kind === 'partial' && !cached.tail.projection ? cached.tail.start : cached.processedSize;
     let pos = start;
     let recordStart = cached.tail.kind === 'partial' ? cached.tail.start : start;
+    const newProjection = (): ClaudeTitleRecordProjection => new ClaudeTitleRecordProjection(!!options.titleFactsOnly);
     let projection = cached.tail.kind === 'partial' && cached.tail.projection
-      ? cached.tail.projection.clone() : new TitleRecordProjection();
+      ? cached.tail.projection.clone() : newProjection();
     let skippingOversized = cached.tail.kind === 'opaque';
     let boundedReason: ClaudeTurnAuthorityFallbackReason | undefined;
     let titleSettledAt: number | undefined;
+    let reproject: { from: number; handledThrough: number } | undefined;
 
     const scanEnd = Math.min(st.size, options.end ?? st.size);
     // One read buffer for the whole pass. Every fragment below is copied out of it (the projection
@@ -9227,12 +9229,19 @@ async function scanClaudeAuthorityRange(
       options.signal?.throwIfAborted();
       return now() > deadline;
     };
+    // The current record's first bytes, read again for the scan of its kind (see
+    // `ClaudeTitleRecordProjection`).
+    const source = fd;
+    const readRecordStart = (length: number): Buffer | undefined => {
+      const head = Buffer.allocUnsafe(length);
+      try { return readSync(source, head, 0, length, recordStart) === length ? head : undefined; } catch { return undefined; }
+    };
     // Feed bytes starting at file offset `at` to the projection, one authority chunk at a time.
     // Returns the offset reached if a checkpoint's deadline stopped it partway.
     const feedProjection = async (bytes: Buffer, at: number): Promise<number | undefined> => {
       for (let start = 0; start < bytes.length; start += CLAUDE_TURN_AUTHORITY_CHUNK_BYTES) {
         const end = Math.min(bytes.length, start + CLAUDE_TURN_AUTHORITY_CHUNK_BYTES);
-        projection.append(bytes.subarray(start, end));
+        projection.append(bytes.subarray(start, end), readRecordStart);
         if (await titleCheckpointExpired(at + end)) return at + end;
       }
       return undefined;
@@ -9277,24 +9286,33 @@ async function scanClaudeAuthorityRange(
           stoppedAt = await feedProjection(fragment, pos + segmentStart);
           if (stoppedAt !== undefined) break;
           const projected = projection.finish();
-          if (projected.kind === 'opaque') {
-            titleOpaque = true;
-            fallbackReason = 'record-limit';
-            candidateAuthoritative = false;
-            candidateContinuationOpenedAt = cached.continuationOpenedAt;
+          if (!projected) {
+            // Left unprojected as a kind with no title (only in a title-only pass). The whole record
+            // is that kind: nothing to read. It turned out to be another: read it again, projected.
+            if (!projection.neverTitleSource()) {
+              reproject = { from: recordStart, handledThrough: pos + newline + 1 };
+              break;
+            }
+          } else {
+            if (projected.kind === 'opaque') {
+              if (!projection.neverTitleSource()) titleOpaque = true;
+              fallbackReason = 'record-limit';
+              candidateAuthoritative = false;
+              candidateContinuationOpenedAt = cached.continuationOpenedAt;
+            }
+            const next = claudeRowTurnState(projected.kind === 'record' ? projected.value : undefined);
+            observeClaudeTitles(next.line, titleFacts, recordStart);
+            if (next.authority) {
+              candidateAuthority = next.authority;
+              candidateAuthoritative = true;
+            }
+            candidateContinuationOpenedAt = applyClaudeContinuationTransition(
+              candidateContinuationOpenedAt,
+              next.continuationTransition,
+            );
           }
-          const next = claudeRowTurnState(projected.kind === 'record' ? projected.value : undefined);
-          observeClaudeTitles(next.line, titleFacts, recordStart);
-          if (next.authority) {
-            candidateAuthority = next.authority;
-            candidateAuthoritative = true;
-          }
-          candidateContinuationOpenedAt = applyClaudeContinuationTransition(
-            candidateContinuationOpenedAt,
-            next.continuationTransition,
-          );
         }
-        projection = new TitleRecordProjection();
+        projection = newProjection();
         segmentStart = newline + 1;
         recordStart = pos + segmentStart;
         // An opaque title is final, so the rest of a title-only pass is left unread; the caller
@@ -9312,6 +9330,14 @@ async function scanClaudeAuthorityRange(
         scannedBytes -= pos + len - titleSettledAt;
         pos = titleSettledAt;
         break;
+      }
+      if (reproject) {
+        scannedBytes -= pos + len - reproject.handledThrough;
+        pos = reproject.from;
+        recordStart = reproject.from;
+        projection = new ClaudeTitleRecordProjection(false, true);
+        reproject = undefined;
+        continue;
       }
       if (stoppedAt === undefined) {
         const trailing = chunk.subarray(segmentStart);
@@ -9332,13 +9358,14 @@ async function scanClaudeAuthorityRange(
     }
 
     if (!boundedReason && !skippingOversized && projection.bytes > 0) {
+      // An unfinished record: one whose kind so far has no title leaves that to its newline.
       const projected = projection.finish();
-      if (projected.kind === 'opaque') titleOpaque = true;
-      if (projected.kind !== 'record' && projection.bytes > CLAUDE_TURN_AUTHORITY_MAX_RECORD_BYTES) {
+      if (projected?.kind === 'opaque' && !projection.neverTitleSourceSoFar()) titleOpaque = true;
+      if (projected?.kind !== 'record' && projection.bytes > CLAUDE_TURN_AUTHORITY_MAX_RECORD_BYTES) {
         candidateAuthoritative = false;
         fallbackReason = 'record-limit';
       }
-      const trailing = claudeRowTurnState(projected.kind === 'record' ? projected.value : undefined);
+      const trailing = claudeRowTurnState(projected?.kind === 'record' ? projected.value : undefined);
       if (trailing.authority) {
         candidateAuthority = trailing.authority;
         candidateAuthoritative = true;
@@ -9351,7 +9378,7 @@ async function scanClaudeAuthorityRange(
 
     let tail: ClaudeAuthorityTail;
     if (skippingOversized) tail = { kind: 'opaque' };
-    else if (projection.bytes > 0) tail = { kind: 'partial', start: recordStart, projection };
+    else if (projection.bytes > 0 || projection.readAgain) tail = { kind: 'partial', start: recordStart, projection };
     else tail = { kind: 'complete' };
     if (boundedReason) fallbackReason = boundedReason;
     else if (skippingOversized) fallbackReason = 'record-limit';
@@ -9462,6 +9489,305 @@ function claudeRecordMayCarryTitle(
 ): boolean {
   if (facts.firstPromptOffset === undefined || recordStart < facts.firstPromptOffset) return true;
   return markers.some((at) => at >= from && at < to);
+}
+
+/** Past this size the title projection reads a record character by character; up to it, the
+ *  projection holds the record and parses it whole (adapter-api `TitleRecordProjection`). */
+const CLAUDE_TITLE_PROJECTION_WHOLE_BYTES = 1024 * 1024;
+/** Longest key or value {@link ClaudeRecordKindScan} keeps; longer ones are none of the names it
+ *  compares. */
+const CLAUDE_RECORD_KIND_NAME_BYTES = 32;
+
+interface ClaudeRecordKindFrame {
+  array: boolean;
+  /** Where the container sits, for the containers the kind depends on. */
+  role?: 'root' | 'message' | 'content' | 'part';
+  /** The object's current key, kept only for a container with a role. */
+  key?: string;
+}
+
+/**
+ * Whether one transcript record is a kind the title rules never read a title from. A title comes
+ * only from a `custom-title` or `ai-title` record or from the text parts of a `user` record (see
+ * {@link observeClaudeTitles}), so these kinds can never be one:
+ * - `assistant` records;
+ * - `attachment` records (context Claude Code attaches, such as a file's content);
+ * - `user` records whose `message.content` is only `tool_result` parts: a tool's result, such as an
+ *   image the Read tool returned or a background task's output.
+ * Such a record that the title projection cannot bound does not make the title opaque; any other
+ * record, however large, keeps the projection's rules.
+ *
+ * Read from the bytes as they stream past, following the JSON only as deep as
+ * `message.content[].type` and crossing each string with a search for its closing quote. Exact for
+ * valid JSON; a repeated or escaped name it compares answers "no". Invalid JSON carries no title
+ * whatever the answer.
+ */
+class ClaudeRecordKindScan {
+  private frames: ClaudeRecordKindFrame[] = [];
+  private started = false;
+  private closed = false;
+  private unsure = false;
+  private expectKey = false;
+  private valuePending = false;
+  private inString = false;
+  private escapeNext = false;
+  private stringIsKey = false;
+  private capture: 'key' | 'type' | 'part-type' | undefined;
+  private captured = '';
+  private capturedEscaped = false;
+  private capturedLong = false;
+  private typeCount = 0;
+  private type: string | undefined;
+  private messageCount = 0;
+  private messageIsObject = false;
+  private contentCount = 0;
+  private contentIsArray = false;
+  private parts = 0;
+  private toolResultParts = 0;
+  private partOpen = false;
+  private partTypeCount = 0;
+  private partType: string | undefined;
+
+  clone(): ClaudeRecordKindScan {
+    const copy = new ClaudeRecordKindScan();
+    Object.assign(copy, this);
+    copy.frames = this.frames.map((frame) => ({ ...frame }));
+    return copy;
+  }
+
+  /** The whole record has been seen. */
+  neverTitleSource(): boolean {
+    return this.closed && this.kindSoFar();
+  }
+
+  /** Part of the record has been seen, and all of it fits one of those kinds. */
+  neverTitleSourceSoFar(): boolean {
+    if (!this.kindSoFar()) return false;
+    if (this.type !== 'user') return true;
+    // A tool result's content is still open: the part being read must already be named one.
+    return !this.partOpen || (this.partTypeCount === 1 && this.partType === 'tool_result');
+  }
+
+  private kindSoFar(): boolean {
+    if (this.unsure || this.typeCount !== 1) return false;
+    if (this.type === 'assistant' || this.type === 'attachment') return true;
+    const finishedParts = this.parts - (this.partOpen ? 1 : 0);
+    return this.type === 'user' && this.messageCount === 1 && this.messageIsObject
+      && this.contentCount === 1 && this.contentIsArray && this.parts > 0
+      && this.toolResultParts === finishedParts;
+  }
+
+  append(bytes: Buffer): void {
+    let index = 0;
+    while (index < bytes.length && !this.unsure) {
+      if (this.inString) {
+        index = this.crossString(bytes, index);
+        continue;
+      }
+      const byte = bytes[index]!;
+      index += 1;
+      if (byte === 0x20 || byte === 0x0a || byte === 0x0d || byte === 0x09) continue;
+      // Anything after the record's closing brace is not one record.
+      if (this.closed) { this.unsure = true; return; }
+      if (byte === 0x22) this.openString();
+      else if (byte === 0x7b || byte === 0x5b) this.openContainer(byte === 0x5b);
+      else if (byte === 0x7d || byte === 0x5d) this.closeContainer();
+      else if (byte === 0x3a) this.valuePending = true;
+      else if (byte === 0x2c) {
+        if (this.frames.at(-1)?.array) this.valuePending = true;
+        else this.expectKey = true;
+      } else if (!this.started) {
+        this.unsure = true;
+      } else if (this.valuePending) {
+        // The first byte of a number, `true`, `false` or `null`.
+        this.value(false);
+      }
+    }
+  }
+
+  /** A value starts in the innermost container; returns the role of a container it opens. */
+  private value(container: boolean, array = false): ClaudeRecordKindFrame['role'] {
+    this.valuePending = false;
+    const frame = this.frames.at(-1);
+    if (!frame) return undefined;
+    if (frame.array) {
+      if (frame.role !== 'content') return undefined;
+      this.parts += 1;
+      if (!container || array) return undefined;
+      this.partOpen = true;
+      this.partTypeCount = 0;
+      this.partType = undefined;
+      return 'part';
+    }
+    if (frame.role === 'root' && frame.key === 'type') {
+      this.typeCount += 1;
+      this.type = undefined;
+      if (!container && this.inString) this.capture = 'type';
+    } else if (frame.role === 'root' && frame.key === 'message') {
+      this.messageCount += 1;
+      this.messageIsObject = container && !array;
+      if (this.messageIsObject) return 'message';
+    } else if (frame.role === 'message' && frame.key === 'content') {
+      this.contentCount += 1;
+      this.contentIsArray = container && array;
+      if (this.contentIsArray) return 'content';
+    } else if (frame.role === 'part' && frame.key === 'type') {
+      this.partTypeCount += 1;
+      this.partType = undefined;
+      if (!container && this.inString) this.capture = 'part-type';
+    }
+    return undefined;
+  }
+
+  private openContainer(array: boolean): void {
+    let role: ClaudeRecordKindFrame['role'] = undefined;
+    if (!this.started) {
+      this.started = true;
+      if (array) { this.unsure = true; return; }
+      role = 'root';
+    } else if (this.valuePending) {
+      role = this.value(true, array);
+    }
+    this.frames.push({ array, ...(role ? { role } : {}) });
+    this.expectKey = !array;
+    this.valuePending = array;
+  }
+
+  private closeContainer(): void {
+    const frame = this.frames.pop();
+    if (!frame) { this.unsure = true; return; }
+    if (frame.role === 'part') {
+      this.partOpen = false;
+      if (this.partTypeCount === 1 && this.partType === 'tool_result') this.toolResultParts += 1;
+    }
+    if (this.frames.length === 0) this.closed = true;
+    this.expectKey = false;
+    this.valuePending = false;
+  }
+
+  private openString(): void {
+    this.inString = true;
+    this.escapeNext = false;
+    this.captured = '';
+    this.capturedEscaped = false;
+    this.capturedLong = false;
+    this.capture = undefined;
+    if (!this.started) { this.unsure = true; return; }
+    if (this.expectKey) {
+      this.stringIsKey = true;
+      this.expectKey = false;
+      if (this.frames.at(-1)?.role) this.capture = 'key';
+      return;
+    }
+    this.stringIsKey = false;
+    if (this.valuePending) this.value(false);
+  }
+
+  /** Reads string bytes from `from`; returns the index after the closing quote, or the end. */
+  private crossString(bytes: Buffer, from: number): number {
+    let at = from;
+    let escaped = this.escapeNext;
+    for (;;) {
+      const quote = bytes.indexOf(0x22, at);
+      const stop = quote < 0 ? bytes.length : quote;
+      let backslashes = 0;
+      while (stop - backslashes > at && bytes[stop - backslashes - 1] === 0x5c) backslashes += 1;
+      // The byte at `stop` is escaped by an odd run of backslashes before it; a run reaching back to
+      // `at` continues an escape left open there.
+      const stopEscaped = (backslashes + (escaped && backslashes === stop - at ? 1 : 0)) % 2 === 1;
+      if (this.capture) this.keep(bytes, at, quote < 0 ? stop : stop + (stopEscaped ? 1 : 0));
+      if (quote < 0) { this.escapeNext = stopEscaped; return bytes.length; }
+      if (stopEscaped) { at = stop + 1; escaped = false; continue; }
+      this.escapeNext = false;
+      this.closeString();
+      return stop + 1;
+    }
+  }
+
+  private keep(bytes: Buffer, from: number, to: number): void {
+    if (this.capturedLong || to <= from) return;
+    const part = bytes.subarray(from, to);
+    if (part.includes(0x5c)) this.capturedEscaped = true;
+    if (this.captured.length + part.length > CLAUDE_RECORD_KIND_NAME_BYTES) { this.capturedLong = true; return; }
+    this.captured += part.toString('latin1');
+  }
+
+  private closeString(): void {
+    this.inString = false;
+    const plain = !this.capturedEscaped && !this.capturedLong;
+    const text = plain ? this.captured : undefined;
+    if (this.stringIsKey) {
+      const frame = this.frames.at(-1);
+      if (frame?.role) {
+        // An escaped key could decode to one of the names compared.
+        if (this.capturedEscaped) this.unsure = true;
+        frame.key = text ?? '';
+      }
+    } else if (this.capture === 'type') this.type = text;
+    else if (this.capture === 'part-type') this.partType = text;
+    this.capture = undefined;
+  }
+}
+
+/**
+ * The title projection of one record, and the scan of its kind ({@link ClaudeRecordKindScan}) once
+ * it is past the size the projection holds whole; only such a record can be opaque. The scan then
+ * reads the record's start again from the source, so smaller records cost nothing more.
+ *
+ * In a title-only pass, a record whose kind so far is one with no title stops being projected there:
+ * reading such records character by character (most often an image the Read tool returned) was most
+ * of the cold title pass. When the rest of the record shows another kind, the pass reads it again
+ * from its start, projected.
+ */
+class ClaudeTitleRecordProjection {
+  bytes = 0;
+  private projection: TitleRecordProjection | undefined = new TitleRecordProjection();
+  private kind: ClaudeRecordKindScan | undefined;
+  private kindUnread = false;
+
+  /** `readAgain`: the record is being read again from its start, so it is kept as a partial
+   *  record even before its first byte, or a bound reached right there would start it over. */
+  constructor(private readonly mayStopProjecting: boolean, readonly readAgain = false) {}
+
+  /** A failed source validation must not mutate a retained partial record. */
+  clone(): ClaudeTitleRecordProjection {
+    const copy = new ClaudeTitleRecordProjection(this.mayStopProjecting, this.readAgain);
+    copy.bytes = this.bytes;
+    copy.projection = this.projection?.clone();
+    copy.kind = this.kind?.clone();
+    copy.kindUnread = this.kindUnread;
+    return copy;
+  }
+
+  /** `readStart(length)` reads the record's first `length` bytes from the source again. */
+  append(fragment: Buffer, readStart: (length: number) => Buffer | undefined): void {
+    if (this.bytes + fragment.length > CLAUDE_TITLE_PROJECTION_WHOLE_BYTES && !this.kindUnread) {
+      if (!this.kind) {
+        const start = this.bytes > 0 ? readStart(this.bytes) : Buffer.alloc(0);
+        if (start) {
+          this.kind = new ClaudeRecordKindScan();
+          this.kind.append(start);
+        } else this.kindUnread = true;
+      }
+      this.kind?.append(fragment);
+      if (this.projection && this.mayStopProjecting && this.kind?.neverTitleSourceSoFar()) this.projection = undefined;
+    }
+    this.bytes += fragment.length;
+    this.projection?.append(fragment);
+  }
+
+  /** Undefined once the record is no longer projected. */
+  finish(): TitleRecordProjectionResult | undefined {
+    return this.projection?.finish();
+  }
+
+  neverTitleSource(): boolean {
+    return this.kind?.neverTitleSource() ?? false;
+  }
+
+  neverTitleSourceSoFar(): boolean {
+    return this.kind?.neverTitleSourceSoFar() ?? false;
+  }
 }
 
 function claudeRecordTurnAuthority(
