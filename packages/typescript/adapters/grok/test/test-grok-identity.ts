@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 export {};
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentMessage } from '@cosyncing/adapter-api';
@@ -16,7 +16,8 @@ import {
   discoverGrokStore,
   grokHistorySourceIdentity,
 } from '../src/store.ts';
-import { writeFakeGrokBinary } from './fixtures/tree.ts';
+import { GROK_VERSION_FAILURE_TTL_MS, GROK_VERSION_SUCCESS_TTL_MS } from '../src/version.ts';
+import { buildGrokFixtureTree, writeFakeGrokBinary } from './fixtures/tree.ts';
 
 const results: Array<{ name: string; ok: boolean; detail: string }> = [];
 function check(name: string, ok: boolean, detail = ''): void {
@@ -833,6 +834,63 @@ try {
   }
 
   // 1.0.13 and a build newer than any measured one qualify: conformance C16 (banner-polluted current, newer).
+
+  // The roster reads the version gate from a cache keyed on the binary's file identity, so a
+  // sweep does not start `grok --version` (about a second) every time. Every write path still
+  // asks the binary now, and what it learns is what the next row shows.
+  {
+    const tree = buildGrokFixtureTree();
+    try {
+      const gateFake = writeFakeGrokBinary(join(root, 'gate-bin'), tree.root);
+      let gateClock = Date.parse('2026-12-02T00:00:00.000Z');
+      const gateAdapter = new GrokAdapter({ command: gateFake.path, env: gateFake.env, now: () => gateClock });
+      const probes = () => gateFake.events().filter((event) => event.kind === 'version-probe').length;
+      const qualifiedRow = async (): Promise<boolean | undefined> => {
+        const row = (await gateAdapter.discoverSessions()).find((candidate) => candidate.id === tree.id);
+        const reason = row?.control?.drive.reason ?? '';
+        return row === undefined ? undefined : !reason.includes('requires Grok Build');
+      };
+
+      const [first, second] = await Promise.all([qualifiedRow(), qualifiedRow()]);
+      check('two concurrent sweeps share one version probe',
+        first === true && second === true && probes() === 1, JSON.stringify({ first, second, probes: probes() }));
+      gateClock += GROK_VERSION_SUCCESS_TTL_MS - 1;
+      const withinHour = await qualifiedRow();
+      check('an unchanged binary is not probed again by the roster inside the hour',
+        withinHour === true && probes() === 1, JSON.stringify({ withinHour, probes: probes() }));
+      gateClock += 1;
+      await qualifiedRow();
+      check('and is probed again once the hour has passed', probes() === 2, JSON.stringify({ probes: probes() }));
+
+      // A self-update rewrites the binary: a new mtime is a new identity, read at once.
+      gateFake.setVersion('1.0.12');
+      const rewrittenAt = new Date(gateClock + 1_000);
+      utimesSync(gateFake.path, rewrittenAt, rewrittenAt);
+      const belowFloor = await qualifiedRow();
+      check('a rewritten binary is probed again at once, and a build below the floor shows on the row',
+        belowFloor === false && probes() === 3, JSON.stringify({ belowFloor, probes: probes() }));
+      gateFake.setVersion('1.0.13');
+      gateClock += GROK_VERSION_FAILURE_TTL_MS - 1;
+      const stillRefused = await qualifiedRow();
+      check('a refused version is not re-probed by the roster inside its failure window',
+        stillRefused === false && probes() === 3, JSON.stringify({ stillRefused, probes: probes() }));
+      gateClock += 1;
+      const requalified = await qualifiedRow();
+      check('and is probed again once that window has passed',
+        requalified === true && probes() === 4, JSON.stringify({ requalified, probes: probes() }));
+
+      // A write path asks now, whatever the roster holds, and the row follows what it learned.
+      gateFake.setVersion('1.0.12');
+      const modes = await gateAdapter.listModes();
+      check('a write path probes the binary even while the roster answer is fresh',
+        modes.length === 0 && probes() === 5, JSON.stringify({ modes: modes.length, probes: probes() }));
+      const followed = await qualifiedRow();
+      check('and the next row shows what that probe learned, without another probe',
+        followed === false && probes() === 5, JSON.stringify({ followed, probes: probes() }));
+    } finally {
+      tree.cleanup();
+    }
+  }
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

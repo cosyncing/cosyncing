@@ -80,7 +80,7 @@ import {
   grokStoreRoot,
   type GrokStoredSession,
 } from './store.ts';
-import { grokBinaryMatchesVerifiedVersion, grokChildEnv } from './version.ts';
+import { GrokVersionGate, grokChildEnv } from './version.ts';
 
 export const GROK_CAPABILITIES: AgentCapabilities = Object.freeze({
   integrationKind: 'acp-stdio',
@@ -302,6 +302,7 @@ export class GrokAdapter implements AgentBackend {
   private cachedModels?: ModelOption[];
   private authReadiness?: { checkedAt: number; ready: boolean };
   private readonly now: () => number;
+  private readonly versionGate: GrokVersionGate;
 
   constructor(options: GrokAdapterOptions = {}) {
     this.capabilities = GROK_CAPABILITIES;
@@ -309,6 +310,7 @@ export class GrokAdapter implements AgentBackend {
     this.env = options.env ?? process.env;
     this.command = options.command ?? (this.env.COSYNCING_GROK_BIN?.trim() || 'grok');
     this.root = grokStoreRoot(this.env, options.homeDir);
+    this.versionGate = new GrokVersionGate(this.command, this.env, this.now);
     if (options.requestTimeoutMs !== undefined) this.requestTimeoutMs = options.requestTimeoutMs;
     if (options.authMethodId) this.authMethodId = options.authMethodId;
     if (options.resolveStoredDriveState) this.resolveStoredDriveState = options.resolveStoredDriveState;
@@ -332,7 +334,9 @@ export class GrokAdapter implements AgentBackend {
   }
 
   async discoverSessions(options?: { updatedAfter?: number; signal?: AbortSignal }): Promise<SessionInfo[]> {
-    const candidateEnabled = await this.hasPinnedBinaryVersion();
+    // The roster's cached read: it only decides how a row describes Drive, and
+    // every write path below asks the binary afresh before it acts.
+    const candidateEnabled = await this.versionGate.forRoster();
     // Batched, not fanned out over every row at once: each element below opens
     // the session's `updates.jsonl` for its boundary, so an unbounded map is one
     // simultaneous fd per discovered session inside a process already running
@@ -591,7 +595,12 @@ export class GrokAdapter implements AgentBackend {
       && !storedBoundaryValid && !activeDrive) {
       this.invalidateDriveEligibility(session.id);
     }
-    const eligible = await this.hasPinnedBinaryVersion() && !isSubagent
+    // One read per attach. An Observe attach describes Drive the way the roster
+    // row does, so it shares the roster's read; a Resume asks the binary now.
+    const pinned = mode === 'observe'
+      ? await this.versionGate.forRoster()
+      : await this.hasPinnedBinaryVersion();
+    const eligible = pinned && !isSubagent
       && (activeDrive || this.driveEligible.has(sessionId) || storedBoundaryValid);
     const sharedTerminalSummaries = !isSubagent && (activeDrive || storedBoundaryValid)
       ? this.sessionTerminalSummaries(
@@ -601,7 +610,7 @@ export class GrokAdapter implements AgentBackend {
         )
       : undefined;
     if (mode === 'observe') {
-      const info = sessionInfo(session, false, eligible, 'observe', await this.hasPinnedBinaryVersion());
+      const info = sessionInfo(session, false, eligible, 'observe', pinned);
       const selectedModel = isSubagent ? undefined
         : this.driveModels.get(sessionId)
           ?? preserveModelLabel(session.currentModel, stored?.currentModel);
@@ -626,7 +635,7 @@ export class GrokAdapter implements AgentBackend {
     }
     if (mode !== 'resume') throw new Error(`Grok does not support ${mode} attach.`);
     if (!eligible) throw new NativeSessionUnresumableError('Grok Drive is limited to sessions created by this broker installation; Observe remains available.');
-    if (!await this.hasPinnedBinaryVersion()) throw new NativeSessionUnresumableError(`Grok Resume requires Grok Build ${GROK_MINIMUM_SUPPORTED_VERSION} or newer.`);
+    if (!pinned) throw new NativeSessionUnresumableError(`Grok Resume requires Grok Build ${GROK_MINIMUM_SUPPORTED_VERSION} or newer.`);
     if (this.drivenSessions.get(sessionId)?.driving || this.pendingDriveOpens.has(sessionId)) {
       throw new NativeSessionUnresumableError('Grok already has a Drive owner; join the existing broker connection instead of opening another child.');
     }
@@ -708,8 +717,9 @@ export class GrokAdapter implements AgentBackend {
   isDriving(sessionId: string): boolean { return this.drivenSessions.get(sessionId)?.driving === true; }
   driveConnection(sessionId: string): GrokDriveConnection | undefined { return this.drivenSessions.get(sessionId); }
 
+  /** Asked of the binary now, for a decision that writes or starts a child. */
   private hasPinnedBinaryVersion(): Promise<boolean> {
-    return grokBinaryMatchesVerifiedVersion(this.command, this.env);
+    return this.versionGate.fresh();
   }
 
   private invalidateDriveEligibility(sessionId: string): void {
