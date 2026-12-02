@@ -839,15 +839,22 @@ async function sendEvent($, sessionId, kind, payload) {
  */
 async function reportUsage($) {
   if (state.disabled || state.retired || state.spawned || state.refusedForGood) return;
+  // The session the reading is asked for. A `/clear` or a resume while the build answers re-issues
+  // the id, and the answer could then be either session's: it is dropped, and the new session's
+  // registration asks again.
+  const sessionId = state.sessionId;
+  if (!sessionId) return;
   let usage = null;
   try {
     usage = await $.session.usage();
   } catch (error) {
-    log($, 'usage unavailable: ' + String(error.message || error));
+    // Started with `void`, so nothing here may throw: a rejection with no value has no `message`.
+    log($, 'usage unavailable: ' + String((error && error.message) || error));
     return;
   }
+  if (state.sessionId !== sessionId) return;
   const reading = usageReading(usage);
-  if (reading) report($, 'context.usage', undefined, reading);
+  if (reading) report($, 'context.usage', undefined, reading, sessionId);
 }
 
 /** The most a window or a count may be: well past any model's window, short of nonsense. */
