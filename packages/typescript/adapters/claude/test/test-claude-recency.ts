@@ -340,6 +340,46 @@ try {
 } catch (error) { cancelled = (error as Error).name === 'AbortError'; }
 check('discovery cancellation interrupts a yielded title scan on its last transcript', cancellation.signal.aborted && cancelled);
 
+// A store whose `agents --json` never answers is killed after 2 s. The stores before it are read
+// while it runs, and once it has failed, the next sweep takes the empty answer that failure gave
+// instead of waiting for it again; its rows are the same either way.
+const hungConfigDir = join(ROOT, 'hung-claude');
+const hungProjectDir = join(hungConfigDir, 'projects', '-tmp-ca-hung');
+mkdirSync(hungProjectDir, { recursive: true });
+const hungTranscript = join(hungProjectDir, '15151515-1111-4222-8333-151515151515.jsonl');
+writeFileSync(hungTranscript, JSON.stringify({ type: 'user', uuid: 'hung-user', cwd, timestamp: '2026-07-06T09:00:00.000Z', message: { content: 'Hung probe prompt' } }) + '\n');
+const hungWrapper = join(wrapperBinDir, 'claude-hungprobe');
+writeFileSync(
+  hungWrapper,
+  `#!/usr/bin/env bash
+export CLAUDE_CONFIG_DIR="${hungConfigDir}"
+if [ "$1" = "agents" ] && [ "$2" = "--json" ]; then
+  exec sleep 30
+fi
+exec claude "$@"
+`,
+);
+chmodSync(hungWrapper, 0o755);
+const hungId = Buffer.from(hungTranscript).toString('base64url');
+const firstSweepStarted = performance.now();
+// Set from a callback, so held in an object: a `let` would stay narrowed to undefined here.
+const firstDecode: { ms?: number } = {};
+const hungFirst = (await adapter.discoverSessions({ onWork: (work) => {
+  if (work.kind === 'decode-file' && firstDecode.ms === undefined && work.source.startsWith(projectDir)) {
+    firstDecode.ms = performance.now() - firstSweepStarted;
+  }
+} })).find((row) => row.id === hungId);
+const firstSweepMs = performance.now() - firstSweepStarted;
+const secondSweepStarted = performance.now();
+const hungSecond = (await adapter.discoverSessions()).find((row) => row.id === hungId);
+const secondSweepMs = performance.now() - secondSweepStarted;
+check('a hung agents probe does not hold back the transcripts of the stores before it',
+  firstDecode.ms !== undefined && firstDecode.ms < 1200, `firstDecodeMs=${firstDecode.ms} sweepMs=${firstSweepMs}`);
+check('  the next sweep does not wait for it again',
+  secondSweepMs < firstSweepMs - 1000, `first=${Math.round(firstSweepMs)} second=${Math.round(secondSweepMs)}`);
+check('  and its store\'s rows are the same in both sweeps',
+  !!hungFirst && hungFirst.status === 'idle' && JSON.stringify(hungFirst) === JSON.stringify(hungSecond), JSON.stringify([hungFirst, hungSecond]));
+
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed} passed, ${failed} failed`);
 // Every suite that calls `discoverSessions()` and then `process.exit()` opens the

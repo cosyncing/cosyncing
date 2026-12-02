@@ -1601,9 +1601,10 @@ export class ClaudeAdapter implements AgentBackend {
     // Seven configured stores each pay a bounded first `agents --json` probe.
     // Awaiting those probes one store at a time consumed the complete 20s
     // roster budget before transcript projection began. Run independent reads
-    // in a bounded pool and retain their input order.
-    const liveByStore = await readClaudeStoreStatuses(stores, liveStatusByStore);
-    throwIfClaudeDiscoveryAborted(options?.signal);
+    // in a bounded pool and retain their input order. Each store waits only for
+    // its own probe, so the later stores' probes run while the earlier stores'
+    // transcripts are read.
+    const liveByStore = startClaudeStoreStatuses(stores, liveStatusByStore);
     // One reading of the mod per row per tick, shared by the row and by the restatement of attached
     // sessions below. A reading is not free -- it can sweep holds, probe the pid and retire the row --
     // so two readings of one row could describe two different terminals.
@@ -1621,7 +1622,8 @@ export class ClaudeAdapter implements AgentBackend {
       const store = stores[storeIndex]!;
       throwIfClaudeDiscoveryAborted(options?.signal);
       if (!existsSync(store.projectsRoot)) continue;
-      const live = liveByStore[storeIndex]!; // per-store `<bin> agents --json` overlay (no model cost)
+      const live = await liveByStore[storeIndex]!; // per-store `<bin> agents --json` overlay (no model cost)
+      throwIfClaudeDiscoveryAborted(options?.signal);
       const incarnations = nativeIncarnations(store);
       const bridged = bridgedUuids(store); // uuids Anthropic's own remote-control owns → Drive unavailable
       const syncedSet = syncedUuids(store); // uuids with a live claude/channel bridge socket
@@ -9706,24 +9708,40 @@ export type LiveStatusMap = Map<string, { status: RawStatus; waitingFor?: string
 export type LiveStatusProbe = { ok: true; map: LiveStatusMap } | { ok: false; map: LiveStatusMap };
 const liveStatusCache = new Map<string, { at: number; map: LiveStatusMap }>();
 const liveStatusInflight = new Map<string, Promise<LiveStatusMap>>();
+/** A store whose probe has not answered yet is waited for, up to the probe's 2 s kill. While its last
+ *  probe failed less than this long ago, a sweep takes the empty map that failure gave and the next
+ *  probe runs beside it, so a CLI that hangs costs one wait instead of one per sweep (two waves of
+ *  stores, about 4 s, on every sweep before). Two roster sweeps, which start 15 s after the last one
+ *  ends, so the memory outlives the gap to the next sweep. */
+const LIVE_STATUS_FAILURE_RETRY_MS = 30_000;
+const liveStatusFailedAt = new Map<string, number>();
 
-/** Read independent store statuses concurrently, with bounded process fan-out and stable order. */
-export async function readClaudeStoreStatuses<T>(
+/**
+ * Read independent store statuses concurrently, with bounded process fan-out, and return one promise
+ * per store in input order, so a caller can use each store's status as soon as it lands while the
+ * later stores are still being read.
+ */
+export function startClaudeStoreStatuses<T>(
   stores: readonly ClaudeStore[],
   read: (store: ClaudeStore) => Promise<T>,
-): Promise<T[]> {
-  if (stores.length === 0) return [];
-  const width = Math.min(CLAUDE_STORE_STATUS_CONCURRENCY, stores.length);
-  const results = new Array<T>(stores.length);
+): Promise<T>[] {
+  const settles: { resolve: (value: T) => void; reject: (error: unknown) => void }[] = [];
+  const results = stores.map(() => new Promise<T>((resolve, reject) => { settles.push({ resolve, reject }); }));
+  // A store the caller never reaches (an aborted discovery) must not surface as an unhandled rejection.
+  for (const result of results) void result.catch(() => {});
   let nextIndex = 0;
   const worker = async (): Promise<void> => {
     while (nextIndex < stores.length) {
       const index = nextIndex;
       nextIndex += 1;
-      results[index] = await read(stores[index]!);
+      try {
+        settles[index]!.resolve(await read(stores[index]!));
+      } catch (error) {
+        settles[index]!.reject(error);
+      }
     }
   };
-  await Promise.all(Array.from({ length: width }, () => worker()));
+  for (let started = 0; started < Math.min(CLAUDE_STORE_STATUS_CONCURRENCY, stores.length); started += 1) void worker();
   return results;
 }
 
@@ -9783,6 +9801,11 @@ async function liveStatusByStore(store: ClaudeStore): Promise<LiveStatusMap> {
   const key = store.configDir;
   const hit = liveStatusCache.get(key);
   if (hit && Date.now() - hit.at < LIVE_STATUS_TTL_MS) return hit.map;
+  // What a caller takes instead of waiting: the last success (below), or, for a store without one
+  // whose last probe failed lately, the empty map that failure gave.
+  const failedAt = liveStatusFailedAt.get(key);
+  const standIn: LiveStatusMap | undefined = hit?.map
+    ?? (failedAt !== undefined && Date.now() - failedAt < LIVE_STATUS_FAILURE_RETRY_MS ? new Map() : undefined);
   const inflight = liveStatusInflight.get(key);
   // Stale-while-revalidate, for the same reason the TTL exists at all. The TTL
   // is 2500ms and a roster sweep measures ~5500ms, so a store was re-probed
@@ -9800,24 +9823,29 @@ async function liveStatusByStore(store: ClaudeStore): Promise<LiveStatusMap> {
   // attach state does not come from this map anyway: the roster overlays
   // `hub.liveSnapshot()` on top of it, and per-session status is re-derived
   // from the transcript by `claudeSessionStatus`.
-  if (inflight) return hit ? hit.map : inflight;
+  if (inflight) return standIn ?? inflight;
   const p = runAgentsJson(store)
     .then((probe) => {
       const now = Date.now();
-      if (probe.ok) liveStatusCache.set(key, { at: now, map: probe.map });
+      if (probe.ok) {
+        liveStatusCache.set(key, { at: now, map: probe.map });
+        liveStatusFailedAt.delete(key);
+      } else {
+        liveStatusFailedAt.set(key, now);
+      }
       return selectClaudeLiveStatusAfterProbe(probe, liveStatusCache.get(key), now);
     })
     .finally(() => {
       liveStatusInflight.delete(key);
     });
   liveStatusInflight.set(key, p);
-  if (hit) {
+  if (standIn) {
     // Nothing awaits `p` on this path. `runAgentsJson` resolves rather than
     // rejects even on probe failure, so this is defence and not a known throw --
     // but a `.then` that threw would otherwise surface as an unhandled rejection
     // in the broker process, from a cache refresh no caller asked to observe.
     void p.catch(() => {});
-    return hit.map;
+    return standIn;
   }
   return p;
 }
