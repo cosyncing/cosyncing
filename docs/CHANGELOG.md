@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.10.0 — 2026-12-04
+
 ### Added
 
 - Kimi Code 2.7 and newer: a shell command the agent runs in the background,
