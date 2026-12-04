@@ -43,7 +43,7 @@
  *    bounded depth-2 walk in {@link claudeSubagentTranscripts}. The main file shows just the Agent
  *    tool call/result.
  */
-import { sessionPromptPreview, isSessionInstruction, TitleRecordProjection } from '@cosyncing/adapter-api';
+import { sessionPromptPreview, isSessionInstruction, TitleRecordProjection, type TitleRecordProjectionResult } from '@cosyncing/adapter-api';
 
 import { homedir } from 'node:os';
 import {
@@ -888,8 +888,12 @@ export function claudeControl(opts: {
   driving?: boolean;
   /** Whether this store can do true-sync at all (first-party Anthropic; see {@link eligibleForChannels}). */
   channelsEligible: boolean;
+  /** Whether a workspace directory exists. Discovery passes one memo per sweep, since many rows share
+   *  a workspace; the default asks the filesystem every time. */
+  workspaceExists?: (dir: string) => boolean;
 }): SessionControlState {
   const { store, uuid, cwd, bridged, driving, channelsEligible } = opts;
+  const workspaceExists = opts.workspaceExists ?? existsSync;
   let drive: SessionDriveControl;
   if (driving) {
     drive = { state: 'driving', supported: true };
@@ -899,7 +903,7 @@ export function claudeControl(opts: {
       supported: false,
       reason: 'Under Claude Remote Control (mobile/web) — observed only, so two owners never collide.',
     };
-  } else if (cwd && !existsSync(cwd)) {
+  } else if (cwd && !workspaceExists(cwd)) {
     drive = { state: 'unavailable', supported: false, reason: 'Workspace no longer exists — cannot resume.' };
   } else {
     // A live TUI owner no longer forks the drive (issue 15a — demote, never fork): takeover attaches
@@ -1597,18 +1601,29 @@ export class ClaudeAdapter implements AgentBackend {
     // Seven configured stores each pay a bounded first `agents --json` probe.
     // Awaiting those probes one store at a time consumed the complete 20s
     // roster budget before transcript projection began. Run independent reads
-    // in a bounded pool and retain their input order.
-    const liveByStore = await readClaudeStoreStatuses(stores, liveStatusByStore);
-    throwIfClaudeDiscoveryAborted(options?.signal);
+    // in a bounded pool and retain their input order. Each store waits only for
+    // its own probe, so the later stores' probes run while the earlier stores'
+    // transcripts are read.
+    const liveByStore = startClaudeStoreStatuses(stores, liveStatusByStore);
     // One reading of the mod per row per tick, shared by the row and by the restatement of attached
     // sessions below. A reading is not free -- it can sweep holds, probe the pid and retire the row --
     // so two readings of one row could describe two different terminals.
     const modReadings = new Map<string, ClaudeModStatus | undefined>();
+    // Whether each row's workspace still exists, asked once per directory per sweep: rows share a
+    // few workspaces, and a check of a missing or slow mount is not free. The next sweep asks again,
+    // so a workspace removed or created shows there.
+    const workspaceSeen = new Map<string, boolean>();
+    const workspaceExists = (dir: string): boolean => {
+      let exists = workspaceSeen.get(dir);
+      if (exists === undefined) { exists = existsSync(dir); workspaceSeen.set(dir, exists); }
+      return exists;
+    };
     for (let storeIndex = 0; storeIndex < stores.length; storeIndex += 1) {
       const store = stores[storeIndex]!;
       throwIfClaudeDiscoveryAborted(options?.signal);
       if (!existsSync(store.projectsRoot)) continue;
-      const live = liveByStore[storeIndex]!; // per-store `<bin> agents --json` overlay (no model cost)
+      const live = await liveByStore[storeIndex]!; // per-store `<bin> agents --json` overlay (no model cost)
+      throwIfClaudeDiscoveryAborted(options?.signal);
       const incarnations = nativeIncarnations(store);
       const bridged = bridgedUuids(store); // uuids Anthropic's own remote-control owns → Drive unavailable
       const syncedSet = syncedUuids(store); // uuids with a live claude/channel bridge socket
@@ -1677,6 +1692,13 @@ export class ClaudeAdapter implements AgentBackend {
           }
           options?.onWork?.({ kind: 'decode-file', source: full });
           const { cwd, firstUserUuid, model: headModel } = readHeadInfo(full);
+          // DEPTH-2 roster lineage. Walked HERE and only here — after the cutoff `continue` above — so a
+          // windowed discovery never pays for a cold session's subagent tree, and the walk is the same
+          // bounded readdir the activity cards already do.
+          const subagents = claudeSubagentTranscripts(full);
+          // One tail read for the model, the recency below and, when a child's status will ask, the
+          // background-agent ledger (see `claudeSubagentBackground`).
+          primeClaudeTailFacts(full, subagents.some((child) => child.meta.finished !== true));
           // CURRENT model = the latest assistant turn (tail), not the model the session was BORN on
           // (head). A long-lived session started on opus-4-6 and since continued on opus-4-8 must be
           // labelled by what it runs NOW. Falls back to the head model when the tail has none yet.
@@ -1689,10 +1711,6 @@ export class ClaudeAdapter implements AgentBackend {
           const naming = cachedClaudeTitle(full);
           const title = naming.title;
           const rowId = enc(full); // base64url of the transcript path — attach re-opens the exact file (like Codex/Pi)
-          // DEPTH-2 roster lineage. Walked HERE and only here — after the cutoff `continue` above — so a
-          // windowed discovery never pays for a cold session's subagent tree, and the walk is the same
-          // bounded readdir the activity cards already do.
-          const subagents = claudeSubagentTranscripts(full);
           // A child's parentThreadId must equal the parent's PUBLISHED nativeId. A parent with children
           // and no bridge identity publishes its own session id instead; a parent with no children keeps
           // exactly the row it had before this feature.
@@ -1735,7 +1753,7 @@ export class ClaudeAdapter implements AgentBackend {
               // channel sync archived → a live socket no longer flips terminalSync.active (syncedSet dormant).
               // driving comes from the ADAPTER's registry (issue 15b) so every client's roster row shows
               // the drive, not just the client holding the resume connection.
-              return claudeControl({ store, uuid, cwd, bridged: bridged.has(uuid), driving: this.drivenSessions.has(rowId), channelsEligible: eligible });
+              return claudeControl({ store, uuid, cwd, bridged: bridged.has(uuid), driving: this.drivenSessions.has(rowId), channelsEligible: eligible, workspaceExists });
             })(),
             updatedAt: conversationTs,
           });
@@ -8605,7 +8623,7 @@ interface ClaudeTurnAuthorityEntry {
 
 type ClaudeAuthorityTail =
   | { kind: 'complete' }
-  | { kind: 'partial'; start: number; projection?: TitleRecordProjection }
+  | { kind: 'partial'; start: number; projection?: ClaudeTitleRecordProjection }
   | { kind: 'opaque' };
 
 const claudeTurnAuthorityCache = new Map<string, ClaudeTurnAuthorityEntry>();
@@ -8851,6 +8869,7 @@ async function scanClaudeTranscriptTurnAuthorityResult(
     entry.resolution = advanced.kind;
     entry.fallbackReason = advanced.kind === 'fallback' ? advanced.reason : undefined;
   }
+  settleOpaqueClaudeTitleBacklog(entry);
   const bytesLeft = (options.maxSourceBytes ?? CLAUDE_TURN_AUTHORITY_MAX_SOURCE_BYTES) - scannedBytes;
   const timeLeft = (options.maxElapsedMs ?? CLAUDE_TURN_AUTHORITY_MAX_ELAPSED_MS) - (Date.now() - started);
   if (entry.titleProcessedSize < entry.titleInitialEnd && bytesLeft > 0 && timeLeft > 0) {
@@ -8868,6 +8887,7 @@ async function scanClaudeTranscriptTurnAuthorityResult(
     entry.titleTail = advanced.tail;
     if (advanced.titleFacts) entry.titleFacts = advanced.titleFacts;
     entry.titleOpaque ||= advanced.titleOpaque;
+    settleOpaqueClaudeTitleBacklog(entry);
   }
   entry.size = st.size;
   entry.titleResolved = !entry.titleOpaque && entry.titleTail.kind === 'complete'
@@ -8880,6 +8900,23 @@ async function scanClaudeTranscriptTurnAuthorityResult(
     ? { kind: 'authority', authority: entry.authority, continuationOpenedAt: entry.continuationOpenedAt, scannedBytes }
     : { kind: 'fallback', authority: entry.authority, continuationOpenedAt: entry.continuationOpenedAt,
       reason: entry.fallbackReason ?? 'source-limit', scannedBytes };
+}
+
+/**
+ * Close the title backlog of a transcript whose title is opaque: a record the title projection could
+ * not bound (a record over 1 MiB with a long string in a field that is not text) and that is not one
+ * of the kinds the title rules never read a title from (see {@link ClaudeRecordKindScan}).
+ *
+ * Nothing later in the backlog can change what the row shows. `titleOpaque` is never cleared for
+ * this entry (a replaced or rewritten source starts a new one), and while it is set no title is
+ * published: {@link cachedClaudeTitle} keeps the title published before, or none, and the row stays
+ * pending. Reading and projecting the rest of the backlog was most of the cold title pass's cost on
+ * transcripts like these, and kept the next appends on the backlog's reduced budget.
+ */
+function settleOpaqueClaudeTitleBacklog(entry: ClaudeTurnAuthorityEntry): void {
+  if (!entry.titleOpaque) return;
+  entry.titleProcessedSize = Math.max(entry.titleProcessedSize, entry.titleInitialEnd);
+  entry.titleTail = { kind: 'complete' };
 }
 
 type ClaudeColdAuthorityScan = (
@@ -9166,18 +9203,23 @@ async function scanClaudeAuthorityRange(
     const start = cached.tail.kind === 'partial' && !cached.tail.projection ? cached.tail.start : cached.processedSize;
     let pos = start;
     let recordStart = cached.tail.kind === 'partial' ? cached.tail.start : start;
+    const newProjection = (): ClaudeTitleRecordProjection => new ClaudeTitleRecordProjection(!!options.titleFactsOnly);
     let projection = cached.tail.kind === 'partial' && cached.tail.projection
-      ? cached.tail.projection.clone() : new TitleRecordProjection();
+      ? cached.tail.projection.clone() : newProjection();
     let skippingOversized = cached.tail.kind === 'opaque';
     let boundedReason: ClaudeTurnAuthorityFallbackReason | undefined;
+    let titleSettledAt: number | undefined;
+    let reproject: { from: number; handledThrough: number } | undefined;
 
     const scanEnd = Math.min(st.size, options.end ?? st.size);
-    // One read buffer for the whole pass. Every fragment below is copied out of it (the projection
+    // One read buffer for the whole pass (grown once if a record read again needs it). Every
+    // fragment below is copied out of it (the projection
     // keeps strings, never the bytes) before the next read reuses it. A fresh zero-filled buffer per
     // chunk cost about a sixth of a cold all-history Claude leg in allocation alone. The title-only
     // pass reads larger chunks so that most records fall wholly inside one and can be skipped.
     const chunkBytes = options.titleFactsOnly ? CLAUDE_TITLE_BACKLOG_CHUNK_BYTES : CLAUDE_TURN_AUTHORITY_CHUNK_BYTES;
-    const readBuffer = Buffer.allocUnsafe(Math.max(1, Math.min(chunkBytes, scanEnd - pos)));
+    const readSizeFrom = (from: number): number => Math.max(1, Math.min(chunkBytes, scanEnd - from));
+    let readBuffer = Buffer.allocUnsafe(readSizeFrom(pos));
     // The larger title-pass reads keep the authority passes' rhythm: after every 128 KiB of the file
     // handled, parsed or skipped, a macrotask turn, an abort check and a deadline check, including
     // partway through a long record. True when the deadline has passed at `handledThrough`.
@@ -9189,12 +9231,19 @@ async function scanClaudeAuthorityRange(
       options.signal?.throwIfAborted();
       return now() > deadline;
     };
+    // The current record's first bytes, read again for the scan of its kind (see
+    // `ClaudeTitleRecordProjection`).
+    const source = fd;
+    const readRecordStart = (length: number): Buffer | undefined => {
+      const head = Buffer.allocUnsafe(length);
+      try { return readSync(source, head, 0, length, recordStart) === length ? head : undefined; } catch { return undefined; }
+    };
     // Feed bytes starting at file offset `at` to the projection, one authority chunk at a time.
     // Returns the offset reached if a checkpoint's deadline stopped it partway.
     const feedProjection = async (bytes: Buffer, at: number): Promise<number | undefined> => {
       for (let start = 0; start < bytes.length; start += CLAUDE_TURN_AUTHORITY_CHUNK_BYTES) {
         const end = Math.min(bytes.length, start + CLAUDE_TURN_AUTHORITY_CHUNK_BYTES);
-        projection.append(bytes.subarray(start, end));
+        projection.append(bytes.subarray(start, end), readRecordStart);
         if (await titleCheckpointExpired(at + end)) return at + end;
       }
       return undefined;
@@ -9231,6 +9280,7 @@ async function scanClaudeAuthorityRange(
         } else if (
           titleMarkers
           && projection.bytes === 0
+          && !projection.readAgain
           && !claudeRecordMayCarryTitle(titleMarkers, segmentStart, newline, recordStart, titleFacts)
         ) {
           // Wholly inside this chunk and provably no title fact: nothing to parse. The authority
@@ -9239,30 +9289,60 @@ async function scanClaudeAuthorityRange(
           stoppedAt = await feedProjection(fragment, pos + segmentStart);
           if (stoppedAt !== undefined) break;
           const projected = projection.finish();
-          if (projected.kind === 'opaque') {
-            titleOpaque = true;
-            fallbackReason = 'record-limit';
-            candidateAuthoritative = false;
-            candidateContinuationOpenedAt = cached.continuationOpenedAt;
+          if (!projected) {
+            // Left unprojected as a kind with no title (only in a title-only pass). The whole record
+            // is that kind: nothing to read. It turned out to be another: read it again, projected.
+            if (!projection.neverTitleSource()) {
+              reproject = { from: recordStart, handledThrough: pos + newline + 1 };
+              break;
+            }
+          } else {
+            if (projected.kind === 'opaque') {
+              if (!projection.neverTitleSource()) titleOpaque = true;
+              fallbackReason = 'record-limit';
+              candidateAuthoritative = false;
+              candidateContinuationOpenedAt = cached.continuationOpenedAt;
+            }
+            const next = claudeRowTurnState(projected.kind === 'record' ? projected.value : undefined);
+            observeClaudeTitles(next.line, titleFacts, recordStart);
+            if (next.authority) {
+              candidateAuthority = next.authority;
+              candidateAuthoritative = true;
+            }
+            candidateContinuationOpenedAt = applyClaudeContinuationTransition(
+              candidateContinuationOpenedAt,
+              next.continuationTransition,
+            );
           }
-          const next = claudeRowTurnState(projected.kind === 'record' ? projected.value : undefined);
-          observeClaudeTitles(next.line, titleFacts, recordStart);
-          if (next.authority) {
-            candidateAuthority = next.authority;
-            candidateAuthoritative = true;
-          }
-          candidateContinuationOpenedAt = applyClaudeContinuationTransition(
-            candidateContinuationOpenedAt,
-            next.continuationTransition,
-          );
         }
-        projection = new TitleRecordProjection();
+        projection = newProjection();
         segmentStart = newline + 1;
         recordStart = pos + segmentStart;
+        // An opaque title is final, so the rest of a title-only pass is left unread; the caller
+        // closes the backlog (see `settleOpaqueClaudeTitleBacklog`).
+        if (options.titleFactsOnly && titleOpaque) {
+          titleSettledAt = recordStart;
+          break;
+        }
         if (await titleCheckpointExpired(recordStart)) {
           stoppedAt = recordStart;
           break;
         }
+      }
+      if (titleSettledAt !== undefined) {
+        scannedBytes -= pos + len - titleSettledAt;
+        pos = titleSettledAt;
+        break;
+      }
+      if (reproject) {
+        scannedBytes -= pos + len - reproject.handledThrough;
+        pos = reproject.from;
+        recordStart = reproject.from;
+        projection = new ClaudeTitleRecordProjection(false, true);
+        reproject = undefined;
+        // A pass that began just before the record's end sized its reads to what was left then.
+        if (readBuffer.length < readSizeFrom(pos)) readBuffer = Buffer.allocUnsafe(readSizeFrom(pos));
+        continue;
       }
       if (stoppedAt === undefined) {
         const trailing = chunk.subarray(segmentStart);
@@ -9283,13 +9363,14 @@ async function scanClaudeAuthorityRange(
     }
 
     if (!boundedReason && !skippingOversized && projection.bytes > 0) {
+      // An unfinished record: one whose kind so far has no title leaves that to its newline.
       const projected = projection.finish();
-      if (projected.kind === 'opaque') titleOpaque = true;
-      if (projected.kind !== 'record' && projection.bytes > CLAUDE_TURN_AUTHORITY_MAX_RECORD_BYTES) {
+      if (projected?.kind === 'opaque' && !projection.neverTitleSourceSoFar()) titleOpaque = true;
+      if (projected?.kind !== 'record' && projection.bytes > CLAUDE_TURN_AUTHORITY_MAX_RECORD_BYTES) {
         candidateAuthoritative = false;
         fallbackReason = 'record-limit';
       }
-      const trailing = claudeRowTurnState(projected.kind === 'record' ? projected.value : undefined);
+      const trailing = claudeRowTurnState(projected?.kind === 'record' ? projected.value : undefined);
       if (trailing.authority) {
         candidateAuthority = trailing.authority;
         candidateAuthoritative = true;
@@ -9302,7 +9383,7 @@ async function scanClaudeAuthorityRange(
 
     let tail: ClaudeAuthorityTail;
     if (skippingOversized) tail = { kind: 'opaque' };
-    else if (projection.bytes > 0) tail = { kind: 'partial', start: recordStart, projection };
+    else if (projection.bytes > 0 || projection.readAgain) tail = { kind: 'partial', start: recordStart, projection };
     else tail = { kind: 'complete' };
     if (boundedReason) fallbackReason = boundedReason;
     else if (skippingOversized) fallbackReason = 'record-limit';
@@ -9413,6 +9494,308 @@ function claudeRecordMayCarryTitle(
 ): boolean {
   if (facts.firstPromptOffset === undefined || recordStart < facts.firstPromptOffset) return true;
   return markers.some((at) => at >= from && at < to);
+}
+
+/** Past this size the title projection reads a record character by character; up to it, the
+ *  projection holds the record and parses it whole (adapter-api `TitleRecordProjection`). */
+const CLAUDE_TITLE_PROJECTION_WHOLE_BYTES = 1024 * 1024;
+/** Longest key or value {@link ClaudeRecordKindScan} keeps; longer ones are none of the names it
+ *  compares. */
+const CLAUDE_RECORD_KIND_NAME_BYTES = 32;
+/** Deepest nesting {@link ClaudeRecordKindScan} follows, as the title projection's own limit. */
+const CLAUDE_RECORD_KIND_MAX_DEPTH = 64;
+
+interface ClaudeRecordKindFrame {
+  array: boolean;
+  /** Where the container sits, for the containers the kind depends on. */
+  role?: 'root' | 'message' | 'content' | 'part';
+  /** The object's current key, kept only for a container with a role. */
+  key?: string;
+}
+
+/**
+ * Whether one transcript record is a kind the title rules never read a title from. A title comes
+ * only from a `custom-title` or `ai-title` record or from the text parts of a `user` record (see
+ * {@link observeClaudeTitles}), so these kinds can never be one:
+ * - `assistant` records;
+ * - `attachment` records (context Claude Code attaches, such as a file's content);
+ * - `user` records whose `message.content` is only `tool_result` parts: a tool's result, such as an
+ *   image the Read tool returned or a background task's output.
+ * Such a record that the title projection cannot bound does not make the title opaque; any other
+ * record, however large, keeps the projection's rules.
+ *
+ * Read from the bytes as they stream past, following the JSON only as deep as
+ * `message.content[].type` and crossing each string with a search for its closing quote. Exact for
+ * valid JSON; a repeated or escaped name it compares, or nesting past the projection's depth limit,
+ * answers "no". Invalid JSON carries no title whatever the answer.
+ */
+class ClaudeRecordKindScan {
+  private frames: ClaudeRecordKindFrame[] = [];
+  private started = false;
+  private closed = false;
+  private unsure = false;
+  private expectKey = false;
+  private valuePending = false;
+  private inString = false;
+  private escapeNext = false;
+  private stringIsKey = false;
+  private capture: 'key' | 'type' | 'part-type' | undefined;
+  private captured = '';
+  private capturedEscaped = false;
+  private capturedLong = false;
+  private typeCount = 0;
+  private type: string | undefined;
+  private messageCount = 0;
+  private messageIsObject = false;
+  private contentCount = 0;
+  private contentIsArray = false;
+  private parts = 0;
+  private toolResultParts = 0;
+  private partOpen = false;
+  private partTypeCount = 0;
+  private partType: string | undefined;
+
+  clone(): ClaudeRecordKindScan {
+    const copy = new ClaudeRecordKindScan();
+    Object.assign(copy, this);
+    copy.frames = this.frames.map((frame) => ({ ...frame }));
+    return copy;
+  }
+
+  /** The whole record has been seen. */
+  neverTitleSource(): boolean {
+    return this.closed && this.kindSoFar();
+  }
+
+  /** Part of the record has been seen, and all of it fits one of those kinds. */
+  neverTitleSourceSoFar(): boolean {
+    if (!this.kindSoFar()) return false;
+    if (this.type !== 'user') return true;
+    // A tool result's content is still open: the part being read must already be named one.
+    return !this.partOpen || (this.partTypeCount === 1 && this.partType === 'tool_result');
+  }
+
+  private kindSoFar(): boolean {
+    if (this.unsure || this.typeCount !== 1) return false;
+    if (this.type === 'assistant' || this.type === 'attachment') return true;
+    const finishedParts = this.parts - (this.partOpen ? 1 : 0);
+    return this.type === 'user' && this.messageCount === 1 && this.messageIsObject
+      && this.contentCount === 1 && this.contentIsArray && this.parts > 0
+      && this.toolResultParts === finishedParts;
+  }
+
+  append(bytes: Buffer): void {
+    let index = 0;
+    while (index < bytes.length && !this.unsure) {
+      if (this.inString) {
+        index = this.crossString(bytes, index);
+        continue;
+      }
+      const byte = bytes[index]!;
+      index += 1;
+      if (byte === 0x20 || byte === 0x0a || byte === 0x0d || byte === 0x09) continue;
+      // Anything after the record's closing brace is not one record.
+      if (this.closed) { this.unsure = true; return; }
+      if (byte === 0x22) this.openString();
+      else if (byte === 0x7b || byte === 0x5b) this.openContainer(byte === 0x5b);
+      else if (byte === 0x7d || byte === 0x5d) this.closeContainer();
+      else if (byte === 0x3a) this.valuePending = true;
+      else if (byte === 0x2c) {
+        if (this.frames.at(-1)?.array) this.valuePending = true;
+        else this.expectKey = true;
+      } else if (!this.started) {
+        this.unsure = true;
+      } else if (this.valuePending) {
+        // The first byte of a number, `true`, `false` or `null`.
+        this.value(false);
+      }
+    }
+  }
+
+  /** A value starts in the innermost container; returns the role of a container it opens. */
+  private value(container: boolean, array = false): ClaudeRecordKindFrame['role'] {
+    this.valuePending = false;
+    const frame = this.frames.at(-1);
+    if (!frame) return undefined;
+    if (frame.array) {
+      if (frame.role !== 'content') return undefined;
+      this.parts += 1;
+      if (!container || array) return undefined;
+      this.partOpen = true;
+      this.partTypeCount = 0;
+      this.partType = undefined;
+      return 'part';
+    }
+    if (frame.role === 'root' && frame.key === 'type') {
+      this.typeCount += 1;
+      this.type = undefined;
+      if (!container && this.inString) this.capture = 'type';
+    } else if (frame.role === 'root' && frame.key === 'message') {
+      this.messageCount += 1;
+      this.messageIsObject = container && !array;
+      if (this.messageIsObject) return 'message';
+    } else if (frame.role === 'message' && frame.key === 'content') {
+      this.contentCount += 1;
+      this.contentIsArray = container && array;
+      if (this.contentIsArray) return 'content';
+    } else if (frame.role === 'part' && frame.key === 'type') {
+      this.partTypeCount += 1;
+      this.partType = undefined;
+      if (!container && this.inString) this.capture = 'part-type';
+    }
+    return undefined;
+  }
+
+  private openContainer(array: boolean): void {
+    let role: ClaudeRecordKindFrame['role'] = undefined;
+    if (!this.started) {
+      this.started = true;
+      if (array) { this.unsure = true; return; }
+      role = 'root';
+    } else if (this.valuePending) {
+      role = this.value(true, array);
+    }
+    if (this.frames.length >= CLAUDE_RECORD_KIND_MAX_DEPTH) { this.unsure = true; return; }
+    this.frames.push({ array, ...(role ? { role } : {}) });
+    this.expectKey = !array;
+    this.valuePending = array;
+  }
+
+  private closeContainer(): void {
+    const frame = this.frames.pop();
+    if (!frame) { this.unsure = true; return; }
+    if (frame.role === 'part') {
+      this.partOpen = false;
+      if (this.partTypeCount === 1 && this.partType === 'tool_result') this.toolResultParts += 1;
+    }
+    if (this.frames.length === 0) this.closed = true;
+    this.expectKey = false;
+    this.valuePending = false;
+  }
+
+  private openString(): void {
+    this.inString = true;
+    this.escapeNext = false;
+    this.captured = '';
+    this.capturedEscaped = false;
+    this.capturedLong = false;
+    this.capture = undefined;
+    if (!this.started) { this.unsure = true; return; }
+    if (this.expectKey) {
+      this.stringIsKey = true;
+      this.expectKey = false;
+      if (this.frames.at(-1)?.role) this.capture = 'key';
+      return;
+    }
+    this.stringIsKey = false;
+    if (this.valuePending) this.value(false);
+  }
+
+  /** Reads string bytes from `from`; returns the index after the closing quote, or the end. */
+  private crossString(bytes: Buffer, from: number): number {
+    let at = from;
+    let escaped = this.escapeNext;
+    for (;;) {
+      const quote = bytes.indexOf(0x22, at);
+      const stop = quote < 0 ? bytes.length : quote;
+      let backslashes = 0;
+      while (stop - backslashes > at && bytes[stop - backslashes - 1] === 0x5c) backslashes += 1;
+      // The byte at `stop` is escaped by an odd run of backslashes before it; a run reaching back to
+      // `at` continues an escape left open there.
+      const stopEscaped = (backslashes + (escaped && backslashes === stop - at ? 1 : 0)) % 2 === 1;
+      if (this.capture) this.keep(bytes, at, quote < 0 ? stop : stop + (stopEscaped ? 1 : 0));
+      if (quote < 0) { this.escapeNext = stopEscaped; return bytes.length; }
+      if (stopEscaped) { at = stop + 1; escaped = false; continue; }
+      this.escapeNext = false;
+      this.closeString();
+      return stop + 1;
+    }
+  }
+
+  private keep(bytes: Buffer, from: number, to: number): void {
+    if (this.capturedLong || to <= from) return;
+    const part = bytes.subarray(from, to);
+    if (part.includes(0x5c)) this.capturedEscaped = true;
+    if (this.captured.length + part.length > CLAUDE_RECORD_KIND_NAME_BYTES) { this.capturedLong = true; return; }
+    this.captured += part.toString('latin1');
+  }
+
+  private closeString(): void {
+    this.inString = false;
+    const plain = !this.capturedEscaped && !this.capturedLong;
+    const text = plain ? this.captured : undefined;
+    if (this.stringIsKey) {
+      const frame = this.frames.at(-1);
+      if (frame?.role) {
+        // An escaped key could decode to one of the names compared.
+        if (this.capturedEscaped) this.unsure = true;
+        frame.key = text ?? '';
+      }
+    } else if (this.capture === 'type') this.type = text;
+    else if (this.capture === 'part-type') this.partType = text;
+    this.capture = undefined;
+  }
+}
+
+/**
+ * The title projection of one record, and the scan of its kind ({@link ClaudeRecordKindScan}) once
+ * it is past the size the projection holds whole; only such a record can be opaque. The scan then
+ * reads the record's start again from the source, so smaller records cost nothing more.
+ *
+ * In a title-only pass, a record whose kind so far is one with no title stops being projected there:
+ * reading such records character by character (most often an image the Read tool returned) was most
+ * of the cold title pass. When the rest of the record shows another kind, the pass reads it again
+ * from its start, projected.
+ */
+class ClaudeTitleRecordProjection {
+  bytes = 0;
+  private projection: TitleRecordProjection | undefined = new TitleRecordProjection();
+  private kind: ClaudeRecordKindScan | undefined;
+  private kindUnread = false;
+
+  /** `readAgain`: the record is being read again from its start, so it is kept as a partial
+   *  record even before its first byte, or a bound reached right there would start it over. */
+  constructor(private readonly mayStopProjecting: boolean, readonly readAgain = false) {}
+
+  /** A failed source validation must not mutate a retained partial record. */
+  clone(): ClaudeTitleRecordProjection {
+    const copy = new ClaudeTitleRecordProjection(this.mayStopProjecting, this.readAgain);
+    copy.bytes = this.bytes;
+    copy.projection = this.projection?.clone();
+    copy.kind = this.kind?.clone();
+    copy.kindUnread = this.kindUnread;
+    return copy;
+  }
+
+  /** `readStart(length)` reads the record's first `length` bytes from the source again. */
+  append(fragment: Buffer, readStart: (length: number) => Buffer | undefined): void {
+    if (this.bytes + fragment.length > CLAUDE_TITLE_PROJECTION_WHOLE_BYTES && !this.kindUnread) {
+      if (!this.kind) {
+        const start = this.bytes > 0 ? readStart(this.bytes) : Buffer.alloc(0);
+        if (start) {
+          this.kind = new ClaudeRecordKindScan();
+          this.kind.append(start);
+        } else this.kindUnread = true;
+      }
+      this.kind?.append(fragment);
+      if (this.projection && this.mayStopProjecting && this.kind?.neverTitleSourceSoFar()) this.projection = undefined;
+    }
+    this.bytes += fragment.length;
+    this.projection?.append(fragment);
+  }
+
+  /** Undefined once the record is no longer projected. */
+  finish(): TitleRecordProjectionResult | undefined {
+    return this.projection?.finish();
+  }
+
+  neverTitleSource(): boolean {
+    return this.kind?.neverTitleSource() ?? false;
+  }
+
+  neverTitleSourceSoFar(): boolean {
+    return this.kind?.neverTitleSourceSoFar() ?? false;
+  }
 }
 
 function claudeRecordTurnAuthority(
@@ -9659,24 +10042,40 @@ export type LiveStatusMap = Map<string, { status: RawStatus; waitingFor?: string
 export type LiveStatusProbe = { ok: true; map: LiveStatusMap } | { ok: false; map: LiveStatusMap };
 const liveStatusCache = new Map<string, { at: number; map: LiveStatusMap }>();
 const liveStatusInflight = new Map<string, Promise<LiveStatusMap>>();
+/** A store whose probe has not answered yet is waited for, up to the probe's 2 s kill. While its last
+ *  probe failed less than this long ago, a sweep takes the empty map that failure gave and the next
+ *  probe runs beside it, so a CLI that hangs costs one wait instead of one per sweep (two rounds of
+ *  four stores, about 4 s, on every sweep before). Two roster sweeps, which start 15 s after the
+ *  last one ends, so the memory outlives the gap to the next sweep. */
+const LIVE_STATUS_FAILURE_RETRY_MS = 30_000;
+const liveStatusFailedAt = new Map<string, number>();
 
-/** Read independent store statuses concurrently, with bounded process fan-out and stable order. */
-export async function readClaudeStoreStatuses<T>(
+/**
+ * Read independent store statuses concurrently, with bounded process fan-out, and return one promise
+ * per store in input order, so a caller can use each store's status as soon as it lands while the
+ * later stores are still being read.
+ */
+export function startClaudeStoreStatuses<T>(
   stores: readonly ClaudeStore[],
   read: (store: ClaudeStore) => Promise<T>,
-): Promise<T[]> {
-  if (stores.length === 0) return [];
-  const width = Math.min(CLAUDE_STORE_STATUS_CONCURRENCY, stores.length);
-  const results = new Array<T>(stores.length);
+): Promise<T>[] {
+  const settles: { resolve: (value: T) => void; reject: (error: unknown) => void }[] = [];
+  const results = stores.map(() => new Promise<T>((resolve, reject) => { settles.push({ resolve, reject }); }));
+  // A store the caller never reaches (an aborted discovery) must not surface as an unhandled rejection.
+  for (const result of results) void result.catch(() => {});
   let nextIndex = 0;
   const worker = async (): Promise<void> => {
     while (nextIndex < stores.length) {
       const index = nextIndex;
       nextIndex += 1;
-      results[index] = await read(stores[index]!);
+      try {
+        settles[index]!.resolve(await read(stores[index]!));
+      } catch (error) {
+        settles[index]!.reject(error);
+      }
     }
   };
-  await Promise.all(Array.from({ length: width }, () => worker()));
+  for (let started = 0; started < Math.min(CLAUDE_STORE_STATUS_CONCURRENCY, stores.length); started += 1) void worker();
   return results;
 }
 
@@ -9736,6 +10135,11 @@ async function liveStatusByStore(store: ClaudeStore): Promise<LiveStatusMap> {
   const key = store.configDir;
   const hit = liveStatusCache.get(key);
   if (hit && Date.now() - hit.at < LIVE_STATUS_TTL_MS) return hit.map;
+  // What a caller takes instead of waiting: the last success (below), or, for a store without one
+  // whose last probe failed lately, the empty map that failure gave.
+  const failedAt = liveStatusFailedAt.get(key);
+  const standIn: LiveStatusMap | undefined = hit?.map
+    ?? (failedAt !== undefined && Date.now() - failedAt < LIVE_STATUS_FAILURE_RETRY_MS ? new Map() : undefined);
   const inflight = liveStatusInflight.get(key);
   // Stale-while-revalidate, for the same reason the TTL exists at all. The TTL
   // is 2500ms and a roster sweep measures ~5500ms, so a store was re-probed
@@ -9753,24 +10157,29 @@ async function liveStatusByStore(store: ClaudeStore): Promise<LiveStatusMap> {
   // attach state does not come from this map anyway: the roster overlays
   // `hub.liveSnapshot()` on top of it, and per-session status is re-derived
   // from the transcript by `claudeSessionStatus`.
-  if (inflight) return hit ? hit.map : inflight;
+  if (inflight) return standIn ?? inflight;
   const p = runAgentsJson(store)
     .then((probe) => {
       const now = Date.now();
-      if (probe.ok) liveStatusCache.set(key, { at: now, map: probe.map });
+      if (probe.ok) {
+        liveStatusCache.set(key, { at: now, map: probe.map });
+        liveStatusFailedAt.delete(key);
+      } else {
+        liveStatusFailedAt.set(key, now);
+      }
       return selectClaudeLiveStatusAfterProbe(probe, liveStatusCache.get(key), now);
     })
     .finally(() => {
       liveStatusInflight.delete(key);
     });
   liveStatusInflight.set(key, p);
-  if (hit) {
+  if (standIn) {
     // Nothing awaits `p` on this path. `runAgentsJson` resolves rather than
     // rejects even on probe failure, so this is defence and not a known throw --
     // but a `.then` that threw would otherwise surface as an unhandled rejection
     // in the broker process, from a cache refresh no caller asked to observe.
     void p.catch(() => {});
-    return hit.map;
+    return standIn;
   }
   return p;
 }
@@ -9815,9 +10224,20 @@ function runAgentsJson(store: ClaudeStore): Promise<LiveStatusProbe> {
     };
     // execFile's `timeout` signalled the handle, which on Windows is the shim and not the process
     // doing the work — the same orphan this adapter's drive path had. Take the tree.
-    const timer = setTimeout(() => {
-      if (child.pid) terminateHostProcessTree(child.pid, true);
-      finish({ ok: false, map: m });
+    let timer = setTimeout(() => {
+      // Timers run before the I/O that reports an exit, so a probe that exited while the event loop
+      // was busy elsewhere would read as hung. Decide after that I/O: settled by then; exited with
+      // its output still to read (`close` settles it, bounded since a descendant can hold the output
+      // open; nothing is killed, as the exited pid may be reused); or still running.
+      setImmediate(() => {
+        if (settled) return;
+        if (child.exitCode !== null || child.signalCode !== null) {
+          timer = setTimeout(() => finish({ ok: false, map: m }), 500);
+          return;
+        }
+        if (child.pid) terminateHostProcessTree(child.pid, true);
+        finish({ ok: false, map: m });
+      });
     }, 2000);
     child.stdout?.on('data', (b: Buffer) => {
       if (stdout.length < 16 * 1024 * 1024) stdout += b.toString('utf8');
@@ -9861,8 +10281,17 @@ function runAgentsJson(store: ClaudeStore): Promise<LiveStatusProbe> {
 const FILE_FACT_CACHE_MAX = 8192;
 const fileFactCache = new Map<string, { size: number; mtimeMs: number; sourceKey: string; facts: Map<string, unknown> }>();
 function cachedFileFact<T>(path: string, kind: string, compute: () => T): T {
-  const st = statSafe(path);
-  if (!st) return compute(); // missing/unreadable file: never cache
+  const facts = fileFacts(path, statSafe(path));
+  if (!facts) return compute(); // missing/unreadable file: never cache
+  if (facts.has(kind)) return facts.get(kind) as T;
+  const value = compute();
+  facts.set(kind, value);
+  return value;
+}
+
+/** The fact memo of the file as `st` finds it, or undefined when it could not be stat'd. */
+function fileFacts(path: string, st: ReturnType<typeof statSafe>): Map<string, unknown> | undefined {
+  if (!st) return undefined;
   let entry = fileFactCache.get(path);
   const sourceKey = claudeAuthoritySourceKey(st);
   if (!entry || entry.sourceKey !== sourceKey || entry.size !== st.size || entry.mtimeMs !== st.mtimeMs) {
@@ -9870,10 +10299,7 @@ function cachedFileFact<T>(path: string, kind: string, compute: () => T): T {
     entry = { size: st.size, mtimeMs: st.mtimeMs, sourceKey, facts: new Map() };
     fileFactCache.set(path, entry);
   }
-  if (entry.facts.has(kind)) return entry.facts.get(kind) as T;
-  const value = compute();
-  entry.facts.set(kind, value);
-  return value;
+  return entry.facts;
 }
 
 /** First lines of a file, bounded to maxBytes (drops a final partial line when capped). */
@@ -9908,6 +10334,41 @@ function readTailLines(path: string, maxBytes: number): string[] {
   if (segs.length && segs[segs.length - 1] === '') segs.pop();
   if (start > 0 && segs.length) segs.shift(); // possibly-partial leading line
   return segs;
+}
+
+/**
+ * {@link readTailLines} for two windows from one read: the lines of the trailing `outerBytes`, and
+ * the index in them where the lines of the trailing `innerBytes` begin. A window's first line is the
+ * one after the first newline at or past its start, since the line before may be cut. A newline is
+ * one byte in UTF-8 and never part of another character, so counting newline bytes counts lines,
+ * and every line after a window's first newline decodes the same whichever window it is read in.
+ */
+function readTailWindows(
+  path: string,
+  size: number,
+  outerBytes: number,
+  innerBytes: number,
+): { lines: string[]; innerFrom: number } {
+  const start = size > outerBytes ? size - outerBytes : 0;
+  let bytes: Buffer;
+  try {
+    bytes = readBytesFrom(path, start, size - start);
+  } catch {
+    return { lines: [], innerFrom: 0 };
+  }
+  const lines = bytes.toString('utf8').split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  if (start > 0 && lines.length) lines.shift();
+  let innerFrom = 0;
+  if (size > innerBytes) {
+    const innerStart = size - innerBytes - start;
+    let newlines = 0;
+    for (let at = bytes.indexOf(0x0a); at >= 0 && at < innerStart; at = bytes.indexOf(0x0a, at + 1)) newlines += 1;
+    // Counting the read's first, possibly cut, line as line 0, line k begins after the k-th newline,
+    // so the inner window begins at line `newlines + 1`; one less once line 0 was dropped above.
+    innerFrom = Math.min(lines.length, newlines + 1 - (start > 0 ? 1 : 0));
+  }
+  return { lines, innerFrom };
 }
 
 /** cwd (authoritative, from the first conversation line) + a first-real-user-message title fallback,
@@ -9995,47 +10456,93 @@ async function readTitle(path: string, signal?: AbortSignal): Promise<string> {
   return cachedClaudeTitle(path).title;
 }
 
+/** Tail windows of the per-file facts: the conversation timestamp and the latest model read the last
+ *  256 KiB (the model widens to 4 MiB when those hold none), the background-agent ledger 512 KiB. */
+const CLAUDE_TAIL_FACT_BYTES = 256 * 1024;
+const CLAUDE_MODEL_TAIL_WINDOWS: readonly number[] = [CLAUDE_TAIL_FACT_BYTES, 4 * 1024 * 1024];
+const CLAUDE_BACKGROUND_LEDGER_TAIL_BYTES = 512 * 1024;
+const LATEST_MODEL_FACT = 'latest-model';
+const LAST_CONVERSATION_TS_FACT = 'last-conversation-ts';
+const BACKGROUND_AGENT_LEDGER_FACT = 'background-agent-ledger';
+
 /** The session's CURRENT model: the most-recent NON-synthetic assistant `message.model` in the
  *  transcript. Unlike readHeadInfo's cwd/first-user (inherently head facts), the running model can change
  *  over a session's life — one started on opus-4-6 and later continued on opus-4-8 must report opus-4-8 —
  *  so this reads the TAIL. A single final assistant line can be multi-MB, so the window escalates; returns
  *  undefined if no real model is found (the caller falls back to the head model). */
 export function readLatestModel(path: string): string | undefined {
-  return cachedFileFact(path, 'latest-model', () => computeLatestModel(path));
+  return cachedFileFact(path, LATEST_MODEL_FACT, () => computeLatestModel(path));
 }
-function computeLatestModel(path: string): string | undefined {
+function computeLatestModel(path: string, windows: readonly number[] = CLAUDE_MODEL_TAIL_WINDOWS): string | undefined {
   const st = statSafe(path);
   if (!st) return undefined;
-  for (const win of [256 * 1024, 4 * 1024 * 1024]) {
+  for (const win of windows) {
     // Newest first, so the first real model found IS the most recent and the lines before it are
     // never parsed.
     const segs = readTailLines(path, win);
     for (let index = segs.length - 1; index >= 0; index -= 1) {
-      const o = parseLineOrNull(segs[index]!);
-      if (!o || o.type !== 'assistant') continue;
-      const md = o.message?.model;
-      if (typeof md === 'string' && md && md !== '<synthetic>') return md;
+      const md = claudeRealAssistantModel(parseLineOrNull(segs[index]!));
+      if (md) return md;
     }
     if (win >= st.size) break; // already read the whole file; a bigger window cannot help
   }
   return undefined;
+}
+/** A real model's assistant row's model; injected `<synthetic>` rows name none. */
+function claudeRealAssistantModel(o: any): string | undefined {
+  if (!o || o.type !== 'assistant') return undefined;
+  const md = o.message?.model;
+  return typeof md === 'string' && md && md !== '<synthetic>' ? md : undefined;
 }
 
 /** Last timestamped conversation event in the transcript tail. Claude sidecar churn can rewrite
  *  timestamp-less lines (`permission-mode`, `bridge-session`) and bump mtime without a real turn; roster
  *  recency and the busy freshness gate must ignore that. */
 export function lastConversationTs(path: string): number | undefined {
-  return cachedFileFact(path, 'last-conversation-ts', () => computeLastConversationTs(path));
+  return cachedFileFact(path, LAST_CONVERSATION_TS_FACT, () => computeLastConversationTs(path));
 }
 function computeLastConversationTs(path: string): number | undefined {
+  return claudeLastConversationTsOf(readTailLines(path, CLAUDE_TAIL_FACT_BYTES).map(parseLineOrNull));
+}
+function claudeLastConversationTsOf(rows: readonly any[]): number | undefined {
   let latest: number | undefined;
-  for (const seg of readTailLines(path, 256 * 1024)) {
-    const o = parseLineOrNull(seg);
+  for (const o of rows) {
     if (!o || (o.type !== 'user' && o.type !== 'assistant' && o.type !== 'system')) continue;
     const ts = timestampToMs(o.timestamp);
     if (ts !== undefined && (latest === undefined || ts > latest)) latest = ts;
   }
   return latest;
+}
+
+/**
+ * Read a transcript's tail once for the facts discovery takes from it: the last conversation
+ * timestamp, the latest model and, when `withLedger`, the background-agent ledger. Each fact keeps
+ * its own window and comes out exactly as its own reader would compute it, and is cached under that
+ * reader's key, so {@link lastConversationTs}, {@link readLatestModel} and
+ * {@link claudeBackgroundAgentLedger} then answer from the cache. Every line is parsed once.
+ */
+function primeClaudeTailFacts(path: string, withLedger: boolean): void {
+  const st = statSafe(path);
+  const facts = fileFacts(path, st);
+  if (!st || !facts) return; // missing file: each reader answers for it uncached, as before
+  const needTs = !facts.has(LAST_CONVERSATION_TS_FACT);
+  const needModel = !facts.has(LATEST_MODEL_FACT);
+  const needLedger = withLedger && !facts.has(BACKGROUND_AGENT_LEDGER_FACT);
+  // Alone, the model is cheaper newest first, from its own reader.
+  if (!needTs && !needLedger) return;
+  const tail = readTailWindows(path, st.size, needLedger ? CLAUDE_BACKGROUND_LEDGER_TAIL_BYTES : CLAUDE_TAIL_FACT_BYTES, CLAUDE_TAIL_FACT_BYTES);
+  const rows = tail.lines.map(parseLineOrNull);
+  const near = rows.slice(tail.innerFrom);
+  if (needTs) facts.set(LAST_CONVERSATION_TS_FACT, claudeLastConversationTsOf(near));
+  if (needModel) {
+    // Newest first through every line already read: the near window's, then, with the ledger, the
+    // older whole lines of 512 KiB, which the 4 MiB window holds in the same order. The wider window
+    // is read only when none holds a model, as the model's reader does.
+    let model: string | undefined;
+    for (let index = rows.length - 1; index >= 0 && model === undefined; index -= 1) model = claudeRealAssistantModel(rows[index]);
+    facts.set(LATEST_MODEL_FACT, model ?? (st.size > CLAUDE_TAIL_FACT_BYTES ? computeLatestModel(path, CLAUDE_MODEL_TAIL_WINDOWS.slice(1)) : undefined));
+  }
+  if (needLedger) facts.set(BACKGROUND_AGENT_LEDGER_FACT, claudeBackgroundAgentLedgerOf(rows));
 }
 
 /** What a parent transcript's tail says about the background agents it launched. */
@@ -10050,17 +10557,20 @@ interface ClaudeBackgroundAgentLedger {
 }
 
 function claudeBackgroundAgentLedger(path: string): ClaudeBackgroundAgentLedger {
-  return cachedFileFact(path, 'background-agent-ledger', () => computeBackgroundAgentLedger(path));
+  return cachedFileFact(path, BACKGROUND_AGENT_LEDGER_FACT, () => computeBackgroundAgentLedger(path));
 }
 
 function computeBackgroundAgentLedger(path: string): ClaudeBackgroundAgentLedger {
+  return claudeBackgroundAgentLedgerOf(readTailLines(path, CLAUDE_BACKGROUND_LEDGER_TAIL_BYTES).map(parseLineOrNull));
+}
+
+function claudeBackgroundAgentLedgerOf(rows: readonly any[]): ClaudeBackgroundAgentLedger {
   const resolved = new Set<string>();
   const background = new Set<string>();
   const notified = new Set<string>();
   const spawnMs = new Map<string, number>();
   const extra = { killedAgentIds: new Set<string>(), agentIdToToolUseId: new Map<string, string>(), stopRequests: new Map<string, string>() };
-  for (const seg of readTailLines(path, 512 * 1024)) {
-    const o = parseLineOrNull(seg);
+  for (const o of rows) {
     if (o) collectParentActivity(o, resolved, background, notified, spawnMs, extra);
   }
   let newest: number | undefined;

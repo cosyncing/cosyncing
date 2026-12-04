@@ -8,7 +8,7 @@
  *   bun packages/typescript/adapters/claude/test/test-claude-recency.ts
  */
 export {};
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -151,7 +151,7 @@ process.env.CLAUDE_CONFIG_DIR = configDir;
 process.env.COSYNCING_CLAUDE_BIN = fakeClaude;
 process.env.COSYNCING_CLAUDE_WRAPPER_DIR = wrapperBinDir;
 
-const { ClaudeAdapter, drainClaudeLiveStatusProbes } = await import('../src/index.ts');
+const { ClaudeAdapter, claudeTranscriptTurnAuthorityResult, drainClaudeLiveStatusProbes } = await import('../src/index.ts');
 const adapter = new ClaudeAdapter();
 const rows = await adapter.discoverSessions();
 const id = Buffer.from(transcript).toString('base64url');
@@ -241,6 +241,139 @@ check('a custom title deep in the cold title backlog is found, and a record that
 check('a first prompt only the backlog can see outranks a later prompt at the tail',
   backlogRows[1]?.title === 'Early real prompt' && !backlogRows[1]?.titlePending, JSON.stringify(backlogRows[1]));
 
+// A record over 1 MiB with a long string in a field that is not text leaves the title projection
+// opaque. An image the Read tool returned is such a record (its base64 copy in `toolUseResult`), but it
+// is a tool's result, a kind the title rules never read a title from, so the session keeps its title:
+// here the custom title written after it.
+const imageBytes = 'A'.repeat(1100 * 1024);
+const imageTranscript = join(wrapperProjectDir, '99999999-1111-4222-8333-999999999993.jsonl');
+writeFileSync(imageTranscript, [
+  JSON.stringify({ type: 'user', uuid: 'image-user', cwd, timestamp: '2026-07-01T11:00:00.000Z', message: { content: 'Image head prompt' } }),
+  JSON.stringify({ type: 'user', uuid: 'image-read', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { role: 'user', content: [{ tool_use_id: 'read-image', type: 'tool_result',
+      content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageBytes } }] }] },
+    toolUseResult: { type: 'image', file: { base64: imageBytes, type: 'image/png' } } }),
+  JSON.stringify({ type: 'custom-title', customTitle: 'Written after the image', sessionId: '99999999-1111-4222-8333-999999999993' }),
+  ...backlogFiller('image', 680),
+  JSON.stringify({ type: 'assistant', uuid: 'image-end', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { model: 'claude-backlog', role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' } }),
+].join('\n') + '\n');
+
+// A record of a kind that can be a title keeps the projection's rules: a tool's result followed by a
+// text part (a prompt) is opaque the same way, and an opaque title is never published, even with a
+// custom title after it. The text part comes after the first megabyte, so the title pass reads that
+// record again, projected, and then stops there instead of reading the rest of the transcript.
+const promptTranscript = join(wrapperProjectDir, '99999999-1111-4222-8333-999999999994.jsonl');
+writeFileSync(promptTranscript, [
+  JSON.stringify({ type: 'user', uuid: 'prompt-user', cwd, timestamp: '2026-07-01T11:00:00.000Z', message: { content: 'Prompt head prompt' } }),
+  JSON.stringify({ type: 'user', uuid: 'prompt-image', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { role: 'user', content: [
+      { tool_use_id: 'read-image', type: 'tool_result',
+        content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(1600 * 1024) } }] },
+      { type: 'text', text: 'Sent with the image' },
+    ] },
+    toolUseResult: { type: 'image', file: { base64: imageBytes, type: 'image/png' } } }),
+  JSON.stringify({ type: 'custom-title', customTitle: 'Written after the prompt', sessionId: '99999999-1111-4222-8333-999999999994' }),
+  ...backlogFiller('prompt', 1000),
+  JSON.stringify({ type: 'assistant', uuid: 'prompt-end', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { model: 'claude-backlog', role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' } }),
+].join('\n') + '\n');
+let promptScanned = 0;
+for (let call = 0; call < 20; call += 1) {
+  const scanned = (await claudeTranscriptTurnAuthorityResult(promptTranscript)).scannedBytes;
+  promptScanned += scanned;
+  if (scanned === 0) break;
+}
+// A tool's result nested deeper than the projection follows is not read for its kind either, so it
+// keeps the projection's rules too.
+const nested = (depth: number, inner: unknown): unknown => depth === 0 ? inner : [nested(depth - 1, inner)];
+const deepTranscript = join(wrapperProjectDir, '99999999-1111-4222-8333-999999999995.jsonl');
+writeFileSync(deepTranscript, [
+  JSON.stringify({ type: 'user', uuid: 'deep-user', cwd, timestamp: '2026-07-01T11:00:00.000Z', message: { content: 'Deep head prompt' } }),
+  JSON.stringify({ type: 'user', uuid: 'deep-result', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { role: 'user', content: [{ tool_use_id: 'deep', type: 'tool_result', content: nested(70, imageBytes) }] } }),
+  JSON.stringify({ type: 'custom-title', customTitle: 'Written after the deep result', sessionId: '99999999-1111-4222-8333-999999999995' }),
+  JSON.stringify({ type: 'assistant', uuid: 'deep-end', cwd, timestamp: '2026-07-01T11:00:00.000Z',
+    message: { model: 'claude-backlog', role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' } }),
+].join('\n') + '\n');
+for (let call = 0; call < 20; call += 1) {
+  if ((await claudeTranscriptTurnAuthorityResult(deepTranscript)).scannedBytes === 0) break;
+}
+const largeRecordIds = [imageTranscript, promptTranscript, deepTranscript].map((path) => Buffer.from(path).toString('base64url'));
+let largeRecordRows: any[] = [];
+for (let sweep = 0; sweep < 20; sweep += 1) {
+  const swept = await adapter.discoverSessions();
+  largeRecordRows = largeRecordIds.map((id) => swept.find((row) => row.id === id));
+  if (largeRecordRows[0] && !largeRecordRows[0].titlePending) break;
+}
+check('an image the Read tool returned, over 1 MiB, does not take the session\'s title away',
+  largeRecordRows[0]?.title === 'Written after the image' && !largeRecordRows[0]?.titlePending, JSON.stringify(largeRecordRows[0]));
+check('a record over 1 MiB that can hold a prompt still leaves the title unpublished, as before',
+  !!largeRecordRows[1] && !largeRecordRows[1].title && largeRecordRows[1].titlePending === true, JSON.stringify(largeRecordRows[1]));
+check('  and the title pass leaves the rest of that transcript unread',
+  promptScanned < statSync(promptTranscript).size, `scanned=${promptScanned} of ${statSync(promptTranscript).size}`);
+check('a tool result nested past the projection\'s depth limit keeps its rules',
+  !!largeRecordRows[2] && !largeRecordRows[2].title && largeRecordRows[2].titlePending === true, JSON.stringify(largeRecordRows[2]));
+
+// One tail read serves three facts with three windows. The newest model and a later timestamp sit
+// between 256 and 512 KiB from the end, a background launch with them, and the last 256 KiB hold
+// neither model nor anything newer than an old timestamp: the model widens past 256 KiB, the
+// recency stays inside it, and the background-agent ledger reads 512 KiB.
+const tailUuid = '13131313-1111-4222-8333-131313131313';
+const tailTranscript = join(projectDir, `${tailUuid}.jsonl`);
+const nearTs = '2026-07-03T10:00:00.000Z';
+writeFileSync(tailTranscript, [
+  JSON.stringify({ type: 'user', uuid: 'tail-user', cwd, timestamp: '2026-07-03T09:00:00.000Z', message: { content: 'Tail windows prompt' } }),
+  JSON.stringify({ type: 'assistant', uuid: 'tail-deep', cwd, timestamp: '2026-07-03T09:01:00.000Z',
+    message: { model: 'claude-deep-model', content: [{ type: 'text', text: 'deep' }] } }),
+  ...Array.from({ length: 50 }, (_, index) => JSON.stringify({ type: 'progress', uuid: `tail-deep-${index}`, data: 'd'.repeat(6 * 1024) })),
+  JSON.stringify({ type: 'assistant', uuid: 'tail-band', cwd, timestamp: new Date(now - 5 * 60_000).toISOString(),
+    message: { model: 'claude-band-model', content: [{ type: 'tool_use', id: 'toolu_band', name: 'Task', input: { description: 'band worker', run_in_background: true } }] } }),
+  JSON.stringify({ type: 'user', uuid: 'tail-band-ack', cwd, timestamp: new Date(now - 60_000).toISOString(),
+    message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_band', content: 'Async agent launched successfully.' }] } }),
+  ...Array.from({ length: 50 }, (_, index) => JSON.stringify({ type: 'user', uuid: `tail-near-${index}`, cwd, timestamp: nearTs,
+    message: { content: [{ type: 'tool_result', tool_use_id: `near-${index}`, content: 'n'.repeat(6 * 1024) }] } })),
+].join('\n') + '\n');
+const tailSubagents = join(projectDir, tailUuid, 'subagents');
+mkdirSync(tailSubagents, { recursive: true });
+writeFileSync(join(tailSubagents, 'agent-bandworker.meta.json'), JSON.stringify({ agentType: 'general-purpose', description: 'band worker', toolUseId: 'toolu_band' }));
+const tailChild = join(tailSubagents, 'agent-bandworker.jsonl');
+writeFileSync(tailChild, JSON.stringify({ type: 'user', uuid: 'band-child', isSidechain: true, timestamp: new Date(now - 4 * 60_000).toISOString(), message: { content: 'band worker' } }) + '\n');
+utimesSync(tailChild, new Date(now - 10_000), new Date(now - 10_000));
+const tailRows = await adapter.discoverSessions();
+const tailRow = tailRows.find((row) => row.id === Buffer.from(tailTranscript).toString('base64url'));
+const tailChildRow = tailRows.find((row) => row.id === Buffer.from(tailChild).toString('base64url'));
+check('the latest model is read past the last 256 KiB when those hold none',
+  tailRow?.model === 'claude-band-model', `model=${tailRow?.model}`);
+check('  while recency stays within the last 256 KiB',
+  tailRow?.updatedAt === Date.parse(nearTs), `updatedAt=${tailRow?.updatedAt} expected=${Date.parse(nearTs)}`);
+check('  and the background launch 300 KiB from the end still keeps its agent\'s row working',
+  tailChildRow?.status === 'working', `status=${tailChildRow?.status}`);
+
+// Rows that share a workspace ask the filesystem about it once per sweep, never across sweeps: a
+// workspace created or removed shows on the next sweep.
+const sharedWorkspace = join(ROOT, 'shared-workspace');
+const sharedIds = ['14141414-1111-4222-8333-141414141411', '14141414-1111-4222-8333-141414141412'].map((sessionUuid) => {
+  const path = join(projectDir, `${sessionUuid}.jsonl`);
+  writeFileSync(path, JSON.stringify({ type: 'user', uuid: `${sessionUuid}-u`, cwd: sharedWorkspace, timestamp: '2026-07-04T09:00:00.000Z', message: { content: 'Shared workspace prompt' } }) + '\n');
+  return Buffer.from(path).toString('base64url');
+});
+const sharedDriveStates = async (): Promise<(string | undefined)[]> => {
+  const swept = await adapter.discoverSessions();
+  return sharedIds.map((sharedId) => swept.find((row) => row.id === sharedId)?.control?.drive?.state);
+};
+const missingStates = await sharedDriveStates();
+mkdirSync(sharedWorkspace, { recursive: true });
+const createdStates = await sharedDriveStates();
+rmSync(sharedWorkspace, { recursive: true, force: true });
+const removedStates = await sharedDriveStates();
+check('a missing workspace leaves both of its rows undrivable',
+  missingStates.every((state) => state === 'unavailable'), JSON.stringify(missingStates));
+check('  a created one shows on the next sweep',
+  createdStates.every((state) => state === 'observing'), JSON.stringify(createdStates));
+check('  and so does its removal',
+  removedStates.every((state) => state === 'unavailable'), JSON.stringify(removedStates));
+
 const cancelTranscript = join(wrapperProjectDir, 'ffffffff-ffff-4fff-8fff-ffffffffffff.jsonl');
 writeFileSync(cancelTranscript, JSON.stringify({ type: 'user', uuid: 'cancel-user', cwd, message: { content: 'Cancel this scan' } }) + '\n');
 const padding = JSON.stringify({ type: 'progress', data: 'x'.repeat(256 * 1024) }) + '\n';
@@ -253,6 +386,46 @@ try {
   } });
 } catch (error) { cancelled = (error as Error).name === 'AbortError'; }
 check('discovery cancellation interrupts a yielded title scan on its last transcript', cancellation.signal.aborted && cancelled);
+
+// A store whose `agents --json` never answers is killed after 2 s. The stores before it are read
+// while it runs, and once it has failed, the next sweep takes the empty answer that failure gave
+// instead of waiting for it again; its rows are the same either way.
+const hungConfigDir = join(ROOT, 'hung-claude');
+const hungProjectDir = join(hungConfigDir, 'projects', '-tmp-ca-hung');
+mkdirSync(hungProjectDir, { recursive: true });
+const hungTranscript = join(hungProjectDir, '15151515-1111-4222-8333-151515151515.jsonl');
+writeFileSync(hungTranscript, JSON.stringify({ type: 'user', uuid: 'hung-user', cwd, timestamp: '2026-07-06T09:00:00.000Z', message: { content: 'Hung probe prompt' } }) + '\n');
+const hungWrapper = join(wrapperBinDir, 'claude-hungprobe');
+writeFileSync(
+  hungWrapper,
+  `#!/usr/bin/env bash
+export CLAUDE_CONFIG_DIR="${hungConfigDir}"
+if [ "$1" = "agents" ] && [ "$2" = "--json" ]; then
+  exec sleep 30
+fi
+exec claude "$@"
+`,
+);
+chmodSync(hungWrapper, 0o755);
+const hungId = Buffer.from(hungTranscript).toString('base64url');
+const firstSweepStarted = performance.now();
+// Set from a callback, so held in an object: a `let` would stay narrowed to undefined here.
+const firstDecode: { ms?: number } = {};
+const hungFirst = (await adapter.discoverSessions({ onWork: (work) => {
+  if (work.kind === 'decode-file' && firstDecode.ms === undefined && work.source.startsWith(projectDir)) {
+    firstDecode.ms = performance.now() - firstSweepStarted;
+  }
+} })).find((row) => row.id === hungId);
+const firstSweepMs = performance.now() - firstSweepStarted;
+const secondSweepStarted = performance.now();
+const hungSecond = (await adapter.discoverSessions()).find((row) => row.id === hungId);
+const secondSweepMs = performance.now() - secondSweepStarted;
+check('a hung agents probe does not hold back the transcripts of the stores before it',
+  firstDecode.ms !== undefined && firstDecode.ms < 1200, `firstDecodeMs=${firstDecode.ms} sweepMs=${firstSweepMs}`);
+check('  the next sweep does not wait for it again',
+  secondSweepMs < firstSweepMs - 1000, `first=${Math.round(firstSweepMs)} second=${Math.round(secondSweepMs)}`);
+check('  and its store\'s rows are the same in both sweeps',
+  !!hungFirst && hungFirst.status === 'idle' && JSON.stringify(hungFirst) === JSON.stringify(hungSecond), JSON.stringify([hungFirst, hungSecond]));
 
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed} passed, ${failed} failed`);
