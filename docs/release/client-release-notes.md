@@ -5,38 +5,44 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-0.9.0 is a Server release. It adds support for OpenCode 2, Kimi Code 2.7 and
-omp 19.1.0, and brings cosyncing up to date with the current versions of the
-other supported agents. The Android and desktop apps have no changes of their
-own; update the Server with `cosy update`. The web client ships with the Server
-and always matches it.
+0.10.0 is a Server release. It brings new features of the supported agents to
+the app's existing screens and makes the session list stop waiting on slow
+agents. The Android and desktop apps have no changes of their own beyond being
+built with Flutter 3.44.9; update the Server with `cosy update`. The web client
+ships with the Server and always matches it.
 
 The broker contract revision stays at 35, the minimum accepted client revision
-stays at 17, and Bun stays at 1.4.3. A 0.8.5 client drives a 0.9.0 Server
+stays at 17, and Bun stays at 1.4.3. A 0.9.0 client drives a 0.10.0 Server
 unchanged. Standalone desktop apps offer **Download**. For desktops placed by
 the all-in-one installer, quit the app before updating it with `cosy update`.
 
-## What's changed in 0.9.0
+## What's changed in 0.10.0
 
-- OpenCode 2.2.0 and newer: sessions run by your shared OpenCode service are
-  listed, live and drivable, with approvals, forms, commands, files, undo and
-  redo. OpenCode 1 remains supported.
-- Kimi Code 2.7 and newer work over the Kimi Agent Protocol, alongside the 0.x
-  versions. omp 19.1.0 is supported alongside 17.4.2, with forms as question
-  cards and session fork.
-- Reasonix 2.61.0, Claude Code 2.1.330, agy 1.5.16 and 1.5.18, Cline 3.0.75,
-  Grok Build 1.0.92, Pi 1.6.0 and DeepSeek Harness 0.2.2-rc.5 are verified.
-- Kilo Code questions appear as question cards, and Kilo's own background-task
-  and wakeup reports no longer end the app's control of a session.
-- Claude Code: Stop ends only the turn and keeps background agents running, and
-  the context meter follows the window and count Claude Code reports.
-- Antigravity sessions driven from the app run in the mode the app shows, and
-  the mode picker offers Auto.
-- Version and readiness checks no longer let Claude Code, Kimi Code or agy
-  update themselves. The first full session list after a Server start is about
-  twice as fast for large Claude Code histories.
+- Codex: `/side` chats are listed under the session they came from, and a
+  session whose model provider was removed is left read-only with Codex's own
+  explanation.
+- Kimi Code 2.7 and newer: background commands and swarm members get activity
+  rows, plan reviews show the plan on the approval card, and a message sent
+  during a turn reaches the agent after the current tool call.
+- Cline: New Session works without the provider and model variables on 3.0.75
+  and newer, and a subagent's answer and usage stay on its own card.
+- OpenCode 2: background subagents and shell commands get background rows, and
+  a session archived in OpenCode leaves the list.
+- Kilo Code: the mode picker lists Kilo's agents.
+- Pi and omp: the thinking picker offers the levels the agent lists, including
+  `max` and omp's `auto`, and turn totals include cache warms.
+- Reasonix plans show in the task panel; Grok keeps Drive on custom models and
+  follows the titles it generates.
+- Claude Code: transcript exports leave out account records, the context meter
+  of a session on the 200k window no longer shows against 1M, experimental
+  Code Mode sessions stay Working until the model answers, and a session in
+  which Claude read an image no longer stays without a title.
+- The session list no longer waits on a slow or unresponsive agent: version
+  checks run in the background, and an agent server that stops answering no
+  longer delays every refresh. The first full Claude Code list is about a
+  third faster.
 
-For the full list, see the [0.9.0 changelog](../CHANGELOG.md#090--2026-11-27).
+For the full list, see the [0.10.0 changelog](../CHANGELOG.md#0100--2026-12-04).
 
 ## Downloads
 
