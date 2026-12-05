@@ -21,7 +21,7 @@ import { BUILD_INFO, buildFingerprint, type BuildInfo } from '../../src/runtime/
 import { defaultBrokerConfig } from '../../src/runtime/configuration.ts';
 import { createSetupDiagnosisContext } from '../../src/installation/diagnosis-context.ts';
 import { collectDoctorReport } from '../../src/installation/doctor.ts';
-import { inspectRepair, runRepair } from '../../src/installation/broker-lifecycle.ts';
+import { inspectRepair, runRepair, runServiceCommand } from '../../src/installation/broker-lifecycle.ts';
 import { inspectInstallState } from '../../src/installation/install-state.ts';
 import { inspectRuntimeAssets } from '../../src/runtime/runtime-assets.ts';
 import { atomicWriteOwnerOnly } from '../../src/security/secure-files.ts';
@@ -31,12 +31,14 @@ import {
   awaitServiceState,
   brokerServiceEnvironmentEntries,
   createServiceCommandRunner,
+  parseBrokerServiceEnvironment,
   parseLaunchdPrintState,
   serviceAgentConfigurationOverrides,
   serviceAgentDataPathOverrides,
   serviceAgentExecutableDirectories,
   serviceAgentExecutableOverrides,
   servicePathMatchesExpected,
+  serviceProxyEnvironment,
   SYSTEMD_MUTATION_TIMEOUT_MS,
   type DurableServiceProvider,
   type DurableServiceStatus,
@@ -45,6 +47,7 @@ import {
   type ServiceLogsRequest,
   type ServiceAgentExecutableOverrides,
   type ServiceAgentConfigurationOverrides,
+  type ServiceProxyEnvironment,
   type SystemdProviderOptions,
 } from '../../src/installation/service-manager.ts';
 import {
@@ -195,6 +198,7 @@ function fixtureServiceEnvironment(root: string, options: {
   agentDirectories: readonly string[];
   agentOverrides: Readonly<ServiceAgentExecutableOverrides>;
   agentConfiguration?: Readonly<ServiceAgentConfigurationOverrides>;
+  proxyEnvironment?: Readonly<ServiceProxyEnvironment>;
   runtimePath?: string | undefined;
 }): string {
   const entries = brokerServiceEnvironmentEntries({
@@ -205,6 +209,7 @@ function fixtureServiceEnvironment(root: string, options: {
     agentExecutableDirectories: options.agentDirectories,
     agentExecutableOverrides: options.agentOverrides,
     agentConfigurationOverrides: options.agentConfiguration,
+    proxyEnvironment: options.proxyEnvironment,
     webDir: join(root, 'cosyncing-web'),
     ...(options.runtimePath ? { runtimePath: options.runtimePath } : {}),
   });
@@ -215,6 +220,7 @@ class AgentPathServiceProvider extends FakeServiceProvider {
   agentDirectories: readonly string[] = [];
   agentOverrides: Readonly<ServiceAgentExecutableOverrides> = {};
   agentConfiguration: Readonly<ServiceAgentConfigurationOverrides> = {};
+  proxyEnvironment: Readonly<ServiceProxyEnvironment> = {};
   runtimePath: string | undefined;
 
   override expectedEnvironment(): string {
@@ -955,6 +961,89 @@ try {
         && existsSync(provider.environmentPath));
   }
 
+  // A proxy exported in a shell reaches no service manager, so setup records the calling shell's route in the
+  // service files. Rendered by the shipping providers: the variables as the shell gave them, loopback always
+  // excluded in both NO_PROXY spellings without touching the user's entries, nothing at all without a proxy
+  // URL, lowercase names surviving the receipt parser `cosy update` reads the file with, and owner-only files.
+  {
+    const machine = join(root, 'service-proxy-renderer');
+    mkdirSync(machine, { recursive: true });
+    const credentialed = 'http://fixture-user:fixture-proxy-password@proxy.example:3128';
+    const proxy = serviceProxyEnvironment({
+      HTTPS_PROXY: credentialed,
+      https_proxy: credentialed,
+      ALL_PROXY: 'socks5h://proxy.example:1080',
+      HTTP_PROXY: '   ',
+      NO_PROXY: 'corp.example, LOCALHOST,',
+    }, 'linux');
+    const runner = new RecordingRunner();
+    const providerOptions = {
+      context: contextFor({ root: machine, systemd: true }),
+      homeDir: machine,
+      stateHome: join(machine, '.cosyncing'),
+      cacheRoot: join(machine, '.cache', 'cosyncing'),
+      executablePath: join(machine, 'bin', 'cosyncing'),
+      distribution: 'native',
+      proxyEnvironment: proxy,
+      webDir: join(machine, 'web'),
+      configHome: join(machine, '.config'),
+      runner,
+      systemctlPath: '/usr/bin/systemctl',
+      journalctlPath: '/usr/bin/journalctl',
+      loginctlPath: '/usr/bin/loginctl',
+      userIdentifier: '1000',
+    } satisfies SystemdProviderOptions;
+    const systemd = new SystemdUserServiceProvider(providerOptions);
+    const environment = systemd.expectedEnvironment();
+    const parsed = parseBrokerServiceEnvironment(environment);
+    check('the service environment records the shell proxy as given and excludes loopback in both NO_PROXY spellings',
+      parsed?.HTTPS_PROXY === credentialed
+        && parsed.https_proxy === credentialed
+        && parsed.ALL_PROXY === 'socks5h://proxy.example:1080'
+        && parsed.HTTP_PROXY === undefined && parsed.http_proxy === undefined && parsed.all_proxy === undefined
+        && parsed.NO_PROXY === 'corp.example, LOCALHOST,127.0.0.1,::1'
+        && parsed.no_proxy === 'corp.example, LOCALHOST,127.0.0.1,::1',
+      JSON.stringify({ NO_PROXY: parsed?.NO_PROXY, no_proxy: parsed?.no_proxy, names: Object.keys(parsed ?? {}) }));
+    const separate = serviceProxyEnvironment({
+      http_proxy: 'http://proxy.example:8080',
+      NO_PROXY: 'a.example',
+      no_proxy: 'b.example,127.0.0.1',
+    }, 'linux');
+    check('NO_PROXY spellings the shell set differently each keep their own entries, loopback appended once',
+      separate.http_proxy === 'http://proxy.example:8080'
+        && separate.NO_PROXY === 'a.example,localhost,127.0.0.1,::1'
+        && separate.no_proxy === 'b.example,127.0.0.1,localhost,::1'
+        && Object.keys(separate).length === 3,
+      JSON.stringify(separate));
+    const proxyLine = /^(?:HTTPS?|ALL|NO)_PROXY=/im;
+    const unproxied = serviceProxyEnvironment({ NO_PROXY: 'corp.example', no_proxy: 'corp.example', HTTPS_PROXY: '' }, 'linux');
+    const withoutProxy = new SystemdUserServiceProvider({ ...providerOptions, proxyEnvironment: unproxied }).expectedEnvironment();
+    check('a shell without a proxy URL records nothing, not even loopback, and renders the pre-proxy bytes',
+      Object.keys(unproxied).length === 0
+        && !proxyLine.test(withoutProxy)
+        && withoutProxy === new SystemdUserServiceProvider({ ...providerOptions, proxyEnvironment: undefined }).expectedEnvironment(),
+      JSON.stringify(unproxied));
+    const launchd = new LaunchdUserServiceProvider({
+      ...providerOptions,
+      context: contextFor({ root: machine, systemd: false }),
+      launchAgentsHome: join(machine, 'Library', 'LaunchAgents'),
+      launchctlPath: '/bin/launchctl',
+      tailPath: '/usr/bin/tail',
+      userIdentifier: '501',
+    });
+    const plist = launchd.expectedDefinition();
+    check('launchd carries the identical environment and materializes the lowercase proxy names into the plist',
+      launchd.expectedEnvironment() === environment
+        && plist.includes(`<key>https_proxy</key>\n    <string>${credentialed}</string>`)
+        && plist.includes('<key>no_proxy</key>\n    <string>corp.example, LOCALHOST,127.0.0.1,::1</string>'));
+    await systemd.installDefinition();
+    check('the environment file that carries proxy credentials is owner-only (0600 in a 0700 directory)',
+      (statSync(systemd.environmentPath).mode & 0o777) === 0o600
+        && (statSync(dirname(systemd.environmentPath)).mode & 0o777) === 0o700
+        && readFileSync(systemd.environmentPath, 'utf8') === environment,
+      `${(statSync(systemd.environmentPath).mode & 0o777).toString(8)}/${(statSync(dirname(systemd.environmentPath)).mode & 0o777).toString(8)}`);
+  }
+
   // The JavaScript distribution's durable service: an EXTERNAL Bun executing the receipt-owned application.
   //
   // This is the case the previous design could not express at all. Its unit named one executable and hard-
@@ -1361,6 +1450,139 @@ try {
         && xdgOverrides.COSYNCING_OMP_SESSIONS_ROOT === join(xdgDataHome, 'omp', 'sessions')
         && xdgOverrides.COSYNCING_OMP_SESSIONS_ROOT === xdgPaths.sessionsRoot,
       JSON.stringify(xdgOverrides));
+  }
+
+  // The recorded proxy route through every verb that reads it. Setup records the calling shell's proxy. A
+  // repeat setup, repair or restart from a shell without proxy variables (even one exporting its own
+  // NO_PROXY) keeps it. A shell with a different proxy reads it as drift: setup and repair plan the rewrite,
+  // start refuses, doctor warns, and repair records the new route. Empty values clear it. Doctor shows the
+  // route redacted, and the credentials never appear anywhere in its report.
+  {
+    const machine = join(root, 'service-proxy-route');
+    const stateHome = join(machine, '.cosyncing');
+    const provider = new AgentPathServiceProvider(machine);
+    const serviceBuild = { ...BUILD_INFO, packaged: true, target: 'bun-linux-x64', distribution: 'native' } satisfies BuildInfo;
+    const password = 'fixture-proxy-password';
+    const credentialed = `http://fixture-user:${password}@proxy.example:3128`;
+    const shell = (env: Record<string, string> = {}): SetupDiagnosisContext => {
+      const base = contextFor({ root: machine, provider, systemd: true, healthBuild: serviceBuild });
+      return { ...base, env: { ...base.env, ...env } };
+    };
+    const providerFactory = (options: SystemdProviderOptions) => {
+      provider.agentDirectories = options.agentExecutableDirectories ?? [];
+      provider.agentOverrides = options.agentExecutableOverrides ?? {};
+      provider.agentConfiguration = options.agentConfigurationOverrides ?? {};
+      provider.proxyEnvironment = options.proxyEnvironment ?? {};
+      return provider;
+    };
+    const setup = (context: SetupDiagnosisContext) => runSetup({
+      ...setupOptions({
+        root: machine,
+        provider,
+        presenter: new ServicePresenter({ service: 'systemd' }),
+        buildInfo: serviceBuild,
+      }),
+      context,
+      systemdProviderFactory: providerFactory,
+    });
+    const lifecycle = (context: SetupDiagnosisContext) => ({
+      buildInfo: serviceBuild,
+      executablePath: join(machine, 'bin', 'cosyncing'),
+      home: stateHome,
+      context,
+      systemdProviderFactory: providerFactory,
+    });
+    const doctor = (context: SetupDiagnosisContext) => collectDoctorReport({
+      buildInfo: serviceBuild,
+      context,
+      assetReport: inspectRuntimeAssets(),
+      stateHome,
+    });
+    const proxyCheck = (report: Awaited<ReturnType<typeof collectDoctorReport>>): SetupCheck | undefined =>
+      report.sections.flatMap((section) => section.checks).find((candidate) => candidate.id === 'service.proxy-environment');
+    const proxyLine = /^(?:HTTPS?|ALL|NO)_PROXY=/im;
+
+    const installed = await setup(shell({ HTTPS_PROXY: credentialed, https_proxy: credentialed, NO_PROXY: 'corp.example' }));
+    const recorded = readFileSync(provider.environmentPath, 'utf8');
+    check('setup records the calling shell\'s proxy route, loopback excluded, in the service environment',
+      installed.status === 'complete'
+        && recorded.includes(`HTTPS_PROXY="${credentialed}"`)
+        && recorded.includes(`https_proxy="${credentialed}"`)
+        && !/^(?:HTTP|ALL)_PROXY=/im.test(recorded)
+        && recorded.includes('NO_PROXY="corp.example,localhost,127.0.0.1,::1"')
+        && recorded.includes('no_proxy="corp.example,localhost,127.0.0.1,::1"'),
+      `${installed.status}: ${installed.issueCodes?.join(',')}`);
+
+    const bare = shell({ NO_PROXY: 'only-this-shell.example' });
+    const repeat = await setup(bare);
+    const bareRepair = await inspectRepair(lifecycle(bare));
+    const restarted = await runServiceCommand('restart', lifecycle(bare));
+    check('setup, repair and restart from a shell without proxy variables keep the recorded route unchanged',
+      repeat.status === 'already-configured'
+        && readFileSync(provider.environmentPath, 'utf8') === recorded
+        && !bareRepair.actions.some((action) => action.id === 'service.reconcile')
+        && restarted.status === 'complete',
+      `${repeat.status} repair=${bareRepair.actions.map((action) => action.id).join(',')} restart=${restarted.detailCode}`);
+
+    const other = shell({ HTTPS_PROXY: 'http://other-proxy.example:8080' });
+    const otherInspection = await inspectSetupEnvironment({
+      buildInfo: serviceBuild,
+      executablePath: join(machine, 'bin', 'cosyncing'),
+      home: stateHome,
+      context: other,
+      systemdProviderFactory: providerFactory,
+    });
+    const otherPlan = buildSetupPlan({ inspection: otherInspection, choices: existingSetupChoices(otherInspection), now });
+    const otherRepair = await inspectRepair(lifecycle(other));
+    const refused = await runServiceCommand('start', lifecycle(other));
+    check('a shell with a different proxy reads the recorded route as drift: setup and repair plan a rewrite, start refuses',
+      otherInspection.durableServiceStatus?.environment === 'drifted'
+        && otherPlan.actions.some((action) => action.id === 'service.systemd')
+        && otherRepair.actions.some((action) => action.id === 'service.reconcile')
+        && refused.status === 'blocked'
+        && refused.detailCode === 'service-repair-required',
+      `${otherInspection.durableServiceStatus?.environment} setup=${otherPlan.actions.map((action) => action.id).join(',')} repair=${otherRepair.actions.map((action) => action.id).join(',')} start=${refused.detailCode}`);
+
+    const currentReport = await doctor(bare);
+    const staleReport = await doctor(other);
+    const current = proxyCheck(currentReport);
+    const stale = proxyCheck(staleReport);
+    const printed = JSON.stringify([currentReport, staleReport, otherInspection.doctor]);
+    check('doctor shows the recorded proxy redacted, warns when this shell would record another, and never prints credentials',
+      current?.status === 'pass'
+        && current.detailCode === 'service-proxy-current'
+        && current.evidence?.serviceProxy === 'HTTPS_PROXY=http://proxy.example:3128, https_proxy=http://proxy.example:3128'
+        && current.evidence?.loopbackExcluded === true
+        && stale?.status === 'warn'
+        && stale.detailCode === 'service-proxy-stale'
+        && stale.evidence?.shellProxy === 'HTTPS_PROXY=http://other-proxy.example:8080'
+        && stale.remediation?.command === 'cosyncing repair'
+        && !printed.includes(password)
+        && !printed.includes('fixture-user'),
+      `${JSON.stringify(current)} ${JSON.stringify(stale)}`);
+
+    const repaired = await runRepair({
+      ...lifecycle(other),
+      confirmed: true,
+      allowLegacyIntegrations: false,
+      expectedPlan: otherRepair,
+    });
+    const afterRepair = readFileSync(provider.environmentPath, 'utf8');
+    check('repair from the shell with the other proxy records that route instead',
+      repaired.exitCode === 0
+        && afterRepair.includes('HTTPS_PROXY="http://other-proxy.example:8080"')
+        && !afterRepair.includes(password)
+        && !afterRepair.includes('https_proxy=')
+        && afterRepair.includes('no_proxy="localhost,127.0.0.1,::1"')
+        && proxyCheck(await doctor(bare))?.status === 'pass',
+      `${repaired.detailCode}/${repaired.exitCode}`);
+
+    const cleared = await setup(shell({ HTTPS_PROXY: '' }));
+    check('one empty proxy variable in the calling shell removes the whole recorded route, and doctor has nothing to report',
+      cleared.status === 'complete'
+        && !proxyLine.test(readFileSync(provider.environmentPath, 'utf8'))
+        && proxyCheck(await doctor(bare)) === undefined,
+      cleared.status);
   }
 
   // A launcher can remain in an older npm prefix after Node itself moves. The interactive setup process

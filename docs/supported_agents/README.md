@@ -108,6 +108,28 @@ start a new login shell before running setup. Do not leave an obsolete Node or
 version-manager directory before the intended Node installation. Do not use
 `COSYNCING_PI_BIN` merely to hide an incompatible Node runtime.
 
+## Proxy for agent sessions
+
+A proxy exported only in your shell does not reach the service. Setup and
+repair therefore record `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`
+(and the lowercase spellings on Linux and macOS) from the shell that runs them,
+and the service passes them to every agent it starts. `NO_PROXY` always gains
+`localhost,127.0.0.1,::1`, so traffic between cosyncing and its agents stays
+direct; your own entries are kept.
+
+- To set or change the proxy, run `cosy repair` from a shell that exports it.
+- Setup or repair from a shell without proxy variables keeps the recorded
+  proxy. `cosy update` keeps it too; on Windows, an update run from a shell
+  with a different proxy records that one.
+- To remove it, run `HTTPS_PROXY= cosy repair`. Setting any one proxy variable
+  to an empty value clears the whole recorded proxy.
+
+`cosy doctor` shows the recorded proxy under `service.proxy-environment`,
+without user names or passwords. It warns when the current shell would record a
+different one; `cosy start` and `cosy restart` from that shell then ask for a
+repair. The service files are readable only by your user, because a proxy URL
+can contain a password.
+
 ## Preflight
 
 `type -a` works in bash and zsh and shows every candidate, in resolution order.

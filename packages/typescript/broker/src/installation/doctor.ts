@@ -60,7 +60,12 @@ import {
   servicePathEntries,
   servicePathMatchesExpected,
   serviceDefinitionResourceId,
+  serviceProxyEnvironment,
+  serviceProxyEnvironmentNames,
+  redactProxyUrl,
   SERVICE_AGENT_EXECUTABLE_OVERRIDE_NAMES,
+  SERVICE_PROXY_LOOPBACK,
+  type ServiceProxyEnvironment,
   LAUNCHD_SERVICE_LABEL,
   SYSTEMD_SERVICE_NAME,
   type DurableServiceProviderId,
@@ -889,6 +894,72 @@ function serviceAgentPathCheck(
   };
 }
 
+/**
+ * The proxy route the durable service hands its agents, against the route this shell would record.
+ *
+ * `context` already carries the receipt-owned route when this shell defines no proxy variable, so the two
+ * differ only when the shell selects a different proxy — exactly when `cosy start` would refuse the
+ * environment as drifted. Linux and macOS doctor never compared the shell-derived variables with the
+ * service file otherwise. Proxy URLs may carry credentials, so values are shown only through
+ * `redactProxyUrl` and `NO_PROXY` lists are not shown at all. Omitted when neither side has a proxy.
+ */
+function serviceProxyCheck(
+  context: SetupDiagnosisContext,
+  environment: InstalledResourceRecord | undefined,
+  integrity: ReturnType<typeof resourceIntegrity>,
+): SetupCheck[] {
+  if (!environment || integrity !== 'ok') return [];
+  let durableEnvironment: Record<string, string> | undefined;
+  try {
+    durableEnvironment = context.platform === 'win32'
+      ? parseWindowsServiceEnvironment(JSON.parse(readFileSync(environment.target, 'utf8')))?.variables
+      : parseBrokerServiceEnvironment(readFileSync(environment.target, 'utf8'));
+  } catch { /* the integrity and PATH checks own the error */ }
+  if (!durableEnvironment) return [];
+  const names = serviceProxyEnvironmentNames(context.platform);
+  const proxyNames = names.filter((name) => name.toLowerCase() !== 'no_proxy');
+  const recorded: ServiceProxyEnvironment = Object.fromEntries(names.flatMap((name) =>
+    durableEnvironment![name] === undefined ? [] : [[name, durableEnvironment![name]]]));
+  const expected = serviceProxyEnvironment(context.env, context.platform);
+  const describe = (route: Readonly<ServiceProxyEnvironment>): string => proxyNames
+    .filter((name) => route[name])
+    .map((name) => `${name}=${redactProxyUrl(route[name]!)}`)
+    .join(', ');
+  const recordedProxies = describe(recorded);
+  const shellProxies = describe(expected);
+  if (!recordedProxies && !shellProxies) return [];
+  const loopbackExcluded = names.filter((name) => name.toLowerCase() === 'no_proxy').every((name) => {
+    const entries = (recorded[name] ?? '').split(',').map((entry) => entry.trim().toLowerCase());
+    return SERVICE_PROXY_LOOPBACK.every((entry) => entries.includes(entry));
+  });
+  const differing = names.filter((name) => recorded[name] !== expected[name]);
+  if (differing.length === 0) {
+    return [{
+      id: 'service.proxy-environment',
+      status: 'pass',
+      detailCode: 'service-proxy-current',
+      summary: 'The broker service passes the recorded proxy to the agents it starts, with loopback traffic excluded.',
+      evidence: { serviceProxy: recordedProxies, loopbackExcluded },
+    }];
+  }
+  return [{
+    id: 'service.proxy-environment',
+    status: 'warn',
+    detailCode: 'service-proxy-stale',
+    summary: 'The proxy recorded for the broker service differs from this shell\'s proxy variables; agents the service starts use the recorded one.',
+    evidence: {
+      serviceProxy: recordedProxies || 'none',
+      shellProxy: shellProxies || 'none',
+      differingVariables: differing.join(','),
+      loopbackExcluded,
+    },
+    remediation: remediation(
+      'cosyncing repair',
+      'Run repair from the shell whose proxy the agents should use. To remove the recorded proxy, run it with the proxy variables set to empty values.',
+    ),
+  }];
+}
+
 function agentSkillChecks(home: string, context: SetupDiagnosisContext): SetupCheck[] {
   const setupState = readSetupState(home);
   const install = inspectInstallState(home);
@@ -1282,6 +1353,7 @@ async function installedBrokerServiceChecks(
         : windowsEnvironmentInspection?.status === 'missing' ? 'missing' : 'unsafe')
     : resourceIntegrity(environment);
   const agentPathCheck = serviceAgentPathCheck(context, home, resources, environment, environmentIntegrity, identity.runtimePath);
+  const proxyChecks = serviceProxyCheck(context, environment, environmentIntegrity);
   let serviceCheck: SetupCheck;
   if (provider === 'task-scheduler') {
     try {
@@ -1314,6 +1386,7 @@ async function installedBrokerServiceChecks(
           ompSessionsRoot: ompPaths.sessionsRoot,
         }),
         agentConfigurationOverrides: serviceAgentConfigurationOverrides(context.env, context.platform),
+        proxyEnvironment: serviceProxyEnvironment(context.env, context.platform),
         webDir: serviceFlutterWebRoot({
           override: context.env.COSYNCING_WEB_DIR,
           packaged: buildInfo.packaged,
@@ -1407,7 +1480,7 @@ async function installedBrokerServiceChecks(
   // launchd has no lingering to inspect: a LaunchAgent lives in the GUI session and there is no equivalent
   // policy to enable, so the check is skipped outright rather than reported as unverifiable.
   if (provider === 'launchd') {
-    return [serviceCheck, agentPathCheck, {
+    return [serviceCheck, agentPathCheck, ...proxyChecks, {
       id: 'service.systemd-lingering',
       status: 'skip',
       detailCode: 'lingering-unsupported-on-launchd',
@@ -1415,7 +1488,7 @@ async function installedBrokerServiceChecks(
     }];
   }
   if (setupState.systemdLingeringRequested !== true) {
-    return [serviceCheck, agentPathCheck, {
+    return [serviceCheck, agentPathCheck, ...proxyChecks, {
       id: 'service.systemd-lingering',
       status: 'skip',
       detailCode: 'systemd-lingering-not-requested',
@@ -1424,7 +1497,7 @@ async function installedBrokerServiceChecks(
   }
   const loginctl = context.resolveExecutable('loginctl');
   if (!loginctl) {
-    return [serviceCheck, agentPathCheck, {
+    return [serviceCheck, agentPathCheck, ...proxyChecks, {
       id: 'service.systemd-lingering',
       status: 'fail',
       detailCode: 'systemd-lingering-unverifiable',
@@ -1435,7 +1508,7 @@ async function installedBrokerServiceChecks(
   const userIdentifier = context.currentUid?.()
     ?? (typeof process.getuid === 'function' ? String(process.getuid()) : context.env.USER?.trim());
   if (!userIdentifier || !/^[A-Za-z0-9._-]{1,128}$/.test(userIdentifier)) {
-    return [serviceCheck, agentPathCheck, {
+    return [serviceCheck, agentPathCheck, ...proxyChecks, {
       id: 'service.systemd-lingering',
       status: 'fail',
       detailCode: 'systemd-lingering-user-unknown',
@@ -1448,7 +1521,7 @@ async function installedBrokerServiceChecks(
     ['show-user', userIdentifier, '--property=Linger', '--value'],
   );
   const lingerState = firstOutputWord(lingering.stdout, lingering.stderr);
-  return [serviceCheck, agentPathCheck, lingerState === 'yes' ? {
+  return [serviceCheck, agentPathCheck, ...proxyChecks, lingerState === 'yes' ? {
     id: 'service.systemd-lingering',
     status: 'pass',
     detailCode: 'systemd-lingering-enabled',

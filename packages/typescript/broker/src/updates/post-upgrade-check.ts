@@ -77,6 +77,9 @@ const SETUP_REFRESH_DETAIL_CODES: ReadonlySet<string> = new Set([
   'bridge-owned-stale',
   'runtime-path-drifted',
   'service-agent-path-stale',
+  // The update itself never re-reads the shell's proxy; this is how a host that already exports one learns
+  // to record it with repair.
+  'service-proxy-stale',
   'broker-service-definition-invalid',
 ]);
 

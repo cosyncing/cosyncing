@@ -104,7 +104,10 @@ function appDataCheck(context: SetupDiagnosisContext, binaryPresent: boolean): S
   };
 }
 
-/** Proxy variables a shell may route agy's sign-in refresh through. Only whether one is SET is used. */
+/**
+ * Proxy variables a shell may route agy's sign-in refresh through. Only whether one is SET is used. Doctor's
+ * context also carries the proxy recorded in the cosyncing service environment when this shell sets none.
+ */
 const AGY_PROXY_VARIABLES = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'];
 
 /**
@@ -131,9 +134,10 @@ function readLatestCliLog(context: SetupDiagnosisContext): { text: string; path:
  * limit, so the app's model list froze and Create had no working child. The
  * refresh request to Google's token endpoint never completed from the service:
  * on that host a direct connection to it timed out while the shell's HTTP(S)
- * proxy reached it, and the cosyncing service environment carries no proxy
- * variables. So the check says to sign in, and names the proxy when this shell
- * sets one.
+ * proxy reached it, and the cosyncing service environment then carried no proxy
+ * variables. Setup and repair now record the calling shell's proxy for the
+ * service, so the check says to sign in and, when a proxy is in play, to record
+ * it with repair from the shell that sets it.
  */
 function signInCheck(
   context: SetupDiagnosisContext,
@@ -179,8 +183,8 @@ function signInCheck(
       kind: 'manual',
       message: 'Run `agy` in a terminal and sign in again.'
         + (proxy
-          ? ' This shell sets an HTTP(S) proxy, and the cosyncing service does not inherit proxy settings, so agy '
-            + 'started by the service may still be unable to refresh its sign-in.'
+          ? ' agy started by the cosyncing service uses the proxy recorded when `cosy setup` or `cosy repair` last '
+            + 'ran; if it needs this proxy to reach Google, run `cosy repair` from a shell that sets it.'
           : evidence.networkError
             ? ' agy reported a network error reaching Google\'s sign-in service; check that this machine can reach it.'
             : ''),

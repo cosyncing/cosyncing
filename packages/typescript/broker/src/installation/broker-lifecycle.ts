@@ -147,6 +147,7 @@ import {
   SERVICE_TRANSITION_TIMEOUT_MS,
   serviceAgentExecutableDirectories,
   serviceAgentExecutableOverrides,
+  serviceProxyEnvironment,
   type DurableServiceProvider,
   type DurableServiceStatus,
   type DurableServiceVersionBuild,
@@ -520,6 +521,9 @@ export function createLifecycleDurableServiceProvider(options: LifecycleBaseOpti
       ompSessionsRoot: ompPaths.sessionsRoot,
     }),
     agentConfigurationOverrides: serviceAgentConfigurationOverrides(agentContext.env, context.platform),
+    // The recorded proxy route travels the same way: a verb run from a shell with no proxy variables
+    // inherits it, and one run from a shell with a different proxy reads the service as drifted.
+    proxyEnvironment: serviceProxyEnvironment(agentContext.env, context.platform),
     // Same reason, same inputs: the service cannot resolve the sidecar from the binary it execs, so status
     // and repair must expect the identical explicit path setup wrote.
     webDir: serviceFlutterWebRoot({

@@ -129,6 +129,7 @@ import {
   serviceAgentDataPathOverrides,
   serviceAgentExecutableDirectories,
   serviceAgentExecutableOverrides,
+  serviceProxyEnvironment,
   contextWithOwnedServiceAgentEnvironment,
   type DurableServiceProvider,
   type DurableServiceProviderId,
@@ -137,6 +138,7 @@ import {
   type ServiceAgentConfigurationOverrides,
   type ServiceAgentDataPathOverrides,
   type ServiceAgentExecutableOverrides,
+  type ServiceProxyEnvironment,
   type DurableServiceProviderOptions,
 } from './service-manager.ts';
 
@@ -354,6 +356,11 @@ export interface SetupInspection {
   agentDataPathOverrides?: ServiceAgentDataPathOverrides;
   /** Bounded non-secret adapter configuration retained from an owned service environment or selected now. */
   agentConfigurationOverrides?: ServiceAgentConfigurationOverrides;
+  /**
+   * The proxy route retained from an owned service environment or taken from this shell now. May carry
+   * credentials: it is hashed into the precondition fingerprint and written only to owner-only files.
+   */
+  proxyEnvironment?: ServiceProxyEnvironment;
 
   /**
    * The single durable manager this host could use. Availability, inspection, and owned targets describe
@@ -883,6 +890,7 @@ function inspectionFingerprint(input: Omit<SetupInspection, 'preconditionHash' |
     agentExecutableOverrides: input.agentExecutableOverrides,
     agentDataPathOverrides: input.agentDataPathOverrides,
     agentConfigurationOverrides: input.agentConfigurationOverrides,
+    proxyEnvironment: input.proxyEnvironment,
     durableServiceProvider: input.durableServiceProvider,
     durableServiceAvailable: input.durableServiceAvailable,
     durableServiceStatus: input.durableServiceStatus,
@@ -999,6 +1007,7 @@ export async function inspectSetupEnvironment(options: {
   const agentExecutableOverrides = serviceAgentExecutableOverrides(context);
   const agentDataPathOverrides = piFamilyServiceDataPathOverrides(context);
   const agentConfigurationOverrides = serviceAgentConfigurationOverrides(context.env, context.platform);
+  const proxyEnvironment = serviceProxyEnvironment(context.env, context.platform);
   const currentPort = await setupPortStatus({
     context,
     config: targetConfig,
@@ -1197,6 +1206,7 @@ export async function inspectSetupEnvironment(options: {
         agentExecutableOverrides,
         agentDataPathOverrides,
         agentConfigurationOverrides,
+        proxyEnvironment,
         webDir: serviceFlutterWebRoot({
           override: context.env.COSYNCING_WEB_DIR,
           packaged: options.buildInfo.packaged,
@@ -1263,6 +1273,7 @@ export async function inspectSetupEnvironment(options: {
     agentExecutableOverrides,
     agentDataPathOverrides,
     agentConfigurationOverrides,
+    proxyEnvironment,
     durableServiceProvider,
     durableServiceAvailable,
     ...(durableServiceStatus ? { durableServiceStatus } : {}),
@@ -2501,6 +2512,7 @@ function createDurableProviderForSetup(options: {
   agentExecutableOverrides?: Readonly<ServiceAgentExecutableOverrides>;
   agentDataPathOverrides?: Readonly<ServiceAgentDataPathOverrides>;
   agentConfigurationOverrides?: Readonly<ServiceAgentConfigurationOverrides>;
+  proxyEnvironment?: Readonly<ServiceProxyEnvironment>;
   factory?: (options: DurableServiceProviderOptions) => DurableServiceProvider;
 }): DurableServiceProvider {
   const cacheRoot = resolveArtifactCacheRoot(
@@ -2528,6 +2540,8 @@ function createDurableProviderForSetup(options: {
       ?? piFamilyServiceDataPathOverrides(options.context),
     agentConfigurationOverrides: options.agentConfigurationOverrides
       ?? serviceAgentConfigurationOverrides(options.context.env, options.context.platform),
+    proxyEnvironment: options.proxyEnvironment
+      ?? serviceProxyEnvironment(options.context.env, options.context.platform),
     webDir: serviceFlutterWebRoot({
       override: options.context.env.COSYNCING_WEB_DIR,
       packaged: options.packaged,
@@ -2984,6 +2998,7 @@ export async function runSetup(dependencies: SetupDependencies): Promise<SetupCo
           agentExecutableOverrides: inspection.agentExecutableOverrides,
           agentDataPathOverrides: inspection.agentDataPathOverrides,
           agentConfigurationOverrides: inspection.agentConfigurationOverrides,
+          proxyEnvironment: inspection.proxyEnvironment,
           factory: dependencies.durableServiceProviderFactory ?? dependencies.systemdProviderFactory,
         })
       : undefined;
