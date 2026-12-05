@@ -2008,9 +2008,11 @@ const IDS = FIXTURE.conversationIds;
       && expired.signIn.remediation?.message.startsWith('Run `agy` in a terminal and sign in again.') === true
       && expired.signIn.evidence?.log === logPath,
     JSON.stringify(expired.signIn));
-  check('with a proxy in the shell, doctor says the service does not inherit it',
+  check('with a proxy in the shell, doctor says to record it for the service with repair',
     expired.signIn?.evidence?.shellProxy === true
-      && expired.signIn.remediation?.message.includes('does not inherit proxy settings') === true,
+      && expired.signIn.remediation?.message.includes('uses the proxy recorded') === true
+      && expired.signIn.remediation?.message.includes('run `cosy repair` from a shell that sets it') === true
+      && !expired.signIn.remediation?.message.includes('does not inherit'),
     String(expired.signIn?.remediation?.message));
   check('SP-1: doctor\'s `agy --version` probe runs with agy\'s self-update disabled',
     expired.probeEnv?.AGY_CLI_DISABLE_AUTO_UPDATE === 'true', JSON.stringify(expired.probeEnv));

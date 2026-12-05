@@ -48,9 +48,11 @@ import { committedInstallState, writeInstallState, type InstalledResourceRecord 
 import { createSetupDiagnosisContext } from '../../src/installation/diagnosis-context.ts';
 import {
   brokerServiceEnvironmentEntries,
+  contextWithServiceAgentEnvironment,
   createDurableServiceProvider,
   parseReceiptOwnedServiceAgentEnvironment,
   serviceAgentConfigurationOverrides,
+  serviceProxyEnvironment,
   durableServiceProviderId,
   SERVICE_RESOURCE_IDS,
 } from '../../src/installation/service-manager.ts';
@@ -134,6 +136,57 @@ function check(name: string, ok: boolean, detail?: string): void {
     Buffer.from(environment),
   );
   check('duplicate Windows environment receipts fail closed', duplicated === undefined);
+}
+
+{
+  // Windows variable names are case-insensitive: a lowercase shell spelling is the same variable, only the
+  // uppercase names are recorded (the environment grammar refuses case-insensitive duplicates), and loopback
+  // is excluded so the broker's own calls to its agents stay direct.
+  const credentialed = 'http://fixture-user:fixture-secret@proxy.example:3128';
+  const proxy = serviceProxyEnvironment({ http_proxy: credentialed, No_Proxy: 'corp.example' }, 'win32');
+  const entries = brokerServiceEnvironmentEntries({
+    homeDir: 'C:\\Users\\Fixture',
+    stateHome: 'C:\\Users\\Fixture\\.cosyncing',
+    cacheRoot: 'C:\\Users\\Fixture\\AppData\\Local\\cosyncing-cache',
+    executablePath: 'C:\\Users\\Fixture\\.cosyncing\\service\\windows\\versions\\v1\\cosyncing',
+    runtimePath: 'C:\\Tools\\bun.exe',
+    proxyEnvironment: proxy,
+    webDir: 'C:\\Users\\Fixture\\.cosyncing\\service\\windows\\versions\\v1\\web',
+    platform: 'win32',
+  });
+  let rendered: Record<string, string> | undefined;
+  try { rendered = windowsServiceEnvironment(entries).variables; } catch { rendered = undefined; }
+  check('Windows records the proxy route under uppercase names only, with loopback excluded',
+    rendered?.HTTP_PROXY === credentialed
+      && rendered.NO_PROXY === 'corp.example,localhost,127.0.0.1,::1'
+      && Object.keys(rendered).filter((name) => /_proxy$/i.test(name)).length === 2,
+    JSON.stringify(Object.keys(rendered ?? {})));
+
+  // The inheritance rule on Windows, through the pure merge the lifecycle verbs, setup and doctor share: a
+  // shell that defines no proxy URL variable in any letter case inherits the recorded route as a whole (its
+  // own NO_PROXY ignored); one that defines any, even empty, replaces it.
+  const recordedRoute = {
+    HTTPS_PROXY: 'http://proxy.example:3128',
+    NO_PROXY: 'corp.example,localhost,127.0.0.1,::1',
+    COSYNCING_CLINE_MODEL: 'fixture-model',
+  };
+  const windowsShell = (env: Record<string, string>) => createSetupDiagnosisContext({
+    platform: 'win32', homeDir: 'C:\\Users\\Fixture', env: { HOME: 'C:\\Users\\Fixture', PATH: '', ...env },
+  });
+  const inherited = contextWithServiceAgentEnvironment(windowsShell({ no_proxy: 'shell-only.example' }), recordedRoute);
+  const replaced = contextWithServiceAgentEnvironment(windowsShell({ https_proxy: 'http://other.example:8080' }), recordedRoute);
+  const cleared = contextWithServiceAgentEnvironment(windowsShell({ Https_Proxy: '' }), recordedRoute);
+  const inheritedRoute = serviceProxyEnvironment(inherited.env, 'win32');
+  const replacedRoute = serviceProxyEnvironment(replaced.env, 'win32');
+  check('Windows inherits the recorded proxy route as a whole unless the shell selects one in any letter case',
+    inheritedRoute.HTTPS_PROXY === recordedRoute.HTTPS_PROXY
+      && inheritedRoute.NO_PROXY === recordedRoute.NO_PROXY
+      && !Object.keys(inherited.env).some((name) => name !== 'NO_PROXY' && name.toLowerCase() === 'no_proxy')
+      && inherited.env.COSYNCING_CLINE_MODEL === 'fixture-model'
+      && replacedRoute.HTTPS_PROXY === 'http://other.example:8080'
+      && replacedRoute.NO_PROXY === 'localhost,127.0.0.1,::1'
+      && Object.keys(serviceProxyEnvironment(cleared.env, 'win32')).length === 0,
+    JSON.stringify({ inheritedRoute, replacedRoute }));
 }
 
 {

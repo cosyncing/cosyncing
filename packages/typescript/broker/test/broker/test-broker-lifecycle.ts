@@ -3678,11 +3678,20 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       sleep: async () => undefined,
     });
 
+    // A recorded proxy route rides along: update never re-reads the shell, so these lines must come through
+    // every rewrite byte for byte. The POSIX spelling is lowercase, which the env parser once refused.
+    const recordedProxy = 'http://fixture-user:fixture-secret@proxy.example:3128';
+    const recordedNoProxy = 'corp.example,localhost,127.0.0.1,::1';
+    const proxyNames = (backend: string) => backend === 'windows'
+      ? { proxy: 'HTTPS_PROXY', noProxy: 'NO_PROXY' } : { proxy: 'https_proxy', noProxy: 'no_proxy' };
     const pinService = (fixture: ReturnType<typeof upgradeMachine>, pin: string, backend = 'systemd') => {
       const path = join(fixture.m.home, 'service', 'broker.env');
       const before = backend === 'windows'
-        ? JSON.stringify({ schemaVersion: 1, variables: { COSYNCING_WEB_DIR: pin, KEEP_ME: 'unchanged' } }) + '\n'
-        : `COSYNCING_WEB_DIR=${JSON.stringify(pin)}\nKEEP_ME="unchanged"\n`;
+        ? JSON.stringify({ schemaVersion: 1, variables: {
+          COSYNCING_WEB_DIR: pin, KEEP_ME: 'unchanged', HTTPS_PROXY: recordedProxy, NO_PROXY: recordedNoProxy,
+        } }) + '\n'
+        : `COSYNCING_WEB_DIR=${JSON.stringify(pin)}\nKEEP_ME="unchanged"\n`
+          + `https_proxy="${recordedProxy}"\nno_proxy="${recordedNoProxy}"\n`;
       atomicWriteOwnerOnly(path, before);
       const install = inspectInstallState(fixture.m.home);
       if (!install.committed) throw new Error('missing install');
@@ -3692,7 +3701,7 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       let plist: string | undefined;
       if (backend === 'launchd') {
         plist = join(fixture.m.home, 'service', 'broker.plist');
-        const definition = `<plist><dict><key>EnvironmentVariables</key><dict><key>COSYNCING_WEB_DIR</key><string>${pin}</string><key>KEEP_ME</key><string>unchanged</string></dict></dict></plist>`;
+        const definition = `<plist><dict><key>EnvironmentVariables</key><dict><key>COSYNCING_WEB_DIR</key><string>${pin}</string><key>KEEP_ME</key><string>unchanged</string><key>https_proxy</key><string>${recordedProxy}</string></dict></dict></plist>`;
         atomicWriteOwnerOnly(plist, definition);
         install.state.resources.push({ id: 'service-launchd', kind: 'service', target: plist,
           ownership: { proof: 'package-hash', installedSha256: hash(definition) } });
@@ -3916,10 +3925,14 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       const state = inspectInstallState(fixture.m.home);
       const receipt = state.committed ? state.state.resources.find((entry) => entry.id === 'service-environment') : undefined;
       const decoded = backend === 'windows' ? JSON.parse(readFileSync(files.path, 'utf8')).variables : parseBrokerServiceEnvironment(readFileSync(files.path, 'utf8'));
-      check(`PR4 ${backend} stale web pin moves with its receipt and other variables survive`,
+      check(`PR4 ${backend} stale web pin moves with its receipt and other variables, the proxy route included, survive`,
         upgraded.status === 'complete' && decoded?.COSYNCING_WEB_DIR === next && decoded?.KEEP_ME === 'unchanged'
+          && decoded?.[proxyNames(backend).proxy] === recordedProxy
+          && decoded?.[proxyNames(backend).noProxy] === recordedNoProxy
           && receipt?.ownership.installedSha256 === hash(readFileSync(files.path))
-          && (backend !== 'launchd' || reloaded), upgraded.detailCode);
+          && (backend !== 'launchd'
+            || (reloaded && readFileSync(files.plist!, 'utf8').includes(`<key>https_proxy</key><string>${recordedProxy}</string>`))),
+        upgraded.detailCode);
     }
     {
       const fixture = upgradeMachine();

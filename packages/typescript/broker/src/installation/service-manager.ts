@@ -289,6 +289,11 @@ export interface DurableServiceProviderOptions {
   /** Non-secret native-agent selections required by managed writer hosts. */
   agentConfigurationOverrides?: Readonly<ServiceAgentConfigurationOverrides>;
   /**
+   * The proxy route captured from the operator's shell ({@link serviceProxyEnvironment}). It can carry
+   * credentials, which is why it is only ever written to the owner-only service files.
+   */
+  proxyEnvironment?: Readonly<ServiceProxyEnvironment>;
+  /**
    * Flutter web root, resolved from the ACQUISITION executable. The unit execs the bootstrap copy, which has
    * no sidecar beside it, so the service can only find the web app if it is handed the path.
    */
@@ -471,8 +476,15 @@ function systemdBarePath(value: string): string {
   return value;
 }
 
+/**
+ * Names the service environment may carry. Lowercase is allowed because the proxy variables have
+ * conventional lowercase spellings (`http_proxy`, `no_proxy`) that tools read instead of the uppercase ones;
+ * the Windows grammar in `windows-service-install.ts` already accepted them.
+ */
+const SERVICE_ENVIRONMENT_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+
 export function environmentLine(name: string, value: string): string {
-  if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw new Error('invalid service environment name');
+  if (!SERVICE_ENVIRONMENT_NAME.test(name)) throw new Error('invalid service environment name');
   return `${name}=${systemdQuote(value)}`;
 }
 
@@ -557,6 +569,111 @@ export function serviceAgentConfigurationOverrides(
     ...(bounded('COSYNCING_CLINE_MODEL') ? { COSYNCING_CLINE_MODEL: bounded('COSYNCING_CLINE_MODEL')! } : {}),
     ...(port ? { COSYNCING_CLINE_HUB_PORT: port } : {}),
   };
+}
+
+/**
+ * The proxy route the managed service hands to its agents (and to the broker's own `fetch`).
+ *
+ * A proxy exported in a shell rc file reaches no service manager, so setup and repair capture it from the
+ * calling shell the way they capture the overrides above. Windows variable names are case-insensitive, so
+ * only the uppercase spellings exist there. Values can carry credentials: they are written only to the
+ * owner-only service files, and every surface that shows one uses {@link redactProxyUrl}.
+ */
+export const SERVICE_PROXY_ENVIRONMENT_NAMES = [
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'no_proxy',
+] as const;
+
+export type ServiceProxyEnvironmentName = typeof SERVICE_PROXY_ENVIRONMENT_NAMES[number];
+export type ServiceProxyEnvironment = Partial<Record<ServiceProxyEnvironmentName, string>>;
+
+/** Entries every recorded `NO_PROXY` list ends with: the broker and its agents talk to each other over loopback. */
+export const SERVICE_PROXY_LOOPBACK = ['localhost', '127.0.0.1', '::1'] as const;
+
+const SERVICE_PROXY_URL_LIMIT = 2_048;
+const SERVICE_NO_PROXY_LIMIT = 16_384;
+
+export function serviceProxyEnvironmentNames(platform: string = process.platform): readonly ServiceProxyEnvironmentName[] {
+  return platform === 'win32'
+    ? SERVICE_PROXY_ENVIRONMENT_NAMES.filter((name) => name === name.toUpperCase())
+    : SERVICE_PROXY_ENVIRONMENT_NAMES;
+}
+
+/** The names that select a proxy, as opposed to `NO_PROXY`, which only excludes hosts from one. */
+export function serviceProxyUrlNames(platform: string = process.platform): readonly ServiceProxyEnvironmentName[] {
+  return serviceProxyEnvironmentNames(platform).filter((name) => name.toLowerCase() !== 'no_proxy');
+}
+
+/**
+ * The user's `NO_PROXY` list as given, with each loopback entry appended unless it already is one of the
+ * list's entries. Nothing the user wrote is removed or reordered; only trailing separators are trimmed so
+ * the appended entries do not follow an empty one.
+ */
+export function noProxyWithLoopback(list: string | undefined): string {
+  const base = (list ?? '').trim().replace(/[\s,]+$/u, '');
+  const present = new Set(base.split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+  return [base, ...SERVICE_PROXY_LOOPBACK.filter((entry) => !present.has(entry))].filter(Boolean).join(',');
+}
+
+/**
+ * Capture the calling shell's proxy route for the service environment.
+ *
+ * Nothing is captured unless a proxy URL variable is set: a shell that exports only `NO_PROXY` records
+ * nothing. Values are copied as given — an uppercase variable does not invent the lowercase one, because
+ * tools disagree about which spelling they read and the service should behave as the shell did — except
+ * that both `NO_PROXY` spellings are always written and always exclude loopback. Bun's `fetch` honours
+ * these variables, so without that exclusion the broker's own calls to its agents would go to the proxy.
+ * When the shell sets only one spelling of `NO_PROXY`, its list is used for both, so a tool reading the
+ * other spelling first does not lose the user's entries.
+ */
+export function serviceProxyEnvironment(
+  env: Readonly<Record<string, string | undefined>>,
+  platform: string = process.platform,
+): ServiceProxyEnvironment {
+  const read = (name: string, limit: number): string | undefined => {
+    const value = serviceEnvValue(env, name, platform)?.trim();
+    return value && value.length <= limit && !/[\0\r\n]/u.test(value) ? value : undefined;
+  };
+  const proxies = serviceProxyUrlNames(platform).flatMap((name) => {
+    const value = read(name, SERVICE_PROXY_URL_LIMIT);
+    return value ? [[name, value] as const] : [];
+  });
+  if (proxies.length === 0) return {};
+  const upper = read('NO_PROXY', SERVICE_NO_PROXY_LIMIT);
+  if (platform === 'win32') return { ...Object.fromEntries(proxies), NO_PROXY: noProxyWithLoopback(upper) };
+  const lower = read('no_proxy', SERVICE_NO_PROXY_LIMIT);
+  return {
+    ...Object.fromEntries(proxies),
+    NO_PROXY: noProxyWithLoopback(upper ?? lower),
+    no_proxy: noProxyWithLoopback(lower ?? upper),
+  };
+}
+
+const UNRECOGNIZED_PROXY_VALUE = '[unrecognized proxy value]';
+
+/**
+ * A proxy value as it may be shown: `scheme://host:port`, or `host:port` when the value names no scheme.
+ * The user, password, path and query are never part of the result, and a value that does not parse is
+ * replaced rather than echoed, since its credentials could be anywhere in it.
+ */
+export function redactProxyUrl(value: string): string {
+  const trimmed = value.trim();
+  const schemed = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(trimmed);
+  let parsed: URL;
+  try {
+    parsed = new URL(schemed ? trimmed : `http://${trimmed}`);
+  } catch {
+    return UNRECOGNIZED_PROXY_VALUE;
+  }
+  if (!parsed.hostname) return UNRECOGNIZED_PROXY_VALUE;
+  const authority = `${parsed.hostname}${parsed.port ? `:${parsed.port}` : ''}`;
+  return schemed ? `${parsed.protocol}//${authority}` : authority;
 }
 
 /**
@@ -817,6 +934,16 @@ function serviceAgentConfigurationOverrideEntries(
   });
 }
 
+function serviceProxyEnvironmentEntries(
+  proxy: Readonly<ServiceProxyEnvironment>,
+  platform: string,
+): Array<readonly [ServiceProxyEnvironmentName, string]> {
+  return serviceProxyEnvironmentNames(platform).flatMap((name) => {
+    const value = proxy[name];
+    return value ? [[name, value] as const] : [];
+  });
+}
+
 /**
  * The exact, minimal environment a managed broker runs with. Both providers derive from this single list, so
  * the owner-only `service/broker.env` file and its `service-environment` receipt are byte-identical whichever
@@ -835,6 +962,7 @@ export function brokerServiceEnvironmentEntries(options: {
   /** Explicit Pi/omp data-path overrides translated into disjoint durable variables. */
   agentDataPathOverrides?: Readonly<ServiceAgentDataPathOverrides>;
   agentConfigurationOverrides?: Readonly<ServiceAgentConfigurationOverrides>;
+  proxyEnvironment?: Readonly<ServiceProxyEnvironment>;
   webDir: string;
   platform?: string;
 }): Array<readonly [string, string]> {
@@ -853,6 +981,7 @@ export function brokerServiceEnvironmentEntries(options: {
     ...serviceAgentOverrideEntries(options.agentExecutableOverrides ?? {}, platform),
     ...serviceAgentDataPathOverrideEntries(options.agentDataPathOverrides ?? {}, platform),
     ...serviceAgentConfigurationOverrideEntries(options.agentConfigurationOverrides ?? {}),
+    ...serviceProxyEnvironmentEntries(options.proxyEnvironment ?? {}, platform),
     ['COSYNCING_HOME', stateHome],
     ['COSYNCING_CACHE_DIR', cleanHostPath(options.cacheRoot, 'cache', platform)],
     ['COSYNCING_TOKEN_FILE', pathApi.join(stateHome, 'secrets', 'broker-token')],
@@ -901,7 +1030,7 @@ export function parseBrokerServiceEnvironment(environment: string): Record<strin
     const separator = line.indexOf('=');
     if (separator < 1) return undefined;
     const name = line.slice(0, separator);
-    if (!/^[A-Z][A-Z0-9_]*$/.test(name) || name in values) return undefined;
+    if (!SERVICE_ENVIRONMENT_NAME.test(name) || name in values) return undefined;
     const value = parseServiceEnvironmentValue(line.slice(separator + 1));
     if (value === undefined) return undefined;
     values[name] = value;
@@ -988,9 +1117,9 @@ function ownedServiceEnvironment(
 }
 
 /**
- * Restore only receipt-owned, non-secret agent inputs that an unattended repeat setup or standalone doctor
- * would otherwise lose. Cline's provider/model is one selection: explicitly changing or clearing either
- * half suppresses inheritance of both halves, so an old model is never paired with a new provider.
+ * Restore only receipt-owned agent inputs that an unattended repeat setup or standalone doctor would
+ * otherwise lose. Cline's provider/model is one selection: explicitly changing or clearing either half
+ * suppresses inheritance of both halves, so an old model is never paired with a new provider.
  */
 export function contextWithOwnedServiceAgentEnvironment(
   context: SetupDiagnosisContext,
@@ -998,7 +1127,24 @@ export function contextWithOwnedServiceAgentEnvironment(
   stateHome: string,
 ): SetupDiagnosisContext {
   const prior = ownedServiceEnvironment(context, installState, stateHome);
-  if (!prior) return context;
+  return prior ? contextWithServiceAgentEnvironment(context, prior) : context;
+}
+
+/**
+ * The merge behind {@link contextWithOwnedServiceAgentEnvironment}, given the receipt-verified variables of
+ * the prior service environment. Pure, and exported so the Windows rules are testable on POSIX CI.
+ *
+ * A variable the calling shell does not define is inherited; one it defines, even as an empty string,
+ * wins. The proxy route is one selection, like Cline's pair: a shell that defines any proxy URL variable
+ * replaces the recorded route as a whole (`NO_PROXY` included), and a shell that defines none inherits the
+ * recorded route as a whole, its own `NO_PROXY` notwithstanding — otherwise a shell that only exports
+ * `NO_PROXY` would read a healthy service as drifted, and setting one variable could pair a new proxy with
+ * an old exclusion list.
+ */
+export function contextWithServiceAgentEnvironment(
+  context: SetupDiagnosisContext,
+  prior: Readonly<Record<string, string>>,
+): SetupDiagnosisContext {
   const currentKeys = Object.keys(context.env);
   const currentHas = (name: string): boolean => context.platform === 'win32'
     ? currentKeys.some((key) => key.toLowerCase() === name.toLowerCase())
@@ -1023,8 +1169,26 @@ export function contextWithOwnedServiceAgentEnvironment(
         return key === undefined ? [] : [[name, context.env[key]]];
       }))
     : {};
-  if (Object.keys(inherited).length === 0 && Object.keys(explicitCanonical).length === 0) return context;
-  return { ...context, env: { ...inherited, ...context.env, ...explicitCanonical } };
+  const proxyNames: readonly string[] = serviceProxyEnvironmentNames(context.platform);
+  const recordedProxy = serviceProxyUrlNames(context.platform).some(currentHas)
+    ? []
+    : proxyNames.flatMap((name) => {
+        const value = priorValue(name);
+        return value === undefined ? [] : [[name, value] as const];
+      });
+  const inheritProxy = recordedProxy.some(([name]) => name.toLowerCase() !== 'no_proxy');
+  if (!inheritProxy && Object.keys(inherited).length === 0 && Object.keys(explicitCanonical).length === 0) {
+    return context;
+  }
+  const env: Record<string, string | undefined> = { ...inherited, ...context.env, ...explicitCanonical };
+  if (inheritProxy) {
+    const replaced = (key: string): boolean => context.platform === 'win32'
+      ? proxyNames.some((name) => name.toLowerCase() === key.toLowerCase())
+      : proxyNames.includes(key);
+    for (const key of Object.keys(env)) if (replaced(key)) delete env[key];
+    Object.assign(env, Object.fromEntries(recordedProxy));
+  }
+  return { ...context, env };
 }
 
 /**
@@ -1065,7 +1229,7 @@ function plistText(value: string): string {
 
 function renderPlistEnvironment(entries: ReadonlyArray<readonly [string, string]>): string {
   return entries.map(([name, value]) => {
-    if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw new Error('invalid service environment name');
+    if (!SERVICE_ENVIRONMENT_NAME.test(name)) throw new Error('invalid service environment name');
     return `    <key>${name}</key>\n    <string>${plistText(value)}</string>`;
   }).join('\n');
 }
@@ -1210,6 +1374,7 @@ export class SystemdUserServiceProvider implements DurableServiceProvider {
       agentExecutableOverrides: options.agentExecutableOverrides,
       agentDataPathOverrides: options.agentDataPathOverrides,
       agentConfigurationOverrides: options.agentConfigurationOverrides,
+      proxyEnvironment: options.proxyEnvironment,
       webDir: options.webDir,
     }));
     const template = embeddedRuntimeAsset('service/systemd/cosyncing.service').content;
@@ -1412,6 +1577,7 @@ export class LaunchdUserServiceProvider implements DurableServiceProvider {
       agentExecutableOverrides: options.agentExecutableOverrides,
       agentDataPathOverrides: options.agentDataPathOverrides,
       agentConfigurationOverrides: options.agentConfigurationOverrides,
+      proxyEnvironment: options.proxyEnvironment,
       webDir: options.webDir,
     });
     // The env file is the receipt-owned source of truth for what the service environment IS; launchd has no
@@ -1665,6 +1831,7 @@ export function createDurableServiceProvider(options: DurableServiceProviderOpti
       agentExecutableOverrides: options.agentExecutableOverrides,
       agentDataPathOverrides: options.agentDataPathOverrides,
       agentConfigurationOverrides: options.agentConfigurationOverrides,
+      proxyEnvironment: options.proxyEnvironment,
       webDir: options.context.env?.COSYNCING_WEB_DIR || paths.webRoot,
       platform: 'win32',
     }),
