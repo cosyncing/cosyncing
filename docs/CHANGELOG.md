@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.10.1 — 2026-12-05
+
 ### Fixed
 
 - Selecting text in a message or a rendered Markdown file now highlights inline
