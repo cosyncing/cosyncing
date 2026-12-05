@@ -5,44 +5,32 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-0.10.0 is a Server release. It brings new features of the supported agents to
-the app's existing screens and makes the session list stop waiting on slow
-agents. The Android and desktop apps have no changes of their own beyond being
-built with Flutter 3.44.9; update the Server with `cosy update`. The web client
-ships with the Server and always matches it.
+0.10.1 is a bug-fix release. Two of its fixes are in the Android and desktop
+apps: a text selection over inline code is visible again, and on phones the
+model search no longer closes when the keyboard opens. The third is in the
+Server: sessions it starts now use your shell's proxy. Update the app, and
+update the Server with `cosy update`. The web client ships with the Server and
+always matches it.
 
 The broker contract revision stays at 35, the minimum accepted client revision
-stays at 17, and Bun stays at 1.4.3. A 0.9.0 client drives a 0.10.0 Server
+stays at 17, and Bun stays at 1.4.3. A 0.10.0 client drives a 0.10.1 Server
 unchanged. Standalone desktop apps offer **Download**. For desktops placed by
 the all-in-one installer, quit the app before updating it with `cosy update`.
 
-## What's changed in 0.10.0
+## What's changed in 0.10.1
 
-- Codex: `/side` chats are listed under the session they came from, and a
-  session whose model provider was removed is left read-only with Codex's own
-  explanation.
-- Kimi Code 2.7 and newer: background commands and swarm members get activity
-  rows, plan reviews show the plan on the approval card, and a message sent
-  during a turn reaches the agent after the current tool call.
-- Cline: New Session works without the provider and model variables on 3.0.75
-  and newer, and a subagent's answer and usage stay on its own card.
-- OpenCode 2: background subagents and shell commands get background rows, and
-  a session archived in OpenCode leaves the list.
-- Kilo Code: the mode picker lists Kilo's agents.
-- Pi and omp: the thinking picker offers the levels the agent lists, including
-  `max` and omp's `auto`, and turn totals include cache warms.
-- Reasonix plans show in the task panel; Grok keeps Drive on custom models and
-  follows the titles it generates.
-- Claude Code: transcript exports leave out account records, the context meter
-  of a session on the 200k window no longer shows against 1M, experimental
-  Code Mode sessions stay Working until the model answers, and a session in
-  which Claude read an image no longer stays without a title.
-- The session list no longer waits on a slow or unresponsive agent: version
-  checks run in the background, and an agent server that stops answering no
-  longer delays every refresh. The first full Claude Code list is about a
-  third faster.
+- Selecting text in a message or a rendered Markdown file now highlights inline
+  code, including file names shown as links. In the Files view, inline code
+  shows a slightly darker background instead of blending into the page.
+- On phones, searching a long list of choices, such as the model list when
+  starting a new session, no longer closes the list as soon as the keyboard
+  opens. The list moves above the keyboard and stays next to its field.
+- Sessions started by cosyncing now use the HTTP(S) proxy set in the shell where
+  `cosy setup` or `cosy repair` last ran, while traffic between cosyncing and
+  its agents stays direct. If your shell already sets a proxy, run
+  `cosy repair` once after updating.
 
-For the full list, see the [0.10.0 changelog](../CHANGELOG.md#0100--2026-12-04).
+For the full list, see the [0.10.1 changelog](../CHANGELOG.md#0101--2026-12-05).
 
 ## Downloads
 
