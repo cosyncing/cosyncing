@@ -108,6 +108,85 @@ void main() {
         expect(app.modePicker, findsNothing, reason: 'no create-time modes');
       },
     );
+
+    featureTest(
+      'model search on a phone stays open above the keyboard it raises',
+      (f) async {
+        final studio = studioWithAgents(f);
+        studio.modelCatalogs['codex'] = [
+          _gpt,
+          for (var i = 1; i <= 8; i++)
+            ModelOption(
+              providerID: 'openai',
+              modelID: 'model-$i',
+              label: 'Model $i',
+            ),
+        ];
+        await f.storage.seedServer(studio);
+        final app = await f.launch(viewport: FeatureViewport.phone);
+        await app.tapKey('workspace-open-drawer');
+        await app.openNewSession();
+        await app.tap(app.modelPicker);
+        final popup = find.byKey(const Key('adaptive-picker-popup'));
+        final search = find.descendant(
+          of: popup,
+          matching: find.byType(TextField),
+        );
+        expect(search, findsOneWidget);
+
+        // Focusing search raises a keyboard that covers the model field.
+        final field = f.tester.getRect(app.modelPicker);
+        final keyboard = FeatureViewport.phone.size.height - field.center.dy;
+        await f.tester.tap(search);
+        f.tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        await app.settle();
+
+        expect(popup, findsOneWidget);
+        final popupBounds = f.tester.getRect(popup);
+        expect(
+          popupBounds.bottom,
+          lessThanOrEqualTo(FeatureViewport.phone.size.height - keyboard),
+        );
+        final value = find.descendant(
+          of: app.modelPicker,
+          matching: find.byKey(const Key('picker-current-value')),
+        );
+        expect(
+          popupBounds.overlaps(f.tester.getRect(value)),
+          isFalse,
+          reason: 'the popup follows the field the sheet lifted',
+        );
+        expect(search.hitTestable(), findsOneWidget);
+        expect(f.tester.takeException(), isNull);
+
+        await f.tester.enterText(search, 'model 7');
+        await app.settle();
+        final match = find.descendant(
+          of: popup,
+          matching: find.text('Model 7'),
+        );
+        expect(match, findsOneWidget);
+        expect(
+          find.descendant(of: popup, matching: find.text('Model 6')),
+          findsNothing,
+        );
+        await f.tester.tap(match);
+        await app.settle();
+        expect(popup, findsNothing);
+        expect(f.tester.widget<Text>(value).data, 'Model 7');
+
+        // A changed window still closes the popup.
+        f.tester.view.viewInsets = FakeViewPadding.zero;
+        await app.settle();
+        await app.tap(app.modelPicker);
+        expect(popup, findsOneWidget);
+        f.tester.view.physicalSize = const Size(390, 700);
+        await app.settle();
+        expect(popup, findsNothing);
+        expect(f.tester.takeException(), isNull);
+      },
+      platform: TargetPlatform.android,
+    );
   });
 
   group('creating', () {

@@ -248,6 +248,10 @@ The shared adaptive picker anchors its popup to the triggering control on all
 screen sizes. Settings use a quiet label/value row on phones, and a value
 button on desktop. Popup width follows the trigger; a bounded list scrolls,
 flipping above when needed. Dark popups have no decorative perimeter border.
+The popup follows its control when the page moves, and the on-screen keyboard
+never closes it: the keyboard only ends the visible area, so search raises the
+keyboard and the popup sits above it. A window resize or text scale change
+still closes it.
 The new-session agent picker shows harness logos and omits search.
 
 Display settings separate tool-call visibility, tool detail expansion and

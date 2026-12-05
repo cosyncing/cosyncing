@@ -85,9 +85,16 @@ class _AdaptivePickerState<T> extends State<AdaptivePicker<T>> {
     super.dispose();
   }
 
+  /// The control's current window rect, or null once it has left the tree.
+  Rect? _anchorRect() {
+    if (!mounted) return null;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
   Future<void> _show() async {
-    final box = context.findRenderObject()! as RenderBox;
-    final anchor = box.localToGlobal(Offset.zero) & box.size;
+    final anchor = _anchorRect()!;
     setState(() => _open = true);
     final next = await showDialog<T>(
       context: context,
@@ -96,6 +103,7 @@ class _AdaptivePickerState<T> extends State<AdaptivePicker<T>> {
       barrierColor: context.tokens.canvas.withValues(alpha: 0),
       builder: (context) => _PickerPopup<T>(
         anchor: anchor,
+        anchorOf: _anchorRect,
         value: widget.value,
         options: widget.options,
         title: widget.title,
@@ -174,12 +182,18 @@ class _AdaptivePickerState<T> extends State<AdaptivePicker<T>> {
 class _PickerPopup<T> extends StatefulWidget {
   const _PickerPopup({
     required this.anchor,
+    required this.anchorOf,
     required this.value,
     required this.options,
     required this.searchable,
     this.title,
   });
+
+  /// The control's window rect when the popup opened.
   final Rect anchor;
+
+  /// The control's current window rect, or null once it is gone.
+  final Rect? Function() anchorOf;
 
   /// Selected or selectable domain value.
   final T value;
@@ -230,6 +244,26 @@ class _PickerPopupState<T> extends State<_PickerPopup<T>> {
     });
   }
 
+  /// Where the control is now. The page under the popup can move it: a
+  /// bottom sheet grows by the keyboard height when the search field raises
+  /// the keyboard, which lifts the control.
+  late Rect _anchor = widget.anchor;
+  bool _following = false;
+
+  /// Re-reads the control after the frame has laid it out, and moves the
+  /// popup with it. Settles in one frame once the control stops moving.
+  void _followAnchorAfterLayout() {
+    if (_following) return;
+    _following = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _following = false;
+      if (!mounted) return;
+      final anchor = widget.anchorOf();
+      if (anchor == null || anchor == _anchor) return;
+      setState(() => _anchor = anchor);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
@@ -237,21 +271,22 @@ class _PickerPopupState<T> extends State<_PickerPopup<T>> {
     final media = MediaQuery.of(context);
     _initialSize ??= media.size;
     _initialTextSize ??= media.textScaler.scale(14);
+    _followAnchorAfterLayout();
+    final anchor = _anchor;
+    // Closing is for a changed window or a control that left it. The
+    // keyboard is not one of those: it rises when the search field is
+    // tapped, and the layout then places the popup above it.
+    final windowBottom = media.size.height - media.padding.bottom;
     final available = math.max(
-      widget.anchor.top - media.padding.top - 16,
-      media.size.height -
-          math.max(media.padding.bottom, media.viewInsets.bottom) -
-          widget.anchor.bottom -
-          16,
+      anchor.top - media.padding.top - 16,
+      windowBottom - anchor.bottom - 16,
     );
     final chromeHeight = 16 + (widget.searchable ? 56 : 0);
     final minimum = 56 + chromeHeight;
     if (_initialSize != media.size ||
         _initialTextSize != media.textScaler.scale(14) ||
-        widget.anchor.top < media.padding.top ||
-        widget.anchor.bottom >
-            media.size.height -
-                math.max(media.padding.bottom, media.viewInsets.bottom) ||
+        anchor.top < media.padding.top ||
+        anchor.bottom > windowBottom ||
         available < minimum) {
       _dismissAfterLayout();
       return const SizedBox.shrink();
@@ -265,10 +300,11 @@ class _PickerPopupState<T> extends State<_PickerPopup<T>> {
         .toList();
     final popup = CustomSingleChildLayout(
       delegate: _PickerLayout(
-        widget.anchor,
+        anchor,
         media.padding,
         media.viewInsets.bottom,
         math.max(1, options.length) * 56.0 + chromeHeight,
+        minimum.toDouble(),
       ),
       child: Material(
         key: const Key('adaptive-picker-popup'),
@@ -442,22 +478,37 @@ class _PickerPopupState<T> extends State<_PickerPopup<T>> {
 }
 
 class _PickerLayout extends SingleChildLayoutDelegate {
-  _PickerLayout(this.anchor, this.safe, this.keyboard, this.preferredHeight);
+  _PickerLayout(
+    this.anchor,
+    this.safe,
+    this.keyboard,
+    this.preferredHeight,
+    this.minimumHeight,
+  );
   final Rect anchor;
   final EdgeInsets safe;
   final double keyboard;
   final double preferredHeight;
+
+  /// One choice plus chrome: the search field stays usable at this height.
+  final double minimumHeight;
+
+  // The visible area ends at the keyboard. A keyboard that covers the
+  // control clamps the control to the keyboard's top edge, so the popup
+  // opens just above the keyboard instead of beneath it.
+  double _visibleBottom(Size size) =>
+      size.height - math.max(safe.bottom, keyboard);
+  double _spaceAbove(Size size) =>
+      math.min(anchor.top, _visibleBottom(size)) - safe.top - 16;
+  double _spaceBelow(Size size) =>
+      _visibleBottom(size) - math.min(anchor.bottom, _visibleBottom(size)) - 16;
   bool _above(Size size) =>
-      size.height - math.max(safe.bottom, keyboard) - anchor.bottom - 16 <
-          math.min(preferredHeight, 200.0) &&
-      anchor.top - safe.top >
-          size.height - math.max(safe.bottom, keyboard) - anchor.bottom;
+      _spaceBelow(size) < math.min(preferredHeight, 200.0) &&
+      _spaceAbove(size) > _spaceBelow(size);
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
     final size = constraints.biggest;
-    final available = _above(size)
-        ? anchor.top - safe.top - 16
-        : size.height - math.max(safe.bottom, keyboard) - anchor.bottom - 16;
+    final available = _above(size) ? _spaceAbove(size) : _spaceBelow(size);
     final width = math
         .min(
           anchor.width,
@@ -467,7 +518,7 @@ class _PickerLayout extends SingleChildLayoutDelegate {
     return BoxConstraints(
       minWidth: width,
       maxWidth: width,
-      maxHeight: math.min(440, math.max(0, available)),
+      maxHeight: math.min(440, math.max(minimumHeight, available)),
     );
   }
 
@@ -477,14 +528,20 @@ class _PickerLayout extends SingleChildLayoutDelegate {
       safe.left + 8,
       math.max(safe.left + 8, size.width - safe.right - childSize.width - 8),
     ),
-    _above(size) ? anchor.top - childSize.height - 8 : anchor.bottom + 8,
+    _above(size)
+        ? math.max(
+            safe.top + 8,
+            math.min(anchor.top, _visibleBottom(size)) - childSize.height - 8,
+          )
+        : math.min(anchor.bottom, _visibleBottom(size)) + 8,
   );
   @override
   bool shouldRelayout(covariant _PickerLayout old) =>
       anchor != old.anchor ||
       safe != old.safe ||
       keyboard != old.keyboard ||
-      preferredHeight != old.preferredHeight;
+      preferredHeight != old.preferredHeight ||
+      minimumHeight != old.minimumHeight;
 }
 
 /// Form integration preserving validation, saved values and async defaults.

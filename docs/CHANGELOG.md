@@ -17,6 +17,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   code, including file names shown as links. Their grey background used to hide
   the selection. In the Files view, inline code on the grey page now shows a
   slightly darker background instead of blending into it.
+- On phones, searching a long list of choices, such as the model list when
+  starting a new session, no longer closes the list as soon as the keyboard
+  opens. The list now moves above the keyboard and stays next to its field.
 
 ## 0.10.0 — 2026-12-04
 
