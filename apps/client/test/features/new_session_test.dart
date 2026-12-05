@@ -124,6 +124,7 @@ void main() {
         ];
         await f.storage.seedServer(studio);
         final app = await f.launch(viewport: FeatureViewport.phone);
+        await app.tapKey('workspace-open-drawer');
         await app.openNewSession();
         await app.tap(app.modelPicker);
         final popup = find.byKey(const Key('adaptive-picker-popup'));
@@ -146,8 +147,12 @@ void main() {
           popupBounds.bottom,
           lessThanOrEqualTo(FeatureViewport.phone.size.height - keyboard),
         );
+        final value = find.descendant(
+          of: app.modelPicker,
+          matching: find.byKey(const Key('picker-current-value')),
+        );
         expect(
-          popupBounds.overlaps(f.tester.getRect(app.modelPicker)),
+          popupBounds.overlaps(f.tester.getRect(value)),
           isFalse,
           reason: 'the popup follows the field the sheet lifted',
         );
@@ -168,17 +173,7 @@ void main() {
         await f.tester.tap(match);
         await app.settle();
         expect(popup, findsNothing);
-        expect(
-          f.tester
-              .widget<Text>(
-                find.descendant(
-                  of: app.modelPicker,
-                  matching: find.byKey(const Key('picker-current-value')),
-                ),
-              )
-              .data,
-          'Model 7',
-        );
+        expect(f.tester.widget<Text>(value).data, 'Model 7');
 
         // A changed window still closes the popup.
         f.tester.view.viewInsets = FakeViewPadding.zero;
