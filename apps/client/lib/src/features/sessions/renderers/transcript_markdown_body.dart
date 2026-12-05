@@ -402,9 +402,14 @@ class _MarkdownBodyState extends State<_MarkdownBody> {
       style = style.copyWith(decoration: TextDecoration.lineThrough);
     }
     if (span.code) {
+      // A run's background is painted over the selection highlight, so the
+      // fill must be translucent for a selection across the run to show.
+      // Hosts without the token extension keep the old opaque plane.
       style = style.copyWith(
         fontFamily: 'monospace',
-        backgroundColor: theme.colorScheme.surfaceContainerHighest,
+        backgroundColor:
+            theme.extension<AppTokens>()?.inlineCodeFill ??
+            theme.colorScheme.surfaceContainerHighest,
       );
     }
     if (span.href != null && isTranscriptHttpUrl(span.href)) {

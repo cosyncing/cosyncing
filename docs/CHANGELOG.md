@@ -11,6 +11,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Fixed
+
+- Selecting text in a message or a rendered Markdown file now highlights inline
+  code, including file names shown as links. Their grey background used to hide
+  the selection. In the Files view, inline code on the grey page now shows a
+  slightly darker background instead of blending into it.
+
 ## 0.10.0 — 2026-12-04
 
 ### Added

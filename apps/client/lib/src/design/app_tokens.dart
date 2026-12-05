@@ -25,6 +25,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     required this.accent,
     required this.accentInk,
     required this.accentSurface,
+    required this.inlineCodeFill,
     required this.costInk,
     required this.statusWorking,
     required this.statusNeedsInput,
@@ -98,6 +99,18 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// themes sit under 4.8:1 against [surface2] already and have no headroom
   /// left for a wash. Use it behind plain text, not behind highlighted code.
   final Color accentSurface;
+
+  /// Fill behind an inline code run (and a file link drawn from one) in
+  /// rendered markdown.
+  ///
+  /// Translucent on purpose. Flutter paints a text selection *beneath* the
+  /// glyphs and their run backgrounds, so an opaque fill here hid any
+  /// selection that crossed the run. Each theme's value composites over
+  /// [surface] to exactly [surface2] at alpha 0x40, so an unselected run on
+  /// [surface] looks as before and a selection beneath it stays
+  /// three-quarters visible. On a [surface2] plane the run now reads one step
+  /// darker (lighter in dark themes) instead of disappearing into it.
+  final Color inlineCodeFill;
 
   /// Money figures (usage cost), contrast-verified against [surface] per
   /// theme.
@@ -210,6 +223,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     Color? accent,
     Color? accentInk,
     Color? accentSurface,
+    Color? inlineCodeFill,
     Color? costInk,
     Color? statusWorking,
     Color? statusNeedsInput,
@@ -247,6 +261,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
       accent: accent ?? this.accent,
       accentInk: accentInk ?? this.accentInk,
       accentSurface: accentSurface ?? this.accentSurface,
+      inlineCodeFill: inlineCodeFill ?? this.inlineCodeFill,
       costInk: costInk ?? this.costInk,
       statusWorking: statusWorking ?? this.statusWorking,
       statusNeedsInput: statusNeedsInput ?? this.statusNeedsInput,
@@ -291,6 +306,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
       accent: Color.lerp(accent, other.accent, t)!,
       accentInk: Color.lerp(accentInk, other.accentInk, t)!,
       accentSurface: Color.lerp(accentSurface, other.accentSurface, t)!,
+      inlineCodeFill: Color.lerp(inlineCodeFill, other.inlineCodeFill, t)!,
       costInk: Color.lerp(costInk, other.costInk, t)!,
       statusWorking: Color.lerp(statusWorking, other.statusWorking, t)!,
       statusNeedsInput: Color.lerp(
