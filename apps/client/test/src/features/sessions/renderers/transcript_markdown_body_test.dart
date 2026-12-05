@@ -18,6 +18,7 @@ import 'package:cosyncing_client/src/features/sessions/transcript/file_reference
 // ignore: lines_longer_than_80_chars
 import 'package:cosyncing_client/src/features/sessions/transcript/session_file_link_scope.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -338,6 +339,109 @@ void main() {
       expect(_codeText(tester).textSpan!.toPlainText(), source);
       expect(find.byType(SelectableText), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('inline code under a selection', () {
+    // Flutter paints a selection beneath a run's glyphs and background, so an
+    // opaque run fill hid every selection that crossed inline code.
+    bool sameColor(Color a, Color b) =>
+        (a.r - b.r).abs() <= 1 / 255 + 1e-9 &&
+        (a.g - b.g).abs() <= 1 / 255 + 1e-9 &&
+        (a.b - b.b).abs() <= 1 / 255 + 1e-9;
+
+    for (final brightness in Brightness.values) {
+      testWidgets('inline code uses the translucent fill in '
+          '${brightness.name} mode', (tester) async {
+        final theme = await _pumpMarkdown(
+          tester,
+          'Run `bun test` now.',
+          brightness: brightness,
+        );
+        final tokens = theme.extension<AppTokens>()!;
+        final paragraph = find.textContaining('bun test');
+        expect(paragraph, findsOneWidget);
+        final fill = _runStyle(tester, paragraph, 'bun test')?.backgroundColor;
+
+        expect(fill, tokens.inlineCodeFill);
+        // At least half of a selection beneath the run stays visible.
+        expect(fill!.a, lessThanOrEqualTo(0.5));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('select all reaches a file link and a web link', (
+      tester,
+    ) async {
+      // Both links are inline widgets with their own paragraph. A selection
+      // must reach that paragraph, which paints the highlight beneath the
+      // link's text and its (now translucent) code fill.
+      final spec = themeSpecById(kDefaultThemeId);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: buildAppTheme(spec.light, Brightness.light),
+          home: Scaffold(
+            body: SelectionArea(
+              child: SessionFileLinkScope(
+                sessionKey: const SessionDetailKey(
+                  tool: 'pi',
+                  sessionId: 'selection-session',
+                ),
+                gate: SessionFileLinkGate.open,
+                onOpen: (_) {},
+                onFind: (_) {},
+                onProbeNeeded: () {},
+                child: Builder(
+                  builder: (context) => buildAgentMessageRenderer(
+                    context,
+                    AgentMessage.fromJson({
+                      'type': 'model-output',
+                      'text':
+                          'See `PLAN.md` and [docs](https://example.com/docs).',
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      RenderParagraph paragraphIn(Finder link) =>
+          tester.renderObject<RenderParagraph>(
+            find.descendant(of: link, matching: find.byType(RichText)).first,
+          );
+      final fileLink = paragraphIn(
+        find.byKey(const ValueKey('transcript-file-mention-PLAN.md')),
+      );
+      final webLink = paragraphIn(find.text('docs'));
+      expect(fileLink.selections, isEmpty);
+      expect(webLink.selections, isEmpty);
+
+      tester
+          .state<SelectableRegionState>(find.byType(SelectableRegion))
+          .selectAll();
+      await tester.pump();
+
+      expect(fileLink.selections, isNotEmpty);
+      expect(webLink.selections, isNotEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    test('every theme composites its fill over surface to surface2', () {
+      for (final spec in kAppThemes) {
+        for (final tokens in [spec.light, spec.dark]) {
+          final fill = tokens.inlineCodeFill;
+          expect(fill.a, lessThan(1), reason: spec.id);
+          expect(
+            sameColor(Color.alphaBlend(fill, tokens.surface), tokens.surface2),
+            isTrue,
+            reason: '${spec.id}: unselected inline code changed colour',
+          );
+        }
+      }
     });
   });
 
