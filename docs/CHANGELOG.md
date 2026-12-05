@@ -17,6 +17,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   code, including file names shown as links. Their grey background used to hide
   the selection. In the Files view, inline code on the grey page now shows a
   slightly darker background instead of blending into it.
+- On phones, searching a long list of choices, such as the model list when
+  starting a new session, no longer closes the list as soon as the keyboard
+  opens. The list now moves above the keyboard and stays next to its field.
 - Sessions started by cosyncing now use the HTTP(S) proxy set in the shell
   where `cosy setup` or `cosy repair` last ran, while traffic between cosyncing
   and its agents stays direct. If your shell already sets a proxy, run
