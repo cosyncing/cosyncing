@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "win32_window.h"
@@ -51,6 +52,10 @@ class FlutterWindow : public Win32Window {
   // Exits for real, bypassing keep-running.
   void Quit();
 
+  // Draws the frame in the mode Dart set. With |repaint|, also repaints the
+  // caption of a visible window, which Windows 10 does not do by itself.
+  void ApplyDarkFrame(bool repaint);
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -68,6 +73,10 @@ class FlutterWindow : public Win32Window {
 
   // Set by the menu's Quit, so the close that follows is not hidden.
   bool quitting_ = false;
+
+  // Set from Dart: whether the title bar is dark, matching the app's mode.
+  // Until Dart says so, the frame follows the system (Win32Window).
+  std::optional<bool> dark_frame_;
 
   bool tray_icon_added_ = false;
   HICON tray_icon_ = nullptr;

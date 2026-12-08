@@ -1,5 +1,6 @@
 #include "flutter_window.h"
 
+#include <dwmapi.h>
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
 #include <windowsx.h>
@@ -9,6 +10,11 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
 #include "utils.h"
+
+// Redefined for Windows SDKs older than 10.0.22000.0, as in win32_window.cpp.
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
 
 namespace {
 
@@ -136,7 +142,38 @@ void FlutterWindow::HandleWindowCall(
     result->Success();
     return;
   }
+  if (call.method_name() == "setDarkFrame") {
+    const auto* arguments =
+        std::get_if<flutter::EncodableMap>(call.arguments());
+    const bool* dark = nullptr;
+    if (arguments != nullptr) {
+      const auto found = arguments->find(flutter::EncodableValue("dark"));
+      if (found != arguments->end()) dark = std::get_if<bool>(&found->second);
+    }
+    if (dark == nullptr) {
+      result->Error("bad-arguments", "setDarkFrame takes {dark: bool}");
+      return;
+    }
+    dark_frame_ = *dark;
+    ApplyDarkFrame(true);
+    result->Success();
+    return;
+  }
   result->NotImplemented();
+}
+
+void FlutterWindow::ApplyDarkFrame(bool repaint) {
+  HWND hwnd = GetHandle();
+  if (hwnd == nullptr || !dark_frame_.has_value()) return;
+  const BOOL dark = *dark_frame_ ? TRUE : FALSE;
+  DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
+                        sizeof(dark));
+  if (!repaint || !IsWindowVisible(hwnd)) return;
+  // Windows 10 keeps the old caption until the activation state is painted
+  // again. Straight to DefWindowProc, so Flutter never sees a deactivation.
+  const BOOL active = GetActiveWindow() == hwnd ? TRUE : FALSE;
+  DefWindowProc(hwnd, WM_NCACTIVATE, active ? FALSE : TRUE, 0);
+  DefWindowProc(hwnd, WM_NCACTIVATE, active, 0);
 }
 
 bool FlutterWindow::ShowAndRaise() {
@@ -259,6 +296,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    case WM_DWMCOLORIZATIONCOLORCHANGED:
+      // Once Dart has set the frame's mode, the system's no longer decides it
+      // (Win32Window would read the registry again).
+      if (dark_frame_.has_value()) {
+        ApplyDarkFrame(false);
+        return 0;
+      }
       break;
   }
 

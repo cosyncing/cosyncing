@@ -230,6 +230,13 @@ Feature code uses semantic tokens from `apps/client/lib/src/design` and shared c
 Theme modules are reviewed public source. Platform adapters stay outside the
 design layer.
 
+Appearance mode is System (the default), Light or Dark. The platform's own
+chrome follows the resolved mode, including a forced one: the app root sets the
+status bar icon brightness (Android, iOS), and on Windows it asks the runner to
+draw the title bar dark or light (`setDarkFrame` on the window channel). The
+Android navigation bar, the macOS title bar and the browser's address-bar tint
+still follow the system setting.
+
 ## Interaction rules
 
 - Use capabilities and typed message families to choose controls and renderers.

@@ -7,6 +7,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/app/router/router.dart';
 import 'package:cosyncing_client/src/app/router/session_routes.dart';
+import 'package:cosyncing_client/src/app/view/system_chrome_follows_theme.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
@@ -216,16 +217,18 @@ class _AppState extends ConsumerState<App> {
       // overlay below, or a keystroke typed after this tab agreed to move
       // would be lost with the document (N3b).
       builder: (context, child) => WebHandoffFreeze(
-        child: _TextScaleOverride(
-          scale: uiScale.textScale,
-          // MaterialApp's builder sits above the router Navigator. Install one
-          // app-level Overlay so selectable global notices and foreground
-          // notifications have the lookup ancestor they require.
-          child: _AppRootOverlay(
-            router: _router,
-            onOpenAttention: () => _router.go(attentionRoute),
-            onOpenAttentionEntry: _openForegroundAttention,
-            child: child,
+        child: SystemChromeFollowsTheme(
+          child: _TextScaleOverride(
+            scale: uiScale.textScale,
+            // MaterialApp's builder sits above the router Navigator. Install
+            // one app-level Overlay so selectable global notices and
+            // foreground notifications have the lookup ancestor they require.
+            child: _AppRootOverlay(
+              router: _router,
+              onOpenAttention: () => _router.go(attentionRoute),
+              onOpenAttentionEntry: _openForegroundAttention,
+              child: child,
+            ),
           ),
         ),
       ),

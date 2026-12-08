@@ -80,7 +80,8 @@ class DesktopKeepRunningController extends AsyncNotifier<bool> {
   }
 }
 
-/// The native window host: raising the window, and what closing it does.
+/// The native window host: raising the window, what closing it does, and
+/// the frame's light/dark mode.
 class DesktopWindowChannel {
   /// Creates the channel wrapper.
   const DesktopWindowChannel();
@@ -111,6 +112,12 @@ class DesktopWindowChannel {
       'openLabel': openLabel,
       'quitLabel': quitLabel,
     });
+  }
+
+  /// Draws the window frame (the Windows title bar) dark or light, to match
+  /// the app's resolved mode rather than the system's.
+  Future<void> setDarkFrame({required bool dark}) async {
+    await _channel.invokeMethod<void>('setDarkFrame', {'dark': dark});
   }
 }
 
