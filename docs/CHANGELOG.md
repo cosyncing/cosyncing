@@ -11,6 +11,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Fixed
+
+- On Android, the status bar's clock and icons now match the app's light or
+  dark appearance. In light mode they were white on a light background on
+  screens without a top bar, such as the session list and open sessions. On
+  Windows, the title bar now also follows a light or dark mode chosen in the
+  app, not only the system setting.
+
 ## 0.10.1 — 2026-12-05
 
 ### Fixed
