@@ -3,10 +3,14 @@
 // Journeys:
 //   1. Android: the verified-update dialog (Later, Back, a newer release, a
 //      current build), then the download under its service, out of sight and
-//      back, refused service, failed download; Settings > General controls.
+//      back, refused service, failed download; Settings > General controls;
+//      the durable operation an ended process, a closed installer and an
+//      installed build each settle.
 //   2. Desktop: the build pointer, the General update row, the dot on the
 //      Settings button, and who owns the guidance (pointer or compatibility
-//      advice) for a broker behind, equal, ahead or unreadable.
+//      advice) for a broker behind, equal, ahead or unreadable; a downloaded
+//      copy enrolled by the user and updated only where the release signs
+//      the standalone updater.
 //   3. The broker's own release status and health, honestly worded, including
 //      a release that needs a newer Bun than this install can place.
 //   4. Web: no app-update controls; a draft in the composer defers a web
@@ -79,6 +83,9 @@ Map<String, Object?> _desktopManifest(String version) => {
 final class _AndroidPlatform implements AndroidUpdatePlatform {
   bool serviceStarts = true;
   int identityCalls = 0;
+
+  /// The installed build; Android raises it when an install lands.
+  int versionCode = 11;
   int installCalls = 0;
   final starts = <AndroidUpdateDownloadNotice>[];
   final percents = <int>[];
@@ -90,9 +97,9 @@ final class _AndroidPlatform implements AndroidUpdatePlatform {
   @override
   Future<AndroidInstalledAppIdentity> installedIdentity() async {
     identityCalls += 1;
-    return const AndroidInstalledAppIdentity(
+    return AndroidInstalledAppIdentity(
       applicationId: 'com.cosyncing.client',
-      versionCode: 11,
+      versionCode: versionCode,
       signerSha256: _signer,
     );
   }
@@ -148,14 +155,32 @@ class _DesktopHelper implements LocalDesktopUpdater {
   String? recoveredPhase;
   final jobs = <String, Map<String, dynamic>>{};
   int arms = 0;
+
+  /// Why this copy has no updater yet, as the routing updater reports it.
+  String? unavailable;
+  String channel = 'bundled';
+  int enrollments = 0;
   @override
-  Future<Map<String, dynamic>> inspect() async => {
-    'helperVersion': '1.0.0',
-    'runtimeVersion': '1.3.14',
-    'version': updated ? '2.0.0' : '1.0.0',
-    'host': 'linux-x64',
-    'installationId': 'local-installation',
-  };
+  Future<Map<String, dynamic>> inspect() async {
+    if (unavailable != null) throw DesktopUpdaterUnavailable(unavailable!);
+    return {
+      'channel': channel,
+      'helperVersion': '1.0.0',
+      'runtimeVersion': '1.3.14',
+      'version': updated ? '2.0.0' : '1.0.0',
+      'host': 'linux-x64',
+      'installationId': 'local-installation',
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> enrollStandalone() async {
+    enrollments++;
+    unavailable = null;
+    channel = 'standalone';
+    return inspect();
+  }
+
   @override
   Future<Map<String, dynamic>> prepare(String id, String release) async {
     final job = jobs.putIfAbsent(
@@ -357,6 +382,90 @@ void main() {
     expect(helper.arms, 3);
     expect(quits, 3);
     expect(helper.jobs.length, 2);
+  });
+  featureTest('a downloaded desktop copy is enrolled only by a tap and '
+      'offered an update only where the release signs the standalone updater', (
+    f,
+  ) async {
+    await f.storage.seedServer(f.network.add('http://studio.test:7734'));
+    final helper = _DesktopHelper()
+      ..unavailable = 'standalone-enrollment-available';
+    var advertised = false;
+    var quits = 0;
+    final app = await f.launch(
+      initialLocation: updatesRoute,
+      overrides: [
+        clientTargetPlatformProvider.overrideWithValue(TargetPlatform.linux),
+        clientIsWebProvider.overrideWithValue(false),
+        localDesktopUpdaterProvider.overrideWithValue(helper),
+        desktopWindowChannelProvider.overrideWithValue(
+          _UpdateWindow(() async {
+            quits++;
+          }),
+        ),
+        desktopClientVersionProvider.overrideWithValue('1.0.0'),
+        stableReleaseManifestFetcherProvider.overrideWithValue(
+          () async => {
+            ..._desktopManifest('2.0.0'),
+            'updater': <String, Object?>{
+              'schemaVersion': 1,
+              'releaseId': 'rel-2.0.0+2222222',
+              // The installed helper's floor; a downloaded copy has its own.
+              'minimumHelperVersion': '1.1.0',
+              'clientContract': {
+                'revision': cosyncingClientContractRevision,
+                'minimumBrokerRevision': cosyncingClientMinimumBrokerRevision,
+                'surfaceHash': cosyncingClientContractSurfaceHash,
+              },
+              'desktop': <String, Object?>{},
+            },
+            'desktopClients': {
+              'linux-x64': {
+                'name': 'cosyncing-client-2.0.0-linux-x64.tar.gz',
+                'version': '2.0.0',
+              },
+            },
+            if (advertised)
+              'standaloneUpdater': {
+                'schemaVersion': 1,
+                'minimumHelperVersion': '1.0.0',
+                'hosts': {
+                  'linux-x64': {
+                    'capabilities': ['replace', 'relaunch', 'rollback'],
+                  },
+                },
+              },
+          },
+        ),
+      ],
+    );
+    await app.waitFor(key('updates-enroll-standalone'));
+    expect(find.text(en.updatesStandaloneEnroll), findsOneWidget);
+    expect(key('updates-app-available'), findsNothing);
+    expect(helper.enrollments, 0, reason: 'nothing enrolls without a tap');
+    await app.tapKey('updates-enroll-standalone');
+    await app.waitForAbsent(key('updates-enroll-standalone'));
+    await app.waitForAbsent(key('updates-checking'));
+    expect(helper.enrollments, 1);
+    // Enrolled, but this release does not sign the standalone updater.
+    expect(key('updates-app-available'), findsNothing);
+    expect(find.text(en.updatesManual), findsOneWidget);
+    expect(helper.jobs, isEmpty);
+
+    advertised = true;
+    await app.tapKey('updates-check');
+    await app.waitFor(key('updates-app-available'));
+    await app.tapKey('updates-update-app');
+    await app.tapKey('updates-ack-app-will-close');
+    await app.tapKey('updates-ack-compatibility-unconfirmed');
+    await app.tapKey('updates-apply');
+    await app.pumpUntil(
+      () => quits == 1,
+      reason: 'the enrolled copy hands over to its helper and quits',
+    );
+    expect(helper.arms, 1);
+    expect(helper.jobs.values.single['releaseId'], 'rel-2.0.0+2222222');
+    expect(app.tester.takeException(), isNull);
   });
   featureTest(
     'a manual-only server shows its checked version and update guidance',
@@ -931,6 +1040,81 @@ void main() {
       await app.waitFor(key('settings-broker-version'));
       expect(desk.version, '0.6.0');
       expect(key('settings-desktop-build-update'), findsNothing);
+    },
+    platform: TargetPlatform.android,
+  );
+
+  featureTest(
+    'an Android update outlives the app: an ended download, a closed '
+    'installer and an installed build each settle to what happened',
+    (f) async {
+      final platform = _AndroidPlatform();
+      final lifecycle = _Lifecycle();
+      var installedVersion = '1.1.0';
+      var download = Completer<File>();
+      final outcome = key('updates-android-outcome');
+      var app = await f.launch(
+        initialLocation: updatesRoute,
+        viewport: FeatureViewport.phoneTall,
+        overrides: [
+          androidUpdatePlatformProvider.overrideWithValue(platform),
+          androidClientVersionProvider.overrideWith((_) => installedVersion),
+          androidManifestFetcherProvider.overrideWithValue(
+            () async => _androidManifest('1.2.0', 12),
+          ),
+          androidApkDownloaderProvider.overrideWithValue(
+            (_, _) => download.future,
+          ),
+          sessionNotificationLifecycleMonitorProvider.overrideWithValue(
+            lifecycle,
+          ),
+        ],
+      );
+
+      // The app ends mid-download: the next launch says so, not "updating".
+      await app.waitFor(dialog);
+      expect(outcome, findsNothing);
+      await app.tapKey('android-client-update-action');
+      expect(find.text('Downloading version 1.2.0…'), findsWidgets);
+      app = await f.restart(initialLocation: updatesRoute);
+      await app.waitFor(find.text(en.updatesAndroidInterrupted('1.2.0')));
+      // The offer may return with the new process; it is not under test here.
+      await app.settle();
+      if (dialog.evaluate().isNotEmpty) {
+        await app.tapKey('android-client-update-later');
+      }
+
+      // Android's installer opens and the user backs out of it.
+      download = Completer<File>();
+      await app.tapKey('settings-native-client-update-install');
+      await app.waitFor(key('settings-native-client-update-confirmation'));
+      await app.tapKey('settings-native-client-update-confirm');
+      download.complete(File('nonexistent-test-apk'));
+      await app.settle();
+      expect(platform.installCalls, 1);
+      expect(outcome, findsNothing, reason: 'the installer is still open');
+      lifecycle
+        ..move(BrokerAppLifecycleState.paused)
+        ..move(BrokerAppLifecycleState.resumed);
+      await app.waitFor(find.text(en.updatesAndroidNotInstalled('1.2.0')));
+
+      // The install lands: Android replaces the process, and the new build
+      // finds its own versionCode.
+      download = Completer<File>();
+      await app.tapKey('settings-native-client-update-check');
+      await app.waitFor(key('settings-native-client-update-install'));
+      await app.tapKey('settings-native-client-update-install');
+      await app.waitFor(key('settings-native-client-update-confirmation'));
+      await app.tapKey('settings-native-client-update-confirm');
+      download.complete(File('nonexistent-test-apk'));
+      await app.settle();
+      expect(platform.installCalls, 2);
+      platform.versionCode = 12;
+      installedVersion = '1.2.0';
+      app = await f.restart(initialLocation: updatesRoute);
+      await app.waitFor(find.text(en.updatesAndroidInstalled('1.2.0')));
+      expect(dialog, findsNothing);
+      expect(app.tester.takeException(), isNull);
     },
     platform: TargetPlatform.android,
   );

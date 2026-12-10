@@ -16,7 +16,7 @@ import { committedInstallState, writeInstallState } from '../../packages/typescr
 import { acquireInstallationLock } from '../../packages/typescript/broker/src/installation/installation-lock.ts';
 import { atomicWriteJsonOwnerOnly, atomicWriteOwnerOnly, ensureOwnerOnlyDirectory } from '../../packages/typescript/broker/src/security/secure-files.ts';
 import { renderDesktopClientReceipt } from '../../packages/typescript/broker/src/updates/desktop-client.ts';
-import { acknowledgeDesktopUpdate, type DesktopUpdateDependencies } from '../../packages/typescript/broker/src/updates/desktop-update.ts';
+import { acknowledgeDesktopUpdate, RENAME_SETTLE_MS, type DesktopUpdateDependencies } from '../../packages/typescript/broker/src/updates/desktop-update.ts';
 import { releaseManifestForTests } from '../../packages/typescript/broker/src/updates/release-upgrade.ts';
 import { desktopClientAssetName } from '../../packages/typescript/broker/src/updates/desktop-client-types.ts';
 import { feedUpdater, createFakeReleaseFeed, FEED_MANIFEST_URL, FEED_TRUSTED_KEYS, feedSurfaceHash } from '../../packages/typescript/broker/test/helpers/update-release-feed.ts';
@@ -89,6 +89,11 @@ function fixture(options: { startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade
       if (timeout === 30_000) oldRunning = false;
       if (timeout === 60_000 && (options.startup ?? 'ack') === 'ack') {
         acknowledgeDesktopUpdate(deps, id, 10002, '2.0.0');
+      }
+      // A locked tree is re-tried within its bound. Attempts stand in for elapsed time.
+      if (timeout === RENAME_SETTLE_MS) {
+        for (let attempt = 0; attempt < 20; attempt++) if (condition()) return true;
+        return false;
       }
       return condition();
     },
@@ -239,6 +244,32 @@ process.exitCode = await runCli(process.argv.slice(2), { buildInfo: ${JSON.strin
     try { expect((await busy.command('run', busy.id)).code).toBe(1); }
     finally { lock.release(); }
     expect(readFileSync(busy.executable, 'utf8')).toBe('old-client');
+  });
+
+  test('a client tree locked briefly after exit is swapped once released; a lock that never clears restores the old app', async () => {
+    const busy = (path: string) => Object.assign(new Error(`desktop-update-fixture-locked ${path}`), { code: 'EBUSY' });
+    const brief = fixture(); await brief.prepare();
+    let refusals = 0;
+    brief.deps.context.rename = (from, to) => {
+      // Windows keeps the exited image mapped for a moment; antivirus and Explorer hold handles too.
+      if (from === join(brief.home, 'client') && refusals < 3) { refusals++; throw busy(from); }
+      renameSync(from, to);
+    };
+    expect((await brief.command('run', brief.id)).result.phase).toBe('succeeded');
+    expect(refusals).toBe(3);
+    expect(readFileSync(brief.executable, 'utf8')).toBe('new-client');
+
+    const held = fixture(); await held.prepare();
+    held.deps.context.rename = (from, to) => {
+      if (from === join(held.home, 'client')) throw busy(from);
+      renameSync(from, to);
+    };
+    expect((await held.command('run', held.id)).result.phase).toBe('failed');
+    expect(readFileSync(held.executable, 'utf8')).toBe('old-client');
+    expect(readFileSync(join(held.home, 'client-receipt'), 'utf8')).toBe(held.receipt);
+    expect(existsSync(join(held.home, `.cosyncing-client.retired-${held.id}`))).toBe(false);
+    // Nothing was swapped, so the unchanged stopped app is reopened once.
+    expect(held.launches).toBe(1);
   });
 
   test('cancellation preserves the running installation and cannot be mistaken for a completed update', async () => {

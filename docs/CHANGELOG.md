@@ -11,6 +11,22 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- Updates remembers an Android update when the app closes: after the system
+  installer is closed without installing, the app is swiped away during the
+  download, or the new version installs, the screen says what happened, and
+  Update tries again.
+- A desktop app downloaded as a ZIP or tar archive can enable in-app updates
+  for that copy from Updates. Once enabled, and once a release supports your
+  platform, the app downloads and verifies the new version, closes, replaces
+  itself and reopens. If the new version does not report that it started, the
+  previous one comes back when the release allows it; otherwise both copies are
+  kept for recovery.
+- The desktop app now tells apart a copy installed together with the server by
+  the one-line installer (updated with the server) from one you downloaded
+  yourself.
+
 ### Changed
 
 - When `cosy update` or the Windows all-in-one installer (`install.ps1`) finds
@@ -29,6 +45,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   screens without a top bar, such as the session list and open sessions. On
   Windows, the title bar now also follows a light or dark mode chosen in the
   app, not only the system setting.
+- In-app desktop updates on Windows tolerate the brief file lock right after
+  the app closes, find the system `tar.exe`, and compare install paths that
+  Windows spells two ways.
+- A server update started from the app on macOS keeps the server's own tool
+  search path and removes its finished updater jobs.
 
 ## 0.10.1 — 2026-12-05
 

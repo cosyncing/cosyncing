@@ -12,13 +12,24 @@
  * would be, because the property worth pinning is not what the launcher returns but what it
  * declines to start.
  */
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { BuildInfo } from '../runtime/build-info.ts';
+import { committedInstallState, writeInstallState } from '../installation/install-state.ts';
+import { atomicWriteOwnerOnly, ensureOwnerOnlyDirectory } from '../security/secure-files.ts';
 import {
+  brokerUpdateHandoffCommand,
   handoffBrokerUpdate,
   type BrokerUpdateHandoffDependencies,
   type BrokerUpdateSnapshot,
 } from './broker-update.ts';
+import { stageBrokerUpdateRunner } from './broker-update-runner.ts';
+
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 const BUILD = {
   version: '1.0.0', commit: 'aaaaaaa', target: 'linux-x64', distribution: 'native', packaged: true, dirty: false,
@@ -134,4 +145,50 @@ test('a pin that is not a release identity never reaches the channel', async () 
   const result = await handoffBrokerUpdate({ ...dependencies, pinnedReleaseId: 'latest' });
   expect(result).toEqual({ accepted: false, detailCode: 'release-candidate-unreadable' });
   expect(readChannel).toBe(false);
+});
+
+/**
+ * The launchd half of the handoff, staged on Linux through the real code and a fake `launchctl` that records
+ * what it was asked. Two qualification gaps are pinned here: the delegated upgrade must run with the
+ * service's own PATH (launchd would hand it /usr/bin:/bin:/usr/sbin:/sbin), and a finished updater job
+ * from an earlier update is booted out before the next one is loaded, while a live job and a foreign
+ * job are left alone.
+ */
+test.skipIf(process.platform !== 'linux')('a launchd handoff carries the service PATH and boots out only finished updater jobs', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cosyncing-launchd-handoff-')); roots.push(root);
+  const home = join(root, '.cosyncing'); ensureOwnerOnlyDirectory(join(home, 'bin'));
+  const bundle = join(home, 'bin', 'cosyncing');
+  atomicWriteOwnerOnly(bundle, 'signed fixture bundle', { mode: 0o700 });
+  const state = committedInstallState(); state.installationId = randomUUID();
+  state.resources.push({ id: 'broker-binary', kind: 'binary', target: bundle,
+    ownership: { proof: 'package-hash', installedSha256: createHash('sha256').update(readFileSync(bundle)).digest('hex') } });
+  writeInstallState(state, home);
+  const finished = `dev.cosyncing.update.${randomUUID()}`;
+  const live = `dev.cosyncing.update.${randomUUID()}`;
+  const log = join(root, 'launchctl.log');
+  const launchctl = join(root, 'launchctl');
+  atomicWriteOwnerOnly(launchctl, `#!/bin/sh
+printf '%s\\n' "$*" >> '${log}'
+if [ "$1" = list ]; then
+  printf 'PID\\tStatus\\tLabel\\n-\\t0\\t${finished}\\n4242\\t0\\t${live}\\n-\\t0\\tcom.example.other\\n-\\t0\\tdev.cosyncing.update.not-a-runner\\n'
+fi
+`, { mode: 0o700 });
+  const staged = stageBrokerUpdateRunner({
+    buildInfo: { ...BUILD, distribution: 'bootstrap-js', target: 'universal' } as unknown as BuildInfo,
+    service: { managed: true, provider: 'launchd' } as never,
+    executablePath: bundle, runtimePath: '/opt/fixture/bun', stateHome: home, userHome: root,
+    pinnedReleaseId: PINNED, preparedJobId: randomUUID(), launchctlPath: launchctl,
+  });
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  expect(calls).toEqual(['list', `bootout gui/${process.getuid!()}/${finished}`]);
+  const plist = readFileSync(staged.launchdPlistPath!, 'utf8');
+  const argv = [...plist.matchAll(/<string>([^<]*)<\/string>/g)].map((match) => match[1]!
+    .replaceAll('&apos;', "'").replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&'));
+  expect(argv).toContain(`PATH=${process.env.PATH}`);
+  expect(argv.slice(argv.indexOf('--components'), argv.indexOf('--components') + 2)).toEqual(['--components', 'broker']);
+  expect(argv).toContain(PINNED);
+  // The bundle that runs is the pinned copy outside the tree the upgrade replaces, not the live one.
+  expect(argv).not.toContain(bundle);
+  expect(brokerUpdateHandoffCommand(staged)).toEqual([launchctl, 'bootstrap', `gui/${process.getuid!()}`, staged.launchdPlistPath]);
 });

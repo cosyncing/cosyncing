@@ -154,6 +154,29 @@ class UpdatesState {
       return comparison != null && comparison >= 0;
     }
 
+    final newer =
+        compareStableReleaseVersions(
+          manifest?['version'] as String? ?? '',
+          local!['version'] as String? ?? '',
+        ) ==
+        1;
+    if (local!['channel'] == 'standalone') {
+      // A downloaded copy installs only where the signed release advertises
+      // the standalone updater for this host, beside the archive it replaces.
+      final standalone = manifest?['standaloneUpdater'] as Map?;
+      final row = (standalone?['hosts'] as Map?)?[local!['host']] as Map?;
+      final capabilities = row?['capabilities'] as List?;
+      return metadata?['schemaVersion'] == 1 &&
+          metadata?['clientContract'] is Map &&
+          standalone?['schemaVersion'] == 1 &&
+          meetsFloor('helperVersion', standalone?['minimumHelperVersion']) &&
+          capabilities != null &&
+          capabilities.contains('replace') &&
+          capabilities.contains('relaunch') &&
+          capabilities.contains('rollback') &&
+          (manifest?['desktopClients'] as Map?)?[local!['host']] is Map &&
+          newer;
+    }
     return metadata?['schemaVersion'] == 1 &&
         metadata?['clientContract'] is Map &&
         meetsFloor('helperVersion', metadata?['minimumHelperVersion']) &&
@@ -162,12 +185,13 @@ class UpdatesState {
         caps.contains('prepare') &&
         caps.contains('client-replace') &&
         caps.contains('client-relaunch') &&
-        compareStableReleaseVersions(
-              manifest?['version'] as String? ?? '',
-              local!['version'] as String? ?? '',
-            ) ==
-            1;
+        newer;
   }
+
+  /// A downloaded copy that may be enrolled to replace itself.
+  bool get standaloneEnrollable =>
+      localError == 'standalone-enrollment-available' ||
+      localError == 'standalone-receipt-stale';
 
   bool get appNewer =>
       local != null &&
@@ -955,6 +979,28 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
       _publish(_data.copy(working: false, error: _errorCode(error)));
       await _save();
     }
+  }
+
+  /// The user's explicit consent for this downloaded copy to replace itself.
+  /// Every ownership check runs again; a refusal reads like a check result.
+  Future<void> enrollStandalone() async {
+    if (_data.working || _data.checking || _data.unfinished) return;
+    _publish(_data.copy(working: true));
+    try {
+      await ref.read(localDesktopUpdaterProvider).enrollStandalone();
+    } on DesktopUpdaterUnavailable catch (error) {
+      // A refusal is this copy's reason, shown as its own guidance.
+      if (_disposed) return;
+      _publish(_data.copy(working: false, localError: error.detailCode));
+      return;
+    } on Object catch (error) {
+      if (_disposed) return;
+      _publish(_data.copy(working: false, error: _errorCode(error)));
+      return;
+    }
+    if (_disposed) return;
+    _publish(_data.copy(working: false));
+    await refresh();
   }
 
   Future<void> permission(

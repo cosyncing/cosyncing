@@ -2,7 +2,7 @@
 import { captureWindowsProcessSnapshot } from '@cosyncing/adapter-api';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync, renameSync, rmSync, statfsSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { acquireInstallationLock } from '../installation/installation-lock.ts';
 import { inspectInstallState } from '../installation/install-state.ts';
@@ -20,7 +20,24 @@ import { DESKTOP_UPDATE_HELPER_VERSION } from './desktop-updater-support.ts';
 export { DESKTOP_UPDATE_HELPER_VERSION } from './desktop-updater-support.ts';
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TERMINAL = new Set(['succeeded', 'failed', 'rolled_back', 'needs_attention', 'cancelled']);
+/**
+ * What the relaunched app inherits: the session it was started in, never
+ * credentials. The display/session keys keep the same window system, theme and
+ * portals on Linux; the Windows keys are the ones a normal Explorer start has
+ * and a stripped environment silently lacks (shell resolution, profile paths).
+ */
+export const DESKTOP_RELAUNCH_ENVIRONMENT = [
+  'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'XAUTHORITY',
+  'XDG_CURRENT_DESKTOP', 'XDG_SESSION_TYPE', 'XDG_SESSION_DESKTOP', 'DESKTOP_SESSION', 'GDK_BACKEND',
+  'XDG_DATA_DIRS', 'XDG_CONFIG_DIRS', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'COSYNCING_HOME',
+  'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'TZ', 'PATH',
+  'SystemRoot', 'WINDIR', 'SystemDrive', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432',
+  'CommonProgramFiles', 'PATHEXT', 'ComSpec', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME', 'PUBLIC',
+  'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP',
+] as const;
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+/** Bounded retry for a locked client tree; a longer lock fails the update and restores. */
+export const RENAME_SETTLE_MS = 20_000;
 type ProcessIdentity = { pid: number; start: string; executable: string };
 export type DesktopUpdateJob = {
   schemaVersion: 1; id: string; releaseId: string; version: string;
@@ -77,8 +94,25 @@ export function desktopProcessIdentity(pid: number): ProcessIdentity | undefined
 }
 
 function samePath(a: string, b: string): boolean {
-  const normalize = (value: string) => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value);
-  return normalize(a) === normalize(b);
+  if (process.platform !== 'win32') return resolve(a) === resolve(b);
+  // Windows spells one file several ways (8.3 short names, case). When both
+  // exist, the native canonical path is the identity; a path that no longer
+  // exists keeps the lexical, case-folded comparison.
+  try { return realpathSync.native(resolve(a)) === realpathSync.native(resolve(b)); } catch { /* lexical below */ }
+  return resolve(a).toLowerCase() === resolve(b).toLowerCase();
+}
+/** Sharing violations right after an exit (image unmapping, antivirus, Explorer) are transient. */
+const TRANSIENT_RENAME = new Set(['EBUSY', 'EPERM', 'EACCES']);
+async function settledRename(deps: DesktopUpdateDependencies, from: string, to: string): Promise<void> {
+  const rename = deps.context.rename ?? renameSync;
+  let failure: unknown;
+  const moved = await (deps.wait ?? waitUntil)(() => {
+    try { rename(from, to); return true; } catch (error) {
+      if (!TRANSIENT_RENAME.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      failure = error; return false;
+    }
+  }, RENAME_SETTLE_MS);
+  if (!moved) throw failure ?? new Error('desktop-update-swap-locked');
 }
 function identity(deps: DesktopUpdateDependencies, pid: number): ProcessIdentity | undefined {
   return (deps.processIdentity ?? desktopProcessIdentity)(pid);
@@ -232,9 +266,7 @@ export async function prepareDesktopUpdate(deps: DesktopUpdateDependencies,
     installationId: installation(deps), installationGeneration: generation(deps), previous: current.receipt as DesktopClientReceipt,
     previousReceipt: current.receiptBytes!.toString('utf8'), process: executableProcess(deps, request.pid, request.executable),
     manifest, safeDowngrade: metadata.safeDowngrade === true, environment: {} };
-  for (const key of ['DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'XAUTHORITY',
-    'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA',
-    'LANG', 'LC_ALL', 'LC_CTYPE', 'PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP']) {
+  for (const key of DESKTOP_RELAUNCH_ENVIRONMENT) {
     const value = (deps.context.env ?? process.env)[key]; if (value) job.environment[key] = value;
   }
   write(deps, job, 'preparing', 'downloading');
@@ -392,8 +424,8 @@ export async function runDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
     assertDesktopClientUnchanged(previous, deps.context);
     write(deps, job, 'replacing', 'swap-started');
     rmSync(oldStage, { recursive: true });
-    renameSync(job.previous.path, retired);
-    renameSync(candidate, job.previous.path);
+    await settledRename(deps, job.previous.path, retired);
+    await settledRename(deps, candidate, job.previous.path);
     const row = job.manifest.desktopClients![job.previous.host]!;
     const receipt: DesktopClientReceipt = { ...job.previous, version: row.version, sha256: row.sha256,
       executableSha256: job.candidateDigest! };
@@ -417,7 +449,7 @@ export async function runDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
         assertDesktopClientStopped(previous, deps.context);
         if (!existsSync(job.previous.path) || job.safeDowngrade) {
           if (existsSync(job.previous.path)) rmSync(job.previous.path, { recursive: true });
-          renameSync(retired, job.previous.path);
+          await settledRename(deps, retired, job.previous.path);
           atomicWriteOwnerOnly(previous.receiptPath, job.previousReceipt);
           launchApp(deps, job);
           return write(deps, job, 'rolled_back', code);

@@ -1,13 +1,19 @@
 import 'package:cosyncing_client/src/platform/update/local_desktop_updater_contract.dart';
+import 'package:dio/dio.dart';
 
 /// Browsers and unsupported hosts never execute a native installation command.
-LocalDesktopUpdater createLocalDesktopUpdater() => _UnsupportedUpdater();
+LocalDesktopUpdater createLocalDesktopUpdater({
+  required Future<Map<String, Object?>> Function() fetchManifest,
+  required Dio dio,
+}) => _UnsupportedUpdater();
 
 class _UnsupportedUpdater implements LocalDesktopUpdater {
   Never _unsupported() =>
       throw const DesktopUpdaterUnavailable('desktop-update-unsupported');
   @override
   Future<Map<String, dynamic>> inspect() async => _unsupported();
+  @override
+  Future<Map<String, dynamic>> enrollStandalone() async => _unsupported();
   @override
   Future<Map<String, dynamic>> prepare(String id, String release) async =>
       _unsupported();
