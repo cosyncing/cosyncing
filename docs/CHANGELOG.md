@@ -11,6 +11,17 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Changed
+
+- When `cosy update` or the Windows all-in-one installer (`install.ps1`) finds
+  the desktop client running, it now asks what to do instead of stopping.
+  **Retry** checks again after you quit the app. **Force quit the desktop
+  client** ends it and continues. Closing the app's window is not enough,
+  because the app keeps running in the notification area. The question is in
+  English or Simplified Chinese, following the language chosen at setup. Runs
+  with `--yes` or `--json`, and installer runs without a console, still stop
+  with the same message as before.
+
 ### Fixed
 
 - On Android, the status bar's clock and icons now match the app's light or

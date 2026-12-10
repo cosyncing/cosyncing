@@ -52,6 +52,15 @@ export interface CliMessages {
     confirmPurge: string;
     resultSummary: (result: LifecycleCommandResult, facts: UninstallRenderFacts) => string;
   };
+  /** The question an interactive `cosy update` asks when the recorded desktop client is running. */
+  update: {
+    runningClient: (path: string, previous?: 'retry' | 'force-quit') => string;
+    retryLabel: string;
+    retryHint: string;
+    forceQuitLabel: string;
+    forceQuitHint: string;
+    cancelLabel: string;
+  };
 }
 
 /** How a phrase in a human render reads: ok, warning, error, or info. The doctor marks use the same four. */
@@ -639,6 +648,18 @@ const en: CliMessages = {
     confirmPurge: 'Permanently delete both listed durable roots, including prompts, peers, keys, and artifacts?',
     resultSummary: englishResultSummary,
   },
+  update: {
+    runningClient: (path, previous) => previous === 'force-quit'
+      ? `The desktop client is still running from ${path} after force quit.`
+      : previous === 'retry'
+        ? `The desktop client is still running from ${path}.`
+        : `The desktop client is running from ${path}, and it cannot be replaced while it runs.`,
+    retryLabel: 'Retry',
+    retryHint: 'after quitting it (from its icon in the notification area if its window is closed)',
+    forceQuitLabel: 'Force quit the desktop client',
+    forceQuitHint: 'ends it immediately',
+    cancelLabel: 'Cancel',
+  },
 };
 
 export const ZH_STATUS_VALUES = Object.freeze({
@@ -800,6 +821,18 @@ const zhHans: CliMessages = {
     confirmLegacy: '只移除与标记匹配的旧版 Pi/Claude 项吗？',
     confirmPurge: '永久删除以上两个持久目录，包括提示词、对等设备、密钥和制品吗？',
     resultSummary: zhUninstallResult,
+  },
+  update: {
+    runningClient: (path, previous) => previous === 'force-quit'
+      ? `强制退出后，桌面客户端仍在从 ${path} 运行。`
+      : previous === 'retry'
+        ? `桌面客户端仍在从 ${path} 运行。`
+        : `桌面客户端正在从 ${path} 运行，运行期间无法替换。`,
+    retryLabel: '重试',
+    retryHint: '请先退出客户端（如果窗口已关闭，请从通知区域的图标退出）',
+    forceQuitLabel: '强制退出桌面客户端',
+    forceQuitHint: '立即结束客户端',
+    cancelLabel: '取消',
   },
 };
 

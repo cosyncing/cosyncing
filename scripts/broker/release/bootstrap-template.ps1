@@ -802,19 +802,85 @@ function Test-ElevatedProcess {
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-# A running desktop client holds its own executable open, and Windows will not rename the directory that
-# contains it. Both the preflight and the placement itself ask this, so the rule and its wording live once.
-function Assert-ClientNotRunning {
+function Select-InstallerText {
+  param([string] $English, [string] $Chinese)
+  if ($SETUP_LANGUAGE -ceq 'zh-Hans') { return $Chinese }
+  return $English
+}
+
+# The cosyncing.exe processes running from this client installation. Matched by executable path, never by
+# image name alone: the same app installed somewhere else is not ours to replace or stop. A process whose
+# path cannot be read (another user's, or one that has exited) is not counted as running from here.
+function Get-RunningClientProcess {
   param([Parameter(Mandatory = $true)][string] $ClientRoot)
+  $prefix = $ClientRoot.TrimEnd('\') + '\'
   foreach ($candidate in @(Get-Process -Name 'cosyncing' -ErrorAction SilentlyContinue)) {
     $candidatePath = ''
-    try { $candidatePath = $candidate.Path } catch { $candidatePath = '' }
-    if ($candidatePath -and $candidatePath.StartsWith($ClientRoot,
-        [StringComparison]::OrdinalIgnoreCase)) {
-      Fail ("the desktop client is running from $ClientRoot and Windows cannot replace it while it " +
-        'is open; quit it (from its icon in the notification area if its window is closed) and run ' +
-        'this installer again')
+    try { if (-not $candidate.HasExited) { $candidatePath = $candidate.Path } } catch { $candidatePath = '' }
+    if ($candidatePath -and $candidatePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+      Write-Output $candidate
     }
+  }
+}
+
+# Force quit. Closing the window is not enough: the app keeps running in the notification area, and a
+# close request (taskkill without /F) is answered the same way. Each process is ended outright, by the
+# same Process object whose path was just read, then given up to ten seconds to be gone. Never throws;
+# the running check that follows decides.
+function Stop-RunningClient {
+  param([Parameter(Mandatory = $true)][string] $ClientRoot)
+  foreach ($candidate in @(Get-RunningClientProcess -ClientRoot $ClientRoot)) {
+    try { $candidate.Kill(); [void] $candidate.WaitForExit(10000) } catch { } finally { $candidate.Dispose() }
+  }
+}
+
+# A running desktop client holds its own executable open, and Windows will not rename the directory that
+# contains it. Both the preflight and the placement itself ask this, so the rule and its wording live once.
+# At a console the operator chooses: retry once they have quit it, force quit it, or cancel. Without one
+# (or on cancel) the run stops with the refusal, as it always has. Nothing is mid-change at either call:
+# the preflight precedes every write, and the placement precedes the retire step.
+function Assert-ClientNotRunning {
+  param([Parameter(Mandatory = $true)][string] $ClientRoot)
+  $refusal = Select-InstallerText ("the desktop client is running from $ClientRoot and Windows cannot replace it while it " +
+    'is open; quit it (from its icon in the notification area if its window is closed) and run ' +
+    'this installer again') ((Get-InstallerText '5qGM6Z2i5a6i5oi356uv5q2j5Zyo5LuOIHswfSDov5DooYzvvIxXaW5kb3dzIOaXoOazleWcqOWug+aJk+W8gOaXtuabv+aNouWug++8m+ivt+mAgOWHuuWuouaIt+err++8iOWmguaenOeql+WPo+W3suWFs+mXre+8jOivt+S7jumAmuefpeWMuuWfn+eahOWbvuagh+mAgOWHuu+8ie+8jOeEtuWQjumHjeaWsOi/kOihjOatpOWuieijheeoi+W6jw==') -f $ClientRoot)
+  $previous = ''
+  while (@(Get-RunningClientProcess -ClientRoot $ClientRoot).Count -gt 0) {
+    if ([Console]::IsInputRedirected) { Fail $refusal }
+    Write-Host ''
+    switch -Exact ($previous) {
+      'retry' {
+        Write-Host (Select-InstallerText "The desktop client is still running from $ClientRoot." `
+          ((Get-InstallerText '5qGM6Z2i5a6i5oi356uv5LuN5Zyo5LuOIHswfSDov5DooYzjgII=') -f $ClientRoot))
+      }
+      'force-quit' {
+        Write-Host (Select-InstallerText "The desktop client is still running from $ClientRoot after force quit." `
+          ((Get-InstallerText '5by65Yi26YCA5Ye65ZCO77yM5qGM6Z2i5a6i5oi356uv5LuN5Zyo5LuOIHswfSDov5DooYzjgII=') -f $ClientRoot))
+      }
+      default {
+        Write-Host (Select-InstallerText ("The desktop client is running from $ClientRoot, and Windows cannot replace it " +
+          'while it is open.') ((Get-InstallerText '5qGM6Z2i5a6i5oi356uv5q2j5Zyo5LuOIHswfSDov5DooYzvvIxXaW5kb3dzIOaXoOazleWcqOWug+aJk+W8gOaXtuabv+aNouWug+OAgg==') -f $ClientRoot))
+      }
+    }
+    Write-Host (Select-InstallerText ("  1) Retry, after quitting it (from its icon in the notification area if its window is closed)`n" +
+      "  2) Force quit the desktop client (ends it immediately)`n  q) Cancel") `
+      (Get-InstallerText 'ICAxKSDph43or5XvvIjor7flhYjpgIDlh7rlrqLmiLfnq6/vvJvlpoLmnpznqpflj6Plt7LlhbPpl63vvIzor7fku47pgJrnn6XljLrln5/nmoTlm77moIfpgIDlh7rvvIkKICAyKSDlvLrliLbpgIDlh7rmoYzpnaLlrqLmiLfnq6/vvIjnq4vljbPnu5PmnZ/lrqLmiLfnq6/vvIkKICBxKSDlj5bmtog='))
+    $choice = ''
+    while (-not $choice) {
+      # A console that cannot be read (a NonInteractive host, or input at its end) is a cancel, never
+      # permission to go on, and never an endless run of empty answers retrying.
+      try { $answer = Read-Host '[1/2/q, Enter = 1]' } catch { Fail $refusal }
+      if ($null -eq $answer) { Fail $refusal }
+      switch -Exact ($answer) {
+        '' { $choice = 'retry' }
+        '1' { $choice = 'retry' }
+        '2' { $choice = 'force-quit' }
+        'q' { Fail $refusal }
+        default { Write-Host (Select-InstallerText 'Please enter 1, 2 or q.' (Get-InstallerText '6K+36L6T5YWlIDHjgIEyIOaIliBx44CC')) }
+      }
+    }
+    if ($choice -ceq 'force-quit') { Stop-RunningClient -ClientRoot $ClientRoot }
+    $previous = $choice
   }
 }
 

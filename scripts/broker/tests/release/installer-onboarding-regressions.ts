@@ -1,5 +1,5 @@
 /** Exercise only the prompt sections of the shipped templates; never download or install anything. */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -110,6 +110,71 @@ export async function installerOnboardingRegressions(check: Check, powerShell?: 
           } finally { clearTimeout(timer); }
         }
       } finally { server.stop(true); }
+      if (process.platform === 'win32') {
+        // The running-client question, against a real cosyncing.exe running from the client root. Only
+        // the console check and Read-Host are injected; the template finds and force quits the process.
+        const clientRoot = join(root, 'local app data', 'cosyncing', 'client');
+        mkdirSync(clientRoot, { recursive: true });
+        const clientExe = join(clientRoot, 'cosyncing.exe');
+        copyFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'), clientExe);
+        const question = async (answers: string[], language: 'en' | 'zh-Hans', expect: 'alive' | 'ended', redirected = false) => {
+          const client = Bun.spawn([clientExe, '/d', '/q', '/c', 'echo fixture-ready & set /p fixture_input='],
+            { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' });
+          let exitCode: number | null | undefined;
+          try {
+            const reader = client.stdout.getReader(); const decoder = new TextDecoder(); let seen = '';
+            const deadline = Date.now() + 10_000;
+            while (!seen.includes('fixture-ready')) {
+              const next = await Promise.race([reader.read(), Bun.sleep(Math.max(0, deadline - Date.now())).then(() => null)]);
+              if (!next || next.done) throw new Error(`fixture client did not start: ${seen}`);
+              seen += decoder.decode(next.value);
+            }
+            reader.releaseLock();
+            const script = '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n'
+              + `${prefix.replaceAll('[Console]::IsInputRedirected', redirected ? '$true' : '$false')}\n`
+              + `$SETUP_LANGUAGE = '${language}'\n`
+              + `$script:answers = @(${answers.map((answer) => `'${answer}'`).join(',')})\n$script:answerIndex = 0\n`
+              + 'function Read-Host { param($Prompt)\n'
+              + '  if ($script:answerIndex -ge $script:answers.Count) { throw "unexpected prompt" }\n'
+              + '  $value = $script:answers[$script:answerIndex]; $script:answerIndex += 1; return $value\n}\n'
+              + `try { Assert-ClientNotRunning -ClientRoot '${clientRoot.replaceAll("'", "''")}'; Write-Output 'CLIENT_CLEAR' }\n`
+              + 'catch { Write-Output "REFUSED: $($_.Exception.Message)" }\n';
+            const fixture = join(root, 'running-client.ps1');
+            writeFileSync(fixture, script);
+            const result = Bun.spawnSync([executable, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', fixture], {
+              stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', timeout: 30_000,
+            });
+            // A client the template left running reads one line and exits 0. A force-quit one is already
+            // gone, and a write to its pipe only fails (EPIPE, asynchronously), so that case awaits its exit.
+            if (expect === 'alive') {
+              try { await client.stdin.write('done\r\n'); await client.stdin.end(); } catch { /* ended early; its exit code says so */ }
+            }
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            exitCode = await Promise.race([client.exited,
+              new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 15_000); })]);
+            clearTimeout(timer);
+            return { output: result.stdout.toString() + result.stderr.toString(), exitCode };
+          } finally {
+            if (exitCode === undefined || exitCode === null) { client.kill(); await client.exited; }
+          }
+        };
+        const forced = await question(['bad', '1', '2'], 'en', 'ended');
+        check('install.ps1 asks about a running client: invalid input re-asks, retry says it is still running, force quit ends it',
+          forced.output.includes('Windows cannot replace it while it is open.')
+            && forced.output.includes('2) Force quit the desktop client') && forced.output.includes('Please enter 1, 2 or q.')
+            && forced.output.includes('still running from') && forced.output.includes('CLIENT_CLEAR')
+            && forced.exitCode !== null && forced.exitCode !== 0,
+          `exit=${forced.exitCode} ${forced.output}`);
+        const cancelled = await question(['q'], 'zh-Hans', 'alive');
+        check('install.ps1 asks in Chinese, and cancel keeps the Chinese refusal and leaves the client running',
+          cancelled.output.includes('桌面客户端正在从') && cancelled.output.includes('强制退出桌面客户端')
+            && cancelled.output.includes('REFUSED: 桌面客户端正在从') && cancelled.output.includes('重新运行此安装程序')
+            && cancelled.exitCode === 0, `exit=${cancelled.exitCode} ${cancelled.output}`);
+        const headless = await question([], 'en', 'alive', true);
+        check('install.ps1 without a console refuses a running client without asking',
+          headless.output.includes('REFUSED: the desktop client is running from') && !headless.output.includes('1) Retry')
+            && headless.exitCode === 0, `exit=${headless.exitCode} ${headless.output}`);
+      }
       // Parser runs against the entire script, including the setup environment handoff, without executing it.
       const fullTemplate = join(root, 'installer.ps1');
       writeFileSync(fullTemplate, psTemplate);
