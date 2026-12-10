@@ -299,12 +299,12 @@ final class StandaloneClientUpdater implements LocalDesktopUpdater {
     if (!probe) return null;
     // The swap is two renames in the root's parent; prove this user can
     // create there rather than guessing from modes or owners.
-    final probe = File(
+    final probeFile = File(
       p.join(p.dirname(root), '.cosyncing-update-probe-${_randomId()}'),
     );
     try {
-      await probe.create(exclusive: true);
-      await probe.delete();
+      await probeFile.create(exclusive: true);
+      await probeFile.delete();
     } on FileSystemException {
       return host == 'macos-arm64' && root.startsWith('/Volumes/')
           ? 'standalone-read-only'

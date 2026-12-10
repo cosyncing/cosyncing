@@ -190,5 +190,5 @@ fi
   expect(argv).toContain(PINNED);
   // The bundle that runs is the pinned copy outside the tree the upgrade replaces, not the live one.
   expect(argv).not.toContain(bundle);
-  expect(brokerUpdateHandoffCommand(staged)).toEqual([launchctl, 'bootstrap', `gui/${process.getuid!()}`, staged.launchdPlistPath]);
+  expect(brokerUpdateHandoffCommand(staged)).toEqual([launchctl, 'bootstrap', `gui/${process.getuid!()}`, staged.launchdPlistPath!]);
 });
