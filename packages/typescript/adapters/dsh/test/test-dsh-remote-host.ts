@@ -2733,6 +2733,9 @@ for (const scenario of ['interrupted', 'missed-end', 'admitted', 'late-receipt']
     try {
       const h = harness();
       h.host.followSnapshot = { ...SNAPSHOT, cursor: 0, records: [], hasMore: false };
+      // The host's workspace is the session's cwd: it replaces the attach-time one, and the broker
+      // stages into, and the adapter trusts, only `<that cwd>/.cosyncing/inbox`.
+      h.host.workspaces = [{ workspaceId: 'ws-1', path: workspace, title: 'fixture', sessionIds: [SESSION_ID] }];
       await h.link.verify();
       // `control: undefined`, as the scenarios above: an earlier connection that saw its session
       // removed wrote an unavailable Drive into the shared `info`.
