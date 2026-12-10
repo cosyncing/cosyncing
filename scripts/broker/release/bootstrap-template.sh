@@ -1193,10 +1193,16 @@ fi
 # Where the client will look, which is not always where the broker keeps its state. On a sandboxed macOS
 # client that is the container; everywhere else it is the state home the installer and broker share.
 if [ "$OS" = Darwin ] && [ -z "$CLIENT_SKIP" ]; then
-  # The sandboxed app cannot spawn Bun outside its container. Install its narrow,
-  # independent same-user helper through the already authenticated JS bundle.
-  if ! "$BUN_BIN" "$APPLICATION" client-update install-helper >/dev/null; then
-    printf 'Desktop updates: helper setup needs attention; Download remains available.\n' >&2
+  if [ -n "$CLIENT_CONTAINER" ]; then
+    # The sandboxed app cannot spawn Bun outside its container. Install its narrow,
+    # independent same-user helper through the already authenticated JS bundle.
+    if ! "$BUN_BIN" "$APPLICATION" client-update install-helper >/dev/null; then
+      printf 'Desktop updates: helper setup needs attention; Download remains available.\n' >&2
+    fi
+  else
+    # An unsandboxed app spawns the helper itself and needs no bridge. Retire one an earlier sandboxed
+    # install left behind; a bridge that changed since, or a running desktop update, keeps it.
+    "$BUN_BIN" "$APPLICATION" client-update refresh-helper >/dev/null 2>&1 || :
   fi
 fi
 HANDOFF_HOME="$STATE_HOME"

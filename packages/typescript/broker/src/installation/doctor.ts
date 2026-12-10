@@ -76,6 +76,7 @@ import {
 } from '@cosyncing/adapter-codex/tui-presence';
 import { readSetupFailureDiagnostic, setupFailureDiagnosticPath } from './setup-transaction.ts';
 import { readUpgradeFailureDiagnostic, upgradeFailureDiagnosticPath } from '../updates/upgrade-diagnostics.ts';
+import { desktopClientUpdateChecks } from '../updates/standalone-client-copy.ts';
 import { cliMessages, cliPaint } from '../cli/cli-i18n.ts';
 import type { SetupLanguage } from './setup-i18n.ts';
 import { diagnoseManagedRuntimeFailure } from '../runtime/managed-runtime-state.ts';
@@ -2154,6 +2155,8 @@ export async function collectDoctorReport(dependencies: DoctorDependencies): Pro
         ...agentSkillChecks(home, context),
         ...setupFailureChecks(home, context),
         ...upgradeFailureChecks(home, context),
+        // How the desktop app on this host is updated; reported only where one is recorded or enrolled.
+        ...desktopClientUpdateChecks(home, context),
         ...managedHostChecks(home),
         ...durableDirectoryChecks(home, context),
         ...durableChecks(home, context),

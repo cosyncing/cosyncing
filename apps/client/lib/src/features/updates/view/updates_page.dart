@@ -594,6 +594,19 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
                                     ),
                               child: Text(l.updatesContinue),
                             ),
+                            // Retry is Continue; ending the other copy is
+                            // offered only once the helper found one.
+                            if (data.operation!['detailCode'] ==
+                                'desktop-client-other-instance')
+                              TextButton(
+                                key: const Key('updates-force-quit-other'),
+                                onPressed: data.working
+                                    ? null
+                                    : () => unawaited(
+                                        _run(controller.forceQuitOtherCopies),
+                                      ),
+                                child: Text(l.updatesForceQuitOtherCopy),
+                              ),
                             TextButton(
                               key: const Key('updates-cancel'),
                               onPressed:
@@ -668,6 +681,8 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
 
   String _errorMessage(AppLocalizations l, String code) => switch (code) {
     'update-status-unknown' => l.updatesStatusUnknown,
+    'swap-refused' => l.updatesSwapRefused,
+    'desktop-client-other-instance' => l.updatesOtherCopyRunning,
     'UPDATE_PERMISSION_REQUIRED' => l.updatesPermission,
     _ => l.updatesReviewChanged,
   };

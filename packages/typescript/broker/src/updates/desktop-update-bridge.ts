@@ -3,14 +3,14 @@
  * container, never in a server profile or a command line.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { acquireInstallationLock } from '../installation/installation-lock.ts';
 import { inspectInstallState, writeInstallState } from '../installation/install-state.ts';
 import { atomicWriteJsonOwnerOnly, atomicWriteOwnerOnly, ensureOwnerOnlyDirectory,
   inspectOwnerOnlyFile } from '../security/secure-files.ts';
-import { inspectDesktopClient } from './desktop-client.ts';
+import { inspectDesktopClient, type DesktopClientContext, type PreparedDesktopClient } from './desktop-client.ts';
 import type { DesktopUpdateDependencies } from './desktop-update.ts';
 import { DESKTOP_HELPER_RESOURCE_ID } from './desktop-updater-support.ts';
 
@@ -179,4 +179,89 @@ export function removeDesktopBridge(home: string, expectedDigest: string | undef
   for (const file of [paths.receipt, paths.application]) {
     if (inspectOwnerOnlyFile(file).status === 'ok') rmSync(file);
   }
+}
+
+/** What `client-update refresh-helper` did with the owned bridge. */
+export interface DesktopBridgeRefresh {
+  status: 'refreshed' | 'current' | 'retired' | 'kept' | 'skipped';
+  detailCode: string;
+}
+
+/**
+ * Whether the recorded macOS client runs in the App Sandbox, read from its own signature as the installer
+ * reads it. Undefined when no macOS client is recorded or its signature cannot be read, which is never a
+ * reason to retire the bridge.
+ */
+export function desktopClientSandboxed(context: DesktopClientContext): boolean | undefined {
+  let client: PreparedDesktopClient | undefined;
+  try { client = inspectDesktopClient(context); } catch { return undefined; }
+  if (!client || client.legacy || client.receipt.host !== 'macos-arm64') return undefined;
+  const read = Bun.spawnSync(['/usr/bin/codesign', '-d', '--entitlements', '-', '--xml', client.receipt.path],
+    { stdout: 'pipe', stderr: 'pipe', timeout: 15_000 });
+  if (read.exitCode !== 0) return undefined;
+  return /<key>com\.apple\.security\.app-sandbox<\/key>\s*<true\s*\/>/.test(read.stdout.toString());
+}
+
+/** Any bundled desktop job that has not finished, or one that cannot be read, still needs its bridge. */
+function desktopUpdateInFlight(home: string): boolean {
+  const jobs = join(home, 'updates', 'desktop');
+  let ids: string[];
+  try { ids = readdirSync(jobs); } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+  for (const id of ids) {
+    try {
+      const job = JSON.parse(readFileSync(join(jobs, id, 'job.json'), 'utf8')) as { phase?: unknown };
+      if (!['succeeded', 'failed', 'rolled_back', 'needs_attention', 'cancelled'].includes(String(job.phase))) return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Keep the owned launchd bridge in step with what still needs it. Run by the newly installed build after
+ * `cosy update` and by the installer when it placed an unsandboxed app.
+ *
+ * Only a sandboxed client needs the bridge; an unsandboxed one spawns the helper itself. So the bridge is
+ * refreshed to this build's bundle and runtime while the recorded app is sandboxed or unknown, and retired
+ * once the recorded app's signature shows no sandbox and no desktop job is in flight. A bridge that changed
+ * since it was installed is never touched, and nothing is installed where no bridge is owned.
+ */
+export async function refreshDesktopBridge(deps: DesktopUpdateDependencies): Promise<DesktopBridgeRefresh> {
+  if (process.platform !== 'darwin') return { status: 'skipped', detailCode: 'desktop-update-bridge-unsupported' };
+  const home = deps.context.home;
+  const install = inspectInstallState(home);
+  if (!install.committed) return { status: 'skipped', detailCode: 'desktop-update-setup-required' };
+  const record = install.state.resources.find((r) => r.id === DESKTOP_HELPER_RESOURCE_ID);
+  if (!record) return { status: 'skipped', detailCode: 'desktop-update-bridge-absent' };
+  if (!desktopBridgeIsOwned(home, record.ownership.installedSha256)) {
+    return { status: 'kept', detailCode: 'desktop-update-helper-drift' };
+  }
+  if (desktopClientSandboxed(deps.context) === false) {
+    if (desktopUpdateInFlight(home)) return { status: 'kept', detailCode: 'desktop-update-bridge-in-use' };
+    const lock = acquireInstallationLock({ home, command: 'setup' });
+    try {
+      const current = inspectInstallState(home);
+      const owned = current.committed
+        ? current.state.resources.find((r) => r.id === DESKTOP_HELPER_RESOURCE_ID) : undefined;
+      if (!current.committed || !owned || owned.ownership.installedSha256 !== record.ownership.installedSha256) {
+        return { status: 'kept', detailCode: 'desktop-update-helper-drift' };
+      }
+      // Stopped and removed first, the record last: an interrupted retirement stays owned and repeatable.
+      removeDesktopBridge(home, owned.ownership.installedSha256);
+      writeInstallState({ ...current.state,
+        resources: current.state.resources.filter((r) => r.id !== DESKTOP_HELPER_RESOURCE_ID) }, home);
+    } finally { lock.release(); }
+    return { status: 'retired', detailCode: 'desktop-update-bridge-retired' };
+  }
+  const paths = desktopBridgePaths(home, deps.context.env?.HOME ?? homedir());
+  try {
+    const receipt = JSON.parse(readFileSync(paths.receipt, 'utf8')) as Record<string, unknown>;
+    if (receipt.runtime === deps.runtimePath && receipt.installationId === install.state.installationId
+        && receipt.applicationDigest === digest(readFileSync(deps.applicationPath))) {
+      return { status: 'current', detailCode: 'desktop-update-bridge-current' };
+    }
+  } catch { /* an unreadable receipt is refreshed below */ }
+  await installDesktopBridge(deps);
+  return { status: 'refreshed', detailCode: 'desktop-update-bridge-refreshed' };
 }

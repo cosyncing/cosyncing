@@ -147,6 +147,10 @@ final class RoutingDesktopUpdater implements LocalDesktopUpdater {
   Future<void> cancel(String id) async => (await _for(id)).cancel(id);
 
   @override
+  Future<void> forceQuitOthers(String id) async =>
+      (await _for(id)).forceQuitOthers(id);
+
+  @override
   Future<void> acknowledgeStartup(String version) async {
     // Each engine acknowledges only a relaunch it started; one failing never
     // costs the other its report.
@@ -207,8 +211,10 @@ class _NativeDesktopUpdater implements LocalDesktopUpdater {
     return values;
   }
 
+  /// The installed helper runs as this user's child on every platform. The
+  /// macOS client is no longer sandboxed, so it needs no launchd bridge; the
+  /// broker keeps the bridge only for sandboxed builds still in the field.
   Future<Map<String, dynamic>> _run(List<String> arguments) async {
-    if (Platform.isMacOS) return _bridge(arguments);
     final receipt = await _receipt();
     final process = await Process.start(
       receipt['runtime']!,
@@ -248,80 +254,6 @@ class _NativeDesktopUpdater implements LocalDesktopUpdater {
     }
   }
 
-  Future<Map<String, dynamic>> _bridge(List<String> arguments) async {
-    final container = Platform.environment['HOME'] ?? '';
-    final endpoint = File(
-      p.join(container, '.cosyncing', 'desktop-updater.json'),
-    );
-    if (!endpoint.existsSync() || endpoint.lengthSync() > 16384) {
-      throw const DesktopUpdaterUnavailable('desktop-update-setup-required');
-    }
-    final address =
-        jsonDecode(await endpoint.readAsString()) as Map<String, dynamic>;
-    final port = address['port'];
-    final token = address['token'];
-    if (address['schemaVersion'] != 1 ||
-        port is! int ||
-        port < 1 ||
-        port > 65535 ||
-        token is! String ||
-        !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(token)) {
-      throw const DesktopUpdaterUnavailable('desktop-update-endpoint-invalid');
-    }
-    final body = <String, dynamic>{'action': arguments.first};
-    var index = 1;
-    if (index < arguments.length && !arguments[index].startsWith('--')) {
-      body['id'] = arguments[index++];
-    }
-    const names = {
-      '--pid': 'pid',
-      '--executable': 'executable',
-      '--release': 'releaseId',
-      '--version': 'version',
-    };
-    while (index < arguments.length) {
-      final key = names[arguments[index++]]!;
-      final value = arguments[index++];
-      body[key] = key == 'pid' ? int.parse(value) : value;
-    }
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
-    try {
-      final request = await client.postUrl(
-        Uri.http('127.0.0.1:$port', '/update'),
-      );
-      request.headers
-        ..contentType = ContentType.json
-        ..set('x-cosyncing-desktop-update', token);
-      request.write(jsonEncode(body));
-      final response = await request.close().timeout(
-        const Duration(minutes: 11),
-      );
-      final output = <int>[];
-      await for (final chunk in response.timeout(const Duration(seconds: 20))) {
-        if (output.length + chunk.length > 256 * 1024) {
-          throw const DesktopUpdaterUnavailable(
-            'desktop-update-output-invalid',
-          );
-        }
-        output.addAll(chunk);
-      }
-      final result = jsonDecode(utf8.decode(output)) as Map<String, dynamic>;
-      if (response.statusCode != 200 ||
-          result['ok'] != true ||
-          result['installationId'] != null &&
-              result['installationId'] != address['installationId']) {
-        throw DesktopUpdaterUnavailable(
-          result['detailCode'] as String? ??
-              'desktop-update-helper-unavailable',
-        );
-      }
-      return result;
-    } finally {
-      client.close(force: true);
-    }
-  }
-
   @override
   Future<Map<String, dynamic>> enrollStandalone() async =>
       throw const DesktopUpdaterUnavailable('desktop-update-setup-required');
@@ -353,6 +285,13 @@ class _NativeDesktopUpdater implements LocalDesktopUpdater {
   @override
   Future<void> cancel(String id) async {
     await _run(['cancel', id]);
+  }
+
+  /// The helper ends only copies running from the receipt's install, by the
+  /// same evidence as `cosy update`, and never the pid this job is bound to.
+  @override
+  Future<void> forceQuitOthers(String id) async {
+    await _run(['force-quit', id]);
   }
 
   @override

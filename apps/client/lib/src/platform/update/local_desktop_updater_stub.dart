@@ -24,5 +24,7 @@ class _UnsupportedUpdater implements LocalDesktopUpdater {
   @override
   Future<void> cancel(String id) async => _unsupported();
   @override
+  Future<void> forceQuitOthers(String id) async => _unsupported();
+  @override
   Future<void> acknowledgeStartup(String version) async {}
 }

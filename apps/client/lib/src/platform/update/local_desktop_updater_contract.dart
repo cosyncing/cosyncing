@@ -12,6 +12,10 @@ abstract interface class LocalDesktopUpdater {
   Future<Map<String, dynamic>> arm(String operationId);
   Future<Map<String, dynamic>> status(String operationId);
   Future<void> cancel(String operationId);
+
+  /// Ends the other running copies of this install that keep it in use,
+  /// never this app, while the job is still waiting to be applied.
+  Future<void> forceQuitOthers(String operationId);
   Future<void> acknowledgeStartup(String version);
 }
 

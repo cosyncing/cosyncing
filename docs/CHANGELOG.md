@@ -26,9 +26,29 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - The desktop app now tells apart a copy installed together with the server by
   the one-line installer (updated with the server) from one you downloaded
   yourself.
+- On macOS, a downloaded copy of the app can enable in-app updates too, once a
+  release supports it. If macOS stops the app from replacing itself, Updates
+  says where to allow it (System Settings › Privacy & Security › App
+  Management).
+- When an in-app desktop update finds another copy of the app still running
+  from the same install, perhaps only in the notification area, Updates now
+  asks before the app closes. **Continue remaining updates** checks again,
+  **Force quit the other copy** ends that copy (never the app you are using),
+  and **Cancel** stops. Like the other in-app desktop updates, this applies
+  once a release supports your platform.
+- `cosy doctor` now says how the desktop app on this computer is updated: with
+  the server by `cosy update`, or from its own Updates screen for a copy you
+  downloaded and enabled for in-app updates. `cosy update` says the same when
+  it leaves such a copy alone.
 
 ### Changed
 
+- The macOS app no longer runs in the App Sandbox. On its first start it moves
+  your saved servers, settings, drafts and history out of the sandbox
+  container into `~/Library/Application Support/com.cosyncing.client`, keeps
+  the container as it was, and carries over an installer pairing offer that
+  was still waiting. Paired credentials stay in your login keychain; macOS may
+  ask once to allow access to them.
 - When `cosy update` or the Windows all-in-one installer (`install.ps1`) finds
   the desktop client running, it now asks what to do instead of stopping.
   **Retry** checks again after you quit the app. **Force quit the desktop
@@ -50,6 +70,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   Windows spells two ways.
 - A server update started from the app on macOS keeps the server's own tool
   search path and removes its finished updater jobs.
+- On macOS, `cosy update` now refreshes the desktop update helper that older,
+  sandboxed builds of the app use, so the helper no longer keeps an old copy
+  of the server or stops working after the server's Bun runtime changes. Once
+  the installed app is a build without the sandbox, `cosy update` and the
+  installer remove that helper.
 
 ## 0.10.1 — 2026-12-05
 

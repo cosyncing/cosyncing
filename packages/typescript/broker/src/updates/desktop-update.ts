@@ -9,7 +9,8 @@ import { inspectInstallState } from '../installation/install-state.ts';
 import { atomicWriteJsonOwnerOnly, atomicWriteOwnerOnly,
   createOwnerOnlyFileExclusive, ensureOwnerOnlyDirectory, inspectOwnerOnlyFile } from '../security/secure-files.ts';
 import { assertDesktopClientStopped, assertDesktopClientUnchanged, desktopClientExecutable,
-  expectedDesktopClientPath, inspectDesktopClient, renderDesktopClientReceipt, stageDesktopClient,
+  DesktopClientRunningError, expectedDesktopClientPath, forceQuitDesktopClient, inspectDesktopClient,
+  otherDesktopClientProcessIds, renderDesktopClientReceipt, stageDesktopClient,
   type DesktopClientContext, type DesktopClientReceipt, type PreparedDesktopClient } from './desktop-client.ts';
 import { isReleaseId, releaseIdFromManifest, releaseKeys, verifySignedManifest,
   type ReleaseManifest } from './release-upgrade.ts';
@@ -317,6 +318,11 @@ export async function armDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
   const job = readDesktopUpdate(deps, id);
   if (job.phase !== 'ready') return job;
   assertDesktopClientUnchanged(prepared(job, deps), deps.context, true);
+  // Another copy of this install keeps its tree in use after this app quits. Ask while the asking app
+  // is still open (retry, force quit or cancel) rather than closing it into a refusal.
+  if (otherDesktopClientProcessIds(job.previous.path, job.process.pid, deps.context).length > 0) {
+    throw new Error('desktop-client-other-instance');
+  }
   const state = inspectInstallState(deps.context.home);
   const owned = state.committed && state.state.resources.find((row) => row.id === 'broker-binary');
   const installedRunner = owned && samePath(owned.target, deps.applicationPath)
@@ -334,6 +340,24 @@ export async function armDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
     throw new Error('desktop-update-runner-unavailable');
   }
   return readDesktopUpdate(deps, id);
+}
+
+/**
+ * The in-app "Force quit": end the other copies of the recorded install, never the app the job is bound
+ * to, and only before the commit. The same evidence rules as `cosy update`'s choice; a copy that is
+ * still running afterwards is reported, never ignored.
+ */
+export async function forceQuitOtherDesktopClients(deps: DesktopUpdateDependencies, id: string): Promise<DesktopUpdateJob> {
+  const job = readDesktopUpdate(deps, id);
+  if (job.phase !== 'ready') throw new Error('desktop-update-cannot-force-quit');
+  assertDesktopClientUnchanged(prepared(job, deps), deps.context, true);
+  // A job bound to an app that is gone could name a pid now reused; the asking app re-prepares first.
+  if (!sameProcess(identity(deps, job.process.pid), job.process)) throw new Error('desktop-update-identity-mismatch');
+  await forceQuitDesktopClient(job.previous.path, deps.context, job.process.pid);
+  if (otherDesktopClientProcessIds(job.previous.path, job.process.pid, deps.context).length > 0) {
+    throw new Error('desktop-client-other-instance');
+  }
+  return job;
 }
 
 /** New app calls only after durable storage and the first shell frame are ready. */
@@ -443,7 +467,11 @@ export async function runDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
     try { rmSync(retired, { recursive: true }); rmSync(job.stage, { recursive: true }); } catch { /* retain inert copies */ }
     return job;
   } catch (error) {
-    const code = error instanceof Error ? error.message : 'desktop-update-failed';
+    // A typed code, never the refusal's prose. After the asking app exited, a running copy of the tree is
+    // another one, opened since apply; during recovery it may be the reopened app itself.
+    const code = error instanceof DesktopClientRunningError
+      ? observedExit ? 'desktop-client-other-instance' : error.detailCode
+      : error instanceof Error ? error.message : 'desktop-update-failed';
     if (existsSync(retired)) {
       try {
         assertDesktopClientStopped(previous, deps.context);
@@ -458,6 +486,8 @@ export async function runDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
       return write(deps, job, 'needs_attention', code);
     }
     if (observedExit && ['waiting-for-exit', 'replacing'].includes(job.phase)) {
+      // Nothing was swapped and a copy of this install is already open: that copy is the app now.
+      if (error instanceof DesktopClientRunningError) return write(deps, job, 'failed', code);
       try {
         // Nothing was swapped. Reopen only the same intact, stopped install,
         // under the original installation identity and mutation lock.

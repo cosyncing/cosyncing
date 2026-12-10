@@ -185,6 +185,45 @@ process.exitCode = await runCli(process.argv.slice(2), { buildInfo: ${JSON.strin
     expect(f.launches).toBe(1);
   });
 
+  test('another copy of the install is a question before the app quits; force quit never ends the asking app', async () => {
+    const f = fixture(); await f.prepare();
+    const phase = () => JSON.parse(readFileSync(join(f.home, 'updates', 'desktop', f.id, 'job.json'), 'utf8')).phase;
+    let others = [10003, 10004];
+    const ended: number[] = [];
+    f.deps.context.processIds = () => [10001, ...others];
+    f.deps.context.terminate = (pid) => { ended.push(pid); others = others.filter((other) => other !== pid); };
+    // Refused while the asking app is still open: nothing is spawned, closed or changed.
+    expect(await f.command('apply', f.id)).toEqual({ code: 1, result: { ok: false, detailCode: 'desktop-client-other-instance' } });
+    expect(phase()).toBe('ready');
+    expect(f.oldRunning).toBe(true);
+    // Unreadable evidence is a refusal too, never permission to close the app.
+    f.deps.context.processIds = () => { throw new Error('desktop-client-process-unknown'); };
+    expect((await f.command('apply', f.id)).result.detailCode).toBe('desktop-client-process-unknown');
+    f.deps.context.processIds = () => [10001, ...others];
+    const quit = await f.command('force-quit', f.id);
+    expect(quit.result).toMatchObject({ ok: true, id: f.id, phase: 'ready' });
+    expect(ended).toEqual([10003, 10004]);
+    expect(f.oldRunning).toBe(true);
+    expect((await f.command('run', f.id)).result.phase).toBe('succeeded');
+    expect(readFileSync(f.executable, 'utf8')).toBe('new-client');
+  });
+
+  test('force quit refuses a job bound to an app that is gone, and a copy that comes back', async () => {
+    const f = fixture(); await f.prepare();
+    const ended: number[] = [];
+    // Listed, ended, gone at the wait, back at the final check (a launcher reopened it).
+    let reads = 0;
+    f.deps.context.processIds = () => ++reads === 2 ? [10001] : [10001, 10003];
+    f.deps.context.terminate = (pid) => { ended.push(pid); };
+    expect((await f.command('force-quit', f.id)).result).toEqual({ ok: false, detailCode: 'desktop-client-other-instance' });
+    expect(ended).toEqual([10003]);
+    expect(reads).toBe(3);
+    f.stopOld();
+    // The recorded pid may now belong to anything; the app re-prepares before it may force quit again.
+    expect((await f.command('force-quit', f.id)).result).toEqual({ ok: false, detailCode: 'desktop-update-identity-mismatch' });
+    expect(ended).toEqual([10003]);
+  });
+
   test('a candidate that crashes restores the prior client and receipt, independently of broker state', async () => {
     const f = fixture({ startup: 'crash' }); await f.prepare();
     expect((await f.command('run', f.id)).result.phase).toBe('rolled_back');
@@ -213,7 +252,9 @@ process.exitCode = await runCli(process.argv.slice(2), { buildInfo: ${JSON.strin
         return exited;
       };
       const result = await f.command('run', f.id);
-      expect(result.result.phase).toBe(unsafe === 'none' ? 'failed' : 'needs_attention');
+      // A copy opened after apply leaves the tree untouched: a failed attempt, and that copy stays the app.
+      expect(result.result.phase).toBe(unsafe === 'none' || unsafe === 'running' ? 'failed' : 'needs_attention');
+      if (unsafe === 'running') expect(result.result.detailCode).toBe('desktop-client-other-instance');
       expect(f.launches).toBe(unsafe === 'none' ? 1 : 0);
       expect(readFileSync(f.executable, 'utf8')).toBe(unsafe === 'content' ? 'changed-client' : 'old-client');
       expect(readFileSync(join(f.home, 'client-receipt'), 'utf8')).toBe(f.receipt);

@@ -17,7 +17,7 @@ import 'package:path/path.dart' as p;
 /// the oldest format that may install it (`standaloneUpdater`).
 const standaloneHelperVersion = '1.0.0';
 const _requiredCapabilities = ['replace', 'relaunch', 'rollback'];
-const _maxArchiveBytes = 256 * 1024 * 1024;
+const int _maxArchiveBytes = 256 * 1024 * 1024;
 const _terminal = {
   'succeeded',
   'failed',
@@ -29,6 +29,7 @@ final _jobId = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
 );
 final _sha256Hex = RegExp(r'^[a-f0-9]{64}$');
+const _macBundleId = 'com.cosyncing.client';
 
 /// Downloads one asset to [target], refusing more than [maxBytes]; the caller
 /// verifies size and digest against the signed manifest.
@@ -38,8 +39,8 @@ typedef StandaloneAssetDownload =
 /// Where this desktop copy's update authority comes from.
 enum ClientInstallationKind { bundled, standalone, unknown }
 
-/// Ownership evidence for the running executable (see the client self-update
-/// spec, section 3). `reason` is a typed detail code for [unknown].
+/// Ownership evidence for the running executable. `reason` is a typed detail
+/// code for [ClientInstallationKind.unknown].
 final class ClientInstallation {
   const ClientInstallation(this.kind, {this.reason, this.root});
   const ClientInstallation.unknown(String this.reason, {this.root})
@@ -214,33 +215,9 @@ final class StandaloneClientUpdater implements LocalDesktopUpdater {
     String exe,
     String root,
   ) async {
-    if (host == 'macos-arm64' && _sandboxed) {
-      // The sandbox hides ~/.cosyncing. The installer's helper writes its
-      // endpoint into this container; its inspect re-proves the receipt.
-      final container = environment['HOME'] ?? '';
-      if (File(
-        p.join(container, '.cosyncing', 'desktop-updater.json'),
-      ).existsSync()) {
-        return ClientInstallation(ClientInstallationKind.bundled, root: root);
-      }
-      final marker = '${p.separator}Library${p.separator}Containers';
-      final index = container.indexOf(marker);
-      if (index > 0 &&
-          _same(
-            root,
-            p.join(
-              container.substring(0, index),
-              'Applications',
-              'Cosyncing.app',
-            ),
-          )) {
-        return ClientInstallation.unknown(
-          'bundled-location-unverified',
-          root: root,
-        );
-      }
-      return null;
-    }
+    // A sandboxed build cannot read the installer's receipt or rename its own
+    // bundle; the macOS client ships unsandboxed.
+    if (_sandboxed) return null;
     final file = File(p.join(_bundledHome, 'client-receipt'));
     if (!file.existsSync() || file.lengthSync() > 16384) return null;
     final values = <String, String>{};
@@ -759,7 +736,54 @@ final class StandaloneClientUpdater implements LocalDesktopUpdater {
         'desktop-client-archive-identity-invalid',
       );
     }
+    if (host == 'macos-arm64') await _admitMacBundle(candidate);
     return candidate;
+  }
+
+  /// The bundle identity, the signature and no quarantine, before the
+  /// candidate may replace anything. These are the signed release's verified
+  /// bytes, so clearing quarantine releases what was already checked; a
+  /// quarantined or badly signed bundle would otherwise be stopped by
+  /// Gatekeeper or the kernel after the swap, where only rollback recovers.
+  Future<void> _admitMacBundle(String candidate) async {
+    const limit = Duration(minutes: 2);
+    final bundle = await Process.run('/usr/bin/plutil', [
+      '-extract',
+      'CFBundleIdentifier',
+      'raw',
+      '-o',
+      '-',
+      p.join(candidate, 'Contents', 'Info.plist'),
+    ]).timeout(limit);
+    if (bundle.exitCode != 0 ||
+        (bundle.stdout as String).trim() != _macBundleId) {
+      throw const DesktopUpdaterUnavailable(
+        'desktop-client-archive-identity-invalid',
+      );
+    }
+    // The app writes the archive itself, so nothing should be quarantined;
+    // an attribute carried inside the archive is removed all the same.
+    await Process.run('/usr/bin/xattr', [
+      '-dr',
+      'com.apple.quarantine',
+      candidate,
+    ]).timeout(limit);
+    final quarantine = await Process.run('/usr/bin/xattr', [
+      '-p',
+      'com.apple.quarantine',
+      candidate,
+    ]).timeout(limit);
+    if (quarantine.exitCode == 0) {
+      throw const DesktopUpdaterUnavailable('desktop-client-quarantined');
+    }
+    final signature = await Process.run('/usr/bin/codesign', [
+      '--verify',
+      '--deep',
+      candidate,
+    ]).timeout(limit);
+    if (signature.exitCode != 0) {
+      throw const DesktopUpdaterUnavailable('desktop-client-signature-invalid');
+    }
   }
 
   /// Hands the staged tree to the detached helper and returns once it has
@@ -956,6 +980,12 @@ final class StandaloneClientUpdater implements LocalDesktopUpdater {
     await _deleteTree(job['stage'] as String?);
     await _writeJob(job, 'cancelled', 'cancelled-before-commit');
   }
+
+  /// A downloaded copy's helper waits for this app only; it never ends
+  /// another process, so there is nothing here to force quit.
+  @override
+  Future<void> forceQuitOthers(String id) async =>
+      throw const DesktopUpdaterUnavailable('desktop-update-unsupported');
 
   /// The relaunched build reports its own start, after storage and the first
   /// frame, into its own job only.

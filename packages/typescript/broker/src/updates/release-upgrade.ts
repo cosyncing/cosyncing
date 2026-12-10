@@ -14,6 +14,7 @@ import { bunVersionAtLeast, type DistributionKind } from '../runtime/application
 import { resolveFlutterWebRoot } from '../runtime/runtime-assets.ts';
 import type { BrokerConfig } from '../runtime/configuration.ts';
 import { validDesktopClients, type ReleaseDesktopClients, type DesktopClientOutcome } from './desktop-client-types.ts';
+import { DESKTOP_HELPER_RESOURCE_ID } from './desktop-updater-support.ts';
 import {
   parseReleaseUpdaterMetadata,
   compareReleaseVersions,
@@ -324,6 +325,12 @@ export interface UpgradeCommandResult {
   bridges?: { status: 'refreshed' | 'current' | 'skipped' | 'failed'; detailCode: string };
   /** Independent desktop reconciliation, after the broker is committed and healthy. CLI only. */
   desktopClient?: { status: DesktopClientOutcome['status']; detailCode: string };
+  /**
+   * What happened to the macOS launchd bridge a sandboxed desktop app updates through, when the ledger
+   * names one: refreshed to this build, already current, retired because the recorded app is no longer
+   * sandboxed, or kept as found. A note on a committed upgrade, never a reason to roll it back.
+   */
+  desktopBridge?: { status: 'refreshed' | 'current' | 'retired' | 'kept' | 'skipped' | 'failed'; detailCode: string };
   /**
    * Whether the installed broker is running and answering at the end of the run, and what was done if it
    * was stopped. Reported beside `status` for the same reason as the mod: an upgrade that committed is not
@@ -1889,6 +1896,56 @@ async function refreshInstalledBridges(options: {
   };
 }
 
+/**
+ * Bring the owned macOS desktop update bridge along with the broker, by asking the NEW binary.
+ *
+ * The bridge a sandboxed macOS app updates through runs a private copy of the broker bundle under the
+ * runtime path it was installed with. Left alone it keeps an old helper forever, or dies once that runtime
+ * is pruned. The new build's `client-update refresh-helper` refreshes it while the recorded app is
+ * sandboxed, and retires it once the app no longer is. Asked only when the ledger names the bridge, so
+ * every other host spawns nothing. Never throws and never fails the update.
+ */
+async function refreshInstalledDesktopBridge(options: {
+  home: string;
+  targetPath: string;
+  javaScriptCandidate: boolean;
+  runtimePath?: string;
+  runBinary: NonNullable<UpgradeDependencies['runBinary']>;
+  env: Readonly<Record<string, string | undefined>>;
+}): Promise<{ status: NonNullable<UpgradeCommandResult['desktopBridge']>['status']; detailCode: string; clause: string } | undefined> {
+  let owned = false;
+  try {
+    const install = inspectInstallState(options.home);
+    owned = install.committed && install.state.resources.some((resource) => resource.id === DESKTOP_HELPER_RESOURCE_ID);
+  } catch { /* an unreadable ledger is the installed doctor's to report */ }
+  if (!owned) return undefined;
+  const launch = options.javaScriptCandidate && options.runtimePath
+    ? [options.runtimePath, options.targetPath]
+    : [options.targetPath];
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(options.env)) if (typeof value === 'string') env[name] = value;
+  env.COSYNCING_HOME = options.home;
+  const failed = (detailCode: string) => ({ status: 'failed' as const, detailCode,
+    clause: ' The macOS desktop update helper could not be refreshed; cosy update still updates the desktop app.' });
+  let ran: UpgradeBinaryResult;
+  try {
+    ran = await options.runBinary(launch[0] as string, [...launch.slice(1), 'client-update', 'refresh-helper'],
+      BRIDGE_REFRESH_TIMEOUT_MS, env);
+  } catch {
+    return failed('desktop-update-helper-refresh-launch-failed');
+  }
+  let parsed: { ok?: unknown; status?: unknown; detailCode?: unknown } | undefined;
+  try { parsed = JSON.parse(ran.stdout) as { ok?: unknown; status?: unknown; detailCode?: unknown }; }
+  catch { /* a child that printed nothing parseable answered nothing */ }
+  const reported = typeof parsed?.detailCode === 'string' ? parsed.detailCode : undefined;
+  const status = parsed?.status;
+  if (ran.status === 'ok' && parsed?.ok === true && reported
+      && (status === 'refreshed' || status === 'current' || status === 'retired' || status === 'kept' || status === 'skipped')) {
+    return { status, detailCode: reported, clause: '' };
+  }
+  return failed(reported ?? 'desktop-update-helper-refresh-failed');
+}
+
 /** Signed-manifest, checksum-first, rollback-capable binary upgrade. */
 export async function runUpgrade(dependencies: UpgradeDependencies): Promise<UpgradeCommandResult> {
   const fromVersion = dependencies.buildInfo.version;
@@ -2503,11 +2560,20 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
         env: dependencies.env ?? process.env,
         progress,
       }).catch(() => ({ status: 'failed' as const, detailCode: 'bridge-refresh-launch-failed', clause: '' }));
+      // After the desktop reconciliation above, so a just-replaced app decides whether the bridge stays.
+      const desktopBridgeOutcome = await refreshInstalledDesktopBridge({
+        home: dependencies.home,
+        targetPath,
+        javaScriptCandidate,
+        ...(effectiveRuntimePath ? { runtimePath: effectiveRuntimePath } : {}),
+        runBinary: dependencies.runBinary ?? defaultRunBinary,
+        env: dependencies.env ?? process.env,
+      }).catch(() => undefined);
       const completed = result(
         'complete',
         0,
         'upgrade-complete',
-        `Upgraded cosyncing from ${fromVersion} to ${toVersion}.${clientOutcome.clause}${modOutcome.clause}${bridgeOutcome?.clause ?? ''}`,
+        `Upgraded cosyncing from ${fromVersion} to ${toVersion}.${clientOutcome.clause}${modOutcome.clause}${bridgeOutcome?.clause ?? ''}${desktopBridgeOutcome?.clause ?? ''}`,
         fromVersion,
         recovered,
         toVersion,
@@ -2516,9 +2582,12 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
       );
       // A service that was stopped before the update was switched but never started; the checks start it,
       // through the new build's own `start`, and confirm it answers.
-      const reported: UpgradeCommandResult = bridgeOutcome
-        ? { ...completed, bridges: { status: bridgeOutcome.status, detailCode: bridgeOutcome.detailCode } }
-        : completed;
+      const reported: UpgradeCommandResult = {
+        ...completed,
+        ...(bridgeOutcome ? { bridges: { status: bridgeOutcome.status, detailCode: bridgeOutcome.detailCode } } : {}),
+        ...(desktopBridgeOutcome
+          ? { desktopBridge: { status: desktopBridgeOutcome.status, detailCode: desktopBridgeOutcome.detailCode } } : {}),
+      };
       return await withInstalledChecks(reported, { ...(effectiveRuntimePath ? { runtimePath: effectiveRuntimePath } : {}),
         version: toVersion, healthVerified: serviceWasActive });
     } catch (error) {

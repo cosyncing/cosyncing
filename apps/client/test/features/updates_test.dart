@@ -156,6 +156,10 @@ class _DesktopHelper implements LocalDesktopUpdater {
   final jobs = <String, Map<String, dynamic>>{};
   int arms = 0;
 
+  /// Other running copies of this install, as the helper's evidence sees them.
+  int otherCopies = 0;
+  int forceQuits = 0;
+
   /// Why this copy has no updater yet, as the routing updater reports it.
   String? unavailable;
   String channel = 'bundled';
@@ -193,6 +197,9 @@ class _DesktopHelper implements LocalDesktopUpdater {
   @override
   Future<Map<String, dynamic>> arm(String id) async {
     arms++;
+    if (otherCopies > 0) {
+      throw const DesktopUpdaterUnavailable('desktop-client-other-instance');
+    }
     if (failNextArm) {
       failNextArm = false;
       return jobs[id]!
@@ -221,6 +228,13 @@ class _DesktopHelper implements LocalDesktopUpdater {
   @override
   Future<void> cancel(String id) async {
     jobs[id]!['phase'] = 'cancelled';
+  }
+
+  @override
+  Future<void> forceQuitOthers(String id) async {
+    expect(jobs[id]!['phase'], 'ready');
+    forceQuits++;
+    otherCopies = 0;
   }
 
   @override
@@ -383,6 +397,99 @@ void main() {
     expect(quits, 3);
     expect(helper.jobs.length, 2);
   });
+  featureTest('another copy holding the install is ended only by its own '
+      'button, and the app quits only once that copy is gone', (f) async {
+    await f.storage.seedServer(f.network.add('http://studio.test:7734'));
+    final helper = _DesktopHelper()..otherCopies = 1;
+    var quits = 0;
+    var app = await f.launch(
+      initialLocation: updatesRoute,
+      overrides: [
+        clientTargetPlatformProvider.overrideWithValue(TargetPlatform.linux),
+        clientIsWebProvider.overrideWithValue(false),
+        localDesktopUpdaterProvider.overrideWithValue(helper),
+        desktopWindowChannelProvider.overrideWithValue(
+          _UpdateWindow(() async {
+            quits++;
+          }),
+        ),
+        desktopClientVersionProvider.overrideWithValue('1.0.0'),
+        stableReleaseManifestFetcherProvider.overrideWithValue(
+          () async => {
+            ..._desktopManifest('2.0.0'),
+            'updater': <String, Object?>{
+              'schemaVersion': 1,
+              'releaseId': 'rel-2.0.0+2222222',
+              'minimumHelperVersion': '1.0.0',
+              'clientContract': {
+                'revision': cosyncingClientContractRevision,
+                'minimumBrokerRevision': cosyncingClientMinimumBrokerRevision,
+                'surfaceHash': cosyncingClientContractSurfaceHash,
+              },
+              'desktop': {
+                'linux-x64': {
+                  'capabilities': [
+                    'prepare',
+                    'client-replace',
+                    'client-relaunch',
+                  ],
+                },
+              },
+            },
+          },
+        ),
+      ],
+    );
+    bool continueEnabled() =>
+        key('updates-continue').evaluate().isNotEmpty &&
+        app.tester.widget<FilledButton>(key('updates-continue')).onPressed !=
+            null;
+    await app.pumpUntil(
+      () => key('updates-app-available').evaluate().isNotEmpty,
+      reason: 'the owned app update is selectable',
+    );
+    await app.tapKey('updates-update-app');
+    await app.tapKey('updates-ack-app-will-close');
+    await app.tapKey('updates-ack-compatibility-unconfirmed');
+    await app.tapKey('updates-apply');
+    await app.pumpUntil(
+      () =>
+          continueEnabled() &&
+          find.text(en.updatesOtherCopyRunning).evaluate().isNotEmpty,
+      reason: 'the helper found another copy before this app quit',
+    );
+    expect(quits, 0);
+    expect(key('updates-force-quit-other'), findsOneWidget);
+    // Continue is the Retry: with the other copy still open it asks again.
+    await app.tapKey('updates-continue');
+    await app.pumpUntil(
+      () => helper.arms == 2 && continueEnabled(),
+      reason: 'a retry asks the helper again',
+    );
+    expect(quits, 0);
+    expect(helper.forceQuits, 0);
+    // The choice survives a restart; the job is bound to this app again
+    // before anything is ended, so the app that asks is never the one.
+    app = await f.restart(initialLocation: updatesRoute);
+    await app.pumpUntil(
+      () =>
+          key('updates-force-quit-other').evaluate().isNotEmpty &&
+          app.tester
+                  .widget<TextButton>(key('updates-force-quit-other'))
+                  .onPressed !=
+              null,
+      reason: 'the paused choice is restored with the operation',
+    );
+    await app.tapKey('updates-force-quit-other');
+    await app.pumpUntil(
+      () => quits == 1,
+      reason: 'the update goes on once the other copy is gone',
+    );
+    expect(helper.forceQuits, 1);
+    expect(helper.arms, 3);
+    expect(helper.jobs.length, 1);
+  });
+
   featureTest('a downloaded desktop copy is enrolled only by a tap and '
       'offered an update only where the release signs the standalone updater', (
     f,
@@ -392,7 +499,7 @@ void main() {
       ..unavailable = 'standalone-enrollment-available';
     var advertised = false;
     var quits = 0;
-    final app = await f.launch(
+    var app = await f.launch(
       initialLocation: updatesRoute,
       overrides: [
         clientTargetPlatformProvider.overrideWithValue(TargetPlatform.linux),
@@ -465,6 +572,28 @@ void main() {
     );
     expect(helper.arms, 1);
     expect(helper.jobs.values.single['releaseId'], 'rel-2.0.0+2222222');
+
+    // The helper could not rename the app (macOS App Management) and
+    // reopened the old one: Continue says why once, then retries.
+    helper.jobs.values.single
+      ..['phase'] = 'failed'
+      ..['detailCode'] = 'swap-refused';
+    app = await f.restart(initialLocation: updatesRoute);
+    await app.tapKey('updates-continue');
+    await app.waitFor(find.text(en.updatesSwapRefused));
+    expect(quits, 1, reason: 'no second quit into the same refusal');
+    await app.pumpUntil(
+      () =>
+          app.tester.widget<FilledButton>(key('updates-continue')).onPressed !=
+          null,
+      reason: 'Continue is offered again',
+    );
+    await app.tapKey('updates-continue');
+    await app.pumpUntil(
+      () => quits == 2,
+      reason: 'the retry runs under a fresh key once the user acts',
+    );
+    expect(helper.jobs, hasLength(2));
     expect(app.tester.takeException(), isNull);
   });
   featureTest(
