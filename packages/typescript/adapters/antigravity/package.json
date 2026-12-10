@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@cosyncing/acp-client": "workspace:*",
     "@cosyncing/adapter-api": "workspace:*"
   }
 }
