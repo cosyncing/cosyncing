@@ -1,9 +1,10 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync,
+  symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { BUILD_INFO } from '../../src/runtime/build-info.ts';
 import { defaultBrokerConfig, writeBrokerConfig } from '../../src/runtime/configuration.ts';
 import { committedInstallState, writeInstallState } from '../../src/installation/install-state.ts';
@@ -11,7 +12,7 @@ import { acquireInstallationLock } from '../../src/installation/installation-loc
 import { writeSetupState } from '../../src/installation/setup-state.ts';
 import { atomicWriteOwnerOnly, ensureOwnerOnlyDirectory } from '../../src/security/secure-files.ts';
 import {
-  desktopClientHost, expectedDesktopClientPath, desktopClientExecutable,
+  desktopClientHost, desktopClientIsRunning, expectedDesktopClientPath, desktopClientExecutable,
   renderDesktopClientReceipt, validateDesktopClientTree, windowsDesktopClientRunning,
   inspectLegacyDesktopClient, legacyDesktopVersionPath, type DesktopClientReceipt,
 } from '../../src/updates/desktop-client.ts';
@@ -160,6 +161,58 @@ export async function runDesktopClientChecks(check: Check): Promise<void> {
         refused.detailCode === 'desktop-client-running' && /quit it.*cosy update again/.test(refused.summary)
           && lockCalls === 0 && f.events.length === 0 && oldClientPreserved(f)
           && readFileSync(f.binary, 'utf8') === 'desktop-fixture-broker-v1');
+    }
+    {
+      // An interactive update asks instead of ending the run. The question is asked in the preflight,
+      // so however long it stays open nothing is locked, downloaded or changed.
+      const f = fixture(); const asked: string[] = []; let lockCalls = 0;
+      const cancelled = await runUpgrade({ ...f.options, desktop: { isRunning: () => true },
+        desktopClientRunning: async (path, previous) => {
+          asked.push(`${path === f.path}:${previous}`);
+          return asked.length === 1 ? 'retry' : 'cancel';
+        },
+        acquireLock: () => { lockCalls++; throw new Error('the running-client question was answered under the lock'); } });
+      check('running client question: retry asks again while it runs; cancel keeps the refusal before the lock',
+        cancelled.detailCode === 'desktop-client-running' && /quit it.*cosy update again/.test(cancelled.summary)
+          && asked.join(',') === 'true:undefined,true:retry' && lockCalls === 0 && f.events.length === 0
+          && oldClientPreserved(f), asked.join(','));
+      const g = fixture(); let probes = 0;
+      const retried = await runUpgrade({ ...g.options, desktop: { isRunning: () => ++probes === 1 },
+        desktopClientRunning: async () => 'retry' });
+      check('running client question: retry after the client quits completes the whole update',
+        retried.status === 'complete' && retried.desktopClient?.status === 'updated'
+          && readFileSync(g.executable, 'utf8') === newClient, retried.summary);
+    }
+    {
+      // Force quit, against a real process running the recorded executable: neither the running check
+      // nor the termination is stubbed. Closing the app's window would only hide it in the tray.
+      const f = fixture();
+      const sleep = Bun.which('sleep');
+      const source = host === 'windows-x64' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe')
+        // A multi-call coreutils would dispatch on the copy's name, so fall back to this runtime.
+        : sleep && basename(realpathSync(sleep)) === 'sleep' ? realpathSync(sleep) : process.execPath;
+      atomicWriteOwnerOnly(f.executable, readFileSync(source), { mode: 0o700 });
+      atomicWriteOwnerOnly(f.receiptPath, renderDesktopClientReceipt({ ...f.receipt,
+        executableSha256: hash(readFileSync(f.executable)) }));
+      const args = host === 'windows-x64' ? ['/d', '/q', '/c', 'set /p fixture_input=']
+        : source === process.execPath ? ['-e', 'setInterval(() => {}, 1 << 30)'] : ['600'];
+      const client = Bun.spawn([f.executable, ...args], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+      let ended = false; void client.exited.then(() => { ended = true; });
+      try {
+        const ready = Date.now() + 10_000;
+        while (!desktopClientIsRunning(f.path) && !ended && Date.now() < ready) await Bun.sleep(50);
+        const asked: Array<string | undefined> = [];
+        const upgraded = await runUpgrade({ ...f.options, desktop: {},
+          desktopClientRunning: async (_path, previous) => { asked.push(previous); return 'force-quit'; } });
+        const exited = await Promise.race([client.exited.then(() => true), Bun.sleep(10_000).then(() => false)]);
+        check('running client question: force quit ends the recorded process and the update replaces the client',
+          asked.length === 1 && asked[0] === undefined && exited && upgraded.status === 'complete'
+            && upgraded.desktopClient?.status === 'updated' && readFileSync(f.executable, 'utf8') === newClient,
+          `${JSON.stringify(asked)} exited=${exited} ${upgraded.detailCode}: ${upgraded.summary}`);
+      } finally {
+        if (!ended) client.kill();
+        await client.exited;
+      }
     }
     {
       const f = fixture(); rmSync(f.receiptPath); let processChecks = 0;

@@ -271,19 +271,34 @@ export function inspectDesktopClient(context: DesktopClientContext): PreparedDes
   return { receipt, receiptPath, receiptBytes, legacy: false };
 }
 
-export function windowsDesktopClientRunning(snapshot: WindowsProcessSnapshot | null, path: string): boolean {
+const windowsPathWithin = (path: string, root: string): boolean => {
+  const candidate = win32.resolve(path).toLowerCase();
+  const parent = win32.resolve(root).toLowerCase();
+  return candidate === parent || candidate.startsWith(`${parent}\\`);
+};
+
+/** The pids of the recorded installation's processes in a Windows snapshot. */
+function windowsDesktopClientProcessIds(snapshot: WindowsProcessSnapshot | null, path: string): number[] {
   if (!snapshot?.processesOk) throw new Error('desktop-client-process-unknown');
-  const root = win32.resolve(path).toLowerCase();
+  const pids: number[] = [];
   for (const process of snapshot.processes) {
     if (process.name.toLowerCase() !== 'cosyncing.exe') continue;
     if (!process.executable) throw new Error('desktop-client-process-unknown');
-    const executable = win32.resolve(process.executable).toLowerCase();
-    if (executable === root || executable.startsWith(`${root}\\`)) return true;
+    if (windowsPathWithin(process.executable, path)) pids.push(process.pid);
   }
-  return false;
+  return pids;
+}
+
+export function windowsDesktopClientRunning(snapshot: WindowsProcessSnapshot | null, path: string): boolean {
+  return windowsDesktopClientProcessIds(snapshot, path).length > 0;
 }
 
 export function desktopClientIsRunning(path: string): boolean {
+  return desktopClientProcessIds(path).length > 0;
+}
+
+/** The pids running the client installed at `path`, by actual executable path. */
+function desktopClientProcessIds(path: string): number[] {
   if (process.platform === 'win32') {
     // Read actual executable paths through the OS. WMI startup and unrelated
     // listener scans could exceed their deadline and skip a safe desktop update.
@@ -298,8 +313,9 @@ export function desktopClientIsRunning(path: string): boolean {
       catch { throw new Error('desktop-client-process-unknown'); }
       if (executable !== null) live.push({ ...entry, executable });
     }
-    return windowsDesktopClientRunning({ ...table, processes: live }, path);
+    return windowsDesktopClientProcessIds({ ...table, processes: live }, path);
   }
+  const pids: number[] = [];
   if (process.platform === 'linux') {
     for (const pid of readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
       const base = join('/proc', pid);
@@ -308,30 +324,87 @@ export function desktopClientIsRunning(path: string): boolean {
             || readFileSync(join(base, 'comm'), 'utf8').trim() !== 'cosyncing') continue;
         const executable = readlinkSync(join(base, 'exe')).replace(/ \(deleted\)$/, '');
         const argument = readFileSync(join(base, 'cmdline'), 'utf8').split('\0')[0];
-        if (within(executable, path) || (argument && isAbsolute(argument) && within(argument, path))) return true;
+        if (within(executable, path) || (argument && isAbsolute(argument) && within(argument, path))) pids.push(Number(pid));
       } catch (error) {
         if (!['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) {
           throw new Error('desktop-client-process-unknown');
         }
       }
     }
-    return false;
+    return pids;
   }
   const result = Bun.spawnSync(['/bin/ps', '-axo', 'uid=,pid=,comm='], { stdout: 'pipe', stderr: 'pipe', timeout: 5_000 });
   if (result.exitCode !== 0) throw new Error('desktop-client-process-unknown');
   for (const line of result.stdout.toString().split('\n')) {
-    const match = /^\s*(\d+)\s+\d+\s+(.+)$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
     if (!match || Number(match[1]) !== process.getuid?.()) continue;
-    const executable = match[2]!;
-    if (isAbsolute(executable) && within(executable, path)) return true;
+    const executable = match[3]!;
+    if (isAbsolute(executable) && within(executable, path)) pids.push(Number(match[2]));
     if (!isAbsolute(executable) && basename(executable) === 'Cosyncing') throw new Error('desktop-client-process-unknown');
   }
-  return false;
+  return pids;
 }
 
 export function assertDesktopClientStopped(prepared: PreparedDesktopClient | undefined, context: DesktopClientContext): void {
   if (prepared && (context.isRunning ?? desktopClientIsRunning)(prepared.receipt.path)) {
     throw new DesktopClientRunningError(prepared.receipt.path);
+  }
+}
+
+/** What the operator chose for a running client: check again, end it, or stop the run. */
+export type RunningDesktopClientChoice = 'retry' | 'force-quit' | 'cancel';
+/** Asked with the recorded path, and with the previous choice when that left the client running. */
+export type RunningDesktopClientChooser = (
+  path: string, previous?: Exclude<RunningDesktopClientChoice, 'cancel'>,
+) => Promise<RunningDesktopClientChoice>;
+
+/**
+ * End the recorded client's processes, found by the same evidence the running check uses.
+ *
+ * Windows ends each only through a handle whose image is inside the client root, so a reused pid is
+ * never ended in its place; POSIX sends SIGKILL to pids listed by executable path an instant earlier.
+ * Closing is not enough: the window's close button only hides the app in the notification area.
+ * Never throws. The running check that follows decides whether the client is gone.
+ */
+async function forceQuitDesktopClient(path: string, context: DesktopClientContext): Promise<void> {
+  let pids: number[] = [];
+  try { pids = desktopClientProcessIds(path); } catch { /* the running check reports unknown evidence */ }
+  for (const pid of pids) {
+    try {
+      if (process.platform === 'win32') windowsFfi()?.terminateProcessIfImage(pid, (image) => windowsPathWithin(image, path));
+      else process.kill(pid, 'SIGKILL');
+    } catch { /* already gone, or refused; the running check below decides */ }
+  }
+  const running = context.isRunning ?? desktopClientIsRunning;
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try { if (!running(path)) return; } catch { return; }
+    if (Date.now() >= deadline) return;
+    await Bun.sleep(100);
+  }
+}
+
+/**
+ * `assertDesktopClientStopped` for a run that can still ask the operator. With `choose`, a running
+ * recorded client is a question (retry, force quit, cancel) asked again for as long as the client
+ * stays running; without it, or on cancel, the refusal stands. Only for the preflight: nothing may be
+ * locked, downloaded or changed while the question is open.
+ */
+export async function settleRunningDesktopClient(
+  prepared: PreparedDesktopClient | undefined, context: DesktopClientContext, choose?: RunningDesktopClientChooser,
+): Promise<void> {
+  let previous: Exclude<RunningDesktopClientChoice, 'cancel'> | undefined;
+  for (;;) {
+    try { assertDesktopClientStopped(prepared, context); return; }
+    catch (error) {
+      if (!(error instanceof DesktopClientRunningError) || !choose || !prepared) throw error;
+      let choice: RunningDesktopClientChoice;
+      // A prompt that cannot be answered is a cancel, never permission to go on without the client.
+      try { choice = await choose(prepared.receipt.path, previous); } catch { throw error; }
+      if (choice !== 'retry' && choice !== 'force-quit') throw error;
+      if (choice === 'force-quit') await forceQuitDesktopClient(prepared.receipt.path, context);
+      previous = choice;
+    }
   }
 }
 

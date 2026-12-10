@@ -21,9 +21,9 @@ import {
   type ReleaseUpdaterMetadata,
 } from './updater-metadata.ts';
 import {
-  assertDesktopClientStopped, assertDesktopClientUnchanged, inspectDesktopClient,
-  DesktopClientRunningError, skippedDesktopClient,
-  reconcileDesktopClient, type DesktopClientContext, type PreparedDesktopClient,
+  assertDesktopClientUnchanged, inspectDesktopClient, DesktopClientRunningError, skippedDesktopClient,
+  reconcileDesktopClient, settleRunningDesktopClient, type DesktopClientContext, type PreparedDesktopClient,
+  type RunningDesktopClientChooser,
 } from './desktop-client.ts';
 import { inspectBrokerConfig } from '../runtime/configuration.ts';
 import { brokerTokenPath, inspectBrokerToken, readBrokerToken } from '../security/credentials.ts';
@@ -454,6 +454,12 @@ export interface UpgradeDependencies {
   env?: Readonly<Record<string, string | undefined>>;
   /** Native process/filesystem seams for installer-owned desktop acceptance. */
   desktop?: Pick<DesktopClientContext, 'isRunning' | 'rename' | 'writeReceipt' | 'remove'>;
+  /**
+   * Asked, before anything is locked or downloaded, what to do about a running recorded desktop client:
+   * retry, force quit, or cancel. Only an interactive `cosy update` passes it; absent, the run is blocked
+   * with `desktop-client-running` as before.
+   */
+  desktopClientRunning?: RunningDesktopClientChooser;
   /**
    * Which components this run may touch, when the caller is not a human at a terminal.
    *
@@ -1955,7 +1961,7 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
   if (reconcilesDesktop) {
     try {
       desktop = inspectDesktopClient(desktopContext);
-      assertDesktopClientStopped(desktop, desktopContext);
+      await settleRunningDesktopClient(desktop, desktopContext, dependencies.desktopClientRunning);
     } catch (error) {
       if (error instanceof DesktopClientRunningError) {
         return result('blocked', 1, error.detailCode, error.message, fromVersion, false);

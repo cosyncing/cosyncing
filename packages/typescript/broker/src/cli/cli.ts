@@ -11,6 +11,7 @@ import { inspectInstallState, type InstallStateInspection } from '../installatio
 // `pair` could not cover the installer's acceptance call at all. The implementation stays lazily imported.
 import type { PairCommandOptions } from './operator-commands.ts';
 import type { UpgradeCommandResult, UpgradeDependencies } from '../updates/release-upgrade.ts';
+import type { RunningDesktopClientChoice, RunningDesktopClientChooser } from '../updates/desktop-client.ts';
 import { PRODUCT_IDENTITY, UPDATE_COMPONENTS, type UpdateComponent } from '@cosyncing/protocol';
 import {
   cliMessages,
@@ -18,6 +19,7 @@ import {
   persistedCliLanguage,
   renderUninstallPlan,
   renderUninstallResult,
+  type CliMessages,
 } from './cli-i18n.ts';
 import {
   runDshConnectCommand,
@@ -523,6 +525,26 @@ async function confirmAction(message: string, initialValue = false): Promise<boo
   return !isCancel(answer) && answer === true;
 }
 
+/**
+ * What an interactive `cosy update` does about a running desktop client, instead of ending the run.
+ * Closing the window is not quitting: the app keeps running in the notification area.
+ */
+function runningDesktopClientChooser(text: CliMessages['update']): RunningDesktopClientChooser {
+  return async (path, previous) => {
+    const { select, isCancel } = await import('@clack/prompts');
+    const answer = await select<RunningDesktopClientChoice>({
+      message: text.runningClient(path, previous),
+      options: [
+        { value: 'retry', label: text.retryLabel, hint: text.retryHint },
+        { value: 'force-quit', label: text.forceQuitLabel, hint: text.forceQuitHint },
+        { value: 'cancel', label: text.cancelLabel },
+      ],
+      initialValue: 'retry',
+    });
+    return isCancel(answer) ? 'cancel' : answer;
+  };
+}
+
 async function defaultRunRepair(options: {
   yes: boolean;
   allowLegacyIntegrations: boolean;
@@ -769,6 +791,9 @@ async function defaultRunUpgrade(options: {
     ...(options.pinnedReleaseId ? { pinnedReleaseId: options.pinnedReleaseId } : {}),
     ...(prepared ?? {}),
     ...(service ? { service } : {}),
+    // Only a person at a terminal is asked; --yes and --json keep the blocked result the app parses.
+    ...(options.interactive && !options.yes && !options.json
+      ? { desktopClientRunning: runningDesktopClientChooser(cliMessages(persistedCliLanguage()).update) } : {}),
     // The whole run used to be silent until its last line. JSON output stays one document.
     ...(options.json ? {} : { progress: (event: Parameters<typeof postUpgrade.upgradeProgressText>[0]) => {
       options.stdout.write(`${postUpgrade.upgradeProgressText(event)}\n`);
