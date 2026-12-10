@@ -13,6 +13,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- When `cosy update` or the Windows all-in-one installer (`install.ps1`) finds
+  the desktop client running, it now asks what to do instead of stopping.
+  **Retry** checks again after you quit the app. **Force quit the desktop
+  client** ends it and continues. Closing the app's window is not enough,
+  because the app keeps running in the notification area. The question is in
+  English or Simplified Chinese, following the language chosen at setup. Runs
+  with `--yes` or `--json`, and installer runs without a console, still stop
+  with the same message as before.
 - The Android and desktop apps now check for updates at the download mirror
   `dl.cosyncing.com` first and fall back to GitHub, and Android downloads its
   update from the mirror the same way. Updates now reach people whose network
