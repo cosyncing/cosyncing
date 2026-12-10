@@ -80,24 +80,27 @@ Broker 运行在智能体工作的那台机器上，负责观察它们的会话�
 
 **实验性支持：** 源码贡献者可以试用八个暂定适配器。
 [Kimi Code](docs/supported_agents/kimi.md) 对 `kimi web` 服务器上的每个会话提供只读观察，对 cosyncing
-自己创建的会话提供 Drive（提示词、审批、模型选择），对其余会话提供显式接管。
+自己创建的会话提供 Drive（提示词、审批、模型选择、审批模式和计划模式），对其余会话提供显式接管。
 [DeepSeek Harness](docs/supported_agents/dsh.md) 连接 `dsh web` 宿主，多个前台客户端可以共享对话记录
-和控制，并支持模型与推理强度选择、权限预设、宿主自带的斜杠命令以及图片附件。通用文件附件不受支持
-（该宿主只接受图片内容）；后台常驻订阅和部分消息显示仍待完善。
+和控制，并支持模型与推理强度选择、权限预设、宿主自带的斜杠命令以及图片附件。在 0.2 宿主上还可以附加
+其他文件、分叉会话，并以只读方式打开子智能体会话；后台常驻订阅和部分消息显示仍待完善。
 [Antigravity](docs/supported_agents/antigravity.md) 读取 Antigravity CLI 自己的会话存储（不经过
 任何服务器），以只读方式回放全部会话，并通过 Broker 托管的 `agy` 子进程进行 Drive；两个客户端可以
 共享同一个 Drive，终端一旦写入就把会话交还。
 [omp](docs/supported_agents/omp.md) 使用独立的内置桥接和 RPC 方言，支持会话发现、实时同步、提示词、
 审批、命令、模型、文件输入和新建会话。[Reasonix](docs/supported_agents/reasonix.md) 以只读方式观察
-受限的本地存储，并在需要 Drive 时启动由 Broker 托管的 ACP 子进程；多个客户端共享同一个写入者，
-但不支持与终端 true sync，也不支持文件输入。[Grok Build](docs/supported_agents/grok-build.md)
-观察受限的本地存储，并在 1.0.13 及更高版本上提供经过身份验证、由 Broker 托管的 ACP 新建/Resume、
-提示词、审批、命令以及模型/推理强度/模式控制。[Cline](docs/supported_agents/cline.md) 以只读方式观察受限的
-默认配置父会话和子智能体快照；应用创建的会话则通过隔离、由 Broker 托管的 Hub 支持新建/Resume、
-提示词、停止、审批、新建时模型/模式选择以及共享 Drive。精确 ID 的终端交接仍与该写入器分离。
-[Kilo Code](docs/supported_agents/kilocode.md) 观察受限的本地
-SQLite 快照，并在 7.4.23 及更高版本上通过 Broker 托管的专用回环端口 4097 宿主，提供经过身份验证的
-新建/Drive、审批、模型选择和重命名。这三个适配器都不支持与终端 true sync。
+受限的本地存储，并在需要 Drive 时启动由 Broker 托管的 ACP 子进程；多个客户端共享同一个写入者，可以
+切换模型、发送工作区文件并回答 Reasonix 的提问，已完成的子智能体显示为只读子会话。
+[Grok Build](docs/supported_agents/grok-build.md) 观察受限的本地存储，并在 1.0.13 及更高版本上提供
+经过身份验证、由 Broker 托管的 ACP 新建/Resume、提示词、审批、命令、模型/推理强度/模式控制、图片和
+文件以及 Grok 的提问；cosyncing 创建的会话还可以原生重命名和分叉。[Cline](docs/supported_agents/cline.md)
+以只读方式观察受限的默认配置父会话和子智能体快照；应用创建的会话则通过隔离、由 Broker 托管的 Hub
+支持新建/Resume、带图片和文件的提示词、停止、审批、Cline 的提问、新建时模型/模式选择及同一提供商内的
+模型切换，以及共享 Drive。精确 ID 的终端交接仍与该
+写入器分离。[Kilo Code](docs/supported_agents/kilocode.md) 观察受限的本地 SQLite 快照，并在 7.4.23
+及更高版本上通过 Broker 托管的专用回环端口 4097 宿主，提供经过身份验证的新建/Drive、审批和审批模式、
+模型选择、文件、重命名、分叉和导出，并显示 Kilo 的工具调用；从 7.5.16 起可以在 Kilo 的终端中以独立
+进程恢复会话。Reasonix、Grok Build、Cline 和 Kilo Code 都不支持与终端 true sync。
 
 这八个适配器都不需要开关标志。托管宿主适配器也不需要一直开着终端：安装后的 cosyncing 服务会在宿主未运行时启动它、在它崩溃后
 重启它，并且只停止自己启动的那个进程。你自己启动的宿主不会被停止、替换或重新配置，安装流程也会在征求同意

@@ -543,6 +543,15 @@ export function mapKimiRunState(
  * has no selection token behind it and is SKIPPED, never turned into an option
  * the broker would then validate a create against. A catalog that drifts costs
  * the user a missing row, never a thrown create.
+ *
+ * `contextWindow` is the row's own `max_context_size`, a required positive
+ * integer on every catalog item from 0.35.0 through 2.9.1 (`klient`
+ * `modelCatalogItemSchema`; captured on 0.38.0, 0.43.1, 2.7.2 and 2.9.1). It is the window the
+ * host itself states for that provider/model pair, so it is passed through as
+ * stated and simply left out when a row carries none that is usable. It is only
+ * the meter's fallback: the `/status` reading's own `max_context_tokens` is the
+ * window the running agent applies, and a `contextUsage` reading that carries it
+ * wins.
  */
 export function mapKimiModelCatalog(raw: unknown): ModelOption[] {
   const items = Array.isArray((raw as { items?: unknown } | undefined)?.items)
@@ -560,6 +569,7 @@ export function mapKimiModelCatalog(raw: unknown): ModelOption[] {
       ? row.support_efforts.filter((effort): effort is string => typeof effort === 'string' && effort.length > 0)
       : [];
     const defaultEffort = optionalString(row.default_effort);
+    const contextWindow = row.max_context_size;
     options.push({
       providerID,
       modelID,
@@ -568,6 +578,9 @@ export function mapKimiModelCatalog(raw: unknown): ModelOption[] {
         ? { reasoningEfforts: efforts.map((effort) => ({ effort, label: effort })) }
         : {}),
       ...(defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}),
+      ...(typeof contextWindow === 'number' && Number.isSafeInteger(contextWindow) && contextWindow > 0
+        ? { contextWindow }
+        : {}),
     });
   }
   return options;
@@ -630,6 +643,25 @@ export class KimiModelCatalogCache {
 export function kimiStatusModel(raw: unknown): string | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   return optionalString((raw as Record<string, unknown>).model);
+}
+
+/**
+ * The mode picker's value for Kimi's plan mode. Not one of the server's
+ * approval modes: plan mode is its own switch on the session, turned on and off
+ * through the profile route's `agent_config.plan_mode` (`drive.ts`).
+ */
+export const KIMI_PLAN_MODE = 'plan';
+
+/**
+ * Whether a `/status` reading says the session is in plan mode: `plan_mode` is
+ * a required boolean on the 0.x status (`sessionStatusResponseSchema`, 0.35.0
+ * onward) and on the KAP `agent` frame the KAP status is answered from.
+ * UNDEFINED when the reading carries no boolean, which is not the same as off.
+ */
+export function kimiStatusPlanMode(raw: unknown): boolean | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const value = (raw as Record<string, unknown>).plan_mode;
+  return typeof value === 'boolean' ? value : undefined;
 }
 
 // ── Messages ────────────────────────────────────────────────────────────────
@@ -2048,7 +2080,16 @@ export function mapKimiSessionStatus(raw: unknown, catalog?: readonly ModelOptio
   // blank while the session was demonstrably in a mode the host had reported —
   // and the obvious repair, defaulting the picker to a mode, would have been
   // the client inventing an approval posture the host never claimed.
-  const currentMode = optionalString(status.permission);
+  //
+  // Plan mode is reported beside the approval mode (`plan_mode` on the 0.x
+  // `/status`, on the KAP `agent` frame), and the picker offers it as one more
+  // choice, so a session in plan mode reads as `plan` whatever approval mode
+  // it keeps underneath. That is also how a plan mode the user turned on in
+  // the terminal, or one that ended when a plan was approved, reaches the
+  // picker.
+  const currentMode = kimiStatusPlanMode(status) === true
+    ? KIMI_PLAN_MODE
+    : optionalString(status.permission);
   // THE ROSTER LABEL, and the decision behind it: the HOST CATALOG's
   // `display_name` is authoritative — `K2.7 Coding`, `K3-256k` — and this
   // adapter builds no product mapping to `kimi-k3`-style names. A label the

@@ -82,10 +82,17 @@ cosyncing maps Kimi Code 2.7's protocol onto the behavior described under
 - Every session on the server is discovered and observable read-only, whoever
   started it.
 - Sessions cosyncing creates are additionally drivable: prompts, approvals,
-  question replies, interruption, and model selection.
+  question replies, interruption, model selection, and mode selection.
 - A session cosyncing did not create can be taken over explicitly. That is a
   decision you make, not something cosyncing infers.
 - Model selection is offered at creation time and while driving.
+- Mode selection is offered while driving. The picker lists Kimi's three
+  approval modes, Always ask (`manual`), Ask when needed (`yolo`) and Never ask
+  (`auto`), and Plan. The mode you pick applies from your next message. Plan
+  turns on Kimi's plan mode and keeps the approval mode the session already
+  has. Picking an approval mode while the session is in plan mode also turns
+  plan mode off. When plan mode ends another way, for example when you approve
+  the agent's plan, the picker shows the approval mode again.
 - File and image attachments are supported: images go inline as vision input,
   other files upload through the server's own file API.
 - A deliverable the agent writes inside the session's own directory is surfaced
@@ -96,7 +103,11 @@ cosyncing maps Kimi Code 2.7's protocol onto the behavior described under
 - Subagent runs appear as observe-only child rows under the session that
   spawned them, with live activity while a child is still writing.
 
-Agent and mode switching are not implemented yet.
+Kimi's agent profiles are not offered in the agent picker. Kimi's server has
+no route that lists them, and Kimi Code 2.7 and newer accept a profile only
+when a session is created. Kimi's swarm and tower modes are not offered either.
+The server can switch them, but each one combines with the approval mode and
+with plan mode, and the mode picker holds a single choice.
 
 ## Why a session you started elsewhere is read-only
 

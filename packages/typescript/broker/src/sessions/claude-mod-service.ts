@@ -37,6 +37,7 @@ import { ModAuditStore, type ModAuditRow } from './mod-audit.ts';
 import { ModHoldStore, type ModHoldRecord } from './mod-holds.ts';
 import { ModRegistry, type ModRowStatus } from './mod-registry.ts';
 import { ModSocketServer, modSocketPath, type ModSocketEvent } from './mod-socket-server.ts';
+import type { SessionOutboxCapability, SessionOutboxIssuer } from '../artifacts/session-outbox.ts';
 import type {
   PermissionDecidedBy,
   PermissionModeName,
@@ -191,6 +192,11 @@ export interface ClaudeModServiceOptions {
    */
   sweepIntervalMs?: number;
   /**
+   * Issues the per-session delivery directory a registered terminal is handed (owner decision
+   * 2026-12-10). Absent means mod-synced sessions get none, as before.
+   */
+  sessionOutbox?: SessionOutboxIssuer;
+  /**
    * The timer a hold's wait sleeps on, passed straight to the hold store. Production leaves the
    * default; a suite counts its calls, because "an open hold sleeps until something happens" is a
    * number.
@@ -283,6 +289,14 @@ export class ClaudeModService {
    * transcript implies.
    */
   private readonly contextReadings = new Map<string, ClaudeModContextUsage>();
+  /**
+   * Each registered terminal's delivery directory, by native session id. The capability is active
+   * for an owner object of its own for the life of the registration; which connection a file goes
+   * to is decided when it is ready, as the seat the app has open on that session right now. With
+   * no seat open its files wait, unread. Taken back on `session.end`, on a dead pid, and on close.
+   */
+  private readonly outboxes = new Map<string, { cwd: string; capability: SessionOutboxCapability; owner: object }>();
+  private readonly outboxOwners = new WeakMap<object, string>();
   /** Permission notes waiting on Claude's own dialog, per session. */
   private readonly awaitingDialog = new Map<string, DialogWait[]>();
   private dialogTimer: ReturnType<typeof setInterval> | undefined;
@@ -331,7 +345,61 @@ export class ClaudeModService {
         // until something re-attaches it. This is that something.
         this.upgradeSeats(sessionId);
       },
+      sessionOutbox: (registration) => this.openSessionOutbox(registration),
     });
+  }
+
+  /**
+   * Where a file from a terminal's delivery directory goes: `undefined` when `owner` is not one of
+   * this service's (the caller delivers to `owner` itself), `null` while the session has no seat
+   * open in the app (the file waits), else the seat's connection, which the Hub matches exactly.
+   * A seat is a connection that can draw the mod's cards; an Observe or Drive row is not one.
+   */
+  sessionOutboxTarget(owner: object): object | null | undefined {
+    const sessionId = this.outboxOwners.get(owner);
+    if (sessionId === undefined) return undefined;
+    if (this.outboxes.get(sessionId)?.owner !== owner || !this.registry.get(sessionId)) return null;
+    const conn = this.row(sessionId)?.conn as ModHubConnection | undefined;
+    return conn && typeof conn === 'object' && typeof conn.ingestRequest === 'function' ? conn : null;
+  }
+
+  /**
+   * This registration's delivery directory: the one it already has when the same session registers
+   * again from the same folder (a reload, a resumed process), else a new one. Only for an
+   * interactive terminal, and none while the kill switch is on.
+   */
+  private openSessionOutbox(registration: { sessionId: string; cwd: string; isInteractive: boolean; surface: string }): string | undefined {
+    const { sessionId, cwd } = registration;
+    const current = this.outboxes.get(sessionId);
+    const issuer = this.options.sessionOutbox;
+    if (!issuer || !cwd || !registration.isInteractive || registration.surface !== 'terminal' || this.safeKillSwitch()) {
+      if (current) this.closeSessionOutbox(sessionId);
+      return undefined;
+    }
+    if (current?.cwd === cwd) return current.capability.directory;
+    if (current) this.closeSessionOutbox(sessionId);
+    const capability = issuer.issue({ tool: 'claude', nativeSessionId: sessionId, cwd });
+    if (!capability) return undefined;
+    const owner = Object.freeze({});
+    if (!capability.activate(owner)) {
+      capability.dispose();
+      return undefined;
+    }
+    this.outboxes.set(sessionId, { cwd, capability, owner });
+    this.outboxOwners.set(owner, sessionId);
+    return capability.directory;
+  }
+
+  private closeSessionOutbox(sessionId: string): void {
+    const current = this.outboxes.get(sessionId);
+    if (!current) return;
+    this.outboxes.delete(sessionId);
+    this.outboxOwners.delete(current.owner);
+    try {
+      current.capability.dispose();
+    } catch (error) {
+      this.options.log?.warn(`mod session outbox not removed for ${sessionId}: ${String((error as Error)?.message ?? error).slice(0, 120)}`);
+    }
   }
 
   get listening(): boolean {
@@ -381,6 +449,9 @@ export class ClaudeModService {
       this.noteTurnEnded(event);
     }
     if (event.kind === 'session.end') this.contextReadings.delete(this.sessionKeyFor(event.sessionId));
+    // The registry dropped the row before this event reached here; a `session.end` that did not end
+    // the registration (a stale module's) leaves the directory to the row that still stands.
+    if (event.kind === 'session.end' && !this.registry.get(event.sessionId)) this.closeSessionOutbox(event.sessionId);
     if (event.kind === 'context.usage' && !child) this.noteContextUsage(event);
     // A Stop that stopped nothing, or a turn that is not the one it was aimed at, is no longer an
     // app Stop waiting for its end. Left in place it would be read as the app's doing later.
@@ -556,6 +627,9 @@ export class ClaudeModService {
     for (const sessionId of [...this.registrations.keys()]) {
       if (!this.registry.get(sessionId)) this.registrations.delete(sessionId);
     }
+    for (const sessionId of [...this.outboxes.keys()]) {
+      if (!this.registry.get(sessionId)) this.closeSessionOutbox(sessionId);
+    }
     for (const sessionId of [...this.released.keys()]) {
       if (!this.registry.get(sessionId)) this.retireReleased(sessionId);
     }
@@ -583,6 +657,7 @@ export class ClaudeModService {
     this.released.clear();
     this.appAborts.clear();
     this.turnEnds.clear();
+    for (const sessionId of [...this.outboxes.keys()]) this.closeSessionOutbox(sessionId);
     this.socket.close();
     this.started = false;
   }
@@ -626,6 +701,7 @@ export class ClaudeModService {
       this.registrations.delete(sessionId);
       // The reading was that process's. A dead terminal sends no `session.end` to drop it.
       this.contextReadings.delete(sessionId);
+      this.closeSessionOutbox(sessionId);
     }
     return status;
   }

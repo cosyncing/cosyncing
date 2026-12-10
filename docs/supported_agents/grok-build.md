@@ -19,7 +19,11 @@ including model/mode propagation, exact output, and context usage. 1.0.92 was
 driven through the adapter in a throwaway home: Create, Resume by a fresh
 adapter as after a broker restart, prompts, an approved and a rejected
 permission, and Stop. That run used a custom model with an API key, so its
-cached-token sign-in was not exercised.
+cached-token sign-in was not exercised. Images and files, question requests,
+rename, fork, task lists, subagent names and per-model context windows were
+captured on 1.0.106 over raw ACP against a scripted model with an API key; the
+adapter's handling of them is covered by regressions built from those captures,
+not yet by a run of the adapter against 1.0.106.
 
 Install the official Grok Build CLI, then confirm that a new login shell can
 find the installed version:
@@ -58,12 +62,45 @@ deliberate nonstandard executable.
   cross-client writer sharing are covered by deterministic regressions. Foreign
   writes or transcript rewrites terminate and revoke the broker writer.
 - While the app drives a session, the title Grok generates after the first
-  prompt replaces the session title, unless you named the session when you
-  created it. The broker keeps that name only in memory: if it restarts between
-  Create and the first prompt, Grok's title replaces the name you gave. If the
-  running Grok child reports a switch to another listed model, the current
-  model follows; 1.0.92 was seen sending that report only while it loaded a
-  session.
+  prompt replaces the session title, unless you named the session. A name given
+  at Create or by Rename is stored by Grok itself as the session's manual title
+  (`_x.ai/session/rename`), so its auto-titler leaves it alone, Grok's own
+  session lists show it, and it survives a broker restart. If the running Grok
+  child reports a switch to another listed model, the current model follows;
+  1.0.92 was seen sending that report only while it loaded a session.
+- Rename is native for sessions this broker created: a driven session is
+  renamed through its running child, any other through a short child of its own;
+  neither touches the transcript. Clearing the name removes only the app's
+  name: Grok's `/rename --auto` has no ACP route, so a stored manual title stays.
+  Other sessions keep the app's display name instead. The 1.0.92 and 1.0.106
+  binaries both carry the rename and fork requests; on a build that refuses
+  rename, Rename and a name given at Create fall back to the app's display
+  name.
+- Fork uses Grok's `_x.ai/session/fork`, which copies the whole session to a new
+  id in the same folder. The copy is a top-level session this broker created, so
+  it can be driven. Grok forks only from the end, so a fork from a chosen
+  message is refused.
+- Images and files can be sent with a prompt. An image goes inline; any other
+  file goes as an ACP `resource_link` to the copy the broker staged in the
+  workspace inbox, and Grok reads it and passes its contents to the model. The
+  prompt's text is always sent as its own block: Grok stores each block as a
+  separate durable chunk, and the text chunk is what proves the prompt was the
+  app's. The prompt row counts its images; a linked file shows as named context.
+  When Grok does not pass an image on (1.0.106 refuses images under 8x8 pixels
+  or under 512 pixels in total), its reason shows as a notice.
+- Questions the model asks with Grok's `ask_user_question` tool arrive as
+  `_x.ai/ask_user_question` and show as question cards, including multi-select.
+  A picked label, several labels, or typed text is sent back in the shape Grok
+  takes; dismissing the card tells Grok the user declined to answer. Stop, or
+  Grok withdrawing the question, closes the card.
+- The task list the model keeps with `todo_write` (ACP `plan`) shows as the
+  session's task list, with Grok's statuses and priorities.
+- A subagent card is named by the description the model gave the subagent, with
+  its type, elapsed time and tool-call count. Its child session is listed under
+  the parent and is Observe-only.
+- The model picker shows each model's context window as Grok's catalogue states
+  it (`totalContextTokens`): 500000 for Grok's hosted models on 1.0.106, a
+  custom model's `context_window`, or Grok's 200000 default when it sets none.
 - A custom model whose `[model.<key>]` key differs from the `model` id it names
   keeps Drive on Resume and when chosen in the model picker. Grok stores the id
   and loads the model under its key, so the app shows the key, as the model
@@ -93,13 +130,25 @@ deliberate nonstandard executable.
 - A real Stop has been measured on 1.0.92 only; older builds are covered by the
   conformance fake. 1.0.92 still reports `_meta.cancelRewind: true`, as 1.0.41
   did, but its stopped turn's log was not rewritten.
-- True terminal synchronization, files, images, artifact delivery, question
-  dialogs, rename, fork, clone, export, and child-session identity are not
-  exposed by this adapter.
-- Background-task and task-completion updates render as activity and task-list
-  state, but no task mutation control is exposed.
+- True terminal synchronization is unavailable. A Grok session is held by one
+  process; live sharing exists only through Grok's opt-in shared leader
+  (`--leader`, or `use_leader = true`), which is off by default and which the
+  adapter does not use (`--no-leader`). The native resume command is an explicit
+  ownership handoff to a separate process.
+- Clone is unavailable: Grok has no session clone (`grok clone` clones a git
+  repository).
+- Transcript export is unavailable: `grok export` writes Markdown only, and the
+  app's export takes JSON or HTML.
+- Artifact delivery is unavailable: Grok has no tool or ACP route that sends a
+  file to the user for a session.
+- Task lists and background tasks are read-only. Grok has no ACP route that
+  changes the todo list; it can kill a background task (`_x.ai/task/kill`), but
+  the app has no control that stops an activity card.
+- A prompt is always sent with a text block. An image sent without one is
+  stored by Grok with no text chunk at all, so such a prompt from the Grok
+  terminal shows its image as context and its turn has no prompt row.
+- A session this broker did not create, and a subagent session, keep the app's
+  display name when renamed; a subagent session cannot be forked.
 - Context usage is shown from the durable aggregate. Per-turn token usage is the
   native `turn_completed` report for that turn; cosyncing does not accumulate
   totals of its own.
-- True terminal synchronization remains unavailable: the native resume command
-  is an explicit ownership handoff to a separate process.

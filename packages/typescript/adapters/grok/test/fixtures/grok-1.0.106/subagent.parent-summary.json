@@ -1,0 +1,24 @@
+{
+  "info": {
+    "id": "01a25f43-6311-7f23-82e7-2ad5d268d4d1",
+    "cwd": "/workspace/capture"
+  },
+  "agent_id": "ag1.00000000000000000000000000000001",
+  "attempt_id": "at1.00000000000000000000000000000002",
+  "session_summary": "SUBAG go",
+  "created_at": "2026-12-10T09:23:01.526412630Z",
+  "updated_at": "2026-12-10T09:23:01.876906729Z",
+  "num_messages": 8,
+  "num_chat_messages": 7,
+  "current_model_id": "fixture",
+  "next_trace_turn": 1,
+  "chat_format_version": 1,
+  "request_id": "8eb0a98b-71c0-4818-8e9b-5ee8b5627b82",
+  "grok_home": "/capture/grok-home",
+  "last_active_at": "2026-12-10T09:23:01.868457481Z",
+  "generated_title": "SUBAG go",
+  "agent_name": "grok-build-plan",
+  "sandbox_profile": "off",
+  "last_turn_summary": "Fixture title",
+  "last_turn_summary_prompt_id": "8eb0a98b-71c0-4818-8e9b-5ee8b5627b82"
+}

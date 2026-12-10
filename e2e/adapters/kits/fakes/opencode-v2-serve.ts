@@ -279,7 +279,9 @@ export class FakeOpenCodeV2Serve {
     }
     if (path === '/api/session/active') return Response.json({ data: Object.fromEntries([...this.sessions].filter(([, session]) => session.busy).map(([id]) => [id, { type: 'running' }])) });
     if (path === '/api/provider') return Response.json({ location: { directory: '/work/project' }, data: [{ id: 'test-provider', name: 'Test Provider', activation: 'enabled' }] });
-    if (path === '/api/model') return Response.json({ location: { directory: '/work/project' }, data: ['model-a', 'model-b'].map((id) => ({ id, modelID: id, providerID: 'test-provider', name: id === 'model-a' ? 'Model A' : 'Model B', enabled: true, variants: [{ id: 'low' }, { id: 'high' }] })) });
+    if (path === '/api/model') return Response.json({ location: { directory: '/work/project' }, data: ['model-a', 'model-b'].map((id) => ({ id, modelID: id, providerID: 'test-provider', name: id === 'model-a' ? 'Model A' : 'Model B', enabled: true, variants: [{ id: 'low' }, { id: 'high' }],
+      // The limits OpenCode 2.4.2 served for a configured model with one, and 0 for one it knows none of.
+      limit: id === 'model-a' ? { context: 131072, output: 8192 } : { context: 0, output: 0 } })) });
     if (path === '/api/agent') {
       const location = { directory: url.searchParams.get('location[directory]') ?? '/work/project' };
       const loading = this.agentsLoading;

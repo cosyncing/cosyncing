@@ -102,8 +102,17 @@ interface ReasonixAcpMetadata {
   [key: string]: unknown;
 }
 
-export const REASONIX_APPROVAL_MODES = ['ask', 'auto', 'yolo'] as const;
+/**
+ * Every tool-approval posture Reasonix stores, least permissive first (upstream `toolApprovalOrder`).
+ * 1.25.2 knows only `ask`, `auto` and `yolo`. 2.61.0 adds `readOnly` and `dontAsk`, and offers them
+ * over ACP only to a child started with `--permission-mode` (measured 2026-12-10: without the flag
+ * `session/set_config_option` refuses `readOnly` as an invalid value, and a session saved in it
+ * still loads in it).
+ */
+export const REASONIX_APPROVAL_MODES = ['readOnly', 'dontAsk', 'ask', 'auto', 'yolo'] as const;
 export type ReasonixApprovalMode = typeof REASONIX_APPROVAL_MODES[number];
+/** The postures 1.25.2 knows, and the ones 2.61.0 offers when started without `--permission-mode`. */
+export const REASONIX_BASE_APPROVAL_MODES: readonly ReasonixApprovalMode[] = Object.freeze<ReasonixApprovalMode[]>(['ask', 'auto', 'yolo']);
 
 export interface ReasonixSessionUsage {
   promptTokens?: number;
@@ -167,7 +176,10 @@ export interface ReasonixStoredSession {
   status: 'working' | 'needs-input' | 'idle';
   /** True only when native ACP metadata explicitly reports a quiescent state. */
   driveEligible: boolean;
-  layout: 'global' | 'project';
+  /** `subagent`: a sub-agent transcript under a session directory's `subagents/`. */
+  layout: 'global' | 'project' | 'subagent';
+  /** The session a sub-agent transcript descends from (its `<ref>.meta.json` `parentSession`). */
+  parentSessionId?: string;
   storeRoot: string;
   transcriptPath: string;
   metaPath: string;
@@ -592,7 +604,52 @@ async function sessionDirectories(
     const sessions = join(projectsRoot, name, 'sessions');
     if (await directoryInside(root, sessions, strict)) out.push({ path: sessions, layout: 'project' });
   }
+  // A sub-agent's transcript lives in `<session directory>/subagents/<ref>.jsonl`, written in the
+  // parent store's own format, beside a `<ref>.meta.json` naming its parent (upstream
+  // `ListSubagentsByParent`; measured on 1.25.2 and 2.61.0 on 2026-12-10).
+  for (const directory of [...out]) {
+    const subagents = join(directory.path, 'subagents');
+    if (await directoryInside(root, subagents, strict)) out.push({ path: subagents, layout: 'subagent' });
+  }
   return out;
+}
+
+const REASONIX_SUBAGENT_STATUSES = new Set(['running', 'completed', 'failed', 'cancelled', 'interrupted']);
+
+/**
+ * A sub-agent's `<ref>.meta.json`, as far as a child roster row needs it. Measured fields: `ref`,
+ * `parentSession`, `status` (`running` until the run ends; 2.61.0 writes the transcript only then),
+ * `name`, `workspaceRoot`, `model`, `createdAt`, `updatedAt`. Anything else refuses the row.
+ */
+function reasonixSubagentRecord(value: Record<string, unknown> | undefined, ref: string): {
+  parentSessionId: string;
+  status: ReasonixStoredSession['status'];
+  name?: string;
+  cwd?: string;
+  model?: string;
+  createdAt?: number;
+  updatedAt?: number;
+} | undefined {
+  if (!value || value.ref !== ref) return undefined;
+  const parentSessionId = boundedString(value.parentSession, 512);
+  if (!parentSessionId || /[\\/\0]/u.test(parentSessionId) || parentSessionId === '.' || parentSessionId === '..') {
+    return undefined;
+  }
+  if (typeof value.status !== 'string' || !REASONIX_SUBAGENT_STATUSES.has(value.status)) return undefined;
+  const name = boundedString(value.name, REASONIX_MAX_TITLE_CHARS, true);
+  const cwd = boundedString(value.workspaceRoot, REASONIX_MAX_CWD_CHARS);
+  const model = boundedString(value.model, REASONIX_MAX_MODEL_CHARS);
+  const createdAt = parseReasonixTimestamp(value.createdAt);
+  const updatedAt = parseReasonixTimestamp(value.updatedAt);
+  return {
+    parentSessionId,
+    status: value.status === 'running' ? 'working' : 'idle',
+    ...(name ? { name } : {}),
+    ...(cwd && isAbsolute(cwd) ? { cwd } : {}),
+    ...(model ? { model } : {}),
+    ...(createdAt === undefined ? {} : { createdAt }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+  };
 }
 
 async function transcriptNames(
@@ -699,10 +756,19 @@ export async function discoverReasonixStore(
       // and which trace is emitted, is unchanged. The only difference is that a
       // candidate with unreadable `.meta` now also had its `.acp.json` read; that
       // is a corrupt-store path, not a hot one.
-      const [meta, acp] = await Promise.all([
+      // A sub-agent transcript has no `.acp.json`: its pair is the `<ref>.meta.json` naming its parent.
+      const subagentLayout = candidate.layout === 'subagent';
+      const subagentMetaPath = join(candidate.path, `${id}.meta.json`);
+      const [meta, nativeMetadata] = await Promise.all([
         readBoundedJson(root, metaPath) as Promise<ReasonixMeta | undefined>,
-        readBoundedJson(root, acpMetadataPath) as Promise<ReasonixAcpMetadata | undefined>,
+        readBoundedJson(root, subagentLayout ? subagentMetaPath : acpMetadataPath),
       ]);
+      const acp = subagentLayout ? undefined : nativeMetadata as ReasonixAcpMetadata | undefined;
+      const subagent = subagentLayout ? reasonixSubagentRecord(nativeMetadata, id) : undefined;
+      if (subagentLayout && !subagent) {
+        options.trace?.({ op: 'store-read', path: subagentMetaPath, detail: 'missing or unsupported sub-agent metadata' });
+        continue;
+      }
       if (!meta) {
         options.trace?.({ op: 'store-read', path: metaPath, detail: 'missing or unreadable transcript metadata' });
         continue;
@@ -723,10 +789,12 @@ export async function discoverReasonixStore(
         options.trace?.({ op: 'store-read', path: acpMetadataPath, detail: `ACP metadata id ${String(acp.sessionId)} != file id ${id}` });
         continue;
       }
-      const posture = statusFromAcp(acp?.status);
+      const posture = subagent
+        ? { status: subagent.status, driveEligible: false }
+        : statusFromAcp(acp?.status);
       const status = posture.status;
-      const createdAt = parseReasonixTimestamp(acp?.createdAt ?? meta.created_at);
-      const updatedAt = parseReasonixTimestamp(acp?.updatedAt ?? meta.updated_at);
+      const createdAt = subagent?.createdAt ?? parseReasonixTimestamp(acp?.createdAt ?? meta.created_at);
+      const updatedAt = subagent?.updatedAt ?? parseReasonixTimestamp(acp?.updatedAt ?? meta.updated_at);
       // The window cutoff, applied HERE rather than after the event and display
       // indexes are read. It needs only `updatedAt` and `status`, and both come
       // from the two files already read, so a candidate outside the window is
@@ -781,11 +849,13 @@ export async function discoverReasonixStore(
         continue;
       }
       const model = boundedString(acp?.model, REASONIX_MAX_MODEL_CHARS)
+        ?? subagent?.model
         ?? boundedString(meta.model, REASONIX_MAX_MODEL_CHARS);
       const title = boundedString(acp?.title, REASONIX_MAX_TITLE_CHARS, true)
         ?? sessionPromptPreview(boundedString(meta.preview, REASONIX_MAX_TITLE_CHARS, true))
+        ?? subagent?.name
         ?? '';
-      const cwd = boundedString(acp?.cwd, REASONIX_MAX_CWD_CHARS);
+      const cwd = subagent ? subagent.cwd : boundedString(acp?.cwd, REASONIX_MAX_CWD_CHARS);
       const driveEligible = acp?.sessionId === id && posture.driveEligible;
       const currentModel = reasonixModelSelection(model);
       const currentMode = reasonixApprovalMode(acp?.toolApprovalMode);
@@ -803,6 +873,7 @@ export async function discoverReasonixStore(
         status,
         driveEligible,
         layout: candidate.layout,
+        ...(subagent ? { parentSessionId: subagent.parentSessionId } : {}),
         storeRoot: root,
         transcriptPath,
         metaPath,

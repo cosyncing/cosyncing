@@ -319,9 +319,9 @@ try {
       && capabilities?.supportsNativeArtifact === false,
     JSON.stringify(capabilities));
   // Write-class actions are derived from HOOK PRESENCE (`runtime.ts`), so this
-  // asserts which hooks the adapter actually defines. Rename exists; fork,
-  // clone and transcript export do not, because their upstream methods are on
-  // the deferred list the path builder refuses. Create-time model selection is
+  // asserts which hooks the adapter actually defines. Rename exists. Fork exists
+  // on 0.2 only and is gated by `canForkSession`, which is false with no
+  // reachable host; clone and transcript export do not exist. Create-time model selection is
   // offered: `listModels` reads the host-wide `llm.models` catalog and
   // `createSession` applies the choice via `session.selectModel` after create.
   check('the served dsh row offers native rename and create-time model selection, and NO other write-class action',

@@ -1153,6 +1153,39 @@ export class ManagedConn {
     }
   }
 
+  /** Store a file the session-outbox dispatcher accepted from this connection's own capability
+   *  directory. The bytes were already read without following links; the artifact path is the bare
+   *  name, never the capability directory. Delivered as sent, like {@link surfaceExplicit}. */
+  async surfaceSessionOutboxFile(file: { name: string; bytes: Buffer }): Promise<boolean> {
+    if (!this.artifactStore) return false;
+    const conn = this.conn;
+    await this.seedArtifactAnchor();
+    if (this.conn !== conn) return false;
+    const name = basename(file.name);
+    const mime = mimeFromName(name);
+    try {
+      this.pushArtifact(this.artifactStore.putBytes(
+        this.sessionRef(),
+        {
+          type: 'file-artifact',
+          name,
+          mimeType: mime,
+          path: name,
+          size: file.bytes.byteLength,
+          proactive: true,
+          transcriptAnchor: this.lastArtifactAnchor ?? { type: 'unavailable' },
+        },
+        file.bytes,
+        mime,
+        undefined,
+        { sessionQualified: true },
+      ));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** A send can precede the first app attach. Find its native position without
    * retaining a whole transcript, and never overwrite live evidence that raced
    * the read. Workspace validation stays AFTER this await. */
@@ -2987,6 +3020,21 @@ export class Hub {
       this.conns.get(this.key(tool, id, 'live')) ??
       this.conns.get(this.key(tool, id))
     );
+  }
+
+  /** Hand a session-outbox file to the wrapper publishing exactly `owner`, the connection object its
+   *  capability was activated for. Never a lookup by session id or cwd: a connection this Hub does
+   *  not (or no longer) publish owns nothing here, and its file waits or is retired with it. */
+  async deliverSessionOutboxFile(
+    owner: object,
+    file: { name: string; bytes: Buffer },
+  ): Promise<'delivered' | 'refused' | 'unowned'> {
+    if (this.disposed) return 'unowned';
+    for (const managed of this.conns.values()) {
+      if (managed.conn !== owner) continue;
+      return (await managed.surfaceSessionOutboxFile(file)) ? 'delivered' : 'refused';
+    }
+    return 'unowned';
   }
 
   /** Every connection this Hub holds for one session, in {@link getConn}'s order. A fact about the

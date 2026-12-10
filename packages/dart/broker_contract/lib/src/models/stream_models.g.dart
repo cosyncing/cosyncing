@@ -46,6 +46,7 @@ ModelOption _$ModelOptionFromJson(Map<String, dynamic> json) => ModelOption(
       ?.map((e) => ReasoningEffort.fromJson(e as Map<String, dynamic>))
       .toList(),
   defaultReasoningEffort: json['defaultReasoningEffort'] as String?,
+  contextWindow: (json['contextWindow'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$ModelOptionToJson(ModelOption instance) =>
@@ -58,6 +59,7 @@ Map<String, dynamic> _$ModelOptionToJson(ModelOption instance) =>
       'description': instance.description,
       'reasoningEfforts': instance.reasoningEfforts,
       'defaultReasoningEffort': instance.defaultReasoningEffort,
+      'contextWindow': instance.contextWindow,
     };
 
 ReasoningEffort _$ReasoningEffortFromJson(Map<String, dynamic> json) =>

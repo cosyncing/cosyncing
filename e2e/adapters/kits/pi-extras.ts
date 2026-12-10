@@ -1017,6 +1017,7 @@ export function piFamilyExtras(dialect: PiFamilyDialect): ConformanceExtra[] {
             provider: 'fake', id: 'pi-max', name: 'Pi Max', reasoning: true,
             thinkingLevelMap: { xhigh: 'high', max: 'high', minimal: null },
             efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+            contextWindow: 32000,
           },
         ],
       });
@@ -1045,6 +1046,9 @@ export function piFamilyExtras(dialect: PiFamilyDialect): ConformanceExtra[] {
       const sentLevels = (from: number): string[] => fake.ledger.commands('set_thinking_level', from).map((entry) => entry.frame?.level);
       try {
         const models = await creationModels();
+        // The model's own window rides along for the context meter; a model that states none has none.
+        expect(models.find((model) => model.modelID === 'pi-max')?.contextWindow).toBe(32000);
+        expect(models.find((model) => model.modelID === 'pi-fake')).not.toHaveProperty('contextWindow');
         expect(levels(models, 'pi-fake')).toEqual([]);
         expect(levels(models, 'pi-reason')).toEqual(['off', 'minimal', 'low', 'medium', 'high']);
         expect(levels(models, 'pi-max')).toEqual(omp
@@ -1062,6 +1066,7 @@ export function piFamilyExtras(dialect: PiFamilyDialect): ConformanceExtra[] {
         const owner = await context.openDrive({ id: created.body.session.id, cwd, reason: 'create' });
         const driven = owner.ofKind('options').at(-1)!.models as any[];
         expect(levels(driven, 'pi-max')).toEqual(levels(models, 'pi-max'));
+        expect(driven.find((model) => model.modelID === 'pi-max')?.contextWindow).toBe(32000);
         expect(driven.find((model) => model.modelID === 'pi-max')?.defaultReasoningEffort).toBe('max');
         owner.close();
 

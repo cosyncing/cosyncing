@@ -16,7 +16,7 @@
  *     because a session whose live owner is unknown must never gain a second
  *     writer.
  *  2. AN ALLOWLISTED DOOR. Writes go through {@link KimiDriveHttp}, which has
- *     ten methods and no generic post.
+ *     eleven methods and no generic post.
  *  3. DIVERGENCE DETECTION. Ownership is an in-memory belief, and a terminal
  *     `kimi -S <id>` can silently falsify it at any moment: the CLI runs its
  *     own in-process event bus and journal (verified upstream), so its turns
@@ -62,6 +62,7 @@ import {
 } from './drive-http.ts';
 import {
   KIMI_FOREIGN_WRITER_REASON,
+  KIMI_PLAN_MODE,
   kimiDemotedControlState,
   mapKimiQuestionAnswers,
   type KimiMappedRow,
@@ -231,16 +232,31 @@ const KIMI_GOAL_NOT_FOUND_CODE = 40_914;
 const KIMI_PERMISSION_MODES = Object.freeze(['manual', 'yolo', 'auto'] as const);
 
 /**
- * The mode picker's options.
+ * The mode picker's options: the server's three approval modes, then plan mode.
  *
- * Static because the server's enum is closed and carries no labels of its own.
- * `category` is the protocol's universal grouping, so the client can describe
- * the three postures without knowing what Kimi calls them.
+ * Static because the server's enum is closed and carries no labels on the
+ * wire. The order, the labels and the categories follow Kimi's own permission
+ * picker, which lists `manual`, `yolo`, `auto` from most to least asking
+ * (`PERMISSION_OPTIONS` in the TUI; "Always Ask", "Ask When Needed", "Never
+ * Ask" from 0.43 on). `yolo` runs tool actions without asking but still asks
+ * questions (and, from 0.43, before risky actions), so it approves for the
+ * user; `auto` asks nothing at all ("Fully autonomous" in 0.35.0, "Never Ask"
+ * since), so it is the full-access one. `category` is the protocol's universal
+ * grouping, so the client can describe each posture without knowing what Kimi
+ * calls it.
+ *
+ * Plan mode is not an approval posture, so it is filed as `custom`, as the
+ * Claude and Antigravity pickers file theirs. Kimi keeps it as a separate
+ * switch beside the approval mode; the picker holds one choice, so choosing
+ * Plan keeps the approval mode the session already has, and choosing an
+ * approval mode also takes the session out of plan mode
+ * ({@link KimiDriveConnection.applyModeChoice}).
  */
 const KIMI_MODE_OPTIONS: readonly ModeOption[] = Object.freeze([
-  { value: 'manual', label: 'Manual approvals', category: 'ask-permission' },
-  { value: 'auto', label: 'Auto-approve tools', category: 'approve-for-me' },
-  { value: 'yolo', label: 'Approve everything', category: 'full-access' },
+  { value: 'manual', label: 'Always ask', description: 'Kimi asks before every action except reading.', category: 'ask-permission' },
+  { value: 'yolo', label: 'Ask when needed', description: 'Routine tool actions run without asking; Kimi still asks when it needs you.', category: 'approve-for-me' },
+  { value: 'auto', label: 'Never ask', description: 'Everything runs and is decided without asking you.', category: 'full-access' },
+  { value: KIMI_PLAN_MODE, label: 'Plan', description: 'Read-only planning: Kimi writes a plan for your review before it edits files.', category: 'custom' },
 ] as const);
 
 /**
@@ -581,9 +597,7 @@ export class KimiDriveConnection extends KimiObserveConnection {
     // An explicit per-prompt model wins over the create-time request: the user
     // picked it just now, and the pending one is a default from earlier.
     const model = input.model ?? this.pendingModel;
-    const permissionMode = (KIMI_PERMISSION_MODES as readonly string[]).includes(input.permissionMode ?? '')
-      ? input.permissionMode as KimiPromptSubmissionBody['permission_mode']
-      : undefined;
+    const permissionMode = await this.applyModeChoice(input.permissionMode);
     await this.submitBody({
       content,
       ...(model?.modelID ? { model: model.modelID } : {}),
@@ -1023,9 +1037,7 @@ export class KimiDriveConnection extends KimiObserveConnection {
     const objective = /^set\s+/i.test(goalArgs) ? goalArgs.replace(/^set\s+/i, '').trim() : goalArgs;
     if (!objective) return { notice: 'Add an objective after /goal set.' };
     const model = input?.model ?? this.pendingModel;
-    const permissionMode = (KIMI_PERMISSION_MODES as readonly string[]).includes(input?.permissionMode ?? '')
-      ? input?.permissionMode as KimiPromptSubmissionBody['permission_mode']
-      : undefined;
+    const permissionMode = await this.applyModeChoice(input?.permissionMode);
     await this.submitBody({
       content: [{ type: 'text', text: objective }],
       goal_objective: objective,
@@ -1082,6 +1094,50 @@ export class KimiDriveConnection extends KimiObserveConnection {
 
   async listModes(): Promise<ModeOption[]> {
     return [...KIMI_MODE_OPTIONS];
+  }
+
+  /**
+   * Apply the mode the picker sent with a prompt, and return the approval mode
+   * the prompt body is to carry.
+   *
+   * The approval mode rides the prompt (`permission_mode`, applied by the
+   * server as the prompt is taken). Plan mode cannot: the prompt routes accept
+   * `plan_mode` and ignore it, so it is switched through the profile route
+   * FIRST, as its own write, and the prompt that follows runs under it. That
+   * write starts no turn and appends no user row.
+   *
+   *  - `plan` turns plan mode on and sends no approval mode, so the session
+   *    keeps the one it has.
+   *  - An approval mode also turns plan mode off, because the picker holds one
+   *    choice and the user just chose something other than Plan. That costs
+   *    the extra write only when the last reading did not already say plan mode
+   *    is off; with no reading yet, the session is taken out of plan mode
+   *    rather than left in a mode the user did not pick (the server changes
+   *    nothing when it already is).
+   *  - Anything else is not advertised and is dropped, as before: the server
+   *    would refuse the whole prompt over it.
+   *
+   * Content-gated like the prompt itself, so a session this connection cannot
+   * currently write to is refused before its mode changes, not after.
+   */
+  private async applyModeChoice(
+    mode: string | undefined,
+  ): Promise<KimiPromptSubmissionBody['permission_mode'] | undefined> {
+    if (mode === KIMI_PLAN_MODE) {
+      await this.writePlanMode(true);
+      return undefined;
+    }
+    const permissionMode = (KIMI_PERMISSION_MODES as readonly string[]).includes(mode ?? '')
+      ? mode as KimiPromptSubmissionBody['permission_mode']
+      : undefined;
+    if (permissionMode && this.planModeReading !== false) await this.writePlanMode(false);
+    return permissionMode;
+  }
+
+  /** One plan-mode switch through the write door; the reading follows what the server just accepted. */
+  private async writePlanMode(on: boolean): Promise<void> {
+    await this.withContentWrite((drive) => drive.setPlanMode(this.info.id, { agent_config: { plan_mode: on } }));
+    this.planModeReading = on;
   }
 
   // ── The submission fence ──────────────────────────────────────────────────

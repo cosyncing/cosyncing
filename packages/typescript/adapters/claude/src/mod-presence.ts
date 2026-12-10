@@ -127,9 +127,29 @@ export interface ClaudeModCardNote {
   releaseReason?: PermissionReleaseReason;
 }
 
+/** One exact-session delivery capability, as the broker's session-outbox dispatcher issues it. */
+export interface ClaudeSessionOutboxCapability {
+  /** Absolute directory the driven Claude process receives in {@link CLAUDE_SESSION_OUTBOX_ENV}. */
+  readonly directory: string;
+  /** Accept files for `owner`, the connection object the broker publishes. */
+  activate(owner: object): boolean;
+  /** Forget the capability and remove its directory. */
+  dispose(): void;
+}
+
+/** The broker's issuer of session-outbox capabilities. Absent means delivery is not wired here. */
+export interface ClaudeSessionOutboxIssuer {
+  issue(request: { tool: string; nativeSessionId: string; cwd: string }): ClaudeSessionOutboxCapability | undefined;
+}
+
+/** The variable a driven Claude process, and every Bash command it runs, reads its capability from. */
+export const CLAUDE_SESSION_OUTBOX_ENV = 'COSYNCING_SESSION_OUTBOX';
+
 export interface ClaudeAdapterOptions {
   /** The broker's mod registry, read per row. Absent means no true sync is wired here. */
   modBridge?: ClaudeModBridge;
+  /** Issues the per-session delivery directory a Drive child is launched with. */
+  sessionOutbox?: ClaudeSessionOutboxIssuer;
   /** Test hook: report a mod presence without a broker. Wins over `modBridge`. */
   lookupModRegistration?: (sessionId: string) => ClaudeModStatus | undefined;
 }

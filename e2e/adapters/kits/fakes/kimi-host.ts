@@ -71,6 +71,8 @@ export interface KimiSession {
   model: string;
   thinking: string;
   permission: string;
+  /** Plan mode, a switch beside the approval mode: on and off through the profile route, reported on the status. */
+  planMode: boolean;
   goal: Json | null;
   seq: number;
   archived: boolean;
@@ -418,7 +420,7 @@ export class FakeKimiHost {
       id, cwd: options.cwd, title: options.title ?? id, workspace: this.workspaceDirectory,
       createdAt: now - 60_000, updatedAt: now, busy: false, pending: 'none', lastTurnReason: 'completed',
       messages: [], model: options.model ?? this.#modelCatalog[0]!.model, thinking: 'high', permission: 'manual',
-      goal: null, seq: 0, archived: false, approvals: [], questions: [], queue: [],
+      planMode: false, goal: null, seq: 0, archived: false, approvals: [], questions: [], queue: [],
     };
     this.sessions.set(id, session);
     for (let turn = 1; turn <= (options.turns ?? 1); turn += 1) {
@@ -621,7 +623,7 @@ export class FakeKimiHost {
       case 'status':
         return this.#envelope({
           busy: session.busy, model: session.model, thinking_level: session.thinking, permission: session.permission,
-          plan_mode: false, swarm_mode: false, context_tokens: 403, max_context_tokens: 262_144, context_usage: 0.0015,
+          plan_mode: session.planMode, swarm_mode: false, context_tokens: 403, max_context_tokens: 262_144, context_usage: 0.0015,
         });
       case 'goal':
         return this.#envelope(session.goal);
@@ -651,6 +653,7 @@ export class FakeKimiHost {
         session.updatedAt = Math.max(session.updatedAt + 1, Date.now());
         return this.#envelope(this.#v1Row(session));
       }
+      if (typeof body?.agent_config?.plan_mode === 'boolean') session.planMode = body.agent_config.plan_mode;
       const control = body?.agent_config?.goal_control;
       if (control && session.goal) {
         session.goal = control === 'cancel' ? null : { ...session.goal, status: control === 'pause' ? 'paused' : 'active' };

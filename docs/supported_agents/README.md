@@ -22,11 +22,15 @@ check yet: its stored sessions keep offering Take over, which then fails.
 | [Claude Code](claude-code.md) | 2.1.207 | Official npm or native installer | Observe and Take over; [true sync](claude-true-sync.md) through a Claude Code mod on 2.1.288 or newer |
 
 These are cosyncing compatibility floors, not the latest upstream releases.
-Direct agent-to-user file delivery — the agent calling a tool that hands you a
-file — works through OpenCode's native tool and Pi's cosyncing bridge. Claude
-Code can render existing native `SendUserFile` transcript records, but its local
-CLI/Drive mode does not expose that tool for cosyncing to invoke. Codex has no
-direct delivery tool.
+Direct agent-to-user file delivery — the agent handing you a file on purpose —
+works through OpenCode's native tool and Pi's cosyncing bridge. A Claude Code
+session you drive from the app or sync through the cosyncing mod, and a Codex
+thread cosyncing creates or opens in Drive, get a delivery directory of their
+own (`COSYNCING_SESSION_OUTBOX`) that the installed cosyncing skill tells the
+agent to copy a finished file into; the file appears on that session only.
+Claude Code can also render existing native `SendUserFile` transcript records,
+but its local CLI/Drive mode does not expose that tool. Other terminal sessions
+cosyncing did not start have no delivery route.
 
 Short of that, cosyncing surfaces a deliverable the agent writes into the
 session's own workspace as a downloadable file, for OpenCode, Claude Code, and
@@ -39,14 +43,14 @@ shared `.cosyncing/outbox` path is still not supported. Codex writes through
 
 | Agent | Verified upstream version | Activation | Current surface |
 | --- | ---: | --- | --- |
-| [Kimi Code](kimi.md) | 0.38.0 and 2.7.2; supported 0.35.0 to below 2.0.0, and 2.7.0 and newer (Kimi Agent Protocol 1.x); 2.0.0-2.6.x refused | Registered by default; uses a `kimi web` host cosyncing can start | Discovery, observe, Drive and takeover, create/rename, prompts, file and image attachments, slash commands, model selection, background command and swarm rows, plan review cards, steering (2.7+) |
-| [DeepSeek Harness](dsh.md) | 0.2.0-rc.2, 0.2.2-rc.5; 0.1.0-rc.6 (legacy contract); other versions refused | Registered by default; uses a `dsh web` host cosyncing can start | Discovery, history, shared live control, create/rename, prompts, models, permission presets, native commands, image input, reconnect, and removal. On 0.2.2-rc.5 only sign-in, live title, model and preset updates, image previews, cold roster reads and a Linux managed launch are verified; see the setup guide. |
+| [Kimi Code](kimi.md) | 0.38.0 and 2.7.2; supported 0.35.0 to below 2.0.0, and 2.7.0 and newer (Kimi Agent Protocol 1.x); 2.0.0-2.6.x refused | Registered by default; uses a `kimi web` host cosyncing can start | Discovery, observe, Drive and takeover, create/rename, prompts, file and image attachments, slash commands, model and mode selection (approval modes and plan mode), background command and swarm rows, plan review cards, steering (2.7+) |
+| [DeepSeek Harness](dsh.md) | 0.2.0-rc.2, 0.2.2-rc.5; 0.1.0-rc.6 (legacy contract); other versions refused | Registered by default; uses a `dsh web` host cosyncing can start | Discovery, history, shared live control, create/rename, fork (0.2), prompts, models, permission presets, native commands, image input, file input (0.2), read-only subagent sessions (0.2), reconnect, and removal. On 0.2.2-rc.5 only sign-in, live title, model and preset updates, image previews, file input, fork, subagent reads, cold roster reads and a Linux managed launch are verified; see the setup guide. |
 | [Antigravity](antigravity.md) | 1.5.16 and 1.5.18 (Drive, modes, model list); 1.1.22 (first verified store) | Registered by default; reads the `agy` CLI's own store and drives through a broker-owned `agy` child | Discovery, observe, Drive with cross-client join and terminal handback, create, prompts, model and reasoning-effort selection, mode selection (Default, Accept edits, Auto, Plan) |
 | [omp](omp.md) | 17.4.2 and 19.1.0 (19.1.0 needs Bun 1.4.4 or newer) | Registered by default; setup installs its packaged in-session bridge after the CLI passes preflight | Discovery, replay, Resume/live bridge, prompts, approvals, commands, models, agent-listed thinking levels (`auto` on 19.1.0), file input, create/name, forms (19.1.0), fork (19.1.0) |
-| [Reasonix](reasonix.md) | 2.61.0 (final upstream release) and 1.25.2; other versions are Observe-only | Registered by default; reads the local store and lazily starts a broker-owned `reasonix acp` child | Discovery, observe, ACP Resume, create, queued prompts, answer/reasoning stream, tool output, task panel, approvals, cross-client Drive |
-| [Grok Build](grok-build.md) | 1.0.13 floor; measured on 1.0.13, 1.0.24 and 1.0.92 | Registered by default; Observe plus authenticated Create/Resume on 1.0.13 or newer | Discovery, history replay/tail, answer/reasoning/tool/task display, model/effort controls, permissions, Stop, context usage |
-| [Cline](cline.md) | 3.0.61 Drive floor (Hub core 0.0.82) + 3.0.60 Observe; measured through 3.0.75 (Hub core 0.2.1) | Registered by default; default-profile Observe plus an isolated broker-owned Hub on dedicated port 25464 | Parent/subagent discovery, replay/rewrite tail, managed Create/Resume, prompts, Stop, approvals, create-time model/mode, Hub-provided model picker (3.0.75+), rename, token/cost/status display |
-| [Kilo Code](kilocode.md) | 7.4.23 floor; CLI/serve/store contract | Registered by default; Observe plus an authenticated broker-owned host on dedicated port 4097 | Discovery, replay/live Drive, create/rename, prompts, approvals, model and agent selection, token/cost/status display; native tool display pending capture |
+| [Reasonix](reasonix.md) | 2.61.0 (final upstream release) and 1.25.2; other versions are Observe-only | Registered by default; reads the local store and lazily starts a broker-owned `reasonix acp` child | Discovery, observe, ACP Resume, create, queued prompts, answer/reasoning stream, tool output, task panel, approvals, cross-client Drive, in-session model switch, file references, questions, sub-agent rows |
+| [Grok Build](grok-build.md) | 1.0.13 floor; measured on 1.0.13, 1.0.24 and 1.0.92; files, questions, rename and fork captured on 1.0.106 | Registered by default; Observe plus authenticated Create/Resume on 1.0.13 or newer | Discovery, history replay/tail, answer/reasoning/tool/task display, model/effort controls, permissions, Stop, context usage, files and images, questions, native rename and fork |
+| [Cline](cline.md) | 3.0.61 Drive floor (Hub core 0.0.82) + 3.0.60 Observe; measured through 3.0.76 (Hub core 0.2.2) | Registered by default; default-profile Observe plus an isolated broker-owned Hub on dedicated port 25464 | Parent/subagent discovery, replay/rewrite tail, managed Create/Resume, prompts, Stop, approvals, create-time model/mode, Hub-provided model picker (3.0.75+), rename, token/cost/status display, images/files, ask_question cards and same-provider model switch (Hub core 0.2.1+), catalog context windows |
+| [Kilo Code](kilocode.md) | 7.4.23 floor; CLI/serve/store contract | Registered by default; Observe plus an authenticated broker-owned host on dedicated port 4097 | Discovery, replay/live Drive, create/rename/fork/export, prompts with files, approvals and approval modes, model and agent selection, tool display, token/cost/status and context display, terminal resume (7.5.16+) |
 
 All eight are provisional. Kimi Code and DeepSeek Harness talk to a local
 server rather than a CLI. Antigravity and Reasonix need no managed host:

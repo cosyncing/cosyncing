@@ -14,7 +14,7 @@
  *    from KAP routes, through the same GET-only door (`server.ts`);
  *  - the SOCKET: {@link KimiKapSocket} speaks KAP `subscribe` and turns KAP
  *    frames into the 0.x event envelopes the connections map;
- *  - the WRITE door: `drive-http.ts` routes its ten named operations to the
+ *  - the WRITE door: `drive-http.ts` routes its eleven named operations to the
  *    KAP paths and bodies (`:cancel`, `/interactions/{id}`).
  *
  * Every shape below is from a live capture of Kimi Code 2.7.2 (an isolated

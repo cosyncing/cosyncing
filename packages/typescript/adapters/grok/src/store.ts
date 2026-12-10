@@ -564,9 +564,13 @@ export async function discoverGrokStore(options: GrokDiscoveryOptions = {}): Pro
     }
     const updatedAt = parseTimestamp(summary.last_active_at ?? summary.updated_at);
     const rawSessionKind = summary.session_kind;
+    // `fork`: a copy Grok made of another session (its `/fork`, or `_x.ai/session/fork`), a
+    // top-level session of its own with `parent_session_id` naming the source (1.0.106, a
+    // 2026-12-10 capture).
     if (rawSessionKind !== undefined
       && rawSessionKind !== null
       && rawSessionKind !== 'headless'
+      && rawSessionKind !== 'fork'
       && rawSessionKind !== 'subagent') {
       options.trace?.({ op: 'schema-refused', path: summaryPath, detail: 'summary has an unsupported session_kind' });
       continue;
@@ -574,7 +578,14 @@ export async function discoverGrokStore(options: GrokDiscoveryOptions = {}): Pro
     const sessionKind = rawSessionKind === 'subagent' ? 'subagent' as const : undefined;
     const model = boundedString(summary.current_model_id, MAX_MODEL_CHARS, true);
     const currentModel = grokModelSelection(model, summary.reasoning_effort);
-    const title = boundedString(summary.session_summary, MAX_TITLE_CHARS, true)
+    // A title the user set with `/rename` (or `_x.ai/session/rename`) is stored as
+    // `generated_title` with `title_is_manual: true`, and `session_summary` keeps what it held
+    // (a 2026-12-10 capture); Grok's own session lists show the manual title.
+    const manualTitle = summary.title_is_manual === true
+      ? boundedString(summary.generated_title, MAX_TITLE_CHARS, true)
+      : undefined;
+    const title = manualTitle
+      ?? boundedString(summary.session_summary, MAX_TITLE_CHARS, true)
       ?? boundedString(summary.generated_title, MAX_TITLE_CHARS, true)
       ?? '';
     const createdAt = parseTimestamp(summary.created_at);

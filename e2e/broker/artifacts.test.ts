@@ -15,7 +15,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import {
@@ -24,6 +24,8 @@ import {
   type SessionStream,
   startBroker,
 } from '../harness/index.ts';
+import { type ClaudeLaunch, type FakeClaudeCli, installFakeClaudeCli, promptTexts } from '../harness/fakes/claude-cli.ts';
+import { CodexDriveFake, installCodexDriveFake } from '../harness/fakes/codex-drive.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-driver.ts';
 import { pairDevice } from '../harness/pairing.ts';
 import { eventually } from '../harness/wait.ts';
@@ -895,5 +897,278 @@ describe('a signed reference is bound to the device it was issued to', () => {
     const renewed = await download(broker.url, ticket.body.fetchUrl, asRepaired.credentialHeaders());
     expect(renewed.response.status).toBe(200);
     expect(renewed.bytes.toString()).toBe('phone bytes');
+  });
+});
+
+/**
+ * Claude Code has no callable delivery tool. A Drive session's process is launched with its own
+ * capability directory (`COSYNCING_SESSION_OUTBOX`), and the broker's one dispatcher takes what the
+ * agent puts there into that session only. These drive the fake `claude` the broker launches, read
+ * the directory each launch was handed from its ledger, and write into it as the agent's Bash
+ * would: under a dot name, then renamed.
+ */
+describe('a Claude Drive session delivers through its own outbox, and two sessions in one folder never share one', () => {
+  let broker: Broker;
+  let client: BrokerClient;
+  let claude: FakeClaudeCli;
+  let workspace: string;
+  let first: any;
+  let second: any;
+  let firstLaunch: ClaudeLaunch;
+  let secondLaunch: ClaudeLaunch;
+  let report: any;
+  // Held open across the first two scenarios: a clientless Drive owner is closed after its grace,
+  // and its directory with it.
+  let firstStream: SessionStream;
+  let secondStream: SessionStream;
+
+  const attachDriven = async (id: string): Promise<SessionStream> => {
+    const stream = await client.attach('claude', id, { mode: 'resume', artifactMode: 'reference' });
+    await stream.waitForKind('history');
+    await settled(stream);
+    return stream;
+  };
+  const launchFor = (marker: string): Promise<ClaudeLaunch> =>
+    eventually(() => claude.launches().find((launch) => promptTexts(launch).some((text) => text.includes(marker))), {
+      what: `the Claude process given "${marker}"`,
+    });
+  /** As an agent should: written under a dot name, then renamed into place. */
+  const deliver = (outbox: string, name: string, bytes: string): void => {
+    writeFileSync(join(outbox, `.${name}.part`), bytes);
+    renameSync(join(outbox, `.${name}.part`), join(outbox, name));
+  };
+  const present = (path: string): boolean => {
+    try {
+      lstatSync(path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const forClaudeSession = (fetchUrl: string, sessionId: string): string => {
+    const url = new URL(fetchUrl, 'http://broker.invalid');
+    url.pathname = url.pathname.replace(/^(\/api\/sessions\/claude\/)[^/]+/, `$1${encodeURIComponent(sessionId)}`);
+    return `${url.pathname}${url.search}`;
+  };
+
+  beforeAll(async () => {
+    broker = await startBroker({
+      name: 'artifacts-claude-outbox',
+      token: true,
+      setup: (paths) => {
+        workspace = join(paths.home, 'projects', 'shared-folder');
+        // What a pre-fix broker would have surfaced to every session in this folder.
+        mkdirSync(join(workspace, '.cosyncing', 'outbox'), { recursive: true });
+        writeFileSync(join(workspace, '.cosyncing', 'outbox', 'old-report.txt'), 'old bytes');
+        claude = installFakeClaudeCli(paths.bin);
+      },
+      env: () => ({ COSYNCING_CLAUDE_BIN: claude.path, COSYNCING_SESSION_OUTBOX_MAX_BYTES: '4096' }),
+    });
+    client = broker.client();
+    for (const title of ['first', 'second']) {
+      const created = await client.post('/api/sessions/claude', { directory: workspace, title });
+      expect(created.status, created.text).toBe(200);
+      if (title === 'first') first = created.body.session;
+      else second = created.body.session;
+    }
+  });
+  afterAll(async () => {
+    client?.closeAll();
+    await broker?.stop();
+  });
+
+  test('each launch gets its own directory, and a file reaches only the session whose directory it was put in', async () => {
+    firstStream = await attachDriven(first.id);
+    secondStream = await attachDriven(second.id);
+    expect((await firstStream.sendAndAwait({ kind: 'prompt', text: 'make the report [fake:turn]' })).kind).toBe('ack');
+    expect((await secondStream.sendAndAwait({ kind: 'prompt', text: 'make the note [fake:turn]' })).kind).toBe('ack');
+    firstLaunch = await launchFor('make the report');
+    secondLaunch = await launchFor('make the note');
+    expect(firstLaunch.outbox).toBeString();
+    expect(secondLaunch.outbox).toBeString();
+    expect(firstLaunch.outbox).not.toBe(secondLaunch.outbox);
+    // Under the real path of the folder: a symlinked temp root (macOS) must not split ownership.
+    const root = join(realpathSync(workspace), '.cosyncing', 'session-outbox');
+    expect(dirname(firstLaunch.outbox!)).toBe(root);
+    expect(dirname(secondLaunch.outbox!)).toBe(root);
+    // Ignored by any repository, whatever its own rules say.
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe('*\n');
+
+    deliver(firstLaunch.outbox!, 'report.txt', 'the first session made this');
+    report = await artifactNamed(firstStream, 'report.txt');
+    deliver(secondLaunch.outbox!, 'note.md', '# the second session made this');
+    await artifactNamed(secondStream, 'note.md');
+    await settled(firstStream);
+    await settled(secondStream);
+    expect(names(firstStream)).toEqual(['report.txt']);
+    expect(names(secondStream)).toEqual(['note.md']);
+    expect(report.proactive).toBe(true);
+    expect(report.path).toBe('report.txt');
+    // Taken, not copied: the directory is a transport.
+    await eventually(() => !present(join(firstLaunch.outbox!, 'report.txt')), { what: 'the delivered file to leave the outbox' });
+
+    const headers = client.credentialHeaders();
+    const fetched = await download(broker.url, report.fetchUrl, headers);
+    expect(fetched.response.status).toBe(200);
+    expect(fetched.bytes.toString()).toBe('the first session made this');
+    expect((await download(broker.url, forClaudeSession(report.fetchUrl, second.id), headers)).response.status).toBe(403);
+  });
+
+  test('links, folders, oversized files and writes in progress never surface; links and oversized files are discarded', async () => {
+    const stream = firstStream;
+    const outbox = firstLaunch.outbox!;
+    writeFileSync(join(broker.paths.root, 'secret.txt'), 'outside the session');
+    if (POSIX) symlinkSync(join(broker.paths.root, 'secret.txt'), join(outbox, 'linked.txt'));
+    mkdirSync(join(outbox, 'folder'));
+    writeFileSync(join(outbox, 'folder', 'inner.txt'), 'inside a folder');
+    writeFileSync(join(outbox, 'huge.bin'), Buffer.alloc(4097, 0x61));
+    writeFileSync(join(outbox, '.still-writing.txt.part'), 'half');
+    // A barrier the same dispatcher has to pass after every entry above.
+    deliver(outbox, 'after.txt', 'arrives after the refusals');
+    await artifactNamed(stream, 'after.txt');
+    await eventually(() => !present(join(outbox, 'huge.bin')) && !present(join(outbox, 'folder'))
+      && (!POSIX || !present(join(outbox, 'linked.txt'))), { what: 'the refused entries to be discarded' });
+    await settled(stream);
+    expect(names(stream).sort()).toEqual(['after.txt', 'report.txt']);
+    expect(readFileSync(join(broker.paths.root, 'secret.txt'), 'utf8')).toBe('outside the session');
+    expect(readFileSync(join(outbox, '.still-writing.txt.part'), 'utf8')).toBe('half');
+    await settled(secondStream);
+    expect(names(secondStream)).toEqual(['note.md']);
+    firstStream.close();
+    secondStream.close();
+  });
+
+  test('after a crash the old directories are gone, a recreated one is never read, and each session replays only its own files', async () => {
+    const oldFirst = firstLaunch.outbox!;
+    const oldSecond = secondLaunch.outbox!;
+    await broker.restart({ crash: true });
+    // The next start removes what the crashed process left behind, before it serves anyone.
+    expect(existsSync(oldFirst)).toBe(false);
+    expect(existsSync(oldSecond)).toBe(false);
+    // An agent still holding the old path recreates it: nothing maps to it any more.
+    mkdirSync(oldFirst, { recursive: true });
+    writeFileSync(join(oldFirst, 'stale.txt'), 'from a dead incarnation');
+
+    firstStream = await attachDriven(first.id);
+    secondStream = await attachDriven(second.id);
+    expect(names(firstStream).sort()).toEqual(['after.txt', 'report.txt']);
+    expect(names(secondStream)).toEqual(['note.md']);
+    const replayed = artifacts(firstStream).find((message) => message.name === 'report.txt');
+    expect((await download(broker.url, replayed.fetchUrl, client.credentialHeaders())).bytes.toString())
+      .toBe('the first session made this');
+
+    // A fresh session in the same folder gets a fresh directory; its delivery is the barrier.
+    const created = await client.post('/api/sessions/claude', { directory: workspace, title: 'third' });
+    expect(created.status, created.text).toBe(200);
+    const third = created.body.session;
+    const thirdStream = await attachDriven(third.id);
+    expect((await thirdStream.sendAndAwait({ kind: 'prompt', text: 'after the crash [fake:turn]' })).kind).toBe('ack');
+    const thirdLaunch = await launchFor('after the crash');
+    expect([oldFirst, oldSecond]).not.toContain(thirdLaunch.outbox);
+    deliver(thirdLaunch.outbox!, 'fresh.txt', 'a live capability');
+    await artifactNamed(thirdStream, 'fresh.txt');
+    await settled(firstStream);
+    await settled(secondStream);
+    expect(names(firstStream)).not.toContain('stale.txt');
+    expect(names(secondStream)).not.toContain('stale.txt');
+    expect(readFileSync(join(oldFirst, 'stale.txt'), 'utf8')).toBe('from a dead incarnation');
+    expect(names(thirdStream)).toEqual(['fresh.txt']);
+    // The retired shared folder stays dead.
+    for (const stream of [firstStream, secondStream, thirdStream]) expect(names(stream)).not.toContain('old-report.txt');
+    firstStream.close();
+    secondStream.close();
+    thirdStream.close();
+  });
+});
+
+/**
+ * Codex drives a thread inside an app-server that can host many threads, so a process variable is
+ * not per-session. The thread's own `config` is: its `shell_environment_policy.set` leaf reaches that
+ * thread's shell commands and no other thread's. These read the leaf each Resume owner sent from the
+ * fake app-server's ledger and write into the directory it names, as the thread's shell would.
+ */
+describe('a driven Codex thread carries its own outbox in its thread config', () => {
+  const LEAF = 'shell_environment_policy.set.COSYNCING_SESSION_OUTBOX';
+  let broker: Broker;
+  let client: BrokerClient;
+  let codex: CodexDriveFake;
+  let shared: string;
+
+  const outboxSent = (threadId: string): string[] => codex.requests('thread/resume')
+    .filter((entry) => entry.params?.threadId === threadId)
+    .map((entry) => entry.params?.config?.[LEAF]);
+  const attachDriven = async (id: string): Promise<SessionStream> => {
+    const stream = await client.attach('codex', id, { mode: 'resume', artifactMode: 'reference' });
+    await stream.waitForKind('history');
+    await settled(stream);
+    return stream;
+  };
+  const deliver = (outbox: string, name: string, bytes: string): void => {
+    writeFileSync(join(outbox, `.${name}.part`), bytes);
+    renameSync(join(outbox, `.${name}.part`), join(outbox, name));
+  };
+
+  beforeAll(async () => {
+    broker = await startBroker({
+      name: 'artifacts-codex-outbox',
+      token: true,
+      setup: (paths) => {
+        codex = installCodexDriveFake(paths);
+        shared = join(paths.root, 'work', 'shared-thread-folder');
+        mkdirSync(shared, { recursive: true });
+      },
+      env: (paths) => ({ ...CodexDriveFake.environment(paths), COSYNCING_TEST_HUB_EVICT_GRACE_MS: '300' }),
+    });
+    client = broker.client();
+  });
+  afterAll(async () => {
+    client?.closeAll();
+    await broker?.stop();
+  });
+
+  test('two threads in one folder get two directories; each file reaches its own thread; a returning owner starts clean', async () => {
+    const one = codex.rollout('outbox-one', { cwd: shared });
+    const two = codex.rollout('outbox-two', { cwd: shared });
+    const oneStream = await attachDriven(one.id);
+    const twoStream = await attachDriven(two.id);
+    const [oneOutbox] = outboxSent(one.threadId);
+    const [twoOutbox] = outboxSent(two.threadId);
+    expect(oneOutbox).toBeString();
+    expect(twoOutbox).toBeString();
+    expect(oneOutbox).not.toBe(twoOutbox);
+    expect(dirname(oneOutbox!)).toBe(join(realpathSync(shared), '.cosyncing', 'session-outbox'));
+
+    deliver(oneOutbox!, 'chart.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const chart = await artifactNamed(oneStream, 'chart.svg');
+    deliver(twoOutbox!, 'summary.txt', 'thread two');
+    await artifactNamed(twoStream, 'summary.txt');
+    await settled(oneStream);
+    await settled(twoStream);
+    expect(names(oneStream)).toEqual(['chart.svg']);
+    expect(names(twoStream)).toEqual(['summary.txt']);
+    expect(chart.fetchUrl.startsWith('/api/sessions/codex/')).toBe(true);
+    expect((await download(broker.url, chart.fetchUrl, client.credentialHeaders())).bytes.toString())
+      .toBe('<svg xmlns="http://www.w3.org/2000/svg"/>');
+
+    // The last client leaves and the owner is closed: its directory goes with it.
+    const [firstOwner] = codex.owners(one.threadId);
+    oneStream.close();
+    await eventually(() => codex.exited(firstOwner!), { what: 'the clientless owner to be evicted' });
+    await eventually(() => !existsSync(oneOutbox!), { what: 'the retired directory to be removed' });
+    // An agent recreates it and writes while no owner holds it.
+    mkdirSync(oneOutbox!, { recursive: true });
+    writeFileSync(join(oneOutbox!, 'stale.txt'), 'written between owners');
+
+    // The thread keeps one directory (a loaded thread cannot be given another); the new owner
+    // discards what was written while nobody held it.
+    const back = await attachDriven(one.id);
+    expect(outboxSent(one.threadId)).toEqual([oneOutbox, oneOutbox]);
+    expect(existsSync(join(oneOutbox!, 'stale.txt'))).toBe(false);
+    deliver(oneOutbox!, 'again.txt', 'second owner');
+    await artifactNamed(back, 'again.txt');
+    await settled(back);
+    expect(names(back).sort()).toEqual(['again.txt', 'chart.svg']);
+    back.close();
+    twoStream.close();
   });
 });

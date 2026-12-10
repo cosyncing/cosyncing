@@ -85,6 +85,32 @@ const KAP_CAPTURE = await Bun.file(new URL('./fixtures/kimi-2.7.2.json', import.
   rest: Record<string, { response: unknown } | undefined>;
 };
 
+/**
+ * Mode switching as real servers answered it (fixtures/kimi-modes.json): Kimi
+ * Code 0.43.1 on this suite's 0.x wire and 2.9.1 on KAP, plan mode switched on
+ * and off through the profile route, the status read after each, the model
+ * catalog, and the requests the adapter itself sent to drive a session it
+ * created, with the server's answers. This suite serves the 0.43.1 half.
+ */
+interface ModesExchange { method: string; path: string; httpStatus: number; body?: unknown; response: unknown }
+const MODES = await Bun.file(new URL('./fixtures/kimi-modes.json', import.meta.url)).json() as {
+  v0x: {
+    kimiVersion: string;
+    rest: Record<string, ModesExchange | undefined>;
+    adapterWrites: Record<string, ModesExchange[] | undefined>;
+  };
+};
+const modes0x = (key: string): ModesExchange => {
+  const entry = MODES.v0x.rest[key];
+  if (!entry) throw new Error(`the mode fixture has no v0x.rest.${key}`);
+  return entry;
+};
+const modes0xWrites = (step: string): ModesExchange[] => {
+  const entry = MODES.v0x.adapterWrites[step];
+  if (!entry) throw new Error(`the mode fixture has no v0x.adapterWrites.${step}`);
+  return entry;
+};
+
 // ── Fake kap-server ─────────────────────────────────────────────────────────
 
 const SERVER_ID = 'srv_drive_fixture';
@@ -1267,6 +1293,103 @@ try {
     }
   }
 
+  // ── 3e. Plan mode, beside the approval modes ──────────────────────────────
+  //
+  // The mode picker offers Kimi's plan mode next to its three approval modes.
+  // The approval mode rides the prompt; plan mode is switched through the
+  // profile route first, because the prompt route takes `plan_mode` and ignores
+  // it (captured: a prompt carrying it left the status at `plan_mode:false`).
+  // The answers below are a real 0.43.1 server's.
+
+  {
+    const savedProfile = profileAnswer;
+    const savedStatus = statusAnswer;
+    check('(fixture) the prompt route ignores `plan_mode`, so the profile route is the switch',
+      (modes0x('statusAfterPlanField').response as { data?: { plan_mode?: unknown } }).data?.plan_mode === false
+        && (modes0x('statusPlanOn').response as { data?: { plan_mode?: unknown } }).data?.plan_mode === true,
+      JSON.stringify(modes0x('statusAfterPlanField').response));
+
+    const adapter = makeAdapter();
+    await adapter.createSession({ directory: WORKSPACE });
+    const conn = await adapter.attach(CREATED_ID, 'live') as KimiDriveConnection;
+    const rows: AgentMessage[] = [];
+    conn.subscribe((message) => rows.push(message));
+    messages = [];
+    statusAnswer = modes0x('statusPlanOff').response;
+    await conn.getHistory();
+    await conn.getHistoryOverlays();
+    await settle();
+    const modeReadings = () => rows.flatMap((row) =>
+      row.type === 'metadata-update' && row.key === 'sessionInfo'
+        && typeof (row.value as { currentMode?: unknown }).currentMode === 'string'
+        ? [(row.value as { currentMode: string }).currentMode]
+        : []);
+
+    // Plan: the switch, then the prompt, which keeps the session's approval mode.
+    profileAnswer = modes0x('profilePlanOn').response;
+    promptAnswer = ok({ prompt_id: 'prompt_plan', user_message_id: 'msg_plan', status: 'running', content: [], created_at: 'x' });
+    let before = writes().length;
+    await conn.sendPrompt({ text: 'plan the change', permissionMode: 'plan' });
+    let sent = writes().slice(before);
+    check('choosing Plan switches plan mode on through the profile route, with the captured body, before the prompt',
+      sent.length === 2
+        && sent[0]?.path === `/api/v1/sessions/${CREATED_ID}/profile`
+        && JSON.stringify(sent[0]?.body) === JSON.stringify(modes0xWrites('prompt-plan')[0]?.body)
+        && sent[1]?.path === `/api/v1/sessions/${CREATED_ID}/prompts`
+        && JSON.stringify(sent[1]?.body) === JSON.stringify({ content: [{ type: 'text', text: 'plan the change' }] }),
+      JSON.stringify(sent.map((entry) => [entry.path, entry.body])));
+
+    // The server now reports plan mode; the picker reads it as Plan.
+    statusAnswer = modes0x('statusAfterAdapterPlan').response;
+    intervalHandler?.();
+    await settle();
+    check('a status reading in plan mode reaches the picker as `plan`',
+      modeReadings().at(-1) === 'plan', modeReadings().join(','));
+
+    // An approval mode leaves plan mode, then rides the prompt as before.
+    profileAnswer = modes0x('profilePlanOff').response;
+    promptAnswer = ok({ prompt_id: 'prompt_manual', user_message_id: 'msg_manual', status: 'running', content: [], created_at: 'x' });
+    before = writes().length;
+    await conn.sendPrompt({ text: 'now build it', permissionMode: 'manual' });
+    sent = writes().slice(before);
+    check('choosing an approval mode in plan mode switches plan mode off first, then sends the mode on the prompt',
+      sent.length === 2
+        && sent[0]?.path === `/api/v1/sessions/${CREATED_ID}/profile`
+        && JSON.stringify(sent[0]?.body) === JSON.stringify(modes0xWrites('prompt-manual')[0]?.body)
+        && JSON.stringify(sent[1]?.body) === JSON.stringify({
+          content: [{ type: 'text', text: 'now build it' }], permission_mode: 'manual',
+        }),
+      JSON.stringify(sent.map((entry) => [entry.path, entry.body])));
+    statusAnswer = modes0x('statusAfterAdapterManual').response;
+    intervalHandler?.();
+    await settle();
+    check('...and the picker reads the approval mode again once the server reports plan mode off',
+      modeReadings().at(-1) === 'manual', modeReadings().join(','));
+
+    // NEGATIVE CONTROL: out of plan mode, an approval mode costs no extra write.
+    promptAnswer = ok({ prompt_id: 'prompt_auto', user_message_id: 'msg_auto', status: 'running', content: [], created_at: 'x' });
+    before = writes().length;
+    await conn.sendPrompt({ text: 'carry on', permissionMode: 'auto' });
+    sent = writes().slice(before);
+    check('an approval mode chosen outside plan mode is the prompt alone, with no profile write',
+      sent.length === 1 && JSON.stringify(sent[0]?.body) === JSON.stringify({
+        content: [{ type: 'text', text: 'carry on' }], permission_mode: 'auto',
+      }),
+      JSON.stringify(sent.map((entry) => [entry.path, entry.body])));
+
+    // The catalog's own window rides each model option.
+    const savedModels = modelsAnswer;
+    modelsAnswer = modes0x('models').response;
+    const catalog = await conn.listModels();
+    check('each model option carries the window the server\'s catalog states (`max_context_size`)',
+      catalog.length === 1 && catalog[0]?.modelID === 'fixture/fixture' && catalog[0].contextWindow === 262_144,
+      JSON.stringify(catalog));
+    modelsAnswer = savedModels;
+    await conn.close();
+    profileAnswer = savedProfile;
+    statusAnswer = savedStatus;
+  }
+
   // ── 4. Stop ───────────────────────────────────────────────────────────────
 
   {
@@ -1309,12 +1432,10 @@ try {
     check('an unadvertised command is refused', !!unknown && /compact/.test(unknown.message), unknown?.message);
 
     const modes = await conn.listModes();
-    check('the mode picker offers the server\'s three permission modes with universal categories',
-      JSON.stringify(modes) === JSON.stringify([
-        { value: 'manual', label: 'Manual approvals', category: 'ask-permission' },
-        { value: 'auto', label: 'Auto-approve tools', category: 'approve-for-me' },
-        { value: 'yolo', label: 'Approve everything', category: 'full-access' },
-      ]),
+    check('the mode picker offers the three approval modes from most to least asking, then Plan',
+      modes.map((mode) => `${mode.value}:${mode.category}`).join(',')
+        === 'manual:ask-permission,yolo:approve-for-me,auto:full-access,plan:custom'
+        && modes.every((mode) => mode.label.length > 0 && (mode.description ?? '').length > 0),
       JSON.stringify(modes));
     check('the connection model list matches the adapter catalog',
       (await conn.listModels()).map((model) => model.modelID).join(',') === 'k3-256k,k2');
@@ -3061,6 +3182,13 @@ try {
       `${noStream?.message} writes=${writes().length - beforeRefusal}`);
     check('the refused write made exactly ONE reopen attempt',
       sockets.length === socketsBefore + 1, `sockets=${sockets.length - socketsBefore}`);
+    // The plan-mode switch is gated like the prompt it precedes: a session this
+    // connection cannot write to is refused before its mode changes.
+    const beforePlanRefusal = writes().length;
+    const noStreamPlan = await threw(() => conn.sendPrompt({ text: 'plan with no stream', permissionMode: 'plan' }));
+    check('a prompt with Plan chosen and the stream down refuses with ZERO writes, not even the plan-mode switch',
+      noStreamPlan?.message === KIMI_NO_STREAM_REFUSAL && writes().length === beforePlanRefusal,
+      `${noStreamPlan?.message} writes=${writes().length - beforePlanRefusal}`);
 
     // THE PRE-DISPATCH STATE LIVES IN THE WRITE'S OWN FRAME, so a door refusal
     // never runs it. The submission fence is the visible half: raised before the

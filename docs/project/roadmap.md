@@ -18,10 +18,8 @@ important problems. Shipped work belongs in the [changelog](../CHANGELOG.md).
 Both shipped as provisional integrations. What remains before either becomes a
 full support claim:
 
-- Add Kimi file and image input.
 - Add the DeepSeek Harness background subscription and its remaining
-  presentation work. Non-image file input stays unavailable while the host
-  accepts image content only.
+  presentation work.
 - Complete the physical acceptance each one needs on the platforms its claims
   depend on.
 - Keep unsupported functions visibly unavailable instead of approximating them,
@@ -39,25 +37,25 @@ full support claim:
   factors.
 - Keep shared behavior agent-neutral; provider-specific code stays inside its
   adapter.
-- Show subagent sessions as nested roster rows for OpenCode. Claude Code, Kimi
-  Code, Codex, and DeepSeek Harness nest them under the parent session today;
-  OpenCode surfaces subagent work inside the transcript only, so the roster's
-  background-session toggle has nothing to collapse there.
 
 ## Later
 
 ### Easier connections and broader platform support
 
-- Support more than one broker in a client with clear identity and credential
-  separation.
+- Work with more than one server at the same time. A client already saves
+  several servers, each with its own identity, credentials and approved
+  addresses, and switches between them; one server is active at a time.
 - Explore automatic discovery and relay/NAT traversal without weakening pairing
   security.
 - Qualify Windows ARM64 broker hosting. Windows x64 is supported now; ARM64 is
-  refused as not yet qualified, and clearing that needs a Bun floor of at least
-  1.3.10, a windows-11-arm lane, the native suites run there, and its own
-  physical pass.
-- Evaluate tray operation, background tasks, notifications, and remote wake per
-  platform before advertising them.
+  refused as not yet qualified. The current Bun floor (1.4.3) already meets the
+  runtime version ARM64 needs; clearing it still needs a windows-11-arm lane,
+  the native suites run there, and its own physical pass.
+- Extend background operation to the platforms that lack it. Closing the window
+  already keeps the macOS and Windows apps running (in the Dock and the
+  notification area) so notifications still arrive, Android can stay connected
+  in the background, and a browser receives notifications with every tab
+  closed. The Linux desktop app and remote wake are not covered yet.
 
 ### Richer interaction
 

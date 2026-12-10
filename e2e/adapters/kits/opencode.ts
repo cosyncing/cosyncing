@@ -109,7 +109,9 @@ export const opencodeProfile: ConformanceProfile = {
     resumeHint: 'opencode attach',
     syncAvailable: true,
   },
-  subagents: false,
+  // A session the `task` tool starts names its parent (`parentID`, captured on 1.19.6) and is listed
+  // under it, Observe-only.
+  subagents: true,
   missingBinaryRoster: 'hidden',
   scenarios: {
     C07: {
@@ -261,8 +263,9 @@ export const opencodeKit: ConformanceKit = {
       record: (entry) => appendFileSync(ledger.path, `${JSON.stringify({ at: Date.now(), pid: process.pid, ...entry })}\n`),
       version: OPENCODE_VERSION,
       models: [
-        { providerID: OPENCODE_PROVIDER, modelID: 'model-a', name: 'Model A' },
-        { providerID: OPENCODE_PROVIDER, modelID: 'model-b', name: 'Model B' },
+        // The limits OpenCode 1.19.6 served for a configured model with one, and for one without.
+        { providerID: OPENCODE_PROVIDER, modelID: 'model-a', name: 'Model A', limit: { context: 131072, output: 8192 } },
+        { providerID: OPENCODE_PROVIDER, modelID: 'model-b', name: 'Model B', limit: { context: 0, output: 0 } },
       ],
       agents: [{ name: 'build', description: 'Build things' }, { name: 'plan', description: 'Plan things' }],
       commands: [{ name: 'review', description: 'Review the current diff' }],
@@ -885,6 +888,30 @@ opencodeV2Kit.extras!.push(
     },
   },
   {
+    title: 'the catalog states each model\'s context window, and the context meter reads each step\'s own tokens',
+    async run(context) {
+      const fake = context.fake as OpencodeV2Fake;
+      const session = await context.drivableSession('context meter');
+      const stream = await context.openDrive(session);
+      try {
+        const models = stream.ofKind('options').at(-1)!.models as any[];
+        expect(models.find((model) => model.modelID === 'model-a')?.contextWindow).toBe(131072);
+        // A limit of 0 is OpenCode's "unknown": no window, so the client shows no meter rather than a guess.
+        expect(models.find((model) => model.modelID === 'model-b')).not.toHaveProperty('contextWindow');
+        // The stored turn's reading: its assistant message's input 8 + output 4.
+        const usage = (message: any) => message.type === 'metadata-update' && message.key === 'contextUsage';
+        expect((await stream.waitForMessage(usage)).value).toEqual({ used: 12 });
+        // A step as OpenCode 2.4.2 reported it: the five buckets are disjoint, so the reading is their sum,
+        // and it carries no window of its own.
+        fake.serve.emit('session.step.ended', {
+          sessionID: session.id, assistantMessageID: 'msg_fixture_context_step', finish: 'tool-calls', rawFinish: 'tool_calls',
+          tokens: { input: 200, output: 40, reasoning: 10, cache: { read: 1000, write: 0 } }, cost: 0,
+        }, true);
+        expect((await stream.waitForMessage((message) => usage(message) && message.value.used !== 12)).value).toEqual({ used: 1250 });
+      } finally { stream.close(); }
+    },
+  },
+  {
     title: 'durable text and tool results replace live slots and unknown events are dropped',
     async run(context) {
       const fake = context.fake as OpencodeV2Fake;
@@ -1457,7 +1484,7 @@ const opencodeExtras: ConformanceExtra[] = [
     },
   },
   {
-    title: 'a subagent child carries lineage to its parent, and is not a fork point',
+    title: 'a subagent child carries lineage to its parent, is Observe-only and not a fork point, and its parent answers its requests',
     async run(context) {
       const fake = fakeOf(context);
       const parent = fake.seedSession({ title: 'Parent' });
@@ -1467,9 +1494,46 @@ const opencodeExtras: ConformanceExtra[] = [
       expect(parentRow.origin ?? null).toBeNull();
       expect(childRow.origin).toBe('subagent');
       expect(childRow.parentThreadId).toBe(parent.id);
+      // OpenCode's terminal shows no prompt in a subagent's session: the parent's run is its only writer.
+      expect(childRow.attachMode).toBe('observe');
+      expect(childRow.control.drive).toEqual({ supported: false, state: 'observing', reason: 'This session is controlled by its parent agent.' });
+      expect(childRow.control.terminalSync).toMatchObject({ supported: false, syncAvailable: false, active: false });
+      expect(childRow.terminalSyncHint).toBeUndefined();
       const forked = await context.client.post(`/api/sessions/opencode/${child.id}/fork`, {});
       expect(forked.status).toBe(409);
       expect(forked.body.code).toBe('SESSION_AGENT_OWNED');
+      // The subagent's own reader follows it and refuses every write.
+      const watcher = await context.client.attach('opencode', child.id);
+      const owner = { stream: undefined as SessionStream | undefined };
+      try {
+        await watcher.waitForKind('history');
+        expect(lastSession(watcher).authority?.canMutate).toBe(false);
+        expect((await watcher.sendAndAwait({ kind: 'prompt', text: 'must not reach the subagent' })).kind).toBe('nack');
+        // The parent's `task` tool runs the subagent's turn (here, one prompt straight to the serve). A
+        // permission it asks for keeps the parent waiting on input, as OpenCode's own terminal shows it.
+        const mark = fake.ledger.mark();
+        const started = await fetch(`${fake.serve.url}/session/${child.id}/prompt_async?directory=${encodeURIComponent(child.cwd)}`, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ parts: [{ type: 'text', text: '[[permission]] a subagent step' }] }),
+        });
+        expect(started.status).toBe(204);
+        await context.client.waitForSession((row) => row.id === parent.id && row.status === 'needs-input');
+        const shown = await watcher.waitForMessage((message) => message.type === 'permission-request');
+        expect((await watcher.sendAndAwait({ kind: 'approve', requestId: shown.requestId, decision: 'approve' })).kind).toBe('nack');
+        // The parent shows the subagent's card and answers it, once, through the serve.
+        owner.stream = await context.client.attach('opencode', parent.id);
+        const card = await owner.stream.waitForMessage((message) => message.type === 'permission-request');
+        expect(card.requestId).toBe(shown.requestId);
+        expect((await owner.stream.sendAndAwait({ kind: 'approve', requestId: card.requestId, decision: 'approve' })).kind).toBe('ack');
+        await owner.stream.waitForMessage((message) => message.type === 'permission-resolved' && message.requestId === card.requestId);
+        await watcher.waitForMessage((message) => message.type === 'permission-resolved' && message.requestId === card.requestId);
+        expect(fake.ledger.since(mark).filter((entry) => entry.kind === 'permission-reply').map((entry) => [entry.id, entry.reply]))
+          .toEqual([[card.requestId, 'once']]);
+        await eventually(() => !fake.serve.session(child.id).busy, { what: 'the subagent turn to finish' });
+      } finally {
+        watcher.close();
+        owner.stream?.close();
+      }
     },
   },
   {
@@ -1910,10 +1974,16 @@ const opencodeExtras: ConformanceExtra[] = [
       fake.serve.seed({ id, directory: cwd, title: 'custom model', turns: 1, model: { providerID: OPENCODE_PROVIDER, modelID: 'model-custom' } });
       await context.client.waitForSession((row) => row.id === id);
       const stream = await context.openDrive({ id, cwd, reason: 'takeover' });
-      const models = (stream.ofKind('options').at(-1)!.models as any[]).map((model) => `${model.providerID}/${model.modelID}`);
+      const options = stream.ofKind('options').at(-1)!.models as any[];
+      const models = options.map((model) => `${model.providerID}/${model.modelID}`);
       expect(models).toContain(`${OPENCODE_PROVIDER}/model-custom`);
       for (const catalogued of opencodeProfile.catalog.models) expect(models).toContain(catalogued);
       expect(new Set(models).size).toBe(models.length);
+      // The window is the catalog's own `limit.context`; a limit of 0, or a model the catalog omits, has none.
+      const byId = (modelID: string) => options.find((model) => model.modelID === modelID);
+      expect(byId('model-a')?.contextWindow).toBe(131072);
+      expect(byId('model-b')).not.toHaveProperty('contextWindow');
+      expect(byId('model-custom')).not.toHaveProperty('contextWindow');
       stream.close();
     },
   },

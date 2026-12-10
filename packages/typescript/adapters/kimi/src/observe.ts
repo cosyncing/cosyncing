@@ -60,6 +60,7 @@ import {
   KimiModelCatalogCache,
   createKimiMappingState,
   kimiStatusModel,
+  kimiStatusPlanMode,
   kimiTurnFailureKey,
   mapKimiApprovalRequest,
   mapKimiApprovalResolved,
@@ -862,6 +863,14 @@ export class KimiObserveConnection implements SessionConnection {
    * so priming and buffering still work exactly as they do for rows.
    */
   private readonly overlayRevisions = new Map<string, { lastJson: string; revision: number }>();
+  /**
+   * Whether the last `/status` reading said the session is in plan mode, or
+   * UNDEFINED when no reading has carried the flag yet. Read by the drive
+   * connection to decide whether an approval mode the user picked must also
+   * take the session out of plan mode; the picker the user chose from was
+   * preselected from this same reading.
+   */
+  protected planModeReading?: boolean;
 
   constructor(
     readonly info: SessionInfo,
@@ -1703,6 +1712,8 @@ export class KimiObserveConnection implements SessionConnection {
       kimiStatusModel(result.data),
       () => this.readModelCatalogRows(),
     );
+    const planMode = kimiStatusPlanMode(result.data);
+    if (planMode !== undefined) this.planModeReading = planMode;
     return mapKimiSessionStatus(result.data, catalog);
   }
 

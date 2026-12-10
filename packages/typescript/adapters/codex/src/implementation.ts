@@ -122,6 +122,12 @@ import {
   resolveCodexMacConfiguredExecutable,
 } from './tui-presence.ts';
 import { diagnoseCodexSetup } from './diagnostics.ts';
+import {
+  CodexSessionOutboxMemory,
+  withCodexSessionOutbox,
+  type CodexSessionOutboxCapability,
+  type CodexSessionOutboxIssuer,
+} from './session-outbox.ts';
 import { readCodexDaemonProcess, codexDaemonReceiptFingerprint, createCodexNewThreadFolderScan, codexDaemonProcessState, gracefullyStopCodexDaemonProcess, forceStopCodexDaemonProcess } from './daemon-process.ts';
 import { restartCodexDaemonVerified, type CodexRestartOptions, type CodexDaemonCommandResult } from './daemon-restart.ts';
 export type { CodexRestartOptions } from './daemon-restart.ts';
@@ -300,6 +306,12 @@ export class CodexAdapter implements AgentBackend {
    *  Bounded by the number of live owners; every connection removes itself on close. */
   private readonly openOwners = new Set<CodexRepairableOwner>();
 
+  /** The delivery capability each thread was configured with by this broker process. */
+  private outboxMemory?: CodexSessionOutboxMemory;
+  private get outboxes(): CodexSessionOutboxMemory {
+    return this.outboxMemory ??= new CodexSessionOutboxMemory(this.options.sessionOutbox);
+  }
+
   private readonly automaticNames = new Map<string, string>();
   private readonly namingInFlight = new Map<string, Promise<CodexTitle>>();
   private readonly namingLocks = new Map<string, Promise<unknown>>();
@@ -403,6 +415,8 @@ export class CodexAdapter implements AgentBackend {
   }
 
   constructor(private readonly options: {
+    /** Issues the per-thread delivery directory a thread this broker configures is started with. */
+    sessionOutbox?: CodexSessionOutboxIssuer;
     namingNow?: () => number;
     resolveProvisionalName?: (info: { tool: string; id: string; nativeId?: string }) => string | undefined;
     recordNativeName?: (info: { tool: string; id: string; nativeId?: string }, value: string | undefined, origin: 'automatic' | 'explicit') => void;
@@ -498,14 +512,22 @@ export class CodexAdapter implements AgentBackend {
     this.createsInFlight += 1;
     this.createEpoch += 1;
     let started: any;
+    // Issued before the thread exists: its `config` is fixed at thread/start for as long as it stays loaded.
+    const outbox = this.outboxes.issueForCreate(cwd);
     try {
       started = await createCodexThread(cwd, opts.title, opts.model, this.capabilities.supportsLiveAttach, (path, nativeId, value) => {
         this.recordName({ tool: this.id, id: enc(path), nativeId }, value, opts.title?.trim() ? 'explicit' : 'automatic');
-      });
+      }, outbox);
+    } catch (error) {
+      outbox?.dispose();
+      throw error;
     } finally {
       this.createsInFlight -= 1;
       this.createEpoch += 1;
     }
+    const createdThreadId = String(started?.thread?.id ?? '');
+    if (outbox && createdThreadId) this.outboxes.remember(createdThreadId, outbox);
+    else outbox?.dispose();
     const thread = started?.thread ?? {};
     const path = typeof thread.path === 'string' && thread.path ? thread.path : undefined;
     if (!path) throw new Error('Codex thread/start did not return a durable rollout path.');
@@ -1280,6 +1302,7 @@ export class CodexAdapter implements AgentBackend {
       },
       this.options.goalPauseTurnWaitMs,
       (name) => this.resumeTitle(path, threadId, name),
+      (issue) => this.outboxes.forThread(threadId, cwd, issue),
     );
     await conn.start();
     return this.trackOwner(conn);
@@ -3141,6 +3164,7 @@ async function createCodexThread(
   model?: PromptInput['model'],
   syncEnabled = codexLiveSyncEnabled(),
   recordName?: (path: string, nativeId: string, value: string | undefined) => void,
+  outbox?: CodexSessionOutboxCapability,
 ): Promise<any> {
   // A provider defined only in a `$CODEX_HOME/<profile>.config.toml` overlay does not exist for a
   // broker-spawned app-server, which loads the base config alone: `thread/start` refuses it with
@@ -3152,6 +3176,7 @@ async function createCodexThread(
     model?.modelID,
     model?.variant,
   );
+  const startConfig = withCodexSessionOutbox(threadConfig, outbox);
   const providerReason = codexSharedProviderReason(model?.providerID);
   const sock = syncEnabled && !providerReason ? codexAppServerSock() : undefined;
   let shared = false;
@@ -3178,7 +3203,8 @@ async function createCodexThread(
             allowProviderModelFallback: false,
           }
         : {}),
-      ...(threadConfig ? { config: threadConfig } : {}),
+      // The delivery leaf rides the same per-thread override: it reaches only this thread's shell.
+      ...(startConfig ? { config: startConfig } : {}),
     });
     if (
       model &&
@@ -4568,6 +4594,8 @@ let codexWaitingEpochCounter = 0;
  */
 class CodexResumeConnection implements SessionConnection {
   private readonly handlers = new Set<AgentMessageHandler>();
+  /** The thread's delivery capability, active for this connection while it is open. */
+  private outbox?: CodexSessionOutboxCapability;
   private proc: Bun.Subprocess<'pipe', 'pipe', 'pipe'> | undefined;
   private daemon: CodexUnixSocketTransport | undefined;
   private daemonRuntimeFingerprint?: string;
@@ -4669,6 +4697,8 @@ class CodexResumeConnection implements SessionConnection {
     private readonly onDaemonLost?: () => void,
     private readonly goalPauseTurnWaitMs = 3000,
     private readonly resolveTitle?: (nativeName: unknown) => Promise<CodexTitle>,
+    /** The thread's delivery capability: the remembered one, or (`issue`) a new one for a cold load. */
+    private readonly outboxRoute?: (issue: boolean) => CodexSessionOutboxCapability | undefined,
   ) {}
 
   private diagnostic(diagnostic: Omit<CodexAttachDiagnostic, 'threadId'>): void {
@@ -4819,6 +4849,10 @@ class CodexResumeConnection implements SessionConnection {
       rolloutModel,
       this.info.currentModel?.variant,
     );
+    // A cold load takes the thread's delivery leaf with its config; a loaded thread keeps whatever it
+    // was loaded with (a new `config` is ignored there), so only a capability it already carries applies.
+    const outbox = this.outboxRoute?.(!alreadyLoaded);
+    const resumeConfig = alreadyLoaded ? undefined : withCodexSessionOutbox(threadConfig, outbox);
     let resumed: any;
     try {
       resumed = await this.rpc('thread/resume', {
@@ -4828,7 +4862,7 @@ class CodexResumeConnection implements SessionConnection {
         // A config override rebuilds Codex's loaded thread settings from the base defaults
         // (observed on 0.164.0), replacing a profile's live model with GPT. Loaded threads already
         // have their provider/catalog; only a cold load needs that material injected.
-        ...(!alreadyLoaded && threadConfig ? { config: threadConfig } : {}),
+        ...(resumeConfig ? { config: resumeConfig } : {}),
         // A resume response populates thread.turns by default. That made the
         // 451 MB Computer Use session serialize and synchronously JSON.parse
         // its complete native history on the broker event loop before the
@@ -4847,7 +4881,7 @@ class CodexResumeConnection implements SessionConnection {
       // back inside a rejection message would otherwise put it in an attach diagnostic, so every
       // string leaf of the override joins the redaction set (the provider NAME is a key, not a
       // value, so ``Model provider `vllm-hpc` not found`` stays readable).
-      const facts = nativeRpcDiagnostic(error, [this.threadId, this.path, this.cwd, threadConfig]);
+      const facts = nativeRpcDiagnostic(error, [this.threadId, this.path, this.cwd, resumeConfig ?? threadConfig]);
       this.diagnostic({
         event: 'rpc-stage',
         transport: this.transport,
@@ -4869,6 +4903,8 @@ class CodexResumeConnection implements SessionConnection {
       }
       throw error;
     }
+    if (outbox && outbox !== this.outbox) this.outbox?.deactivate(this);
+    if (outbox?.activate(this)) this.outbox = outbox;
     await this.applyResumedThreadState(resumed);
     if (resumed?.model) {
       const providerID = String(resumed.modelProvider ?? 'openai');
@@ -6742,6 +6778,10 @@ class CodexResumeConnection implements SessionConnection {
     this.proc = undefined;
     this.daemon?.close();
     this.daemon = undefined;
+    // The thread may stay loaded with this directory in its shell environment; removing it makes a
+    // late delivery fail at the agent instead of waiting for a later connection.
+    this.outbox?.deactivate(this);
+    this.outbox = undefined;
   }
 
   private async stopSpawnedProcess(proc: Bun.Subprocess<'pipe', 'pipe', 'pipe'>): Promise<void> {

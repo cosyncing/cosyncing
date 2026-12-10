@@ -232,11 +232,63 @@ final class SessionTelemetry {
         percent = used / max * 100;
       }
     }
-    if (percent == null) return this;
+    if (percent == null) {
+      // A resident-token reading with no window of its own. The adapter
+      // reported how much context is in use but not the size; the meter takes
+      // the denominator from the current model's catalog entry
+      // (see [withModelContextWindow]) and stays hidden without one. The newer
+      // reading replaces any earlier percentage rather than mixing with it.
+      if (used == null || used < 0) return this;
+      return _withContext(percent: null, used: used, max: null);
+    }
     return _copyWith(
       contextPercent: _clampPercent(percent),
       contextUsedTokens: used,
       contextMaxTokens: max,
+    );
+  }
+
+  /// Completes a window-less context reading with [contextWindow], the current
+  /// model's window as the agent's own catalog states it
+  /// (`ModelOption.contextWindow`).
+  ///
+  /// A reading that already carries its own window or percentage is returned
+  /// unchanged: the adapter's `max` always wins over the catalog. Without a
+  /// positive window nothing is derived, so no meter is invented.
+  SessionTelemetry withModelContextWindow(int? contextWindow) {
+    final used = contextUsedTokens;
+    if (contextPercent != null ||
+        used == null ||
+        contextWindow == null ||
+        contextWindow <= 0) {
+      return this;
+    }
+    return _withContext(
+      percent: _clampPercent(used / contextWindow * 100),
+      used: used,
+      max: contextWindow,
+    );
+  }
+
+  SessionTelemetry _withContext({
+    required double? percent,
+    required int? used,
+    required int? max,
+  }) {
+    return SessionTelemetry(
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      cacheReadTokens: cacheReadTokens,
+      cacheWriteTokens: cacheWriteTokens,
+      cost: cost,
+      contextPercent: percent,
+      contextUsedTokens: used,
+      contextMaxTokens: max,
+      totalRuntimeMs: totalRuntimeMs,
+      agentRuntimeMs: agentRuntimeMs,
+      executionRuntimeMs: executionRuntimeMs,
+      turnCount: turnCount,
+      inputIncludesCacheSubsets: inputIncludesCacheSubsets,
     );
   }
 

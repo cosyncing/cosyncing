@@ -1,0 +1,432 @@
+{
+  "nativeVersion": "3.0.76",
+  "hubCoreVersion": "0.2.2",
+  "captured": "2026-12-10, isolated homes, a managed Hub on a scratch port and the CLI, against a scripted OpenAI-compatible model on loopback. Scrubbed: the scratch workspace path is replaced by /workspace, and the CLI system prompt and Hub auth token are dropped. Every other value is as Cline 3.0.76 sent or wrote it. Cline 3.0.75 (core 0.2.1) answered the same probes in the same shapes.",
+  "cli": {
+    "documentKeys": [
+      "agent",
+      "messages",
+      "origin",
+      "sessionId",
+      "system_prompt",
+      "updated_at",
+      "version"
+    ],
+    "agent": "lead",
+    "version": 1,
+    "origin": {
+      "source": "cli",
+      "mode": "user",
+      "sessionId": "1796896242683_zgyk2",
+      "version": "3.0.76"
+    },
+    "metadataOrigin": {
+      "mode": "user",
+      "version": "3.0.76"
+    },
+    "messages": [
+      {
+        "id": "8c6e5e2d-ce8f-451f-9598-7ea119b5c7ac",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<user_input mode=\"act\">CLI_SNAPSHOT: reply OK.</user_input>"
+          }
+        ],
+        "ts": 1796896242765
+      },
+      {
+        "id": "msg_78osNA9s",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "OK"
+          }
+        ],
+        "ts": 1796896242802,
+        "modelInfo": {
+          "id": "fixture-model",
+          "provider": "openai-compatible"
+        },
+        "metrics": {
+          "inputTokens": 8,
+          "outputTokens": 4,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      }
+    ]
+  },
+  "question": {
+    "createContributions": [
+      {
+        "kind": "toolExecutor",
+        "executor": "askQuestion",
+        "capabilityName": "tool_executor.askQuestion"
+      }
+    ],
+    "requested": {
+      "sessionId": "1796896026463_fzq9e",
+      "payload": {
+        "requestId": "capreq_1796896026596_n6eqi",
+        "targetClientId": "cosyncing-capture-q",
+        "capabilityName": "tool_executor.askQuestion",
+        "payload": {
+          "executor": "askQuestion",
+          "args": [
+            "Which colour?",
+            [
+              "Red",
+              "Blue"
+            ]
+          ],
+          "context": {
+            "sessionId": "1796896026463_fzq9e",
+            "agentId": "agent_65892e9e-6aee-45e9-9e9a-d34e120b1724",
+            "conversationId": "conv_1796896026523_qhk495i",
+            "runId": "run_mYdijmby",
+            "iteration": 1,
+            "toolCallId": "call_ask_6szmk1",
+            "metadata": {
+              "modelSupportsImages": true,
+              "toolResultCache": {
+                "sessionId": "1796896026463_fzq9e",
+                "maxBytes": 16777216,
+                "entries": {},
+                "referencesByToolCall": {},
+                "iteration": 1,
+                "bytes": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "respond": {
+      "requestId": "capreq_1796896026596_n6eqi",
+      "ok": true,
+      "payload": {
+        "result": "Blue"
+      }
+    },
+    "resolved": {
+      "sessionId": "1796896026463_fzq9e",
+      "payload": {
+        "requestId": "capreq_1796896026596_n6eqi",
+        "capabilityName": "tool_executor.askQuestion",
+        "targetClientId": "cosyncing-capture-q",
+        "respondedByClientId": "cosyncing-capture-q",
+        "ok": true,
+        "payload": {
+          "result": "Blue"
+        }
+      }
+    },
+    "messages": [
+      {
+        "id": "374fe644-9025-4884-be25-92edab09c5c8",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<user_input mode=\"act\">ASK_Q: ask me which colour.</user_input>"
+          }
+        ],
+        "ts": 1796896026532
+      },
+      {
+        "id": "msg_XVBIoeQG",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "call_ask_6szmk1",
+            "name": "ask_question",
+            "input": {
+              "question": "Which colour?",
+              "options": [
+                "Red",
+                "Blue"
+              ]
+            }
+          }
+        ],
+        "ts": 1796896026591,
+        "modelInfo": {
+          "id": "gpt-4o",
+          "provider": "openai-compatible"
+        },
+        "metrics": {
+          "inputTokens": 8,
+          "outputTokens": 4,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      },
+      {
+        "id": "msg_lWQ2wFOB",
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "call_ask_6szmk1",
+            "name": "ask_question",
+            "content": "Blue"
+          }
+        ],
+        "ts": 1796896026600
+      },
+      {
+        "id": "msg_2gZzLL9a",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<hook_context source=\"ToolSuccess\" tool_name=\"ask__question\" tool_call_id=\"call__ask__6szmk1\">\nThe user has answered the question. Continue working on their task using that answer.\n</hook_context>"
+          }
+        ],
+        "ts": 1796896026601,
+        "metadata": {
+          "userRunSpan": 0,
+          "displayRole": "system"
+        }
+      },
+      {
+        "id": "msg_o2b3Pqht",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "GOT:Blue"
+          }
+        ],
+        "ts": 1796896026626,
+        "modelInfo": {
+          "id": "gpt-4o",
+          "provider": "openai-compatible"
+        },
+        "metrics": {
+          "inputTokens": 8,
+          "outputTokens": 4,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      }
+    ],
+    "emptyAnswerResult": {
+      "id": "msg_p-FKKsGd",
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_ask_bi01rd",
+          "name": "ask_question",
+          "content": "{\"error\":\"The user did not answer. Do not assume an answer: make a reasonable choice and say so, or stop and report what you need.\"}",
+          "is_error": true
+        }
+      ],
+      "ts": 1796896033844
+    },
+    "disconnectedResult": {
+      "id": "msg_I-0qRJCa",
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_ask_c5j06y",
+          "name": "ask_question",
+          "content": "{\"error\":\"The app running this task disconnected before it could respond. Reopen the task to continue.\"}",
+          "is_error": true
+        }
+      ],
+      "ts": 1796896033768
+    }
+  },
+  "attachments": {
+    "runStart": {
+      "mode": "act",
+      "timeoutSeconds": 120,
+      "prompt": "ATTACH: what did I send?",
+      "attachments": {
+        "userImages": [
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+        ],
+        "userFiles": [
+          "/workspace/.cosyncing/inbox/note.txt"
+        ]
+      }
+    },
+    "messages": [
+      {
+        "id": "a1418ba5-7c45-4922-8c07-618c967b40bf",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<user_input mode=\"act\">ATTACH: what did I send?</user_input>"
+          },
+          {
+            "type": "image",
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+            "mediaType": "image/png"
+          },
+          {
+            "type": "file",
+            "path": "/workspace/.cosyncing/inbox/note.txt",
+            "content": "fixture note line one\nline two\n"
+          }
+        ],
+        "ts": 1796896033910
+      },
+      {
+        "id": "msg_m2hHqiBP",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "SEEN"
+          }
+        ],
+        "ts": 1796896033924,
+        "modelInfo": {
+          "id": "gpt-4o",
+          "provider": "openai-compatible"
+        },
+        "metrics": {
+          "inputTokens": 8,
+          "outputTokens": 4,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      },
+      {
+        "id": "a813596d-d3bf-4147-95c9-2630a3110d9a",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<user_input mode=\"act\">ATTACH: and this binary?</user_input>"
+          },
+          {
+            "type": "file",
+            "path": "/workspace/.cosyncing/inbox/blob.bin",
+            "content": "Error fetching content: Cannot read binary file into context."
+          }
+        ],
+        "ts": 1796896033947
+      },
+      {
+        "id": "msg_9SW7v90z",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "SEEN"
+          }
+        ],
+        "ts": 1796896033958,
+        "modelInfo": {
+          "id": "gpt-4o",
+          "provider": "openai-compatible"
+        },
+        "metrics": {
+          "inputTokens": 8,
+          "outputTokens": 4,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      },
+      {
+        "id": "e0771fac-277b-4593-93b9-4427ef1928b4",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": ""
+          },
+          {
+            "type": "image",
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+            "mediaType": "image/png"
+          }
+        ],
+        "ts": 1796896033984
+      },
+      {
+        "id": "msg_th2YvR63",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "SEEN"
+          }
+        ],
+        "ts": 1796896033990,
+        "modelInfo": {
+          "id": "gpt-4o",
+          "provider": "openai-compatible"
+        },
+        "metrics": {
+          "inputTokens": 8,
+          "outputTokens": 4,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      }
+    ]
+  },
+  "modelSwitch": {
+    "command": {
+      "sessionId": "1796896033880_gwcqx",
+      "updates": {
+        "providerId": "openai-compatible",
+        "modelId": "fixture-model-small"
+      }
+    },
+    "reply": {
+      "sessionId": "1796896033880_gwcqx",
+      "updated": true
+    },
+    "metaAfter": {
+      "provider": "openai-compatible",
+      "model": "fixture-model-small",
+      "metadataModel": "gpt-4o"
+    },
+    "messages": [
+      {
+        "id": "1053fe0e-eb79-4415-910c-5e60b535b72e",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<user_input mode=\"act\">SWITCH: hello</user_input>"
+          }
+        ],
+        "ts": 1796896034016
+      },
+      {
+        "id": "msg_moQ276DM",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "SEEN"
+          }
+        ],
+        "ts": 1796896034024,
+        "modelInfo": {
+          "id": "fixture-model-small",
+          "provider": "openai-compatible"
+        },
+        "metrics": {
+          "inputTokens": 8,
+          "outputTokens": 4,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      }
+    ]
+  }
+}

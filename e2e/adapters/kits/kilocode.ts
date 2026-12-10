@@ -57,7 +57,7 @@ export const kiloProfile: ConformanceProfile = {
     supportsLiveAttach: true,
     supportsCrossClientDriveSharing: true,
     supportsNativeArtifact: false,
-    supportsNativeFileInput: false,
+    supportsNativeFileInput: true,
     supportsModelSwitch: true,
     permissionGranularity: 'per-tool',
   },
@@ -79,7 +79,8 @@ export const kiloProfile: ConformanceProfile = {
   },
   catalog: {
     models: [`${KILO_PROVIDER}/model-a`, `${KILO_PROVIDER}/model-b`],
-    modes: [],
+    // A driven session's approval modes: Kilo's default asking, and its per-session allow-everything rule.
+    modes: ['default', 'auto-approve'],
     commands: ['stop'],
     stopCommand: 'stop',
     switchModel: { providerID: KILO_PROVIDER, modelID: 'model-b' },

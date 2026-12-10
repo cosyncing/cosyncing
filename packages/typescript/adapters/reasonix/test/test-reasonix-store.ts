@@ -44,6 +44,30 @@ const v261 = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures', 'reasonix
   transcriptVersions: Array<{ seq: number; renamed: boolean; text: string }>;
   wire: Record<string, { params?: { status?: { usage?: { cumulative?: unknown } } } }>;
 };
+/** Scrubbed 2026-12-10 sub-agent stores of 2.61.0 and 1.25.2 (an `/explore` run each). */
+interface CapturedSubagent {
+  ref: string;
+  transcript: string;
+  meta: string;
+  subagentMeta: string;
+  displayIndex: string;
+  eventIndex: string;
+  events: string;
+}
+const surface = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures', 'reasonix-surface-capture.json'), 'utf8')) as
+  Record<'v2.61.0' | 'v1.25.2', { subagent: CapturedSubagent }>;
+function writeCapturedSubagent(sessionsDir: string, files: CapturedSubagent): string {
+  const dir = join(sessionsDir, 'subagents');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${files.ref}.jsonl`), files.transcript);
+  writeFileSync(join(dir, `${files.ref}.jsonl.meta`), files.meta);
+  writeFileSync(join(dir, `${files.ref}.meta.json`), files.subagentMeta);
+  writeFileSync(join(dir, `${files.ref}.display-index.json`), files.displayIndex);
+  writeFileSync(join(dir, `${files.ref}.event-index.json`), files.eventIndex);
+  writeFileSync(join(dir, `${files.ref}.events.jsonl`), files.events);
+  return dir;
+}
+
 function writeCapturedSession(dir: string, id: string, files: CapturedSessionFiles): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${id}.jsonl`), files.transcript);
@@ -641,6 +665,75 @@ try {
     };
     check('2.61.0: a settlement that changes another display field than offset and length is still a rewrite',
       !accepted(beforeLines, display(beforeLines), turnChanged));
+  }
+  // Sub-agent transcripts (captured 2026-12-10): child rows of the session that ran them.
+  for (const version of ['v2.61.0', 'v1.25.2'] as const) {
+    const captured = surface[version].subagent;
+    const childMeta = JSON.parse(captured.subagentMeta) as { parentSession: string; workspaceRoot: string };
+    const childRoot = mkdtempSync(join(tmpdir(), 'cosyncing-reasonix-subagent-'));
+    try {
+      const sessions = join(childRoot, 'sessions');
+      const childDir = writeCapturedSubagent(sessions, captured);
+      const listed = await discoverReasonixStore({ root: childRoot });
+      const child = listed.find((session) => session.id === captured.ref);
+      check(`${version}: a captured sub-agent transcript is listed as a read-only child of the session that ran it`,
+        listed.length === 1
+          && child?.layout === 'subagent'
+          && child.parentSessionId === childMeta.parentSession
+          && child.cwd === childMeta.workspaceRoot
+          && child.model === 'fixture/fixture-model'
+          && child.status === 'idle'
+          && child.driveEligible === false
+          && child.currentMode === undefined
+          && child.title.length > 0,
+        JSON.stringify(child));
+      const read = child ? await readReasonixTranscript(child) : undefined;
+      check(`${version}: the sub-agent transcript reads at Reasonix's own display boundaries`,
+        read !== undefined
+          && read.issues.length === 0
+          && read.records.map((record) => record.role).join(',') === 'system,user,assistant'
+          && read.records[2]?.content === 'CAP_SUBAGENT_ANSWER',
+        JSON.stringify(read?.issues));
+      for (const [name, edit] of [
+        ['no parent session', (meta: Record<string, unknown>) => { delete meta.parentSession; }],
+        ['a parent id that is a path', (meta: Record<string, unknown>) => { meta.parentSession = '../elsewhere'; }],
+        ['another ref', (meta: Record<string, unknown>) => { meta.ref = 'sa_someone_else'; }],
+        ['an unknown status', (meta: Record<string, unknown>) => { meta.status = 'paused'; }],
+      ] as const) {
+        const meta = JSON.parse(captured.subagentMeta) as Record<string, unknown>;
+        edit(meta);
+        writeFileSync(join(childDir, `${captured.ref}.meta.json`), `${JSON.stringify(meta)}\n`);
+        check(`${version}: a sub-agent whose metadata has ${name} is not listed`,
+          !(await discoverReasonixStore({ root: childRoot })).some((session) => session.id === captured.ref));
+      }
+      rmSync(join(childDir, `${captured.ref}.meta.json`));
+      check(`${version}: a sub-agent transcript without its metadata is not listed`,
+        (await discoverReasonixStore({ root: childRoot })).length === 0);
+    } finally {
+      rmSync(childRoot, { recursive: true, force: true });
+    }
+  }
+  // 2.61.0 stores the two postures only a `--permission-mode` child offers; the row shows them.
+  {
+    const modeRoot = mkdtempSync(join(tmpdir(), 'cosyncing-reasonix-modes-'));
+    try {
+      const sessions = join(modeRoot, 'sessions');
+      for (const mode of ['readOnly', 'dontAsk', 'plan'] as const) {
+        const id = `mode-${mode}`;
+        sessionFixture(sessions, id, { acp: true });
+        const acpPath = join(sessions, `${id}.acp.json`);
+        const acp = JSON.parse(readFileSync(acpPath, 'utf8')) as Record<string, unknown>;
+        writeFileSync(acpPath, `${JSON.stringify({ ...acp, toolApprovalMode: mode })}\n`);
+      }
+      const byId = new Map((await discoverReasonixStore({ root: modeRoot })).map((session) => [session.id, session]));
+      check('2.61.0: a session saved in readOnly or dontAsk shows that mode; an unknown posture shows none',
+        byId.get('mode-readOnly')?.currentMode === 'readOnly'
+          && byId.get('mode-dontAsk')?.currentMode === 'dontAsk'
+          && byId.has('mode-plan') && byId.get('mode-plan')?.currentMode === undefined,
+        JSON.stringify([...byId.values()].map((session) => [session.id, session.currentMode])));
+    } finally {
+      rmSync(modeRoot, { recursive: true, force: true });
+    }
   }
   // Session cost: 2.61.0 states the currency. Only a complete USD estimate is a reportable cost.
   {

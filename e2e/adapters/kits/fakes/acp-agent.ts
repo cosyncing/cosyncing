@@ -329,7 +329,7 @@ function runFakeAgent(): void {
   const reasonixStore = (): TurnStore => {
     let mode = 'ask';
     let effort = 'auto';
-    const model = argValue('--model') ?? 'provider/model';
+    let model = argValue('--model') ?? 'provider/model';
     const pendingUsers = new Map<number, ReasonixRow>();
     // The measured v1.25.2 config surface: model, effort and tool approval.
     const configOptions = (): Json[] => [
@@ -369,13 +369,15 @@ function runFakeAgent(): void {
       },
       configure(configId, value, session) {
         if (configId === 'effort') effort = value;
-        if (configId !== 'tool_approval') return configOptions();
-        mode = value;
-        // The approval mode persists durably, as Reasonix does.
+        if (configId !== 'tool_approval' && configId !== 'model') return configOptions();
+        if (configId === 'tool_approval') mode = value;
+        else model = value;
+        // The approval mode and the model persist durably, as Reasonix does.
         const path = session && join(config.storeRoot, 'sessions', `${session.id}.acp.json`);
         if (path && existsSync(path)) {
           const acp = JSON.parse(readFileSync(path, 'utf8'));
-          acp.toolApprovalMode = value;
+          if (configId === 'tool_approval') acp.toolApprovalMode = value;
+          else acp.model = value;
           writeFileSync(path, `${JSON.stringify(acp)}\n`);
         }
         return configOptions();
@@ -394,13 +396,13 @@ function runFakeAgent(): void {
           ...readReasonixRows(config.storeRoot, session.id),
           ...(user ? [user] : []),
           reasonixAssistantRow(text),
-        ], { mode });
+        ], { mode, model });
       },
       complete(session, turn) {
         const user = pendingUsers.get(turn);
         pendingUsers.delete(turn);
         // A cancelled turn leaves its user row durable with no assistant row.
-        if (user) writeReasonixFiles(config.storeRoot, session, [...readReasonixRows(config.storeRoot, session.id), user], { mode });
+        if (user) writeReasonixFiles(config.storeRoot, session, [...readReasonixRows(config.storeRoot, session.id), user], { mode, model });
       },
       announceCommands(session) {
         send({ method: 'session/update', params: {

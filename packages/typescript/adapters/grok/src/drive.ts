@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   AcpClient,
   AcpRpcError,
@@ -13,6 +16,7 @@ import type {
   AgentMessage,
   CommandInput,
   CommandResult,
+  FileInput,
   HistorySourceIdentity,
   HistoryQuery,
   ModeOption,
@@ -22,12 +26,13 @@ import type {
   SessionInfo,
   SlashCommand,
 } from '@cosyncing/adapter-api';
-import { ControlRefusedError } from '@cosyncing/adapter-api';
+import { ControlRefusedError, PRODUCT_IDENTITY } from '@cosyncing/adapter-api';
 import {
   grokEventId,
   grokMessageKey,
   grokPromptId,
   grokTurnId,
+  isGrokAttachmentChunk,
   isGrokSessionUpdateMethod,
   mapGrokUpdate,
   turnPromptIds,
@@ -50,11 +55,17 @@ import {
 import { grokBinaryMatchesVerifiedVersion, grokChildEnv } from './version.ts';
 import { authenticateGrokClient } from './auth.ts';
 
+/** One ACP content block of a prompt: text, image, or `resource_link`. */
+export type GrokPromptBlock = { type: string; text?: string; [key: string]: unknown };
+
 export interface GrokAcpTransport {
   readonly alive: boolean;
   initialize?(): Promise<void>;
-  sessionPrompt(params: { sessionId: string; prompt: Array<{ type: string; text?: string }> }): Promise<AcpSessionPromptResult>;
+  sessionPrompt(params: { sessionId: string; prompt: GrokPromptBlock[] }): Promise<AcpSessionPromptResult>;
   sessionCancel(sessionId: string): void;
+  /** Send one Grok extension request through the child that is already running, or answer
+   *  `undefined` when none is: it never starts a child. */
+  extensionRequest?(method: string, params: Record<string, unknown>): Promise<unknown> | undefined;
   configure?(selection?: PromptInput['model'], permissionMode?: string): Promise<void>;
   listModels?(): Promise<ModelOption[]>;
   listCommands?(): Promise<SlashCommand[]>;
@@ -103,7 +114,20 @@ interface GrokLazyHooks {
   onModelResolved(model: NonNullable<SessionInfo['currentModel']>): void;
   /** Grok generated the session's title. */
   onTitle(title: string): void;
+  /** Grok asks the user questions (`_x.ai/ask_user_question`); resolves to the answer it takes. */
+  onQuestion(params: unknown): Promise<GrokQuestionAnswer>;
+  /** Grok withdrew a pending interaction, such as a question, when the turn ended. */
+  onInteractionResolved(toolCallId: string): void;
 }
+
+/**
+ * What Grok takes as the answer to `_x.ai/ask_user_question` (1.0.106, a 2026-12-10 capture):
+ * `accepted` with `answers` mapping each question's text to the picked label, a list of labels, or
+ * typed text; or `cancelled`, which Grok tells the model as "User declined to answer".
+ */
+export type GrokQuestionAnswer =
+  | { outcome: 'accepted'; answers: Record<string, string | string[]> }
+  | { outcome: 'cancelled' };
 
 /** Custom model ids kept per adapter, most recent last; a catalogue lists at most 256 models. */
 const GROK_CUSTOM_MODEL_ID_LIMIT = 256;
@@ -125,6 +149,8 @@ interface PendingPrompt {
   key: string;
   text: string;
   clientKey?: string;
+  /** Images sent with the prompt, counted on its row as Grok stores each one as its own chunk. */
+  imageCount?: number;
   byteFence: number;
   row: Extract<AgentMessage, { type: 'user-message' }>;
   terminal: boolean;
@@ -146,6 +172,11 @@ interface PendingPermission {
   resolve: (result: AcpRequestPermissionResult) => void;
 }
 
+interface PendingQuestion {
+  message: Extract<AgentMessage, { type: 'question-request' }>;
+  resolve: (answer: GrokQuestionAnswer) => void;
+}
+
 class GrokPromptCancelledBeforeDelivery extends Error {
   constructor() {
     super('Grok prompt was cancelled before native delivery.');
@@ -162,6 +193,11 @@ class GrokDurablePromptNotSettled extends Error {
 const MAX_PENDING_PROMPTS = 128;
 const MAX_PROMPT_ADMISSIONS = 256;
 const MAX_PENDING_PERMISSIONS = 64;
+const MAX_PENDING_QUESTIONS = 16;
+const MAX_QUESTIONS = 16;
+const MAX_QUESTION_OPTIONS = 64;
+const MAX_QUESTION_CHARS = 4_000;
+const MAX_PROMPT_ATTACHMENTS = 32;
 const MAX_NATIVE_PERMISSION_OPTIONS = 64;
 const MAX_PERMISSION_FIELD_CHARS = 512;
 const MAX_AVAILABLE_COMMANDS = 256;
@@ -236,6 +272,13 @@ export function parseGrokModelCatalog(value: unknown): ModelOption[] {
         }
       }
     }
+    // Grok's own window for this model, as its catalogue states it: `totalContextTokens` (1.0.92
+    // and 1.0.106 captures: 500000 for its hosted models, a custom model's `context_window`, or
+    // Grok's 200000 default for a custom model that sets none, which is the window it compacts by).
+    const window = meta?.totalContextTokens;
+    const contextWindow = typeof window === 'number' && Number.isSafeInteger(window) && window > 0
+      ? window
+      : undefined;
     return [{
       ...selection,
       label: raw.name,
@@ -244,6 +287,7 @@ export function parseGrokModelCatalog(value: unknown): ModelOption[] {
         : {}),
       ...(efforts.length > 0 ? { reasoningEfforts: efforts } : {}),
       ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
+      ...(contextWindow === undefined ? {} : { contextWindow }),
     }];
   });
 }
@@ -313,7 +357,7 @@ class LazyGrokAcpTransport implements GrokAcpTransport {
 
   async initialize(): Promise<void> { await this.ensureClient(); }
 
-  async sessionPrompt(params: { sessionId: string; prompt: Array<{ type: string; text?: string }> }): Promise<AcpSessionPromptResult> {
+  async sessionPrompt(params: { sessionId: string; prompt: GrokPromptBlock[] }): Promise<AcpSessionPromptResult> {
     const client = await this.ensureClient();
     this.prompting = true;
     try {
@@ -325,6 +369,10 @@ class LazyGrokAcpTransport implements GrokAcpTransport {
 
   sessionCancel(sessionId: string): void {
     if (this.client?.alive) this.client.sessionCancel(sessionId);
+  }
+
+  extensionRequest(method: string, params: Record<string, unknown>): Promise<unknown> | undefined {
+    return this.client?.alive ? this.client.request(method, params) : undefined;
   }
 
   async configure(selection?: PromptInput['model'], permissionMode?: string): Promise<void> {
@@ -426,6 +474,9 @@ class LazyGrokAcpTransport implements GrokAcpTransport {
             onPermissionRequest: (params) => this.hooks.onPermissionRequest(params),
             extensions: {
               xai: (event) => {
+                if (event.kind === 'request' && event.method === '_x.ai/ask_user_question') {
+                  return this.hooks.onQuestion(event.params);
+                }
                 if (event.kind === 'notification'
                   && (event.method === '_x.ai/session/update' || event.method === 'x.ai/session/update')
                   && isRecord(event.params)) {
@@ -596,6 +647,10 @@ class LazyGrokAcpTransport implements GrokAcpTransport {
   private acceptSessionNotification(params: unknown, from: AcpClient | undefined): void {
     if (!isRecord(params) || params.sessionId !== this.session.id || !isRecord(params.update)) return;
     const update = params.update;
+    if (update.sessionUpdate === 'interaction_resolved') {
+      if (typeof update.tool_call_id === 'string') this.hooks.onInteractionResolved(update.tool_call_id);
+      return;
+    }
     if (update.sessionUpdate === 'session_summary_generated') {
       const title = generatedTitle(update.session_summary);
       if (title) this.hooks.onTitle(title);
@@ -711,6 +766,7 @@ export class GrokDriveConnection extends GrokObserveConnection {
   private readonly transport: GrokAcpTransport;
   private readonly pendingPrompts: PendingPrompt[] = [];
   private readonly pendingPermissions = new Map<string, PendingPermission>();
+  private readonly pendingQuestions = new Map<string, PendingQuestion>();
   private readonly liveHandlers = new Set<(message: AgentMessage) => void>();
   /**
    * One row's reconciliation state, per `type:key`.
@@ -737,7 +793,7 @@ export class GrokDriveConnection extends GrokObserveConnection {
   private readonly onDemoteHook?: (connection: GrokDriveConnection) => void;
   private readonly onCloseHook?: (connection: GrokDriveConnection) => void;
   private readonly onConfigurationHook?: GrokDriveOpenOptions['onConfiguration'];
-  private readonly keepTitle: boolean;
+  private keepTitle: boolean;
   private readonly onHistoryBoundaryHook?: GrokDriveOpenOptions['onHistoryBoundary'];
   private readonly expectedHistoryBoundary?: HistorySourceIdentity;
   private turnChain: Promise<void> = Promise.resolve();
@@ -812,6 +868,9 @@ export class GrokDriveConnection extends GrokObserveConnection {
       onExit: (exit) => connection?.demote(`Grok ACP child exited (code ${String(exit.code)}, signal ${String(exit.signal)}).`),
       onModelResolved: (model) => connection?.acceptCurrentModel(model),
       onTitle: (title) => connection?.acceptGeneratedTitle(title),
+      onQuestion: (params) => connection?.requestQuestion(params)
+        ?? Promise.resolve({ outcome: 'cancelled' as const }),
+      onInteractionResolved: (toolCallId) => connection?.withdrawQuestion(toolCallId),
     });
     connection = new GrokDriveConnection(session, info, transport, options);
     try {
@@ -857,6 +916,7 @@ export class GrokDriveConnection extends GrokObserveConnection {
     return [
       ...this.pendingPrompts.map((entry) => entry.row),
       ...[...this.pendingPermissions.values()].map((entry) => entry.message),
+      ...[...this.pendingQuestions.values()].map((entry) => entry.message),
     ];
   }
 
@@ -905,9 +965,9 @@ export class GrokDriveConnection extends GrokObserveConnection {
 
   override async sendPrompt(input: PromptInput): Promise<void> {
     this.assertWritable('prompt');
-    if (input.images?.length || input.files?.length) {
-      throw new Error('Grok native file input is disabled until an ACP/store echo capture proves it.');
-    }
+    // Read before anything is queued: a file that cannot be sent refuses the prompt whole.
+    const attachments = this.promptAttachments(input);
+    const imageCount = attachments.filter((block) => block.type === 'image').length;
     if (this.pendingPrompts.length >= MAX_PENDING_PROMPTS) {
       throw new Error(`Grok Drive has ${MAX_PENDING_PROMPTS} pending prompts; refusing another.`);
     }
@@ -922,6 +982,7 @@ export class GrokDriveConnection extends GrokObserveConnection {
       key,
       queued: true,
       ...(input.clientMessageId ? { clientKey: input.clientMessageId } : {}),
+      ...(imageCount > 0 ? { imageCount } : {}),
     };
     const pending: PendingPrompt = {
       key,
@@ -930,6 +991,7 @@ export class GrokDriveConnection extends GrokObserveConnection {
       row,
       terminal: false,
       ...(input.clientMessageId ? { clientKey: input.clientMessageId } : {}),
+      ...(imageCount > 0 ? { imageCount } : {}),
     };
     this.pendingPrompts.push(pending);
     this.undeliveredPromptRows.add(key);
@@ -987,9 +1049,12 @@ export class GrokDriveConnection extends GrokObserveConnection {
         this.emitLive({ type: 'status', status: 'running' });
         let result: AcpSessionPromptResult;
         try {
+          // The text block always goes first, even empty: Grok stores it as the prompt's own chunk,
+          // which is how this connection recognises its prompt in the durable log, and stores no
+          // text chunk at all for a prompt that has none (a 2026-12-10 capture).
           result = await this.transport.sessionPrompt({
             sessionId: this.session.id,
-            prompt: [{ type: 'text', text: input.text }],
+            prompt: [{ type: 'text', text: input.text }, ...attachments],
           });
         } finally {
           this.nativePromptAnswers += 1;
@@ -1071,10 +1136,65 @@ export class GrokDriveConnection extends GrokObserveConnection {
     this.emitLive({ type: 'permission-resolved', requestId, decision });
   }
 
+  /**
+   * Answer the question Grok asked, in the shape it takes (see {@link GrokQuestionAnswer}): each
+   * question's text names the labels picked for it, or the text typed. Grok offers every question
+   * an "Other" choice, so a typed answer is accepted for any of them. A question left with no
+   * answer is left out.
+   */
+  async answerQuestion(requestId: string, answers: string[][]): Promise<void> {
+    this.assertWritable('question answer');
+    const pending = this.pendingQuestions.get(requestId);
+    if (!pending) throw new ControlRefusedError(`Grok question ${requestId} is not pending.`, 'request-not-pending');
+    const byQuestion: Record<string, string | string[]> = {};
+    const answered: string[][] = [];
+    pending.message.questions.forEach((question, index) => {
+      const row = (answers[index] ?? [])
+        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+        .slice(0, MAX_QUESTION_OPTIONS);
+      answered.push(row);
+      if (row.length === 0) return;
+      byQuestion[question.question] = question.multiple === true || row.length > 1 ? row : row[0]!;
+    });
+    this.pendingQuestions.delete(requestId);
+    pending.resolve({ outcome: 'accepted', answers: byQuestion });
+    this.emitLive({ type: 'question-resolved', requestId, answers: answered });
+  }
+
+  async rejectQuestion(requestId: string): Promise<void> {
+    this.assertWritable('question dismissal');
+    const pending = this.pendingQuestions.get(requestId);
+    if (!pending) throw new ControlRefusedError(`Grok question ${requestId} is not pending.`, 'request-not-pending');
+    this.pendingQuestions.delete(requestId);
+    pending.resolve({ outcome: 'cancelled' });
+    this.emitLive({ type: 'question-resolved', requestId });
+  }
+
+  /** Rename the session through the Grok child already running it, which keeps the title it holds
+   *  in memory and the one it stores in step. False when no child runs: the caller renames through
+   *  a child of its own. */
+  async renameNative(title: string): Promise<boolean> {
+    this.assertWritable('rename');
+    const answer = this.transport.extensionRequest?.('_x.ai/session/rename', { sessionId: this.session.id, title });
+    if (answer === undefined) return false;
+    await answer;
+    this.acceptManualTitle(title);
+    return true;
+  }
+
+  /** A title the user gave the session: shown now, and Grok's generated titles no longer replace it. */
+  acceptManualTitle(title: string): void {
+    this.keepTitle = true;
+    if (this.closedDrive || this.demoted || this.info.title === title) return;
+    this.info.title = title;
+    this.emitLive({ type: 'metadata-update', key: 'sessionInfo', value: { title } });
+  }
+
   cancel(): void {
     this.cancelGeneration += 1;
     try { if (this.transport.alive) this.transport.sessionCancel(this.session.id); } catch { /* resolver cleanup below */ }
     this.settlePermissions('external');
+    this.settleQuestions();
   }
 
   /**
@@ -1105,6 +1225,7 @@ export class GrokDriveConnection extends GrokObserveConnection {
     try { this.onDemoteHook?.(this); } catch { /* native shutdown remains authoritative */ }
     try { if (this.transport.alive) this.transport.sessionCancel(this.session.id); } catch { /* force-close below */ }
     this.settlePermissions('external');
+    this.settleQuestions();
     // Retained rather than fired and forgotten: `close()` below reports a
     // teardown, and it must be able to join the one already in flight instead
     // of returning while the force-kill is still outstanding.
@@ -1126,6 +1247,7 @@ export class GrokDriveConnection extends GrokObserveConnection {
     this.stopDeadline = undefined;
     this.cancelGeneration += 1;
     this.settlePermissions('external');
+    this.settleQuestions();
     try {
       await super.close();
     } finally {
@@ -1489,6 +1611,7 @@ export class GrokDriveConnection extends GrokObserveConnection {
         key: matchingPending.key,
         text,
         ...(matchingPending.clientKey ? { clientKey: matchingPending.clientKey } : {}),
+        ...(matchingPending.imageCount ? { imageCount: matchingPending.imageCount } : {}),
       };
       this.setClaimedEvent(nativeKey, claimed);
       this.applyCorrelation(messages, claimed);
@@ -1526,6 +1649,10 @@ export class GrokDriveConnection extends GrokObserveConnection {
       return;
     }
     const record: GrokUpdateRecord = { method, params };
+    // A prompt's attachment chunks and Grok's note that it dropped an image are rows with no key
+    // of their own, so publishing the live frame and then its durable line would show each twice.
+    // The durable tail publishes them, once.
+    if (isGrokAttachmentChunk(record) || params.update.sessionUpdate === 'image_dropped') return;
     // A physical JSONL line gives the fallback key its stable index. A live
     // frame does not, so mapping an id-less frame here would create a different
     // key from its later durable copy and could falsely classify our own echo
@@ -1612,6 +1739,7 @@ export class GrokDriveConnection extends GrokObserveConnection {
           key: claimed.key,
           text,
           ...(claimed.clientKey ? { clientKey: claimed.clientKey } : {}),
+          ...(claimed.imageCount ? { imageCount: claimed.imageCount } : {}),
         };
         this.setClaimedEvent(nativeKey, correlation);
       }
@@ -1640,6 +1768,7 @@ export class GrokDriveConnection extends GrokObserveConnection {
     user.key = correlation.key;
     user.queued = false;
     if (correlation.clientKey) user.clientKey = correlation.clientKey;
+    if (correlation.imageCount) user.imageCount = correlation.imageCount;
   }
 
   private requestPermission(params: AcpRequestPermissionParams): Promise<AcpRequestPermissionResult> {
@@ -1675,6 +1804,127 @@ export class GrokDriveConnection extends GrokObserveConnection {
       this.pendingPermissions.set(requestId, { message, optionIds, resolve });
       this.emitLive(message);
     });
+  }
+
+  /**
+   * Grok's `_x.ai/ask_user_question` request, as a question card (1.0.106, a 2026-12-10 capture:
+   * `{sessionId, toolCallId, questions: [{question, options: [{label, description, preview?}],
+   * multiSelect}], mode}`). The request stays open until the card is answered or dismissed, the
+   * turn is stopped, or Grok withdraws it; a request that cannot be shown is declined at once.
+   */
+  private requestQuestion(params: unknown): Promise<GrokQuestionAnswer> {
+    const declined = Promise.resolve({ outcome: 'cancelled' as const });
+    if (this.closedDrive || this.demoted || !this.transport.alive
+      || !isRecord(params) || params.sessionId !== this.session.id
+      || !Array.isArray(params.questions) || params.questions.length === 0
+      || params.questions.length > MAX_QUESTIONS) {
+      this.trace?.({ op: 'observe', detail: 'Grok question request declined: not for this writable session or not readable' });
+      return declined;
+    }
+    const questions: PendingQuestion['message']['questions'] = [];
+    for (const raw of params.questions) {
+      if (!isRecord(raw) || typeof raw.question !== 'string' || !raw.question.trim()
+        || raw.question.length > MAX_QUESTION_CHARS
+        || !Array.isArray(raw.options) || raw.options.length > MAX_QUESTION_OPTIONS) return declined;
+      const options: PendingQuestion['message']['questions'][number]['options'] = [];
+      for (const option of raw.options) {
+        if (!isRecord(option) || typeof option.label !== 'string' || !option.label.trim()
+          || option.label.length > MAX_QUESTION_CHARS) return declined;
+        options.push({
+          label: option.label,
+          ...(typeof option.description === 'string' && option.description.length <= MAX_QUESTION_CHARS
+            ? { description: option.description }
+            : {}),
+        });
+      }
+      questions.push({
+        question: raw.question,
+        options,
+        ...(raw.multiSelect === true || raw.multi_select === true ? { multiple: true } : {}),
+      });
+    }
+    const rawId = typeof params.toolCallId === 'string' ? params.toolCallId : undefined;
+    const requestId = rawId && rawId.length <= MAX_PERMISSION_FIELD_CHARS
+      ? rawId
+      : `grok-question:${++this.sequence}`;
+    if (this.pendingQuestions.has(requestId) || this.pendingQuestions.size >= MAX_PENDING_QUESTIONS) {
+      this.trace?.({ op: 'observe', detail: `duplicate or over-limit Grok question ${requestId} declined` });
+      return declined;
+    }
+    return new Promise((resolve) => {
+      const message: PendingQuestion['message'] = { type: 'question-request', requestId, questions };
+      this.pendingQuestions.set(requestId, { message, resolve });
+      this.emitLive(message);
+    });
+  }
+
+  /** Grok ended the interaction itself (`interaction_resolved`, sent when the turn is stopped). */
+  private withdrawQuestion(toolCallId: string): void {
+    const pending = this.pendingQuestions.get(toolCallId);
+    if (!pending) return;
+    this.pendingQuestions.delete(toolCallId);
+    pending.resolve({ outcome: 'cancelled' });
+    this.emitLive({ type: 'question-resolved', requestId: toolCallId });
+  }
+
+  private settleQuestions(): void {
+    for (const [requestId, pending] of this.pendingQuestions) {
+      pending.resolve({ outcome: 'cancelled' });
+      this.emitLive({ type: 'question-resolved', requestId });
+    }
+    this.pendingQuestions.clear();
+  }
+
+  /**
+   * The prompt's images and files as ACP content blocks, after the text block.
+   *
+   * Grok advertises `promptCapabilities.image` and stores each block as its own durable chunk
+   * (1.0.106, a 2026-12-10 capture). An image goes inline (`image`, base64); Grok saves it with
+   * the session and passes it to the model, or says why it did not (`image_dropped`). Any other
+   * file goes as a `resource_link` to the copy the broker staged in the workspace inbox; Grok
+   * reads it and gives the model its contents with the prompt. Only the inbox may be named:
+   * a path from anywhere else is a client-supplied path and is refused.
+   */
+  private promptAttachments(input: PromptInput): GrokPromptBlock[] {
+    const blocks: GrokPromptBlock[] = [];
+    const count = (input.images?.length ?? 0) + (input.files?.length ?? 0);
+    if (count > MAX_PROMPT_ATTACHMENTS) {
+      throw new Error(`Grok Drive sends at most ${MAX_PROMPT_ATTACHMENTS} attachments with one prompt.`);
+    }
+    for (const image of input.images ?? []) {
+      if (typeof image.data !== 'string' || !image.data || !/^image\//iu.test(image.mimeType ?? '')) {
+        throw new Error('Grok Drive refused an image without base64 bytes and an image type.');
+      }
+      blocks.push({ type: 'image', mimeType: image.mimeType, data: image.data });
+    }
+    for (const file of input.files ?? []) {
+      blocks.push(this.fileBlock(file));
+    }
+    return blocks;
+  }
+
+  private fileBlock(file: FileInput): GrokPromptBlock {
+    const mimeType = typeof file.mimeType === 'string' ? file.mimeType.trim() : '';
+    if (!file.brokerPath) {
+      if (typeof file.data === 'string' && file.data && /^image\//iu.test(mimeType)) {
+        return { type: 'image', mimeType, data: file.data };
+      }
+      throw new Error(`Grok Drive needs the staged copy of ${file.name}; it takes no inline file bytes.`);
+    }
+    const inbox = resolve(this.session.cwd, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox');
+    const path = resolve(file.brokerPath);
+    if (dirname(path) !== inbox || !existsSync(path)) {
+      throw new Error('Grok Drive rejected an attachment path outside the workspace inbox.');
+    }
+    if (/^image\//iu.test(mimeType)) {
+      return { type: 'image', mimeType, data: readFileSync(path).toString('base64') };
+    }
+    return {
+      type: 'resource_link',
+      uri: pathToFileURL(path).href,
+      name: file.name,
+      ...(mimeType ? { mimeType } : {}),
+    };
   }
 
   private settlePermissions(decision: PermissionDecision | 'external'): void {

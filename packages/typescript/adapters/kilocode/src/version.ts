@@ -143,8 +143,8 @@ async function probeStanding(
   let standing: KiloVersionStanding = 'unreadable';
   try {
     const probe = await probeResolvedInvocation(invocation, ['--version'], {
-      // Applied HERE because this is the only place the adapter starts a kilo
-      // child outside the `kilo serve` descriptor. Wrapping the env handed to
+      // Applied HERE, and to `kilo export` (exportTranscript), the only places the
+      // adapter starts a kilo child outside the `kilo serve` descriptor. Wrapping the env handed to
       // `discoverKiloStore` LOOKED like suppression but was not: that env is
       // read only for `XDG_DATA_HOME`/`KILO_DATA_DIR` path resolution and
       // spawns nothing.

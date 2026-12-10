@@ -36,7 +36,7 @@ import { PRODUCT_IDENTITY } from '@cosyncing/adapter-api';
 import {
   DshDriveError,
   dshImageParts,
-  dshStagedImages,
+  dshStagedAttachments,
   parseDshCommandDescriptors,
   parseDshCommandExecution,
   parseDshModelGroups,
@@ -77,6 +77,7 @@ import {
   mapDshApproval,
   mapDshQuestion,
   dshModelSelection,
+  dshSubagentParent,
   type DshHistoryEntry,
   type DshPendingApproval,
   type DshPendingQuestion,
@@ -387,10 +388,11 @@ export interface DshRemoteHostLinkOptions {
 /**
  * The 0.2 write path for one session.
  *
- * Attachment validation is not reimplemented here. Prompt content comes from the
- * same two builders the qualified 0.1 driver uses, so a staged file that fails
- * the inbox/symlink/size/media check fails identically on both families, and a
- * rejected attachment still fails the WHOLE prompt rather than arriving short.
+ * Attachment validation is not reimplemented here. Staged files pass the same
+ * inbox/symlink/size trust boundary the qualified 0.1 driver uses, and images
+ * the same part builder, so a rejected attachment still fails the WHOLE prompt
+ * rather than arriving short. Unlike 0.1, a non-image is uploaded and named by
+ * a `file` part instead of being refused.
  */
 export class DshRemoteSessionChannel implements DshSessionChannel {
   readonly family = 'remote-0.2' as const;
@@ -406,6 +408,8 @@ export class DshRemoteSessionChannel implements DshSessionChannel {
     private readonly options: {
       newRequestId: () => string;
       pageMessages: number;
+      /** The parent of a subagent child, which addresses its history; see {@link dshSessionAddress}. */
+      parentSessionId?: string;
     },
   ) {}
 
@@ -457,6 +461,7 @@ export class DshRemoteSessionChannel implements DshSessionChannel {
     }
     const outcome = await this.link.call<unknown>('session/page', DshRemoteArgs.page({
       sessionId: request.sessionId,
+      ...(this.options.parentSessionId === undefined ? {} : { parentSessionId: this.options.parentSessionId }),
       throughSeq,
       beforeSeq: request.beforeSeq,
       maxMessages: Math.max(1, Math.min(request.maxMessages, this.options.pageMessages)),
@@ -467,14 +472,28 @@ export class DshRemoteSessionChannel implements DshSessionChannel {
   }
 
   async prompt(sessionId: string, input: Parameters<DshSessionChannel['prompt']>[1], options: DshPromptOptions = {}): Promise<void> {
-    const images = [
-      ...(input.images ?? []),
-      ...dshStagedImages(input.files ?? [], options.imageLimits, options.sessionCwd),
-    ];
-    const content: unknown[] = [
-      { type: 'text', text: input.text ?? '' },
-      ...dshImageParts(images, options.imageLimits),
-    ];
+    const staged = dshStagedAttachments(input.files ?? [], options.imageLimits, options.sessionCwd);
+    const direct = input.images ?? [];
+    // Every image is checked against the host's policy BEFORE any file is
+    // uploaded, so a refused image costs no upload and leaves no receipt behind.
+    const imageParts = dshImageParts(
+      [...direct, ...staged.flatMap((entry) => entry.kind === 'image' ? [entry] : [])],
+      options.imageLimits,
+    );
+    // Text first, then attachments in the order the user picked them. A file is
+    // uploaded verbatim and named by the receipt the upload minted; the host
+    // accepts a receipt once, for this session only, so nothing is cached.
+    const attachments: unknown[] = imageParts.slice(0, direct.length);
+    let nextImage = direct.length;
+    for (const entry of staged) {
+      if (entry.kind === 'image') {
+        attachments.push(imageParts[nextImage]);
+        nextImage += 1;
+        continue;
+      }
+      attachments.push({ type: 'file', receiptId: await this.uploadFile(sessionId, entry) });
+    }
+    const content: unknown[] = [{ type: 'text', text: input.text ?? '' }, ...attachments];
     // The prompt's own identity, minted HERE rather than reused from the carrier:
     // `session/prompt` requires a client `requestId`, and the envelope's rpcId
     // identifies THIS request, not the turn it started. They are different ids
@@ -494,6 +513,31 @@ export class DshRemoteSessionChannel implements DshSessionChannel {
       ...(options.clientTimeZone ? { clientTimeZone: options.clientTimeZone } : {}),
     }), { generationLoss: 'non-idempotent-write' });
     if (!outcome.ok) throw new DshDriveError('prompt', outcome.failure);
+  }
+
+  /**
+   * Upload one file and return its receipt.
+   *
+   * `non-idempotent-write`: an upload whose answer was lost may still have
+   * staged a receipt, and the host offers no route to withdraw one, so a
+   * receipt no prompt names is left to the host's own staging lifecycle.
+   */
+  private async uploadFile(sessionId: string, file: { data: string; name?: string }): Promise<string> {
+    const outcome = await this.link.call<unknown>('fileUploads/upload', DshRemoteArgs.uploadFile(sessionId, {
+      data: file.data,
+      ...(file.name === undefined ? {} : { name: file.name }),
+    }), { generationLoss: 'non-idempotent-write' });
+    if (!outcome.ok) throw new DshDriveError('file upload', outcome.failure);
+    const receiptId = optionalString(record(outcome.value)?.receiptId);
+    if (!receiptId) {
+      throw new DshDriveError('file upload', {
+        kind: 'transport',
+        reason: 'invalid-envelope',
+        retryable: false,
+        detail: 'fileUploads/upload returned no receipt',
+      });
+    }
+    return receiptId;
   }
 
   async models(): Promise<DshSessionModels> {
@@ -1185,6 +1229,29 @@ export class DshRemoteHostLink {
     return { sessionId, ...(agentPreset ? { agentPreset } : {}) };
   }
 
+  /**
+   * Fork a session at its latest completed turn. The host answers with only the
+   * new id; the new session is an ordinary one in the source's workspace.
+   * Captured on both 0.2 builds: a session with no completed turn answers
+   * `session/fork-unavailable`, and the error is returned as the host wrote it.
+   */
+  async forkSession(sessionId: string): Promise<{ sessionId: string }> {
+    const outcome = await this.call<unknown>('session/fork', DshRemoteArgs.fork(sessionId), {
+      generationLoss: 'non-idempotent-write',
+    });
+    if (!outcome.ok) throw new DshDriveError('session fork', outcome.failure);
+    const forked = optionalString(record(outcome.value)?.sessionId);
+    if (!forked) {
+      throw new DshDriveError('session fork', {
+        kind: 'transport',
+        reason: 'invalid-envelope',
+        retryable: false,
+        detail: 'session/fork returned no sessionId',
+      });
+    }
+    return { sessionId: forked };
+  }
+
   async renameSession(sessionId: string, title: string): Promise<string> {
     const outcome = await this.call<unknown>('session/rename', DshRemoteArgs.rename(sessionId, title), {
       generationLoss: 'non-idempotent-write',
@@ -1226,12 +1293,13 @@ export class DshRemoteHostLink {
    * Handing back a CACHED channel would let a replacement attach read history
    * through the superseded connection's snapshot.
    */
-  channel(sessionId: string): DshRemoteSessionChannel {
+  channel(sessionId: string, parentSessionId?: string): DshRemoteSessionChannel {
     return new DshRemoteSessionChannel(this, this.remote, sessionId, {
       // The native session deduplicates these against its durable user messages.
       // Its lifetime can span multiple broker processes and host-link instances.
       newRequestId: () => `cosyncing-${randomUUID()}`,
       pageMessages: this.pageMessages,
+      ...(parentSessionId === undefined ? {} : { parentSessionId }),
     });
   }
 
@@ -1438,7 +1506,12 @@ export class DshRemoteHostLink {
     if (runtime.withdrawn) return;
     const mux = this.mux;
     if (!mux || this.stopped) return;
-    const stream = mux.open('session/follow', { args: DshRemoteArgs.follow({ sessionId: runtime.connection.info.id, assistantStream: true }) });
+    const parentSessionId = dshSubagentParent(runtime.connection.info);
+    const stream = mux.open('session/follow', { args: DshRemoteArgs.follow({
+      sessionId: runtime.connection.info.id,
+      ...(parentSessionId === undefined ? {} : { parentSessionId }),
+      assistantStream: true,
+    }) });
     runtime.stream = stream;
     runtime.carrier = mux.generation;
     void this.readFollow(runtime, stream, mux.generation);

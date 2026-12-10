@@ -189,6 +189,47 @@ check('a turn whose assistant reported nothing publishes no counts',
     'u9',
   ) === undefined);
 
+// A prompt's attachments and an answered ask_question, as a Cline 3.0.76 Hub (core 0.2.2) persisted
+// them (fixture `cline-3.0.76-prompt-redacted.json`).
+{
+  const prompt076 = JSON.parse(readFileSync(new URL('./fixtures/cline-3.0.76-prompt-redacted.json', import.meta.url), 'utf8'));
+  const attached = mapClineTranscript(CLINE_FIXTURE_ID, prompt076.attachments.messages);
+  const attachedUsers = typed(attached, 'user-message');
+  const attachedFiles = typed(attached, 'event').filter((row) => row.name === CONTEXT_INJECTION_EVENT)
+    .map((row) => row.payload as { source?: string; body?: string });
+  check('an attachment prompt is one bubble with its image count, and an image-only prompt is still a bubble',
+    JSON.stringify(attachedUsers.map((row) => [row.text, row.imageCount ?? 0]))
+      === JSON.stringify([['ATTACH: what did I send?', 1], ['ATTACH: and this binary?', 0], ['', 1]]),
+    JSON.stringify(attachedUsers));
+  check('each attached file shows as the context the model received, path and content, never as unmapped',
+    JSON.stringify(attachedFiles.map((row) => [row.source, row.body])) === JSON.stringify([
+      ['Cline attached file', '/workspace/.cosyncing/inbox/note.txt\n\nfixture note line one\nline two\n'],
+      ['Cline attached file', '/workspace/.cosyncing/inbox/blob.bin\n\nError fetching content: Cannot read binary file into context.'],
+    ]),
+    JSON.stringify(attachedFiles));
+
+  const asked = prompt076.question.messages;
+  const askedRows = mapClineTranscript(CLINE_FIXTURE_ID, asked);
+  const hook = typed(askedRows, 'event').map((row) => row.payload as { source?: string; body?: string });
+  check('the context row Cline adds after an answered question is context, not a second prompt',
+    JSON.stringify(typed(askedRows, 'user-message').map((row) => row.text)) === JSON.stringify(['ASK_Q: ask me which colour.'])
+      && hook.length === 1 && hook[0]?.source === 'Cline hook context'
+      && hook[0].body === asked[3].content[0].text
+      && typed(askedRows, 'tool-result').some((row) => row.toolName === 'ask_question' && row.result === 'Blue'),
+    JSON.stringify(askedRows.map((row) => row.type)));
+  // Each assistant message reports the same captured counts, so the answer is told apart by
+  // inflating it: the hook row must not close the turn before it.
+  const counted = asked.map((message: Record<string, unknown>, index: number) => index === 4
+    ? { ...message, metrics: { inputTokens: 21, outputTokens: 5 } }
+    : message);
+  check('and the question turn reports the counts of its answer, after the hook row',
+    JSON.stringify(clineTurnTokens(counted, asked[0].id)) === JSON.stringify({ input: 21, output: 5 }),
+    JSON.stringify(clineTurnTokens(counted, asked[0].id)));
+  check('an interrupted question turn is anchored on the prompt, not on the hook row',
+    mapClineInterruptedTail({ id: CLINE_FIXTURE_ID, interrupted: true } as ClineStoredSession, asked.slice(0, 4))
+      ?.turnId === `cline:${CLINE_FIXTURE_ID}:turn:${asked[0].id}`);
+}
+
 const traces: string[] = [];
 const unknown = mapClineMessage({
   id: 'unknown-1', role: 'user', content: [{ type: 'future_block', text: 'must not become human' }],

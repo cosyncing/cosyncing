@@ -135,6 +135,7 @@ import {
   type ArtifactAuthorizationScope,
   type AuthorizedArtifactInteraction,
 } from '../artifacts/artifact-store.ts';
+import { SessionOutboxDispatcher } from '../artifacts/session-outbox.ts';
 import { buildDiffRefMessage, INLINE_DIFF_CAP } from '../sessions/diff-reference.ts';
 import { assertR2ActionsSafe, consumeConfirmNonce, deriveSessionRevision, getR2Action, issueConfirmNonce, r2ActionAvailable, r2EnabledActions, r2MaxBytes, reserveR2RateSlot } from '../security/r2-policy.ts';
 import { runTranscriptExport, sweepTranscriptExportWorkRoot, transcriptExportWorkRoot } from '../security/r2-export.ts';
@@ -1065,6 +1066,18 @@ registry.register(new GrokAdapter({
   recordStoredDriveBoundary: (info) => {
     safeRecordMetadata('mutate', () => sessionMetadata.recordAppHistoryBoundary(info));
   },
+  recordCreateTitleAlias: (info, title) => {
+    safeRecordMetadata('mutate', () => {
+      sessionMetadata.renameSession(info.tool, info.id, title);
+      return true;
+    });
+  },
+  recordAppForkedSession: (info) => {
+    safeRecordMetadata('create', () => {
+      sessionMetadata.recordAppCreatedSession(info);
+      return true;
+    });
+  },
 }));
 // Cline — default-profile parent/subagent Observe plus Create/Resume through
 // the isolated broker-owned Hub/profile.
@@ -1146,6 +1159,12 @@ registry.register(new KiloAdapter({
   recordStoredDriveBoundary: (info) => {
     safeRecordMetadata('mutate', () => sessionMetadata.recordAppHistoryBoundary(info));
   },
+  recordAppForkedSession: (info) => {
+    safeRecordMetadata('create', () => {
+      sessionMetadata.recordAppCreatedSession(info);
+      return true;
+    });
+  },
   isManagedHostOwned: async (identityKey) => {
     const record = managedHostOwners.read('kilo');
     if (record === null || record.evidence.port !== kiloManagedPort) return false;
@@ -1164,7 +1183,21 @@ registry.register(new KiloAdapter({
     safeRecordMetadata('mutate', () => sessionMetadata.recordCurrentModelHint(info));
   },
 }));
+// Exact-session file delivery for the agents with no delivery tool of their own: Claude Drive,
+// mod-synced Claude terminals, and Codex threads this broker configures. One dispatcher, one timer
+// while any capability is active; a file reaches only the Hub wrapper that publishes the very
+// connection its capability was issued to. A terminal's capability belongs to its mod registration,
+// and its files go to the seat the app has open on that session, waiting unread while none is.
+const sessionOutbox = new SessionOutboxDispatcher({
+  journalPath: join(setupStateHome(), 'session-outbox.json'),
+  deliver: (owner, file) => {
+    const target = claudeModService.sessionOutboxTarget(owner);
+    return target === null ? Promise.resolve('unowned' as const) : hub.deliverSessionOutboxFile(target ?? owner, file);
+  },
+  ready: (owner) => claudeModService.sessionOutboxTarget(owner) !== null,
+});
 registry.register(new CodexAdapter({
+  sessionOutbox,
   namingNow: () => attentionClock.now(),
   resolveProvisionalName: (info) => sessionMetadata.provisionalName(info),
   recordNativeName: (info, value, origin) => sessionMetadata.recordNativeName(info, value, origin),
@@ -1199,6 +1232,7 @@ registry.register(new CodexAdapter({
   ...(BUILD_INFO.packaged ? {} : { resumeProcessStopTimeoutMs: envNumber('COSYNCING_TEST_CODEX_RESUME_STOP_MS', 0) || undefined }),
 })); // Codex — observe (rollout-JSONL tail); resume is a later increment
 registry.register(new ClaudeAdapter({
+  sessionOutbox,
   // The mod registry, read per row. The adapter never opens the socket and never caches the
   // answer; it asks while it builds a row, which is the only way a roster row can say `live`
   // about a terminal that is still reporting and `observe` about one that stopped.
@@ -2210,6 +2244,8 @@ const claudeModService: ClaudeModService = new ClaudeModService({
     warn: (message) => console.warn(`${LOG_PREFIX} claude-mod ${message}`),
     info: (message) => console.log(`${LOG_PREFIX} claude-mod ${message}`),
   },
+  // Each interactive terminal's own delivery directory, carried on its register reply.
+  sessionOutbox,
 });
 /** Whether a Claude connection is a seat in a mod sync: one that can draw the mod's cards. */
 function isClaudeModSeat(conn: SessionConnection): boolean {
@@ -9838,6 +9874,8 @@ async function shutdownBroker(reason = 'requested'): Promise<void> {
         }
       }))),
     ]);
+    // After the Hub closed its connections: whatever capability is left is retired with its directory.
+    sessionOutbox.dispose();
 
     try {
       attentionService.dispose();

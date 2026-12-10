@@ -126,6 +126,48 @@ export function dshImageCount(content: unknown): number {
   return Array.isArray(content) ? content.filter((raw) => record(raw)?.type === 'image').length : 0;
 }
 
+/** Durable `file` blocks a user message carries (0.2 only; 0.1 has none). */
+export function dshFileCount(content: unknown): number {
+  return Array.isArray(content) ? content.filter((raw) => record(raw)?.type === 'file').length : 0;
+}
+
+/**
+ * The files a user message was sent with, as user-linked artifacts.
+ *
+ * 0.2 records each uploaded file as `{type:'file', attachment:{attachmentId,
+ * name, bytes}}` in the user message's content, the same in the queued inbox
+ * item and in the durable `user/message` (captured on 0.2.0-rc.2 and
+ * 0.2.2-rc.5). The host records no media type and serves no readback for a
+ * file, so the card carries the name and size it recorded and no preview.
+ *
+ * The attachment id is the sha256 of the bytes, so the same file sent twice is
+ * the same id; the artifact identity is the message and block position, which
+ * the queued item and its durable message share.
+ */
+export function dshUserFileArtifacts(
+  content: unknown,
+  messageId: string | undefined,
+  sessionId: string,
+): Extract<AgentMessage, { type: 'file-artifact' }>[] {
+  if (!messageId || !Array.isArray(content)) return [];
+  return content.flatMap((raw, index) => {
+    const block = record(raw); const ref = record(block?.attachment);
+    const id = optionalString(ref?.attachmentId);
+    if (block?.type !== 'file' || !id) return [];
+    const key = `dsh-file:${sessionId}:${messageId}:${index}`;
+    const bytes = optionalNumber(ref?.bytes);
+    return [{
+      type: 'file-artifact' as const,
+      path: key,
+      artifactKey: key,
+      name: optionalString(ref?.name) ?? 'file',
+      mimeType: 'application/octet-stream',
+      ...(bytes !== undefined && bytes >= 0 ? { size: bytes } : {}),
+      userMessageKey: dshMessageKey(sessionId, messageId),
+    }];
+  });
+}
+
 /**
  * Durable references are identities, never broker-local paths or bearer URLs.
  * `ref` is the log's own reference record, kept verbatim: 0.2.2 reads an image
@@ -432,6 +474,14 @@ export const DSH_TERMINAL_SYNC_IMPOSSIBLE = Object.freeze({
   reason: 'DeepSeek Harness has no terminal UI; sessions live on the dsh web host and are driven by RPC.',
 });
 
+/** Why a subagent child's row offers no Drive. Shown as the read-only reason. */
+export const DSH_SUBAGENT_DRIVE_REASON = 'This session is run by its parent DeepSeek Harness agent; it takes no prompts of its own.';
+
+/** The parent a subagent child is addressed through, or undefined for an ordinary session. */
+export function dshSubagentParent(info: Pick<SessionInfo, 'origin' | 'parentThreadId'>): string | undefined {
+  return info.origin === 'subagent' ? info.parentThreadId : undefined;
+}
+
 /**
  * Map one `session.list` row.
  *
@@ -461,7 +511,12 @@ export function mapDshSession(raw: DshSessionSummary, options: DshSessionMapOpti
   const selected = dshModelSelection(store.get('modelSelection'));
   const cwd = optionalString(raw.cwd);
   const updatedAt = optionalNumber(raw.updatedAt);
-  const driveSupported = options.driveSupported !== false;
+  // A subagent child is never drivable from here: its parent's run is its only
+  // writer, and the host refuses a prompt to it with `session/agent-busy`
+  // ("owned by subagent routing"). It stays readable through its parent's
+  // address, so the row is the existing read-only state rather than hidden.
+  const subagent = raw.origin === 'subagent';
+  const driveSupported = options.driveSupported !== false && !subagent;
   return {
     id,
     tool: DSH_TOOL_ID,
@@ -494,7 +549,7 @@ export function mapDshSession(raw: DshSessionSummary, options: DshSessionMapOpti
         // same reason. Declaring it here is what stops the app offering a
         // control whose only possible outcome is a refusal.
         handoffAvailable: false,
-        ...(driveSupported ? {} : { reason: 'dsh-host-unreachable' }),
+        ...(driveSupported ? {} : { reason: subagent ? DSH_SUBAGENT_DRIVE_REASON : 'dsh-host-unreachable' }),
       },
       terminalSync: DSH_TERMINAL_SYNC_IMPOSSIBLE,
     },
@@ -1183,7 +1238,8 @@ export function mapDshEvent(entry: DshHistoryEntry, state: DshMapState): AgentMe
       const source = record(data?.source);
       const text = dshContentText(data?.content);
       const imageCount = dshImageCount(data?.content);
-      if (!text && !(source?.kind === 'user' && imageCount)) return [];
+      const fileCount = dshFileCount(data?.content);
+      if (!text && !(source?.kind === 'user' && (imageCount || fileCount))) return [];
       if (source?.kind === 'user') {
         const rpcId = optionalString(source.rpcId);
         const clientKey = rpcId ? state.clientKeys.get(rpcId) : undefined;
@@ -1195,6 +1251,8 @@ export function mapDshEvent(entry: DshHistoryEntry, state: DshMapState): AgentMe
         // `run-summary` (keyed only by turnId) to the segment this row opens —
         // without it every dsh summary is dropped client-side.
         const turnId = state.openTurn?.turnId;
+        // A file-only prompt still gets its (empty-text) row, so the files sent
+        // with it have an owner to render under.
         return [{
           type: 'user-message',
           text,
@@ -1203,7 +1261,7 @@ export function mapDshEvent(entry: DshHistoryEntry, state: DshMapState): AgentMe
           sentAt: event.time,
           ...(turnId ? { turnId } : {}),
           ...(clientKey ? { clientKey } : {}),
-        }];
+        }, ...dshUserFileArtifacts(data?.content, messageId, state.sessionId)];
       }
       // A background child's settlement report is NEITHER a human bubble nor
       // injected context: `@deepseek-ai/dsh-subagent` delivers the runtime's own

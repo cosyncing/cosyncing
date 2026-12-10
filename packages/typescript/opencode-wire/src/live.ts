@@ -247,6 +247,22 @@ function tokensOf(info: any): AgentMessage | undefined {
   return Object.keys(message).length > 1 ? message : undefined;
 }
 
+/**
+ * Context in use after an assistant message's latest step, as Kilo's TUI computes it: input + output +
+ * reasoning + cache read + cache write. The buckets are disjoint and their sum equals the native
+ * `tokens.total` (captured on Kilo 7.8.40). No reading before the step's first output, when every
+ * bucket is still zero. It carries no window: the client measures it against the current model's
+ * catalog `contextWindow`.
+ */
+function contextUsageOf(info: any): AgentMessage | undefined {
+  const tokens = info?.tokens;
+  if (info?.role !== 'assistant' || !tokens || typeof tokens !== 'object' || !(Number(tokens.output) > 0)) return undefined;
+  const count = (value: unknown) => (Number.isFinite(value) && Number(value) > 0 ? Number(value) : 0);
+  const used = Math.round(count(tokens.input) + count(tokens.output) + count(tokens.reasoning)
+    + count(tokens.cache?.read) + count(tokens.cache?.write));
+  return used > 0 && Number.isSafeInteger(used) ? { type: 'metadata-update', key: 'contextUsage', value: { used } } : undefined;
+}
+
 function providerErrorMessage(error: any): string {
   return String(error?.data?.message ?? error?.message ?? 'Turn failed')
     .split(/\r?\n/u)[0]!
@@ -385,6 +401,7 @@ export class OpenCodeLiveConnection implements SessionConnection {
     const out: AgentMessage[] = [];
     const nativeUserIds: string[] = [];
     let historyModel: NonNullable<SessionInfo['currentModel']> | undefined;
+    let latestContext: AgentMessage | undefined;
     for (const row of raw) {
       const info = row?.info ?? {};
       historyModel = nativeModel(info) ?? historyModel;
@@ -434,7 +451,10 @@ export class OpenCodeLiveConnection implements SessionConnection {
       }
       const tokens = tokensOf(info);
       if (tokens) out.push(tokens);
+      latestContext = contextUsageOf(info) ?? latestContext;
     }
+    // One reading for the replayed transcript: the latest step's, as the live stream would have left it.
+    if (latestContext) out.push(latestContext);
     this.noteNativeModel(historyModel, 'history', modelGenerationAtStart);
     this.options.ownership?.reconcileHistory(nativeUserIds);
     if (this.options.dialect.permissions) {
@@ -828,6 +848,8 @@ export class OpenCodeLiveConnection implements SessionConnection {
       if (summary) this.emit(summary);
       const tokens = tokensOf(info);
       if (tokens) this.emit(tokens);
+      const context = contextUsageOf(info);
+      if (context) this.emit(context);
       if (info?.error) this.emitFailure(providerErrorMessage(info.error), 'message', id);
       return;
     }

@@ -71,17 +71,44 @@ the meter uses this order for the window instead:
 A session cosyncing only reads cannot see `CLAUDE_CODE_DISABLE_1M_CONTEXT`, so
 its meter can divide by 1M while Claude compacts at 200k.
 
-Direct agent-to-user file delivery is not currently available from a local
-Claude CLI/Drive session because that mode does not expose the native
-`SendUserFile` tool. cosyncing can render a `SendUserFile` record when one is
-already present in a Claude transcript, but the installed skill cannot create
-one.
+A local Claude CLI/Drive session does not expose the native `SendUserFile`
+tool. cosyncing can render a `SendUserFile` record when one is already present
+in a Claude transcript, but the installed skill cannot create one.
 
-Ask Claude to write the file into the workspace instead. A successful Write of a
-deliverable inside the session's own directory is surfaced as a downloadable
-file artifact on that session, bound to the write that produced it. Source
-churn, a write outside the session directory, and a write that failed all
-surface nothing. Do not use a shared `.cosyncing/outbox` directory.
+A session you drive from the app (created there, or taken over) can still send
+you a file. cosyncing starts its Claude process with `COSYNCING_SESSION_OUTBOX`
+set to a directory of its own,
+`<session folder>/.cosyncing/session-outbox/<random name>/`, and Claude's Bash
+commands inherit it. The installed cosyncing skill tells Claude to copy a
+finished file there (under a temporary dot name, then renamed); cosyncing takes
+it within a second or two, shows it on that session only, and removes it from
+the directory. Two sessions in the same folder get two unrelated directories,
+and a file is accepted only while the session that owns the directory is open
+in cosyncing. When the app connection closes, the directory is removed, so a
+late copy fails instead of reaching a later session. Links, folders and files
+over 64 MiB are discarded. cosyncing writes a `.gitignore` that ignores
+everything under `.cosyncing/session-outbox/`.
+
+A terminal session synced through the [cosyncing mod](claude-true-sync.md) gets
+a directory of its own too. When the mod registers an interactive terminal, the
+broker issues the directory and the mod puts it in `COSYNCING_SESSION_OUTBOX`
+for the commands Claude starts from then on. A file copied there goes to that
+session's tab in the app; while no app tab has the session open, it waits in the
+directory and arrives when one does. `/clear`, a resume and the end of the
+session clear the variable or replace it with the next session's directory, and
+the old directory is removed. Nothing is issued while true sync is switched off,
+or for a `claude -p` run. If your organization's managed settings stop a plugin
+from setting environment variables, the mod leaves the variable unset.
+
+A terminal session that is only read in Observe has no such directory, and
+Claude there leaves generated files in the workspace.
+
+Ask Claude to write the file into the workspace instead when no directory is
+available. A successful Write of a deliverable inside the session's own
+directory is surfaced as a downloadable file artifact on that session, bound to
+the write that produced it. Source churn, a write outside the session directory,
+and a write that failed all surface nothing. Do not use a shared
+`.cosyncing/outbox` directory.
 
 ## Code Mode
 

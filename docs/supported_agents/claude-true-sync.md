@@ -399,8 +399,12 @@ logged instead of being applied to something else.
 - It does not create a second writer on a session. While a mod is registered and
   reporting, Take over is refused for that session, because two writers on one
   transcript would fork its history.
-- It does not deliver files to you. A local Claude session still has no
-  agent-to-user file tool; see [Claude Code](claude-code.md).
+- It sets one environment variable and no other: `COSYNCING_SESSION_OUTBOX`,
+  the session's own delivery directory, which the broker issues when the mod
+  registers. Claude's Bash commands read it to hand you a file; the file goes to
+  this session's tab only, and waits while no tab has the session open. The mod
+  clears it at `/clear`, at a resume and at the end of the session, and a
+  refused registration leaves it empty. See [Claude Code](claude-code.md).
 - It does not touch Claude's own configuration beyond what Claude's install
   command records for the mod, and it installs nothing when you decline.
 - It does not read your prompt text into cosyncing's audit records. The approval

@@ -30,6 +30,7 @@ import {
   mapGrokUpdate,
   turnPromptIds,
   type GrokMapTrace,
+  type GrokSubagentTitles,
   type GrokUpdateEntry,
 } from './mapping.ts';
 import {
@@ -99,6 +100,8 @@ export interface GrokReplayCorrelation {
   key: string;
   text: string;
   clientKey?: string;
+  /** Images the app sent with this prompt; Grok stores each as its own chunk after the text. */
+  imageCount?: number;
 }
 
 type GrokReplayCorrelationHandler = (nativeKey: string, correlation: GrokReplayCorrelation) => void;
@@ -229,6 +232,8 @@ export class GrokObserveConnection implements SessionConnection {
   private entryCount = 0;
   private tailTurnUserKey: string | undefined;
   private readonly tailPromptUserKeys = new Map<string, string>();
+  /** Subagent names Grok gave at spawn, so a tailed `subagent_finished` keeps its card's title. */
+  private readonly subagentTitles: GrokSubagentTitles = new Map();
   private durablePrefix: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   private sourceId?: string;
   private appendPosition = 0;
@@ -292,7 +297,7 @@ export class GrokObserveConnection implements SessionConnection {
       this.emitHistoryReset();
     }
     this.onHistoryIntegrity(readIntegrity(snapshot.read));
-    const messages = mapGrokTranscript(this.session.id, snapshot.read.entries, this.trace);
+    const messages = mapGrokTranscript(this.session.id, snapshot.read.entries, this.trace, this.subagentTitles);
     this.onHistorySnapshot(snapshot.read.entries, messages, snapshot.read.byteLength);
     this.setTailCursor(snapshot.read, snapshot.identity);
     return snapshot.read;
@@ -622,6 +627,7 @@ export class GrokObserveConnection implements SessionConnection {
             sessionId: this.session.id,
             lineIndex: entry.lineIndex,
             trace: this.trace,
+            subagentTitles: this.subagentTitles,
             ...(drainPromptId === undefined ? {} : { turnPromptId: drainPromptId }),
             ...(tailUserKey === undefined ? {} : { turnUserMessageKey: tailUserKey }),
           });
@@ -700,6 +706,7 @@ export class GrokObserveConnection implements SessionConnection {
       message.key = correlation.key;
       message.queued = false;
       if (correlation.clientKey) message.clientKey = correlation.clientKey;
+      if (correlation.imageCount) message.imageCount = correlation.imageCount;
     }
     // A summary names the row that opened its turn, and replay names it by the
     // NATIVE key -- the one this method just rewrote out of existence. Left

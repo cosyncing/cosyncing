@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
  * R1c adapter evidence: LIVE OpenCode API discovery must carry a real parent/child relation all the
- * way into the roster, and the disk-only fallback must stay parent-only.
+ * way into the roster. Subagent rows are Observe-only, and the disk fill adds a subagent only when it
+ * is recent and its parent is listed too.
  *
  * This drives the REAL `OpenCodeAdapter.discoverSessions()` — not a re-implementation of its mapping
  * — against a stub `opencode serve` whose payloads use the shape a real OpenCode store emits:
@@ -28,8 +29,9 @@ function check(name: string, ok: boolean, detail = ''): void {
 }
 
 const WORKTREE = '/work/cosyncing';
-const now = 1_769_000_000_000;
-const row = (id: string, title: string, parentID?: string) => ({
+// Recent: subagent rows are listed only within the live pane's 7 days.
+const now = Date.now() - 60_000;
+const row = (id: string, title: string, parentID?: string, updated = now) => ({
   id,
   ...(parentID ? { parentID } : {}),
   projectID: 'be013a1e458995ddc9e1b5ac57e5aaccb770eaff',
@@ -37,7 +39,7 @@ const row = (id: string, title: string, parentID?: string) => ({
   slug: title.toLowerCase().replace(/\W+/g, '-'),
   title,
   version: '1.17.19',
-  time: { created: now - 60_000, updated: now },
+  time: { created: updated - 60_000, updated },
 });
 
 // A real live-API listing: one human parent plus two sub-agent children it spawned, and a second
@@ -48,15 +50,17 @@ const API_CHILD_B = row('ses_3d134f246ffezXSws7SQF0qVv6', 'Research API', API_PA
 const API_OTHER = row('ses_3d0f00112ffeQ2ZmnbW4rTc9kL', 'Unrelated work');
 const API_ROWS = [API_CHILD_A, API_PARENT, API_CHILD_B, API_OTHER]; // child-first on purpose
 
-// Disk-only rows the API never returns: one orphaned-projectID parent (must be added) and one of its
-// children (must NOT be bulk-added — that is the boundary R1c deliberately keeps).
+// Disk-only rows the API never returns: one orphaned-projectID parent (must be added), a recent child
+// of it (added under it), an old child of it and a child whose parent is gone (neither is added).
 const DISK_PARENT = row('ses_3d0aaa223ffeM7QwertyUio1p', 'Offline parent');
 const DISK_CHILD = row('ses_3d0bbb334ffeN8AsdfghJkl2q', 'Offline child', DISK_PARENT.id);
+const DISK_OLD_CHILD = row('ses_3d0ccc445ffeP9ZxcvbnmQw3r', 'Old offline child', DISK_PARENT.id, now - 8 * 24 * 3_600_000);
+const DISK_ORPHAN = row('ses_3d0ddd556ffeR1TyuiopAs4t', 'Orphaned child', 'ses_3d0eee667ffeS2GhjklZx5u');
 
 const dataDir = mkdtempSync(join(tmpdir(), 'oc-lineage-'));
 const sessionDir = join(dataDir, 'storage', 'session', DISK_PARENT.projectID);
 mkdirSync(sessionDir, { recursive: true });
-for (const s of [DISK_PARENT, DISK_CHILD]) {
+for (const s of [DISK_PARENT, DISK_CHILD, DISK_OLD_CHILD, DISK_ORPHAN]) {
   writeFileSync(join(sessionDir, `${s.id}.json`), JSON.stringify(s));
 }
 
@@ -119,9 +123,15 @@ check(
   `${parent?.tool}`,
 );
 check(
-  'API-sourced rows are live (they win over any disk copy)',
-  parent?.attachMode === 'live' && childA?.attachMode === 'live',
-  `${parent?.attachMode} / ${childA?.attachMode}`,
+  'an API-sourced parent is live (it wins over any disk copy)',
+  parent?.attachMode === 'live',
+  `${parent?.attachMode}`,
+);
+check(
+  'a subagent row is Observe-only: its parent\'s run is its only writer',
+  childA?.attachMode === 'observe' && childA?.control?.drive?.supported === false
+    && childA?.control?.terminalSync?.active === false && childA?.terminalSyncHint === undefined,
+  JSON.stringify({ attachMode: childA?.attachMode, drive: childA?.control?.drive }),
 );
 // Broker order is status-then-recency and may put a child first; nesting is the client's job, so the
 // adapter only has to keep the relation intact, which the checks above assert.
@@ -131,16 +141,25 @@ check(
   'API listing is deliberately child-first',
 );
 
-// The retained R1c boundary: disk augmentation adds top-level rows only.
 check(
   'a disk-only orphaned-projectID PARENT is still added to the roster',
   byId.has(DISK_PARENT.id),
   DISK_PARENT.id,
 );
 check(
-  'a disk-only CHILD is NOT bulk-added (historical children stay off the roster)',
-  !byId.has(DISK_CHILD.id),
+  'a recent disk-only CHILD of a listed parent is added under it, Observe-only',
+  byId.get(DISK_CHILD.id)?.parentThreadId === DISK_PARENT.id && byId.get(DISK_CHILD.id)?.attachMode === 'observe',
   `${DISK_CHILD.id} present=${byId.has(DISK_CHILD.id)}`,
+);
+check(
+  'an old CHILD, and one whose parent is not listed, stay off the roster',
+  !byId.has(DISK_OLD_CHILD.id) && !byId.has(DISK_ORPHAN.id),
+  `old=${byId.has(DISK_OLD_CHILD.id)} orphan=${byId.has(DISK_ORPHAN.id)}`,
+);
+check(
+  'a parent is listed before its subagents',
+  sessions.findIndex((s) => s.id === API_PARENT.id) < sessions.findIndex((s) => s.id === API_CHILD_A.id),
+  sessions.map((s) => s.id.slice(0, 12)).join(', '),
 );
 check(
   'the disk-only parent is observe-mode, not falsely advertised as live',

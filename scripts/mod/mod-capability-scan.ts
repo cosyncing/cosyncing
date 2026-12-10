@@ -133,6 +133,8 @@ export interface ScanOptions {
   intendedCalls: readonly string[];
   /** Environment names the mod may read. */
   intendedEnvReads: readonly string[];
+  /** Environment names the mod may set. Absent: none. */
+  intendedEnvWrites?: readonly string[];
   /** The one origin `$.http.fetch` may address. The socket carries the request, not the host. */
   fetchOrigin: string;
   /** The socket resolver's name; defaults to SOCKET_RESOLVER. */
@@ -150,7 +152,7 @@ export interface Inventory {
   hooks: string[];
   /** Literal names passed to `$.env.get`. */
   envReads: string[];
-  /** Literal names passed to `$.env.set`. Expected to stay empty. */
+  /** Literal names passed to `$.env.set`. Only the intended ones pass. */
   envWrites: string[];
   /** Stable refusals. Empty means the file is clean. */
   violations: string[];
@@ -1038,9 +1040,16 @@ export function scanModule(file: string, source: string, config: ScanOptions): I
       }
     }
     if (capability === '$.env.set') {
-      const name = constString(node.arguments[0]) ?? '<unreadable>';
-      envWrites.add(name);
-      fail('forbidden-capability', `${where} writes the environment (${name})`);
+      // A literal name, as for a read: a write the scan cannot name is a write nobody reviewed.
+      const argument = unwrapParens(node.arguments[0]);
+      const name = argument && ts.isStringLiteralLike(argument) ? argument.text : undefined;
+      if (node.arguments.length !== 2 || name === undefined || !ENV_NAME.test(name)) {
+        envWrites.add(name ?? '<unreadable>');
+        fail('env-write-not-literal', `${where} writes an environment name this scan cannot see`);
+      } else {
+        envWrites.add(name);
+        if (!(config.intendedEnvWrites ?? []).includes(name)) fail('unintended-env-write', `${where} writes ${name}, which the intended list does not name`);
+      }
     }
     if (capability === '$.http.fetch') checkFetch(node);
   }

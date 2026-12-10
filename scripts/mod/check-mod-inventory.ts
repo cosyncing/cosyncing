@@ -71,6 +71,13 @@ const INTENDED_CALLS = [
   // and never restarts, which is how a `cosy restart` used to kill sync in every open terminal.
   '$.clock.after',
   '$.env.get',
+  // Owner decision 2026-12-10: the session's own delivery directory, issued by the broker with
+  // each registration, is put in this process's environment so the model's Bash commands can hand
+  // the app a file (Claude starts those commands from this environment). One name only, see
+  // INTENDED_ENV_WRITES, set to the directory the register reply carried or cleared to ''. It can
+  // reach no other session: the directory is a per-registration capability the broker matches to
+  // that session's own seat, and a `/clear`, a resume or `session.end` clears or replaces it.
+  '$.env.set',
   '$.http.fetch',
   '$.prompt.submit',
   '$.session.append',
@@ -105,6 +112,11 @@ const INTENDED_ENV_READS = [
   'COSYNCING_HOME',
   'COSYNCING_SPAWNED',
   'HOME',
+].sort();
+
+/** The environment the mod sets: the delivery directory, nothing else. */
+const INTENDED_ENV_WRITES = [
+  'COSYNCING_SESSION_OUTBOX',
 ].sort();
 
 /** The hooks it registers, with the matchers that scope them. */
@@ -273,6 +285,7 @@ try {
   const scan = scanModule(REGISTER_JS, source, {
     intendedCalls: INTENDED_CALLS,
     intendedEnvReads: INTENDED_ENV_READS,
+    intendedEnvWrites: INTENDED_ENV_WRITES,
     fetchOrigin: INTENDED_FETCH_ORIGIN,
   });
 
@@ -296,7 +309,8 @@ try {
 
   check('the mod reads exactly the intended environment variables', JSON.stringify(scan.envReads) === JSON.stringify(INTENDED_ENV_READS),
     JSON.stringify(scan.envReads));
-  check('the mod writes no environment variable', scan.envWrites.length === 0, JSON.stringify(scan.envWrites));
+  check('the mod writes exactly the intended environment variables', JSON.stringify(scan.envWrites) === JSON.stringify(INTENDED_ENV_WRITES),
+    JSON.stringify(scan.envWrites));
 
   // The transport's one address and four routes, read from the same tree as the calls.
   check('the transport host is the pinned placeholder', topLevelConst(source, 'HOST') === INTENDED_FETCH_ORIGIN,
@@ -324,7 +338,7 @@ try {
       && stampedSource.includes('const STAMPED_SOCKET_PATH = "/srv/cosyncing-moved/claude-mod.sock";'),
     'stampClaudeModMarketplace replaced the empty stamp with an absolute path');
   const stamped = scanModule(join(ROOT, 'stamped-register.js'), stampedSource, {
-    intendedCalls: INTENDED_CALLS, intendedEnvReads: INTENDED_ENV_READS, fetchOrigin: INTENDED_FETCH_ORIGIN,
+    intendedCalls: INTENDED_CALLS, intendedEnvReads: INTENDED_ENV_READS, intendedEnvWrites: INTENDED_ENV_WRITES, fetchOrigin: INTENDED_FETCH_ORIGIN,
   });
   check('the setup-stamped copy of the mod stays inside its inventory',
     stamped.violations.length === 0 && stamped.syntaxErrors.length === 0
@@ -332,7 +346,7 @@ try {
     stamped.violations.join(' / ').slice(0, 400) || `calls ${stamped.calls.length}`);
 
   // The scan itself, against the rewrites that used to walk past it.
-  const scanOptions = { intendedCalls: INTENDED_CALLS, intendedEnvReads: INTENDED_ENV_READS, fetchOrigin: INTENDED_FETCH_ORIGIN };
+  const scanOptions = { intendedCalls: INTENDED_CALLS, intendedEnvReads: INTENDED_ENV_READS, intendedEnvWrites: INTENDED_ENV_WRITES, fetchOrigin: INTENDED_FETCH_ORIGIN };
   const clean = scanModule(join(ROOT, 'clean-fixture.js'), CLEAN_FIXTURE, scanOptions);
   check('the scan passes a mod that does nothing wrong', clean.violations.length === 0 && clean.syntaxErrors.length === 0,
     clean.violations.join(' / ').slice(0, 200));
@@ -464,7 +478,9 @@ try {
       const printedReads = (/\benv reads: (.+)/.exec(validateOut)?.[1] ?? '').split(',').map((part) => part.trim()).filter(Boolean).sort();
       check('the build prints the intended env reads', JSON.stringify(printedReads) === JSON.stringify(INTENDED_ENV_READS),
         printedReads.join(', '));
-      check('the build reports no env writes', /env writes: nothing/.test(validateOut), 'see `claude plugin validate`');
+      const printedWrites = (/\benv writes: (.+)/.exec(validateOut)?.[1] ?? '').split(',').map((part) => part.trim()).filter(Boolean).sort();
+      check('the build prints the intended env writes', JSON.stringify(printedWrites) === JSON.stringify(INTENDED_ENV_WRITES),
+        printedWrites.join(', ') || 'see `claude plugin validate`');
       check('the build validates the mod', /Validation passed/.test(validateOut), validateOut.split('\n').filter(Boolean).slice(-3).join(' / ').slice(0, 200));
       // Two readers of one file. When they disagree the build is right about what it loads, but
       // the disagreement is still the finding, so this compares the two answers directly.

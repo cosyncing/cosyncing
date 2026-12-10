@@ -89,9 +89,9 @@ export const SUPPORT_MATRIX_CLAIMS: SupportClaim[] = [
   claim('pi', 'F02', 'full', 'bridge extension'),
   claim('omp', 'F02', 'partial', 'bridge true-sync is physically proved for the measured version; reusable L3 TUI drift coverage remains outside the tracked matrix'),
   claim('reasonix', 'F02', 'n/a', 'broker-owned ACP has no terminal join; exact --resume session targeting is unpinned'),
-  claim('grok', 'F02', 'n/a', 'exact-id terminal resume is a separate handoff process; Grok exposes no measured live terminal-join channel'),
+  claim('grok', 'F02', 'n/a', 'a Grok session is held by one process; live sharing needs Grok\'s opt-in leader daemon, which the adapter does not use (--no-leader); exact-id terminal resume is a separate handoff'),
   claim('cline', 'F02', 'n/a', 'cline --id starts a separate handoff process; no measured channel joins that process to the broker-owned Hub Drive'),
-  claim('kilo', 'F02', 'n/a', 'the broker manages a dedicated authenticated loopback host on port 4097, but no exact-session terminal join has been captured'),
+  claim('kilo', 'F02', 'n/a', 'exact-session `kilo --session <id>` resume is a separate handoff process, offered when the managed serve is 7.5.16 or newer; no terminal-join channel exists'),
 
   // F03 prompt/queue/stop
   claim('claude', 'F03', 'full', 'Drive prompt/stop; a terminal session synced through the mod also takes prompt, steer and stop (F02)'),
@@ -124,7 +124,7 @@ export const SUPPORT_MATRIX_CLAIMS: SupportClaim[] = [
   claim('reasonix', 'F05', 'partial', 'ACP tool titles and bounded text results (live content text, stored rows) are preserved without path/diff enrichment'),
   claim('grok', 'F05', 'partial', 'ACP tool metadata, arguments, and bounded results are preserved without unmeasured path/diff promotion'),
   claim('cline', 'F05', 'partial', 'live Hub and stored tool identities, names, bounded payloads, and subagent activity render without guessed path/diff promotion'),
-  claim('kilo', 'F05', 'n/a', 'a synthetic shared-lineage mapper candidate exists, but no native Kilo tool part has been captured; tool identity, display, paths, and diffs remain unsupported'),
+  claim('kilo', 'F05', 'partial', 'captured bash/write/read/edit/glob/grep/todowrite/webfetch parts, identical on 7.4.23, 7.5.16 and 7.8.40, map with exit codes, paths, diffs and counts'),
 
   // F06 permissions
   claim('claude', 'F06', 'full', 'PreToolUse hooks and Drive; L3 app-answer exists'),
@@ -151,10 +151,10 @@ export const SUPPORT_MATRIX_CLAIMS: SupportClaim[] = [
   claim('opencode', 'F07', 'full', 'SSE/REST question channel'),
   claim('pi', 'F07', 'partial', 'resume/RPC select works; live bridge ask_user works; native TUI dialogs terminal-only'),
   claim('omp', 'F07', 'partial', 'resume/RPC select and 19.1.0 HTML forms work, and withdrawn forms close; live bridge ask_user works; native TUI dialogs terminal-only'),
-  claim('reasonix', 'F07', 'n/a', 'no measured ACP question request route; unknown requests fail closed'),
-  claim('grok', 'F07', 'n/a', 'no measured Grok ACP question request route; unknown requests fail closed'),
-  claim('cline', 'F07', 'n/a', 'no measured Cline snapshot block or hub route represents an actionable question request'),
-  claim('kilo', 'F07', 'n/a', 'no measured Kilo SQLite part or SDK route represents an actionable question request'),
+  claim('reasonix', 'F07', 'partial', 'captured ACP ask requests on 1.25.2 and 2.61.0 round-trip as single-choice question cards; multi-select and free text are not offered; a dismissal ends the turn natively'),
+  claim('grok', 'F07', 'partial', 'Drive answers the captured 1.0.106 _x.ai/ask_user_question (single choice, multi-select, typed answer, dismissal; Stop or Grok\'s withdrawal closes the card); Observe shows no question cards'),
+  claim('cline', 'F07', 'partial', 'sessions created on Hub core 0.2.1 or newer carry Cline\'s ask_question tool; its question and options open a question card that also takes typed text, the answer returns through capability.respond, and dismissal reaches Cline as its own did-not-answer tool error; Observe shows no question cards'),
+  claim('kilo', 'F07', 'partial', 'the captured 7.5.16 question tool becomes a question card, also when already waiting at attach; an answer or dismissal from the app reaches the waiting turn'),
 
   // F08 model/effort/mode display/override
   claim('claude', 'F08', 'full', 'display plus Drive overrides; hooks locked when not injectable'),
@@ -162,10 +162,10 @@ export const SUPPORT_MATRIX_CLAIMS: SupportClaim[] = [
   claim('opencode', 'F08', 'full', 'model/agent display and override'),
   claim('pi', 'F08', 'full', 'model/thinking display and override'),
   claim('omp', 'F08', 'full', 'model/thinking display and override'),
-  claim('reasonix', 'F08', 'partial', 'durable provider/model identity is displayed; existing-session model switch is unsupported'),
+  claim('reasonix', 'F08', 'full', 'provider/model identity; in-session switch through session/set_config_option on 1.25.2 and 2.61.0; effort levels for the running model; readOnly and dontAsk on 2.61.0'),
   claim('grok', 'F08', 'full', 'durable labels plus ACP model, effort, and mode selection survive create, relaunch, replay, and restart'),
-  claim('cline', 'F08', 'partial', 'durable labels plus configured provider/model and ask/auto/plan mode propagate at managed creation; per-turn switching remains disabled'),
-  claim('kilo', 'F08', 'partial', 'provider model labels and model selection propagate through create, live SSE, replay, and restart; Drive offers Kilo\'s primary agents and the next prompt names the chosen one; no measured permission-mode vocabulary exists'),
+  claim('cline', 'F08', 'partial', 'durable labels plus configured provider/model and ask/auto/plan mode propagate at managed creation; on Hub core 0.2.1 or newer a prompt may switch to another model the profile lists for the session\'s provider (session.update_connection); other providers and reasoning effort are not offered'),
+  claim('kilo', 'F08', 'partial', 'provider model labels and model selection propagate through create, live SSE, replay, and restart; Drive offers Kilo\'s primary agents and its per-session auto-approve rule as the permission mode, each applied with the next prompt; no create-time mode'),
 
   // F09 slash commands/skills/templates
   claim('claude', 'F09', 'partial', 'native command discovery; hooks cannot inject prompt commands'),
@@ -173,9 +173,9 @@ export const SUPPORT_MATRIX_CLAIMS: SupportClaim[] = [
   claim('opencode', 'F09', 'full', 'server command registry; documented TUI built-ins tracked separately'),
   claim('pi', 'F09', 'full', 'get_commands registry; TUI/RPC-only gaps tracked separately'),
   claim('omp', 'F09', 'full', 'get_available_commands registry; pinned native drift gate remains follow-up work', 'L2'),
-  claim('reasonix', 'F09', 'partial', 'protocol-shaped ACP command snapshots and prompt invocation; native payload/invocation capture remains a gap', 'L2'),
+  claim('reasonix', 'F09', 'partial', 'captured ACP command catalog and native /explore result on 2.61.0 and 1.25.2; 1.25.2 custom and MCP-prompt commands store their expansion and end Drive', 'L2'),
   claim('grok', 'F09', 'partial', 'ACP command catalogs and invocation ship on 1.0.13 or newer; native command breadth remains narrower than terminal documentation', 'L2'),
-  claim('cline', 'F09', 'n/a', 'rewritten snapshots and the measured Hub expose no slash-command registry; Drive advertises only its lifecycle Stop action'),
+  claim('cline', 'F09', 'n/a', 'the measured Hub answers prompt_commands.* with unsupported_command and lists no plugin commands; Drive advertises only its lifecycle Stop action'),
   claim('kilo', 'F09', 'n/a', 'the measured store exposes no command registry and Observe has no prompt-command path'),
 
   // F10 todo/task list
@@ -185,18 +185,18 @@ export const SUPPORT_MATRIX_CLAIMS: SupportClaim[] = [
   claim('pi', 'F10', 'n/a', 'no native todo tool'),
   claim('omp', 'F10', 'n/a', 'no mapped native todo tool'),
   claim('reasonix', 'F10', 'partial', 'ACP plan updates and stored todo_write calls map to one task panel; host-advanced steps are live-only; no mutation controls'),
-  claim('grok', 'F10', 'partial', 'measured task_completed snapshots map to native task-list state; mutation controls are not exposed'),
-  claim('cline', 'F10', 'n/a', 'no measured Cline snapshot block carries a native todo or task-list state'),
-  claim('kilo', 'F10', 'n/a', 'the shared mapper recognizes OpenCode-lineage todos, but no Kilo todo capture exists to advertise the feature'),
+  claim('grok', 'F10', 'partial', 'ACP plan updates from todo_write and task_completed snapshots map to native task-list state; Grok exposes no ACP route that changes todos'),
+  claim('cline', 'F10', 'n/a', 'Cline\'s tasks tool and Hub task.* commands manage workspace-wide tasks, not a per-session list; no session todo state exists'),
+  claim('kilo', 'F10', 'partial', 'captured todowrite parts map to task-list-state on 7.4.23, 7.5.16 and 7.8.40; no mutation controls'),
 
   // F11 subagents/workflows/activity
   claim('claude', 'F11', 'full', 'Task plus UltraCode/workflow activity'),
   claim('codex', 'F11', 'full', 'spawn/wait-derived subagents'),
-  claim('opencode', 'F11', 'partial', 'OpenCode 1 and foreground OpenCode 2 task/subagent progress; OpenCode 2.3 background subagents and shells are background rows while the parent reads idle, from job events on 2.4 and bounded job-list reads on 2.3, with no progress inside a running job'),
+  claim('opencode', 'F11', 'partial', 'OpenCode 1 and foreground OpenCode 2 task/subagent progress; subagent sessions are nested Observe-only roster rows (7 days, 32 per parent, parent listed) and OpenCode 1 parents answer their subagents\' permissions and questions; OpenCode 2.3 background subagents and shells are background rows while the parent reads idle, from job events on 2.4 and bounded job-list reads on 2.3, with no progress inside a running job'),
   claim('pi', 'F11', 'n/a', 'no native subagent/workflow concept'),
   claim('omp', 'F11', 'n/a', 'native subagent events are deliberately outside the v1 adapter'),
-  claim('reasonix', 'F11', 'n/a', 'subagent command exists, but no child-session store shape has been measured'),
-  claim('grok', 'F11', 'partial', 'measured background-task activity renders and exact native parent/child metadata publishes a linked child roster row; child sessions remain Observe-only'),
+  claim('reasonix', 'F11', 'partial', 'finished sub-agent transcripts are Observe-only child rows with origin subagent and parentThreadId (captured on 1.25.2 and 2.61.0); a running sub-agent lives only in Reasonix memory'),
+  claim('grok', 'F11', 'partial', 'background-task activity and subagent cards named by spawn description and type, with elapsed time and tool counts; exact native parent/child metadata publishes a linked child roster row; child sessions remain Observe-only'),
   claim('cline', 'F11', 'partial', 'spawn_agent activity and measured parent/subagent document identities render; team/workflow controls remain unsupported'),
   claim('kilo', 'F11', 'partial', 'a live-qualified native parent_id capture publishes linked child rows as Observe-only with no child writer controls'),
 
@@ -206,21 +206,21 @@ export const SUPPORT_MATRIX_CLAIMS: SupportClaim[] = [
   claim('opencode', 'F12', 'full', 'single and multi-file input'),
   claim('pi', 'F12', 'full', 'byte-exact inbox upload'),
   claim('omp', 'F12', 'full', 'byte-exact inbox upload'),
-  claim('reasonix', 'F12', 'n/a', 'native file and image input are disabled until an attachment echo is measured'),
-  claim('grok', 'F12', 'n/a', 'native file and image input are disabled until an ACP/store echo capture proves identity and replay'),
-  claim('cline', 'F12', 'n/a', 'native file and image input remain disabled until their exact durable attachment echo is captured'),
-  claim('kilo', 'F12', 'n/a', 'native file and image input remain disabled until an attachment echo and ownership route are captured'),
+  claim('reasonix', 'F12', 'partial', 'workspace-inbox files go as @ references whose stored echo is pinned on 1.25.2 and 2.61.0; the model reads them with its own tools; no inline images'),
+  claim('grok', 'F12', 'partial', 'images inline and staged workspace-inbox files as resource links; Grok stores one durable chunk per block and the prompt row counts its images (captured on 1.0.106 over raw ACP, not through the adapter)'),
+  claim('cline', 'F12', 'partial', 'on Hub core 0.2.1 or newer, PNG/JPEG/GIF/WebP files go as run.start images and other text files by workspace-inbox path; Cline persists both on the prompt\'s own row, which Drive matches exactly (captured on 3.0.75 and 3.0.76); binary non-image files are refused'),
+  claim('kilo', 'F12', 'partial', 'files are staged in the session\'s workspace inbox and named by path in the prompt text; Kilo stores that text verbatim and reads the files (captured on 7.4.23, 7.5.16 and 7.8.40)'),
 
   // F13 agent-to-user artifacts
-  claim('claude', 'F13', 'partial', 'maps native SendUserFile records and auto-surfaces its native Write of a deliverable file inside cwd; still partial because local CLI/Drive exposes no callable delivery tool'),
-  claim('codex', 'F13', 'n/a', 'no exact session-qualified delivery route; shared cwd outbox fails closed'),
+  claim('claude', 'F13', 'partial', 'maps native SendUserFile records, auto-surfaces its native Write of a deliverable file inside cwd, app-driven sessions deliver through a per-session outbox directory the broker launches Claude with, and mod-synced terminals through one their registration is issued and the mod sets with $.env.set; Observe-only terminal sessions have none'),
+  claim('codex', 'F13', 'partial', 'threads the broker creates or cold-loads deliver through a per-thread outbox directory set in that thread\'s own config; threads a terminal loaded have none, and the shared cwd outbox stays closed'),
   claim('opencode', 'F13', 'full', 'session-qualified send_file plus exact native write events'),
   claim('pi', 'F13', 'full', 'session-qualified bridge send-file route'),
   claim('omp', 'F13', 'full', 'session-qualified bridge send-file route'),
-  claim('reasonix', 'F13', 'n/a', 'no measured session-qualified artifact delivery route'),
-  claim('grok', 'F13', 'n/a', 'no measured session-qualified artifact delivery route'),
-  claim('cline', 'F13', 'n/a', 'no measured session-qualified artifact delivery block or callable route'),
-  claim('kilo', 'F13', 'n/a', 'no measured session-qualified artifact delivery part or callable route'),
+  claim('reasonix', 'F13', 'n/a', 'Reasonix ACP sends text only and has no artifact route'),
+  claim('grok', 'F13', 'n/a', 'none of the 24 tools Grok 1.0.106 lists sends a file to the user, and no session-qualified delivery route exists'),
+  claim('cline', 'F13', 'n/a', 'artifact.created is declared but never emitted by Hub core 0.2.2 and assistant.media carries only model-generated media; no session-qualified delivery route exists'),
+  claim('kilo', 'F13', 'partial', 'a native write of a deliverable inside cwd auto-surfaces; Kilo\'s send_file delivers to Kilo\'s own cloud, so no session-qualified delivery route exists'),
 
   // F14 lifecycle/history mutation
   claim('claude', 'F14', 'partial', 'resume/Drive/stop; fork/rename/export gaps'),
@@ -241,29 +241,29 @@ export const SUPPORT_MATRIX_CLAIMS: SupportClaim[] = [
   claim('omp', 'F14', 'partial', 'create/reload/quit/name/export covered; fork on omp 19.1.0 (bare fork copies the whole session), none on 17.4.2; clone is unavailable through RPC', undefined, {
     reviewedNativeVersions: { omp: '19.1.0' },
   }),
-  claim('reasonix', 'F14', 'partial', 'durable create/load/cancel and rewrite reset; rename, fork, and export are unsupported', undefined, {
-    reviewedNativeVersions: { reasonix: '1.25.2' },
+  claim('reasonix', 'F14', 'partial', 'durable create/load/cancel and rewrite reset; rename, fork, and export have no ACP method or CLI command', undefined, {
+    reviewedNativeVersions: { reasonix: '2.61.0' },
   }),
-  claim('grok', 'F14', 'partial', 'create, durable load, cancel, history reset, and exact-id terminal handoff ship; rename, fork, clone, and export are unsupported', undefined, {
-    reviewedNativeVersions: { grok: '1.0.13' },
+  claim('grok', 'F14', 'partial', 'create, durable load, cancel, history reset, exact-id terminal handoff, native rename of app-created sessions, and whole-session fork ship; clone (none) and export (Markdown only) are unsupported', undefined, {
+    reviewedNativeVersions: { grok: '1.0.106' },
   }),
-  claim('cline', 'F14', 'partial', 'managed create/resume/stop, Observe rewrite reset, native rename, and exact-id terminal handoff ship; replacement-Hub resume, fork, clone, and export are unsupported', undefined, {
-    reviewedNativeVersions: { cline: '3.0.75' },
+  claim('cline', 'F14', 'partial', 'managed create/resume/stop, Observe rewrite reset, native rename, and exact-id terminal handoff ship; replacement-Hub resume, fork, clone, and export are unsupported (session.fork is unsupported_command; session.restore needs a git checkpoint; cline history export starts the default Hub)', undefined, {
+    reviewedNativeVersions: { cline: '3.0.76' },
   }),
-  claim('kilo', 'F14', 'partial', 'create, live attach, cancel, native rename, and retained-history reset ship; terminal handoff, fork, clone, and export are unsupported', undefined, {
+  claim('kilo', 'F14', 'partial', 'create, live attach, cancel, native rename, retained-history reset, native fork (whole or before a message), `kilo export` JSON, and exact-session terminal handoff ship; clone is unsupported', undefined, {
     reviewedNativeVersions: { kilo: '7.4.23' },
   }),
 
   // F15 runtime/tokens/context/status
   claim('claude', 'F15', 'full', 'runtime/status/token display with hooks caveat'),
   claim('codex', 'F15', 'full', 'runtime/status; no fabricated token split'),
-  claim('opencode', 'F15', 'full', 'runtime/status/tokens; context meter follow-up'),
+  claim('opencode', 'F15', 'full', 'runtime/status/tokens plus per-step context used from native tokens over the catalog limit.context window'),
   claim('pi', 'F15', 'full', 'runtime/status/tokens plus exact native used/max context stats'),
   claim('omp', 'F15', 'full', 'runtime/status/tokens plus exact native used/max context stats'),
   claim('reasonix', 'F15', 'partial', 'assistant runtime, status, cumulative tokens, and cost map with monotonic partial-update merging; context used/max on 2.61.0 Drive only (ACP usage_update)'),
-  claim('grok', 'F15', 'partial', 'turn completion, status, per-turn tokens, run summaries, and aggregate context usage map without fabricated cumulative totals'),
-  claim('cline', 'F15', 'partial', 'live Hub status/tokens plus durable run summaries, cache-inclusive token metrics, and cost render without double-counting; no trustworthy context maximum exists'),
-  claim('kilo', 'F15', 'partial', 'live status, run summaries, model identity, cache-aware tokens, and cost render; no measured context used/max pair exists'),
+  claim('grok', 'F15', 'partial', 'turn completion, status, per-turn tokens, run summaries, and aggregate context usage map without fabricated cumulative totals; each model carries its totalContextTokens window'),
+  claim('cline', 'F15', 'partial', 'live Hub status/tokens plus durable run summaries, cache-inclusive token metrics, and cost render without double-counting; each model carries the contextWindow Cline\'s catalog states; no per-request resident usage exists, so there is no context meter'),
+  claim('kilo', 'F15', 'partial', 'live status, run summaries, model identity, cache-aware tokens, and cost render; per-step context used from native tokens over the catalog limit.context window'),
 
   // F16 security/auth/boundaries
   claim('claude', 'F16', 'full', 'hook path auth/data-loss hardening; broader read auth follow-up'),

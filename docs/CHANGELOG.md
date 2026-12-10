@@ -11,8 +11,67 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- A Claude Code session you drive from the app or sync through the cosyncing
+  mod, and a Codex thread cosyncing creates or opens in Drive, can now send you
+  a file. cosyncing gives that session a delivery folder of its own through
+  `COSYNCING_SESSION_OUTBOX`, the installed cosyncing skill tells the agent to
+  copy a finished file there, and the file appears on that session only. Two
+  sessions in one folder never see each other's files. A Drive session's folder
+  is removed when its app connection closes; a mod-synced terminal's folder
+  lasts as long as the session, and a file waits there until the app opens the
+  session. Other terminal sessions cosyncing did not start still leave files in
+  the workspace.
+- OpenCode subagent sessions are now listed under the session that started
+  them, in Observe only, as OpenCode's own terminal treats them: they cannot be
+  driven, forked or synced to a terminal. Subagents updated in the last 7 days
+  are listed, at most 32 per parent, while their parent is listed. With
+  OpenCode 1, a subagent's permission and question requests also appear on its
+  parent session, which shows as needing input until you answer them there.
+- OpenCode sessions now have a context meter. The window comes from OpenCode's
+  own model catalog and the context in use from the latest model step's tokens.
+  A model whose limit OpenCode does not know shows no meter.
+- Kilo Code sessions now show Kilo's tool calls: commands with their output
+  and exit code, file writes and edits with diffs, reads, searches, web fetches
+  and the to-do list. A driven Kilo Code session offers Default approvals and
+  Auto-approve as its permission mode, takes attached files, can be forked and
+  exported, and has a context meter. With Kilo Code 7.5.16 or newer it can be
+  handed to Kilo's terminal with `kilo --session <id>`.
+- A driven Grok Build session takes images and files with a prompt and shows
+  Grok's questions as cards you answer in the app. Sessions created in the app
+  can be renamed in Grok itself and forked, Grok's to-do list and named
+  subagent cards appear, and each Grok model carries its context window.
+- An open Reasonix session can switch model, takes attached files (as Reasonix
+  `@` references to the workspace inbox) and shows Reasonix's questions as cards
+  you answer in the app. Finished sub-agent runs appear as read-only child
+  sessions, and Reasonix 2.61.0 sessions also offer the Read only and Don't ask
+  approval modes.
+- In a driven Kimi Code session the mode picker offers Plan beside Kimi's three
+  approval modes. Plan turns on Kimi's plan mode, choosing an approval mode
+  turns it off, and plan mode ending when you approve the agent's plan shows in
+  the picker. Kimi Code models carry the context window Kimi's model catalog
+  states for them.
+- A DeepSeek Harness 0.2 session takes any file with a prompt, not only images.
+  cosyncing uploads it to the host unchanged, up to 64 MiB, and it shows as a
+  card under your message. The legacy 0.1.0-rc.6 contract still takes images
+  only. DeepSeek Harness 0.2 sessions can also be forked at their latest
+  completed turn.
+- Cline sessions created in the app take images and files, show Cline's
+  questions as cards you answer in the app, and can switch to another model of
+  the same provider between turns. These need Cline 3.0.75 or newer; an older
+  Cline refuses them with that reason. Each Cline model shows its context window
+  from Cline's catalog, and sessions written by Cline 3.0.76 are read in
+  Observe.
+
 ### Changed
 
+- Kimi Code's approval modes are labeled and grouped as Kimi describes them:
+  Always ask (`manual`), Ask when needed (`yolo`) and Never ask (`auto`).
+  `yolo` and `auto` were grouped the wrong way round.
+- An OpenCode 1 subagent session that the shared server listed was offered for
+  Drive. It is now Observe-only, and its requests are answered from its parent
+  session.
 - When `cosy update` or the Windows all-in-one installer (`install.ps1`) finds
   the desktop client running, it now asks what to do instead of stopping.
   **Retry** checks again after you quit the app. **Force quit the desktop
@@ -24,6 +83,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- A DeepSeek Harness subagent session listed under its parent now opens,
+  read-only. It is read through its parent and cannot be prompted or forked from
+  cosyncing.
+- On Reasonix 1.25.2, a slash command sent from the app no longer stops Drive.
+- The Kilo Code model list and Drive work again with Kilo Code 7.8, whose model
+  catalog is larger than 8 MB.
 - On Android, the status bar's clock and icons now match the app's light or
   dark appearance. In light mode they were white on a light background on
   screens without a top bar, such as the session list and open sessions. On

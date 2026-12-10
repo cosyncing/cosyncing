@@ -520,6 +520,7 @@ export default function (pi: ExtensionAPI) {
       reasoning: model.reasoning === true,
       thinking: model.thinking && typeof model.thinking === 'object' ? model.thinking : undefined,
       thinkingLevelMap: model.thinkingLevelMap && typeof model.thinkingLevelMap === 'object' ? model.thinkingLevelMap : undefined,
+      contextWindow: typeof model.contextWindow === 'number' && model.contextWindow > 0 ? model.contextWindow : undefined,
       ...(thinkingLevel ? { reasoningEffort: thinkingLevel } : {}),
     };
   };

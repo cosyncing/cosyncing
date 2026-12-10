@@ -360,6 +360,13 @@ export interface ModRegisterReply {
   peerPidAgrees: boolean;
   state: 'live' | 'observe';
   killSwitch: boolean;
+  /**
+   * This registration's own delivery directory, for the mod to put in `COSYNCING_SESSION_OUTBOX`
+   * (`$.env.set`), so the model's Bash commands in this terminal can hand the session a file.
+   * Absent when the broker issued none: no issuer wired, the kill switch on, a terminal that is
+   * not an interactive one, or a folder that cannot hold one. The mod clears the variable then.
+   */
+  sessionOutbox?: string;
 }
 
 export interface ModFailure {

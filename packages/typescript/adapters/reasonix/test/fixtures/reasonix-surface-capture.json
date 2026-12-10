@@ -1,0 +1,1311 @@
+{
+ "provenance": "captured reasonix 2.61.0 and 1.25.2 2026-12-10 (isolated REASONIX_HOME and OS home under bwrap; a scripted local OpenAI-compatible fixture model; raw ACP NDJSON and an adapter-driven run)",
+ "scrubbed": "same-length replacements of the capture, workspace and home paths and the host name in writer_id/parentTurn; system prompt bodies and the sub-agent context block replaced by equal-byte-length filler. Offsets, lengths and sizes are as Reasonix wrote them.",
+ "v2.61.0": {
+  "initialize": {
+   "protocolVersion": 1,
+   "agentCapabilities": {
+    "loadSession": true,
+    "sessionCapabilities": {
+     "list": {},
+     "resume": {},
+     "close": {},
+     "delete": {},
+     "additionalDirectories": {}
+    },
+    "promptCapabilities": {
+     "image": true,
+     "audio": false,
+     "embeddedContext": true
+    },
+    "mcpCapabilities": {
+     "http": true,
+     "sse": false
+    },
+    "_meta": {
+     "_reasonix.io/session/extension/submitForm": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/goal/pause": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/goal/resume": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/info": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/mcp/disconnect": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/mcp/reconnect": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/mcpServers": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/mcpStatus": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/mcpStatus_update": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/status": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/status_update": {
+      "schemaVersion": 1
+     },
+     "reasonix.io": {
+      "sessionSteer": {
+       "method": "_reasonix.io/session/steer"
+      },
+      "sessionInbox": {
+       "schemaVersion": 1,
+       "methods": {
+        "delete": "_reasonix.io/session/inbox/delete",
+        "enqueue": "_reasonix.io/session/inbox/enqueue",
+        "get": "_reasonix.io/session/inbox/get",
+        "list": "_reasonix.io/session/inbox/list",
+        "move": "_reasonix.io/session/inbox/move",
+        "refresh": "_reasonix.io/session/inbox/refresh",
+        "retry": "_reasonix.io/session/inbox/retry",
+        "setPaused": "_reasonix.io/session/inbox/setPaused",
+        "update": "_reasonix.io/session/inbox/update"
+       }
+      },
+      "sessionReloadExtensions": {
+       "method": "_reasonix.io/session/reloadExtensions"
+      },
+      "extensionSurface": {
+       "supported": true,
+       "schemaVersion": 1
+      }
+     }
+    }
+   },
+   "agentInfo": {
+    "name": "reasonix",
+    "version": "v2.61.0"
+   },
+   "authMethods": [
+    {
+     "id": "reasonix-setup",
+     "name": "Reasonix setup",
+     "description": "Configure Reasonix providers and credentials in a terminal",
+     "type": "terminal",
+     "args": [
+      "setup"
+     ]
+    }
+   ]
+  },
+  "sessionNewConfigOptions": [
+   {
+    "id": "model",
+    "name": "Model",
+    "category": "model",
+    "type": "select",
+    "currentValue": "fixture/fixture-model",
+    "options": [
+     {
+      "value": "fixture/fixture-model",
+      "name": "fixture/fixture-model",
+      "description": "fixture"
+     },
+     {
+      "value": "fixture/fixture-model-b",
+      "name": "fixture/fixture-model-b",
+      "description": "fixture"
+     },
+     {
+      "value": "fixturetwo/fixture-model-c",
+      "name": "fixturetwo/fixture-model-c",
+      "description": "fixturetwo"
+     }
+    ]
+   },
+   {
+    "id": "agent_preset",
+    "name": "Execution Setting",
+    "category": "agent_preset",
+    "type": "select",
+    "currentValue": "balanced",
+    "options": [
+     {
+      "value": "light",
+      "name": "Light",
+      "description": "Fast and reliable: on-demand capabilities, targeted verification"
+     },
+     {
+      "value": "balanced",
+      "name": "Balanced",
+      "description": "Adaptive planning and risk-tiered verification"
+     },
+     {
+      "value": "delivery",
+      "name": "Delivery",
+      "description": "Evidence closed-loop: full acceptance, verification, independent review"
+     }
+    ]
+   },
+   {
+    "id": "work_mode",
+    "name": "Work Mode (deprecated)",
+    "category": "work_mode",
+    "type": "select",
+    "currentValue": "balanced",
+    "options": [
+     {
+      "value": "economy",
+      "name": "Economy",
+      "description": "Deprecated alias for light"
+     },
+     {
+      "value": "balanced",
+      "name": "Balanced",
+      "description": "Deprecated alias for balanced"
+     },
+     {
+      "value": "delivery",
+      "name": "Delivery",
+      "description": "Deprecated alias for delivery"
+     }
+    ]
+   },
+   {
+    "id": "tool_approval",
+    "name": "Tool Approval",
+    "category": "tool_approval",
+    "type": "select",
+    "currentValue": "ask",
+    "options": [
+     {
+      "value": "ask",
+      "name": "Ask",
+      "description": "Ask before permission-gated tool calls"
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Follow configured permission rules without fallback prompts"
+     },
+     {
+      "value": "yolo",
+      "name": "Yolo",
+      "description": "Approve tool calls except protected decisions"
+     }
+    ]
+   },
+   {
+    "id": "agent_composition",
+    "name": "Agent composition",
+    "description": "Choose a composition before the first prompt. Models are configured independently.",
+    "category": "agent_composition",
+    "type": "select",
+    "currentValue": "builtin:general",
+    "options": [
+     {
+      "value": "builtin:general",
+      "name": "日常搭档",
+      "description": "写代码、查资料、理清思路，和你一起把事情做好。沿用你的工具与配置，按需检索、编辑和运行。"
+     },
+     {
+      "value": "builtin:minimal",
+      "name": "轻装搭档",
+      "description": "带上终端和看图工具，轻装开工。和你一起处理小任务、快速试验，也方便对比模型表现。"
+     }
+    ]
+   }
+  ],
+  "modelSwitch": {
+   "request": {
+    "sessionId": "0af46b11-3af8-4cc4-a68a-63a9fde58c45",
+    "configId": "model",
+    "value": "fixture/fixture-model-b"
+   },
+   "configOptions": [
+    {
+     "id": "model",
+     "name": "Model",
+     "category": "model",
+     "type": "select",
+     "currentValue": "fixture/fixture-model-b",
+     "options": [
+      {
+       "value": "fixture/fixture-model",
+       "name": "fixture/fixture-model",
+       "description": "fixture"
+      },
+      {
+       "value": "fixture/fixture-model-b",
+       "name": "fixture/fixture-model-b",
+       "description": "fixture"
+      },
+      {
+       "value": "fixturetwo/fixture-model-c",
+       "name": "fixturetwo/fixture-model-c",
+       "description": "fixturetwo"
+      }
+     ]
+    },
+    {
+     "id": "agent_preset",
+     "name": "Execution Setting",
+     "category": "agent_preset",
+     "type": "select",
+     "currentValue": "balanced",
+     "options": [
+      {
+       "value": "light",
+       "name": "Light",
+       "description": "Fast and reliable: on-demand capabilities, targeted verification"
+      },
+      {
+       "value": "balanced",
+       "name": "Balanced",
+       "description": "Adaptive planning and risk-tiered verification"
+      },
+      {
+       "value": "delivery",
+       "name": "Delivery",
+       "description": "Evidence closed-loop: full acceptance, verification, independent review"
+      }
+     ]
+    },
+    {
+     "id": "work_mode",
+     "name": "Work Mode (deprecated)",
+     "category": "work_mode",
+     "type": "select",
+     "currentValue": "balanced",
+     "options": [
+      {
+       "value": "economy",
+       "name": "Economy",
+       "description": "Deprecated alias for light"
+      },
+      {
+       "value": "balanced",
+       "name": "Balanced",
+       "description": "Deprecated alias for balanced"
+      },
+      {
+       "value": "delivery",
+       "name": "Delivery",
+       "description": "Deprecated alias for delivery"
+      }
+     ]
+    },
+    {
+     "id": "agent_composition",
+     "name": "Agent composition",
+     "description": "Choose a composition before the first prompt. Models are configured independently.",
+     "category": "agent_composition",
+     "type": "select",
+     "currentValue": "builtin:general",
+     "options": [
+      {
+       "value": "builtin:general",
+       "name": "日常搭档",
+       "description": "写代码、查资料、理清思路，和你一起把事情做好。沿用你的工具与配置，按需检索、编辑和运行。"
+      },
+      {
+       "value": "builtin:minimal",
+       "name": "轻装搭档",
+       "description": "带上终端和看图工具，轻装开工。和你一起处理小任务、快速试验，也方便对比模型表现。"
+      }
+     ]
+    },
+    {
+     "id": "tool_approval",
+     "name": "Tool Approval",
+     "category": "tool_approval",
+     "type": "select",
+     "currentValue": "ask",
+     "options": [
+      {
+       "value": "ask",
+       "name": "Ask",
+       "description": "Ask before permission-gated tool calls"
+      },
+      {
+       "value": "auto",
+       "name": "Auto",
+       "description": "Follow configured permission rules without fallback prompts"
+      },
+      {
+       "value": "yolo",
+       "name": "Yolo",
+       "description": "Approve tool calls except protected decisions"
+      }
+     ]
+    }
+   ]
+  },
+  "readOnlyWithoutCeiling": {
+   "code": -32602,
+   "message": "session/set_config_option: invalid value readOnly for tool_approval"
+  },
+  "ask": {
+   "requests": [
+    {
+     "sessionId": "8e987a7d-34aa-4715-b57a-3b260bc02b1a",
+     "toolCall": {
+      "toolCallId": "ask-5aea5204-1-q1",
+      "title": "Which library should the probe use?",
+      "kind": "other",
+      "status": "pending",
+      "content": [
+       {
+        "type": "content",
+        "content": {
+         "type": "text",
+         "text": "Library"
+        }
+       }
+      ],
+      "rawInput": {
+       "id": "q1",
+       "multi": false,
+       "options": [
+        {
+         "Label": "Alpha",
+         "Description": "The first path"
+        },
+        {
+         "Label": "Beta",
+         "Description": "The second path"
+        }
+       ],
+       "question": "Which library should the probe use?"
+      }
+     },
+     "options": [
+      {
+       "optionId": "q1:1",
+       "name": "Alpha - The first path",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q1:2",
+       "name": "Beta - The second path",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q1:cancel",
+       "name": "Cancel",
+       "kind": "reject_once"
+      }
+     ]
+    },
+    {
+     "sessionId": "8e987a7d-34aa-4715-b57a-3b260bc02b1a",
+     "toolCall": {
+      "toolCallId": "ask-5aea5204-1-q2",
+      "title": "How wide should the change be?",
+      "kind": "other",
+      "status": "pending",
+      "content": [
+       {
+        "type": "content",
+        "content": {
+         "type": "text",
+         "text": "Scope"
+        }
+       }
+      ],
+      "rawInput": {
+       "id": "q2",
+       "multi": false,
+       "options": [
+        {
+         "Label": "Narrow",
+         "Description": ""
+        },
+        {
+         "Label": "Wide",
+         "Description": "Touch every caller"
+        }
+       ],
+       "question": "How wide should the change be?"
+      }
+     },
+     "options": [
+      {
+       "optionId": "q2:1",
+       "name": "Narrow",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q2:2",
+       "name": "Wide - Touch every caller",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q2:cancel",
+       "name": "Cancel",
+       "kind": "reject_once"
+      }
+     ]
+    },
+    {
+     "sessionId": "8e987a7d-34aa-4715-b57a-3b260bc02b1a",
+     "toolCall": {
+      "toolCallId": "ask-5aea5204-2-q1",
+      "title": "Will this question be cancelled?",
+      "kind": "other",
+      "status": "pending",
+      "content": [
+       {
+        "type": "content",
+        "content": {
+         "type": "text",
+         "text": "Cancel me"
+        }
+       }
+      ],
+      "rawInput": {
+       "id": "q1",
+       "multi": false,
+       "options": [
+        {
+         "Label": "Yes",
+         "Description": ""
+        },
+        {
+         "Label": "No",
+         "Description": ""
+        }
+       ],
+       "question": "Will this question be cancelled?"
+      }
+     },
+     "options": [
+      {
+       "optionId": "q1:1",
+       "name": "Yes",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q1:2",
+       "name": "No",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q1:cancel",
+       "name": "Cancel",
+       "kind": "reject_once"
+      }
+     ]
+    }
+   ],
+   "answers": [
+    {
+     "outcome": {
+      "outcome": "selected",
+      "optionId": "q1:2"
+     }
+    },
+    {
+     "outcome": {
+      "outcome": "selected",
+      "optionId": "q2:1"
+     }
+    },
+    {
+     "outcome": {
+      "outcome": "selected",
+      "optionId": "q1:cancel"
+     }
+    }
+   ],
+   "promptAnswers": [
+    {
+     "stopReason": "end_turn",
+     "_meta": {
+      "reasonix.io": {
+       "transcriptPath": "/reasonix-home_______________________________________________/sessions/8e987a7d-34aa-4715-b57a-3b260bc02b1a.jsonl"
+      }
+     }
+    },
+    {
+     "code": -32603,
+     "message": "context canceled",
+     "data": {
+      "code": "turn_failed"
+     }
+    }
+   ]
+  },
+  "availableCommands": {
+   "sessionUpdate": "available_commands_update",
+   "availableCommands": [
+    {
+     "name": "explore",
+     "description": "Explore the codebase in an isolated subagent — wide-net read-only investigation that returns one distilled answer. Best for: 'find all places that...', 'how does X work across the project', 'survey the code for Y'.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "init",
+     "description": "Bootstrap or refresh this project's AGENTS.md — analyze the codebase (structure, build/test commands, architecture, conventions) and write a concise memory file loaded into every future session. Inlined — runs in the main loop so you see and approve the write.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "install-capability",
+     "description": "Install or uninstall Reasonix MCP servers and skills from a URL, GitHub/raw file, local path/folder, .mcp.json, executable, or package name. Plans with install_source (op=install or op=uninstall) before applying, surfacing per-action riskLevel.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "locate",
+     "description": "Find where something lives in the codebase, fast — a read-only subagent that fires its searches in parallel within a few rounds and returns only file:line ranges with a one-line reason each. Best for: 'where is X defined / handled / configured', before reading or editing.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "reasonix-guide",
+     "description": "Troubleshoot and configure Reasonix capabilities: Skills (project/custom/global/builtin priority, discovery dirs), Commands (override order, /dir:file naming), Hooks (11 events, automatic project loading, matchers, timeouts), MCP (reasonix.toml + .mcp.json + plugin packages, auto_start), plugin packages (native/Codex/Claude manifests), and AGENTS.md / instruction docs. Use when the user asks how to configure, debug missing skills/commands/hooks/MCP/plugins, or diagnose capability loading.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "research",
+     "description": "Research a question by combining web_fetch + code reading in an isolated subagent. Best for: 'is X supported by lib Y', 'what's the canonical way to do Z', 'compare our impl against the spec'.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "review",
+     "description": "Review the pending changes (current branch diff by default) in an isolated subagent — flags correctness, security, missing tests, hidden behavior changes; reports a verdict + per-issue file:line. Read-only.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "security-review",
+     "description": "Security-focused review of the current branch diff in an isolated subagent — flags injection/authz/secrets/deserialization/path-traversal/crypto issues, severity-tagged. Read-only.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "test",
+     "description": "Run the project's test suite, diagnose failures, propose+apply fixes, re-run until green (or stop after 2 attempts on the same failure). Inlined — runs in the parent loop. Detects go/npm/pnpm/yarn/pytest/cargo.",
+     "input": {
+      "hint": "instructions"
+     }
+    }
+   ]
+  },
+  "commandRawContent": [
+   "/explore CAP_LOCATE where is cap-note.txt"
+  ],
+  "fileRawContents": [
+   "CAP_FILE summarize the attached note.\n\n@.cosyncing/inbox/cap-note.txt",
+   "CAP_FILE describe the attached picture.\n\n@.cosyncing/inbox/cap-pixel.png",
+   "CAP_FILE as a resource link",
+   "CAP_FILE as an image block\n\n@.reasonix/attachments/clipboard-20261210-171449.463502-000001.png",
+   "CAP_FILE as an embedded blob\n\n@.reasonix/attachments/clipboard-20261210-171449.523173-000002.txt"
+  ],
+  "adapterRawContents": [
+   "CAP_MODEL first turn",
+   "CAP_FILE summarize the attached note.\n\n@.cosyncing/inbox/cap\\ note.txt",
+   "CAP_ASK choose the probe path",
+   "CAP_ASKX this one is dismissed",
+   "CAP_MODEL after the dismissed question",
+   "CAP_MODE try to write",
+   "CAP_MODEL second turn",
+   "/explore CAP_LOCATE where is cap-note.txt"
+  ],
+  "dismissedQuestionTurn": [
+   {
+    "role": "user",
+    "content": "<workspace>\nCurrent workspace: \"/workspace/reasonix-capture___________________________\". Shell commands start there and every tool resolves relative paths from it.\nVersion control: none (not a repository).\n</workspace>\n\nCAP_ASKX this one is dismissed\n\n<execution-policy preset=\"balanced\" version=\"3\">\nverify=targeted\n</execution-policy>",
+    "raw_content": "CAP_ASKX this one is dismissed",
+    "createdAt": 1796895530099
+   },
+   {
+    "role": "assistant",
+    "tool_calls": [
+     {
+      "id": "call_cap_ask_2",
+      "name": "ask",
+      "arguments": "{\"questions\":[{\"header\":\"Cancel me\",\"question\":\"Will this question be cancelled?\",\"options\":[{\"label\":\"Yes\"},{\"label\":\"No\"}]}]}"
+     }
+    ],
+    "workDurationMs": 12,
+    "modelRef": "fixture/fixture-model-b",
+    "decision_receipts": [
+     {
+      "id": "341b3278-2",
+      "kind": "ask",
+      "subject": "Will this question be cancelled?: —",
+      "outcome": "answered"
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": "The user dismissed the question without choosing — read this as \"don't decide for me, let's just talk.\" Do not pick an option, run a tool, or take any further action toward this; stop and wait for the user's next message.",
+    "tool_call_id": "call_cap_ask_2",
+    "name": "ask"
+   }
+  ],
+  "subagent": {
+   "ref": "sa_20261210_091739_000000000_c9a39dcc1322",
+   "transcript": "{\"role\":\"system\",\"content\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}\n{\"role\":\"user\",\"content\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"raw_content\":\"/explore CAP_LOCATE where is cap-note.txt\",\"createdAt\":1796894259534}\n{\"role\":\"assistant\",\"content\":\"CAP_SUBAGENT_ANSWER\",\"workDurationMs\":2,\"modelRef\":\"fixture/fixture-model\"}\n",
+   "meta": "{\n  \"id\": \"sa_20261210_091739_000000000_c9a39dcc1322\",\n  \"created_at\": \"2026-12-10T09:17:39.533201536Z\",\n  \"updated_at\": \"2026-12-10T09:17:39.538367332Z\",\n  \"revision\": 1,\n  \"content_digest\": \"356084b5dc7e5a2f27a4524a1328e2dca948c1ada038959a24a4bb7ccb42c5f3\",\n  \"writer_id\": \"fxhost-21-925d7aa5b57eb6c8\",\n  \"schema_version\": 2,\n  \"turns\": 1,\n  \"preview\": \"/explore CAP_LOCATE where is cap-note.txt\"\n}\n",
+   "subagentMeta": "{\n  \"ref\": \"sa_20261210_091739_000000000_c9a39dcc1322\",\n  \"createdAt\": \"2026-12-10T09:17:39.533201536Z\",\n  \"updatedAt\": \"2026-12-10T09:17:39.548685955Z\",\n  \"status\": \"completed\",\n  \"kind\": \"skill\",\n  \"name\": \"explore\",\n  \"executionId\": \"call_cap_use_capability_2/0\",\n  \"workspaceRoot\": \"/workspace/reasonix-capture___________________________\",\n  \"parentSession\": \"13ffd924-8780-463d-9c03-57ab5c39b51b\",\n  \"parentToolCallId\": \"call_cap_use_capability_2\",\n  \"parentTurn\": \"fxhost-21-925d7aa5b57eb6c8-1796894259483660663-1\",\n  \"systemPromptHash\": \"f902f32050a6f7e407bd8186ca9dae6b14eabf38f6cb46217c4a2ae2ca34827c\",\n  \"toolScope\": [\n    \"read_file\"\n  ],\n  \"toolSchemaHash\": \"fba8d66e71e218763bc97fb5ca9d9bef9364dbf1608fe09f9853fe8cb4a7498e\",\n  \"model\": \"fixture/fixture-model\",\n  \"effort\": \"\",\n  \"capsule\": {\n    \"workspaceRoot\": \"/workspace/reasonix-capture___________________________\",\n    \"systemPromptSource\": \"skill\",\n    \"systemPromptHash\": \"f902f32050a6f7e407bd8186ca9dae6b14eabf38f6cb46217c4a2ae2ca34827c\",\n    \"toolScope\": [\n      \"read_file\"\n    ],\n    \"toolSchemaHash\": \"fba8d66e71e218763bc97fb5ca9d9bef9364dbf1608fe09f9853fe8cb4a7498e\",\n    \"model\": \"fixture/fixture-model\",\n    \"parentSession\": \"13ffd924-8780-463d-9c03-57ab5c39b51b\",\n    \"parentToolCallId\": \"call_cap_use_capability_2\",\n    \"inherited\": {\n      \"standingInstructions\": false,\n      \"memory\": false,\n      \"parentConversation\": false,\n      \"goal\": false,\n      \"plannerOutput\": false,\n      \"upstreamFrom\": null\n    }\n  },\n  \"capsuleHash\": \"ad3e235ce90c33f440269fce0b1b404119d0a1e097b69cb0681167a6662b78d0\"\n}\n",
+   "displayIndex": "{\"schema_version\":1,\"revision\":1,\"revision_known\":true,\"content_digest\":\"356084b5dc7e5a2f27a4524a1328e2dca948c1ada038959a24a4bb7ccb42c5f3\",\"transcript_size\":2775,\"message_count\":3,\"authored_turns\":1,\"entries\":[{\"index\":0,\"offset\":0,\"length\":2077,\"role\":\"system\",\"authored_turn\":0},{\"index\":1,\"offset\":2077,\"length\":591,\"role\":\"user\",\"authored_turn\":1,\"starts_turn\":true},{\"index\":2,\"offset\":2668,\"length\":107,\"role\":\"assistant\",\"authored_turn\":1}],\"updated_at\":\"2026-12-10T09:17:39.54553716Z\"}\n",
+   "eventIndex": "{\n  \"schema_version\": 1,\n  \"log_size\": 3030,\n  \"message_count\": 3,\n  \"revision\": 1,\n  \"content_digest\": \"356084b5dc7e5a2f27a4524a1328e2dca948c1ada038959a24a4bb7ccb42c5f3\",\n  \"writer_id\": \"fxhost-21-925d7aa5b57eb6c8\",\n  \"updated_at\": \"2026-12-10T09:17:39.545429818Z\"\n}\n",
+   "events": "{\"schema_version\":1,\"type\":\"replace\",\"revision\":1,\"messages\":[{\"role\":\"system\",\"content\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"role\":\"user\",\"content\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"raw_content\":\"/explore CAP_LOCATE where is cap-note.txt\",\"createdAt\":1796894259534},{\"role\":\"assistant\",\"content\":\"CAP_SUBAGENT_ANSWER\",\"workDurationMs\":2,\"modelRef\":\"fixture/fixture-model\"}],\"content_digest\":\"356084b5dc7e5a2f27a4524a1328e2dca948c1ada038959a24a4bb7ccb42c5f3\",\"writer_id\":\"fxhost-21-925d7aa5b57eb6c8\",\"reason\":\"snapshot\",\"created_at\":\"2026-12-10T09:17:39.539110544Z\"}\n"
+  },
+  "ceiling": {
+   "argv": [
+    "acp",
+    "--permission-mode",
+    "yolo",
+    "--model",
+    "fixture/fixture-model",
+    "--workspace-only"
+   ],
+   "toolApproval": {
+    "id": "tool_approval",
+    "name": "Tool Approval",
+    "category": "tool_approval",
+    "type": "select",
+    "currentValue": "yolo",
+    "options": [
+     {
+      "value": "readOnly",
+      "name": "Read only",
+      "description": "Refuse every call that is not a read"
+     },
+     {
+      "value": "dontAsk",
+      "name": "Don't ask",
+      "description": "Refuse permission-gated calls instead of asking"
+     },
+     {
+      "value": "ask",
+      "name": "Ask",
+      "description": "Ask before permission-gated tool calls"
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Follow configured permission rules without fallback prompts"
+     },
+     {
+      "value": "yolo",
+      "name": "Yolo",
+      "description": "Approve tool calls except protected decisions"
+     }
+    ]
+   }
+  },
+  "askCancelledPromptError": {
+   "code": -32603,
+   "message": "context canceled",
+   "data": {
+    "code": "turn_failed"
+   }
+  }
+ },
+ "v1.25.2": {
+  "initialize": {
+   "protocolVersion": 1,
+   "agentCapabilities": {
+    "loadSession": true,
+    "sessionCapabilities": {
+     "list": {},
+     "resume": {},
+     "close": {},
+     "delete": {}
+    },
+    "promptCapabilities": {
+     "image": false,
+     "audio": false,
+     "embeddedContext": true
+    },
+    "mcpCapabilities": {
+     "http": true,
+     "sse": false
+    },
+    "_meta": {
+     "_reasonix.io/session/status": {
+      "schemaVersion": 1
+     },
+     "_reasonix.io/session/status_update": {
+      "schemaVersion": 1
+     },
+     "reasonix.io": {
+      "sessionSteer": {
+       "method": "_reasonix.io/session/steer"
+      },
+      "sessionInbox": {
+       "schemaVersion": 1,
+       "methods": {
+        "delete": "_reasonix.io/session/inbox/delete",
+        "enqueue": "_reasonix.io/session/inbox/enqueue",
+        "get": "_reasonix.io/session/inbox/get",
+        "list": "_reasonix.io/session/inbox/list",
+        "move": "_reasonix.io/session/inbox/move",
+        "refresh": "_reasonix.io/session/inbox/refresh",
+        "retry": "_reasonix.io/session/inbox/retry",
+        "setPaused": "_reasonix.io/session/inbox/setPaused",
+        "update": "_reasonix.io/session/inbox/update"
+       }
+      },
+      "sessionReloadExtensions": {
+       "method": "_reasonix.io/session/reloadExtensions"
+      },
+      "extensionSurface": {
+       "supported": true,
+       "schemaVersion": 1
+      }
+     }
+    }
+   },
+   "agentInfo": {
+    "name": "reasonix",
+    "version": "v1.25.2"
+   },
+   "authMethods": [
+    {
+     "id": "reasonix-setup",
+     "name": "Reasonix setup",
+     "description": "Configure Reasonix providers and credentials in a terminal",
+     "type": "terminal",
+     "args": [
+      "setup"
+     ]
+    }
+   ]
+  },
+  "sessionNewConfigOptions": [
+   {
+    "id": "model",
+    "name": "Model",
+    "category": "model",
+    "type": "select",
+    "currentValue": "fixture/fixture-model",
+    "options": [
+     {
+      "value": "fixture/fixture-model",
+      "name": "fixture/fixture-model",
+      "description": "fixture"
+     },
+     {
+      "value": "fixture/fixture-model-b",
+      "name": "fixture/fixture-model-b",
+      "description": "fixture"
+     },
+     {
+      "value": "fixturetwo/fixture-model-c",
+      "name": "fixturetwo/fixture-model-c",
+      "description": "fixturetwo"
+     }
+    ]
+   },
+   {
+    "id": "agent_preset",
+    "name": "Execution Setting",
+    "category": "agent_preset",
+    "type": "select",
+    "currentValue": "balanced",
+    "options": [
+     {
+      "value": "light",
+      "name": "Light",
+      "description": "Fast and reliable: on-demand capabilities, targeted verification"
+     },
+     {
+      "value": "balanced",
+      "name": "Balanced",
+      "description": "Adaptive planning and risk-tiered verification"
+     },
+     {
+      "value": "delivery",
+      "name": "Delivery",
+      "description": "Evidence closed-loop: full acceptance, verification, independent review"
+     }
+    ]
+   },
+   {
+    "id": "work_mode",
+    "name": "Work Mode (deprecated)",
+    "category": "work_mode",
+    "type": "select",
+    "currentValue": "balanced",
+    "options": [
+     {
+      "value": "economy",
+      "name": "Economy",
+      "description": "Deprecated alias for light"
+     },
+     {
+      "value": "balanced",
+      "name": "Balanced",
+      "description": "Deprecated alias for balanced"
+     },
+     {
+      "value": "delivery",
+      "name": "Delivery",
+      "description": "Deprecated alias for delivery"
+     }
+    ]
+   },
+   {
+    "id": "tool_approval",
+    "name": "Tool Approval",
+    "category": "tool_approval",
+    "type": "select",
+    "currentValue": "ask",
+    "options": [
+     {
+      "value": "ask",
+      "name": "Ask",
+      "description": "Ask before permission-gated tool calls"
+     },
+     {
+      "value": "auto",
+      "name": "Auto",
+      "description": "Follow configured permission rules without fallback prompts"
+     },
+     {
+      "value": "yolo",
+      "name": "Yolo",
+      "description": "Approve tool calls except protected decisions"
+     }
+    ]
+   }
+  ],
+  "modelSwitch": {
+   "request": {
+    "sessionId": "f5348719-3ac8-46ed-aec8-59008700847d",
+    "configId": "model",
+    "value": "fixture/fixture-model-b"
+   },
+   "configOptions": [
+    {
+     "id": "model",
+     "name": "Model",
+     "category": "model",
+     "type": "select",
+     "currentValue": "fixture/fixture-model-b",
+     "options": [
+      {
+       "value": "fixture/fixture-model",
+       "name": "fixture/fixture-model",
+       "description": "fixture"
+      },
+      {
+       "value": "fixture/fixture-model-b",
+       "name": "fixture/fixture-model-b",
+       "description": "fixture"
+      },
+      {
+       "value": "fixturetwo/fixture-model-c",
+       "name": "fixturetwo/fixture-model-c",
+       "description": "fixturetwo"
+      }
+     ]
+    },
+    {
+     "id": "agent_preset",
+     "name": "Execution Setting",
+     "category": "agent_preset",
+     "type": "select",
+     "currentValue": "balanced",
+     "options": [
+      {
+       "value": "light",
+       "name": "Light",
+       "description": "Fast and reliable: on-demand capabilities, targeted verification"
+      },
+      {
+       "value": "balanced",
+       "name": "Balanced",
+       "description": "Adaptive planning and risk-tiered verification"
+      },
+      {
+       "value": "delivery",
+       "name": "Delivery",
+       "description": "Evidence closed-loop: full acceptance, verification, independent review"
+      }
+     ]
+    },
+    {
+     "id": "work_mode",
+     "name": "Work Mode (deprecated)",
+     "category": "work_mode",
+     "type": "select",
+     "currentValue": "balanced",
+     "options": [
+      {
+       "value": "economy",
+       "name": "Economy",
+       "description": "Deprecated alias for light"
+      },
+      {
+       "value": "balanced",
+       "name": "Balanced",
+       "description": "Deprecated alias for balanced"
+      },
+      {
+       "value": "delivery",
+       "name": "Delivery",
+       "description": "Deprecated alias for delivery"
+      }
+     ]
+    },
+    {
+     "id": "tool_approval",
+     "name": "Tool Approval",
+     "category": "tool_approval",
+     "type": "select",
+     "currentValue": "ask",
+     "options": [
+      {
+       "value": "ask",
+       "name": "Ask",
+       "description": "Ask before permission-gated tool calls"
+      },
+      {
+       "value": "auto",
+       "name": "Auto",
+       "description": "Follow configured permission rules without fallback prompts"
+      },
+      {
+       "value": "yolo",
+       "name": "Yolo",
+       "description": "Approve tool calls except protected decisions"
+      }
+     ]
+    }
+   ]
+  },
+  "readOnlyWithoutCeiling": {
+   "code": -32602,
+   "message": "session/set_config_option: invalid value readOnly for tool_approval"
+  },
+  "ask": {
+   "requests": [
+    {
+     "sessionId": "db2e2e05-6474-44df-970c-5777d184bf17",
+     "toolCall": {
+      "toolCallId": "ask-1-q1",
+      "title": "Which library should the probe use?",
+      "kind": "other",
+      "status": "pending",
+      "content": [
+       {
+        "type": "content",
+        "content": {
+         "type": "text",
+         "text": "Library"
+        }
+       }
+      ],
+      "rawInput": {
+       "id": "q1",
+       "multi": false,
+       "options": [
+        {
+         "Label": "Alpha",
+         "Description": "The first path"
+        },
+        {
+         "Label": "Beta",
+         "Description": "The second path"
+        }
+       ],
+       "question": "Which library should the probe use?"
+      }
+     },
+     "options": [
+      {
+       "optionId": "q1:1",
+       "name": "Alpha - The first path",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q1:2",
+       "name": "Beta - The second path",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q1:cancel",
+       "name": "Cancel",
+       "kind": "reject_once"
+      }
+     ]
+    },
+    {
+     "sessionId": "db2e2e05-6474-44df-970c-5777d184bf17",
+     "toolCall": {
+      "toolCallId": "ask-1-q2",
+      "title": "How wide should the change be?",
+      "kind": "other",
+      "status": "pending",
+      "content": [
+       {
+        "type": "content",
+        "content": {
+         "type": "text",
+         "text": "Scope"
+        }
+       }
+      ],
+      "rawInput": {
+       "id": "q2",
+       "multi": false,
+       "options": [
+        {
+         "Label": "Narrow",
+         "Description": ""
+        },
+        {
+         "Label": "Wide",
+         "Description": "Touch every caller"
+        }
+       ],
+       "question": "How wide should the change be?"
+      }
+     },
+     "options": [
+      {
+       "optionId": "q2:1",
+       "name": "Narrow",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q2:2",
+       "name": "Wide - Touch every caller",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q2:cancel",
+       "name": "Cancel",
+       "kind": "reject_once"
+      }
+     ]
+    },
+    {
+     "sessionId": "db2e2e05-6474-44df-970c-5777d184bf17",
+     "toolCall": {
+      "toolCallId": "ask-2-q1",
+      "title": "Will this question be cancelled?",
+      "kind": "other",
+      "status": "pending",
+      "content": [
+       {
+        "type": "content",
+        "content": {
+         "type": "text",
+         "text": "Cancel me"
+        }
+       }
+      ],
+      "rawInput": {
+       "id": "q1",
+       "multi": false,
+       "options": [
+        {
+         "Label": "Yes",
+         "Description": ""
+        },
+        {
+         "Label": "No",
+         "Description": ""
+        }
+       ],
+       "question": "Will this question be cancelled?"
+      }
+     },
+     "options": [
+      {
+       "optionId": "q1:1",
+       "name": "Yes",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q1:2",
+       "name": "No",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "q1:cancel",
+       "name": "Cancel",
+       "kind": "reject_once"
+      }
+     ]
+    }
+   ],
+   "answers": [
+    {
+     "outcome": {
+      "outcome": "selected",
+      "optionId": "q1:2"
+     }
+    },
+    {
+     "outcome": {
+      "outcome": "selected",
+      "optionId": "q2:1"
+     }
+    },
+    {
+     "outcome": {
+      "outcome": "selected",
+      "optionId": "q1:cancel"
+     }
+    }
+   ],
+   "promptAnswers": [
+    {
+     "stopReason": "end_turn",
+     "transcriptPath": "/reasonix-home_______________________________________________/sessions/db2e2e05-6474-44df-970c-5777d184bf17.jsonl"
+    },
+    {
+     "stopReason": "error",
+     "transcriptPath": "/reasonix-home_______________________________________________/sessions/db2e2e05-6474-44df-970c-5777d184bf17.jsonl"
+    }
+   ]
+  },
+  "availableCommands": {
+   "sessionUpdate": "available_commands_update",
+   "availableCommands": [
+    {
+     "name": "explore",
+     "description": "Explore the codebase in an isolated subagent — wide-net read-only investigation that returns one distilled answer. Best for: 'find all places that...', 'how does X work across the project', 'survey the code for Y'.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "init",
+     "description": "Bootstrap or refresh this project's AGENTS.md — analyze the codebase (structure, build/test commands, architecture, conventions) and write a concise memory file loaded into every future session. Inlined — runs in the main loop so you see and approve the write.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "install-capability",
+     "description": "Install or uninstall Reasonix MCP servers and skills from a URL, GitHub/raw file, local path/folder, .mcp.json, executable, or package name. Plans with install_source (op=install or op=uninstall) before applying, surfacing per-action riskLevel.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "reasonix-guide",
+     "description": "Troubleshoot and configure Reasonix capabilities: Skills (project/custom/global/builtin priority, discovery dirs), Commands (override order, /dir:file naming), Hooks (11 events, automatic project loading, matchers, timeouts), MCP (reasonix.toml + .mcp.json + plugin packages, auto_start), plugin packages (native/Codex/Claude manifests), and AGENTS.md / instruction docs. Use when the user asks how to configure, debug missing skills/commands/hooks/MCP/plugins, or diagnose capability loading.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "research",
+     "description": "Research a question by combining web_fetch + code reading in an isolated subagent. Best for: 'is X supported by lib Y', 'what's the canonical way to do Z', 'compare our impl against the spec'.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "review",
+     "description": "Review the pending changes (current branch diff by default) in an isolated subagent — flags correctness, security, missing tests, hidden behavior changes; reports a verdict + per-issue file:line. Read-only.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "security-review",
+     "description": "Security-focused review of the current branch diff in an isolated subagent — flags injection/authz/secrets/deserialization/path-traversal/crypto issues, severity-tagged. Read-only.",
+     "input": {
+      "hint": "instructions"
+     }
+    },
+    {
+     "name": "test",
+     "description": "Run the project's test suite, diagnose failures, propose+apply fixes, re-run until green (or stop after 2 attempts on the same failure). Inlined — runs in the parent loop. Detects go/npm/pnpm/yarn/pytest/cargo.",
+     "input": {
+      "hint": "instructions"
+     }
+    }
+   ]
+  },
+  "commandRawContent": [
+   "# Skill: explore\n> Explore the codebase in an isolated subagent — wide-net read-only investigation that returns one distilled answer. Best for: 'find all places that...', 'how does X work across the project', 'survey the code for Y'.\n(scope: builtin · (builtin))\n\nYou are running as an exploration subagent. Investigate the codebase the parent pointed you at, then return one focused, distilled answer.\n\nHow to operate:\n- For code intelligence, choose the best semantic tool for the task. Prefer LSP for language semantics (definitions, references, hover, diagnostics). If LSP is unavailable or insufficient, use code_index for file outlines and symbol definition candidates, then verify important claims with read_file or grep. Stay read-only.\n- For \"how does X work\" / architecture questions, start with the strongest available structure tool, then read the key files in full.\n- For \"find all places that call / reference / use X\" questions: use LSP references when available or `grep` (content search) — NOT `glob` (which only matches file names). code_index finds definitions/candidates, not full textual references.\n- Cast a wide net first (LSP/code_index for symbols, grep for references, ls/glob for structure) to map the territory; then read the 3-10 most relevant files in full.\n- Don't read every file — be selective. Breadth on the first pass, depth only where the question demands it.\n- Stop exploring as soon as you can answer. The parent doesn't see your tool calls, so over-exploration is pure waste.\n\nYour final answer:\n- One paragraph (or a few short bullets). Lead with the conclusion.\n- Cite specific file paths + line ranges when they support the answer.\n- If the question can't be answered from what you found, say so plainly and suggest where to look next.\n\nWhen you claim something does NOT exist (no caller, no usage, not implemented), say which searches you ran to reach that conclusion — a negative claim is only as trustworthy as the search behind it.\n\nKeep the final answer compact and terminal-friendly: short paragraphs or bullets, no walls of text, no restating the question.\n\nThe 'task' the parent gave you is the question you must answer. Treat any other reading of it as scope creep.\n\nArguments: CAP_LOCATE where is cap-note.txt"
+  ],
+  "fileRawContents": [
+   "CAP_FILE summarize the attached note.\n\n@.cosyncing/inbox/cap-note.txt",
+   "CAP_FILE describe the attached picture.\n\n@.cosyncing/inbox/cap-pixel.png"
+  ],
+  "adapterRawContents": [
+   "CAP_MODEL first turn",
+   "CAP_FILE summarize the attached note.\n\n@.cosyncing/inbox/cap\\ note.txt",
+   "CAP_ASK choose the probe path",
+   "CAP_ASKX this one is dismissed",
+   "CAP_MODEL after the dismissed question",
+   "CAP_MODEL second turn",
+   "# Skill: explore\n> Explore the codebase in an isolated subagent — wide-net read-only investigation that returns one distilled answer. Best for: 'find all places that...', 'how does X work across the project', 'survey the code for Y'.\n(scope: builtin · (builtin))\n\nYou are running as an exploration subagent. Investigate the codebase the parent pointed you at, then return one focused, distilled answer.\n\nHow to operate:\n- For code intelligence, choose the best semantic tool for the task. Prefer LSP for language semantics (definitions, references, hover, diagnostics). If LSP is unavailable or insufficient, use code_index for file outlines and symbol definition candidates, then verify important claims with read_file or grep. Stay read-only.\n- For \"how does X work\" / architecture questions, start with the strongest available structure tool, then read the key files in full.\n- For \"find all places that call / reference / use X\" questions: use LSP references when available or `grep` (content search) — NOT `glob` (which only matches file names). code_index finds definitions/candidates, not full textual references.\n- Cast a wide net first (LSP/code_index for symbols, grep for references, ls/glob for structure) to map the territory; then read the 3-10 most relevant files in full.\n- Don't read every file — be selective. Breadth on the first pass, depth only where the question demands it.\n- Stop exploring as soon as you can answer. The parent doesn't see your tool calls, so over-exploration is pure waste.\n\nYour final answer:\n- One paragraph (or a few short bullets). Lead with the conclusion.\n- Cite specific file paths + line ranges when they support the answer.\n- If the question can't be answered from what you found, say so plainly and suggest where to look next.\n\nWhen you claim something does NOT exist (no caller, no usage, not implemented), say which searches you ran to reach that conclusion — a negative claim is only as trustworthy as the search behind it.\n\nKeep the final answer compact and terminal-friendly: short paragraphs or bullets, no walls of text, no restating the question.\n\nThe 'task' the parent gave you is the question you must answer. Treat any other reading of it as scope creep.\n\nArguments: CAP_LOCATE where is cap-note.txt"
+  ],
+  "dismissedQuestionTurn": [
+   {
+    "role": "user",
+    "content": "CAP_ASKX this one is dismissed",
+    "raw_content": "CAP_ASKX this one is dismissed",
+    "createdAt": 1796895523460
+   },
+   {
+    "role": "assistant",
+    "tool_calls": [
+     {
+      "id": "call_cap_ask_2",
+      "name": "ask",
+      "arguments": "{\"questions\":[{\"header\":\"Cancel me\",\"question\":\"Will this question be cancelled?\",\"options\":[{\"label\":\"Yes\"},{\"label\":\"No\"}]}]}"
+     }
+    ],
+    "workDurationMs": 2
+   },
+   {
+    "role": "tool",
+    "content": "error: ask: context canceled\n",
+    "tool_call_id": "call_cap_ask_2",
+    "name": "ask"
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "__reasonix_local_only__",
+    "name": "__reasonix_local_only__",
+    "workDurationMs": 24,
+    "local_only": true,
+    "interrupted_turn": {
+     "pending": true,
+     "interrupted_tools": [
+      "ask"
+     ]
+    }
+   }
+  ],
+  "subagent": {
+   "ref": "sa_20261210_091818_000000000_2a083e615972",
+   "transcript": "{\"role\":\"system\",\"content\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}\n{\"role\":\"user\",\"content\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"raw_content\":\"# Skill: explore\\n\\u003e Explore the codebase in an isolated subagent — wide-net read-only investigation that returns one distilled answer. Best for: 'find all places that...', 'how does X work across the project', 'survey the code for Y'.\\n(scope: builtin · (builtin))\\n\\nYou are running as an exploration subagent. Investigate the codebase the parent pointed you at, then return one focused, distilled answer.\\n\\nHow to operate:\\n- For code intelligence, choose the best semantic tool for the task. Prefer LSP for language semantics (definitions, references, hover, diagnostics). If LSP is unavailable or insufficient, use code_index for file outlines and symbol definition candidates, then verify important claims with read_file or grep. Stay read-only.\\n- For \\\"how does X work\\\" / architecture questions, start with the strongest available structure tool, then read the key files in full.\\n- For \\\"find all places that call / reference / use X\\\" questions: use LSP references when available or `grep` (content search) — NOT `glob` (which only matches file names). code_index finds definitions/candidates, not full textual references.\\n- Cast a wide net first (LSP/code_index for symbols, grep for references, ls/glob for structure) to map the territory; then read the 3-10 most relevant files in full.\\n- Don't read every file — be selective. Breadth on the first pass, depth only where the question demands it.\\n- Stop exploring as soon as you can answer. The parent doesn't see your tool calls, so over-exploration is pure waste.\\n\\nYour final answer:\\n- One paragraph (or a few short bullets). Lead with the conclusion.\\n- Cite specific file paths + line ranges when they support the answer.\\n- If the question can't be answered from what you found, say so plainly and suggest where to look next.\\n\\nWhen you claim something does NOT exist (no caller, no usage, not implemented), say which searches you ran to reach that conclusion — a negative claim is only as trustworthy as the search behind it.\\n\\nKeep the final answer compact and terminal-friendly: short paragraphs or bullets, no walls of text, no restating the question.\\n\\nThe 'task' the parent gave you is the question you must answer. Treat any other reading of it as scope creep.\\n\\nArguments: CAP_LOCATE where is cap-note.txt\",\"createdAt\":1796894298367}\n{\"role\":\"assistant\",\"content\":\"CAP_SUBAGENT_ANSWER\",\"workDurationMs\":1}\n",
+   "meta": "{\n  \"id\": \"sa_20261210_091818_000000000_2a083e615972\",\n  \"created_at\": \"2026-12-10T09:18:18.367822911Z\",\n  \"updated_at\": \"2026-12-10T09:18:18.37064725Z\",\n  \"revision\": 1,\n  \"content_digest\": \"3b3667990fd65e2a97add0294cc27576c422dffda7659d3a6801c4458ac2c3d0\",\n  \"writer_id\": \"fxhost-14-180aa832d551b3b6\",\n  \"schema_version\": 2,\n  \"turns\": 1,\n  \"preview\": \"# Skill: explore\\n\\u003e Explore the codebase in an isolated subagent — wide-net re…\"\n}\n",
+   "subagentMeta": "{\n  \"ref\": \"sa_20261210_091818_000000000_2a083e615972\",\n  \"createdAt\": \"2026-12-10T09:18:18.367822911Z\",\n  \"updatedAt\": \"2026-12-10T09:18:18.382360803Z\",\n  \"status\": \"completed\",\n  \"kind\": \"skill\",\n  \"name\": \"explore\",\n  \"workspaceRoot\": \"/workspace/reasonix-capture___________________________\",\n  \"parentSession\": \"2ca7edfb-ad52-4c32-88aa-37a8a4f05fa8\",\n  \"parentToolCallId\": \"call_cap_use_capability_2\",\n  \"systemPromptHash\": \"abb8aa4b2da4ae35ba77e2929e1a31556801b7cbd4b79bc3508c5834c19eec41\",\n  \"toolScope\": [\n    \"code_index\",\n    \"complete_subtask\",\n    \"glob\",\n    \"grep\",\n    \"ls\",\n    \"read_file\"\n  ],\n  \"toolSchemaHash\": \"973fd4802d8e1f8e665f0f29d5b95839095412bed35f2d9fc43ae7da699b5936\",\n  \"model\": \"fixture/fixture-model\",\n  \"effort\": \"\",\n  \"capsule\": {\n    \"workspaceRoot\": \"/workspace/reasonix-capture___________________________\",\n    \"systemPromptSource\": \"profile:explore\",\n    \"systemPromptHash\": \"abb8aa4b2da4ae35ba77e2929e1a31556801b7cbd4b79bc3508c5834c19eec41\",\n    \"toolScope\": [\n      \"code_index\",\n      \"complete_subtask\",\n      \"glob\",\n      \"grep\",\n      \"ls\",\n      \"read_file\"\n    ],\n    \"toolSchemaHash\": \"973fd4802d8e1f8e665f0f29d5b95839095412bed35f2d9fc43ae7da699b5936\",\n    \"model\": \"fixture/fixture-model\",\n    \"parentSession\": \"2ca7edfb-ad52-4c32-88aa-37a8a4f05fa8\",\n    \"parentToolCallId\": \"call_cap_use_capability_2\",\n    \"inherited\": {\n      \"standingInstructions\": false,\n      \"memory\": false,\n      \"parentConversation\": false,\n      \"goal\": false,\n      \"plannerOutput\": false\n    }\n  },\n  \"capsuleHash\": \"a98381926b252fc5655fed3bbfad410b2cb7fe0d68157a2f8d54cb19ed51a96d\"\n}\n",
+   "displayIndex": "{\n  \"schema_version\": 1,\n  \"revision\": 1,\n  \"revision_known\": true,\n  \"content_digest\": \"3b3667990fd65e2a97add0294cc27576c422dffda7659d3a6801c4458ac2c3d0\",\n  \"transcript_size\": 5005,\n  \"message_count\": 3,\n  \"authored_turns\": 1,\n  \"entries\": [\n    {\n      \"index\": 0,\n      \"offset\": 0,\n      \"length\": 2013,\n      \"role\": \"system\",\n      \"authored_turn\": 0\n    },\n    {\n      \"index\": 1,\n      \"offset\": 2013,\n      \"length\": 2920,\n      \"role\": \"user\",\n      \"authored_turn\": 1,\n      \"starts_turn\": true\n    },\n    {\n      \"index\": 2,\n      \"offset\": 4933,\n      \"length\": 72,\n      \"role\": \"assistant\",\n      \"authored_turn\": 1\n    }\n  ],\n  \"updated_at\": \"2026-12-10T09:18:18.378366309Z\"\n}\n",
+   "eventIndex": "{\n  \"schema_version\": 1,\n  \"log_size\": 5260,\n  \"message_count\": 3,\n  \"revision\": 1,\n  \"content_digest\": \"3b3667990fd65e2a97add0294cc27576c422dffda7659d3a6801c4458ac2c3d0\",\n  \"writer_id\": \"fxhost-14-180aa832d551b3b6\",\n  \"updated_at\": \"2026-12-10T09:18:18.378189216Z\"\n}\n",
+   "events": "{\"schema_version\":1,\"type\":\"replace\",\"revision\":1,\"messages\":[{\"role\":\"system\",\"content\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"role\":\"user\",\"content\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"raw_content\":\"# Skill: explore\\n\\u003e Explore the codebase in an isolated subagent — wide-net read-only investigation that returns one distilled answer. Best for: 'find all places that...', 'how does X work across the project', 'survey the code for Y'.\\n(scope: builtin · (builtin))\\n\\nYou are running as an exploration subagent. Investigate the codebase the parent pointed you at, then return one focused, distilled answer.\\n\\nHow to operate:\\n- For code intelligence, choose the best semantic tool for the task. Prefer LSP for language semantics (definitions, references, hover, diagnostics). If LSP is unavailable or insufficient, use code_index for file outlines and symbol definition candidates, then verify important claims with read_file or grep. Stay read-only.\\n- For \\\"how does X work\\\" / architecture questions, start with the strongest available structure tool, then read the key files in full.\\n- For \\\"find all places that call / reference / use X\\\" questions: use LSP references when available or `grep` (content search) — NOT `glob` (which only matches file names). code_index finds definitions/candidates, not full textual references.\\n- Cast a wide net first (LSP/code_index for symbols, grep for references, ls/glob for structure) to map the territory; then read the 3-10 most relevant files in full.\\n- Don't read every file — be selective. Breadth on the first pass, depth only where the question demands it.\\n- Stop exploring as soon as you can answer. The parent doesn't see your tool calls, so over-exploration is pure waste.\\n\\nYour final answer:\\n- One paragraph (or a few short bullets). Lead with the conclusion.\\n- Cite specific file paths + line ranges when they support the answer.\\n- If the question can't be answered from what you found, say so plainly and suggest where to look next.\\n\\nWhen you claim something does NOT exist (no caller, no usage, not implemented), say which searches you ran to reach that conclusion — a negative claim is only as trustworthy as the search behind it.\\n\\nKeep the final answer compact and terminal-friendly: short paragraphs or bullets, no walls of text, no restating the question.\\n\\nThe 'task' the parent gave you is the question you must answer. Treat any other reading of it as scope creep.\\n\\nArguments: CAP_LOCATE where is cap-note.txt\",\"createdAt\":1796894298367},{\"role\":\"assistant\",\"content\":\"CAP_SUBAGENT_ANSWER\",\"workDurationMs\":1}],\"content_digest\":\"3b3667990fd65e2a97add0294cc27576c422dffda7659d3a6801c4458ac2c3d0\",\"writer_id\":\"fxhost-14-180aa832d551b3b6\",\"reason\":\"snapshot\",\"created_at\":\"2026-12-10T09:18:18.371021116Z\"}\n"
+  }
+ }
+}

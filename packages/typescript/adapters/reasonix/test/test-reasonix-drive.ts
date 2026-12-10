@@ -3,10 +3,11 @@ export {};
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentMessage, HistorySourceIdentity, SessionInfo } from '@cosyncing/adapter-api';
+import type { AgentMessage, HistorySourceIdentity, PromptInput, SessionInfo } from '@cosyncing/adapter-api';
 import {
   isReasonixDurablePromptEcho,
   mapReasonixSessionUpdate,
+  reasonixPromptWithFiles,
   ReasonixDriveConnection,
   type ReasonixAcpTransport,
   type ReasonixDriveOpenOptions,
@@ -184,6 +185,25 @@ const capturedV261 = JSON.parse(readFileSync(
   migrated: { continued: { transcript: string } };
   wire: Record<string, any>;
 };
+/**
+ * Scrubbed 2026-12-10 captures of Reasonix 2.61.0 and 1.25.2 (raw ACP and an adapter-driven run):
+ * `ask` permission requests and the answers Reasonix received, stored prompt texts for file
+ * references and a native command, the command catalog, and the rows of a turn whose question was
+ * dismissed.
+ */
+type SurfaceVersion = 'v2.61.0' | 'v1.25.2';
+const surface = JSON.parse(readFileSync(
+  join(import.meta.dir, 'fixtures', 'reasonix-surface-capture.json'),
+  'utf8',
+)) as Record<SurfaceVersion, {
+  ask: { requests: AcpRequestPermissionParams[]; answers: unknown[] };
+  availableCommands: { sessionUpdate: string; [key: string]: unknown };
+  commandRawContent: string[];
+  fileRawContents: string[];
+  adapterRawContents: string[];
+  dismissedQuestionTurn: ReasonixTranscriptRecord[];
+  askCancelledPromptError?: { code: number; message: string; data?: unknown };
+}>;
 const capturedRows = (text: string): ReasonixTranscriptRecord[] =>
   text.split('\n').filter(Boolean).map((line) => JSON.parse(line) as ReasonixTranscriptRecord);
 
@@ -1790,7 +1810,7 @@ try {
       { optionId: 'q42:cancel', name: 'Cancel' },
     ],
   });
-  check('unproved ask-shaped requests are not exposed as question dialogs',
+  check('an ask request outside the captured shape (lower-case option fields, no native kinds) is cancelled, not shown',
     unprovedQuestion.outcome.outcome === 'cancelled'
       && !permissionConnection.getPending().some((message) => message.type === 'question-request'));
 
@@ -1835,7 +1855,7 @@ try {
       model: { providerID: 'provider', modelID: 'model' },
     });
   } catch { modelSelectionRefused = true; }
-  check('unproved model selection is refused before queueing or native delivery',
+  check('a model selection on a connection that cannot confirm it natively is refused before queueing or native delivery',
     modelSelectionRefused
       && modelDisabledTransport.prompts.length === 0
       && modelDisabled.getPending().length === 0);
@@ -2443,6 +2463,219 @@ try {
       && initFailureLive.some((message) => message.type === 'metadata-update'),
     JSON.stringify(initFailureLive));
   await initFailure.close();
+
+  // ---- Captured 2026-12-10 on 2.61.0 and 1.25.2 (reasonix-surface-capture.json) ----
+  writeDurableRows(initial, 900);
+  type QuestionCard = Extract<AgentMessage, { type: 'question-request' }>;
+  const questionCard = (connection: TestDriveConnection, requestId: unknown): QuestionCard | undefined =>
+    connection.getPending().find((message): message is QuestionCard =>
+      message.type === 'question-request' && message.requestId === requestId);
+  for (const version of ['v2.61.0', 'v1.25.2'] as const) {
+    const captured = surface[version];
+    const askTransport = new FakeTransport();
+    const asking = new TestDriveConnection({ ...session }, { ...info }, askTransport);
+    const askSeen: AgentMessage[] = [];
+    asking.subscribe((message) => askSeen.push(message));
+    await asking.getHistory();
+    const [library, scope, dismissed] = captured.ask.requests;
+    const libraryAnswer = asking.askPermission({ ...library!, sessionId: id });
+    const libraryCard = questionCard(asking, library!.toolCall?.toolCallId);
+    check(`${version}: an ask question is one single-choice card with its header and choices and no free text`,
+      JSON.stringify(libraryCard?.questions) === JSON.stringify([{
+        question: 'Which library should the probe use?',
+        header: 'Library',
+        options: [{ label: 'Alpha', description: 'The first path' }, { label: 'Beta', description: 'The second path' }],
+        freeText: false,
+      }]),
+      JSON.stringify(libraryCard));
+    if (libraryCard) await asking.answerQuestion(libraryCard.requestId, [['Beta']]);
+    const scopeAnswer = asking.askPermission({ ...scope!, sessionId: id });
+    const scopeCard = questionCard(asking, scope!.toolCall?.toolCallId);
+    if (scopeCard) await asking.answerQuestion(scopeCard.requestId, [['Narrow']]);
+    const answered = [await libraryAnswer, await scopeAnswer];
+    check(`${version}: each chosen label answers with the native option Reasonix received, one question at a time`,
+      JSON.stringify(answered) === JSON.stringify(captured.ask.answers.slice(0, 2))
+        && JSON.stringify(scopeCard?.questions[0]?.options)
+          === JSON.stringify([{ label: 'Narrow' }, { label: 'Wide', description: 'Touch every caller' }])
+        && askSeen.filter((message) => message.type === 'question-resolved').length === 2,
+      JSON.stringify({ answered, scopeCard }));
+    const dismissedAnswer = asking.askPermission({ ...dismissed!, sessionId: id });
+    const dismissedCard = questionCard(asking, dismissed!.toolCall?.toolCallId);
+    if (dismissedCard) await asking.rejectQuestion(dismissedCard.requestId);
+    check(`${version}: dismissing a question selects Reasonix's own Cancel option`,
+      JSON.stringify(await dismissedAnswer) === JSON.stringify(captured.ask.answers[2])
+        && asking.getPending().length === 0,
+      JSON.stringify(captured.ask.answers[2]));
+    await asking.close();
+  }
+
+  const shapeTransport = new FakeTransport();
+  const shapes = new TestDriveConnection({ ...session }, { ...info }, shapeTransport);
+  await shapes.getHistory();
+  const capturedAsk = surface['v2.61.0'].ask.requests[0]!;
+  const capturedAskInput = capturedAsk.toolCall?.rawInput as { options: Array<{ Label: string; Description: string }> };
+  const shapeOutcomes = await Promise.all([
+    { ...capturedAsk, toolCall: { ...capturedAsk.toolCall, toolCallId: 'ask-shape-multi', rawInput: { ...capturedAskInput, multi: true } } },
+    { ...capturedAsk, toolCall: { ...capturedAsk.toolCall, toolCallId: 'ask-shape-extra' },
+      options: [...capturedAsk.options ?? [], { optionId: 'q1:3', name: 'Gamma', kind: 'allow_once' }] },
+    { ...capturedAsk, toolCall: { ...capturedAsk.toolCall, toolCallId: 'ask-shape-kind' },
+      options: (capturedAsk.options ?? []).map((option) => ({ ...option, kind: 'allow_always' })) },
+  ].map((params) => shapes.askPermission({ ...params, sessionId: id })));
+  check('a multi-select ask, an unlisted native option or another option kind is cancelled, not shown as a question',
+    shapeOutcomes.every((outcome) => outcome.outcome.outcome === 'cancelled')
+      && !shapes.getPending().some((message) => message.type === 'question-request'),
+    JSON.stringify(shapeOutcomes));
+  await shapes.close();
+
+  const inbox = join(root, '.cosyncing', 'inbox');
+  mkdirSync(inbox, { recursive: true });
+  writeFileSync(join(inbox, 'cap-note.txt'), 'note body\n');
+  writeFileSync(join(inbox, 'cap note.txt'), 'note body\n');
+  const noteFile = { name: 'cap-note.txt', mimeType: 'text/plain', brokerPath: join(inbox, 'cap-note.txt') };
+  const spacedFile = { name: 'cap note.txt', mimeType: 'text/plain', brokerPath: join(inbox, 'cap note.txt') };
+  const composedNote = await reasonixPromptWithFiles(root, 'CAP_FILE summarize the attached note.', [noteFile]);
+  const composedSpaced = await reasonixPromptWithFiles(root, 'CAP_FILE summarize the attached note.', [spacedFile]);
+  check('a broker-staged file becomes the @ reference text both versions stored verbatim, spaces escaped their way',
+    (['v2.61.0', 'v1.25.2'] as const).every((version) =>
+      surface[version].fileRawContents[0] === composedNote
+        && surface[version].adapterRawContents.includes(composedSpaced)
+        && isReasonixDurablePromptEcho(surface[version].fileRawContents[0], composedNote)),
+    JSON.stringify({ composedNote, composedSpaced }));
+  const fileTransport = new FakeTransport();
+  fileTransport.finish();
+  const filing = new TestDriveConnection({ ...session }, { ...info }, fileTransport);
+  await filing.getHistory();
+  await filing.sendPrompt({ text: 'CAP_FILE summarize the attached note.', files: [noteFile], clientMessageId: 'file-client' });
+  const queuedFileRow = filing.getPending().find((message) => message.type === 'user-message');
+  check('Drive delivers attached files as references in the one prompt text, and queues that same text',
+    JSON.stringify(fileTransport.prompts) === JSON.stringify([composedNote])
+      && queuedFileRow?.type === 'user-message' && queuedFileRow.text === composedNote
+      && queuedFileRow.clientKey === 'file-client',
+    JSON.stringify({ prompts: fileTransport.prompts, queuedFileRow }));
+  await filing.close();
+  writeFileSync(join(root, 'outside.txt'), 'outside\n');
+  const refusedTransport = new FakeTransport();
+  refusedTransport.finish();
+  const refusing = new TestDriveConnection({ ...session }, { ...info }, refusedTransport);
+  await refusing.getHistory();
+  const refusals = await Promise.all([
+    { text: 'outside the inbox', files: [{ name: 'outside.txt', mimeType: 'text/plain', brokerPath: join(root, 'outside.txt') }] },
+    { text: 'missing from the inbox', files: [{ name: 'gone.txt', mimeType: 'text/plain', brokerPath: join(inbox, 'gone.txt') }] },
+    { text: 'inline bytes only', files: [{ name: 'inline.txt', mimeType: 'text/plain', data: 'aW5saW5l' }] },
+    { text: 'an inline image', images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }] } as PromptInput,
+  ].map((input) => refusing.sendPrompt(input).then(() => 'sent', (error: unknown) => String(error))));
+  check('a file outside the broker inbox, a missing one, inline bytes and an inline image are refused before queueing',
+    refusals.every((outcome) => outcome !== 'sent')
+      && refusedTransport.prompts.length === 0
+      && refusing.getPending().length === 0
+      && refusing.driving,
+    JSON.stringify(refusals));
+  await refusing.close();
+
+  class SwitchingTransport extends FakeTransport {
+    readonly order: string[] = [];
+    async configureModel(selection: PromptInput['model']): Promise<{ value: string; changed: boolean } | undefined> {
+      if (!selection) return undefined;
+      this.order.push(`model:${selection.providerID}/${selection.modelID}`);
+      return { value: `${selection.providerID}/${selection.modelID}`, changed: true };
+    }
+    override async sessionPrompt(params: { sessionId: string; prompt: Array<{ type: string; text?: string }> }) {
+      this.order.push('prompt');
+      return super.sessionPrompt(params);
+    }
+  }
+  const switching = new SwitchingTransport();
+  switching.finish();
+  let catalogChanges = 0;
+  const switched = new TestDriveConnection({ ...session }, { ...info }, switching, {
+    onCatalogChange: () => { catalogChanges += 1; },
+  });
+  const switchSeen: AgentMessage[] = [];
+  switched.subscribe((message) => switchSeen.push(message));
+  await switched.getHistory();
+  await switched.sendPrompt({ text: 'CAP_MODEL first turn', model: { providerID: 'fixture', modelID: 'fixture-model-b' } });
+  check('a model Reasonix confirms before the prompt moves the row, the composer and the catalog to it',
+    JSON.stringify(switching.order) === JSON.stringify(['model:fixture/fixture-model-b', 'prompt'])
+      && switched.info.model === 'fixture/fixture-model-b'
+      && switched.info.currentModel?.modelID === 'fixture-model-b'
+      && catalogChanges === 1
+      && switchSeen.some((message) => message.type === 'metadata-update' && message.key === 'sessionInfo'
+        && (message.value as { model?: unknown }).model === 'fixture/fixture-model-b'),
+    JSON.stringify({ order: switching.order, info: switched.info, catalogChanges }));
+  await switched.close();
+
+  const commandTransport = new FakeTransport();
+  commandTransport.finish();
+  const commanding = new TestDriveConnection({ ...session }, { ...info }, commandTransport);
+  await commanding.getHistory();
+  commanding.pushUpdate({ sessionId: id, update: surface['v2.61.0'].availableCommands });
+  const capturedCommands = await commanding.listCommands();
+  await commanding.runCommand('explore', 'CAP_LOCATE where is cap-note.txt');
+  const sentCommand = commandTransport.prompts[0] ?? '';
+  check('the captured command catalog is offered whole and a native command is sent as its slash line',
+    JSON.stringify(capturedCommands.map((command) => command.name)) === JSON.stringify([
+      'stop', 'explore', 'init', 'install-capability', 'locate', 'reasonix-guide', 'research', 'review', 'security-review', 'test',
+    ])
+      && capturedCommands.every((command) => command.name === 'stop' || (command.kind === 'prompt' && !!command.description))
+      && sentCommand === '/explore CAP_LOCATE where is cap-note.txt',
+    JSON.stringify({ capturedCommands, sentCommand }));
+  check('the command line is its own durable echo: 2.61.0 stores it as sent, 1.25.2 as the rendered skill',
+    surface['v2.61.0'].commandRawContent[0] === sentCommand
+      && surface['v1.25.2'].commandRawContent[0] !== sentCommand
+      && isReasonixDurablePromptEcho(surface['v1.25.2'].commandRawContent[0], sentCommand)
+      && !isReasonixDurablePromptEcho(surface['v1.25.2'].commandRawContent[0], '/explore another question')
+      && !isReasonixDurablePromptEcho(surface['v1.25.2'].commandRawContent[0], '/review CAP_LOCATE where is cap-note.txt'),
+    JSON.stringify(surface['v1.25.2'].commandRawContent[0]?.slice(0, 80)));
+  await commanding.close();
+
+  // A dismissed question ends the turn with the ask tool's row last; the next prompt is still admitted.
+  for (const version of ['v2.61.0', 'v1.25.2'] as const) {
+    writeDurableRows(initial, version === 'v2.61.0' ? 910 : 920);
+    const captured = surface[version];
+    let releaseDismissed!: () => void;
+    const dismissedGate = new Promise<void>((resolve) => { releaseDismissed = resolve; });
+    let promptCalls = 0;
+    const dismissTransport = new FakeTransport();
+    dismissTransport.finish();
+    const answerPrompt = dismissTransport.sessionPrompt.bind(dismissTransport);
+    dismissTransport.sessionPrompt = async (params) => {
+      promptCalls += 1;
+      if (promptCalls > 1) return answerPrompt(params);
+      dismissTransport.prompts.push(params.prompt[0]?.text ?? '');
+      await dismissedGate;
+      const failure = captured.askCancelledPromptError;
+      if (failure) throw new AcpRpcError(failure.code, failure.message, failure.data);
+      return { stopReason: 'error' };
+    };
+    const dismissing = new TestDriveConnection({ ...session }, { ...info }, dismissTransport);
+    const dismissSeen: AgentMessage[] = [];
+    dismissing.subscribe((message) => dismissSeen.push(message));
+    await dismissing.getHistory();
+    const turn = dismissing.sendPrompt({ text: 'CAP_ASKX this one is dismissed' });
+    await waitFor(() => dismissTransport.prompts.length === 1);
+    dismissing.pushUpdate({ sessionId: id, update: { sessionUpdate: 'tool_call', toolCallId: 'call_cap_ask_2', title: 'ask' } });
+    const askAnswer = dismissing.askPermission({ ...captured.ask.requests[2]!, sessionId: id });
+    const card = questionCard(dismissing, captured.ask.requests[2]!.toolCall?.toolCallId);
+    if (card) await dismissing.rejectQuestion(card.requestId);
+    await askAnswer;
+    writeDurableRows(
+      [...initial, ...captured.dismissedQuestionTurn],
+      version === 'v2.61.0' ? 911 : 921,
+      [0, 0, ...captured.dismissedQuestionTurn.map(() => 1)],
+    );
+    releaseDismissed();
+    await turn.catch(() => undefined);
+    let nextError = '';
+    await dismissing.sendPrompt({ text: 'after the dismissed question' }).catch((error: unknown) => { nextError = String(error); });
+    check(`${version}: a turn ended by a dismissed question keeps Drive, says why, and admits the next prompt`,
+      dismissing.driving
+        && nextError === ''
+        && JSON.stringify(dismissTransport.prompts) === JSON.stringify(['CAP_ASKX this one is dismissed', 'after the dismissed question'])
+        && dismissSeen.some((message) => message.type === 'error'
+          && message.message === 'Reasonix ended the turn because its question was dismissed.'),
+      JSON.stringify({ driving: dismissing.driving, nextError, prompts: dismissTransport.prompts }));
+    await dismissing.close();
+  }
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

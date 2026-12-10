@@ -52,6 +52,7 @@ export function sessionOptionsSignature(options: SessionOptions): string {
         effort.description ?? null,
       ]),
       model.defaultReasoningEffort ?? null,
+      model.contextWindow ?? null,
     ]),
     options.agents.map((agent) => [agent.name, agent.description ?? null]),
     options.modes.map((mode) => [

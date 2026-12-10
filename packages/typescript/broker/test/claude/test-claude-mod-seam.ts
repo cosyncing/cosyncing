@@ -24,10 +24,10 @@
  *   bun run packages/typescript/broker/test/claude/test-claude-mod-seam.ts   (exit 0 = all pass)
  */
 export {};
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const results: { name: string; ok: boolean; detail: string }[] = [];
@@ -71,6 +71,7 @@ const REPO = fileURLToPath(new URL('../../../../..', import.meta.url));
 const MOD_REGISTER = join(REPO, 'mods/cosyncing-claude/hooks/register.js');
 
 const { ClaudeModService } = await import('../../src/sessions/claude-mod-service.ts');
+const { SessionOutboxDispatcher } = await import('../../src/artifacts/session-outbox.ts');
 const { claudeProjectsRoot } = await import('../../src/sessions/claude-transcript-locator.ts');
 const { routeModAnswer, routeModApprove, routeModRejectQuestion } = await import('../../src/sessions/mod-client-messages.ts');
 const { ClaudeModConnection } = await import('../../../adapters/claude/src/mod-connection.ts');
@@ -117,12 +118,21 @@ const mod = {
   fetches: 0,
   bands: [] as Record<string, unknown>[],
   timers: new Set<ReturnType<typeof setTimeout>>(),
+  /** Every `$.env.set`, in order. */
+  envSets: [] as [string, string][],
 };
 
 const engine = { verdict: { decision: 'ask' } as unknown, toolResult: { ranItself: true } as unknown };
 
 const dollar = {
-  env: { get: async (key: string) => (Object.prototype.hasOwnProperty.call(process.env, key) ? process.env[key] : undefined) },
+  env: {
+    get: async (key: string) => (Object.prototype.hasOwnProperty.call(process.env, key) ? process.env[key] : undefined),
+    // Recorded, not applied: the process environment is the suite's own, and what the mod asked
+    // the engine to set is the fact under test.
+    set: async (key: string, value: string) => {
+      mod.envSets.push([key, value]);
+    },
+  },
   // A real fetch over a real socket. With an empty `socketPath` this would resolve the URL for
   // real, which is the failure the mod now refuses to make.
   http: {
@@ -231,6 +241,22 @@ const connection = new ClaudeModConnection({
   steeringEnabled: () => true,
 });
 const hubRow: { clientCount: number; conn: unknown } = { clientCount: 1, conn: connection as unknown };
+/**
+ * The broker's delivery dispatcher, resolved the way the runtime resolves it: a terminal's
+ * capability belongs to its registration, and a file goes to the seat the app has open on that
+ * session, or waits while there is none.
+ */
+const outboxDeliveries: { target: unknown; name: string; text: string }[] = [];
+const outboxDispatcher = new SessionOutboxDispatcher({
+  intervalMs: 50,
+  deliver: async (owner, file) => {
+    const target = service.sessionOutboxTarget(owner);
+    if (target === null) return 'unowned';
+    outboxDeliveries.push({ target: target ?? owner, name: file.name, text: file.bytes.toString('utf8') });
+    return 'delivered';
+  },
+  ready: (owner) => service.sessionOutboxTarget(owner) !== null,
+});
 /** What the connection tells its watchers, which is how a refused command reaches the app. */
 const connectionErrors: string[] = [];
 connection.subscribe((message: { type?: string; message?: string }) => {
@@ -257,6 +283,7 @@ async function makeService() {
     killSwitch: () => false,
     onEvent: (event) => events.push(event),
     onRegister: (id) => registrations.push(id),
+    sessionOutbox: outboxDispatcher,
   });
   await built.start();
   return built;
@@ -289,6 +316,30 @@ try {
   check('and the row is live', service.status(sessionId).state === 'live', service.status(sessionId).state);
   check('the kernel, not the mod, said which process it is', service.status(sessionId).registration?.peerPid === process.pid, String(service.status(sessionId).registration?.peerPid));
   check('the registration reached the broker\'s listener', registrations.includes(sessionId), registrations.join(','));
+
+  // ── the terminal's own delivery directory (owner decision 2026-12-10) ──
+  // The register reply carries it, the mod puts it in the environment Claude starts its Bash
+  // commands from, and a file written there goes to this session's seat and nowhere else.
+  const outboxValues = () => mod.envSets.filter(([name]) => name === 'COSYNCING_SESSION_OUTBOX').map(([, value]) => value);
+  const outboxRoot = join(workDir, '.cosyncing', 'session-outbox') + sep;
+  await until(() => (outboxValues().at(-1) ?? '').startsWith(outboxRoot));
+  const firstOutbox = outboxValues().at(-1) ?? '';
+  check('the registration puts the session\u2019s own delivery directory in the terminal\u2019s environment, under its folder',
+    firstOutbox.startsWith(outboxRoot) && existsSync(firstOutbox), JSON.stringify(mod.envSets));
+  writeFileSync(join(firstOutbox, '.weekly.md'), 'weekly figures');
+  renameSync(join(firstOutbox, '.weekly.md'), join(firstOutbox, 'weekly.md'));
+  check('a file written there reaches the seat the app has open on that session, byte for byte',
+    await until(() => outboxDeliveries.some((d) => d.name === 'weekly.md' && d.target === connection && d.text === 'weekly figures')),
+    JSON.stringify(outboxDeliveries.map((d) => d.name)));
+  // No seat open: the file waits, unread, and goes to the next seat rather than anywhere else.
+  hubRow.conn = undefined;
+  writeFileSync(join(firstOutbox, 'later.md'), 'after the tab closed');
+  await sleep(400);
+  const waited = !outboxDeliveries.some((d) => d.name === 'later.md') && existsSync(join(firstOutbox, 'later.md'));
+  hubRow.conn = connection;
+  check('with no seat open a file waits in the directory, and reaches the seat that opens next',
+    waited && await until(() => outboxDeliveries.some((d) => d.name === 'later.md' && d.target === connection)),
+    JSON.stringify({ waited, delivered: outboxDeliveries.map((d) => d.name) }));
 
   // ── a prompt typed in the app, idle and mid-turn ──
   // Idle means an ordinary prompt at the next input boundary; mid-turn means an in-turn append,
@@ -461,6 +512,14 @@ try {
   const takenOver = await until(() => mod.logs.slice(logsBeforeResume).some((line) => /registered /.test(line))
     && (service as unknown as { registrationFor(id: string): unknown }).registrationFor(sessionId) !== undefined && service.status(sessionId).present, 8_000);
   check('the resumed process re-registers the same session id', takenOver, JSON.stringify(service.status(sessionId).reasons));
+  // `session.end` took the directory back with the registration, and the mod cleared the variable,
+  // so nothing the next process runs can write into the ended registration's directory.
+  await until(() => (outboxValues().at(-1) ?? '').startsWith(outboxRoot) && outboxValues().at(-1) !== firstOutbox);
+  const afterResume = outboxValues();
+  check('session.end clears the delivery directory, the old one is gone, and the new registration gets its own',
+    afterResume.includes('') && !existsSync(firstOutbox)
+      && (afterResume.at(-1) ?? '').startsWith(outboxRoot) && afterResume.at(-1) !== firstOutbox,
+    JSON.stringify(afterResume));
   const oldSettled = await firstLife;
   check('the dead process\u2019s call goes back to its terminal', (oldSettled as { decision?: string })?.decision === 'ask', JSON.stringify(oldSettled));
   check('and its card is closed rather than left for the next process to answer', await until(() => !cards().some((c) => c.requestId === oldCard.requestId), 3_000), JSON.stringify(cards()));
@@ -537,6 +596,7 @@ try {
   } catch {
     /* already closed */
   }
+  outboxDispatcher.dispose();
   // The root holds the socket, a state home and a transcript tree. Every run used to leave one in
   // the temp directory.
   rmSync(root, { recursive: true, force: true });

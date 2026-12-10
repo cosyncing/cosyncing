@@ -159,6 +159,15 @@ re-enrolling when what actually went wrong is something else.
   without naming a directory lets the host choose where it lands — which is what
   a host with no registered workspace does anyway — while naming a directory that
   the host has not registered stays a refusal rather than a silent relocation.
+- On 0.2, a session can be forked from its session menu. The host copies the
+  session up to its latest completed turn into a new ordinary session in the
+  same workspace. A session with no completed turn cannot be forked, and forking
+  from a chosen message is not offered: the host forks at an event position,
+  which cosyncing's message actions do not name.
+- On 0.2, sessions a DSH agent starts as subagents are listed under the session
+  that started them. Opening one shows its transcript read-only: the host routes
+  a child's input through its parent's run, so a child takes no prompts and
+  cannot be forked from cosyncing.
 - Model selection, including per-model reasoning effort where the provider
   offers it. DSH stores the choice on the session, so it persists past the
   prompt it was picked for and is what the DSH browser UI shows next.
@@ -200,6 +209,15 @@ re-enrolling when what actually went wrong is something else.
   identity. Durable image previews use session-authorized readback and the
   broker's artifact delivery, bounded to 4 MiB per image and 16 previews per
   history read. Larger or unavailable previews are reported explicitly.
+- On 0.2, other files are uploaded to the host with the prompt, byte for byte,
+  up to 64 MiB each. The host keeps a read-only copy in its own data directory
+  and gives the agent the file's name, size and that path to read it from. Each
+  file then shows as a card under the message it was sent with, by name and
+  size and without a preview, including on a prompt that has no text and while
+  the prompt is queued. An upload is good for one prompt in its own session. If
+  any image or upload is refused, the prompt is not sent. The legacy
+  0.1.0-rc.6 contract has no file upload, so there a non-image file is refused
+  rather than sent as a prompt that mentions a file the agent never received.
 - A background resident tab does not keep a DSH subscription. Foregrounding it
   refreshes the roster, reattaches explicitly in live mode and catches up from
   history, while its cached transcript and unsent draft remain resident.
@@ -221,10 +239,10 @@ re-enrolling when what actually went wrong is something else.
 
 "0.2" here means `0.2.0-rc.2`, the version the contract was captured from and
 the version every 0.2 result below was re-checked against. `0.2.2-rc.5` was
-captured separately, with the narrower scope described below; no other
-statement here covers it. Any other 0.2 build, including stable 0.2.0
-or another release candidate, has not been qualified and is refused (see
-[Version check](#version-check)).
+captured separately, with the narrower scope described below and the file,
+fork and subagent captures; no other statement here covers it. Any other 0.2
+build, including stable 0.2.0 or another release candidate, has not been
+qualified and is refused (see [Version check](#version-check)).
 
 What was captured from a running `0.2.0-rc.2` host and re-checked against one:
 starting a host without a browser window opening, becoming authenticated to it
@@ -280,6 +298,15 @@ with nothing typed. On SIGTERM it stopped in about 160 ms and left no
 process behind. Windows and macOS, provider-backed turns, approvals, questions
 and the browser passes above have not been repeated on `0.2.2-rc.5`.
 
+File uploads, forks and subagent children were captured on disposable
+`0.2.0-rc.2` and `0.2.2-rc.5` hosts with a local scripted provider and no real
+model requests, both over the host's own routes and through the adapter: text,
+PDF and JSON files with and without a caption, their durable and queued echoes,
+reused and foreign uploads refused, uploads to a session after a host restart,
+a fork at the latest completed turn and the refusal for a session with no
+completed turn, and a subagent child's roster row, transcript and prompt
+refusal. The browser passes above have not been repeated for these.
+
 Forwarded native errors preserve both scalar messages and error-chain details.
 A model-provider failure leaves a healthy authenticated host eligible for the
 next turn; it does not itself establish a host-process failure.
@@ -290,20 +317,31 @@ to the newest 64 eligible cold sessions; failed reads retain the roster hint.
 The host's launch-token exchange remains the enrollment
 route; there is no separate read-only credential.
 
-Still deferred: non-image file attachments, background Observe subscriptions,
-session fork and search, subagents, workspace and settings mutation, goals as a
-first-class surface, credential and agent-preset management, and some
-DSH-specific message presentation.
+Not available, each for the reason given:
 
-Non-image file attachments are cosyncing's limitation, not the host's. The 0.2
-host takes files: its prompt content parts include a `file` part that references
-a receipt minted by an upload endpoint, so the intake exists upstream. The
-cosyncing adapter ships images and nothing else, and refuses other types
-outright rather than sending a prompt that mentions a file the agent never
-received. That refusal is the correct behaviour for the types it does not
-support and should not be read as a statement about DSH. A path is not a
-substitute for uploading either way: DSH may run on another machine, where a
-broker-local path names nothing it can open.
+- Background Observe subscriptions. The host has one writable client
+  credential and no read-only one, so a background tab holds no subscription
+  (see below).
+- The host's own session search. A default `dsh web` deployment switches it
+  off and answers that it is disabled.
+- Prompting, steering or stopping a subagent. The host takes a child's input
+  only through its parent's run, and cosyncing has no surface for addressing a
+  child through its parent.
+- Workspace, settings, credential, account, plugin and schedule changes. The
+  host has routes for them; cosyncing has no surface for them, so use the
+  native client.
+- Goals as their own surface. The session's goal and to-do list are shown, and
+  the host's `/goal` command is in the command list; cosyncing has no separate
+  goal editor.
+- Agent presets. cosyncing's create flow has no preset choice, and the host
+  refuses a preset change after a session's first turn.
+- A per-model context window in the model picker. The host's model catalog does
+  not state one. The context meter uses the window the host reports for the
+  running session.
+- Some DSH-specific message presentation, such as its specialized tool cards.
+
+A path is not a substitute for uploading a file: DSH may run on another
+machine, where a broker-local path names nothing it can open.
 
 New rc.2 prompts use distinct request identities across broker restarts and
 connection replacements. The native host deduplicates these identities against

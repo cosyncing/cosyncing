@@ -762,6 +762,17 @@ export interface ModelOption {
   description?: string;
   reasoningEfforts?: { effort: string; label: string; description?: string }[];
   defaultReasoningEffort?: string;
+  /**
+   * The model's context window in tokens, exactly as the agent's own catalog or runtime states it
+   * for this provider/model pair. Absent whenever the agent states none: it is never filled from a
+   * model name, a family or a default, and the client keeps no model-to-window table of its own.
+   *
+   * It is the context meter's denominator for a session whose adapter reports how much context is
+   * in use (`metadata-update` key `contextUsage` with `used`) but no `max` of its own. A `max` in
+   * that reading always wins. Optional and additive: an older client ignores it and an older broker
+   * omits it, and both keep the meter they had (shown only for a complete `{used, max}` pair).
+   */
+  contextWindow?: number;
 }
 
 /** Pre-session model catalog from the selected adapter. */
@@ -1161,10 +1172,16 @@ export type AgentMessage =
        * - Codex: the native `cached_input_tokens` is a SUBSET of `input_tokens`. Resident tokens
        *   are `input + output`; adding the cache buckets double-counts. Verified against 42255 of
        *   42255 real `token_count` events, with zero counterexamples.
+       * - OpenCode: `input` excludes both cache buckets and `output` excludes reasoning (which this
+       *   frame does not carry); all are disjoint. The adapter's `contextUsage {used}` is input +
+       *   output + reasoning + cache read + cache write of the latest step (captured on 1.19.6).
        *
        * A consumer needing resident context must therefore branch on the adapter, or read a
        * derived value the adapter computed itself. Prefer the latter: adapters emit context usage
        * as `metadata-update` with key `contextUsage` and value `{used, max}`, already reconciled.
+       * An adapter whose native session stream reports resident tokens but no window sends
+       * `{used}` alone; the client then takes the denominator from the current model's
+       * {@link ModelOption.contextWindow}, and shows no meter when that is absent too.
        *
        * Separately, these are per-reading figures. An adapter whose native tool reports cumulative
        * session totals must not forward them here — cumulative totals measured against a context

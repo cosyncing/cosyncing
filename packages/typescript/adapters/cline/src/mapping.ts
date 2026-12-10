@@ -265,8 +265,8 @@ export function clineTurnTokens(
   let latest: Record<string, unknown> | undefined;
   for (const message of messages.slice(start + 1)) {
     // The next real prompt closes this turn. A `user` row carrying only tool
-    // results is still inside it.
-    if (message.role === 'user'
+    // results, or a hook's context row, is still inside it.
+    if (message.role === 'user' && !isClineHookContextRow(message)
       && message.content.some((block) => block.type === 'text' && clineUserText(block.text) !== undefined)) {
       break;
     }
@@ -306,6 +306,35 @@ export function clineDrivenUserText(value: unknown): string | undefined {
   return match ? match[1] : value;
 }
 
+const HOOK_CONTEXT = /^<hook_context [^>]*>[\s\S]*<\/hook_context>$/u;
+
+/**
+ * A row Cline adds after a tool its hooks report on, as `role: 'user'` with
+ * `metadata.displayRole: 'system'`: measured after every answered `ask_question` on Hub cores 0.2.1
+ * and 0.2.2, one text block `<hook_context source="ToolSuccess" ...>` telling the model the user
+ * answered. Cline writes it inside the turn, and it is not something the person typed.
+ */
+export function isClineHookContextRow(message: ClineNativeMessage): boolean {
+  const block = message.content[0];
+  return message.role === 'user'
+    && isRecord(message.metadata) && message.metadata.displayRole === 'system'
+    && message.content.length === 1
+    && block?.type === 'text' && typeof block.text === 'string' && HOOK_CONTEXT.test(block.text);
+}
+
+/** A prompt's attachments as Cline persists them on its user row (Hub core 0.2.1 and later):
+ *  `image` blocks after the text block, then `file` blocks. */
+function isAttachmentBlock(block: Record<string, unknown>): boolean {
+  return block.type === 'image' || block.type === 'file';
+}
+
+/** An attached file as the model received it: its path, then the content Cline read from it. */
+function fileContext(block: Record<string, unknown>): AgentMessage {
+  const path = typeof block.path === 'string' ? block.path : '';
+  const content = typeof block.content === 'string' ? block.content : '';
+  return contextEvent('Cline attached file', content ? `${path}\n\n${content}` : path);
+}
+
 function mapKnownBlock(
   message: ClineNativeMessage,
   block: Record<string, unknown>,
@@ -316,15 +345,23 @@ function mapKnownBlock(
   const baseKey = `${clineMessageKey(context.sessionId, message.id)}:block:${index}`;
   if (message.role === 'user' && kind === 'text') {
     const body = boundedText(clineUserText(block.text));
-    return body ? [{
+    // An attachment-only prompt persists an empty text block before its attachments; the row it
+    // starts is still the person's prompt.
+    const images = message.content.filter((candidate) => candidate.type === 'image').length;
+    const attached = index === 0 && message.content.some(isAttachmentBlock);
+    return body || attached ? [{
       type: 'user-message',
-      text: body.text,
+      text: body?.text ?? '',
+      ...(index === 0 && images > 0 ? { imageCount: images } : {}),
       key: `${baseKey}:text`,
       turnId: clineTurnId(context.sessionId, message.id),
       ...(timestamp(message.ts) === undefined ? {} : { sentAt: timestamp(message.ts) }),
-      ...(body.truncated ? { bodyTruncated: true } : {}),
+      ...(body?.truncated ? { bodyTruncated: true } : {}),
     }] : [];
   }
+  // Counted on the prompt's own row above.
+  if (message.role === 'user' && kind === 'image' && message.content[0]?.type === 'text') return [];
+  if (message.role === 'user' && kind === 'file' && message.content[0]?.type === 'text') return [fileContext(block)];
   if (message.role === 'assistant' && kind === 'text') {
     const body = boundedText(block.text);
     return body ? [{
@@ -393,6 +430,9 @@ function mapKnownBlock(
 
 export function mapClineMessage(message: ClineNativeMessage, context: ClineMapContext): AgentMessage[] {
   try {
+    if (isClineHookContextRow(message)) {
+      return [contextEvent('Cline hook context', String(message.content[0]!.text))];
+    }
     const out = message.content.flatMap((block, index) => mapKnownBlock(message, block, index, context));
     if (message.role === 'assistant') {
       const usage = usageMessage(message);
@@ -446,7 +486,7 @@ export function mapClineInterruptedTail(
   if (!session.interrupted) return undefined;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (!message || message.role !== 'user') continue;
+    if (!message || message.role !== 'user' || isClineHookContextRow(message)) continue;
     const blockIndex = message.content.findIndex((block) => block.type === 'text' && typeof block.text === 'string');
     if (blockIndex < 0) continue;
     const userKey = `${clineMessageKey(session.id, message.id)}:block:${blockIndex}:text`;

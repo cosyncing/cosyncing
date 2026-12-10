@@ -85,12 +85,13 @@ segundo plano siguen siendo de solo lectura.
 **Experimental:** hay ocho adaptadores provisionales para quienes trabajan desde el código fuente.
 [Kimi Code](docs/supported_agents/kimi.md)
 observa en solo lectura todas las sesiones de un servidor `kimi web`, controla las que creó cosyncing
-—mensajes, aprobaciones, elección de modelo— y toma el control de las demás de forma explícita.
-[DeepSeek Harness](docs/supported_agents/dsh.md) se conecta a un host `dsh web` y da a los clientes
-activos en primer plano una transcripción compartida y una superficie de control, con elección de
-modelo y de esfuerzo de razonamiento, ajustes de permisos, los propios comandos de barra del host y
-adjuntos de imagen. No admite adjuntos de archivo genéricos —el host solo acepta imágenes— y las
-suscripciones residentes en segundo plano y parte de la presentación de mensajes quedan pendientes.
+—mensajes, aprobaciones, elección de modelo, modos de aprobación y modo plan— y toma el control de las
+demás de forma explícita. [DeepSeek Harness](docs/supported_agents/dsh.md) se conecta a un host
+`dsh web` y da a los clientes activos en primer plano una transcripción compartida y una superficie de
+control, con elección de modelo y de esfuerzo de razonamiento, ajustes de permisos, los propios
+comandos de barra del host y adjuntos de imagen. Con un host 0.2 también admite otros archivos,
+bifurca sesiones y abre en solo lectura las sesiones de subagentes; las suscripciones residentes en
+segundo plano y parte de la presentación de mensajes quedan pendientes.
 [Antigravity](docs/supported_agents/antigravity.md) lee el almacén de conversaciones del propio CLI
 de Antigravity —sin servidor de por medio—, reproduce cada conversación en solo lectura y la controla
 a través de un proceso hijo `agy` propiedad del broker; dos clientes pueden compartir un Drive, y una
@@ -99,16 +100,23 @@ escritura desde la terminal devuelve la sesión.
 sesiones, sincronizarlas en vivo, enviar mensajes, resolver aprobaciones, ejecutar comandos, elegir
 modelos, adjuntar archivos y crear sesiones. [Reasonix](docs/supported_agents/reasonix.md) observa su
 almacén local acotado y reanuda mediante un proceso ACP del broker que arranca bajo demanda; los
-clientes comparten un solo escritor, mientras que la sincronización real con terminal y los archivos
-no están disponibles. [Grok Build](docs/supported_agents/grok-build.md) observa su almacén local
-acotado en modo de solo lectura. La creación y Resume permanecen desactivados hasta completar la
-aceptación ACP nativa; tampoco hay sincronización real con terminal ni entrada de archivos.
-[Cline](docs/supported_agents/cline.md) observa en solo lectura instantáneas acotadas de sesiones
-principales y subagentes. La creación, Drive, las aprobaciones nativas y el cambio de modelo o modo
-permanecen desactivados hasta medir el contrato nativo de hub o ACP.
-[Kilo Code](docs/supported_agents/kilocode.md) observa en solo lectura instantáneas acotadas de SQLite
-local. La creación, Drive, el servidor gestionado, la entrega a terminal y el cambio de modelo o
-agente permanecen desactivados hasta medir el CLI y el contrato en vivo.
+clientes comparten un solo escritor, que puede cambiar de modelo, enviar archivos del espacio de
+trabajo y responder a las preguntas de Reasonix, y los subagentes terminados aparecen como sesiones
+hijas de solo lectura. [Grok Build](docs/supported_agents/grok-build.md) observa su almacén local
+acotado y, a partir de 1.0.13, añade creación y Resume ACP autenticados propiedad del broker,
+mensajes, aprobaciones, comandos, controles de modelo, esfuerzo y modo, imágenes y archivos y las
+preguntas de Grok, con cambio de nombre y bifurcación nativos para las sesiones que creó cosyncing.
+[Cline](docs/supported_agents/cline.md) mantiene en solo lectura instantáneas acotadas de sesiones
+principales y subagentes del perfil predeterminado, mientras que las sesiones creadas en la app usan
+un Hub aislado propiedad del broker para crear y reanudar, enviar mensajes con imágenes y archivos,
+detener, aprobar, responder a las preguntas de Cline, elegir modelo y modo al crear, cambiar a otro
+modelo del mismo proveedor y compartir el Drive. La entrega a la terminal por id exacto sigue separada de
+ese escritor. [Kilo Code](docs/supported_agents/kilocode.md) observa instantáneas acotadas de SQLite
+local y, a partir de 7.4.23, añade creación y Drive autenticados, aprobaciones y modos de aprobación,
+elección de modelo, archivos, cambio de nombre, bifurcación y exportación a través de un host propiedad
+del broker en el puerto de loopback dedicado 4097, y muestra las llamadas a herramientas de Kilo; desde
+7.5.16 una sesión puede reanudarse en la terminal de Kilo como un proceso aparte. Ni Reasonix, ni Grok
+Build, ni Cline, ni Kilo Code admiten la sincronización real con terminal.
 
 Ninguno necesita un indicador de despliegue. Los dos adaptadores con servidor tampoco necesitan una
 terminal abierta: un servicio cosyncing instalado

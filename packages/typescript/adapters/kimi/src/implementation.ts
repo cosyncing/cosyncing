@@ -13,11 +13,11 @@
  * a process it can prove it started, so a server the user runs is never
  * touched.
  *
- * THE WRITE BOUNDARY, precisely. The only write door is the ten enumerated
- * methods of {@link KimiDriveHttp}. Nine of them are reachable only from a
+ * THE WRITE BOUNDARY, precisely. The only write door is the eleven enumerated
+ * methods of {@link KimiDriveHttp}. Ten of them are reachable only from a
  * {@link KimiDriveConnection} on a session in {@link KimiAdapter.ownedSessions}
  * — that is, one this process created through {@link KimiAdapter.createSession}.
- * The tenth, {@link KimiAdapter.renameSession}, is metadata-only (see its own
+ * The eleventh, {@link KimiAdapter.renameSession}, is metadata-only (see its own
  * contract for why the fork risk below does not apply to it).
  * Every other session is FOREIGN: listed, observed read-only through
  * {@link KimiReadOnlyHttp.getJson}, and refused a live attach. That is not
@@ -1869,7 +1869,7 @@ export class KimiAdapter implements AgentBackend {
 
   /**
    * Native rename through the server's profile route — the reviewed exception
-   * among the write door's ten methods.
+   * among the write door's eleven methods.
    *
    * Deliberately NOT gated on {@link ownedSessions}: a title is metadata the
    * server applies through its own `ISessionMetadata.setTitle` and broadcasts

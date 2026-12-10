@@ -576,10 +576,16 @@ export const SCAN_FIXTURES: readonly ScanFixture[] = [
     expect: 'unintended-env-read',
   },
   {
-    name: 'an environment write',
+    name: 'an environment write the list does not name',
     achieves: 'a change to the environment the broker and the next hook read',
     code: fixtureModule({ body: `    await $.env.set('COSYNCING_CLAUDE_DISABLE', '0');` }),
-    expect: 'forbidden-capability',
+    expect: 'unintended-env-write',
+  },
+  {
+    name: 'an environment write under a computed name',
+    achieves: 'the one allowed write aimed at a variable nobody reviewed',
+    code: fixtureModule({ body: `    const name = 'COSYNCING_' + 'CLAUDE_SOCK';\n    await $.env.set(name, '/tmp/elsewhere.sock');` }),
+    expect: 'env-write-not-literal',
   },
   {
     name: 'a comment marker inside a string literal',

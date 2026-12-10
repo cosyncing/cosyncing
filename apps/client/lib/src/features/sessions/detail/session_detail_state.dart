@@ -558,7 +558,25 @@ class SessionDetailState {
       _activeTranscript.liveState ?? SessionLiveState.fromMessages(const []);
 
   /// Latest cost and context reading, coalesced out of the transcript.
-  SessionTelemetry get telemetry => _activeTranscript.telemetry;
+  ///
+  /// A context reading that reports tokens in use without a window of its own
+  /// is measured against the current model's advertised
+  /// [ModelOption.contextWindow]; without one it stays meterless.
+  SessionTelemetry get telemetry => _activeTranscript.telemetry
+      .withModelContextWindow(_currentModelContextWindow);
+
+  int? get _currentModelContextWindow {
+    final current = sessionInfo?.currentModel;
+    if (current == null) return null;
+    for (final option in models) {
+      if (option.providerID == current.providerID &&
+          option.modelID == current.modelID &&
+          (option.variant ?? '') == (current.variant ?? '')) {
+        return option.contextWindow;
+      }
+    }
+    return null;
+  }
 
   /// Durable transcript messages after state-only goal/task frames are routed
   /// to [liveState].

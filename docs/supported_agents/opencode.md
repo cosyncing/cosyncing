@@ -60,6 +60,22 @@ session is open; a job that ended unseen is removed without an outcome. When
 one finishes, OpenCode starts a new turn in that session by itself, and the
 app shows that turn's answer and summary like any other turn.
 
+A session that OpenCode's `task` tool starts for a subagent is listed under
+the session that started it. OpenCode's own terminal shows no prompt in a
+subagent's session, and cosyncing opens it in Observe only: it cannot be
+driven, forked or synced to a terminal. Subagent sessions updated in the last
+7 days are listed, at most 32 per parent, and only while their parent is
+listed. With OpenCode 1, a subagent's permission and question requests also
+appear on its parent session, as they do in OpenCode's terminal: the parent
+shows as needing input, and you answer them there.
+
+The context meter divides the context in use by the context window OpenCode's
+model catalog states for the session's model (`limit.context`). OpenCode
+reports 0 for a model whose limit it does not know, and such a model shows no
+meter. The context in use is the latest model step's input, output,
+reasoning, cache-read and cache-write tokens, which OpenCode counts
+separately; its own terminal adds them up the same way.
+
 A session archived in OpenCode leaves the session list at the next refresh,
 as it leaves OpenCode's own list, and is read-only while it stays open.
 Restoring it in OpenCode brings its row back.

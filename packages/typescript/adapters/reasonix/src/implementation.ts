@@ -4,14 +4,18 @@
  *
  *  1. Model identity comes from store meta as provider/model; no host display
  *     label is invented.
- *  2. Discovery exposes no currentMode: the store has none. ACP config reports
- *     tool_approval only for the child that returned it.
+ *  2. Discovery reads currentMode from `.acp.json` `toolApprovalMode`, any of
+ *     the five postures 2.61.0 stores; ACP config reports tool_approval for
+ *     the child that returned it.
  *  3. Create accepts a spawn-time model and retains that exact ACP child under
  *     a bounded in-memory lease; only the first prompt may materialize a row.
  *  4. R1 proved ACP id = ACP metadata id = transcript metadata id = file stem;
  *     both SessionInfo.id and nativeId use it.
- *  5. Subagent nesting is unsupported: no persisted child-session shape was
- *     observed.
+ *  5. Sub-agent transcripts (`<session dir>/subagents/<ref>.jsonl` plus a
+ *     `<ref>.meta.json` naming the parent, measured 2026-12-10 on 1.25.2 and
+ *     2.61.0) are listed as Observe-only child rows (origin `subagent`,
+ *     parentThreadId = the parent session id). Reasonix cannot load or prompt
+ *     one, so Drive is unsupported on them.
  *  6. system -> context injection; user -> the only human bubble; assistant ->
  *     thinking/output/timing; unknown shapes -> named neutral event + trace.
  *  7. Drive mints a byte-fenced queued row before delivery. It stays in
@@ -25,10 +29,29 @@
  *     a user row is projected as an interrupted/cancelled turn, never running.
  * 11. `reasonix --resume [QUERY]` exists, but exact session targeting is not
  *     pinned; terminalSyncHint stays absent and true terminal sync unsupported.
- * 12. Unsupported: per-session tokens, images/files, live terminal attach,
- *     discovery mode, subagent rows, rename/fork, and artifacts. ACP command
- *     snapshots are bounded and run as prompt commands after the child reports them.
- * 13. Attachment echo is unmeasured, so both native file capabilities are false.
+ * 12. Unsupported: live terminal attach, rename/fork/export (no ACP method or
+ *     CLI command), artifacts (the ACP sink sends text only), and inline images.
+ *     ACP command snapshots are bounded and run as prompt commands after the
+ *     child reports them (payload and a `/explore` run captured 2026-12-10).
+ * 13. Files go through the broker's workspace inbox as Reasonix `@<path>`
+ *     references appended to the prompt text; the durable `raw_content` keeps
+ *     that text exactly (measured 2026-12-10 on both versions), so the echo
+ *     check is unchanged. Neither version inlines a text file over ACP: the
+ *     model reads it with its own tools. 2.61.0 attaches an `@`-named image to
+ *     a vision model.
+ * 19. Existing-session model switch is `session/set_config_option` on the
+ *     loaded child (measured 2026-12-10 on both versions: the next request uses
+ *     the new model and `.acp.json` stores it). Effort levels are listed only
+ *     for the current model: Reasonix offers the effort option per model.
+ * 20. Questions: the `ask` tool sends one `session/request_permission` per
+ *     question, `toolCallId` `ask-…`, rawInput `{id, question, options:
+ *     [{Label, Description}], multi}` and options `<id>:<n>` plus
+ *     `<id>:cancel` (measured 2026-12-10 on both versions). Each becomes a
+ *     single-choice question card; dismissing it ends the Reasonix turn.
+ * 21. On 2.61.0 the child starts with `--permission-mode yolo`, the ceiling
+ *     that makes Reasonix offer all five postures; a new session is then set
+ *     to `ask` (or the requested mode) before anything runs, because a
+ *     ceiling is also where a new session starts. 1.25.2 has no such flag.
  * 14. Cross-client Drive sharing is true because all sockets reuse this broker's
  *     single ACP stdin, pending FIFO, correlation map, and demotion broadcast.
  * 15. ACP plus seven Reasonix suites are wired into the root verification graph.
@@ -70,17 +93,20 @@ import {
 import {
   diagnoseReasonixSetup,
   reasonixVersionAllowsDrive,
+  REASONIX_FINAL_UPSTREAM_VERSION,
   REASONIX_VERSION_RULE,
 } from './diagnostics.ts';
 import { ReasonixCorrelationRegistry } from './correlation.ts';
-import { ReasonixDriveConnection } from './drive.ts';
+import { ReasonixDriveConnection, reasonixModeCategory } from './drive.ts';
 import { ReasonixObserveConnection } from './observe.ts';
 import {
   discoverReasonixStore,
   REASONIX_APPROVAL_MODES,
+  REASONIX_BASE_APPROVAL_MODES,
   reasonixApprovalMode,
   reasonixModelSelection,
   reasonixStoreRoot,
+  type ReasonixApprovalMode,
   type ReasonixStoredSession,
 } from './store.ts';
 
@@ -94,11 +120,20 @@ export const REASONIX_CAPABILITIES: AgentCapabilities = Object.freeze({
   // One broker-owned ACP child is the writer; joining clients reuse that connection.
   supportsCrossClientDriveSharing: true,
   supportsNativeArtifact: false,
-  supportsNativeFileInput: false,
-  // The checked-in v1.25.2 probe did not prove session/load + set_config_option.
-  supportsModelSwitch: false,
+  // Workspace-inbox files as `@<path>` prompt references (contract point 13).
+  supportsNativeFileInput: true,
+  // `session/set_config_option` on the loaded child (contract point 19).
+  supportsModelSwitch: true,
   // R2 captured one request per gated tool call with allow-once/always/reject options.
   permissionGranularity: 'per-tool',
+});
+
+const REASONIX_MODE_WORDING: Readonly<Record<ReasonixApprovalMode, { label: string; description: string }>> = Object.freeze({
+  readOnly: { label: 'Read only', description: 'Refuse every call that is not a read' },
+  dontAsk: { label: "Don't ask", description: 'Refuse permission-gated calls instead of asking' },
+  ask: { label: 'Ask', description: 'Ask before permission-gated tool calls' },
+  auto: { label: 'Auto', description: 'Follow configured permission rules without fallback prompts' },
+  yolo: { label: 'Yolo', description: 'Approve tool calls except protected decisions' },
 });
 
 export interface ReasonixAdapterOptions {
@@ -160,17 +195,23 @@ function invocationCacheKey(invocation: ResolvedInvocation): string | undefined 
  * same session. Grok, cline and kilo all thread their gate into the control
  * block; this was the one that did not.
  */
-function control(driving: boolean, writerAvailable: boolean): SessionInfo['control'] {
+/** Why a sub-agent row is Observe-only; also the Resume refusal. */
+export const REASONIX_SUBAGENT_DRIVE_REASON = 'A Reasonix sub-agent runs inside its parent session\'s turn and '
+  + 'Reasonix cannot load or prompt it on its own; follow it here and drive the parent session.';
+
+function control(driving: boolean, writerAvailable: boolean, subagent = false): SessionInfo['control'] {
   return {
     drive: driving
       ? { state: 'driving', supported: true, handoffAvailable: true }
-      : {
-          state: 'observing',
-          supported: writerAvailable,
-          ...(writerAvailable ? { takeoverAvailable: true } : {
-            reason: `Reasonix Drive needs a supported Reasonix on this host. ${REASONIX_VERSION_RULE}`,
-          }),
-        },
+      : subagent
+        ? { state: 'observing', supported: false, reason: REASONIX_SUBAGENT_DRIVE_REASON }
+        : {
+            state: 'observing',
+            supported: writerAvailable,
+            ...(writerAvailable ? { takeoverAvailable: true } : {
+              reason: `Reasonix Drive needs a supported Reasonix on this host. ${REASONIX_VERSION_RULE}`,
+            }),
+          },
     terminalSync: {
       supported: false,
       syncAvailable: false,
@@ -198,7 +239,8 @@ function sessionInfo(
     ...(session.currentMode ? { currentMode: session.currentMode } : {}),
     ...(session.createdAt === undefined ? {} : { createdAt: session.createdAt }),
     ...(session.updatedAt === undefined ? {} : { updatedAt: session.updatedAt }),
-    control: control(driving, writerAvailable),
+    ...(session.parentSessionId ? { origin: 'subagent' as const, parentThreadId: session.parentSessionId } : {}),
+    control: control(driving, writerAvailable, session.parentSessionId !== undefined),
   };
 }
 
@@ -215,8 +257,10 @@ export class ReasonixAdapter implements AgentBackend {
   private readonly pendingCreatedOwners = new Map<string, PendingCreatedOwner>();
   private readonly correlationRegistry = new ReasonixCorrelationRegistry();
   private readonly pendingCreateTimeoutMs: number;
-  private pinnedBinaryVersion?: { key: string; result: boolean; expiresAt: number };
-  private pinnedBinaryProbe?: { key: string | undefined; operation: Promise<boolean> };
+  /** `version` is the supported version the binary reported; absent when it is not one. */
+  private pinnedBinaryVersion?: { key: string; version?: string; expiresAt: number };
+  private pinnedBinaryProbe?: { key: string | undefined; operation: Promise<string | undefined> };
+  private readonly catalogWatchers = new Map<string, Set<() => void>>();
   private readonly now: () => number;
 
   constructor(options: ReasonixAdapterOptions = {}) {
@@ -256,27 +300,32 @@ export class ReasonixAdapter implements AgentBackend {
    * roster's own sweep cadence, so nearly every sweep spawned `reasonix --version` again.
    */
   private async hasPinnedBinaryVersion(): Promise<boolean> {
+    return (await this.pinnedBinary()) !== undefined;
+  }
+
+  /** The supported version the installed binary reports, or `undefined`; one cached probe. */
+  private async pinnedBinary(): Promise<string | undefined> {
     const invocation = resolveInvocation(this.command, { env: this.env });
     if (!invocation) {
       this.pinnedBinaryVersion = undefined;
-      return false;
+      return undefined;
     }
     const key = invocationCacheKey(invocation);
     const cached = this.pinnedBinaryVersion;
     if (cached && key !== undefined && cached.key === key && cached.expiresAt > this.now()) {
-      return cached.result;
+      return cached.version;
     }
     if (this.pinnedBinaryProbe && this.pinnedBinaryProbe.key === key) return this.pinnedBinaryProbe.operation;
-    const remember = (result: boolean): boolean => {
+    const remember = (version: string | undefined): string | undefined => {
       // No identity, no cache: an answer that cannot be tied to a file is not reused.
       this.pinnedBinaryVersion = key === undefined ? undefined : {
         key,
-        result,
-        expiresAt: this.now() + (result ? REASONIX_VERSION_SUCCESS_TTL_MS : VERSION_FAILURE_TTL_MS),
+        ...(version === undefined ? {} : { version }),
+        expiresAt: this.now() + (version !== undefined ? REASONIX_VERSION_SUCCESS_TTL_MS : VERSION_FAILURE_TTL_MS),
       };
-      return result;
+      return version;
     };
-    const probe: { key: string | undefined; operation: Promise<boolean> } = {
+    const probe: { key: string | undefined; operation: Promise<string | undefined> } = {
       key,
       operation: (async () => {
         const answer = await probeResolvedInvocation(invocation, ['--version'], {
@@ -284,16 +333,52 @@ export class ReasonixAdapter implements AgentBackend {
           timeout: 1_000,
           maxBuffer: 64 * 1024,
         });
-        if (answer.error || answer.status !== 0) return remember(false);
-        return remember(reasonixVersionAllowsDrive(
-          reportedProductVersion(`${answer.stdout}\n${answer.stderr}`, ['reasonix']),
-        ));
-      })().catch(() => remember(false)).finally(() => {
+        if (answer.error || answer.status !== 0) return remember(undefined);
+        const version = reportedProductVersion(`${answer.stdout}\n${answer.stderr}`, ['reasonix']);
+        return remember(reasonixVersionAllowsDrive(version) ? version : undefined);
+      })().catch(() => remember(undefined)).finally(() => {
         if (this.pinnedBinaryProbe === probe) this.pinnedBinaryProbe = undefined;
       }),
     };
     this.pinnedBinaryProbe = probe;
     return probe.operation;
+  }
+
+  /**
+   * Whether Drive children start with `--permission-mode yolo` (contract point 21). Only 2.61.0 has
+   * the flag; 1.25.2 exits 2 on it (measured 2026-12-10: `flag provided but not defined`).
+   */
+  private async approvalCeiling(): Promise<boolean> {
+    return (await this.pinnedBinary()) === REASONIX_FINAL_UPSTREAM_VERSION;
+  }
+
+  /**
+   * The broker rereads a session's catalogs when one of its Drive connections confirms a model,
+   * effort or mode change: the effort levels belong to the model now running.
+   */
+  watchSessionCatalog(sessionId: string, onChange: () => void): () => void {
+    let watchers = this.catalogWatchers.get(sessionId);
+    if (!watchers) {
+      watchers = new Set();
+      this.catalogWatchers.set(sessionId, watchers);
+    }
+    watchers.add(onChange);
+    return () => {
+      const current = this.catalogWatchers.get(sessionId);
+      if (!current) return;
+      current.delete(onChange);
+      if (current.size === 0) this.catalogWatchers.delete(sessionId);
+    };
+  }
+
+  private notifyCatalogChange(sessionId: string): void {
+    for (const watcher of [...this.catalogWatchers.get(sessionId) ?? []]) {
+      try {
+        watcher();
+      } catch {
+        // A watcher's own failure is the broker's to report; the switch itself already happened.
+      }
+    }
   }
 
   diagnoseSetup(context: SetupDiagnosisContext): Promise<AgentSetupDiagnosis> {
@@ -334,10 +419,14 @@ export class ReasonixAdapter implements AgentBackend {
    * catalogue served over the wire.
    *
    * Deliberately NOT advertised: `reasoningEfforts`. The binary takes
-   * `--effort LEVEL` but does not enumerate the levels, and inventing them is
-   * the sort of unproven claim `supportsModelSwitch: false` exists to prevent.
-   * Mid-session switching stays unsupported for that same reason; this is the
-   * pre-session catalogue only.
+   * `--effort LEVEL` but does not enumerate the levels here, and inventing them
+   * is an unproven claim. This is the pre-session catalogue only; an attached
+   * Drive session lists the child's own ACP model options, with the effort
+   * levels Reasonix offers for the model it is running.
+   *
+   * No `contextWindow` either: `doctor --json` states a window per PROVIDER
+   * (`context_window`, absent when unset), not per provider/model pair, and a
+   * per-model override in the config is not reported here.
    */
   async listModels(): Promise<ModelOption[]> {
     // THROW rather than answer `[]`. The two are different facts and the broker
@@ -396,19 +485,17 @@ export class ReasonixAdapter implements AgentBackend {
     return models;
   }
 
+  /** Labels and descriptions as Reasonix's own `tool_approval` option words them (2.61.0, 2026-12-10). */
   async listModes(): Promise<ModeOption[]> {
-    if (!await this.hasPinnedBinaryVersion()) return [];
-    return REASONIX_APPROVAL_MODES.map((value) => ({
+    const version = await this.pinnedBinary();
+    if (version === undefined) return [];
+    const offered: readonly ReasonixApprovalMode[] = version === REASONIX_FINAL_UPSTREAM_VERSION
+      ? REASONIX_APPROVAL_MODES
+      : REASONIX_BASE_APPROVAL_MODES;
+    return offered.map((value) => ({
       value,
-      label: value === 'ask' ? 'Ask' : value === 'auto' ? 'Auto' : 'Yolo',
-      description: value === 'ask'
-        ? 'Ask before permission-gated tool calls'
-        : value === 'auto'
-          ? 'Follow configured permission rules without fallback prompts'
-          : 'Approve tool calls except protected decisions',
-      category: value === 'ask'
-        ? 'ask-permission'
-        : value === 'auto' ? 'approve-for-me' : 'full-access',
+      ...REASONIX_MODE_WORDING[value],
+      category: reasonixModeCategory(value),
     }));
   }
 
@@ -430,12 +517,14 @@ export class ReasonixAdapter implements AgentBackend {
     const model = options.model
       ? `${options.model.providerID}/${options.model.modelID}`
       : undefined;
+    const approvalCeiling = await this.approvalCeiling();
     const permissionMode = options.permissionMode === undefined
       ? undefined
       : reasonixApprovalMode(options.permissionMode);
-    if (options.permissionMode !== undefined && !permissionMode) {
+    if (options.permissionMode !== undefined
+      && (!permissionMode || (!approvalCeiling && !REASONIX_BASE_APPROVAL_MODES.includes(permissionMode)))) {
       throw new NativeSessionUnresumableError(
-        `Reasonix permission mode ${options.permissionMode} is not in the measured native vocabulary.`,
+        `Reasonix permission mode ${options.permissionMode} is not offered by the installed Reasonix.`,
       );
     }
     let createdSessionId = '';
@@ -470,6 +559,8 @@ export class ReasonixAdapter implements AgentBackend {
         env: this.env,
         model,
         ...(permissionMode ? { permissionMode } : {}),
+        ...(approvalCeiling ? { approvalCeiling: true } : {}),
+        onCatalogChange: () => this.notifyCatalogChange(createdSessionId),
         requestTimeoutMs: this.requestTimeoutMs,
         correlationRegistry: this.correlationRegistry,
         pendingCreate: {
@@ -542,6 +633,9 @@ export class ReasonixAdapter implements AgentBackend {
       correlationRegistry: this.correlationRegistry,
     });
     if (mode !== 'resume') throw new Error(`Reasonix does not support ${mode} attach.`);
+    if (session.parentSessionId !== undefined) {
+      throw new NativeSessionUnresumableError(`${REASONIX_SUBAGENT_DRIVE_REASON} Observe remains available.`);
+    }
     if (!session.driveEligible) {
       throw new NativeSessionUnresumableError(
         'Reasonix does not explicitly report this session as idle; Resume refuses a writer until native metadata proves a quiescent state.',
@@ -565,10 +659,13 @@ export class ReasonixAdapter implements AgentBackend {
     }
     this.pendingDriveOpens.add(sessionId);
     try {
+      const approvalCeiling = await this.approvalCeiling();
       const connection = await ReasonixDriveConnection.open(session, sessionInfo(session, true), {
         command: this.command,
         env: this.env,
         model: session.model,
+        ...(approvalCeiling ? { approvalCeiling: true } : {}),
+        onCatalogChange: () => this.notifyCatalogChange(sessionId),
         requestTimeoutMs: this.requestTimeoutMs,
         correlationRegistry: this.correlationRegistry,
         onClose: (closing) => {

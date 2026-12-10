@@ -360,9 +360,28 @@ it. Codex itself clears saved overrides when a stopped daemon is started without
 them; that includes the plain start cosyncing uses when it finds the daemon
 stopped, for example after a reboot.
 
-Direct agent-to-user file delivery is not currently available in Codex. The
-installed skill leaves generated files in the workspace because Codex has no
-safe exact-session delivery tool. Do not use a shared `.cosyncing/outbox`
-directory.
+Codex has no agent-to-user file tool. A thread cosyncing creates, or loads
+when you open it in Drive, gets a delivery directory of its own,
+`<thread folder>/.cosyncing/session-outbox/<random name>/`, through the
+thread's own configuration: cosyncing sets
+`shell_environment_policy.set.COSYNCING_SESSION_OUTBOX` for that thread only,
+so its shell commands see `COSYNCING_SESSION_OUTBOX` and other threads on the
+same app-server do not. Your own `shell_environment_policy` settings are kept;
+an `include_only` list that leaves out `COSYNCING_SESSION_OUTBOX` hides it. The
+installed cosyncing skill tells Codex to copy a finished file there (under a
+temporary dot name, then renamed); cosyncing takes it within a second or two,
+shows it on that thread only, and removes it from the directory. Links, folders
+and files over 64 MiB are discarded, and cosyncing writes a `.gitignore` that
+ignores everything under `.cosyncing/session-outbox/`.
+
+Codex fixes a thread's configuration when it loads the thread. A thread that was
+already loaded without a working directory (started or resumed in a terminal, or
+configured by an earlier run of the broker, whose directories are removed when
+it stops) has none until the app-server unloads it, and Codex there leaves
+generated files in the workspace. While no app connection
+holds the thread, its directory is removed, so a late copy fails instead of
+reaching a later connection; files written into a recreated directory in the
+meantime are discarded when the app returns. Do not use a shared
+`.cosyncing/outbox` directory.
 
 See the [official Codex CLI documentation](https://developers.openai.com/codex/cli/).

@@ -178,6 +178,44 @@ function duplicates(messages: AgentMessage[]): string[] {
   }
 }
 
+// ── 1b. An image attached outside the app replays as agy's note, not an image ──
+//
+// Captured on agy 1.5.27 through `agy acp` (see the fixture's provenance): agy
+// copies the image into `.user_uploaded/`, lists it under a `media` key on the
+// USER_INPUT row, and names it again in the row's ADDITIONAL_METADATA. The app
+// cannot attach (the stream-json input a Drive writes refuses every non-text
+// block), and an attachment made elsewhere is not turned into a file card here:
+// the user's words stay the bubble, and agy's own note is where the upload shows.
+{
+  const ATTACHMENT = await Bun.file(new URL('./fixtures/agy-1.5.27-attachment.json', import.meta.url)).json() as {
+    uploadedMedia: string;
+    typedText: string;
+    transcript: Array<Record<string, unknown>>;
+  };
+  const tree = buildAgyFixtureTree({ withoutSettlement: true });
+  try {
+    writeFileSync(tree.transcriptPath, jsonl(ATTACHMENT.transcript));
+    const connection = new AgyObserveConnection({
+      roots: tree.roots, conversationId: CONVERSATION, info: infoFor(CONVERSATION), trace: () => {},
+    });
+    const history = await connection.getHistory();
+    const users = history.filter((m) => m.type === 'user-message') as Array<{ text: string }>;
+    check('a row carrying media replays one user bubble with the words the user typed',
+      users.length === 1 && users[0]!.text.startsWith(ATTACHMENT.typedText)
+        && !users[0]!.text.includes('uploaded_media_'),
+      JSON.stringify(users));
+    const context = history.filter((m) => m.type === 'event') as Array<{ name: string; payload: { body?: string } }>;
+    check('the upload is named in the row\'s context, from agy\'s own metadata',
+      context.some((m) => m.name === 'context.injection' && (m.payload.body ?? '').includes(ATTACHMENT.uploadedMedia)),
+      JSON.stringify(context).slice(0, 300));
+    check('no file card is invented for an attachment the adapter cannot serve',
+      !history.some((m) => m.type === 'file-artifact'));
+    await connection.close();
+  } finally {
+    tree.cleanup();
+  }
+}
+
 // ── 2. Tail: exactly once across replay and live ────────────────────────────
 {
   // Write only the first 25 steps, then append the rest while subscribed.

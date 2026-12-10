@@ -19,9 +19,11 @@
  *     foreign durable user events demote and terminate it.
  * 10. turn_completed is durable; a replay ending after a user update is cancelled.
  * 11. Terminal handoff uses `grok --cwd <cwd> --resume <uuid>`; no true-sync wire exists.
- * 12. Unsupported: leader-socket live attach, rename/fork/clone, per-inference
- *     unified usage, subagent rows, Markdown transcript export, and artifacts.
- * 13. File/image echo is unmeasured, so native file input stays false.
+ * 12. Rename and fork use Grok's own `_x.ai/session/rename` and `_x.ai/session/fork`. Unsupported:
+ *     leader-socket live attach, clone, per-inference unified usage, Markdown transcript
+ *     export, and artifacts.
+ * 13. Images go inline and other files as `resource_link`s to the broker's workspace inbox; Grok
+ *     stores one durable chunk per block after the prompt's text.
  * 14. Joined clients reuse one ACP stdin, pending FIFO, permission map, and demotion.
  * 15. Focused suites plus registration/cross-client gates are root-wired.
  * 16. Registration spans runtime, setup/service PATH, client labels, manifests,
@@ -34,13 +36,17 @@ import { stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import {
   AcpClient,
+  AcpRpcError,
   type AcpClientHooks,
   type AcpClientOptions,
   type AcpCloseEscalation,
 } from '@cosyncing/acp-client';
 import {
+  AgentOwnedSessionError,
   DISCOVERY_ROW_BATCH,
+  NativeSessionRenameUnsupportedError,
   NativeSessionUnresumableError,
+  SessionNotFoundError,
   TerminalSummaryRegistry,
   mapInBatches,
   resolveInvocation,
@@ -90,7 +96,7 @@ export const GROK_CAPABILITIES: AgentCapabilities = Object.freeze({
   supportsLiveAttach: false,
   supportsCrossClientDriveSharing: true,
   supportsNativeArtifact: false,
-  supportsNativeFileInput: false,
+  supportsNativeFileInput: true,
   supportsModelSwitch: true,
   permissionGranularity: 'per-tool',
 });
@@ -200,6 +206,11 @@ export interface GrokAdapterOptions {
     historyBoundary: HistorySourceIdentity;
     terminalSummary?: GrokTerminalSummary;
   }) => void;
+  /** Keep the name given at Create as the broker's display name, for a build that refuses to store
+   *  it natively. */
+  recordCreateTitleAlias?: (info: { tool: string; id: string }, title: string) => void;
+  /** Record a native fork as a session this broker created, so it stays drivable after a restart. */
+  recordAppForkedSession?: (info: SessionInfo) => void;
   /** @deprecated The floor-gated writer is shipped; retained for fixture compatibility. */
   testOnlyEnableUnverifiedDrive?: boolean;
   /** Clock for the auth-readiness cache. Default `Date.now`. */
@@ -289,6 +300,8 @@ export class GrokAdapter implements AgentBackend {
   private readonly resolveStoredDriveState?: GrokAdapterOptions['resolveStoredDriveState'];
   private readonly revokeStoredDriveEligibility?: GrokAdapterOptions['revokeStoredDriveEligibility'];
   private readonly recordStoredDriveBoundary?: GrokAdapterOptions['recordStoredDriveBoundary'];
+  private readonly recordCreateTitleAlias?: GrokAdapterOptions['recordCreateTitleAlias'];
+  private readonly recordAppForkedSession?: GrokAdapterOptions['recordAppForkedSession'];
   private readonly driveEligible = new Set<string>();
   private readonly driveModes = new Map<string, string>();
   private readonly driveModels = new Map<string, SessionInfo['currentModel']>();
@@ -316,6 +329,8 @@ export class GrokAdapter implements AgentBackend {
     if (options.resolveStoredDriveState) this.resolveStoredDriveState = options.resolveStoredDriveState;
     if (options.revokeStoredDriveEligibility) this.revokeStoredDriveEligibility = options.revokeStoredDriveEligibility;
     if (options.recordStoredDriveBoundary) this.recordStoredDriveBoundary = options.recordStoredDriveBoundary;
+    if (options.recordCreateTitleAlias) this.recordCreateTitleAlias = options.recordCreateTitleAlias;
+    if (options.recordAppForkedSession) this.recordAppForkedSession = options.recordAppForkedSession;
   }
 
   /** The store alone is enough: a removed binary leaves sessions the broker can still read, and the
@@ -548,6 +563,17 @@ export class GrokAdapter implements AgentBackend {
       if (effectiveMode !== undefined && effectiveMode !== requestedMode) {
         throw new Error(`Grok session/new did not confirm requested permission mode ${requestedMode}; session/load reported ${String(effectiveMode)}.`);
       }
+      if (options.title?.trim()) {
+        // Pin the name natively, as Grok's own `/rename` does: summary.json keeps it as a manual
+        // title, which Grok's auto-titler then leaves alone (a 2026-12-10 capture). Before, the
+        // name lived only in this broker's memory and was lost to a restart before the first
+        // prompt. A build that refuses the request keeps the broker's display name instead, which
+        // is what Create recorded before this adapter could rename natively.
+        const title = options.title.trim();
+        const pinned = await client.request('_x.ai/session/rename', { sessionId: createdId, title })
+          .then(() => true, () => false);
+        if (!pinned) this.recordCreateTitleAlias?.({ tool: this.id, id: createdId }, title);
+      }
       this.driveEligible.add(createdId);
       this.driveModes.set(createdId, requestedMode);
       const catalog = parseGrokModelCatalog((client.initializeResult?._meta as Record<string, unknown> | undefined)?.modelState);
@@ -722,6 +748,128 @@ export class GrokAdapter implements AgentBackend {
       throw new NativeSessionUnresumableError(`Grok refused session/load: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       this.pendingDriveOpens.delete(sessionId);
+    }
+  }
+
+  /** Native rename asks the binary the roster's way: it is read for every agent list. */
+  canRenameNative(): Promise<boolean> {
+    return this.versionGate.forRoster();
+  }
+
+  /**
+   * Rename through Grok's own `_x.ai/session/rename`, which stores the title in summary.json as a
+   * manual one (`generated_title`, `title_is_manual: true`) and leaves updates.jsonl alone, so a
+   * Drive writer's ownership of the log is untouched (1.0.106, a 2026-12-10 capture). A driven
+   * session is renamed through its running child, which holds the title in memory; any other
+   * through a child of its own, which Grok renames without loading the session.
+   *
+   * Limited, like Drive, to sessions this broker installation created; any other row keeps the
+   * app's display name instead. `null` clears the app's name and writes nothing native, so a title
+   * Grok stores stays: its `/rename --auto`, which hands the title back to the auto-titler, has no
+   * ACP route.
+   */
+  async renameSession(sessionId: string, title: string | null): Promise<SessionInfo | void> {
+    if (title === null) {
+      this.driveTitles.delete(sessionId);
+      return;
+    }
+    const normalized = title.trim();
+    if (!normalized || normalized.length > 4_096 || /[\0\r\n]/u.test(normalized)) {
+      throw new Error('Grok rename requires a single-line title between 1 and 4096 characters.');
+    }
+    const session = await findGrokStoredSession(this.root, sessionId);
+    if (!session) throw new SessionNotFoundError(`Grok session ${sessionId} is not in the local store.`);
+    if (session.origin === 'subagent') {
+      throw new NativeSessionRenameUnsupportedError('Grok subagent sessions keep the title their parent run gave them.');
+    }
+    const stored = this.resolveStoredDriveState?.({ tool: this.id, id: sessionId, nativeId: sessionId });
+    if (!this.isDriving(sessionId) && !this.driveEligible.has(sessionId) && stored?.historyBoundary === undefined) {
+      throw new NativeSessionRenameUnsupportedError('Grok native rename is limited to sessions created by this broker installation.');
+    }
+    if (!await this.hasPinnedBinaryVersion()) {
+      throw new NativeSessionRenameUnsupportedError(`Grok native rename requires Grok Build ${GROK_MINIMUM_SUPPORTED_VERSION} or newer.`);
+    }
+    const drive = this.drivenSessions.get(sessionId);
+    try {
+      if (!(drive?.driving && await drive.renameNative(normalized))) {
+        await this.withOwnChild((client) =>
+          client.request('_x.ai/session/rename', { sessionId, title: normalized }));
+        if (drive?.driving) drive.acceptManualTitle(normalized);
+      }
+    } catch (error) {
+      if (error instanceof AcpRpcError && error.code === -32601) {
+        throw new NativeSessionRenameUnsupportedError('This Grok Build has no session rename request.');
+      }
+      throw error;
+    }
+    this.driveTitles.set(sessionId, normalized);
+    const renamed = await findGrokStoredSession(this.root, sessionId, (row) => row.title === normalized);
+    if (renamed?.title !== normalized) throw new Error('Grok answered the rename but did not store the new title.');
+    const info = sessionInfo(renamed, this.isDriving(sessionId), true, undefined, true);
+    const mode = this.driveModes.get(sessionId) ?? stored?.currentMode;
+    const model = this.driveModels.get(sessionId) ?? preserveModelLabel(renamed.currentModel, stored?.currentModel);
+    if (mode) info.currentMode = mode;
+    if (model) info.currentModel = { ...model };
+    return info;
+  }
+
+  /** Fork asks the binary the roster's way, like rename. */
+  canForkSession(): Promise<boolean> {
+    return this.versionGate.forRoster();
+  }
+
+  /**
+   * Fork through Grok's own `_x.ai/session/fork` (`{sourceSessionId, sourceCwd, newCwd}`). Grok
+   * copies the whole session into a new id in the same folder and answers with it; the copy's
+   * summary.json has `session_kind: "fork"` and the source as `parent_session_id` (1.0.106, a
+   * 2026-12-10 capture). Grok forks from the end only (its docs: "`--at <turn>` is not
+   * supported"), so a fork from a chosen message is refused rather than taken from the end.
+   * The copy is this broker's own session, so it can be driven like one it created.
+   */
+  async forkSession(sessionId: string, opts: { messageId?: string | null } = {}): Promise<SessionInfo> {
+    if (opts.messageId) {
+      throw new NativeSessionUnresumableError('Grok forks a whole session; it cannot fork from a chosen message.');
+    }
+    if (!await this.hasPinnedBinaryVersion()) {
+      throw new NativeSessionUnresumableError(`Grok fork requires Grok Build ${GROK_MINIMUM_SUPPORTED_VERSION} or newer.`);
+    }
+    const source = await findGrokStoredSession(this.root, sessionId);
+    if (!source) throw new SessionNotFoundError(`Grok session ${sessionId} is not in the local store.`);
+    if (source.origin === 'subagent') {
+      throw new AgentOwnedSessionError('Grok subagent sessions belong to their parent run and are not forked.', 'fork');
+    }
+    const answer = await this.withOwnChild((client) => client.request('_x.ai/session/fork', {
+      sourceSessionId: source.id,
+      sourceCwd: source.cwd,
+      newCwd: source.cwd,
+    }));
+    const forkedId = isRecord(answer) && typeof answer.newSessionId === 'string' ? answer.newSessionId : undefined;
+    if (!forkedId || forkedId === source.id || !isRecord(answer) || answer.parentSessionId !== source.id) {
+      throw new Error('Grok session/fork did not answer with a new session forked from this one.');
+    }
+    const forked = await findGrokStoredSession(this.root, forkedId);
+    if (!forked || forked.origin === 'subagent') {
+      throw new Error(`Grok forked ${forkedId}, but no matching durable store row appeared.`);
+    }
+    this.driveEligible.add(forkedId);
+    const info = sessionInfo(forked, false, true, undefined, true);
+    this.recordAppForkedSession?.(info);
+    const historyBoundary = await grokHistorySourceIdentity(forked);
+    if (historyBoundary) {
+      this.recordStoredDriveBoundary?.({ tool: this.id, id: forkedId, nativeId: forkedId, historyBoundary });
+    }
+    return info;
+  }
+
+  /** One request through a short-lived `grok agent stdio` child of this adapter's own, started like
+   *  a probe: Grok finds the session by id in its store, so the child's own folder is irrelevant. */
+  private async withOwnChild<T>(work: (client: AcpClient) => Promise<T>): Promise<T> {
+    const client = await AcpClient.connect(this.probeClientOptions());
+    try {
+      await authenticateGrokClient(client, this.authMethodId);
+      return await work(client);
+    } finally {
+      retireProbeClient(client);
     }
   }
 

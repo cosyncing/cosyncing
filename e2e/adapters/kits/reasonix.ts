@@ -5,7 +5,7 @@
  * the version gate cached by the broker per executable identity.
  */
 import { expect } from 'bun:test';
-import { appendFileSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { fixturePath, type FixturePaths } from '../../harness/index.ts';
 import {
@@ -42,8 +42,10 @@ export const reasonixProfile: ConformanceProfile = {
     supportsLiveAttach: false,
     supportsCrossClientDriveSharing: true,
     supportsNativeArtifact: false,
-    supportsNativeFileInput: false,
-    supportsModelSwitch: false,
+    // Workspace-inbox files as Reasonix `@` references in the prompt text.
+    supportsNativeFileInput: true,
+    // `session/set_config_option` on the loaded child (measured 2026-12-10 on 1.25.2 and 2.61.0).
+    supportsModelSwitch: true,
     permissionGranularity: 'per-tool',
   },
   driveFamily: 'broker-child',
@@ -65,8 +67,10 @@ export const reasonixProfile: ConformanceProfile = {
     },
   },
   catalog: {
-    // Drive offers no model catalog: mid-session switching is unproved.
-    models: [],
+    // The loaded child's own ACP model options.
+    models: ['provider/model', 'provider/other'],
+    switchModel: { providerID: 'provider', modelID: 'other' },
+    // 1.25.2: the three postures it knows (2.61.0 adds readOnly and dontAsk under its ceiling flag).
     modes: ['ask', 'auto', 'yolo'],
     commands: ['review', 'compact'],
     stopCommand: 'stop',
@@ -79,16 +83,12 @@ export const reasonixProfile: ConformanceProfile = {
   },
   createChildAdopted: true,
   userRowDurable: 'turn-end',
+  modelSwitch: 'config-option',
   // No hint until `--resume` has an exact session-target form.
   terminal: { resumeHint: null, syncAvailable: false },
-  subagents: false,
+  // `<session dir>/subagents/<ref>.jsonl` beside a `<ref>.meta.json` naming the parent.
+  subagents: true,
   missingBinaryRoster: 'observe-only',
-  scenarios: {
-    C18: {
-      refuse: 'supportsModelSwitch is false: the v1.25.2 probe did not prove session/load + set_config_option, '
-        + 'so Drive offers no model catalog and refuses a per-prompt model.',
-    },
-  },
   hostileStore: [
     {
       name: 'a symlinked transcript',
@@ -230,6 +230,27 @@ export const reasonixKit: ConformanceKit = {
     let workspaces = 0;
     let doctorVariants = 0;
     let partial: ReasonixRow | undefined;
+    // A finished sub-agent as Reasonix leaves it: its transcript and sidecars in the parent store's
+    // format under `sessions/subagents/`, no `.acp.json`, and a `<ref>.meta.json` naming the parent.
+    const seedSubagent = (parent: SeededSession, title: string): SeededSession => {
+      const ref = `sa_${sessionId().replaceAll('-', '_')}`;
+      const child = { id: ref, cwd: parent.cwd };
+      const staging = join(installRoot, 'subagent-staging');
+      const texts = [title, `${title} answer`];
+      writeReasonixFiles(staging, child, [reasonixUserRow(texts[0]!), reasonixAssistantRow(texts[1]!)], { title });
+      const subagents = join(storeRoot, 'sessions', 'subagents');
+      mkdirSync(subagents, { recursive: true });
+      for (const suffix of ['.jsonl', '.jsonl.meta', '.display-index.json', '.event-index.json']) {
+        renameSync(join(staging, 'sessions', `${ref}${suffix}`), join(subagents, `${ref}${suffix}`));
+      }
+      rmSync(join(staging, 'sessions', `${ref}.acp.json`), { force: true });
+      const now = new Date().toISOString();
+      writeFileSync(join(subagents, `${ref}.meta.json`), `${JSON.stringify({
+        ref, createdAt: now, updatedAt: now, status: 'completed', kind: 'skill', name: 'explore',
+        workspaceRoot: parent.cwd, parentSession: parent.id, model: 'provider/model',
+      })}\n`);
+      return { ...child, title, texts };
+    };
 
     const controller: FakeController = {
       ledger,
@@ -240,7 +261,7 @@ export const reasonixKit: ConformanceKit = {
         return directory;
       },
       seedSession(options: SeedOptions = {}): SeededSession {
-        if (options.childOf) throw new Error('Reasonix stores no subagent sessions');
+        if (options.childOf) return seedSubagent(options.childOf, options.title ?? 'Reasonix sub-agent');
         const session = { id: sessionId(), cwd: controller.workspace('seed') };
         const title = options.title ?? `Reasonix seeded ${session.id.slice(-6)}`;
         const texts: string[] = [];

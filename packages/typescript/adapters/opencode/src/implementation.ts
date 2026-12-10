@@ -64,6 +64,8 @@ export { nativeMessageId } from './native-id.ts';
 import { BindingResolver, type OpenCodeBinding } from './binding.ts';
 import { hasManagedOpencodeServe } from './managed-server.ts';
 import { OpenCodeV2Backend } from './v2/backend.ts';
+import { boundedLineage } from './lineage.ts';
+import { contextUsageOf, OPENCODE_SUBAGENT_REASON, opencodeContextWindow } from './v2/mapping.ts';
 import { followV2Import } from './v2/connection.ts';
 import { OPENCODE_V2_MINIMUM_VERSION, readRegistration } from './v2/registration.ts';
 
@@ -576,11 +578,12 @@ export class OpenCodeAdapter implements AgentBackend {
       if (binding.reason === 'v2-service-starting') this.unavailable(binding);
       signal?.throwIfAborted();
       const activity = new PrivateActivityReader(this.storageRoot);
-      return finalRowsInSlices(this.readPrivateSessions(options, allowsV1).parents, (session): SessionInfo[] => [{
-        id: session.id, tool: this.id, title: session.title || '', cwd: session.directory,
+      const stored = this.readPrivateSessions(options, allowsV1);
+      return finalRowsInSlices(boundedSessions([...stored.parents, ...stored.children]), (session): SessionInfo[] => [{
+        id: session.id, tool: this.id, ...opencodeLineage(session), title: session.title || '', cwd: session.directory,
         status: activity.status(session.id), attachMode: 'observe', createdAt: session.time?.created, updatedAt: session.time?.updated,
         currentModel: currentModelOf(session), currentAgent: currentAgentOf(session),
-        control: opencodePrivateControlState({ canDrive: false, allowsV1 }),
+        control: session.parentID ? opencodeSubagentControlState() : opencodePrivateControlState({ canDrive: false, allowsV1 }),
       }], options).finally(() => activity.close());
     }
     const serverOk = await this.serverAvailable(signal);
@@ -632,12 +635,12 @@ export class OpenCodeAdapter implements AgentBackend {
     // a session whose projectID's worktree changed (git identity changed) so ?directory=<its cwd> now
     // resolves to a DIFFERENT project and never returns it. The on-disk storage is the authoritative
     // full set, so we fill these from disk. We only ADD ids the API didn't return (API rows win —
-    // they carry live model/time/title) and only top-level sessions (no parentID), to avoid flooding
-    // the roster with sub-agent children. Attach still works: GET /session/:id and /session/:id/message
+    // they carry live model/time/title). Attach still works: GET /session/:id and /session/:id/message
     // resolve cross-projectID. The same fill gives a session in a directory the leg did not ask about
-    // its row from the store.
-    for (const s of disk.parents) if (isOpaqueSessionId(s.id) && !byId.has(s.id)) byId.set(s.id, s);
-    const list = [...byId.values()];
+    // its row from the store. Subagent sessions, from either source, are bounded by `boundedSessions`
+    // so they cannot flood the roster, and are listed only under a parent the leg lists.
+    for (const s of [...disk.parents, ...disk.children]) if (isOpaqueSessionId(s.id) && !byId.has(s.id)) byId.set(s.id, s);
+    const list = boundedSessions([...byId.values()]);
     // The global event stream is edge-triggered: if cosyncing starts or reconnects while a turn is
     // already running, there may be no fresh `session.status` event to seed the roster. Reconcile
     // against OpenCode's directory-scoped point-in-time status map before rendering the snapshot.
@@ -649,13 +652,24 @@ export class OpenCodeAdapter implements AgentBackend {
     // working/idle come from the live tracker.
     const pending = serverOk ? await this.pendingSessionIds(list.filter((s) => asks(s.directory)), signal) : new Set<string>();
     signal?.throwIfAborted();
+    // OpenCode answers a subagent's permission and question requests from its parent's view, as the
+    // parent's connection does here, so a parent waits on input while one of its subagents does.
+    const waitingSubagents = new Set<string>();
+    for (const s of list) {
+      if (s.parentID && (pending.has(s.id) || this.tracker.get(s.id) === 'needs-input')) waitingSubagents.add(String(s.parentID));
+    }
+    // A subagent row is listed only after its parent's (`boundedSessions` orders them so): a parent
+    // this leg leaves out takes its subagents with it.
+    const listed = new Set<string>();
     const activity = new PrivateActivityReader(this.storageRoot);
     return finalRowsInSlices(list, (s): SessionInfo[] => {
+      if (s.parentID && !listed.has(String(s.parentID))) return [];
+      const subagent = !!s.parentID;
       const live = this.tracker.get(s.id);
       const fromServer = serverIds.has(s.id);
-      const syncHint = serverOk ? this.syncHint(s.id, s.directory) : undefined;
+      const syncHint = serverOk && !subagent ? this.syncHint(s.id, s.directory) : undefined;
       const diskStatus = fromServer ? undefined : activity.status(s.id);
-      const status = pending.has(s.id) || live === 'needs-input'
+      const status = pending.has(s.id) || live === 'needs-input' || waitingSubagents.has(s.id)
         ? 'needs-input'
         : live === 'working' ? 'working' : diskStatus ?? 'idle';
       const timestamp = s.time?.updated ?? s.time?.created;
@@ -667,6 +681,7 @@ export class OpenCodeAdapter implements AgentBackend {
       ) {
         return [];
       }
+      listed.add(s.id);
       return [{
         id: s.id,
         tool: this.id,
@@ -675,14 +690,16 @@ export class OpenCodeAdapter implements AgentBackend {
         slug: s.slug,
         cwd: s.directory,
         status,
-        attachMode: fromServer ? 'live' : 'observe',
+        attachMode: fromServer && !subagent ? 'live' : 'observe',
         model: s.model?.id ?? s.model?.modelID,
         currentModel: currentModelOf(s),
         currentAgent: currentAgentOf(s),
         createdAt: s.time?.created,
         updatedAt: s.time?.updated,
         terminalSyncHint: syncHint,
-        control: fromServer
+        control: subagent
+          ? opencodeSubagentControlState()
+          : fromServer
           ? this.controlState(s.id, s.directory)
           : opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint, allowsV1 }),
       } satisfies SessionInfo];
@@ -793,16 +810,20 @@ export class OpenCodeAdapter implements AgentBackend {
     return found;
   }
 
-  private readPrivateSessions(options: SessionDiscoveryOptions | undefined, allowsV1: boolean): { parents: OcSession[]; dirs: string[] } {
+  private readPrivateSessions(options: SessionDiscoveryOptions | undefined, allowsV1: boolean): { parents: OcSession[]; children: OcSession[]; dirs: string[] } {
     const db = this.readDbSessions(options, allowsV1);
-    if (db.migrated) return { parents: [], dirs: [] };
+    if (db.migrated) return { parents: [], children: [], dirs: [] };
     const legacy = this.readDiskSessions(options);
-    const byId = new Map<string, OcSession>();
-    for (const s of legacy.parents) byId.set(s.id, s);
+    const parents = new Map<string, OcSession>();
+    const children = new Map<string, OcSession>();
+    for (const s of legacy.parents) parents.set(s.id, s);
+    for (const s of legacy.children) children.set(s.id, s);
     // Current OpenCode (1.16.x) stores new sessions in opencode.db; prefer it over legacy JSON.
-    for (const s of db.parents) byId.set(s.id, s);
+    for (const s of db.parents) { parents.set(s.id, s); children.delete(s.id); }
+    for (const s of db.children) { children.set(s.id, s); parents.delete(s.id); }
     return {
-      parents: [...byId.values()],
+      parents: [...parents.values()],
+      children: [...children.values()],
       dirs: [...new Set([...legacy.dirs, ...db.dirs])],
     };
   }
@@ -848,12 +869,12 @@ export class OpenCodeAdapter implements AgentBackend {
       && !!db.query("select 1 from sqlite_master where type = 'table' and name = 'session_v2' limit 1").get();
   }
 
-  private readDbSessions(options: SessionDiscoveryOptions | undefined, allowsV1: boolean, allowMigrated = false): { parents: OcSession[]; dirs: string[]; migrated?: boolean } {
+  private readDbSessions(options: SessionDiscoveryOptions | undefined, allowsV1: boolean, allowMigrated = false): { parents: OcSession[]; children: OcSession[]; dirs: string[]; migrated?: boolean } {
     const db = this.openDb();
-    if (!db) return { parents: [], dirs: [] };
+    if (!db) return { parents: [], children: [], dirs: [] };
     try {
       if (!allowMigrated && this.dbMigrated(db, allowsV1)) {
-        return { parents: [], dirs: [], migrated: true };
+        return { parents: [], children: [], dirs: [], migrated: true };
       }
       const cutoff = options?.updatedAfter;
       options?.onWork?.({
@@ -881,15 +902,18 @@ export class OpenCodeAdapter implements AgentBackend {
             )
             .all(cutoff);
       const parents: OcSession[] = [];
+      const children: OcSession[] = [];
       const dirs = new Set<string>();
       for (const row of rows) {
         const s = dbSessionFromRow(row);
         if (s.directory && s.directory !== '/') dirs.add(s.directory);
-        if (!s.parentID) parents.push(s);
+        // A subagent's session names the session that started it; `boundedSessions` decides which
+        // of these the roster shows.
+        (s.parentID ? children : parents).push(s);
       }
-      return { parents, dirs: [...dirs] };
+      return { parents, children, dirs: [...dirs] };
     } catch {
-      return { parents: [], dirs: [] };
+      return { parents: [], children: [], dirs: [] };
     } finally {
       db.close();
     }
@@ -927,19 +951,21 @@ export class OpenCodeAdapter implements AgentBackend {
   }
 
   /** Read OpenCode's on-disk session storage — the authoritative complete set. Returns top-level
-   *  (parentID-less) sessions for roster augmentation, plus EVERY distinct directory seen (so the
-   *  caller can ?directory=-query non-project dirs via the API for live titles/models). Layout:
-   *  `<store>/session/<projectIDdir>/<sessionID>.json`. Best-effort: any FS error yields empties so
-   *  discovery degrades to the pure-API path. Disabled (store '') when the serve is remote. */
-  private readDiskSessions(options?: SessionDiscoveryOptions): { parents: OcSession[]; dirs: string[] } {
-    if (!this.sessionStoreDir) return { parents: [], dirs: [] };
+   *  (parentID-less) sessions and subagent sessions apart for roster augmentation, plus EVERY
+   *  distinct directory seen (so the caller can ?directory=-query non-project dirs via the API for
+   *  live titles/models). Layout: `<store>/session/<projectIDdir>/<sessionID>.json`. Best-effort: any
+   *  FS error yields empties so discovery degrades to the pure-API path. Disabled (store '') when the
+   *  serve is remote. */
+  private readDiskSessions(options?: SessionDiscoveryOptions): { parents: OcSession[]; children: OcSession[]; dirs: string[] } {
+    if (!this.sessionStoreDir) return { parents: [], children: [], dirs: [] };
     let files: string[];
     try {
       files = this.walkJson(this.sessionStoreDir, 2); // projectID dir → session files (depth 2 is plenty)
     } catch {
-      return { parents: [], dirs: [] };
+      return { parents: [], children: [], dirs: [] };
     }
     const parents: OcSession[] = [];
+    const children: OcSession[] = [];
     const dirs = new Set<string>();
     for (const f of files) {
       try {
@@ -953,12 +979,12 @@ export class OpenCodeAdapter implements AgentBackend {
         const s = JSON.parse(readRegularFileSync(f, 'utf8')) as OcSession;
         if (!s?.id) continue;
         if (s.directory && s.directory !== '/') dirs.add(s.directory); // a real cwd to API-query
-        if (!s.parentID) parents.push(s); // top-level sessions only (skip sub-agent children)
+        (s.parentID ? children : parents).push(s);
       } catch {
         /* skip an unreadable/partial file */
       }
     }
-    return { parents, dirs: [...dirs] };
+    return { parents, children, dirs: [...dirs] };
   }
 
   /** Collect *.json paths under `dir` up to `maxDepth` levels deep (bounded so a pathological tree
@@ -1035,6 +1061,16 @@ export class OpenCodeAdapter implements AgentBackend {
       (serverOk ? await this.fetchSessionInfo(sessionId) : undefined) ??
       this.privateSessionInfo(sessionId, serverOk, allowsV1);
     if (!info) throw new SessionNotFoundError('OpenCode does not list this session.');
+    if (info.origin === 'subagent') {
+      // No mode drives a subagent: `opencode run` would prompt it, and its parent's run is its writer.
+      if (mode === 'resume') throw new NativeSessionUnresumableError(OPENCODE_SUBAGENT_REASON);
+      const subagent: SessionInfo = { ...info, attachMode: 'observe', control: opencodeSubagentControlState() };
+      delete subagent.terminalSyncHint;
+      // A subagent the serve still has streams its work as it happens; one only the store holds is
+      // read from the store.
+      if (!serverOk || !(await this.fetchSessionInfo(sessionId))) return new OpenCodeObserveConnection(this.storageRoot, subagent);
+      return this.openLiveConnection(subagent);
+    }
     if (mode === 'resume') {
       if (!opencodeAllowsV1(await opencodeGeneration(process.env, process.platform))) {
         throw new NativeSessionUnresumableError(OPENCODE_V1_READ_ONLY_REASON);
@@ -1058,9 +1094,14 @@ export class OpenCodeAdapter implements AgentBackend {
         control: info.control ?? opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: info.terminalSyncHint, allowsV1 }),
       });
     }
+    return this.openLiveConnection(info);
+  }
+
+  /** A connection on the shared serve's event stream. It takes input only when `info` is not Observe. */
+  private async openLiveConnection(info: SessionInfo): Promise<OpenCodeConnection> {
     // A session that names no model of its own runs a model-less prompt on OpenCode's default. The
     // model the app chose for it (persisted by the broker) is the one it should run on until it does.
-    const modelHint = info.currentModel
+    const modelHint = info.currentModel || info.attachMode === 'observe'
       ? undefined
       : this.resolveStoredCurrentModel?.({ tool: this.id, id: info.id, ...(info.nativeId ? { nativeId: info.nativeId } : {}) });
     const conn = new OpenCodeConnection(
@@ -1081,11 +1122,15 @@ export class OpenCodeAdapter implements AgentBackend {
   }
 
   private privateSessionInfo(id: string, serverOk: boolean, allowsV1: boolean): SessionInfo | undefined {
-    const s = allowsV1
-      ? this.readDbSession(id) ?? this.readDiskSession(id)
-      : this.readPrivateSessions(undefined, allowsV1).parents.find((session) => session.id === id);
+    let s: OcSession | undefined;
+    if (allowsV1) s = this.readDbSession(id) ?? this.readDiskSession(id);
+    else {
+      const stored = this.readPrivateSessions(undefined, allowsV1);
+      s = [...stored.parents, ...stored.children].find((session) => session.id === id);
+    }
     if (!s) return undefined;
-    const syncHint = serverOk ? this.syncHint(s.id, s.directory) : undefined;
+    const subagent = !!s.parentID;
+    const syncHint = serverOk && !subagent ? this.syncHint(s.id, s.directory) : undefined;
     return {
       id: s.id,
       tool: this.id,
@@ -1101,7 +1146,9 @@ export class OpenCodeAdapter implements AgentBackend {
       createdAt: s.time?.created,
       updatedAt: s.time?.updated,
       terminalSyncHint: syncHint,
-      control: opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint, allowsV1 }),
+      control: subagent
+        ? opencodeSubagentControlState()
+        : opencodePrivateControlState({ canDrive: !!this.opencodeBin, terminalSyncHint: syncHint, allowsV1 }),
     };
   }
 
@@ -1247,6 +1294,7 @@ export class OpenCodeAdapter implements AgentBackend {
       const s = (await res.json()) as OcSession;
       // The serve answers for exactly the id asked: anything else is not this session.
       if (s?.id !== id) return undefined;
+      const subagent = !!s.parentID;
       return {
         id: s.id,
         tool: this.id,
@@ -1255,14 +1303,14 @@ export class OpenCodeAdapter implements AgentBackend {
         slug: s.slug,
         cwd: s.directory,
         status: 'idle',
-        attachMode: 'live',
+        attachMode: subagent ? 'observe' : 'live',
         model: s.model?.id ?? s.model?.modelID,
         currentModel: currentModelOf(s),
         currentAgent: currentAgentOf(s),
         createdAt: s.time?.created,
         updatedAt: s.time?.updated,
-        terminalSyncHint: this.syncHint(s.id, s.directory),
-        control: this.controlState(s.id, s.directory),
+        terminalSyncHint: subagent ? undefined : this.syncHint(s.id, s.directory),
+        control: subagent ? opencodeSubagentControlState() : this.controlState(s.id, s.directory),
       } satisfies SessionInfo;
     } catch {
       return undefined;
@@ -1323,20 +1371,23 @@ export class OpenCodeAdapter implements AgentBackend {
     if (res.status === 404) throw new SessionNotFoundError('OpenCode does not list this session.');
     if (!res.ok) throw new Error(`opencode rename failed (${res.status})`);
     const s = (await res.json()) as OcSession;
+    // Renaming a subagent's session does not make it drivable: it keeps its lineage and stays Observe.
+    const subagent = !!s.parentID;
     return {
       id: s.id || sessionId,
       tool: this.id,
+      ...(subagent ? opencodeLineage({ id: s.id || sessionId, parentID: s.parentID }) : {}),
       title: s.title || '',
       slug: s.slug,
       cwd: s.directory,
       status: 'idle',
-      attachMode: 'live',
+      attachMode: subagent ? 'observe' : 'live',
       model: s.model?.id ?? s.model?.modelID,
       currentModel: currentModelOf(s),
       createdAt: s.time?.created,
       updatedAt: s.time?.updated,
-      terminalSyncHint: this.syncHint(s.id || sessionId, s.directory),
-      control: this.controlState(s.id || sessionId, s.directory),
+      terminalSyncHint: subagent ? undefined : this.syncHint(s.id || sessionId, s.directory),
+      control: subagent ? opencodeSubagentControlState() : this.controlState(s.id || sessionId, s.directory),
     };
   }
 
@@ -1912,6 +1963,15 @@ class OpenCodeConnection implements SessionConnection {
   /** The user message that last started a turn, for {@link unmatchedFailure}: a user row announced
    *  again (OpenCode updates it after the turn) is not a new turn. */
   private failureTurnUserId?: string;
+  /** Other sessions on the serve, and whether each is one of this session's own subagents (its
+   *  `parentID` names this session). OpenCode's terminal answers a subagent's permission and question
+   *  requests from its parent's view, so this connection shows them as its own cards. Learned from
+   *  session events and, for a session no event described yet, one lookup. Bounded like the other
+   *  per-id maps. */
+  private readonly subagents = new Map<string, boolean>();
+  /** Requests of other sessions that were settled, so a card a lookup was still deciding on is not
+   *  shown after its answer. Bounded the same way. */
+  private readonly settledElsewhere = new Set<string>();
   private resolveReady!: () => void;
   /** Resolves once the /event SSE reader is connected (safe to send prompts). */
   readonly ready: Promise<void> = new Promise((r) => (this.resolveReady = r));
@@ -1956,6 +2016,66 @@ class OpenCodeConnection implements SessionConnection {
    *  without the session's directory 404s (QuestionNotFoundError). Scope to this session's cwd. */
   private dirq(): string {
     return this.info.cwd ? `?directory=${encodeURIComponent(this.info.cwd)}` : '';
+  }
+
+  /** Remember whether another session is one of this session's subagents. */
+  private noteSession(info: any): void {
+    const id = info?.id;
+    if (typeof id !== 'string' || !id || id === this.info.id) return;
+    this.subagents.delete(id);
+    this.subagents.set(id, info?.parentID === this.info.id);
+    while (this.subagents.size > OPENCODE_RUN_RECORD_LIMIT) this.subagents.delete(this.subagents.keys().next().value!);
+  }
+
+  /**
+   * Whether a request from `sessionID` is shown on this connection: this session's own, or one of its
+   * direct subagents' (OpenCode's own parent view collects exactly those). A subagent's connection
+   * shows only its own. An unknown session is looked up once.
+   */
+  private requestShownHere(sessionID: unknown): boolean | Promise<boolean> {
+    if (!sessionID || sessionID === this.info.id) return true;
+    if (this.info.origin === 'subagent' || typeof sessionID !== 'string' || !isOpaqueSessionId(sessionID)) return false;
+    const known = this.subagents.get(sessionID);
+    if (known !== undefined) return known;
+    return (async () => {
+      try {
+        const res = await fetch(this.url(`/session/${encodeURIComponent(sessionID)}`), { signal: AbortSignal.timeout(3000) });
+        if (!res.ok) return false;
+        const session = (await res.json()) as any;
+        if (session?.id !== sessionID) return false;
+        this.noteSession(session);
+        return session.parentID === this.info.id;
+      } catch {
+        return false;
+      }
+    })();
+  }
+
+  /** Emit a request card once {@link requestShownHere} says it belongs here and it is still open. */
+  private emitRequestIfShown(sessionID: unknown, requestId: string, card: () => AgentMessage): void {
+    const shown = this.requestShownHere(sessionID);
+    if (shown === true) {
+      this.emit(card());
+      return;
+    }
+    if (shown === false) return;
+    void shown.then((yes) => {
+      if (yes && !this.closed && !this.settledElsewhere.has(requestId)) this.emit(card());
+    });
+  }
+
+  /** A settled request of another session: resolve its card here when this connection shows it. */
+  private settledRequestShownHere(sessionID: unknown, requestId: string): boolean {
+    if (!sessionID || sessionID === this.info.id) return true;
+    this.settledElsewhere.add(requestId);
+    while (this.settledElsewhere.size > OPENCODE_RUN_RECORD_LIMIT) this.settledElsewhere.delete(this.settledElsewhere.values().next().value!);
+    return this.info.origin !== 'subagent' && typeof sessionID === 'string' && this.subagents.get(sessionID) === true;
+  }
+
+  /** A subagent's connection takes no input: its parent's run is its only writer (see
+   *  {@link opencodeSubagentControlState}). The broker refuses first; this holds without it. */
+  private refuseSubagentInput(): void {
+    if (this.info.origin === 'subagent') throw new ControlRefusedError(OPENCODE_SUBAGENT_REASON, 'command-unsupported');
   }
 
   /** Emit at most one interruption notice per abort: session.error and the aborted assistant
@@ -2371,6 +2491,8 @@ class OpenCodeConnection implements SessionConnection {
           cacheWrite: tok.cache?.write,
           cost: rowInfo?.cost,
         });
+        const usage = role === 'user' ? undefined : opencodeContextUsage(tok);
+        if (usage) out.push(usage);
       }
     }
     this.latestUserMessageKey = lastUserKey ?? this.latestUserMessageKey;
@@ -2425,7 +2547,7 @@ class OpenCodeConnection implements SessionConnection {
       const r = await fetch(this.url(`/question${this.dirq()}`), { signal: AbortSignal.timeout(3000) });
       if (r.ok) {
         for (const q of ((await r.json()) as any[]) ?? []) {
-          if (q?.sessionID && q.sessionID !== this.info.id) continue;
+          if (!(await this.requestShownHere(q?.sessionID))) continue;
           out.push({
             type: 'question-request',
             requestId: q.id,
@@ -2445,7 +2567,7 @@ class OpenCodeConnection implements SessionConnection {
       const r = await fetch(this.url(`/permission${this.dirq()}`), { signal: AbortSignal.timeout(3000) });
       if (r.ok) {
         for (const p of ((await r.json()) as any[]) ?? []) {
-          if (p?.sessionID && p.sessionID !== this.info.id) continue;
+          if (!(await this.requestShownHere(p?.sessionID))) continue;
           out.push({
             type: 'permission-request',
             requestId: p.id,
@@ -2659,12 +2781,19 @@ class OpenCodeConnection implements SessionConnection {
         this.fenceIdle();
         return;
       }
+      case 'session.created': {
+        this.noteSession(p.info);
+        return;
+      }
       case 'session.updated': {
         // Detect undo/redo: OpenCode keeps a session-level `revert` pointer (messages from it
         // onward are hidden); `/message` still returns them, so the app must apply the pointer.
         // Fires for revert AND unrevert, from the CLI or our own /undo — one path covers all.
         const info = p.info;
-        if (info?.id !== this.info.id) return;
+        if (info?.id !== this.info.id) {
+          this.noteSession(info);
+          return;
+        }
         const currentModel = currentModelOf(info);
         if (currentModel) {
           this.noteNativeModelEvidence();
@@ -2754,6 +2883,8 @@ class OpenCodeConnection implements SessionConnection {
             cacheWrite: tok.cache?.write,
             cost: p.info?.cost,
           });
+          const usage = p.info?.role === 'assistant' ? opencodeContextUsage(tok) : undefined;
+          if (usage) this.emit(usage);
         }
         // A turn-level error on the assistant message (output-length limit, provider-auth failure,
         // etc.) is otherwise silently dropped — surface it as a one-line error (same flattening as
@@ -2783,7 +2914,6 @@ class OpenCodeConnection implements SessionConnection {
       case 'permission.asked':
       case 'permission.v2.asked': {
         const req = p.id ? p : (p.permission ?? p.request ?? p);
-        if (req?.sessionID && req.sessionID !== this.info.id) return;
         // v2 has NO `permission`/`patterns` fields (that's the legacy shape) — it carries `action` +
         // `resources`. Reading the legacy fields for a v2 event produced a blank/generic title. Branch.
         const isV2 = ev.type === 'permission.v2.asked';
@@ -2793,18 +2923,20 @@ class OpenCodeConnection implements SessionConnection {
         const detail = isV2
           ? ((req?.resources ?? []).join(', ') || undefined)
           : ((req?.patterns ?? []).length ? (req.patterns as string[]).join(', ') : undefined);
-        this.emit({
+        const requestId = String(req?.id ?? p.requestID ?? '');
+        // A subagent's request is answered here, from its parent, as OpenCode's terminal does.
+        this.emitRequestIfShown(req?.sessionID, requestId, () => ({
           type: 'permission-request',
-          requestId: req?.id ?? p.requestID ?? '',
+          requestId,
           title,
           detail,
           options: ['approve', 'approve-session', 'reject'],
-        });
+        }));
         return;
       }
       case 'permission.replied':
       case 'permission.v2.replied': {
-        if (p.sessionID !== this.info.id) return;
+        if (!p.sessionID || !this.settledRequestShownHere(p.sessionID, String(p.requestID ?? ''))) return;
         this.emit({
           type: 'permission-resolved',
           requestId: p.requestID ?? '',
@@ -2818,17 +2950,17 @@ class OpenCodeConnection implements SessionConnection {
       case 'question.v2.asked': {
         // v2 shares the same payload shape (id ^que, questions[].{question,header,options,multiple}),
         // so it falls through here — without it a v2 question never renders a card.
-        if (p.sessionID && p.sessionID !== this.info.id) return;
-        this.emit({
+        const requestId = String(p.id ?? '');
+        this.emitRequestIfShown(p.sessionID, requestId, () => ({
           type: 'question-request',
-          requestId: p.id ?? '',
+          requestId,
           questions: (p.questions ?? []).map((q: any) => ({
             question: q?.question ?? '',
             header: q?.header,
             options: (q?.options ?? []).map((o: any) => ({ label: o?.label, description: o?.description })),
             multiple: !!(q?.multiple ?? q?.multi),
           })),
-        });
+        }));
         return;
       }
       case 'question.replied':
@@ -2837,7 +2969,7 @@ class OpenCodeConnection implements SessionConnection {
       case 'question.v2.rejected': {
         // v2 resolution falls through too — without it a legacy/answered card never clears (stuck
         // needs-input). requestID for replied/rejected; id for the asked echo.
-        if (p.sessionID && p.sessionID !== this.info.id) return;
+        if (!this.settledRequestShownHere(p.sessionID, String(p.id ?? p.requestID ?? ''))) return;
         this.emit({ type: 'question-resolved', requestId: p.id ?? p.requestID ?? '' });
         return;
       }
@@ -2978,6 +3110,7 @@ class OpenCodeConnection implements SessionConnection {
   }
 
   async respondPermission(requestId: string, decision: PermissionDecision): Promise<void> {
+    this.refuseSubagentInput();
     if (decision === 'approve-rule') {
       throw new Error('OpenCode does not support persistent approval rules through this connection');
     }
@@ -2991,6 +3124,7 @@ class OpenCodeConnection implements SessionConnection {
   }
 
   async answerQuestion(requestId: string, answers: string[][]): Promise<void> {
+    this.refuseSubagentInput();
     // answers: one array of selected labels per question (custom text is just a label).
     const res = await fetch(this.url(`/question/${encodeURIComponent(requestId)}/reply${this.dirq()}`), {
       method: 'POST',
@@ -3001,6 +3135,7 @@ class OpenCodeConnection implements SessionConnection {
   }
 
   async rejectQuestion(requestId: string): Promise<void> {
+    this.refuseSubagentInput();
     const res = await fetch(this.url(`/question/${encodeURIComponent(requestId)}/reject${this.dirq()}`), { method: 'POST' });
     if (!res.ok) throw new Error(`opencode question reject ${res.status}: ${await safeText(res)}`);
   }
@@ -3045,6 +3180,7 @@ class OpenCodeConnection implements SessionConnection {
   }
 
   async runCommand(name: string, args?: string): Promise<CommandResult | void> {
+    this.refuseSubagentInput();
     const sid = encodeURIComponent(this.info.id);
     // Refused before any native call: a client that listed the actions before the serve was
     // upgraded must not reach a route that now only fails.
@@ -3570,6 +3706,8 @@ function opencodeDbHistory(storageRoot: string, sessionId: string): AgentMessage
           cacheWrite: tok.cache?.write,
           cost: msg.cost,
         });
+        const usage = msg.role === 'assistant' ? opencodeContextUsage(tok) : undefined;
+        if (usage) out.push(usage);
       }
     }
     const totals = runtimeTotalsFromRunSummaries(runSummaries, 'opencode');
@@ -3625,6 +3763,8 @@ function opencodeDiskHistory(storageRoot: string, sessionId: string): AgentMessa
         cacheWrite: msg.tokens.cache?.write,
         cost: msg.cost,
       });
+      const usage = msg.role === 'assistant' ? opencodeContextUsage(msg.tokens) : undefined;
+      if (usage) out.push(usage);
     }
   }
   const totals = runtimeTotalsFromRunSummaries(runSummaries, 'opencode');
@@ -4129,6 +4269,37 @@ export function opencodeLineage(s: { id: string; parentID?: string }): {
     : { nativeId: s.id };
 }
 
+/**
+ * A subagent's session, as OpenCode itself treats it. OpenCode's terminal shows no prompt in a
+ * session that has a parent (it shows the parent/previous/next navigation instead), and answers that
+ * session's permission and question requests from its parent's view. The parent's run is its only
+ * writer, so its row is Observe-only: no Drive, and no terminal sync that would grant input.
+ */
+function opencodeSubagentControlState(): SessionControlState {
+  return {
+    drive: { supported: false, state: 'observing', reason: OPENCODE_SUBAGENT_REASON },
+    terminalSync: { supported: false, syncAvailable: false, active: false, reason: OPENCODE_SUBAGENT_REASON },
+  };
+}
+
+/**
+ * The context in use after an OpenCode 1 assistant message's latest step (see {@link contextUsageOf}).
+ * OpenCode's terminal reads it from the latest assistant message that produced output, so a message
+ * still waiting for its first step (all zero) or one with no output gives no reading.
+ */
+function opencodeContextUsage(tokens: any): AgentMessage | undefined {
+  return Number(tokens?.output) > 0 ? contextUsageOf(tokens) : undefined;
+}
+
+/** Which OpenCode 1 sessions, served or stored, a roster leg lists: see {@link boundedLineage}. */
+function boundedSessions(sessions: readonly OcSession[]): OcSession[] {
+  return boundedLineage(sessions, {
+    id: (s) => s.id,
+    parent: (s) => (s.parentID ? String(s.parentID) : undefined),
+    updated: (s) => Number(s.time?.updated ?? s.time?.created ?? 0),
+  });
+}
+
 export const OPENCODE_MAX_CONNECTED_PROVIDERS = 64;
 export const OPENCODE_MAX_PROVIDER_RECORDS = 512;
 export const OPENCODE_MAX_MODELS_PER_PROVIDER = 256;
@@ -4149,10 +4320,14 @@ function modelOptionsOf(m: any): ModelOption[] {
     typeof m?.id === 'string' && m.id ? m.id : typeof m?.modelID === 'string' && m.modelID ? m.modelID : undefined;
   if (!providerID || !modelID) return [];
   const name = typeof m?.name === 'string' && m.name ? m.name : modelID;
+  const contextWindow = opencodeContextWindow(m?.limit);
   const base = (variant?: string, variantName?: string): ModelOption => {
     const suffix = variant ? ` (${variantName || variant})` : '';
     const label = `${providerID} · ${name}${suffix}`;
-    return variant ? { providerID, modelID, variant, label } : { providerID, modelID, label };
+    return {
+      providerID, modelID, ...(variant ? { variant } : {}), label,
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+    };
   };
 
   // Real OpenCode /api/model responses carry per-request credential/config choices under

@@ -5,7 +5,7 @@ import { OPENCODE_SHARED_ACTIONS } from '../commands.ts';
 import type { V2Binding } from '../binding.ts';
 import type { OpenCodeV2Backend } from './backend.ts';
 import { JOB_POLL_MS, V2JobRows } from './jobs.ts';
-import { arrayData, compactAttachments, contentKey, finite, formAnswer, formCard, historyRows, isRunInput, messageRows, nativeId, newNativeId, object, OPENCODE_ARCHIVED_REASON, permissionCard, runSummary, sessionPatch, toolMessages, type Native } from './mapping.ts';
+import { arrayData, compactAttachments, contentKey, contextUsageOf, finite, formAnswer, formCard, historyRows, isRunInput, messageRows, nativeId, newNativeId, object, OPENCODE_ARCHIVED_REASON, permissionCard, runSummary, sessionPatch, toolMessages, type Native } from './mapping.ts';
 import { MAX_MESSAGE_RESPONSE_BYTES, MESSAGE_READ_BUDGET_MS, V2Error, type V2Event } from './transport.ts';
 
 /** A V1 history seat switches source when the shared service imports that same native ID. */
@@ -403,6 +403,10 @@ class BoundV2Connection implements SessionConnection {
       const result = toolMessages(tool)[1];
       if (result) this.emit(result);
       this.tools.delete(data.id);
+    } else if (event.type === 'session.step.ended') {
+      // Each step's own figures (captured on 2.4.2: the same values its assistant message keeps).
+      const usage = contextUsageOf(data.tokens);
+      if (usage) this.emit(usage);
     } else if (event.type === 'session.status' && data.status?.type === 'retry') {
       const text = typeof data.status.message === 'string' ? data.status.message : 'Retrying…';
       const detail = [...text.replace(/\p{Cc}/gu, ' ').trim()].slice(0, 240).join('');

@@ -31,9 +31,15 @@ import {
  * Create, prompts, an approval, Stop, a failed run and a subagent through the
  * Hub v1 frames this adapter sends and reads. ACP was not re-captured; no
  * product path uses it since the ACP writer was removed.
+ *
+ * 3.0.76 (Hub core 0.2.2) was captured on 2026-12-10 the same way, against a
+ * scripted model on loopback: prompt attachments, an `ask_question` answered
+ * through the Hub, `session.update_connection`, the CLI's own store write, and
+ * the commands the Hub refuses. 3.0.75 was re-captured for the same three Hub
+ * features, with the same results.
  */
 export const CLINE_MEASURED_VERSIONS: readonly string[] = Object.freeze([
-  '3.0.60', '3.0.61', '3.0.75',
+  '3.0.60', '3.0.61', '3.0.75', '3.0.76',
 ]);
 
 /**
@@ -65,6 +71,7 @@ export const CLINE_MEASURED_HUB_CORE: Readonly<Record<string, string>> = Object.
   '3.0.60': '0.0.81',
   '3.0.61': '0.0.82',
   '3.0.75': '0.2.1',
+  '3.0.76': '0.2.2',
 });
 
 /** The Hub core floor. Lives here, beside the CLI versions it is derived
@@ -127,6 +134,17 @@ export const CLINE_PROVIDER_CATALOG_MINIMUM_VERSION: string | undefined =
     ? lowestSemanticVersion(CLINE_PROVIDER_CATALOG_MEASURED_VERSIONS)
     : undefined;
 
+/**
+ * The first Hub core that, measured on 0.2.1 and 0.2.2 and absent from 0.0.82:
+ *
+ *  - takes `run.start` `attachments {userImages, userFiles}` and persists them on the prompt's own
+ *    user row, as `image` blocks (`data`, `mediaType`) and `file` blocks (`path`, `content`);
+ *  - runs an `ask_question` tool for a session created with the `askQuestion` tool executor, and
+ *    asks the client that created the session for the answer (`capability.requested`);
+ *  - switches the session's model for its next turn with `session.update_connection`.
+ */
+export const CLINE_HUB_PROMPT_EXTENSIONS_CORE = '0.2.1';
+
 /** Whether the Hub this CLI version ships reports the managed profile's providers. */
 export function clineVersionOffersProviderCatalog(version: string | undefined): boolean {
   if (!version || !CLINE_PROVIDER_CATALOG_MINIMUM_VERSION) return false;
@@ -135,7 +153,7 @@ export function clineVersionOffersProviderCatalog(version: string | undefined): 
 }
 
 /** The newest physically verified build, retained under its original name. */
-export const CLINE_VERIFIED_VERSION = '3.0.75';
+export const CLINE_VERIFIED_VERSION = '3.0.76';
 
 /** Snapshot schemas physically captured and accepted for read-only Observe.
  *
@@ -147,9 +165,12 @@ export const CLINE_VERIFIED_VERSION = '3.0.75';
  *  3.0.75 writes the same document as 3.0.61 (`version: 1`, `agent`, `taskType`,
  *  `origin {source, mode, sessionId[, parentThreadId, subagent], version}`), with
  *  `origin.version` stamped `3.0.75`; only its subagent ids changed, see
- *  `SUBAGENT_FILE`. Captured from the CLI's own parent and child writes. */
+ *  `SUBAGENT_FILE`. Captured from the CLI's own parent and child writes.
+ *
+ *  3.0.76 writes the same document again, `origin.version` stamped `3.0.76`, captured from the
+ *  CLI's own write of a one-turn session. */
 export const CLINE_OBSERVE_VERSIONS: readonly string[] = Object.freeze([
-  '3.0.56', '3.0.60', '3.0.61', '3.0.75',
+  '3.0.56', '3.0.60', '3.0.61', '3.0.75', '3.0.76',
 ]);
 const CLINE_MEASURED_VERSION_SET = new Set(CLINE_MEASURED_VERSIONS);
 
@@ -353,7 +374,26 @@ export interface ClineStoredSession {
   /** Exact broker-managed root capability. Only managed discovery/create may
    *  set this; ordinary/default-profile snapshots never receive it. */
   managedCosyncingRoot?: string;
+  /** The Hub client id that created a managed session, which its `ask_question` asks for an answer
+   *  (see {@link clineDriveClientId}). Managed sessions only. */
+  driveClientId?: string;
   usage?: ClineUsage;
+}
+
+/** The session metadata key Create records its Hub client id under. */
+export const CLINE_DRIVE_CLIENT_METADATA_KEY = 'cosyncingDriveClient';
+const DRIVE_CLIENT_ID = /^cosyncing-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+/**
+ * The Hub client id a managed session was created by, as Create recorded it in the session's
+ * metadata. The Hub binds a session's `ask_question` to the client that created it, for the life of
+ * the session: asked of any other client id, the question waits 7 s and fails the tool with "The app
+ * running this task disconnected". So a later Resume registers under this id. Only the shape Create
+ * writes is accepted.
+ */
+export function clineDriveClientId(metadata: Record<string, unknown> | undefined): string | undefined {
+  const value = metadata?.[CLINE_DRIVE_CLIENT_METADATA_KEY];
+  return typeof value === 'string' && DRIVE_CLIENT_ID.test(value) ? value : undefined;
 }
 
 export interface ClineMessagesSnapshot {
@@ -977,6 +1017,8 @@ export async function discoverClineStore(options: ClineDiscoveryOptions = {}): P
       metadataPath,
       messagesPath,
       ...(managedCosyncingRoot ? { managedCosyncingRoot } : {}),
+      ...(managedCosyncingRoot && clineDriveClientId(metadataRecord)
+        ? { driveClientId: clineDriveClientId(metadataRecord) } : {}),
       ...(sessionUsage(metadataRecord) ? { usage: sessionUsage(metadataRecord) } : {}),
     };
     provisional.updatedAt = maxTimestamp(endedAt, createdAt);

@@ -368,6 +368,190 @@ try {
     cacheTree.cleanup();
   }
 
+  // Captured 2026-12-10 (reasonix-surface-capture.json): 2.61.0's approval ceiling, in-session model
+  // switching and effort levels, and sub-agent child rows.
+  const surface = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures', 'reasonix-surface-capture.json'), 'utf8')) as {
+    'v2.61.0': {
+      sessionNewConfigOptions: Array<{ id: string; [key: string]: unknown }>;
+      ceiling: { argv: string[]; toolApproval: { id: string; [key: string]: unknown } };
+      subagent: { ref: string; transcript: string; meta: string; subagentMeta: string; displayIndex: string; eventIndex: string; events: string };
+    };
+  };
+  const surfaceRoot = mkdtempSync(join(tmpdir(), 'cosyncing-reasonix-surface-'));
+  try {
+    const capturedOptions = surface['v2.61.0'].sessionNewConfigOptions.map((option) =>
+      option.id === 'tool_approval' ? surface['v2.61.0'].ceiling.toolApproval : option);
+    const capturedConfigPath = join(surfaceRoot, 'captured-config.json');
+    writeFileSync(capturedConfigPath, JSON.stringify(capturedOptions));
+    const workspace = join(surfaceRoot, 'workspace');
+    mkdirSync(workspace, { recursive: true });
+    const frames = (fake: ReturnType<typeof writeFakeReasonixBinary>) => fake.events()
+      .filter((event) => event.kind === 'frame')
+      .map((event) => event.frame as { method?: string; params?: Record<string, unknown> });
+    const spawns = (fake: ReturnType<typeof writeFakeReasonixBinary>) => fake.events()
+      .filter((event) => event.kind === 'spawn')
+      .map((event) => event.argv as string[]);
+
+    const finalFake = writeFakeReasonixBinary(join(surfaceRoot, 'bin-final'), 'created-under-ceiling', REASONIX_FINAL_UPSTREAM_VERSION);
+    const finalAdapter = new ReasonixAdapter({
+      command: finalFake.path,
+      env: { ...finalFake.env, REASONIX_HOME: join(surfaceRoot, 'home-final'), FAKE_REASONIX_CAPTURED_CONFIG: capturedConfigPath },
+      pendingCreateTimeoutMs: 2_000,
+    });
+    const finalModes = await finalAdapter.listModes();
+    check('2.61.0 offers all five approval postures in its own words before a session exists',
+      JSON.stringify(finalModes.map((mode) => [mode.value, mode.label, mode.category])) === JSON.stringify([
+        ['readOnly', 'Read only', 'custom'],
+        ['dontAsk', "Don't ask", 'custom'],
+        ['ask', 'Ask', 'ask-permission'],
+        ['auto', 'Auto', 'approve-for-me'],
+        ['yolo', 'Yolo', 'full-access'],
+      ]),
+      JSON.stringify(finalModes));
+    const underCeiling = await finalAdapter.createSession({ directory: workspace });
+    const createdMethods = frames(finalFake).map((frame) => frame.method);
+    const askConfigured = frames(finalFake).find((frame) => frame.method === 'session/set_config_option');
+    check('2.61.0 starts its child at the yolo ceiling and sets a new session to ask before anything can run',
+      (spawns(finalFake)[0] ?? []).join(' ').includes('--permission-mode yolo')
+        && createdMethods.indexOf('session/new') < createdMethods.indexOf('session/set_config_option')
+        && askConfigured?.params?.configId === 'tool_approval' && askConfigured.params.value === 'ask'
+        && !createdMethods.includes('session/prompt')
+        && underCeiling.currentMode === 'ask',
+      JSON.stringify({ argv: spawns(finalFake), createdMethods, currentMode: underCeiling.currentMode }));
+    const ceilingConnection = await finalAdapter.attach(underCeiling.id, 'resume');
+    const ceilingModels = await ceilingConnection.listModels?.() ?? [];
+    check('a created 2.61.0 session lists the models and postures its own child offers',
+      JSON.stringify(ceilingModels.map((model) => [model.providerID, model.modelID, model.label])) === JSON.stringify([
+        ['fixture', 'fixture-model', 'fixture/fixture-model'],
+        ['fixture', 'fixture-model-b', 'fixture/fixture-model-b'],
+        ['fixturetwo', 'fixture-model-c', 'fixturetwo/fixture-model-c'],
+      ])
+        && ceilingModels.every((model) => model.reasoningEfforts === undefined && model.contextWindow === undefined)
+        && (await ceilingConnection.listModes?.() ?? []).length === 5,
+      JSON.stringify(ceilingModels));
+    await ceilingConnection.close();
+
+    const verifiedFake = writeFakeReasonixBinary(join(surfaceRoot, 'bin-verified'), 'created-verified', REASONIX_VERIFIED_VERSION);
+    const verifiedAdapter = new ReasonixAdapter({
+      command: verifiedFake.path,
+      env: { ...verifiedFake.env, REASONIX_HOME: join(surfaceRoot, 'home-verified') },
+      pendingCreateTimeoutMs: 2_000,
+    });
+    let readOnlyRefusal = '';
+    try {
+      await verifiedAdapter.createSession({ directory: workspace, permissionMode: 'readOnly' });
+    } catch (error) {
+      readOnlyRefusal = error instanceof Error ? error.message : String(error);
+    }
+    const verifiedModes = (await verifiedAdapter.listModes()).map((mode) => mode.value);
+    check('1.25.2 has no ceiling flag: three postures, no --permission-mode child, and readOnly refused before spawning',
+      JSON.stringify(verifiedModes) === JSON.stringify(['ask', 'auto', 'yolo'])
+        && readOnlyRefusal.includes('not offered')
+        && spawns(verifiedFake).length === 0,
+      JSON.stringify({ verifiedModes, readOnlyRefusal, spawns: spawns(verifiedFake) }));
+
+    // Resume of a stored session: the loaded child's catalog, a switch, and the catalog watch.
+    const switchTree = buildReasonixFixtureTree();
+    try {
+      const switchFake = writeFakeReasonixBinary(join(switchTree.root, 'bin'), switchTree.id, REASONIX_FINAL_UPSTREAM_VERSION);
+      const switchAdapter = new ReasonixAdapter({
+        command: switchFake.path,
+        env: {
+          ...switchFake.env,
+          REASONIX_HOME: switchTree.root,
+          FAKE_REASONIX_MODELS: '1',
+          FAKE_REASONIX_LOAD_CONFIG_OPTIONS_FULL: '1',
+          FAKE_REASONIX_CAPTURED_CONFIG: capturedConfigPath,
+        },
+      });
+      const resumed = await switchAdapter.attach(switchTree.id, 'resume');
+      let catalogNotices = 0;
+      const unwatch = switchAdapter.watchSessionCatalog(switchTree.id, () => { catalogNotices += 1; });
+      const resumedModels = await resumed.listModels?.() ?? [];
+      await resumed.sendPrompt({ text: 'on another model', model: { providerID: 'fixture', modelID: 'fixture-model-b' } });
+      unwatch();
+      const resumedMethods = frames(switchFake).map((frame) => frame.method);
+      const modelConfigured = frames(switchFake).find((frame) => frame.method === 'session/set_config_option'
+        && frame.params?.configId === 'model');
+      check('Resume switches the model in the loaded child before the prompt, and the session and catalog follow',
+        resumedModels.length === 3
+          && modelConfigured?.params?.value === 'fixture/fixture-model-b'
+          && resumedMethods.indexOf('session/set_config_option') < resumedMethods.indexOf('session/prompt')
+          && spawns(switchFake).length === 1
+          && resumed.info.currentModel?.modelID === 'fixture-model-b'
+          && resumed.info.model === 'fixture/fixture-model-b'
+          && catalogNotices === 1,
+        JSON.stringify({ resumedMethods, modelConfigured, currentModel: resumed.info.currentModel, catalogNotices }));
+      await resumed.close();
+    } finally {
+      switchTree.cleanup();
+    }
+
+    // Effort levels belong to the model running now (the fake's own effort option).
+    const effortTree = buildReasonixFixtureTree();
+    try {
+      const effortFake = writeFakeReasonixBinary(join(effortTree.root, 'bin'), effortTree.id, REASONIX_FINAL_UPSTREAM_VERSION);
+      const effortAdapter = new ReasonixAdapter({
+        command: effortFake.path,
+        env: { ...effortFake.env, REASONIX_HOME: effortTree.root, FAKE_REASONIX_MODELS: '1', FAKE_REASONIX_LOAD_CONFIG_OPTIONS_FULL: '1' },
+      });
+      const effortDrive = await effortAdapter.attach(effortTree.id, 'resume');
+      const effortsBefore = (await effortDrive.listModels?.() ?? []).map((model) => [model.modelID, model.reasoningEfforts?.length ?? 0]);
+      await effortDrive.sendPrompt({ text: 'switch with effort', model: { providerID: 'provider', modelID: 'other', reasoningEffort: 'high' } });
+      const effortsAfter = (await effortDrive.listModels?.() ?? []).map((model) => [model.modelID, model.reasoningEfforts?.length ?? 0]);
+      const effortSets = frames(effortFake).filter((frame) => frame.method === 'session/set_config_option')
+        .map((frame) => `${String(frame.params?.configId)}=${String(frame.params?.value)}`);
+      check('effort levels are listed for the running model only, and a switch sets the model before its effort',
+        JSON.stringify(effortsBefore) === JSON.stringify([['model', 2], ['other', 0]])
+          && JSON.stringify(effortsAfter) === JSON.stringify([['model', 0], ['other', 2]])
+          && JSON.stringify(effortSets) === JSON.stringify(['model=provider/other', 'effort=high'])
+          && effortDrive.info.currentModel?.reasoningEffort === 'high',
+        JSON.stringify({ effortsBefore, effortsAfter, effortSets }));
+      await effortDrive.close();
+    } finally {
+      effortTree.cleanup();
+    }
+
+    // A sub-agent transcript beside the stored session: an Observe-only child row.
+    const childTree = buildReasonixFixtureTree();
+    try {
+      const childFake = writeFakeReasonixBinary(join(childTree.root, 'bin'), childTree.id, REASONIX_FINAL_UPSTREAM_VERSION);
+      const childAdapter = new ReasonixAdapter({ command: childFake.path, env: { ...childFake.env, REASONIX_HOME: childTree.root } });
+      const captured = surface['v2.61.0'].subagent;
+      const subagents = join(childTree.root, 'sessions', 'subagents');
+      mkdirSync(subagents, { recursive: true });
+      const childMeta = JSON.parse(captured.subagentMeta) as Record<string, unknown>;
+      writeFileSync(join(subagents, `${captured.ref}.meta.json`), `${JSON.stringify({ ...childMeta, parentSession: childTree.id })}\n`);
+      for (const [suffix, text] of [
+        ['.jsonl', captured.transcript], ['.jsonl.meta', captured.meta], ['.display-index.json', captured.displayIndex],
+        ['.event-index.json', captured.eventIndex], ['.events.jsonl', captured.events],
+      ] as const) writeFileSync(join(subagents, `${captured.ref}${suffix}`), text);
+      const rows = await childAdapter.discoverSessions();
+      const childRow = rows.find((row) => row.id === captured.ref);
+      const parentRow = rows.find((row) => row.id === childTree.id);
+      let childResume = '';
+      try { await childAdapter.attach(captured.ref, 'resume'); } catch (error) { childResume = error instanceof Error ? error.message : String(error); }
+      const childObserver = await childAdapter.attach(captured.ref, 'observe');
+      const childHistory = await childObserver.getHistory();
+      await childObserver.close();
+      check('a sub-agent is a read-only child row of its parent, readable in Observe and refused for Resume',
+        childRow?.origin === 'subagent'
+          && childRow.parentThreadId === childTree.id
+          && childRow.attachMode === 'observe'
+          && childRow.control?.drive.supported === false
+          && (childRow.control.drive.reason ?? '').length > 0
+          && parentRow?.origin === undefined
+          && childResume.includes('Observe remains available')
+          && childHistory.some((message) => message.type === 'model-output')
+          && childFake.spawnCount() === 0,
+        JSON.stringify({ childRow, childResume, history: childHistory.map((message) => message.type) }));
+    } finally {
+      childTree.cleanup();
+    }
+  } finally {
+    rmSync(surfaceRoot, { recursive: true, force: true });
+  }
+
   const createRoot = mkdtempSync(join(tmpdir(), 'cosyncing-reasonix-create-'));
   try {
     const createCwd = join(createRoot, 'workspace');

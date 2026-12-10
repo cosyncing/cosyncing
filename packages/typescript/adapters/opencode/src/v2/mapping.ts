@@ -10,6 +10,9 @@ export const nativeId = (value: unknown, prefix: string): value is string => typ
 /** Why an archived session is read-only here. OpenCode lists it again once it is restored. */
 export const OPENCODE_ARCHIVED_REASON = 'This session is archived in OpenCode. Restore it there to continue.';
 
+/** Why a subagent's session is read-only here: its parent agent's run is its only writer. */
+export const OPENCODE_SUBAGENT_REASON = 'This session is controlled by its parent agent.';
+
 export function arrayData(value: unknown): Native[] {
   if (!object(value) || !Array.isArray(value.data) || !value.data.every(object)) throw new V2Error('invalid-response');
   return value.data;
@@ -32,10 +35,38 @@ export function sessionInfo(value: Native, status: SessionInfo['status']): Sessi
     ...(typeof value.agent === 'string' ? { currentAgent: value.agent } : {}),
     createdAt: value.time.created, updatedAt: value.time.updated,
     control: {
-      drive: value.parentID ? { supported: false, state: 'observing', reason: 'This session is controlled by its parent agent.' } : { supported: true, state: 'driving' },
+      drive: value.parentID ? { supported: false, state: 'observing', reason: OPENCODE_SUBAGENT_REASON } : { supported: true, state: 'driving' },
       terminalSync: { supported: false, syncAvailable: false, active: false },
     },
   };
+}
+
+/**
+ * The context window OpenCode's own catalog states for one provider/model pair: the model's
+ * `limit.context` (OpenCode 1 `/provider`, OpenCode 2 `/api/model`), from models.dev or the user's
+ * provider config, which OpenCode's terminal also divides by for its context percentage. OpenCode
+ * writes 0 for a model it knows no limit of, such as one the config adds without a limit: that, and
+ * anything that is not a positive whole number, is no window.
+ */
+export function opencodeContextWindow(limit: unknown): number | undefined {
+  const context = object(limit) ? limit.context : undefined;
+  return typeof context === 'number' && Number.isSafeInteger(context) && context > 0 ? context : undefined;
+}
+
+/**
+ * The context in use after one OpenCode model step, as OpenCode's own terminal computes its context
+ * figure: `input + output + reasoning + cache.read + cache.write` of that step's assistant message.
+ * OpenCode keeps the five disjoint (its `input` excludes both cache buckets, its `output` excludes
+ * reasoning) and stores each assistant message's figures for its latest step, not summed over the
+ * session, so the sum is that step's prompt plus its completion. It carries no window: the client
+ * divides by the current model's `contextWindow`.
+ */
+export function contextUsageOf(tokens: unknown): Extract<AgentMessage, { type: 'metadata-update' }> | undefined {
+  if (!object(tokens)) return undefined;
+  const count = (value: unknown): number => finite(value) && value > 0 ? value : 0;
+  const cache = object(tokens.cache) ? tokens.cache : {};
+  const used = Math.round(count(tokens.input) + count(tokens.output) + count(tokens.reasoning) + count(cache.read) + count(cache.write));
+  return used > 0 && Number.isSafeInteger(used) ? { type: 'metadata-update', key: 'contextUsage', value: { used } } : undefined;
 }
 
 export function modelsFrom(value: unknown, providers: unknown, current?: SessionInfo['currentModel']): ModelOption[] {
@@ -43,10 +74,12 @@ export function modelsFrom(value: unknown, providers: unknown, current?: Session
   const result: ModelOption[] = [];
   for (const model of arrayData(value)) {
     if (model.enabled === false || typeof model.providerID !== 'string' || typeof model.id !== 'string') continue;
+    const contextWindow = opencodeContextWindow(model.limit);
     result.push({
       providerID: model.providerID, providerLabel: names.get(model.providerID), modelID: model.id,
       label: typeof model.name === 'string' ? model.name : model.id,
       ...(Array.isArray(model.variants) ? { reasoningEfforts: model.variants.filter((v: any) => object(v) && typeof v.id === 'string').map((v: any) => ({ effort: v.id, label: v.id })) } : {}),
+      ...(contextWindow === undefined ? {} : { contextWindow }),
     });
   }
   if (current && !result.some((model) => model.providerID === current.providerID && model.modelID === current.modelID)) {
@@ -183,6 +216,9 @@ export function historyRows(messages: Native[], clientKeys: ReadonlyMap<string, 
     if (isRunInput(message) && !input) input = message;
     if (message.type === 'assistant') assistant = message;
     result.push(...messageRows(message, clientKeys));
+    // The latest reading is the one that stands, as OpenCode's terminal shows the latest assistant's.
+    const usage = message.type === 'assistant' ? contextUsageOf(message.tokens) : undefined;
+    if (usage) result.push(usage);
     if (message.type === 'idle' && ['succeeded', 'failed', 'interrupted'].includes(message.outcome) && nativeId(message.id, 'msg_')) {
       result.push(runSummary(input?.id ?? message.id, message.outcome === 'succeeded' ? 'done' : message.outcome === 'interrupted' ? 'cancelled' : 'error', input?.time?.created ?? assistant?.time?.created, message.time?.created, assistant, input?.type === 'user'));
       input = undefined; assistant = undefined;

@@ -956,6 +956,13 @@ export function conformanceSuite(kit: ConformanceKit, suiteName = kit.profile.di
         expect(childStarts(session, mark)).toEqual([]);
         const turn = fake.ledger.requests('session/prompt', mark).find((entry) => entry.frame?.params?.sessionId === nativeOf(session));
         expect(JSON.stringify(turn?.frame)).toContain(target.modelID);
+      } else if (profile.modelSwitch === 'config-option') {
+        // The writer that was already there is set to the selection before the turn.
+        expect(childStarts(session, mark)).toEqual([]);
+        const configured = fake.ledger.requests('session/set_config_option', mark)
+          .filter((entry) => entry.frame?.params?.sessionId === nativeOf(session) && entry.frame?.params?.configId === 'model')
+          .map((entry) => entry.frame?.params?.value);
+        expect(configured).toEqual([`${target.providerID}/${target.modelID}`]);
       } else {
         // The same session id is relaunched on the selected model.
         const starts = childStarts(session, mark);

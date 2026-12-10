@@ -1,0 +1,1043 @@
+{
+ "_note": "Scrubbed captures from real Kimi Code 0.43.1 (0.x local server protocol) and 2.9.1 (Kimi Agent Protocol 1.0.0) `kimi web` servers, each in an isolated home with KIMI_CODE_NO_AUTO_UPDATE=1 and a scripted local OpenAI-compatible model; every answer is the server's own. Per version: the model catalog, plan mode switched on and off through the profile route on a session the adapter does not own (with the 0.x status read after each), a prompt carrying `plan_mode` (ignored by the server), a prompt naming an agent profile, and the requests the cosyncing adapter itself sent to drive a session it created with Plan, then Always ask, then Plan again, as the server answered them. Scrubbed: the workspace path and workspace id, and the KAP profile_revision timestamp.",
+ "capturedAt": "2026-12-10",
+ "v0x": {
+  "kimiVersion": "0.43.1",
+  "rawSessionId": "session_337a1d3d-dbc4-475d-ba49-edd66a6f54e8",
+  "adapterSessionId": "session_9474f5f5-ca02-4674-b046-836bc4580e6c",
+  "rest": {
+   "models": {
+    "method": "GET",
+    "path": "/api/v1/models",
+    "httpStatus": 200,
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "items": [
+       {
+        "provider": "fixture",
+        "model": "fixture/fixture",
+        "display_name": "Fixture",
+        "max_context_size": 262144,
+        "capabilities": [
+         "tool_use",
+         "thinking"
+        ],
+        "support_efforts": [
+         "low",
+         "medium",
+         "high"
+        ]
+       }
+      ]
+     },
+     "request_id": "01M9FP07CV7E3A3GK0HKTCXGH0"
+    }
+   },
+   "promptPlanField": {
+    "method": "POST",
+    "path": "/api/v1/sessions/session_337a1d3d-dbc4-475d-ba49-edd66a6f54e8/prompts",
+    "httpStatus": 200,
+    "body": {
+     "content": [
+      {
+       "type": "text",
+       "text": "FIXTURE plain prompt carrying plan_mode true"
+      }
+     ],
+     "plan_mode": true
+    },
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "prompt_id": "msg_01M9FP07H3VKD4Q9WTZA5A9JC7",
+      "user_message_id": "msg_01M9FP07H3VKD4Q9WTZA5A9JC7",
+      "status": "running",
+      "content": [
+       {
+        "type": "text",
+        "text": "FIXTURE plain prompt carrying plan_mode true"
+       }
+      ],
+      "created_at": "2026-12-10T09:54:24.425Z"
+     },
+     "request_id": "01M9FP07FRB54T72DG4SR0BBD9"
+    }
+   },
+   "statusAfterPlanField": {
+    "method": "GET",
+    "path": "/api/v1/sessions/session_337a1d3d-dbc4-475d-ba49-edd66a6f54e8/status",
+    "httpStatus": 200,
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "busy": false,
+      "thinking_level": "",
+      "permission": "manual",
+      "plan_mode": false,
+      "swarm_mode": false,
+      "tower_mode": false,
+      "context_tokens": 70,
+      "max_context_tokens": 262144,
+      "context_usage": 0.00026702880859375
+     },
+     "request_id": "01M9FP081ZW6APY706ZW0ZK551"
+    }
+   },
+   "profilePlanOn": {
+    "method": "POST",
+    "path": "/api/v1/sessions/session_337a1d3d-dbc4-475d-ba49-edd66a6f54e8/profile",
+    "httpStatus": 200,
+    "body": {
+     "agent_config": {
+      "plan_mode": true
+     }
+    },
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "id": "session_337a1d3d-dbc4-475d-ba49-edd66a6f54e8",
+      "workspace_id": "wd_workspace_000000000000",
+      "title": "raw modes",
+      "created_at": "2026-12-10T09:54:24.332Z",
+      "updated_at": "2026-12-10T09:54:24.461Z",
+      "busy": false,
+      "main_turn_active": false,
+      "pending_interaction": "none",
+      "last_turn_reason": "failed",
+      "archived": false,
+      "last_prompt": "FIXTURE plain prompt carrying plan_mode true",
+      "metadata": {
+       "cwd": "/fixture/workspace"
+      },
+      "agent_config": {
+       "model": ""
+      },
+      "usage": {
+       "input_tokens": 0,
+       "output_tokens": 0,
+       "cache_read_tokens": 0,
+       "cache_creation_tokens": 0,
+       "total_cost_usd": 0,
+       "context_tokens": 0,
+       "context_limit": 0,
+       "turn_count": 0
+      },
+      "permission_rules": [],
+      "message_count": 0,
+      "last_seq": 0
+     },
+     "request_id": "01M9FP0823DFHH2BY2PQ39QAMD"
+    }
+   },
+   "statusPlanOn": {
+    "method": "GET",
+    "path": "/api/v1/sessions/session_337a1d3d-dbc4-475d-ba49-edd66a6f54e8/status",
+    "httpStatus": 200,
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "busy": false,
+      "thinking_level": "",
+      "permission": "manual",
+      "plan_mode": true,
+      "swarm_mode": false,
+      "tower_mode": false,
+      "context_tokens": 70,
+      "max_context_tokens": 262144,
+      "context_usage": 0.00026702880859375
+     },
+     "request_id": "01M9FP082AFZTKCH31MV7PHJX3"
+    }
+   },
+   "profilePlanOff": {
+    "method": "POST",
+    "path": "/api/v1/sessions/session_337a1d3d-dbc4-475d-ba49-edd66a6f54e8/profile",
+    "httpStatus": 200,
+    "body": {
+     "agent_config": {
+      "plan_mode": false
+     }
+    },
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "id": "session_337a1d3d-dbc4-475d-ba49-edd66a6f54e8",
+      "workspace_id": "wd_workspace_000000000000",
+      "title": "raw modes",
+      "created_at": "2026-12-10T09:54:24.332Z",
+      "updated_at": "2026-12-10T09:54:24.461Z",
+      "busy": false,
+      "main_turn_active": false,
+      "pending_interaction": "none",
+      "last_turn_reason": "failed",
+      "archived": false,
+      "last_prompt": "FIXTURE plain prompt carrying plan_mode true",
+      "metadata": {
+       "cwd": "/fixture/workspace"
+      },
+      "agent_config": {
+       "model": ""
+      },
+      "usage": {
+       "input_tokens": 0,
+       "output_tokens": 0,
+       "cache_read_tokens": 0,
+       "cache_creation_tokens": 0,
+       "total_cost_usd": 0,
+       "context_tokens": 0,
+       "context_limit": 0,
+       "turn_count": 0
+      },
+      "permission_rules": [],
+      "message_count": 0,
+      "last_seq": 0
+     },
+     "request_id": "01M9FP082KFA0305SW5H100XH4"
+    }
+   },
+   "statusPlanOff": {
+    "method": "GET",
+    "path": "/api/v1/sessions/session_337a1d3d-dbc4-475d-ba49-edd66a6f54e8/status",
+    "httpStatus": 200,
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "busy": false,
+      "thinking_level": "",
+      "permission": "manual",
+      "plan_mode": false,
+      "swarm_mode": false,
+      "tower_mode": false,
+      "context_tokens": 70,
+      "max_context_tokens": 262144,
+      "context_usage": 0.00026702880859375
+     },
+     "request_id": "01M9FP082RXYVQ5KZEBDY2P2S8"
+    }
+   },
+   "promptProfile": {
+    "method": "POST",
+    "path": "/api/v1/sessions/session_337a1d3d-dbc4-475d-ba49-edd66a6f54e8/prompts",
+    "httpStatus": 200,
+    "body": {
+     "content": [
+      {
+       "type": "text",
+       "text": "FIXTURE plain prompt naming the coder profile"
+      }
+     ],
+     "profile": "coder"
+    },
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "prompt_id": "msg_01M9FP082XHB4RPKRGTTAFQ51J",
+      "user_message_id": "msg_01M9FP082XHB4RPKRGTTAFQ51J",
+      "status": "running",
+      "content": [
+       {
+        "type": "text",
+        "text": "FIXTURE plain prompt naming the coder profile"
+       }
+      ],
+      "created_at": "2026-12-10T09:54:24.999Z"
+     },
+     "request_id": "01M9FP082WA41TEPRQF44WX5BK"
+    }
+   },
+   "statusAfterAdapterPlan": {
+    "method": "GET",
+    "path": "/api/v1/sessions/session_9474f5f5-ca02-4674-b046-836bc4580e6c/status",
+    "httpStatus": 200,
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "busy": false,
+      "model": "fixture/fixture",
+      "thinking_level": "medium",
+      "permission": "manual",
+      "plan_mode": true,
+      "swarm_mode": false,
+      "tower_mode": false,
+      "context_tokens": 12,
+      "max_context_tokens": 262144,
+      "context_usage": 4.57763671875e-05
+     },
+     "request_id": "01M9FP0BCGK4BGD171CPDZEFFP"
+    }
+   },
+   "statusAfterAdapterManual": {
+    "method": "GET",
+    "path": "/api/v1/sessions/session_9474f5f5-ca02-4674-b046-836bc4580e6c/status",
+    "httpStatus": 200,
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "busy": false,
+      "model": "fixture/fixture",
+      "thinking_level": "medium",
+      "permission": "manual",
+      "plan_mode": false,
+      "swarm_mode": false,
+      "tower_mode": false,
+      "context_tokens": 12,
+      "max_context_tokens": 262144,
+      "context_usage": 4.57763671875e-05
+     },
+     "request_id": "01M9FP0C9V025B52RZ8RFSBCFT"
+    }
+   },
+   "statusAfterPlanApproved": {
+    "method": "GET",
+    "path": "/api/v1/sessions/session_9474f5f5-ca02-4674-b046-836bc4580e6c/status",
+    "httpStatus": 200,
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "busy": false,
+      "model": "fixture/fixture",
+      "thinking_level": "medium",
+      "permission": "manual",
+      "plan_mode": false,
+      "swarm_mode": false,
+      "tower_mode": false,
+      "context_tokens": 12,
+      "max_context_tokens": 262144,
+      "context_usage": 4.57763671875e-05
+     },
+     "request_id": "01M9FP0EA35GQAY2S1V1GQG8X9"
+    }
+   }
+  },
+  "adapterWrites": {
+   "prompt-plan": [
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_9474f5f5-ca02-4674-b046-836bc4580e6c/profile",
+     "body": {
+      "agent_config": {
+       "plan_mode": true
+      }
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "id": "session_9474f5f5-ca02-4674-b046-836bc4580e6c",
+       "workspace_id": "wd_workspace_000000000000",
+       "title": "agent modes",
+       "created_at": "2026-12-10T09:54:27.091Z",
+       "updated_at": "2026-12-10T09:54:27.091Z",
+       "busy": false,
+       "main_turn_active": false,
+       "pending_interaction": "none",
+       "archived": false,
+       "metadata": {
+        "cwd": "/fixture/workspace"
+       },
+       "agent_config": {
+        "model": ""
+       },
+       "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
+        "total_cost_usd": 0,
+        "context_tokens": 0,
+        "context_limit": 0,
+        "turn_count": 0
+       },
+       "permission_rules": [],
+       "message_count": 0,
+       "last_seq": 0
+      },
+      "request_id": "01M9FP0A90F2GRCMXZA1G5PEEF"
+     }
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_9474f5f5-ca02-4674-b046-836bc4580e6c/prompts",
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "FIXTURE first prompt sent with Plan chosen"
+       }
+      ],
+      "model": "fixture/fixture"
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "prompt_id": "msg_01M9FP0A98M8F537ANPAZMEZV1",
+       "user_message_id": "msg_01M9FP0A98M8F537ANPAZMEZV1",
+       "status": "running",
+       "content": [
+        {
+         "type": "text",
+         "text": "FIXTURE first prompt sent with Plan chosen"
+        }
+       ],
+       "created_at": "2026-12-10T09:54:27.247Z"
+      },
+      "request_id": "01M9FP0A977GMJNDRWEXCM9HF3"
+     }
+    }
+   ],
+   "prompt-manual": [
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_9474f5f5-ca02-4674-b046-836bc4580e6c/profile",
+     "body": {
+      "agent_config": {
+       "plan_mode": false
+      }
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "id": "session_9474f5f5-ca02-4674-b046-836bc4580e6c",
+       "workspace_id": "wd_workspace_000000000000",
+       "title": "agent modes",
+       "created_at": "2026-12-10T09:54:27.091Z",
+       "updated_at": "2026-12-10T09:54:27.282Z",
+       "busy": false,
+       "main_turn_active": false,
+       "pending_interaction": "none",
+       "last_turn_reason": "completed",
+       "archived": false,
+       "last_prompt": "FIXTURE first prompt sent with Plan chosen",
+       "metadata": {
+        "cwd": "/fixture/workspace"
+       },
+       "agent_config": {
+        "model": "fixture/fixture"
+       },
+       "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
+        "total_cost_usd": 0,
+        "context_tokens": 0,
+        "context_limit": 0,
+        "turn_count": 0
+       },
+       "permission_rules": [],
+       "message_count": 0,
+       "last_seq": 0
+      },
+      "request_id": "01M9FP0BCNVWAWM5Z69QN0NGN8"
+     }
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_9474f5f5-ca02-4674-b046-836bc4580e6c/prompts",
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "FIXTURE second prompt sent with Always ask chosen"
+       }
+      ],
+      "model": "fixture/fixture",
+      "permission_mode": "manual"
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "prompt_id": "msg_01M9FP0BCXW2QG8EK58H1F4A5R",
+       "user_message_id": "msg_01M9FP0BCXW2QG8EK58H1F4A5R",
+       "status": "running",
+       "content": [
+        {
+         "type": "text",
+         "text": "FIXTURE second prompt sent with Always ask chosen"
+        }
+       ],
+       "created_at": "2026-12-10T09:54:28.386Z"
+      },
+      "request_id": "01M9FP0BCW3V7TNFWNG1GQSE7T"
+     }
+    }
+   ],
+   "prompt-plan-review": [
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_9474f5f5-ca02-4674-b046-836bc4580e6c/profile",
+     "body": {
+      "agent_config": {
+       "plan_mode": true
+      }
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "id": "session_9474f5f5-ca02-4674-b046-836bc4580e6c",
+       "workspace_id": "wd_workspace_000000000000",
+       "title": "agent modes",
+       "created_at": "2026-12-10T09:54:27.091Z",
+       "updated_at": "2026-12-10T09:54:28.420Z",
+       "busy": false,
+       "main_turn_active": false,
+       "pending_interaction": "none",
+       "last_turn_reason": "completed",
+       "archived": false,
+       "last_prompt": "FIXTURE second prompt sent with Always ask chosen",
+       "metadata": {
+        "cwd": "/fixture/workspace"
+       },
+       "agent_config": {
+        "model": "fixture/fixture"
+       },
+       "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
+        "total_cost_usd": 0,
+        "context_tokens": 0,
+        "context_limit": 0,
+        "turn_count": 0
+       },
+       "permission_rules": [],
+       "message_count": 0,
+       "last_seq": 0
+      },
+      "request_id": "01M9FP0CA0BDQRZ40CPZ300ZBP"
+     }
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_9474f5f5-ca02-4674-b046-836bc4580e6c/prompts",
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "FIXTURE_PLAN write a plan and ask to leave plan mode"
+       }
+      ],
+      "model": "fixture/fixture"
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "prompt_id": "msg_01M9FP0CA5YF5YERPFVF1CYQBZ",
+       "user_message_id": "msg_01M9FP0CA5YF5YERPFVF1CYQBZ",
+       "status": "running",
+       "content": [
+        {
+         "type": "text",
+         "text": "FIXTURE_PLAN write a plan and ask to leave plan mode"
+        }
+       ],
+       "created_at": "2026-12-10T09:54:29.320Z"
+      },
+      "request_id": "01M9FP0CA4A4BR8MJSMM49RKXV"
+     }
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_9474f5f5-ca02-4674-b046-836bc4580e6c/approvals/approval_38b80d2a-83cf-4a4d-909f-a0fffc650d0f",
+     "body": {
+      "decision": "approved"
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "resolved": true,
+       "resolved_at": "2026-12-10T09:54:30.249Z"
+      },
+      "request_id": "01M9FP0D785YVTCH9S8D1YEKBV"
+     }
+    }
+   ]
+  }
+ },
+ "kap": {
+  "kimiVersion": "2.9.1",
+  "kimiAgentProtocolVersion": "1.0.0",
+  "rawSessionId": "session_346221a6-a80e-471a-81a4-6a9b383e9b94",
+  "rest": {
+   "models": {
+    "method": "GET",
+    "path": "/api/v1/models",
+    "httpStatus": 200,
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "items": [
+       {
+        "provider": "fixture",
+        "model": "fixture/fixture",
+        "display_name": "Fixture",
+        "max_context_size": 262144,
+        "capabilities": [
+         "tool_use",
+         "thinking"
+        ],
+        "support_efforts": [
+         "low",
+         "medium",
+         "high"
+        ]
+       }
+      ]
+     },
+     "request_id": "01M9FP17RXPXBFQHMW40NWHAP5"
+    }
+   },
+   "profilePlanOn": {
+    "method": "POST",
+    "path": "/api/v1/sessions/session_346221a6-a80e-471a-81a4-6a9b383e9b94/profile",
+    "httpStatus": 200,
+    "body": {
+     "agent_config": {
+      "plan_mode": true
+     }
+    },
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "session": {
+       "id": "session_346221a6-a80e-471a-81a4-6a9b383e9b94",
+       "workspace_id": "wd_workspace_000000000000",
+       "workspace_root": "/fixture/workspace",
+       "cwd": "/fixture/workspace",
+       "environment_id": "local",
+       "title": "raw modes",
+       "created_at": "2026-12-10T09:54:57.507Z",
+       "updated_at": "2026-12-10T09:54:58.573Z",
+       "activity": "idle",
+       "pending_interaction": "none",
+       "last_turn_outcome": "completed",
+       "archived": false,
+       "last_prompt": "FIXTURE plain prompt carrying plan_mode true"
+      },
+      "agent": {
+       "status": "idle",
+       "compacting": false,
+       "model": "fixture/fixture",
+       "thinking": "medium",
+       "permission_mode": "manual",
+       "plan_mode": true,
+       "swarm_mode": false,
+       "tower_mode": false,
+       "profile_revision": 0
+      }
+     },
+     "request_id": "01M9FP199HRH8YGPBKQC9MFXY6"
+    }
+   },
+   "profilePlanOnAgain": {
+    "method": "POST",
+    "path": "/api/v1/sessions/session_346221a6-a80e-471a-81a4-6a9b383e9b94/profile",
+    "httpStatus": 200,
+    "body": {
+     "agent_config": {
+      "plan_mode": true
+     }
+    },
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "session": {
+       "id": "session_346221a6-a80e-471a-81a4-6a9b383e9b94",
+       "workspace_id": "wd_workspace_000000000000",
+       "workspace_root": "/fixture/workspace",
+       "cwd": "/fixture/workspace",
+       "environment_id": "local",
+       "title": "raw modes",
+       "created_at": "2026-12-10T09:54:57.507Z",
+       "updated_at": "2026-12-10T09:54:58.573Z",
+       "activity": "idle",
+       "pending_interaction": "none",
+       "last_turn_outcome": "completed",
+       "archived": false,
+       "last_prompt": "FIXTURE plain prompt carrying plan_mode true"
+      },
+      "agent": {
+       "status": "idle",
+       "compacting": false,
+       "model": "fixture/fixture",
+       "thinking": "medium",
+       "permission_mode": "manual",
+       "plan_mode": true,
+       "swarm_mode": false,
+       "tower_mode": false,
+       "profile_revision": 0
+      }
+     },
+     "request_id": "01M9FP199THXCTRMZ0P5DWZEB6"
+    }
+   },
+   "profilePlanOff": {
+    "method": "POST",
+    "path": "/api/v1/sessions/session_346221a6-a80e-471a-81a4-6a9b383e9b94/profile",
+    "httpStatus": 200,
+    "body": {
+     "agent_config": {
+      "plan_mode": false
+     }
+    },
+    "response": {
+     "code": 0,
+     "msg": "success",
+     "data": {
+      "session": {
+       "id": "session_346221a6-a80e-471a-81a4-6a9b383e9b94",
+       "workspace_id": "wd_workspace_000000000000",
+       "workspace_root": "/fixture/workspace",
+       "cwd": "/fixture/workspace",
+       "environment_id": "local",
+       "title": "raw modes",
+       "created_at": "2026-12-10T09:54:57.507Z",
+       "updated_at": "2026-12-10T09:54:58.573Z",
+       "activity": "idle",
+       "pending_interaction": "none",
+       "last_turn_outcome": "completed",
+       "archived": false,
+       "last_prompt": "FIXTURE plain prompt carrying plan_mode true"
+      },
+      "agent": {
+       "status": "idle",
+       "compacting": false,
+       "model": "fixture/fixture",
+       "thinking": "medium",
+       "permission_mode": "manual",
+       "plan_mode": false,
+       "swarm_mode": false,
+       "tower_mode": false,
+       "profile_revision": 0
+      }
+     },
+     "request_id": "01M9FP199ZZ5YGFY825TP1G302"
+    }
+   },
+   "promptProfile": {
+    "method": "POST",
+    "path": "/api/v1/sessions/session_346221a6-a80e-471a-81a4-6a9b383e9b94/prompts",
+    "httpStatus": 200,
+    "body": {
+     "content": [
+      {
+       "type": "text",
+       "text": "FIXTURE plain prompt naming the coder profile"
+      }
+     ],
+     "profile": "coder"
+    },
+    "response": {
+     "code": 40001,
+     "msg": "profile: choose the agent profile with agent_config.profile when creating the session",
+     "data": null,
+     "request_id": "01M9FP19A5SCCHJYPVW06F3XJ7",
+     "details": [
+      {
+       "path": "profile",
+       "message": "choose the agent profile with agent_config.profile when creating the session"
+      }
+     ]
+    }
+   },
+   "profileRouteProfile": {
+    "method": "POST",
+    "path": "/api/v1/sessions/session_346221a6-a80e-471a-81a4-6a9b383e9b94/profile",
+    "httpStatus": 200,
+    "body": {
+     "agent_config": {
+      "profile": "coder"
+     }
+    },
+    "response": {
+     "code": 40001,
+     "msg": "agent_config.profile: choose the agent profile with agent_config.profile when creating the session",
+     "data": null,
+     "request_id": "01M9FP19T6QKN9QC3B58P8AR8V",
+     "details": [
+      {
+       "path": "agent_config.profile",
+       "message": "choose the agent profile with agent_config.profile when creating the session"
+      }
+     ]
+    }
+   }
+  },
+  "adapterWrites": {
+   "prompt-plan": [
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_911547f7-ed2d-4366-895e-6d0637535a7c/profile",
+     "body": {
+      "agent_config": {
+       "plan_mode": true
+      }
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "session": {
+        "id": "session_911547f7-ed2d-4366-895e-6d0637535a7c",
+        "workspace_id": "wd_workspace_000000000000",
+        "workspace_root": "/fixture/workspace",
+        "cwd": "/fixture/workspace",
+        "environment_id": "local",
+        "title": "agent modes",
+        "created_at": "2026-12-10T09:55:01.198Z",
+        "updated_at": "2026-12-10T09:55:01.198Z",
+        "activity": "idle",
+        "pending_interaction": "none",
+        "archived": false
+       },
+       "agent": {
+        "status": "idle",
+        "compacting": false,
+        "model": "fixture/fixture",
+        "thinking": "medium",
+        "permission_mode": "manual",
+        "plan_mode": true,
+        "swarm_mode": false,
+        "tower_mode": false,
+        "profile_revision": 0
+       }
+      },
+      "request_id": "01M9FP1BKVTAFF21S2FZMHWHY9"
+     }
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_911547f7-ed2d-4366-895e-6d0637535a7c/prompts",
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "FIXTURE first prompt sent with Plan chosen"
+       }
+      ],
+      "model": "fixture/fixture"
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "prompt_id": "msg_01M9FP1BM45BBF9QEYRC5CZSG9",
+       "user_message_id": "msg_01M9FP1BM45BBF9QEYRC5CZSG9",
+       "status": "running",
+       "content": [
+        {
+         "type": "text",
+         "text": "FIXTURE first prompt sent with Plan chosen"
+        }
+       ],
+       "created_at": "2026-12-10T09:55:01.387Z"
+      },
+      "request_id": "01M9FP1BM4KKBNS0R44TJT8P0P"
+     }
+    }
+   ],
+   "prompt-manual": [
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_911547f7-ed2d-4366-895e-6d0637535a7c/profile",
+     "body": {
+      "agent_config": {
+       "plan_mode": false
+      }
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "session": {
+        "id": "session_911547f7-ed2d-4366-895e-6d0637535a7c",
+        "workspace_id": "wd_workspace_000000000000",
+        "workspace_root": "/fixture/workspace",
+        "cwd": "/fixture/workspace",
+        "environment_id": "local",
+        "title": "agent modes",
+        "created_at": "2026-12-10T09:55:01.198Z",
+        "updated_at": "2026-12-10T09:55:01.439Z",
+        "activity": "idle",
+        "pending_interaction": "none",
+        "last_turn_outcome": "completed",
+        "archived": false,
+        "last_prompt": "FIXTURE first prompt sent with Plan chosen"
+       },
+       "agent": {
+        "status": "idle",
+        "compacting": false,
+        "model": "fixture/fixture",
+        "thinking": "medium",
+        "permission_mode": "manual",
+        "plan_mode": false,
+        "swarm_mode": false,
+        "tower_mode": false,
+        "profile_revision": 0
+       }
+      },
+      "request_id": "01M9FP1C4MFE1BPS1K71CC73WP"
+     }
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_911547f7-ed2d-4366-895e-6d0637535a7c/prompts",
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "FIXTURE second prompt sent with Always ask chosen"
+       }
+      ],
+      "model": "fixture/fixture",
+      "permission_mode": "manual"
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "prompt_id": "msg_01M9FP1C4TS50BSW4HQAKWSG76",
+       "user_message_id": "msg_01M9FP1C4TS50BSW4HQAKWSG76",
+       "status": "running",
+       "content": [
+        {
+         "type": "text",
+         "text": "FIXTURE second prompt sent with Always ask chosen"
+        }
+       ],
+       "created_at": "2026-12-10T09:55:01.920Z"
+      },
+      "request_id": "01M9FP1C4SKYZ6C13M4YQAPYTK"
+     }
+    }
+   ],
+   "prompt-plan-review": [
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_911547f7-ed2d-4366-895e-6d0637535a7c/profile",
+     "body": {
+      "agent_config": {
+       "plan_mode": true
+      }
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "session": {
+        "id": "session_911547f7-ed2d-4366-895e-6d0637535a7c",
+        "workspace_id": "wd_workspace_000000000000",
+        "workspace_root": "/fixture/workspace",
+        "cwd": "/fixture/workspace",
+        "environment_id": "local",
+        "title": "agent modes",
+        "created_at": "2026-12-10T09:55:01.198Z",
+        "updated_at": "2026-12-10T09:55:01.949Z",
+        "activity": "idle",
+        "pending_interaction": "none",
+        "last_turn_outcome": "completed",
+        "archived": false,
+        "last_prompt": "FIXTURE second prompt sent with Always ask chosen"
+       },
+       "agent": {
+        "status": "idle",
+        "compacting": false,
+        "model": "fixture/fixture",
+        "thinking": "medium",
+        "permission_mode": "manual",
+        "plan_mode": true,
+        "swarm_mode": false,
+        "tower_mode": false,
+        "profile_revision": 0
+       }
+      },
+      "request_id": "01M9FP1CN88RJC3PD4BKDPDCR1"
+     }
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_911547f7-ed2d-4366-895e-6d0637535a7c/prompts",
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "FIXTURE_PLAN write a plan and ask to leave plan mode"
+       }
+      ],
+      "model": "fixture/fixture"
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "prompt_id": "msg_01M9FP1CNFVZ60A7VAR38PND2Z",
+       "user_message_id": "msg_01M9FP1CNFVZ60A7VAR38PND2Z",
+       "status": "running",
+       "content": [
+        {
+         "type": "text",
+         "text": "FIXTURE_PLAN write a plan and ask to leave plan mode"
+        }
+       ],
+       "created_at": "2026-12-10T09:55:02.452Z"
+      },
+      "request_id": "01M9FP1CNEY7T9FFMDZ1YBE5WW"
+     }
+    },
+    {
+     "method": "POST",
+     "path": "/api/v1/sessions/session_911547f7-ed2d-4366-895e-6d0637535a7c/interactions/approval_1c063700-6037-42d3-9ffd-79953ac1f703",
+     "body": {
+      "kind": "approval",
+      "decision": "approved"
+     },
+     "httpStatus": 200,
+     "response": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+       "outcome": "approved",
+       "ended_at": "2026-12-10T09:55:02.976Z"
+      },
+      "request_id": "01M9FP1D5XWEHMDFY5JTNPY80F"
+     }
+    }
+   ]
+  }
+ }
+}

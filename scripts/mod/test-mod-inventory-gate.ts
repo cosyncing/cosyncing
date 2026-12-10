@@ -150,7 +150,7 @@ try {
     `  register.js hooks: ${reading.hooks.join(', ')}`,
     `  register.js calls: ${reading.calls.join(', ')}`,
     `  env reads: ${reading.envReads.join(', ')}`,
-    '  env writes: nothing',
+    `  env writes: ${reading.envWrites.join(', ') || 'nothing'}`,
     'Validation passed',
   ].join('\n') + '\n');
 

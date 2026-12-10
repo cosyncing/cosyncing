@@ -1,0 +1,18 @@
+{
+  "subagent_id": "01a25f43-63aa-7b60-a6fa-a6a236fb483a",
+  "attempt_id": "at1.00000000000000000000000000000002",
+  "parent_session_id": "01a25f43-6311-7f23-82e7-2ad5d268d4d1",
+  "child_session_id": "01a25f43-63aa-7b60-a6fa-a6a236fb483a",
+  "subagent_type": "general-purpose",
+  "description": "Child probe",
+  "prompt": "CHILDTASK reply with CHILD_DONE only",
+  "status": "completed",
+  "started_at": "2026-12-10T09:23:01.684145994Z",
+  "completed_at": "2026-12-10T09:23:01.792283005Z",
+  "duration_ms": 112,
+  "tool_calls": 0,
+  "turns": 1,
+  "effective_context_source": "new",
+  "child_cwd": "/workspace/capture",
+  "effective_model_id": "fixture"
+}

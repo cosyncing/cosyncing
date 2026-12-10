@@ -71,7 +71,7 @@ export const kimiProfile: ConformanceProfile = {
   },
   catalog: {
     models: [`${KIMI_PROVIDER}/model-a`, `${KIMI_PROVIDER}/model-b`],
-    modes: ['manual', 'auto', 'yolo'],
+    modes: ['manual', 'yolo', 'auto', 'plan'],
     commands: ['stop', 'goal', 'fixture-skill'],
     stopCommand: 'stop',
     switchModel: { providerID: KIMI_PROVIDER, modelID: 'model-b' },

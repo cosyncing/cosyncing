@@ -314,6 +314,56 @@ try {
   rmSync(capturedRoot, { recursive: true, force: true });
 }
 
+// Store files from Grok 1.0.106 (a 2026-12-10 capture, scrubbed into fixtures/grok-1.0.106 from the
+// capture runs `cap-106-rename`, `cap-106-fork` and `cap-106-subagent`): a session renamed with
+// _x.ai/session/rename after its first prompt, the copy _x.ai/session/fork made of it, and a session
+// that ran a subagent, with the parent's subagents/<id>/meta.json and the child's own summary.
+const captured106Root = mkdtempSync(join(tmpdir(), 'cosyncing-grok-10106-'));
+try {
+  const fixture = (name: string) => join(import.meta.dir, 'fixtures', 'grok-1.0.106', name);
+  const group = join(captured106Root, 'sessions', encodeURIComponent('/workspace/capture'));
+  const place = (id: string, files: Record<string, string>) => {
+    mkdirSync(join(group, id), { recursive: true });
+    for (const [target, source] of Object.entries(files)) {
+      mkdirSync(join(group, id, target, '..'), { recursive: true });
+      copyFileSync(fixture(source), join(group, id, target));
+    }
+  };
+  const renamedId = '01a25f41-c60f-7fe2-bbb5-2f9f8ac1528a';
+  const forkId = '01a25f42-dd40-7b62-b5bb-0ed0e4f55873';
+  const parentId = '01a25f43-6311-7f23-82e7-2ad5d268d4d1';
+  const childId = '01a25f43-63aa-7b60-a6fa-a6a236fb483a';
+  place(renamedId, { 'summary.json': 'rename.summary.json' });
+  place(forkId, { 'summary.json': 'fork.summary.json' });
+  place(parentId, {
+    'summary.json': 'subagent.parent-summary.json',
+    'updates.jsonl': 'subagent.updates.jsonl',
+    [join('subagents', childId, 'meta.json')]: 'subagent.meta.json',
+  });
+  place(childId, { 'summary.json': 'subagent.child-summary.json' });
+  const traces106: string[] = [];
+  const found = await discoverGrokStore({ root: captured106Root, trace: (event) => traces106.push(`${event.op}:${event.detail}`) });
+  const byId = new Map(found.map((session) => [session.id, session]));
+  check('a renamed session shows the title the user set, not the summary Grok generated',
+    byId.get(renamedId)?.title === 'Renamed cold' && byId.get(renamedId)?.origin === undefined,
+    JSON.stringify(byId.get(renamedId)));
+  check('a forked session is a top-level session of its own, with the title it was copied with',
+    byId.get(forkId)?.title === 'Renamed cold'
+      && byId.get(forkId)?.origin === undefined
+      && byId.get(forkId)?.parentThreadId === undefined
+      && byId.get(forkId)?.cwd === '/workspace/capture',
+    JSON.stringify(byId.get(forkId)));
+  check('the captured subagent is its parent\'s child, and every captured session is discovered with no refusal',
+    found.length === 4
+      && traces106.length === 0
+      && byId.get(childId)?.origin === 'subagent'
+      && byId.get(childId)?.parentThreadId === parentId
+      && byId.get(parentId)?.origin === undefined,
+    JSON.stringify({ traces106, found: found.map((session) => ({ id: session.id, origin: session.origin, parent: session.parentThreadId })) }));
+} finally {
+  rmSync(captured106Root, { recursive: true, force: true });
+}
+
 const failed = results.filter((result) => !result.ok).length;
 console.log(`\n${results.length - failed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

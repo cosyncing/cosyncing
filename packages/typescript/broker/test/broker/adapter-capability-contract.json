@@ -135,8 +135,8 @@
         "supportsLiveAttach": false,
         "supportsCrossClientDriveSharing": true,
         "supportsNativeArtifact": false,
-        "supportsNativeFileInput": false,
-        "supportsModelSwitch": false,
+        "supportsNativeFileInput": true,
+        "supportsModelSwitch": true,
         "permissionGranularity": "per-tool"
       },
       "crossClientDriveSharing": {
@@ -160,13 +160,12 @@
       "reflectionSurfaces": {
         "supported": ["createModelPropagation", "createPermissionModePropagation", "currentMode", "tokenUsage", "runSummary"],
         "conditional": ["contextUsage"],
-        "partial": ["costUsage", "slashCommands"],
+        "partial": ["costUsage", "slashCommands", "subagentNesting"],
         "unsupported": {
-          "subagentNesting": "No measured native child-session identity proves origin and parentThreadId for this adapter.",
           "nativeRename": "The shipped adapter has no renameSession hook backed by a measured native rename operation.",
-          "modelLabels": "Reasonix publishes no human model name to carry. listModels is built from doctor --json, whose providers list bare model id strings, so every catalog entry's label IS its modelID -- measured on the installed candidate as qwen3.8-flash-next, deepseek-v4-pro, glm-5.2. The client refuses to render an id as a human name, so the composer shows the generic Model chip with the exact id in its tooltip. test-reasonix-identity pins label === modelID over a fixture catalogue so this denial fails the moment a real name appears."
+          "modelLabels": "Reasonix publishes no human model name to carry. listModels is built from doctor --json, whose providers list bare model id strings, so every catalog entry's label IS its modelID -- measured on the installed candidate as qwen3.8-flash-next, deepseek-v4-pro, glm-5.2. The client refuses to render an id as a human name, so the composer shows the generic Model chip with the exact id in its tooltip. test-reasonix-identity pins label === modelID over a fixture catalogue so this denial fails the moment a real name appears. In-session ACP model options are named by the same provider/model string, so a switch carries no human name either."
         },
-        "reason": "Reasonix store, Drive, identity, and cross-client suites pin the supported and deliberately absent surfaces. createModelPropagation was declared unsupported while listModels shipped a bounded doctor --json catalog: physical review selected vllm-hpc/qwen3.8-flash-next in the New Session sheet and the create request, native session, attached metadata, prompt and token report all retained that exact pair. The same review measured that catalog's labels and found them to be the ids themselves, which is why modelLabels stays unsupported. contextUsage is conditional: a Drive connection on Reasonix 2.61.0 maps the ACP usage_update used/size reading (captured 2026-11-24, test-reasonix-drive); 1.25.2 sends no usage_update and the store keeps no context totals, so Observe and 1.25.2 report none."
+        "reason": "Reasonix store, Drive, identity, and cross-client suites pin the supported and deliberately absent surfaces. createModelPropagation was declared unsupported while listModels shipped a bounded doctor --json catalog: physical review selected vllm-hpc/qwen3.8-flash-next in the New Session sheet and the create request, native session, attached metadata, prompt and token report all retained that exact pair. The same review measured that catalog's labels and found them to be the ids themselves, which is why modelLabels stays unsupported. contextUsage is conditional: a Drive connection on Reasonix 2.61.0 maps the ACP usage_update used/size reading (captured 2026-11-24, test-reasonix-drive); 1.25.2 sends no usage_update and the store keeps no context totals, so Observe and 1.25.2 report none. subagentNesting is partial: a finished sub-agent (sessions/subagents/<ref>.jsonl with a <ref>.meta.json naming its parent, captured on 1.25.2 and 2.61.0) is an Observe-only child row; a running one exists only in Reasonix memory."
       }
     },
     "grok": {
@@ -178,7 +177,7 @@
         "supportsLiveAttach": false,
         "supportsCrossClientDriveSharing": true,
         "supportsNativeArtifact": false,
-        "supportsNativeFileInput": false,
+        "supportsNativeFileInput": true,
         "supportsModelSwitch": true,
         "permissionGranularity": "per-tool"
       },
@@ -202,13 +201,12 @@
       },
       "reflectionSurfaces": {
         "supported": ["createModelPropagation", "createPermissionModePropagation", "currentMode", "modelLabels", "contextUsage", "tokenUsage", "runSummary"],
-        "conditional": ["subagentNesting"],
+        "conditional": ["subagentNesting", "nativeRename"],
         "partial": ["slashCommands"],
         "unsupported": {
-          "nativeRename": "The shipped adapter has no renameSession hook backed by a measured native rename operation.",
           "costUsage": "The native surface supplies no attributable monetary cost, so the adapter does not invent one."
         },
-        "reason": "Grok floor-gated ACP and store suites pin these answers; subagent roster exposure still requires native physical capture."
+        "reason": "Grok floor-gated ACP and store suites pin these answers; subagent roster exposure still requires native physical capture. nativeRename uses _x.ai/session/rename (captured on 1.0.106) for sessions this broker created; any other row, or a build that refuses the request, keeps the broker display name."
       }
     },
     "cline": {
@@ -220,8 +218,8 @@
         "supportsLiveAttach": false,
         "supportsCrossClientDriveSharing": true,
         "supportsNativeArtifact": false,
-        "supportsNativeFileInput": false,
-        "supportsModelSwitch": false,
+        "supportsNativeFileInput": true,
+        "supportsModelSwitch": true,
         "permissionGranularity": "per-tool"
       },
       "crossClientDriveSharing": {
@@ -245,7 +243,7 @@
       "reflectionSurfaces": {
         "supported": ["createModelPropagation", "createPermissionModePropagation", "currentMode", "subagentNesting", "nativeRename", "modelLabels", "tokenUsage", "costUsage", "runSummary", "slashCommands"],
         "unsupported": {
-          "contextUsage": "The durable snapshot and Hub usage events expose no trustworthy context-window maximum."
+          "contextUsage": "Cline's catalog states each model's context window, but the Hub reports only cumulative usage, never a per-request resident count."
         },
         "reason": "Cline 3.0.61 store/Observe plus isolated Hub Drive, native rename, approval, model/mode, telemetry, and registration suites pin these cross-agent surface answers."
       }
@@ -259,7 +257,7 @@
         "supportsLiveAttach": true,
         "supportsCrossClientDriveSharing": true,
         "supportsNativeArtifact": false,
-        "supportsNativeFileInput": false,
+        "supportsNativeFileInput": true,
         "supportsModelSwitch": true,
         "permissionGranularity": "per-tool"
       },
@@ -275,7 +273,7 @@
       },
       "terminalSyncHint": {
         "status": "unsupported",
-        "reason": "No exact-session Kilo terminal-join command has been captured; the adapter does not advertise a guessed handoff or live-sync route."
+        "reason": "Rows carry no terminalSyncHint: Kilo has no terminal-join channel. A 7.5.16-or-newer managed serve offers `kilo --session <id>` as control.terminalSync.command, a separate-process handoff captured on 7.5.16 and 7.8.40; a 7.4.23 serve offers none."
       },
       "nativeId": {
         "status": "supported",
@@ -283,14 +281,12 @@
       },
       "reflectionSurfaces": {
         "supported": ["createModelPropagation", "nativeRename", "modelLabels", "tokenUsage", "costUsage", "runSummary"],
-        "conditional": ["subagentNesting"],
+        "conditional": ["subagentNesting", "currentMode", "contextUsage"],
         "unsupported": {
-          "createPermissionModePropagation": "This adapter exposes no listModes hook, so the New Session sheet cannot offer a native permission-mode choice.",
-          "currentMode": "No measured native permission-mode value is projected into SessionInfo.currentMode for this adapter.",
-          "contextUsage": "No native used/max context-window reading is mapped; prompt-token totals are not substituted.",
+          "createPermissionModePropagation": "This adapter exposes no listModes hook, so the New Session sheet cannot offer a native permission-mode choice; the approval mode is chosen on a driven session.",
           "slashCommands": "No measured native command registry and invocation path is exposed through this adapter."
         },
-        "reason": "Kilo floor-gated HTTP, SSE, SQLite, Drive, and managed-host suites pin these answers; child lineage still needs physical capture."
+        "reason": "Kilo floor-gated HTTP, SSE, SQLite, Drive, and managed-host suites pin these answers; child lineage still needs physical capture. currentMode is projected from the session's allow-everything rule on driven sessions; contextUsage reports the latest step's tokens and needs the model's catalog limit.context window."
       }
     },
     "codex": {

@@ -143,8 +143,11 @@ import {
   claudeModRowPatch,
   claudeVersionAtLeast,
   CLAUDE_MOD_COMMAND_REFUSAL,
+  CLAUDE_SESSION_OUTBOX_ENV,
   type ClaudeAdapterOptions,
   type ClaudeModCommand,
+  type ClaudeSessionOutboxCapability,
+  type ClaudeSessionOutboxIssuer,
   type ClaudeModStatus,
 } from './mod-presence.ts';
 
@@ -1972,7 +1975,7 @@ export class ClaudeAdapter implements AgentBackend {
         if (this.drivenSessions.get(sessionId) === conn) {
           this.drivenSessions.delete(sessionId);
         }
-      });
+      }, this.options.sessionOutbox);
       this.drivenSessions.set(sessionId, conn);
       return conn;
     }
@@ -3366,6 +3369,8 @@ function collectMdCommands(base: string, dir: string, out: Map<string, SlashComm
  */
 let resumeConnSeq = 0; // process-monotonic; seeds each ClaudeResumeConnection.connNonce so live-turn run-summary keys are globally unique across grace-eviction reconnect rebuilds
 export class ClaudeResumeConnection implements SessionConnection {
+  /** This connection's delivery capability: undefined before the first launch, null once refused or retired. */
+  private outbox?: ClaudeSessionOutboxCapability | null;
   private storedObserver?: { path: string; connection: ClaudeObserveConnection; activityAttached?: boolean };
   private storedTasks?: { ledger: ClaudeTaskLedger; close(): void };
   private readonly handlers = new Set<AgentMessageHandler>();
@@ -3528,6 +3533,8 @@ export class ClaudeResumeConnection implements SessionConnection {
     /** Deregisters this session from the adapter's drive registry (issue 15b) on close AND on demote —
      *  either way this connection no longer owns the drive, and the roster must stop saying so. */
     private readonly onClosed?: () => void,
+    /** The broker's issuer of this connection's own delivery directory; absent where none is wired. */
+    private readonly outboxIssuer?: ClaudeSessionOutboxIssuer,
   ) {
     this.uuid = basename(path).replace(/\.jsonl$/, '');
     this.liveUuid = this.uuid;
@@ -4230,6 +4237,10 @@ export class ClaudeResumeConnection implements SessionConnection {
     let proc: ChildProcessWithoutNullStreams;
     try {
       const env = resumeEnv(this.store);
+      // Only this connection's own capability, never one the broker itself inherited.
+      delete env[CLAUDE_SESSION_OUTBOX_ENV];
+      const outbox = this.sessionOutbox();
+      if (outbox) env[CLAUDE_SESSION_OUTBOX_ENV] = outbox;
       const invocation = resolveInvocation(this.store.bin, { env, platform: process.platform });
       if (!invocation) throw new Error(`Claude executable is unavailable: ${this.store.bin}`);
       proc = spawnResolvedInvocation(invocation, args, {
@@ -5078,8 +5089,32 @@ export class ClaudeResumeConnection implements SessionConnection {
     }
   }
 
+  /**
+   * The delivery directory every child of this connection is launched with: issued on the first
+   * launch, for the session's own cwd, and active for this exact connection object until it closes.
+   * Claude's Bash tool runs commands in the child's environment, so the model reads it there; a
+   * child that is not this connection's never receives it.
+   */
+  private sessionOutbox(): string | undefined {
+    if (this.outbox === null || !this.outboxIssuer) return undefined;
+    if (this.outbox) return this.outbox.directory;
+    const cwd = this.info.cwd && existsSync(this.info.cwd) ? this.info.cwd : undefined;
+    const capability = cwd
+      ? this.outboxIssuer.issue({ tool: 'claude', nativeSessionId: this.liveUuid, cwd })
+      : undefined;
+    if (!capability || !capability.activate(this)) {
+      capability?.dispose();
+      this.outbox = null; // unusable for this connection; never retried into a different directory
+      return undefined;
+    }
+    this.outbox = capability;
+    return capability.directory;
+  }
+
   async close(): Promise<void> {
     this.killProc();
+    this.outbox?.dispose();
+    this.outbox = null;
     this.storedTasks?.close();
     this.storedTasks = undefined;
     await this.storedObserver?.connection.close();
