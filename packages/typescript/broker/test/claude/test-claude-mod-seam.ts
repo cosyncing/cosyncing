@@ -247,15 +247,18 @@ const hubRow: { clientCount: number; conn: unknown } = { clientCount: 1, conn: c
  * session, or waits while there is none.
  */
 const outboxDeliveries: { target: unknown; name: string; text: string }[] = [];
-const outboxDispatcher = new SessionOutboxDispatcher({
+// Typed by hand: the callbacks reach `service`, which is built with this dispatcher, so an inferred
+// cycle would leave all three `any`.
+type ModService = InstanceType<typeof ClaudeModService>;
+const outboxDispatcher: InstanceType<typeof SessionOutboxDispatcher> = new SessionOutboxDispatcher({
   intervalMs: 50,
-  deliver: async (owner, file) => {
+  deliver: async (owner: object, file: { name: string; bytes: Buffer }): Promise<'delivered' | 'unowned'> => {
     const target = service.sessionOutboxTarget(owner);
     if (target === null) return 'unowned';
     outboxDeliveries.push({ target: target ?? owner, name: file.name, text: file.bytes.toString('utf8') });
     return 'delivered';
   },
-  ready: (owner) => service.sessionOutboxTarget(owner) !== null,
+  ready: (owner: object): boolean => service.sessionOutboxTarget(owner) !== null,
 });
 /** What the connection tells its watchers, which is how a refused command reaches the app. */
 const connectionErrors: string[] = [];
@@ -272,8 +275,8 @@ connection.subscribe((message: { type?: string; message?: string }) => {
  * registers again. A real `cosy restart` is a new process with an empty registry, and that is the
  * state the idle-recovery check below is about, so the factory gets called twice.
  */
-async function makeService() {
-  const built = new ClaudeModService({
+async function makeService(): Promise<ModService> {
+  const built: ModService = new ClaudeModService({
     // No socketPath and no stateHome: the service resolves them the way the running broker does,
     // and the mod resolves the same path from COSYNCING_HOME. If either half drifts, nothing here
     // connects, which is the whole point.
@@ -289,7 +292,7 @@ async function makeService() {
   return built;
 }
 
-let service = await makeService();
+let service: ModService = await makeService();
 
 interface Card { requestId: string; type?: string; questions?: unknown; inputPreview?: string; permissionMode?: string; releaseReason?: string; readOnly?: boolean; title?: string }
 const cards = () => (connection as unknown as { getPending(): Card[] }).getPending();

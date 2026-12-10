@@ -2533,8 +2533,8 @@ try {
   writeFileSync(join(inbox, 'cap note.txt'), 'note body\n');
   const noteFile = { name: 'cap-note.txt', mimeType: 'text/plain', brokerPath: join(inbox, 'cap-note.txt') };
   const spacedFile = { name: 'cap note.txt', mimeType: 'text/plain', brokerPath: join(inbox, 'cap note.txt') };
-  const composedNote = await reasonixPromptWithFiles(root, 'CAP_FILE summarize the attached note.', [noteFile]);
-  const composedSpaced = await reasonixPromptWithFiles(root, 'CAP_FILE summarize the attached note.', [spacedFile]);
+  const composedNote = reasonixPromptWithFiles(root, 'CAP_FILE summarize the attached note.', [noteFile]);
+  const composedSpaced = reasonixPromptWithFiles(root, 'CAP_FILE summarize the attached note.', [spacedFile]);
   check('a broker-staged file becomes the @ reference text both versions stored verbatim, spaces escaped their way',
     (['v2.61.0', 'v1.25.2'] as const).every((version) =>
       surface[version].fileRawContents[0] === composedNote

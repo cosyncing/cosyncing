@@ -547,6 +547,7 @@ export const TRACE_MANIFEST: TraceManifestEntry[] = [
       { fn: 'F05', level: 'L0', agents: ['kilo'], note: 'captured bash, write, read, edit, glob, grep, todowrite and webfetch parts (7.4.23, 7.5.16, 7.8.40) map identically, with exit codes, paths, diffs and counts; live frames keep one callId' },
       { fn: 'F10', level: 'L0', agents: ['kilo'], note: 'a captured todowrite part becomes task-list-state' },
       { fn: 'F12', level: 'L0', agents: ['kilo'], note: 'a captured prompt naming workspace-inbox files is stored verbatim and Kilo reads each file' },
+      { fn: 'F13', level: 'L0', agents: ['kilo'], note: 'a captured write part maps to a write tool-result naming the written workspace file, the shape the Hub\'s write auto-surface reads' },
       { fn: 'F16', level: 'L0', agents: ['kilo'], note: 'unknown parts remain traced neutral context and never become human messages' },
     ],
   },

@@ -895,11 +895,15 @@ try {
       skillTargets.every((target) => existsSync(target.path))
         && install.committed
         && skillTargets.every((target) => install.state.resources.some((item) => item.id === target.resourceId)));
+    // Claude Code and Codex deliver only through the per-session directory cosyncing put in their
+    // environment; the skill must make an unset variable mean "unavailable", never a guessed path.
     check('packaged skill advertises only callable exact-session delivery routes',
       AGENT_SKILL_SOURCE.includes('- OpenCode: `send_file`')
         && AGENT_SKILL_SOURCE.includes('- Pi: the cosyncing bridge `send_file` action')
         && !AGENT_SKILL_SOURCE.includes('- Claude Code: `SendUserFile`')
-        && AGENT_SKILL_SOURCE.includes('including Claude Code and Codex')
+        && AGENT_SKILL_SOURCE.includes('check your shell environment for `COSYNCING_SESSION_OUTBOX`')
+        && AGENT_SKILL_SOURCE.includes('delivery is unavailable for this session')
+        && AGENT_SKILL_SOURCE.includes('including Codex sessions that cosyncing did not open and Claude Code sessions')
         && AGENT_SKILL_SOURCE.includes('Do not place files in `<cwd>/.cosyncing/outbox/`'));
     // Scoped to this host on purpose: with no `claude` on PATH the mod is never offered, so nothing may
     // touch Claude's settings. On a host that is offered the mod and consents, Claude's own commands add

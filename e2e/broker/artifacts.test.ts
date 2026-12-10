@@ -1162,7 +1162,7 @@ describe('a driven Codex thread carries its own outbox in its thread config', ()
     // The thread keeps one directory (a loaded thread cannot be given another); the new owner
     // discards what was written while nobody held it.
     const back = await attachDriven(one.id);
-    expect(outboxSent(one.threadId)).toEqual([oneOutbox, oneOutbox]);
+    expect(outboxSent(one.threadId)).toEqual([oneOutbox!, oneOutbox!]);
     expect(existsSync(join(oneOutbox!, 'stale.txt'))).toBe(false);
     deliver(oneOutbox!, 'again.txt', 'second owner');
     await artifactNamed(back, 'again.txt');

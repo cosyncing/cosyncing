@@ -17,10 +17,10 @@ the exact broker, agent, and native session before cosyncing surfaces it.
 
 Without such a tool, check your shell environment for `COSYNCING_SESSION_OUTBOX`.
 cosyncing sets it only for a session it started or configured (a Claude Code
-session driven from the app, a Codex thread opened from the app), and the
-directory it names belongs to that one session. Copy the finished file in under
-a temporary name that starts with a dot, then rename it to the name the user
-should see:
+session driven from the app or running the cosyncing mod, a Codex thread opened
+from the app), and the directory it names belongs to that one session. Copy the
+finished file in under a temporary name that starts with a dot, then rename it
+to the name the user should see:
 
 ```sh
 cp report.pdf "$COSYNCING_SESSION_OUTBOX/.report.pdf.part" \
@@ -36,8 +36,9 @@ directory does not exist, delivery is unavailable for this session.
 Do not place files in `<cwd>/.cosyncing/outbox/`; it is shared by every session
 using that directory and is not a safe ownership channel. If neither a native
 session-bound delivery tool nor `COSYNCING_SESSION_OUTBOX` is available
-(including Codex sessions and Claude Code sessions without the cosyncing mod
-that cosyncing did not start, such as a plain terminal session), tell the user that direct artifact delivery is
-unavailable and leave the file in the workspace. Claude transcripts that already
-contain a native `SendUserFile` result can still be rendered, but the local
-CLI/Drive session does not expose that tool for this skill to call.
+(including Codex sessions that cosyncing did not open and Claude Code sessions
+it neither drives nor reaches through the cosyncing mod), tell the user that
+direct artifact delivery is unavailable and leave the file in the workspace.
+Claude transcripts that already contain a native `SendUserFile` result can
+still be rendered, but the local CLI/Drive session does not expose that tool for
+this skill to call.

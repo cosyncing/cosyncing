@@ -2734,7 +2734,9 @@ for (const scenario of ['interrupted', 'missed-end', 'admitted', 'late-receipt']
       const h = harness();
       h.host.followSnapshot = { ...SNAPSHOT, cursor: 0, records: [], hasMore: false };
       await h.link.verify();
-      const { connection, messages } = attach(h, { ...info, cwd: workspace }); await flush();
+      // `control: undefined`, as the scenarios above: an earlier connection that saw its session
+      // removed wrote an unavailable Drive into the shared `info`.
+      const { connection, messages } = attach(h, { ...info, control: undefined, cwd: workspace }); await flush();
       await connection.getHistory();
       h.host.unaryHandlers.set('fileUploads/upload', () => ({ value: run.upload.envelope.result.value }));
       h.host.unaryHandlers.set('session/prompt', () => ({ value: { accepted: true } }));

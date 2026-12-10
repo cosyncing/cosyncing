@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, resolve } from 'node:path';
@@ -1069,20 +1070,30 @@ export function reasonixAvailableCommands(update: Record<string, unknown>): Slas
  * joins prompt parts. Only a file the broker staged in `<cwd>/.cosyncing/inbox` and that exists
  * is named; a space or tab is escaped with a backslash as Reasonix's own `EscapeRefPath` does, and
  * any other whitespace or control character is refused because no reference can carry it.
+ *
+ * Synchronous on purpose: Drive composes before it admits, and admission must not yield, or a
+ * prompt sent after this one by a joined client could be queued (and delivered) first.
  */
-export async function reasonixPromptWithFiles(
+function isRegularFile(path: string): boolean {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    return false;
+  }
+}
+
+export function reasonixPromptWithFiles(
   cwd: string | undefined,
   text: string,
   files: readonly FileInput[] | undefined,
-): Promise<string> {
+): string {
   if (!files?.length) return text;
   if (!cwd) throw new Error('Reasonix attachment delivery requires a workspace.');
   const inbox = resolve(cwd, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox');
   const references: string[] = [];
   for (const file of files) {
     const brokerPath = file.brokerPath === undefined ? undefined : resolve(file.brokerPath);
-    if (!brokerPath || dirname(brokerPath) !== inbox
-      || !await stat(brokerPath).then((value) => value.isFile(), () => false)) {
+    if (!brokerPath || dirname(brokerPath) !== inbox || !isRegularFile(brokerPath)) {
       throw new Error('Reasonix rejected an untrusted broker attachment path.');
     }
     const name = basename(brokerPath);
@@ -1460,8 +1471,9 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
     if (input.model && !this.transport.configureModel) {
       throw new Error('Reasonix Drive cannot confirm a model switch on this connection.');
     }
-    // Composed before admission: the queued row and the durable echo check both use this text.
-    const text = await reasonixPromptWithFiles(this.session.cwd, input.text, input.files);
+    // Composed before admission, without yielding: the queued row and the durable echo check both
+    // use this text, and a later prompt must not be admitted ahead of this one.
+    const text = reasonixPromptWithFiles(this.session.cwd, input.text, input.files);
     if (text === '') throw new Error('Reasonix needs prompt text or an attachment.');
     if (this.pendingPrompts.length >= MAX_PENDING_PROMPTS) {
       throw new Error(`Reasonix Drive has ${MAX_PENDING_PROMPTS} pending prompts; refusing another.`);

@@ -16,6 +16,7 @@ import { type Broker, type BrokerClient, eventually, never, startBroker } from '
 import { KILO_PROVIDER, type KiloFake, installKilo, kilocodeKit } from './kits/kilocode.ts';
 import { KiloDb } from './kits/fakes/kilo-store.ts';
 import { PRODUCT_IDENTITY } from '../../packages/typescript/protocol/src/index.ts';
+import { KILO_MAX_PROVIDER_CATALOG_BYTES } from '../../packages/typescript/adapters/kilocode/src/implementation.ts';
 
 const posix = process.platform === 'win32' ? describe.skip : describe;
 
@@ -158,7 +159,8 @@ posix('the serve the broker launches and owns', () => {
     const { fake, client } = running;
     const ok = await createSession(client, fake, 'catalogue ok', { model: MODEL });
     expect(ok.status).toBe(200);
-    fake.command({ op: 'oversize', path: '/provider' });
+    // Past the catalogue's own bound, which is larger than every other answer's.
+    fake.command({ op: 'oversize', path: '/provider', bytes: KILO_MAX_PROVIDER_CATALOG_BYTES + 1024 * 1024 });
     const refused = await eventually(async () => {
       const response = await createSession(client, fake, 'catalogue oversize', { model: MODEL });
       return response.status === 503 ? response : false;

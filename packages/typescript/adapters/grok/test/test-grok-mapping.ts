@@ -482,16 +482,16 @@ const planOf = (entries: unknown[]) => mapGrokUpdate({
   method: 'session/update',
   params: { sessionId: todoId, update: { sessionUpdate: 'plan', entries } },
 }, { sessionId: todoId, lineIndex: 0 });
-const finished = typed(planOf([
+const settledPlan = typed(planOf([
   { content: 'First step', priority: 'high', status: 'completed' },
   { content: 'Second step', priority: 'low', status: 'cancelled' },
 ]), 'task-list-state')[0];
 const emptied = typed(planOf([]), 'task-list-state')[0];
 check('a plan with every todo settled is done, and an emptied plan clears the panel',
-  finished?.status === 'done'
-    && finished.items.map((item) => `${item.status}:${item.priority}`).join() === 'done:high,cancelled:low'
+  settledPlan?.status === 'done'
+    && settledPlan.items.map((item) => `${item.status}:${item.priority}`).join() === 'done:high,cancelled:low'
     && emptied?.status === 'cleared' && emptied.items.length === 0,
-  JSON.stringify({ finished, emptied }));
+  JSON.stringify({ settledPlan, emptied }));
 
 // subagent.updates.jsonl: one turn that spawned a foreground subagent (1.0.106, 2026-12-10).
 const subagentRun = mapGrokTranscript('01a25f43-6311-7f23-82e7-2ad5d268d4d1', fixture106('subagent.updates.jsonl'));

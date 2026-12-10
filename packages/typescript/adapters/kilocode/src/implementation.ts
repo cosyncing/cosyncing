@@ -94,7 +94,7 @@ const KILO_HTTP_MAX_BODY_BYTES = 8 * 1024 * 1024;
  * 7.8.40 answered it with 8.6 MB (328 providers; 7.4.23: 5.5 MB, 7.5.16: 6.1 MB, captured 2026-12-10),
  * past the bound every other answer keeps, so the catalog has a bound of its own.
  */
-const KILO_MAX_PROVIDER_CATALOG_BYTES = 32 * 1024 * 1024;
+export const KILO_MAX_PROVIDER_CATALOG_BYTES = 32 * 1024 * 1024;
 /**
  * Kilo's session auto-approve rule. `POST /permission/allow-everything {enable, sessionID}` appends
  * it to the session's own permission rules or removes it; `GET /session/:id` shows those rules

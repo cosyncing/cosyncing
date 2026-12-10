@@ -972,7 +972,9 @@ async function kilo(): Promise<void> {
     for (let index = 1; index < turn.length; index += 1) {
       fake.setRows(asHttp(turn[index]!.rows));
       const next = await read(`kilo http ${turn[index]!.label}`, connection, turn[index]!.running);
-      await step(prev, next, kiloSteps[index - 1]!);
+      // Unlike the store, every HTTP read ends with the latest step's context reading, and the
+      // replaced rule counted it, so it breaks on every step (as OpenCode's runtime totals do).
+      await step(prev, next, { ...kiloSteps[index - 1]!, previousRule: 'breaks' });
       prev = next;
     }
     check('kilo http: a finished tool keeps its call, and the result follows it',
@@ -1164,7 +1166,8 @@ async function parallelTools(): Promise<void> {
         } as SessionInfo,
         dialect: { productId: 'kilo', displayName: 'Kilo Code' },
       });
-      await parallelToolsOver(`kilo http parallel (${order})`, kiloHttp, turn, (rows) => fake.setRows(asHttp(rows)));
+      // Every HTTP read ends with the latest step's context reading, which the replaced rule counted.
+      await parallelToolsOver(`kilo http parallel (${order})`, kiloHttp, turn, (rows) => fake.setRows(asHttp(rows)), 'breaks');
       await kiloHttp.close();
 
       fake.setRows(asHttp(turn[0]!.rows));
@@ -1810,7 +1813,8 @@ async function cline(): Promise<void> {
   // the transcript it was sent against.
   (drive as unknown as { pendingPrompts: unknown[] }).pendingPrompts.push({
     key: 'client-2',
-    text: 'next',
+    // The echo the Hub is expected to persist: the text and any attachments it was sent with.
+    echo: { text: 'next', images: [], files: [] },
     beforeMessages: [...native],
     row: { type: 'user-message', text: 'next', key: 'client-2', clientKey: 'client-2', queued: true },
   });

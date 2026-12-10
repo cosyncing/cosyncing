@@ -225,9 +225,10 @@ check('a turn whose assistant reported nothing publishes no counts',
   check('and the question turn reports the counts of its answer, after the hook row',
     JSON.stringify(clineTurnTokens(counted, asked[0].id)) === JSON.stringify({ input: 21, output: 5 }),
     JSON.stringify(clineTurnTokens(counted, asked[0].id)));
+  const askedTail = mapClineInterruptedTail({ id: CLINE_FIXTURE_ID, interrupted: true } as ClineStoredSession, asked.slice(0, 4));
   check('an interrupted question turn is anchored on the prompt, not on the hook row',
-    mapClineInterruptedTail({ id: CLINE_FIXTURE_ID, interrupted: true } as ClineStoredSession, asked.slice(0, 4))
-      ?.turnId === `cline:${CLINE_FIXTURE_ID}:turn:${asked[0].id}`);
+    askedTail?.type === 'run-summary' && askedTail.turnId === `cline:${CLINE_FIXTURE_ID}:turn:${asked[0].id}`,
+    JSON.stringify(askedTail));
 }
 
 const traces: string[] = [];

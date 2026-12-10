@@ -61,8 +61,8 @@ if (import.meta.main) {
     let version = config.version;
     /** What `/global/health` answers instead of the truth (a status, or a body), until cleared. */
     let health: { status?: number; body?: unknown } | undefined;
-    /** Paths whose next GET answers a body beyond the adapter's bound. */
-    const oversize = new Set<string>();
+    /** Paths whose next GET answers a body of this many padding bytes, past the adapter's bound. */
+    const oversize = new Map<string, number>();
     mkdirSync(commandsDir, { recursive: true });
 
     const rowKey = (sessionId: string, row: KiloRow) => `${sessionId}/${String(row.info.id)}`;
@@ -166,7 +166,7 @@ if (import.meta.main) {
         else if (command.op === 'noise') server.noise(String(command.id));
         else if (command.op === 'setBusy') server.setBusy(String(command.id), command.busy === true);
         else if (command.op === 'health') health = command.clear === true ? undefined : { status: command.status as number | undefined, body: command.body };
-      else if (command.op === 'oversize') oversize.add(String(command.path));
+      else if (command.op === 'oversize') oversize.set(String(command.path), Number(command.bytes));
       else if (command.op === 'exit') {
           record({ kind: 'serve-exit', reason: 'crash' });
           process.exit(Number(command.code ?? 1));
@@ -205,9 +205,11 @@ if (import.meta.main) {
           record({ kind: 'health-override', status: health.status ?? 200 });
           return Response.json(health.body ?? { healthy: true, version }, { status: health.status ?? 200 });
         }
-        if (request.method === 'GET' && oversize.delete(url.pathname)) {
-          record({ kind: 'oversize', path: url.pathname });
-          return Response.json({ padding: 'x'.repeat(9 * 1024 * 1024) });
+        const padding = request.method === 'GET' ? oversize.get(url.pathname) : undefined;
+        if (padding !== undefined) {
+          oversize.delete(url.pathname);
+          record({ kind: 'oversize', path: url.pathname, bytes: padding });
+          return Response.json({ padding: 'x'.repeat(padding) });
         }
         // The database is read only when the request needs a session the serve has not loaded yet (or lists them):
         // a reader of a WAL database touches its shared-memory index, and the broker's own snapshot of the store

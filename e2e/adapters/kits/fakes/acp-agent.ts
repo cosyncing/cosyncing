@@ -28,7 +28,7 @@
  *   reasonix  sessions/<id>.jsonl + .jsonl.meta, .display-index.json,
  *             .event-index.json, .acp.json
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface FakeAcpConfig {
@@ -226,6 +226,8 @@ interface TurnStore {
   announceCommands(session: NativeSession): void;
   /** `session/set_config_option`: returns the resulting config options. */
   configure?(configId: string, value: string, session: NativeSession | undefined): Json[];
+  /** Grok's `_x.ai/session/rename`: the JSON-RPC result, or the error it answers with. */
+  rename?(sessionId: unknown, title: unknown): { result: Json } | { error: Json };
 }
 
 function runFakeAgent(): void {
@@ -322,6 +324,27 @@ function runFakeAgent(): void {
         writeFileSync(path, `${JSON.stringify(summary)}\n`);
       },
       announceCommands() { /* Grok advertises commands in initialize _meta. */ },
+      rename(sessionId, title) {
+        // As Grok 1.0.106 renames (a 2026-12-10 capture, packages/typescript/adapters/grok/test/
+        // fixtures/grok-1.0.106/rename.summary.json): any stored session, loaded here or not; the
+        // title goes to summary.json as a manual generated_title, and to session_summary while no
+        // prompt has run. An unknown id or a blank title is refused.
+        const groups = join(config.storeRoot, 'sessions');
+        const dir = typeof sessionId === 'string' && existsSync(groups)
+          ? readdirSync(groups).map((group) => join(groups, group, sessionId))
+            .find((candidate) => existsSync(join(candidate, 'summary.json')))
+          : undefined;
+        const trimmed = typeof title === 'string' ? title.trim() : '';
+        if (!dir) return { error: { code: -32600, message: 'Invalid request', data: 'session not found' } };
+        if (!trimmed) return { error: { code: -32602, message: 'Invalid params', data: 'title must not be blank' } };
+        const path = join(dir, 'summary.json');
+        const summary = JSON.parse(readFileSync(path, 'utf8'));
+        summary.generated_title = trimmed;
+        summary.title_is_manual = true;
+        if (!summary.num_messages) summary.session_summary = trimmed;
+        writeFileSync(path, `${JSON.stringify(summary)}\n`);
+        return { result: { success: true } };
+      },
     };
   };
 
@@ -530,6 +553,14 @@ function runFakeAgent(): void {
         return;
       case 'session/close':
         send({ id: frame.id, result: {} });
+        return;
+      case '_x.ai/session/rename':
+        if (!store.rename) {
+          record({ kind: 'unimplemented', method: frame.method });
+          send({ id: frame.id, error: { code: -32601, message: 'fake does not implement _x.ai/session/rename' } });
+          return;
+        }
+        send({ id: frame.id, ...store.rename(frame.params?.sessionId, frame.params?.title) });
         return;
       default:
         record({ kind: 'unimplemented', method: frame.method });

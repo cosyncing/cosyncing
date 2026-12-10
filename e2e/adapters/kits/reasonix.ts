@@ -89,6 +89,7 @@ export const reasonixProfile: ConformanceProfile = {
   // `<session dir>/subagents/<ref>.jsonl` beside a `<ref>.meta.json` naming the parent.
   subagents: true,
   missingBinaryRoster: 'observe-only',
+  scenarios: {},
   hostileStore: [
     {
       name: 'a symlinked transcript',
