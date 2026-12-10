@@ -4,8 +4,8 @@ name: Mirror Stable Release
 # before GitHub. The mirror is only a transport: clients verify the same signed manifest and the
 # digests it names, so this job never signs anything and re-publishes only bytes that verify here.
 #
-# Promotion calls it after `gh release edit --latest`. Dispatch it by hand to backfill a release or
-# to retry a failed mirror run; a promotion is not repeatable, the mirror is.
+# Promotion calls it once the release is GitHub's stable latest. Dispatch it by hand to backfill a
+# release or to retry a failed mirror run; a promotion is not repeatable, the mirror is.
 
 on:
   workflow_dispatch:

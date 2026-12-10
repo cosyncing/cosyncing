@@ -54,7 +54,10 @@ const stableReleaseGitHub = StableReleaseSource(
 );
 
 /// The order sources are tried in: the mirror first, then GitHub.
-const stableReleaseSources = [stableReleaseMirror, stableReleaseGitHub];
+const List<StableReleaseSource> stableReleaseSources = [
+  stableReleaseMirror,
+  stableReleaseGitHub,
+];
 
 typedef StableReleaseManifestFetcher = Future<Map<String, Object?>> Function();
 

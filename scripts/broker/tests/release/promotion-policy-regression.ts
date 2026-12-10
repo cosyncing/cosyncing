@@ -217,7 +217,7 @@ copyFileSync(object, args[args.indexOf('-o') + 1]);
     mkdirSync(bucket);
     const envFile = join(temporary, 'github-env');
     writeFileSync(envFile, '');
-    const env: Record<string, string> = { ...(environment as Record<string, string>), ...mirrorJob.env,
+    const env = { ...environment, ...(mirrorJob.env as Record<string, string>),
       TAG: tag, GITHUB_REPOSITORY: 'cosyncing/cosyncing', GITHUB_ENV: envFile, GITHUB_RUN_ID: '7',
       WORKFLOW_REF: release.workflowRef ?? workflowRef,
       AWS_ACCESS_KEY_ID: 'fixture-key', AWS_SECRET_ACCESS_KEY: 'fixture-secret',

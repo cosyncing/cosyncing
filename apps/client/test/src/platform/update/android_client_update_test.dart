@@ -17,6 +17,17 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 
 import '../../../support/feature/fake_file_downloads.dart';
 
+const mirrorManifest = 'https://dl.cosyncing.com/latest/release-manifest.json';
+const gitHubManifest =
+    'https://github.com/cosyncing/cosyncing/releases/latest/download/'
+    'release-manifest.json';
+const mirrorApk =
+    'https://dl.cosyncing.com/broker-v1.2.0/'
+    'cosyncing-client-1.2.0-android.apk';
+const gitHubApk =
+    'https://github.com/cosyncing/cosyncing/releases/download/'
+    'broker-v1.2.0/cosyncing-client-1.2.0-android.apk';
+
 void main() {
   const digest =
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -50,26 +61,12 @@ void main() {
     expect(candidate?.signerSha256, digest);
     // The mirror's copy first, then the exact URL the signed manifest names.
     expect(candidate?.downloadUrls.map((url) => '$url'), [
-      'https://dl.cosyncing.com/broker-v1.2.0/'
-          'cosyncing-client-1.2.0-android.apk',
-      'https://github.com/cosyncing/cosyncing/releases/download/'
-          'broker-v1.2.0/cosyncing-client-1.2.0-android.apk',
+      mirrorApk,
+      gitHubApk,
     ]);
   });
 
   group('release sources', () {
-    const mirrorManifest =
-        'https://dl.cosyncing.com/latest/release-manifest.json';
-    const gitHubManifest =
-        'https://github.com/cosyncing/cosyncing/releases/latest/download/'
-        'release-manifest.json';
-    const mirrorApk =
-        'https://dl.cosyncing.com/broker-v1.2.0/'
-        'cosyncing-client-1.2.0-android.apk';
-    const gitHubApk =
-        'https://github.com/cosyncing/cosyncing/releases/download/'
-        'broker-v1.2.0/cosyncing-client-1.2.0-android.apk';
-
     late Directory downloads;
     late PathProviderPlatform previousPaths;
     setUp(() {
