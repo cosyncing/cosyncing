@@ -48,6 +48,18 @@ application and in `docs/release/release-public-key.txt`. Linux, macOS, and
 Windows use its accepted semantic version to offer the exact platform download
 in the browser; they do not silently replace a running desktop app.
 
+Native clients read that manifest, and Android downloads its APK, from the
+download mirror `https://dl.cosyncing.com` first and from the GitHub release
+second. The mirror holds a byte-identical copy of each promoted broker release
+under `broker-v<version>/`, plus `latest/release-manifest.json` and its `.sig`.
+It is only a transport: the client verifies the same signature and digests
+whichever source answered, and any failure there, including a bad signature or
+digest, moves to the next source. `release-mirror.yml` writes the mirror after
+promotion. It verifies the released assets again, uploads them, moves the
+`latest/` pointer only when that release is GitHub's latest, and reads every
+copy back through the public address. A failed mirror run can be dispatched
+again for the same tag.
+
 Android additionally requires both semantic version and `versionCode` to
 advance, verifies the downloaded size and digest, then asks Android to confirm
 the package ID, version name, version code, and long-lived signing certificate

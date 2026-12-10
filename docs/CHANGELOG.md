@@ -21,6 +21,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   English or Simplified Chinese, following the language chosen at setup. Runs
   with `--yes` or `--json`, and installer runs without a console, still stop
   with the same message as before.
+- The Android and desktop apps now check for updates at the download mirror
+  `dl.cosyncing.com` first and fall back to GitHub, and Android downloads its
+  update from the mirror the same way. Updates now reach people whose network
+  blocks or slows GitHub's download servers. Every copy is checked against the
+  same release signature and digests, so the mirror cannot change what gets
+  installed. Apps on 0.10.1 or earlier still fetch their next update from
+  GitHub.
 
 ### Fixed
 

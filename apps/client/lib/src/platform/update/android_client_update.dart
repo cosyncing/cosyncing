@@ -45,7 +45,7 @@ final class AndroidClientUpdateCandidate {
     required this.version,
     required this.versionCode,
     required this.name,
-    required this.url,
+    required this.downloadUrls,
     required this.size,
     required this.sha256,
     required this.signerSha256,
@@ -54,7 +54,9 @@ final class AndroidClientUpdateCandidate {
   final String version;
   final int versionCode;
   final String name;
-  final Uri url;
+
+  /// The same APK at each release source, in the order they are tried.
+  final List<Uri> downloadUrls;
   final int size;
   final String sha256;
   final String signerSha256;
@@ -100,44 +102,60 @@ final androidApkDownloaderProvider = Provider<AndroidApkDownloader>((ref) {
   return (candidate, onProgress) async {
     final directory = await getTemporaryDirectory();
     final file = File(p.join(directory.path, candidate.name));
-    final cancelToken = CancelToken();
-    try {
-      await ref
-          .read(stableReleaseDioProvider)
-          .download(
-            candidate.url.toString(),
-            file.path,
-            cancelToken: cancelToken,
-            options: Options(
-              receiveTimeout: const Duration(minutes: 5),
-              sendTimeout: const Duration(seconds: 20),
-            ),
-            onReceiveProgress: (received, total) {
-              if (received > candidate.size) {
-                cancelToken.cancel('APK exceeds its signed size');
-                return;
-              }
-              final expected = total > 0 ? total : candidate.size;
-              onProgress((received / expected).clamp(0, 1));
-            },
-          );
-    } on Object {
-      _deleteIfPresent(file);
-      rethrow;
+    final dio = ref.read(stableReleaseDioProvider);
+    // Each source is tried in turn, and each copy must pass the signed size
+    // and digest on its own: a source that fails or serves other bytes only
+    // moves the download to the next one.
+    Object failure = StateError('no APK source');
+    var trace = StackTrace.current;
+    for (final url in candidate.downloadUrls) {
+      try {
+        await _downloadVerifiedApk(dio, url, file, candidate, onProgress);
+        return file;
+      } on Object catch (error, stack) {
+        _deleteIfPresent(file);
+        failure = error;
+        trace = stack;
+      }
     }
-    final stat = file.statSync();
-    if (stat.type != FileSystemEntityType.file || stat.size != candidate.size) {
-      _deleteIfPresent(file);
-      throw const FormatException('downloaded APK size does not match');
-    }
-    final digest = await sha256StreamDigest(file.openRead());
-    if (digest.digest != 'sha256:${candidate.sha256}') {
-      _deleteIfPresent(file);
-      throw const FormatException('downloaded APK digest does not match');
-    }
-    return file;
+    Error.throwWithStackTrace(failure, trace);
   };
 });
+
+Future<void> _downloadVerifiedApk(
+  Dio dio,
+  Uri url,
+  File file,
+  AndroidClientUpdateCandidate candidate,
+  void Function(double progress) onProgress,
+) async {
+  final cancelToken = CancelToken();
+  await dio.download(
+    url.toString(),
+    file.path,
+    cancelToken: cancelToken,
+    options: Options(
+      receiveTimeout: const Duration(minutes: 5),
+      sendTimeout: const Duration(seconds: 20),
+    ),
+    onReceiveProgress: (received, total) {
+      if (received > candidate.size) {
+        cancelToken.cancel('APK exceeds its signed size');
+        return;
+      }
+      final expected = total > 0 ? total : candidate.size;
+      onProgress((received / expected).clamp(0, 1));
+    },
+  );
+  final stat = file.statSync();
+  if (stat.type != FileSystemEntityType.file || stat.size != candidate.size) {
+    throw const FormatException('downloaded APK size does not match');
+  }
+  final digest = await sha256StreamDigest(file.openRead());
+  if (digest.digest != 'sha256:${candidate.sha256}') {
+    throw const FormatException('downloaded APK digest does not match');
+  }
+}
 
 /// The language the download's notifications speak: the app's own.
 final androidUpdateNoticeLocalizationsProvider = Provider<AppLocalizations>(
@@ -236,7 +254,10 @@ final class AndroidClientUpdateController
         );
       }
       final manifest = await ref.read(androidManifestFetcherProvider)();
-      final candidate = parseAndroidUpdateCandidate(manifest);
+      final candidate = parseAndroidUpdateCandidate(
+        manifest,
+        sources: ref.read(stableReleaseSourcesProvider),
+      );
       if (candidate == null ||
           installed.signerSha256 != candidate.signerSha256) {
         return const AndroidClientUpdateState(
@@ -474,9 +495,16 @@ void _deleteIfPresent(File file) {
   }
 }
 
+/// The APK the signed [manifest] names, if it is exactly the promoted one.
+///
+/// The manifest names the APK on GitHub, and only that exact URL is accepted.
+/// The other [sources] serve byte-identical copies under the same release
+/// path, so their URLs are derived from the version and name rather than read
+/// from anywhere: the manifest stays the same signed bytes on every source.
 AndroidClientUpdateCandidate? parseAndroidUpdateCandidate(
-  Map<String, Object?> manifest,
-) {
+  Map<String, Object?> manifest, {
+  List<StableReleaseSource> sources = stableReleaseSources,
+}) {
   if (manifest['schemaVersion'] != 1 ||
       manifest['product'] != 'cosyncing' ||
       manifest['channel'] != 'stable') {
@@ -520,7 +548,9 @@ AndroidClientUpdateCandidate? parseAndroidUpdateCandidate(
     version: version,
     versionCode: versionCode,
     name: name,
-    url: uri,
+    downloadUrls: [
+      for (final source in sources) source.assetUri(version, name),
+    ],
     size: size,
     sha256: sha256,
     signerSha256: signerSha256,
