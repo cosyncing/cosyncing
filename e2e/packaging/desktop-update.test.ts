@@ -27,7 +27,11 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
-function fixture(options: { startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade?: boolean; metadata?: boolean } = {}) {
+function fixture(options: {
+  startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade?: boolean; metadata?: boolean;
+  /** Official GitHub release URLs, so downloads go to the mirror first; its archive copy is wrong. */
+  official?: boolean;
+} = {}) {
   const root = mkdtempSync(join(tmpdir(), 'cosyncing-desktop-update-')); roots.push(root);
   const home = join(root, '.cosyncing'); ensureOwnerOnlyDirectory(home);
   const appData = join(root, 'custom-data'); ensureOwnerOnlyDirectory(appData);
@@ -62,19 +66,26 @@ function fixture(options: { startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade
       size: 1, sha256: digest('x'), url: 'https://fixture.invalid/broker', provenanceUrl: 'https://fixture.invalid/provenance' },
     ...(options.metadata === false ? {} : { updater: metadata }),
     desktopClients: { 'linux-x64': { name: desktopClientAssetName('linux-x64', '2.0.0'),
-      version: '2.0.0', size: bytes.length, sha256: digest(bytes), url: 'https://fixture.invalid/client.tar.gz' } },
+      version: '2.0.0', size: bytes.length, sha256: digest(bytes), url: options.official
+        ? `https://github.com/cosyncing/cosyncing/releases/download/broker-v2.0.0/${desktopClientAssetName('linux-x64', '2.0.0')}`
+        : 'https://fixture.invalid/client.tar.gz' } },
   });
   const id = randomUUID();
   let oldRunning = true; let newRunning = false; let launches = 0; let downloads = 0;
   let corruptArchive = false;
+  const fetched: string[] = [];
   const deps: DesktopUpdateDependencies = {
     context: { home, env: { HOME: root, XDG_DATA_HOME: appData },
       platform: 'linux', arch: 'x64', isRunning: () => oldRunning || newRunning },
-    applicationPath: bundle, runtimePath: process.execPath, manifestUrl: 'https://fixture.invalid/manifest.json',
+    applicationPath: bundle, runtimePath: process.execPath,
+    ...(options.official ? {} : { manifestUrl: 'https://fixture.invalid/manifest.json' }),
     trustedKeys: { fixture: publicKey.export({ type: 'spki', format: 'pem' }).toString() },
     fetch: (async (input) => {
+      fetched.push(String(input));
       if (String(input).endsWith('manifest.json')) return Response.json(manifest);
-      downloads++; return new Response(corruptArchive ? Buffer.from('tampered') : bytes);
+      downloads++;
+      const mirrored = String(input).startsWith('https://dl.cosyncing.com/');
+      return new Response(corruptArchive || mirrored ? Buffer.from('tampered') : bytes);
     }) as typeof fetch,
     processIdentity: (pid) => pid === 10001 ? oldRunning ? { pid, start: 'old-start', executable } : undefined
       : pid === 10002 ? newRunning ? { pid, start: 'new-start', executable } : undefined
@@ -109,6 +120,7 @@ function fixture(options: { startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade
     corrupt: () => { corruptArchive = true; },
     stopOld: () => { oldRunning = false; },
     get downloads() { return downloads; },
+    fetched,
     get launches() { return launches; },
     get oldRunning() { return oldRunning; },
   };
@@ -222,6 +234,21 @@ process.exitCode = await runCli(process.argv.slice(2), { buildInfo: ${JSON.strin
     // The recorded pid may now belong to anything; the app re-prepares before it may force quit again.
     expect((await f.command('force-quit', f.id)).result).toEqual({ ok: false, detailCode: 'desktop-update-identity-mismatch' });
     expect(ended).toEqual([10003]);
+  });
+
+  test('the release is fetched from the mirror first; a wrong mirror copy falls back to GitHub', async () => {
+    const f = fixture({ official: true });
+    const asset = desktopClientAssetName('linux-x64', '2.0.0');
+    expect((await f.prepare()).result.phase).toBe('ready');
+    expect(f.fetched).toEqual([
+      // The reviewed release's own manifest, by tag: the mirror's copy carries the same signature.
+      'https://dl.cosyncing.com/broker-v2.0.0/release-manifest.json',
+      // The mirror's archive does not match the signed digest, so only GitHub's copy is staged.
+      `https://dl.cosyncing.com/broker-v2.0.0/${asset}`,
+      `https://github.com/cosyncing/cosyncing/releases/download/broker-v2.0.0/${asset}`,
+    ]);
+    expect((await f.command('run', f.id)).result.phase).toBe('succeeded');
+    expect(readFileSync(f.executable, 'utf8')).toBe('new-client');
   });
 
   test('a candidate that crashes restores the prior client and receipt, independently of broker state', async () => {

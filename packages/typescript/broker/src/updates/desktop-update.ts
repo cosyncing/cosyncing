@@ -15,6 +15,7 @@ import { assertDesktopClientStopped, assertDesktopClientUnchanged, desktopClient
 import { isReleaseId, releaseIdFromManifest, releaseKeys, verifySignedManifest,
   type ReleaseManifest } from './release-upgrade.ts';
 import { compareReleaseVersions, isSupportedReleaseUpdater, satisfiesMinimum } from './updater-metadata.ts';
+import { fromReleaseSources } from './release-sources.ts';
 import { trustedDesktopHelper } from './desktop-update-bridge.ts';
 
 import { DESKTOP_UPDATE_HELPER_VERSION } from './desktop-updater-support.ts';
@@ -243,9 +244,14 @@ export async function prepareDesktopUpdate(deps: DesktopUpdateDependencies,
   const version = /^rel-(\d+\.\d+\.\d+)\+/.exec(request.releaseId)![1]!;
   // Production never resolves latest after review. Fixture feeds may be injected by tests only.
   const url = deps.manifestUrl ?? `https://github.com/cosyncing/cosyncing/releases/download/broker-v${version}/release-manifest.json`;
-  const manifest = verifySignedManifest(JSON.parse(Buffer.from(await download(deps, url, 256 * 1024)).toString()),
-    deps.trustedKeys ?? releaseKeys());
-  if (releaseIdFromManifest(manifest) !== request.releaseId) throw new Error('desktop-update-target-changed');
+  // The release's own manifest, from the mirror first; a copy is used only once its signature verifies
+  // and it names the reviewed release.
+  const manifest = await fromReleaseSources(url, async (source) => {
+    const value = verifySignedManifest(JSON.parse(Buffer.from(await download(deps, source, 256 * 1024)).toString()),
+      deps.trustedKeys ?? releaseKeys());
+    if (releaseIdFromManifest(value) !== request.releaseId) throw new Error('desktop-update-target-changed');
+    return value;
+  });
   const metadata = manifest.updater;
   const platform = metadata && isSupportedReleaseUpdater(metadata) ? metadata.desktop?.[current.receipt.host] : undefined;
   if (!metadata || !isSupportedReleaseUpdater(metadata) || !platform

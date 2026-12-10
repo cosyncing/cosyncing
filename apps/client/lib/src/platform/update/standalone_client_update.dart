@@ -101,6 +101,7 @@ final class StandaloneClientUpdater implements LocalDesktopUpdater {
     required this.version,
     required this.environment,
     this.launchJobArgument,
+    this.sources = stableReleaseSources,
     this.exitWait = const Duration(seconds: 30),
     this.startWait = const Duration(seconds: 60),
     this.armWait = const Duration(seconds: 10),
@@ -110,7 +111,8 @@ final class StandaloneClientUpdater implements LocalDesktopUpdater {
   /// App-owned directory for the enrollment receipt and jobs.
   final Future<String> Function() stateRoot;
 
-  /// The signed, verified stable manifest (mirror-first after the mirror lane).
+  /// The signed, verified stable manifest, from the first release source
+  /// that serves one.
   final Future<Map<String, Object?>> Function() fetchManifest;
   final StandaloneAssetDownload download;
 
@@ -125,6 +127,10 @@ final class StandaloneClientUpdater implements LocalDesktopUpdater {
   /// macOS reopens the app with `--cosyncing-update=<job directory>` (the
   /// argument the window channel already reports) instead of a variable.
   final Future<String?> Function()? launchJobArgument;
+
+  /// Where the archive is downloaded from, in order: each source's copy of
+  /// this release's asset, then the URL the manifest names.
+  final List<StableReleaseSource> sources;
   final Duration exitWait;
   final Duration startWait;
   final Duration armWait;
@@ -522,8 +528,12 @@ final class StandaloneClientUpdater implements LocalDesktopUpdater {
       name: name,
       size: size,
       sha256: sha256,
-      // Mirror-first sources join here with the mirror lane (spec Q-B1).
-      sources: [url],
+      // The mirror first, then GitHub, then the manifest's own URL if it is
+      // neither; each copy is admitted only by the signed size and digest.
+      sources: {
+        for (final source in sources) source.assetUri(version, name),
+        url,
+      }.toList(),
       safeDowngrade: updater['safeDowngrade'] == true,
     );
   }

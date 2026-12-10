@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:broker_crypto/broker_crypto.dart';
 import 'package:cosyncing_client/src/platform/update/local_desktop_updater_contract.dart';
+import 'package:cosyncing_client/src/platform/update/stable_release_manifest.dart';
 import 'package:cosyncing_client/src/platform/update/standalone_client_update.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +21,7 @@ const _window = MethodChannel('com.cosyncing.client/window');
 LocalDesktopUpdater createLocalDesktopUpdater({
   required Future<Map<String, Object?>> Function() fetchManifest,
   required Dio dio,
+  List<StableReleaseSource> sources = stableReleaseSources,
 }) {
   Future<String?> macosRelaunchJob() async {
     if (!Platform.isMacOS) return null;
@@ -45,6 +47,7 @@ LocalDesktopUpdater createLocalDesktopUpdater({
       version: cosyncingClientVersion,
       environment: Platform.environment,
       launchJobArgument: macosRelaunchJob,
+      sources: sources,
     ),
   );
 }

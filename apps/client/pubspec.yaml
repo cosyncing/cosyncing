@@ -89,8 +89,8 @@ flutter:
     # property of their respective owners.
     - assets/agents/
     - assets/fonts/OFL.txt
-    # The standalone desktop updater's helper scripts, run as data by the
-    # app that ships them (client self-update spec, section 5).
+    # The standalone desktop updater's helper scripts. The app writes the copy
+    # it ships into each update job and runs that copy.
     - assets/updater/
   fonts:
     - family: Lato

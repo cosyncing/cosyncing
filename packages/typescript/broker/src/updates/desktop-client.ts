@@ -10,6 +10,7 @@ import {
   ensureOwnerOnlyDirectory, inspectOwnerOnlyDirectory, inspectOwnerOnlyFile,
 } from '../security/secure-files.ts';
 import { extractDesktopArchive } from './desktop-client-archive.ts';
+import { fromReleaseSources } from './release-sources.ts';
 import type {
   DesktopClientHost, DesktopClientOutcome, ReleaseDesktopClient,
 } from './desktop-client-types.ts';
@@ -449,8 +450,12 @@ export async function stageDesktopClient(options: {
   const stage = mkdtempSync(join(parent, '.cosyncing-client.staging-'));
   ensureOwnerOnlyDirectory(stage);
   try {
-    const bytes = await options.download(row.url, 256 * 1024 * 1024);
-    if (bytes.length !== row.size || digest(bytes) !== row.sha256) throw new Error('desktop-client-digest-mismatch');
+    // Mirror first, then the manifest's URL; each copy must match the signed size and digest.
+    const bytes = await fromReleaseSources(row.url, async (source) => {
+      const copy = await options.download(source, 256 * 1024 * 1024);
+      if (copy.length !== row.size || digest(copy) !== row.sha256) throw new Error('desktop-client-digest-mismatch');
+      return copy;
+    });
     const archive = join(stage, 'client.archive');
     atomicWriteOwnerOnly(archive, bytes);
     const unpack = join(stage, 'unpack'); ensureOwnerOnlyDirectory(unpack);

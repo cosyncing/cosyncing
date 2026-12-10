@@ -3099,6 +3099,29 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
         && readFileSync(join(fixture.m.home, 'bin', 'cosyncing.previous'), 'utf8') === 'old-binary-v1'
         && state.committed && (state.state.installer as any)?.version === '2.0.0');
   }
+  for (const mirror of ['down', 'behind'] as const) {
+    // The official channel is read from the download mirror first. A mirror that is down, or that still
+    // serves a release older than the running build, answers nothing: the URL asked for still decides, and
+    // a lagging copy can never turn an upgrade into a refused downgrade.
+    const fixture = upgradeMachine();
+    const seen: string[] = [];
+    const served = fetcher(signedManifest());
+    const older = releaseManifestForTests({
+      version: '0.0.1', sourceCommit: '1111111', publishedAt: '2026-07-01T00:00:00.000Z', artifact, keyId,
+      sign: (payload) => sign(null, payload, privateKey),
+    });
+    const channel = 'https://github.com/cosyncing/cosyncing/releases/latest/download/release-manifest.json';
+    const upgraded = await runUpgrade({ ...upgradeOptions(fixture), manifestUrl: channel,
+      fetch: (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+        seen.push(String(input));
+        if (!String(input).startsWith('https://dl.cosyncing.com/')) return served(input, init);
+        return mirror === 'down' ? new Response('unavailable', { status: 503 }) : Response.json(older);
+      }) as typeof fetch });
+    check(`the official channel is asked of the mirror first, then GitHub (mirror ${mirror})`,
+      upgraded.exitCode === 0 && readFileSync(fixture.m.binary, 'utf8') === candidate.toString()
+        && seen[0] === 'https://dl.cosyncing.com/latest/release-manifest.json' && seen[1] === channel,
+      JSON.stringify({ status: upgraded.status, detailCode: upgraded.detailCode, seen }));
+  }
   // The Claude mod is a COPY that Claude loads in place, written from the marketplace embedded in
   // whichever build last ran setup. An upgrade that swaps only the binary therefore leaves every open
   // Claude terminal running the OLD mod while the broker is new. The new binary is asked to refresh the

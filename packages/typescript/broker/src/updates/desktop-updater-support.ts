@@ -25,10 +25,11 @@ export const QUALIFIED_BROKER_UPDATE_PROVIDERS: readonly BrokerServiceProvider[]
 /**
  * The standalone client updater (a downloaded ZIP, tar archive or DMG copy that
  * replaces itself) is a different engine from the bundled helper above: the
- * app stages the release and a pinned script swaps and relaunches it. It is
- * qualified per host on its own, after the physical pass in the client
- * self-update workstream. Empty: the signed manifest carries no
- * `standaloneUpdater` key and every standalone copy keeps download guidance.
+ * app stages the release and a pinned script swaps and relaunches it. A host
+ * is added only once enrollment, replacement, relaunch, failed-start recovery
+ * and every refusal have been accepted on real hardware for that host. Empty:
+ * the signed manifest carries no `standaloneUpdater` key and every standalone
+ * copy keeps download guidance.
  */
 export const QUALIFIED_STANDALONE_CLIENT_HOSTS: readonly DesktopClientHost[] = [];
 /** Format of the standalone helper scripts the client ships (apps/client/assets/updater). */

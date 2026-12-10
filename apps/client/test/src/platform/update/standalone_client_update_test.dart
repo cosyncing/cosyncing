@@ -19,6 +19,13 @@ import 'package:path/path.dart' as p;
 const _job = '11111111-1111-4111-8111-111111111111';
 const _release = 'rel-2.0.0+2222222';
 const _asset = 'cosyncing-client-2.0.0-linux-x64.tar.gz';
+final _mirrorArchive = Uri.parse(
+  'https://dl.cosyncing.com/broker-v2.0.0/$_asset',
+);
+final _githubArchive = Uri.parse(
+  'https://github.com/cosyncing/cosyncing/releases/download/'
+  'broker-v2.0.0/$_asset',
+);
 
 final class _Sandbox {
   _Sandbox() : base = Directory.systemTemp.createTempSync('cosy-standalone-') {
@@ -42,6 +49,9 @@ final class _Sandbox {
   late final String root;
   final _processes = <Process>[];
   final downloads = <Uri>[];
+
+  /// Hosts that serve something other than the signed archive.
+  final wrongCopies = <String>{};
 
   File get archive => File(p.join(base.path, 'bin', _asset));
   String get executable => p.join(root, 'cosyncing');
@@ -119,6 +129,10 @@ final class _Sandbox {
     fetchManifest: () => manifest(safeDowngrade: safeDowngrade, sha256: sha256),
     download: (source, target, maxBytes) async {
       downloads.add(source);
+      if (wrongCopies.contains(source.host)) {
+        await target.writeAsString('not the signed archive');
+        return;
+      }
       await archive.copy(target.path);
     },
     helperScript: (name) => File('assets/updater/$name').readAsString(),
@@ -262,6 +276,17 @@ void main() {
     },
   );
 
+  test('a mirror copy that is not the signed archive falls back to GitHub, '
+      'and only the signed bytes are staged', () async {
+    final app = await sandbox.launch();
+    final updater = sandbox.updater(pid: app.pid);
+    await updater.enrollStandalone();
+    sandbox.wrongCopies.add('dl.cosyncing.com');
+    final job = await updater.prepare(_job, _release);
+    expect(job['phase'], 'ready');
+    expect(sandbox.downloads, [_mirrorArchive, _githubArchive]);
+  });
+
   test('an enrolled copy is replaced only after it exits, reopens, and keeps '
       'the update once the new build reports its own start', () async {
     final app = await sandbox.launch();
@@ -270,7 +295,7 @@ void main() {
 
     var job = await updater.prepare(_job, _release);
     expect(job['phase'], 'ready');
-    expect(sandbox.downloads.single.pathSegments.last, _asset);
+    expect(sandbox.downloads, [_mirrorArchive], reason: 'the mirror is first');
     expect(_tag(sandbox.executable), '1.0.0', reason: 'staging is beside it');
 
     job = await updater.arm(_job);

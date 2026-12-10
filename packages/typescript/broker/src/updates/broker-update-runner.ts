@@ -45,7 +45,9 @@ export function stageBrokerUpdateRunner(deps: BrokerUpdateTriggerDependencies): 
   const root = join(deps.stateHome, 'updates', 'runners', randomUUID());
   ensureOwnerOnlyDirectory(root);
   const application = join(root, 'runner.js'); atomicWriteOwnerOnly(application, bytes);
-  // A reviewed release is fetched by its immutable tag; latest was discovery only.
+  // A reviewed release is fetched by its immutable tag; latest was discovery only. The upgrade reads the
+  // download mirror's copy of the same tag first and falls back to this URL (release-sources.ts); either
+  // copy must carry the release signature and name the pinned release.
   const version = deps.pinnedReleaseId && releaseIdVersion(deps.pinnedReleaseId);
   const manifestUrl = version
     ? `https://github.com/cosyncing/cosyncing/releases/download/broker-v${version}/release-manifest.json`

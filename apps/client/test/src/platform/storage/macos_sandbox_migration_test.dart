@@ -1,7 +1,7 @@
 // The one-time move out of the retired macOS sandbox container, against real
 // files. The move is plain file work with injected paths, so it runs here; the
 // macOS-only parts (path_provider's directories, the first unsandboxed launch,
-// keychain prompts) are the physical pass in the client self-update spec.
+// keychain prompts) need a real Mac and are not exercised by this test.
 @TestOn('linux || mac-os')
 library;
 

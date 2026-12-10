@@ -8,5 +8,6 @@ final localDesktopUpdaterProvider = Provider<LocalDesktopUpdater>(
   (ref) => createLocalDesktopUpdater(
     fetchManifest: () => ref.read(stableReleaseManifestFetcherProvider)(),
     dio: ref.read(stableReleaseDioProvider),
+    sources: ref.read(stableReleaseSourcesProvider),
   ),
 );

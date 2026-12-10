@@ -15,6 +15,7 @@ import { resolveFlutterWebRoot } from '../runtime/runtime-assets.ts';
 import type { BrokerConfig } from '../runtime/configuration.ts';
 import { validDesktopClients, type ReleaseDesktopClients, type DesktopClientOutcome } from './desktop-client-types.ts';
 import { DESKTOP_HELPER_RESOURCE_ID } from './desktop-updater-support.ts';
+import { fromReleaseSources } from './release-sources.ts';
 import {
   parseReleaseUpdaterMetadata,
   compareReleaseVersions,
@@ -925,9 +926,12 @@ async function installReleaseWebSidecar(options: {
   webApp: ReleaseWebSidecar;
   fetcher: typeof fetch;
 }): Promise<void> {
-  const bytes = await boundedDownload(options.fetcher, options.webApp.url, MAX_RELEASE_ARTIFACT_BYTES);
-  if (bytes.byteLength !== options.webApp.size) throw new Error('release-web-sidecar-size-mismatch');
-  if (sha256(bytes) !== options.webApp.sha256) throw new Error('release-web-sidecar-checksum-mismatch');
+  const bytes = await fromReleaseSources(options.webApp.url, async (source) => {
+    const copy = await boundedDownload(options.fetcher, source, MAX_RELEASE_ARTIFACT_BYTES);
+    if (copy.byteLength !== options.webApp.size) throw new Error('release-web-sidecar-size-mismatch');
+    if (sha256(copy) !== options.webApp.sha256) throw new Error('release-web-sidecar-checksum-mismatch');
+    return copy;
+  });
   const binDirectory = dirname(resolve(options.applicationPath));
   const staging = join(
     binDirectory,
@@ -1074,21 +1078,29 @@ export async function checkReleaseUpdate(
     return unknown('release-channel-unconfigured');
   }
   try {
-    const manifestBytes = await boundedDownload(
-      dependencies.fetch ?? fetch,
-      manifestUrl,
-      MAX_RELEASE_MANIFEST_BYTES,
-    );
-    let manifestValue: unknown;
-    try {
-      manifestValue = JSON.parse(Buffer.from(manifestBytes).toString('utf8'));
-    } catch {
-      throw new Error('release-manifest-malformed');
-    }
-    const verified = verifyUpgradeCandidate({
-      value: manifestValue,
-      buildInfo: dependencies.buildInfo,
-      trustedKeys,
+    // Mirror first for the official channel; a copy counts only once its signature verifies. A mirror still
+    // serving a release older than this build has not caught up, so the URL asked for answers instead.
+    const verified = await fromReleaseSources(manifestUrl, async (source) => {
+      const manifestBytes = await boundedDownload(
+        dependencies.fetch ?? fetch,
+        source,
+        MAX_RELEASE_MANIFEST_BYTES,
+      );
+      let manifestValue: unknown;
+      try {
+        manifestValue = JSON.parse(Buffer.from(manifestBytes).toString('utf8'));
+      } catch {
+        throw new Error('release-manifest-malformed');
+      }
+      const answer = verifyUpgradeCandidate({
+        value: manifestValue,
+        buildInfo: dependencies.buildInfo,
+        trustedKeys,
+      });
+      if (source !== manifestUrl && compareVersions(answer.manifest.version, currentVersion) < 0) {
+        throw new Error('release-source-behind');
+      }
+      return answer;
     });
     const comparison = compareVersions(verified.manifest.version, currentVersion);
     // A newer release that needs a newer Bun is still an ordinary update where `cosy update` installs that
@@ -2193,11 +2205,23 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
     let artifactBytes: Uint8Array;
     let runtimePlan: BunRuntimeUpgradePlan = { kind: 'satisfied' };
     try {
-      const manifestBytes = await boundedDownload(dependencies.fetch ?? fetch, manifestUrl, MAX_RELEASE_MANIFEST_BYTES);
-      let manifestValue: unknown;
-      try { manifestValue = JSON.parse(Buffer.from(manifestBytes).toString('utf8')); }
-      catch { throw new Error('release-manifest-malformed'); }
-      candidate = verifyUpgradeCandidate({ value: manifestValue, buildInfo: dependencies.buildInfo, trustedKeys });
+      // Mirror first for the official channel and release tags; a copy counts only once its signature
+      // verifies. A mirror that has not caught up (older than this build, or not the pinned release) answers
+      // nothing, so it can never turn a good run into a refused downgrade or a moved target; the URL asked
+      // for still decides, and the pin below is checked against it as before.
+      candidate = await fromReleaseSources(manifestUrl, async (source) => {
+        const manifestBytes = await boundedDownload(dependencies.fetch ?? fetch, source, MAX_RELEASE_MANIFEST_BYTES);
+        let manifestValue: unknown;
+        try { manifestValue = JSON.parse(Buffer.from(manifestBytes).toString('utf8')); }
+        catch { throw new Error('release-manifest-malformed'); }
+        const answer = verifyUpgradeCandidate({ value: manifestValue, buildInfo: dependencies.buildInfo, trustedKeys });
+        if (source !== manifestUrl && (compareVersions(answer.manifest.version, fromVersion) < 0
+            || (dependencies.pinnedReleaseId !== undefined
+              && releaseIdFromManifest(answer.manifest) !== dependencies.pinnedReleaseId))) {
+          throw new Error('release-source-behind');
+        }
+        return answer;
+      });
       // A pinned run installs its pin or nothing, decided before any comparison against the
       // running version: a channel that moved underneath this caller is a conflict to report,
       // not a newer build to adopt and not an "already current" answer about something else.
@@ -2240,9 +2264,13 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
         return result('blocked', 1, runtimePlan.detailCode, runtimePlan.summary, fromVersion, recovered, candidate.manifest.version);
       }
       progress({ step: 'downloading', version: candidate.manifest.version });
-      artifactBytes = await boundedDownload(dependencies.fetch ?? fetch, candidate.url, MAX_RELEASE_ARTIFACT_BYTES);
-      if (artifactBytes.byteLength !== candidate.size) throw new Error('release-artifact-size-mismatch');
-      if (sha256(artifactBytes) !== candidate.sha256) throw new Error('release-artifact-checksum-mismatch');
+      const verifiedCandidate = candidate;
+      artifactBytes = await fromReleaseSources(verifiedCandidate.url, async (source) => {
+        const copy = await boundedDownload(dependencies.fetch ?? fetch, source, MAX_RELEASE_ARTIFACT_BYTES);
+        if (copy.byteLength !== verifiedCandidate.size) throw new Error('release-artifact-size-mismatch');
+        if (sha256(copy) !== verifiedCandidate.sha256) throw new Error('release-artifact-checksum-mismatch');
+        return copy;
+      });
     } catch (error) {
       const code = error instanceof Error ? error.message : 'release-verification-failed';
       return result('failed', 1, code, 'The release was unavailable or failed verification; the installed binary was not changed.', fromVersion, recovered);
