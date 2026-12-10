@@ -11,6 +11,16 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Changed
+
+- The Android and desktop apps now check for updates at the download mirror
+  `dl.cosyncing.com` first and fall back to GitHub, and Android downloads its
+  update from the mirror the same way. Updates now reach people whose network
+  blocks or slows GitHub's download servers. Every copy is checked against the
+  same release signature and digests, so the mirror cannot change what gets
+  installed. Apps on 0.10.1 or earlier still fetch their next update from
+  GitHub.
+
 ### Fixed
 
 - On Android, the status bar's clock and icons now match the app's light or

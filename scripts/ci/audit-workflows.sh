@@ -27,7 +27,8 @@ ci.yml
 client-release-promote.yml
 client-release.yml
 nightly.yml
-platform-runtime.yml'
+platform-runtime.yml
+release-mirror.yml'
 active_names="$(find "$workflow_dir" -maxdepth 1 -type f -name '*.yml' -printf '%f\n' | sort)"
 test "$active_names" = "$expected_names" || {
   echo 'ERROR: the active workflow set differs from the reviewed public profile.' >&2
@@ -151,6 +152,28 @@ if rg -n 'git (checkout|switch|reset)|ref:.*inputs\.tag' "$workflow_dir/broker-r
 fi
 if rg -n 'build-broker|client:build|gh release upload' "$workflow_dir/broker-release-promote.yml"; then
   echo 'ERROR: broker promotion must not rebuild or replace accepted assets.' >&2
+  exit 1
+fi
+
+# The download mirror copies a promoted release only after it verifies against the trusted checkout,
+# and never changes the GitHub release it copies.
+release_mirror="$workflow_dir/release-mirror.yml"
+rg -q '^    environment: release-mirror$' "$release_mirror"
+rg -Fq 'uses: ./.github/workflows/release-mirror.yml' "$workflow_dir/broker-release-promote.yml"
+for fragment in \
+  'ref: ${{ github.workflow_sha }}' \
+  'test "$GITHUB_REPOSITORY" = cosyncing/cosyncing' \
+  '.isPrerelease == false' \
+  'cmp docs/release/release-public-key.txt output/mirror/release-key.pem' \
+  'sha256sum --check --strict SHA256SUMS' \
+  'verify-promotion-assets.ts output/mirror'; do
+  rg -Fq -- "$fragment" "$release_mirror" || {
+    echo "ERROR: the release mirror must copy only a verified stable release: $fragment" >&2
+    exit 1
+  }
+done
+if rg -n 'git (checkout|switch|reset)|ref:.*inputs\.tag|gh release (upload|create|edit|delete)' "$release_mirror"; then
+  echo 'ERROR: the release mirror must not check out release code or change GitHub releases.' >&2
   exit 1
 fi
 
