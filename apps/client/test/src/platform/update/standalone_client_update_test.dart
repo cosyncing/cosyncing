@@ -19,10 +19,10 @@ import 'package:path/path.dart' as p;
 const _job = '11111111-1111-4111-8111-111111111111';
 const _release = 'rel-2.0.0+2222222';
 const _asset = 'cosyncing-client-2.0.0-linux-x64.tar.gz';
-final _mirrorArchive = Uri.parse(
+final Uri _mirrorArchive = Uri.parse(
   'https://dl.cosyncing.com/broker-v2.0.0/$_asset',
 );
-final _githubArchive = Uri.parse(
+final Uri _githubArchive = Uri.parse(
   'https://github.com/cosyncing/cosyncing/releases/download/'
   'broker-v2.0.0/$_asset',
 );
