@@ -6,6 +6,7 @@ import 'package:cosyncing_client/src/features/connection/provider/connection_pro
 import 'package:cosyncing_client/src/features/settings/view/native_client_update_settings_section.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/features/updates/controller/updates_controller.dart';
+import 'package:cosyncing_client/src/platform/update/android_update_operation.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
 import 'package:cosyncing_client/src/platform/update/native_client_update.dart';
 import 'package:flutter/material.dart';
@@ -33,6 +34,15 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(
         _run(() async {
+          if (ref.read(clientTargetPlatformProvider) ==
+              TargetPlatform.android) {
+            unawaited(
+              ref
+                  .read(androidUpdateOperationProvider.notifier)
+                  .reconcile()
+                  .catchError((Object _) {}),
+            );
+          }
           await ref.read(updatesControllerProvider.future);
           await ref.read(updatesControllerProvider.notifier).refresh();
           if (!mounted) return;
@@ -307,17 +317,31 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
                         )
                       else ...[
                         const NativeClientUpdateSettingsSection(),
-                        if (ref.watch(clientTargetPlatformProvider) !=
-                                TargetPlatform.android &&
-                            (data.local == null || data.appNewer))
+                        if (ref.watch(clientTargetPlatformProvider) ==
+                            TargetPlatform.android)
+                          const _AndroidUpdateOutcome()
+                        else if (data.standaloneEnrollable)
+                          SettingsRow(
+                            key: const Key('updates-standalone-enrollment'),
+                            stackTrailing: true,
+                            title: Text(l.updatesStandaloneEnroll),
+                            trailing: FilledButton.tonal(
+                              key: const Key('updates-enroll-standalone'),
+                              onPressed:
+                                  data.working ||
+                                      data.unfinished ||
+                                      data.checking
+                                  ? null
+                                  : () => unawaited(
+                                      _run(controller.enrollStandalone),
+                                    ),
+                              child: Text(l.updatesStandaloneEnrollAction),
+                            ),
+                          )
+                        else if (data.local == null || data.appNewer)
                           Text(
-                            data.localError == 'desktop-update-restart-required'
-                                ? l.updatesRestartToFinish
-                                : data.localError == 'check-failed'
-                                ? l.updatesCheckFailed
-                                : data.local == null
-                                ? l.updatesSetup
-                                : l.updatesManual,
+                            _localMessage(l, data),
+                            key: const Key('updates-app-guidance'),
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                       ],
@@ -570,6 +594,19 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
                                     ),
                               child: Text(l.updatesContinue),
                             ),
+                            // Retry is Continue; ending the other copy is
+                            // offered only once the helper found one.
+                            if (data.operation!['detailCode'] ==
+                                'desktop-client-other-instance')
+                              TextButton(
+                                key: const Key('updates-force-quit-other'),
+                                onPressed: data.working
+                                    ? null
+                                    : () => unawaited(
+                                        _run(controller.forceQuitOtherCopies),
+                                      ),
+                                child: Text(l.updatesForceQuitOtherCopy),
+                              ),
                             TextButton(
                               key: const Key('updates-cancel'),
                               onPressed:
@@ -630,8 +667,22 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
         : l.updatesCheckFailed;
   }
 
+  String _localMessage(AppLocalizations l, UpdatesState data) =>
+      switch (data.localError) {
+        'desktop-update-restart-required' => l.updatesRestartToFinish,
+        'check-failed' => l.updatesCheckFailed,
+        'standalone-location-protected' => l.updatesStandaloneProtected,
+        'standalone-packaged' => l.updatesStandalonePackaged,
+        'standalone-translocated' ||
+        'standalone-read-only' => l.updatesStandaloneMove,
+        _ when data.local == null => l.updatesSetup,
+        _ => l.updatesManual,
+      };
+
   String _errorMessage(AppLocalizations l, String code) => switch (code) {
     'update-status-unknown' => l.updatesStatusUnknown,
+    'swap-refused' => l.updatesSwapRefused,
+    'desktop-client-other-instance' => l.updatesOtherCopyRunning,
     'UPDATE_PERMISSION_REQUIRED' => l.updatesPermission,
     _ => l.updatesReviewChanged,
   };
@@ -670,4 +721,31 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
     'failed' => l.updatesFailed,
     _ => l.updatesStatusUnknown,
   };
+}
+
+/// What became of the last Android update, once it can no longer change on
+/// its own. The row above keeps the live download and installer states.
+class _AndroidUpdateOutcome extends ConsumerWidget {
+  const _AndroidUpdateOutcome();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = AppLocalizations.of(context);
+    final operation = ref.watch(androidUpdateOperationProvider).valueOrNull;
+    final text = switch (operation?.phase) {
+      'installed' => l.updatesAndroidInstalled(operation!.toVersion),
+      'not-installed' => l.updatesAndroidNotInstalled(operation!.toVersion),
+      'interrupted' => l.updatesAndroidInterrupted(operation!.toVersion),
+      _ => null,
+    };
+    if (text == null) return const SizedBox.shrink();
+    return Semantics(
+      liveRegion: true,
+      child: Text(
+        text,
+        key: const Key('updates-android-outcome'),
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    );
+  }
 }

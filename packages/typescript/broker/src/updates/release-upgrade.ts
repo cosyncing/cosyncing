@@ -14,6 +14,8 @@ import { bunVersionAtLeast, type DistributionKind } from '../runtime/application
 import { resolveFlutterWebRoot } from '../runtime/runtime-assets.ts';
 import type { BrokerConfig } from '../runtime/configuration.ts';
 import { validDesktopClients, type ReleaseDesktopClients, type DesktopClientOutcome } from './desktop-client-types.ts';
+import { DESKTOP_HELPER_RESOURCE_ID } from './desktop-updater-support.ts';
+import { fromReleaseSources } from './release-sources.ts';
 import {
   parseReleaseUpdaterMetadata,
   compareReleaseVersions,
@@ -324,6 +326,12 @@ export interface UpgradeCommandResult {
   bridges?: { status: 'refreshed' | 'current' | 'skipped' | 'failed'; detailCode: string };
   /** Independent desktop reconciliation, after the broker is committed and healthy. CLI only. */
   desktopClient?: { status: DesktopClientOutcome['status']; detailCode: string };
+  /**
+   * What happened to the macOS launchd bridge a sandboxed desktop app updates through, when the ledger
+   * names one: refreshed to this build, already current, retired because the recorded app is no longer
+   * sandboxed, or kept as found. A note on a committed upgrade, never a reason to roll it back.
+   */
+  desktopBridge?: { status: 'refreshed' | 'current' | 'retired' | 'kept' | 'skipped' | 'failed'; detailCode: string };
   /**
    * Whether the installed broker is running and answering at the end of the run, and what was done if it
    * was stopped. Reported beside `status` for the same reason as the mod: an upgrade that committed is not
@@ -918,9 +926,12 @@ async function installReleaseWebSidecar(options: {
   webApp: ReleaseWebSidecar;
   fetcher: typeof fetch;
 }): Promise<void> {
-  const bytes = await boundedDownload(options.fetcher, options.webApp.url, MAX_RELEASE_ARTIFACT_BYTES);
-  if (bytes.byteLength !== options.webApp.size) throw new Error('release-web-sidecar-size-mismatch');
-  if (sha256(bytes) !== options.webApp.sha256) throw new Error('release-web-sidecar-checksum-mismatch');
+  const bytes = await fromReleaseSources(options.webApp.url, async (source) => {
+    const copy = await boundedDownload(options.fetcher, source, MAX_RELEASE_ARTIFACT_BYTES);
+    if (copy.byteLength !== options.webApp.size) throw new Error('release-web-sidecar-size-mismatch');
+    if (sha256(copy) !== options.webApp.sha256) throw new Error('release-web-sidecar-checksum-mismatch');
+    return copy;
+  });
   const binDirectory = dirname(resolve(options.applicationPath));
   const staging = join(
     binDirectory,
@@ -1067,21 +1078,29 @@ export async function checkReleaseUpdate(
     return unknown('release-channel-unconfigured');
   }
   try {
-    const manifestBytes = await boundedDownload(
-      dependencies.fetch ?? fetch,
-      manifestUrl,
-      MAX_RELEASE_MANIFEST_BYTES,
-    );
-    let manifestValue: unknown;
-    try {
-      manifestValue = JSON.parse(Buffer.from(manifestBytes).toString('utf8'));
-    } catch {
-      throw new Error('release-manifest-malformed');
-    }
-    const verified = verifyUpgradeCandidate({
-      value: manifestValue,
-      buildInfo: dependencies.buildInfo,
-      trustedKeys,
+    // Mirror first for the official channel; a copy counts only once its signature verifies. A mirror still
+    // serving a release older than this build has not caught up, so the URL asked for answers instead.
+    const verified = await fromReleaseSources(manifestUrl, async (source) => {
+      const manifestBytes = await boundedDownload(
+        dependencies.fetch ?? fetch,
+        source,
+        MAX_RELEASE_MANIFEST_BYTES,
+      );
+      let manifestValue: unknown;
+      try {
+        manifestValue = JSON.parse(Buffer.from(manifestBytes).toString('utf8'));
+      } catch {
+        throw new Error('release-manifest-malformed');
+      }
+      const answer = verifyUpgradeCandidate({
+        value: manifestValue,
+        buildInfo: dependencies.buildInfo,
+        trustedKeys,
+      });
+      if (source !== manifestUrl && compareVersions(answer.manifest.version, currentVersion) < 0) {
+        throw new Error('release-source-behind');
+      }
+      return answer;
     });
     const comparison = compareVersions(verified.manifest.version, currentVersion);
     // A newer release that needs a newer Bun is still an ordinary update where `cosy update` installs that
@@ -1889,6 +1908,56 @@ async function refreshInstalledBridges(options: {
   };
 }
 
+/**
+ * Bring the owned macOS desktop update bridge along with the broker, by asking the NEW binary.
+ *
+ * The bridge a sandboxed macOS app updates through runs a private copy of the broker bundle under the
+ * runtime path it was installed with. Left alone it keeps an old helper forever, or dies once that runtime
+ * is pruned. The new build's `client-update refresh-helper` refreshes it while the recorded app is
+ * sandboxed, and retires it once the app no longer is. Asked only when the ledger names the bridge, so
+ * every other host spawns nothing. Never throws and never fails the update.
+ */
+async function refreshInstalledDesktopBridge(options: {
+  home: string;
+  targetPath: string;
+  javaScriptCandidate: boolean;
+  runtimePath?: string;
+  runBinary: NonNullable<UpgradeDependencies['runBinary']>;
+  env: Readonly<Record<string, string | undefined>>;
+}): Promise<{ status: NonNullable<UpgradeCommandResult['desktopBridge']>['status']; detailCode: string; clause: string } | undefined> {
+  let owned = false;
+  try {
+    const install = inspectInstallState(options.home);
+    owned = install.committed && install.state.resources.some((resource) => resource.id === DESKTOP_HELPER_RESOURCE_ID);
+  } catch { /* an unreadable ledger is the installed doctor's to report */ }
+  if (!owned) return undefined;
+  const launch = options.javaScriptCandidate && options.runtimePath
+    ? [options.runtimePath, options.targetPath]
+    : [options.targetPath];
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(options.env)) if (typeof value === 'string') env[name] = value;
+  env.COSYNCING_HOME = options.home;
+  const failed = (detailCode: string) => ({ status: 'failed' as const, detailCode,
+    clause: ' The macOS desktop update helper could not be refreshed; cosy update still updates the desktop app.' });
+  let ran: UpgradeBinaryResult;
+  try {
+    ran = await options.runBinary(launch[0] as string, [...launch.slice(1), 'client-update', 'refresh-helper'],
+      BRIDGE_REFRESH_TIMEOUT_MS, env);
+  } catch {
+    return failed('desktop-update-helper-refresh-launch-failed');
+  }
+  let parsed: { ok?: unknown; status?: unknown; detailCode?: unknown } | undefined;
+  try { parsed = JSON.parse(ran.stdout) as { ok?: unknown; status?: unknown; detailCode?: unknown }; }
+  catch { /* a child that printed nothing parseable answered nothing */ }
+  const reported = typeof parsed?.detailCode === 'string' ? parsed.detailCode : undefined;
+  const status = parsed?.status;
+  if (ran.status === 'ok' && parsed?.ok === true && reported
+      && (status === 'refreshed' || status === 'current' || status === 'retired' || status === 'kept' || status === 'skipped')) {
+    return { status, detailCode: reported, clause: '' };
+  }
+  return failed(reported ?? 'desktop-update-helper-refresh-failed');
+}
+
 /** Signed-manifest, checksum-first, rollback-capable binary upgrade. */
 export async function runUpgrade(dependencies: UpgradeDependencies): Promise<UpgradeCommandResult> {
   const fromVersion = dependencies.buildInfo.version;
@@ -2136,11 +2205,23 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
     let artifactBytes: Uint8Array;
     let runtimePlan: BunRuntimeUpgradePlan = { kind: 'satisfied' };
     try {
-      const manifestBytes = await boundedDownload(dependencies.fetch ?? fetch, manifestUrl, MAX_RELEASE_MANIFEST_BYTES);
-      let manifestValue: unknown;
-      try { manifestValue = JSON.parse(Buffer.from(manifestBytes).toString('utf8')); }
-      catch { throw new Error('release-manifest-malformed'); }
-      candidate = verifyUpgradeCandidate({ value: manifestValue, buildInfo: dependencies.buildInfo, trustedKeys });
+      // Mirror first for the official channel and release tags; a copy counts only once its signature
+      // verifies. A mirror that has not caught up (older than this build, or not the pinned release) answers
+      // nothing, so it can never turn a good run into a refused downgrade or a moved target; the URL asked
+      // for still decides, and the pin below is checked against it as before.
+      candidate = await fromReleaseSources(manifestUrl, async (source) => {
+        const manifestBytes = await boundedDownload(dependencies.fetch ?? fetch, source, MAX_RELEASE_MANIFEST_BYTES);
+        let manifestValue: unknown;
+        try { manifestValue = JSON.parse(Buffer.from(manifestBytes).toString('utf8')); }
+        catch { throw new Error('release-manifest-malformed'); }
+        const answer = verifyUpgradeCandidate({ value: manifestValue, buildInfo: dependencies.buildInfo, trustedKeys });
+        if (source !== manifestUrl && (compareVersions(answer.manifest.version, fromVersion) < 0
+            || (dependencies.pinnedReleaseId !== undefined
+              && releaseIdFromManifest(answer.manifest) !== dependencies.pinnedReleaseId))) {
+          throw new Error('release-source-behind');
+        }
+        return answer;
+      });
       // A pinned run installs its pin or nothing, decided before any comparison against the
       // running version: a channel that moved underneath this caller is a conflict to report,
       // not a newer build to adopt and not an "already current" answer about something else.
@@ -2183,9 +2264,13 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
         return result('blocked', 1, runtimePlan.detailCode, runtimePlan.summary, fromVersion, recovered, candidate.manifest.version);
       }
       progress({ step: 'downloading', version: candidate.manifest.version });
-      artifactBytes = await boundedDownload(dependencies.fetch ?? fetch, candidate.url, MAX_RELEASE_ARTIFACT_BYTES);
-      if (artifactBytes.byteLength !== candidate.size) throw new Error('release-artifact-size-mismatch');
-      if (sha256(artifactBytes) !== candidate.sha256) throw new Error('release-artifact-checksum-mismatch');
+      const verifiedCandidate = candidate;
+      artifactBytes = await fromReleaseSources(verifiedCandidate.url, async (source) => {
+        const copy = await boundedDownload(dependencies.fetch ?? fetch, source, MAX_RELEASE_ARTIFACT_BYTES);
+        if (copy.byteLength !== verifiedCandidate.size) throw new Error('release-artifact-size-mismatch');
+        if (sha256(copy) !== verifiedCandidate.sha256) throw new Error('release-artifact-checksum-mismatch');
+        return copy;
+      });
     } catch (error) {
       const code = error instanceof Error ? error.message : 'release-verification-failed';
       return result('failed', 1, code, 'The release was unavailable or failed verification; the installed binary was not changed.', fromVersion, recovered);
@@ -2503,11 +2588,20 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
         env: dependencies.env ?? process.env,
         progress,
       }).catch(() => ({ status: 'failed' as const, detailCode: 'bridge-refresh-launch-failed', clause: '' }));
+      // After the desktop reconciliation above, so a just-replaced app decides whether the bridge stays.
+      const desktopBridgeOutcome = await refreshInstalledDesktopBridge({
+        home: dependencies.home,
+        targetPath,
+        javaScriptCandidate,
+        ...(effectiveRuntimePath ? { runtimePath: effectiveRuntimePath } : {}),
+        runBinary: dependencies.runBinary ?? defaultRunBinary,
+        env: dependencies.env ?? process.env,
+      }).catch(() => undefined);
       const completed = result(
         'complete',
         0,
         'upgrade-complete',
-        `Upgraded cosyncing from ${fromVersion} to ${toVersion}.${clientOutcome.clause}${modOutcome.clause}${bridgeOutcome?.clause ?? ''}`,
+        `Upgraded cosyncing from ${fromVersion} to ${toVersion}.${clientOutcome.clause}${modOutcome.clause}${bridgeOutcome?.clause ?? ''}${desktopBridgeOutcome?.clause ?? ''}`,
         fromVersion,
         recovered,
         toVersion,
@@ -2516,9 +2610,12 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
       );
       // A service that was stopped before the update was switched but never started; the checks start it,
       // through the new build's own `start`, and confirm it answers.
-      const reported: UpgradeCommandResult = bridgeOutcome
-        ? { ...completed, bridges: { status: bridgeOutcome.status, detailCode: bridgeOutcome.detailCode } }
-        : completed;
+      const reported: UpgradeCommandResult = {
+        ...completed,
+        ...(bridgeOutcome ? { bridges: { status: bridgeOutcome.status, detailCode: bridgeOutcome.detailCode } } : {}),
+        ...(desktopBridgeOutcome
+          ? { desktopBridge: { status: desktopBridgeOutcome.status, detailCode: desktopBridgeOutcome.detailCode } } : {}),
+      };
       return await withInstalledChecks(reported, { ...(effectiveRuntimePath ? { runtimePath: effectiveRuntimePath } : {}),
         version: toVersion, healthVerified: serviceWasActive });
     } catch (error) {

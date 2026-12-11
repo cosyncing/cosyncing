@@ -580,6 +580,29 @@ try {
     candidateAssetBlockers(releaseDirectory).length === 0
       && promotionAssetBlockers(releaseDirectory).length === 0,
   );
+  // Standalone self-update is advertised per qualified host as a TOP-LEVEL signed key. The deployed reader
+  // rebuilds `updater` before checking the signature, so this proves the key survives that reader: the
+  // bytes a broker would fetch still verify, and the release gates still accept the directory.
+  check('no host is advertised for standalone self-update until one is qualified',
+    !('standaloneUpdater' in assembled.manifest));
+  const standaloneDirectory = join(root, 'standalone-advertised-release');
+  assembleRelease({
+    artifactDirectory, evidenceDirectory, clientDirectory, outputDirectory: standaloneDirectory,
+    baseUrl: `https://releases.example/cosyncing/v${version}`, version, sourceCommit: commit,
+    publishedAt: buildDate, keyId: 'test-2026', privateKeyPem: privatePem, publicKeyPem: publicPem,
+    p256PrivateKeyPem: p256PrivatePem, p256PublicKeyPem: p256PublicPem, standaloneClientHosts: ['linux-x64'],
+  });
+  const standaloneManifest = JSON.parse(readFileSync(join(standaloneDirectory, 'release-manifest.json'), 'utf8')) as
+    { standaloneUpdater?: { schemaVersion: number; hosts: Record<string, { capabilities: string[] }> } };
+  check('a qualified standalone host is signed at top level and the deployed reader still verifies it',
+    standaloneManifest.standaloneUpdater?.schemaVersion === 1
+      && Object.keys(standaloneManifest.standaloneUpdater.hosts).join() === 'linux-x64'
+      && ['replace', 'relaunch', 'rollback'].every((capability) =>
+        standaloneManifest.standaloneUpdater!.hosts['linux-x64']!.capabilities.includes(capability))
+      && verifyUpgradeCandidate({value: standaloneManifest,
+        buildInfo: {distribution: 'bootstrap-js', target: 'universal'},
+        trustedKeys: {'test-2026': publicPem}}).name === RELEASE_JAVASCRIPT_APP_NAME
+      && candidateAssetBlockers(standaloneDirectory).length === 0);
 
   check('release publishes a complete JavaScript pair with no native descriptors or payloads',
     assembled.manifest.artifacts.length === 0

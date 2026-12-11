@@ -29,11 +29,13 @@ final class AppDatabase extends _$AppDatabase {
   /// [AppDatabase.defaults].
   AppDatabase(super.executor);
 
-  /// Opens the default on-device database.
-  AppDatabase.defaults()
+  /// Opens the default on-device database. [native] relocates it on native
+  /// platforms; null keeps drift's default directory.
+  AppDatabase.defaults({DriftNativeOptions? native})
     : super(
         driftDatabase(
           name: 'cosyncing_client',
+          native: native,
           web: DriftWebOptions(
             sqlite3Wasm: defaultWebSqlite3WasmUri,
             driftWorker: defaultWebDriftWorkerUri,

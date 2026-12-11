@@ -3099,6 +3099,29 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
         && readFileSync(join(fixture.m.home, 'bin', 'cosyncing.previous'), 'utf8') === 'old-binary-v1'
         && state.committed && (state.state.installer as any)?.version === '2.0.0');
   }
+  for (const mirror of ['down', 'behind'] as const) {
+    // The official channel is read from the download mirror first. A mirror that is down, or that still
+    // serves a release older than the running build, answers nothing: the URL asked for still decides, and
+    // a lagging copy can never turn an upgrade into a refused downgrade.
+    const fixture = upgradeMachine();
+    const seen: string[] = [];
+    const served = fetcher(signedManifest());
+    const older = releaseManifestForTests({
+      version: '0.0.1', sourceCommit: '1111111', publishedAt: '2026-07-01T00:00:00.000Z', artifact, keyId,
+      sign: (payload) => sign(null, payload, privateKey),
+    });
+    const channel = 'https://github.com/cosyncing/cosyncing/releases/latest/download/release-manifest.json';
+    const upgraded = await runUpgrade({ ...upgradeOptions(fixture), manifestUrl: channel,
+      fetch: (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+        seen.push(String(input));
+        if (!String(input).startsWith('https://dl.cosyncing.com/')) return served(input, init);
+        return mirror === 'down' ? new Response('unavailable', { status: 503 }) : Response.json(older);
+      }) as typeof fetch });
+    check(`the official channel is asked of the mirror first, then GitHub (mirror ${mirror})`,
+      upgraded.exitCode === 0 && readFileSync(fixture.m.binary, 'utf8') === candidate.toString()
+        && seen[0] === 'https://dl.cosyncing.com/latest/release-manifest.json' && seen[1] === channel,
+      JSON.stringify({ status: upgraded.status, detailCode: upgraded.detailCode, seen }));
+  }
   // The Claude mod is a COPY that Claude loads in place, written from the marketplace embedded in
   // whichever build last ran setup. An upgrade that swaps only the binary therefore leaves every open
   // Claude terminal running the OLD mod while the broker is new. The new binary is asked to refresh the
@@ -3309,6 +3332,39 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
         && JSON.stringify(child.verbs()) === JSON.stringify(['version', 'claude-mod', 'doctor'])
         && JSON.stringify(steps) === JSON.stringify(['downloading', 'restarting', 'verifying', 'checking-setup']),
       `${upgraded.brokerCheck?.status}/${JSON.stringify(child.verbs())}/${JSON.stringify(steps)}`);
+  }
+  for (const answer of ['retired', 'failed'] as const) {
+    // Only a ledger naming the macOS update bridge spawns its refresh or retirement, through the NEW build
+    // after the commit; the bridge's own answer is recorded and never changes a committed upgrade.
+    const fixture = upgradeMachine();
+    const install = inspectInstallState(fixture.m.home);
+    if (!install.committed) throw new Error('fixture install missing');
+    install.state.resources.push({ id: 'desktop-update-helper', kind: 'other', target: join(fixture.m.home, 'updates', 'helper'),
+      ownership: { proof: 'receipt', installedSha256: 'a'.repeat(64), marker: 'cosyncing:desktop-helper:v1' } });
+    writeInstallState(install.state, fixture.m.home);
+    const child = installedChild();
+    const helperLaunches: Array<{ args: readonly string[]; env: Readonly<Record<string, string>> | undefined }> = [];
+    const runBinary = async (executable: string, args: readonly string[], timeoutMs?: number,
+      env?: Readonly<Record<string, string>>) => {
+      if (!args.includes('client-update')) return child.runBinary(executable, args, timeoutMs, env);
+      helperLaunches.push({ args, env });
+      return answer === 'retired'
+        ? { status: 'ok' as const, exitCode: 0, stderr: '',
+          stdout: JSON.stringify({ ok: true, status: 'retired', detailCode: 'desktop-update-bridge-retired' }) }
+        : { status: 'error' as const, exitCode: 1, stderr: '',
+          stdout: JSON.stringify({ ok: false, status: 'failed', detailCode: 'desktop-update-helper-refresh-failed' }) };
+    };
+    const upgraded = await runUpgrade({ ...upgradeOptions(fixture), runBinary });
+    check(`an owned macOS update bridge is handed to the new build after the commit (${answer})`,
+      upgraded.status === 'complete' && upgraded.exitCode === 0
+        && upgraded.desktopBridge?.status === answer
+        && upgraded.desktopBridge.detailCode === (answer === 'retired'
+          ? 'desktop-update-bridge-retired' : 'desktop-update-helper-refresh-failed')
+        && helperLaunches.length === 1
+        && helperLaunches[0]!.args.slice(-2).join(' ') === 'client-update refresh-helper'
+        && helperLaunches[0]!.env?.COSYNCING_HOME === fixture.m.home
+        && upgraded.summary.includes('cosy update still updates the desktop app') === (answer === 'failed'),
+      JSON.stringify({ status: upgraded.status, desktopBridge: upgraded.desktopBridge, helperLaunches, summary: upgraded.summary }));
   }
   {
     // Rerunning update is what an operator does when the broker is down, and "already current" used to

@@ -91,6 +91,8 @@ export interface BrokerUpdateTriggerDependencies {
   userHome?: string;
   systemdRunPath?: string;
   launchdPlistPath?: string;
+  /** `launchctl` for the launchd handoff and its stale-job sweep. Defaults to /bin/launchctl. */
+  launchctlPath?: string;
   windowsPowerShellPath?: string;
   /** Owner-only runner payload staged outside the installation being replaced. */
   windowsPayloadPath?: string;
@@ -126,8 +128,9 @@ export interface BrokerUpdateTriggerDependencies {
  */
 export function brokerUpdateHandoffCommand(dependencies: BrokerUpdateTriggerDependencies): string[] | undefined {
   if (dependencies.service.provider === 'launchd') {
-    return dependencies.launchdPlistPath && isAbsolute(dependencies.launchdPlistPath)
-      && process.getuid ? ['/bin/launchctl', 'bootstrap', `gui/${process.getuid()}`, dependencies.launchdPlistPath] : undefined;
+    const launchctl = dependencies.launchctlPath ?? '/bin/launchctl';
+    return dependencies.launchdPlistPath && isAbsolute(dependencies.launchdPlistPath) && isAbsolute(launchctl)
+      && process.getuid ? [launchctl, 'bootstrap', `gui/${process.getuid()}`, dependencies.launchdPlistPath] : undefined;
   }
   if (dependencies.service.provider === 'task-scheduler') return windowsBrokerUpdateCommand(dependencies);
   if (dependencies.service.provider !== 'systemd') return undefined;

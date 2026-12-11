@@ -1,6 +1,6 @@
 import type { CliWriter } from './cli.ts';
-import { acknowledgeDesktopUpdate, armDesktopUpdate, cancelDesktopUpdate, inspectDesktopUpdater,
-  prepareDesktopUpdate, inspectDesktopUpdateProgress, runDesktopUpdate,
+import { acknowledgeDesktopUpdate, armDesktopUpdate, cancelDesktopUpdate, forceQuitOtherDesktopClients,
+  inspectDesktopUpdater, prepareDesktopUpdate, inspectDesktopUpdateProgress, runDesktopUpdate,
   type DesktopUpdateDependencies, type DesktopUpdateJob } from '../updates/desktop-update.ts';
 
 /** Only sanitized progress crosses the local process boundary. */
@@ -14,7 +14,7 @@ export async function runDesktopUpdateCommand(args: string[], deps: DesktopUpdat
   stdout: CliWriter): Promise<number> {
   try {
     const [action, ...rest] = args;
-    if (!action || !['inspect', 'prepare', 'apply', 'status', 'cancel', 'ack', 'run'].includes(action)) {
+    if (!action || !['inspect', 'prepare', 'apply', 'status', 'cancel', 'ack', 'run', 'force-quit'].includes(action)) {
       throw new Error('desktop-update-command-invalid');
     }
     const values = new Map<string, string>();
@@ -46,6 +46,7 @@ export async function runDesktopUpdateCommand(args: string[], deps: DesktopUpdat
         if (values.size !== 0) throw new Error('desktop-update-command-invalid');
         result = publicJob(action === 'apply' ? await armDesktopUpdate(deps, id)
           : action === 'run' ? await runDesktopUpdate(deps, id)
+          : action === 'force-quit' ? await forceQuitOtherDesktopClients(deps, id)
           : action === 'cancel' ? cancelDesktopUpdate(deps, id) : await inspectDesktopUpdateProgress(deps, id));
       }
     }

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { posix } from 'node:path';
+import { posix, win32 } from 'node:path';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 import type { DesktopClientHost } from './desktop-client-types.ts';
 
@@ -107,6 +107,16 @@ export function validateDesktopZip(bytes: Uint8Array, host: DesktopClientHost): 
   }
 }
 
+/**
+ * Windows' own bsdtar, by absolute path. A worker started outside the login
+ * session can lack System32 on PATH (seen in the scheduled server runner), and
+ * a PATH lookup could also pick an unrelated `tar.exe` first.
+ */
+export function windowsSystemTar(env: Readonly<Record<string, string | undefined>> = process.env): string {
+  const root = env.SystemRoot ?? env.SYSTEMROOT ?? env.WINDIR ?? env.windir;
+  return root && win32.isAbsolute(root) ? win32.join(root, 'System32', 'tar.exe') : 'tar.exe';
+}
+
 /** ZIP extraction uses each host's existing installer tool; Bun.Archive handles Linux tarballs. */
 export async function extractDesktopArchive(
   archive: string, destination: string, host: DesktopClientHost,
@@ -119,7 +129,7 @@ export async function extractDesktopArchive(
   validateDesktopZip(readFileSync(archive), host);
   const command = host === 'macos-arm64'
     ? ['/usr/bin/ditto', '-x', '-k', archive, destination]
-    : ['tar.exe', '-xf', archive, '-C', destination];
+    : [windowsSystemTar(), '-xf', archive, '-C', destination];
   const child = Bun.spawn(command, { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
   const timer = setTimeout(() => child.kill('SIGTERM'), 60_000);
   try {

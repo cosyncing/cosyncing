@@ -60,6 +60,8 @@ export interface CliMessages {
     forceQuitLabel: string;
     forceQuitHint: string;
     cancelLabel: string;
+    /** After `cosy update`, where no installer copy is recorded but a downloaded copy is enrolled. */
+    standaloneCopy: (root: string) => string;
   };
 }
 
@@ -142,6 +144,7 @@ const DOCTOR_SECTION_ZH: Readonly<Record<DoctorSection['id'], string>> = Object.
 
 /** Fixed doctor sentences and remediations. Dynamic variants are handled immediately below. */
 const ZH_HUMAN_TEXT: Readonly<Record<string, string>> = Object.freeze({
+  'Enable in-app updates again from its Updates screen, or download the new version.': '请在其“更新”页面重新启用应用内更新，或下载新版本。',
   'All detected Codex terminals are attached to the shared server.': '检测到的所有 Codex 终端都已连接共享服务器。',
   'Agent executable coverage cannot be checked until the service environment is repaired.': '修复服务环境后才能检查智能体可执行文件的覆盖情况。',
   'The receipt-owned service environment does not contain a valid PATH.': '收据自有的服务环境不包含有效的 PATH。',
@@ -481,6 +484,12 @@ export function translateDoctorTextToChinese(source: string): string | undefined
   if (durable) return durable;
   const dynamic =
     replaceMatch(source, /^(.*) is present and verified\.$/, (asset) => `${asset} 存在且已验证。`)
+    ?? replaceMatch(source, /^The desktop client at (.*) was installed with the server; cosy update updates it\.$/,
+      (path) => `${path} 处的桌面客户端随服务器一起安装；cosy update 会更新它。`)
+    ?? replaceMatch(source, /^The desktop client downloaded to (.*) is updated from its own Updates screen; cosy update leaves it alone\.$/,
+      (root) => `下载到 ${root} 的桌面客户端通过其自身的“更新”页面更新；cosy update 不会改动它。`)
+    ?? replaceMatch(source, /^The desktop client downloaded to (.*) changed after its in-app updates were enabled\.$/,
+      (root) => `下载到 ${root} 的桌面客户端在启用应用内更新后已被更改。`)
     ?? replaceMatch(source, /^cosyncing could not confirm it manages the Codex daemon: (.*)$/, (detail) => `cosyncing 无法确认它管理此 Codex daemon：${detail}`)
     ?? replaceMatch(source, /^The Codex daemon process ownership is verified \((.*)\)\.$/, (layouts) => `Codex daemon 进程的归属已验证（${layouts}）。`)
     ?? replaceMatch(source, /^Codex auto-review cannot use these non-OpenAI models from the daemon startup catalog: (.*)\.$/, (configurations) => `Codex daemon 的启动模型目录无法用于以下非 OpenAI 配置的自动审查：${configurations}。`)
@@ -659,6 +668,7 @@ const en: CliMessages = {
     forceQuitLabel: 'Force quit the desktop client',
     forceQuitHint: 'ends it immediately',
     cancelLabel: 'Cancel',
+    standaloneCopy: (root) => `Desktop client: the copy downloaded to ${root} is updated from its own Updates screen; cosy update does not replace it.`,
   },
 };
 
@@ -833,6 +843,7 @@ const zhHans: CliMessages = {
     forceQuitLabel: '强制退出桌面客户端',
     forceQuitHint: '立即结束客户端',
     cancelLabel: '取消',
+    standaloneCopy: (root) => `桌面客户端：下载到 ${root} 的副本通过其自身的“更新”页面更新；cosy update 不会替换它。`,
   },
 };
 

@@ -10,6 +10,7 @@ import {
   ensureOwnerOnlyDirectory, inspectOwnerOnlyDirectory, inspectOwnerOnlyFile,
 } from '../security/secure-files.ts';
 import { extractDesktopArchive } from './desktop-client-archive.ts';
+import { fromReleaseSources } from './release-sources.ts';
 import type {
   DesktopClientHost, DesktopClientOutcome, ReleaseDesktopClient,
 } from './desktop-client-types.ts';
@@ -21,6 +22,9 @@ export interface DesktopClientContext {
   arch?: string;
   /** Process and rename seams for deterministic refusal/restoration tests. */
   isRunning?: (path: string) => boolean;
+  /** The pids running from `path`, and ending one of them: seams for the in-app force quit. */
+  processIds?: (path: string) => number[];
+  terminate?: (pid: number, path: string) => void;
   rename?: (from: string, to: string) => void;
   writeReceipt?: (path: string, bytes: Uint8Array | string) => void;
   remove?: (path: string) => void;
@@ -297,6 +301,14 @@ export function desktopClientIsRunning(path: string): boolean {
   return desktopClientProcessIds(path).length > 0;
 }
 
+/**
+ * The recorded client's processes other than `keep`, the app that asked, by the same evidence as the
+ * running check. Throws `desktop-client-process-unknown` when that evidence cannot be read.
+ */
+export function otherDesktopClientProcessIds(path: string, keep: number, context: DesktopClientContext): number[] {
+  return (context.processIds ?? desktopClientProcessIds)(path).filter((pid) => pid !== keep);
+}
+
 /** The pids running the client installed at `path`, by actual executable path. */
 function desktopClientProcessIds(path: string): number[] {
   if (process.platform === 'win32') {
@@ -364,18 +376,22 @@ export type RunningDesktopClientChooser = (
  * Windows ends each only through a handle whose image is inside the client root, so a reused pid is
  * never ended in its place; POSIX sends SIGKILL to pids listed by executable path an instant earlier.
  * Closing is not enough: the window's close button only hides the app in the notification area.
+ * With `keep`, the app that asked (an in-app update) is never ended and the wait is for the others only.
  * Never throws. The running check that follows decides whether the client is gone.
  */
-async function forceQuitDesktopClient(path: string, context: DesktopClientContext): Promise<void> {
+export async function forceQuitDesktopClient(path: string, context: DesktopClientContext, keep?: number): Promise<void> {
   let pids: number[] = [];
-  try { pids = desktopClientProcessIds(path); } catch { /* the running check reports unknown evidence */ }
+  try { pids = (context.processIds ?? desktopClientProcessIds)(path).filter((pid) => pid !== keep); }
+  catch { /* the running check reports unknown evidence */ }
   for (const pid of pids) {
     try {
-      if (process.platform === 'win32') windowsFfi()?.terminateProcessIfImage(pid, (image) => windowsPathWithin(image, path));
+      if (context.terminate) context.terminate(pid, path);
+      else if (process.platform === 'win32') windowsFfi()?.terminateProcessIfImage(pid, (image) => windowsPathWithin(image, path));
       else process.kill(pid, 'SIGKILL');
     } catch { /* already gone, or refused; the running check below decides */ }
   }
-  const running = context.isRunning ?? desktopClientIsRunning;
+  const others = (kept: number) => (candidate: string) => otherDesktopClientProcessIds(candidate, kept, context).length > 0;
+  const running = keep === undefined ? context.isRunning ?? desktopClientIsRunning : others(keep);
   const deadline = Date.now() + 10_000;
   for (;;) {
     try { if (!running(path)) return; } catch { return; }
@@ -434,8 +450,12 @@ export async function stageDesktopClient(options: {
   const stage = mkdtempSync(join(parent, '.cosyncing-client.staging-'));
   ensureOwnerOnlyDirectory(stage);
   try {
-    const bytes = await options.download(row.url, 256 * 1024 * 1024);
-    if (bytes.length !== row.size || digest(bytes) !== row.sha256) throw new Error('desktop-client-digest-mismatch');
+    // Mirror first, then the manifest's URL; each copy must match the signed size and digest.
+    const bytes = await fromReleaseSources(row.url, async (source) => {
+      const copy = await options.download(source, 256 * 1024 * 1024);
+      if (copy.length !== row.size || digest(copy) !== row.sha256) throw new Error('desktop-client-digest-mismatch');
+      return copy;
+    });
     const archive = join(stage, 'client.archive');
     atomicWriteOwnerOnly(archive, bytes);
     const unpack = join(stage, 'unpack'); ensureOwnerOnlyDirectory(unpack);

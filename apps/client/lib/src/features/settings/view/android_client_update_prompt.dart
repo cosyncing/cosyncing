@@ -4,6 +4,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update_prompt_store.dart';
+import 'package:cosyncing_client/src/platform/update/android_update_operation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -40,11 +41,15 @@ class _AndroidClientUpdatePromptState
   @override
   void initState() {
     super.initState();
-    ref.listenManual(
-      androidClientUpdateControllerProvider,
-      (_, next) => unawaited(_offer(next.valueOrNull)),
-      fireImmediately: true,
-    );
+    // Built with the app, so an update the last process left unfinished is
+    // settled at launch rather than when someone opens Updates.
+    ref
+      ..listenManual(androidUpdateOperationProvider, (_, _) {})
+      ..listenManual(
+        androidClientUpdateControllerProvider,
+        (_, next) => unawaited(_offer(next.valueOrNull)),
+        fireImmediately: true,
+      );
   }
 
   Future<void> _offer(AndroidClientUpdateState? update) async {
@@ -194,9 +199,7 @@ class _AndroidClientUpdateDialogState
           FilledButton(
             key: const Key('android-client-update-action'),
             onPressed: () => unawaited(
-              ref
-                  .read(androidClientUpdateControllerProvider.notifier)
-                  .downloadAndInstall(),
+              ref.read(androidUpdateOperationProvider.notifier).start(),
             ),
             child: Text(
               permission

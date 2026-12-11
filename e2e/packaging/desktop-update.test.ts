@@ -16,7 +16,7 @@ import { committedInstallState, writeInstallState } from '../../packages/typescr
 import { acquireInstallationLock } from '../../packages/typescript/broker/src/installation/installation-lock.ts';
 import { atomicWriteJsonOwnerOnly, atomicWriteOwnerOnly, ensureOwnerOnlyDirectory } from '../../packages/typescript/broker/src/security/secure-files.ts';
 import { renderDesktopClientReceipt } from '../../packages/typescript/broker/src/updates/desktop-client.ts';
-import { acknowledgeDesktopUpdate, type DesktopUpdateDependencies } from '../../packages/typescript/broker/src/updates/desktop-update.ts';
+import { acknowledgeDesktopUpdate, RENAME_SETTLE_MS, type DesktopUpdateDependencies } from '../../packages/typescript/broker/src/updates/desktop-update.ts';
 import { releaseManifestForTests } from '../../packages/typescript/broker/src/updates/release-upgrade.ts';
 import { desktopClientAssetName } from '../../packages/typescript/broker/src/updates/desktop-client-types.ts';
 import { feedUpdater, createFakeReleaseFeed, FEED_MANIFEST_URL, FEED_TRUSTED_KEYS, feedSurfaceHash } from '../../packages/typescript/broker/test/helpers/update-release-feed.ts';
@@ -27,7 +27,11 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
-function fixture(options: { startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade?: boolean; metadata?: boolean } = {}) {
+function fixture(options: {
+  startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade?: boolean; metadata?: boolean;
+  /** Official GitHub release URLs, so downloads go to the mirror first; its archive copy is wrong. */
+  official?: boolean;
+} = {}) {
   const root = mkdtempSync(join(tmpdir(), 'cosyncing-desktop-update-')); roots.push(root);
   const home = join(root, '.cosyncing'); ensureOwnerOnlyDirectory(home);
   const appData = join(root, 'custom-data'); ensureOwnerOnlyDirectory(appData);
@@ -62,19 +66,26 @@ function fixture(options: { startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade
       size: 1, sha256: digest('x'), url: 'https://fixture.invalid/broker', provenanceUrl: 'https://fixture.invalid/provenance' },
     ...(options.metadata === false ? {} : { updater: metadata }),
     desktopClients: { 'linux-x64': { name: desktopClientAssetName('linux-x64', '2.0.0'),
-      version: '2.0.0', size: bytes.length, sha256: digest(bytes), url: 'https://fixture.invalid/client.tar.gz' } },
+      version: '2.0.0', size: bytes.length, sha256: digest(bytes), url: options.official
+        ? `https://github.com/cosyncing/cosyncing/releases/download/broker-v2.0.0/${desktopClientAssetName('linux-x64', '2.0.0')}`
+        : 'https://fixture.invalid/client.tar.gz' } },
   });
   const id = randomUUID();
   let oldRunning = true; let newRunning = false; let launches = 0; let downloads = 0;
   let corruptArchive = false;
+  const fetched: string[] = [];
   const deps: DesktopUpdateDependencies = {
     context: { home, env: { HOME: root, XDG_DATA_HOME: appData },
       platform: 'linux', arch: 'x64', isRunning: () => oldRunning || newRunning },
-    applicationPath: bundle, runtimePath: process.execPath, manifestUrl: 'https://fixture.invalid/manifest.json',
+    applicationPath: bundle, runtimePath: process.execPath,
+    ...(options.official ? {} : { manifestUrl: 'https://fixture.invalid/manifest.json' }),
     trustedKeys: { fixture: publicKey.export({ type: 'spki', format: 'pem' }).toString() },
     fetch: (async (input) => {
+      fetched.push(String(input));
       if (String(input).endsWith('manifest.json')) return Response.json(manifest);
-      downloads++; return new Response(corruptArchive ? Buffer.from('tampered') : bytes);
+      downloads++;
+      const mirrored = String(input).startsWith('https://dl.cosyncing.com/');
+      return new Response(corruptArchive || mirrored ? Buffer.from('tampered') : bytes);
     }) as typeof fetch,
     processIdentity: (pid) => pid === 10001 ? oldRunning ? { pid, start: 'old-start', executable } : undefined
       : pid === 10002 ? newRunning ? { pid, start: 'new-start', executable } : undefined
@@ -90,6 +101,11 @@ function fixture(options: { startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade
       if (timeout === 60_000 && (options.startup ?? 'ack') === 'ack') {
         acknowledgeDesktopUpdate(deps, id, 10002, '2.0.0');
       }
+      // A locked tree is re-tried within its bound. Attempts stand in for elapsed time.
+      if (timeout === RENAME_SETTLE_MS) {
+        for (let attempt = 0; attempt < 20; attempt++) if (condition()) return true;
+        return false;
+      }
       return condition();
     },
   };
@@ -104,6 +120,7 @@ function fixture(options: { startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade
     corrupt: () => { corruptArchive = true; },
     stopOld: () => { oldRunning = false; },
     get downloads() { return downloads; },
+    fetched,
     get launches() { return launches; },
     get oldRunning() { return oldRunning; },
   };
@@ -180,6 +197,60 @@ process.exitCode = await runCli(process.argv.slice(2), { buildInfo: ${JSON.strin
     expect(f.launches).toBe(1);
   });
 
+  test('another copy of the install is a question before the app quits; force quit never ends the asking app', async () => {
+    const f = fixture(); await f.prepare();
+    const phase = () => JSON.parse(readFileSync(join(f.home, 'updates', 'desktop', f.id, 'job.json'), 'utf8')).phase;
+    let others = [10003, 10004];
+    const ended: number[] = [];
+    f.deps.context.processIds = () => [10001, ...others];
+    f.deps.context.terminate = (pid) => { ended.push(pid); others = others.filter((other) => other !== pid); };
+    // Refused while the asking app is still open: nothing is spawned, closed or changed.
+    expect(await f.command('apply', f.id)).toEqual({ code: 1, result: { ok: false, detailCode: 'desktop-client-other-instance' } });
+    expect(phase()).toBe('ready');
+    expect(f.oldRunning).toBe(true);
+    // Unreadable evidence is a refusal too, never permission to close the app.
+    f.deps.context.processIds = () => { throw new Error('desktop-client-process-unknown'); };
+    expect((await f.command('apply', f.id)).result.detailCode).toBe('desktop-client-process-unknown');
+    f.deps.context.processIds = () => [10001, ...others];
+    const quit = await f.command('force-quit', f.id);
+    expect(quit.result).toMatchObject({ ok: true, id: f.id, phase: 'ready' });
+    expect(ended).toEqual([10003, 10004]);
+    expect(f.oldRunning).toBe(true);
+    expect((await f.command('run', f.id)).result.phase).toBe('succeeded');
+    expect(readFileSync(f.executable, 'utf8')).toBe('new-client');
+  });
+
+  test('force quit refuses a job bound to an app that is gone, and a copy that comes back', async () => {
+    const f = fixture(); await f.prepare();
+    const ended: number[] = [];
+    // Listed, ended, gone at the wait, back at the final check (a launcher reopened it).
+    let reads = 0;
+    f.deps.context.processIds = () => ++reads === 2 ? [10001] : [10001, 10003];
+    f.deps.context.terminate = (pid) => { ended.push(pid); };
+    expect((await f.command('force-quit', f.id)).result).toEqual({ ok: false, detailCode: 'desktop-client-other-instance' });
+    expect(ended).toEqual([10003]);
+    expect(reads).toBe(3);
+    f.stopOld();
+    // The recorded pid may now belong to anything; the app re-prepares before it may force quit again.
+    expect((await f.command('force-quit', f.id)).result).toEqual({ ok: false, detailCode: 'desktop-update-identity-mismatch' });
+    expect(ended).toEqual([10003]);
+  });
+
+  test('the release is fetched from the mirror first; a wrong mirror copy falls back to GitHub', async () => {
+    const f = fixture({ official: true });
+    const asset = desktopClientAssetName('linux-x64', '2.0.0');
+    expect((await f.prepare()).result.phase).toBe('ready');
+    expect(f.fetched).toEqual([
+      // The reviewed release's own manifest, by tag: the mirror's copy carries the same signature.
+      'https://dl.cosyncing.com/broker-v2.0.0/release-manifest.json',
+      // The mirror's archive does not match the signed digest, so only GitHub's copy is staged.
+      `https://dl.cosyncing.com/broker-v2.0.0/${asset}`,
+      `https://github.com/cosyncing/cosyncing/releases/download/broker-v2.0.0/${asset}`,
+    ]);
+    expect((await f.command('run', f.id)).result.phase).toBe('succeeded');
+    expect(readFileSync(f.executable, 'utf8')).toBe('new-client');
+  });
+
   test('a candidate that crashes restores the prior client and receipt, independently of broker state', async () => {
     const f = fixture({ startup: 'crash' }); await f.prepare();
     expect((await f.command('run', f.id)).result.phase).toBe('rolled_back');
@@ -208,7 +279,9 @@ process.exitCode = await runCli(process.argv.slice(2), { buildInfo: ${JSON.strin
         return exited;
       };
       const result = await f.command('run', f.id);
-      expect(result.result.phase).toBe(unsafe === 'none' ? 'failed' : 'needs_attention');
+      // A copy opened after apply leaves the tree untouched: a failed attempt, and that copy stays the app.
+      expect(result.result.phase).toBe(unsafe === 'none' || unsafe === 'running' ? 'failed' : 'needs_attention');
+      if (unsafe === 'running') expect(result.result.detailCode).toBe('desktop-client-other-instance');
       expect(f.launches).toBe(unsafe === 'none' ? 1 : 0);
       expect(readFileSync(f.executable, 'utf8')).toBe(unsafe === 'content' ? 'changed-client' : 'old-client');
       expect(readFileSync(join(f.home, 'client-receipt'), 'utf8')).toBe(f.receipt);
@@ -239,6 +312,32 @@ process.exitCode = await runCli(process.argv.slice(2), { buildInfo: ${JSON.strin
     try { expect((await busy.command('run', busy.id)).code).toBe(1); }
     finally { lock.release(); }
     expect(readFileSync(busy.executable, 'utf8')).toBe('old-client');
+  });
+
+  test('a client tree locked briefly after exit is swapped once released; a lock that never clears restores the old app', async () => {
+    const busy = (path: string) => Object.assign(new Error(`desktop-update-fixture-locked ${path}`), { code: 'EBUSY' });
+    const brief = fixture(); await brief.prepare();
+    let refusals = 0;
+    brief.deps.context.rename = (from, to) => {
+      // Windows keeps the exited image mapped for a moment; antivirus and Explorer hold handles too.
+      if (from === join(brief.home, 'client') && refusals < 3) { refusals++; throw busy(from); }
+      renameSync(from, to);
+    };
+    expect((await brief.command('run', brief.id)).result.phase).toBe('succeeded');
+    expect(refusals).toBe(3);
+    expect(readFileSync(brief.executable, 'utf8')).toBe('new-client');
+
+    const held = fixture(); await held.prepare();
+    held.deps.context.rename = (from, to) => {
+      if (from === join(held.home, 'client')) throw busy(from);
+      renameSync(from, to);
+    };
+    expect((await held.command('run', held.id)).result.phase).toBe('failed');
+    expect(readFileSync(held.executable, 'utf8')).toBe('old-client');
+    expect(readFileSync(join(held.home, 'client-receipt'), 'utf8')).toBe(held.receipt);
+    expect(existsSync(join(held.home, `.cosyncing-client.retired-${held.id}`))).toBe(false);
+    // Nothing was swapped, so the unchanged stopped app is reopened once.
+    expect(held.launches).toBe(1);
   });
 
   test('cancellation preserves the running installation and cannot be mistaken for a completed update', async () => {
