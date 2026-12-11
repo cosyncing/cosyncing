@@ -12,6 +12,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_pane.da
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
+import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_status_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/overview_quota.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
@@ -62,6 +63,66 @@ workspaceOverviewRosterProvider = Provider.autoDispose<ListSessionsResponse?>((
     complete: state.rosterComplete,
   );
 });
+
+/// Composite roster keys of Overview rows that own a working subagent.
+///
+/// Subagents never appear on Overview themselves; the session that spawned
+/// them owns their work. A background subagent keeps working after its
+/// parent's own turn has ended, so the parent's canonical status reads idle
+/// while the child row carries the work. The roster shows that parent as
+/// Working through its lineage rollup. Overview has to agree, so it lifts
+/// such a parent to Running too.
+///
+/// Only `working` lifts. A subagent's request belongs to its parent agent and
+/// never becomes Home input (see the attention policy). An orphan subagent,
+/// whose parent the roster does not hold, stays off Overview.
+///
+/// Derived once per roster, not on every queue-filter change.
+final AutoDisposeProvider<Set<String>> workspaceOverviewSubagentOwnersProvider =
+    Provider.autoDispose<Set<String>>((ref) {
+      final sessions = ref.watch(workspaceOverviewRosterProvider)?.sessions;
+      if (sessions == null ||
+          !sessions.any(
+            (session) =>
+                session.origin == SessionOrigin.subagent &&
+                session.status == SessionStatus.working,
+          )) {
+        return const <String>{};
+      }
+      final lineage = SessionRosterLineage.build(sessions);
+      final owners = <String>{};
+      for (final session in sessions) {
+        if (session.origin != SessionOrigin.subagent ||
+            session.status != SessionStatus.working) {
+          continue;
+        }
+        // The lineage has already cut cycles, so every walk ends at a root.
+        var key = lineage.parentKeyOf(sessionCompositeRosterKey(session));
+        while (key != null) {
+          final ancestor = lineage.sessionForKey(key);
+          if (ancestor == null) break;
+          if (ancestor.origin != SessionOrigin.subagent) {
+            owners.add(key);
+            break;
+          }
+          key = lineage.parentKeyOf(key);
+        }
+      }
+      return owners;
+    });
+
+/// Status Overview counts, filters and shows for a non-subagent [session].
+///
+/// Its canonical status, except that an idle session in [subagentOwners]
+/// reads working. See [workspaceOverviewSubagentOwnersProvider].
+SessionStatus _overviewStatus(
+  SessionInfo session,
+  Set<String> subagentOwners,
+) =>
+    session.status == SessionStatus.idle &&
+        subagentOwners.contains(sessionCompositeRosterKey(session))
+    ? SessionStatus.working
+    : session.status;
 
 /// Unread completion cues use the durable inbox scoped to the exact broker.
 final workspaceUnreadCompletionKeysProvider =
@@ -128,7 +189,10 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
     );
     // Subagents report to their parent. Roster visibility preferences can
     // expose their rows, but Home tracks sessions that need the user's
-    // attention.
+    // attention. A working subagent keeps its idle parent Running.
+    final subagentOwners = ref.watch(workspaceOverviewSubagentOwnersProvider);
+    SessionStatus statusOf(SessionInfo session) =>
+        _overviewStatus(session, subagentOwners);
     final sessions = response?.sessions
         .where((session) => session.origin != SessionOrigin.subagent)
         .toList();
@@ -146,10 +210,10 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
               )
               .toList();
     final knownRunning = sessions
-        ?.where((session) => session.status == SessionStatus.working)
+        ?.where((session) => statusOf(session) == SessionStatus.working)
         .length;
     final knownWaiting = sessions
-        ?.where((session) => session.status == SessionStatus.needsInput)
+        ?.where((session) => statusOf(session) == SessionStatus.needsInput)
         .length;
     // A partial inventory can prove a positive count, but not an empty one.
     final running = response?.complete == false && knownRunning == 0
@@ -163,9 +227,9 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
             ?.where(
               (session) => switch (_filter) {
                 _OverviewFilter.working =>
-                  session.status == SessionStatus.working,
+                  statusOf(session) == SessionStatus.working,
                 _OverviewFilter.input =>
-                  session.status == SessionStatus.needsInput,
+                  statusOf(session) == SessionStatus.needsInput,
                 _OverviewFilter.completions => false,
               },
             )
@@ -374,7 +438,7 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                       _lastPathSegment(cwd),
                     sessionToolLabel(l10n, session.tool),
                   ].join(' · '),
-                  trailing: sessionStatusPill(context, session.status),
+                  trailing: sessionStatusPill(context, statusOf(session)),
                   onTap: () => widget.onOpen(SessionRef.fromSession(session)),
                 ),
               if (showCompletions)

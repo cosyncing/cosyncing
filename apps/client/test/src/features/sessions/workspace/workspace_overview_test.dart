@@ -25,16 +25,21 @@ BrokerProfile _profile(String host) => BrokerProfile(
   createdAt: DateTime(2026),
 );
 
-SessionInfo _session(String id, SessionStatus status, {String? parent}) =>
-    SessionInfo(
-      id: id,
-      nativeId: id,
-      tool: 'claude',
-      title: id,
-      status: status,
-      parentThreadId: parent,
-      attachMode: AttachMode.observe,
-    );
+SessionInfo _session(
+  String id,
+  SessionStatus status, {
+  String? parent,
+  SessionOrigin? origin,
+}) => SessionInfo(
+  id: id,
+  nativeId: id,
+  tool: 'claude',
+  title: id,
+  status: status,
+  parentThreadId: parent,
+  origin: origin,
+  attachMode: AttachMode.observe,
+);
 
 AttentionInboxEntry _completion(
   String id,
@@ -118,6 +123,90 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Working'), findsOneWidget);
     expect(find.text('Needs input'), findsNothing);
+  });
+
+  testWidgets('a working subagent keeps its idle parent Running', (
+    tester,
+  ) async {
+    const subagent = SessionOrigin.subagent;
+    await tester.pumpWidget(
+      host(
+        roster: () => ListSessionsResponse(
+          sessions: [
+            // A background subagent outlives its parent's turn.
+            _session('lead', SessionStatus.idle),
+            _session(
+              'helper',
+              SessionStatus.working,
+              parent: 'lead',
+              origin: subagent,
+            ),
+            // Work two subagent levels down still belongs to the root.
+            _session('nested', SessionStatus.idle),
+            _session(
+              'mid',
+              SessionStatus.idle,
+              parent: 'nested',
+              origin: subagent,
+            ),
+            _session(
+              'deep',
+              SessionStatus.working,
+              parent: 'mid',
+              origin: subagent,
+            ),
+            // A subagent's request belongs to its parent agent: no lift.
+            _session('asker', SessionStatus.idle),
+            _session(
+              'question',
+              SessionStatus.needsInput,
+              parent: 'asker',
+              origin: subagent,
+            ),
+            // A parent's own status is never replaced.
+            _session('busy', SessionStatus.needsInput),
+            _session(
+              'side',
+              SessionStatus.working,
+              parent: 'busy',
+              origin: subagent,
+            ),
+            // No parent in the roster: stays off Home.
+            _session(
+              'orphan',
+              SessionStatus.working,
+              parent: 'missing',
+              origin: subagent,
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Finder count(String kind, String value) => find.descendant(
+      of: find.byKey(Key('workspace-overview-count-$kind')),
+      matching: find.text(value),
+    );
+    expect(count('running', '2'), findsOneWidget);
+    expect(count('waiting', '1'), findsOneWidget);
+    expect(find.text('busy'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('workspace-overview-count-running')));
+    await tester.pumpAndSettle();
+    expect(find.text('lead'), findsOneWidget);
+    expect(find.text('nested'), findsOneWidget);
+    expect(find.text('Working'), findsNWidgets(2));
+    for (final hidden in [
+      'helper',
+      'mid',
+      'deep',
+      'asker',
+      'question',
+      'busy',
+      'side',
+      'orphan',
+    ]) {
+      expect(find.text(hidden), findsNothing, reason: hidden);
+    }
   });
 
   testWidgets(

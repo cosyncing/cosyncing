@@ -148,6 +148,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   of the server or stops working after the server's Bun runtime changes. Once
   the installed app is a build without the sandbox, `cosy update` and the
   installer remove that helper.
+- Home now counts a session as Running while one of its subagents is still
+  working after the session's own turn has ended, such as a Claude Code
+  background agent. The session list already showed it as Working. Subagents
+  still do not appear on Home themselves, and their questions and approvals
+  still belong to the session that started them.
 
 ## 0.10.1 — 2026-12-05
 

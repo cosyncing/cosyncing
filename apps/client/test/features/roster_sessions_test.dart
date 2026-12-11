@@ -1437,17 +1437,21 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('workspace-overview-count-running')),
-            matching: find.text('0'),
+            matching: find.text('1'),
           ),
           findsOneWidget,
-          reason: 'a working child does not become Overview work',
+          reason: 'Overview agrees with the roster: the parent is Running',
         );
+        await app.tapKey('workspace-overview-count-running');
+        Finder onHome(String text) => find.descendant(
+          of: find.byKey(const Key('workspace-overview')),
+          matching: find.text(text),
+        );
+        expect(onHome('Parent work'), findsOneWidget);
         expect(
-          find.descendant(
-            of: find.byKey(const Key('workspace-overview')),
-            matching: find.text('Child one'),
-          ),
+          onHome('Child one'),
           findsNothing,
+          reason: 'the subagent itself never becomes a Home row',
         );
 
         await app.search('Child two');
