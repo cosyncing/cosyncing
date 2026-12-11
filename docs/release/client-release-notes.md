@@ -5,32 +5,52 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-0.10.1 is a bug-fix release. Two of its fixes are in the Android and desktop
-apps: a text selection over inline code is visible again, and on phones the
-model search no longer closes when the keyboard opens. The third is in the
-Server: sessions it starts now use your shell's proxy. Update the app, and
-update the Server with `cosy update`. The web client ships with the Server and
-always matches it.
+0.11.0 brings new agent features to the app's existing screens, and changes
+how updates are fetched. Update the app, and update the Server with
+`cosy update`. The web client ships with the Server and always matches it.
 
 The broker contract revision stays at 35, the minimum accepted client revision
-stays at 17, and Bun stays at 1.4.3. A 0.10.0 client drives a 0.10.1 Server
-unchanged. Standalone desktop apps offer **Download**. For desktops placed by
-the all-in-one installer, quit the app before updating it with `cosy update`.
+stays at 17, and Bun stays at 1.4.3. A 0.10.1 client drives a 0.11.0 Server
+unchanged. Standalone desktop apps still offer **Download**. For desktops
+placed by the all-in-one installer, `cosy update` updates the app too; if the
+app is still running, it now asks whether to retry after you quit it or to
+force quit it.
 
-## What's changed in 0.10.1
+On macOS, the app no longer runs in the App Sandbox. On its first start it
+moves your saved servers, settings, drafts and history out of the sandbox
+container and keeps the container as it was. Paired credentials stay in your
+login keychain; macOS may ask once to allow access to them.
 
-- Selecting text in a message or a rendered Markdown file now highlights inline
-  code, including file names shown as links. In the Files view, inline code
-  shows a slightly darker background instead of blending into the page.
-- On phones, searching a long list of choices, such as the model list when
-  starting a new session, no longer closes the list as soon as the keyboard
-  opens. The list moves above the keyboard and stays next to its field.
-- Sessions started by cosyncing now use the HTTP(S) proxy set in the shell where
-  `cosy setup` or `cosy repair` last ran, while traffic between cosyncing and
-  its agents stays direct. If your shell already sets a proxy, run
-  `cosy repair` once after updating.
+## What's changed in 0.11.0
 
-For the full list, see the [0.10.1 changelog](../CHANGELOG.md#0101--2026-12-05).
+- Agents can do more from the app:
+  - Kimi Code offers Plan mode.
+  - DeepSeek Harness 0.2 takes any file and can fork a session.
+  - Kilo Code shows its tool calls, offers approval modes, takes files, and
+    can fork, export and hand off to its terminal.
+  - Cline, Grok Build and Reasonix take attachments and show their questions
+    as cards. Reasonix can also switch model in an open session.
+  - Antigravity on agy 1.5.27 and newer takes images and files, asks for
+    approvals in the app and can be stopped.
+- OpenCode subagent sessions are listed under the session that started them.
+  More agents now show a context meter, because the model list carries each
+  model's context window.
+- A Claude Code session you drive from the app or sync through the cosyncing
+  mod, and a Codex thread cosyncing creates or opens, can now send you a file
+  that appears on that session only.
+- A Claude Code message sent during a turn no longer stays marked queued after
+  Claude reads it mid-turn.
+- Updates check the download mirror `dl.cosyncing.com` first and fall back to
+  GitHub, with the same signature and digest checks. The Android Updates
+  screen remembers an update across app restarts and says what happened.
+- An HTML file preview keeps what the page saved in `localStorage` across close
+  and reopen.
+- Home counts a session with a working subagent as Running. On a WSL server,
+  a new session in a `\\wsl.localhost` folder starts in its Linux path.
+- On Android, the status bar matches the app's light or dark theme. On
+  Windows, the title bar follows the theme chosen in the app.
+
+For the full list, see the [0.11.0 changelog](../CHANGELOG.md#0110--2026-12-11).
 
 ## Downloads
 

@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.11.0 — 2026-12-11
+
 ### Added
 
 - Antigravity sessions on CLI 1.5.27 and later are driven through the CLI's
