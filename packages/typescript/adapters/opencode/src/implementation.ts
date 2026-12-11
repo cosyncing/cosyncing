@@ -47,8 +47,11 @@ import {
   compareSemanticVersions,
   isOpaqueSessionId,
   isRegularSqliteStoreSync,
+  isWindowsAbsolutePath,
   readRegularFileSync,
   resolveInvocation,
+  windowsPathForWsl,
+  wslDistroName,
 } from '@cosyncing/adapter-api';
 import { mkdirSync, writeFileSync, existsSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { join, basename, extname, dirname, resolve } from 'node:path';
@@ -1317,6 +1320,24 @@ export class OpenCodeAdapter implements AgentBackend {
     }
   }
 
+  /**
+   * `directory` as the serve opens it. Inside WSL with mirrored networking, the serve on
+   * 127.0.0.1 can be a Windows `opencode.exe`, which resolves `/home/me` to `C:\home\me`. A serve
+   * whose `/path` reports a Windows home is sent the Windows form instead (`wslpath -w`'s answer).
+   * Folders the serve itself reports are already in its form and never pass through here.
+   */
+  private async serveDirectory(directory: string): Promise<string> {
+    const distro = wslDistroName();
+    if (!distro || isWindowsAbsolutePath(directory)) return directory;
+    try {
+      const res = await fetch(this.url('/path'), { signal: AbortSignal.timeout(1500) });
+      const home = res.ok ? ((await res.json()) as { home?: unknown })?.home : undefined;
+      return typeof home === 'string' && isWindowsAbsolutePath(home) ? windowsPathForWsl(directory, distro) : directory;
+    } catch {
+      return directory;
+    }
+  }
+
   async createSession(opts: {
     directory?: string;
     title?: string;
@@ -1325,7 +1346,8 @@ export class OpenCodeAdapter implements AgentBackend {
     const binding = await this.resolveBinding();
     if (binding.generation === 2) return this.v2.create(opts);
     if (binding.generation === 'none') this.unavailable(binding);
-    const q = opts.directory ? `?directory=${encodeURIComponent(opts.directory)}` : '';
+    const directory = opts.directory ? await this.serveDirectory(opts.directory) : undefined;
+    const q = directory ? `?directory=${encodeURIComponent(directory)}` : '';
     const body: Record<string, unknown> = {};
     if (opts.title) body.title = opts.title;
     // OpenCode selects models per prompt, not while creating the session.

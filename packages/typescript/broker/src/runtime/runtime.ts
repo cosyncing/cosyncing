@@ -29,7 +29,10 @@ import {
   OwnershipConflictError,
   isSessionCreateTemporarilyUnavailableError,
   isSessionNotFoundError,
+  isWindowsAbsolutePath,
+  posixPathFromWslShare,
   SessionCreateTemporarilyUnavailableError,
+  wslDistroName,
   type AggregatedMachines,
   type AgentMessage,
   type AttachMode,
@@ -2382,10 +2385,27 @@ function createBridgeIdTracker(tool: 'pi' | 'omp', bridge: PiBridgeRegistry) {
 const piBridgeIds = createBridgeIdTracker('pi', piBridge);
 const ompBridgeIds = createBridgeIdTracker('omp', ompBridge);
 
+/** A create directory this broker cannot open as written. Answered 400. */
+class InvalidCreateDirectoryError extends Error {
+  override readonly name = 'InvalidCreateDirectoryError';
+}
+
 function normalizeCreateDirectory(input: unknown): string {
   const raw = typeof input === 'string' ? input.trim() : '';
   if (!raw) return os.homedir();
-  if (raw.includes('\0')) throw new Error('directory contains a NUL byte');
+  if (raw.includes('\0')) throw new InvalidCreateDirectoryError('directory contains a NUL byte');
+  if (process.platform !== 'win32') {
+    // A Windows process (an OpenCode serve reached from WSL) reports this distro's folders as
+    // `\\wsl.localhost\<distro>\…`. POSIX would resolve that under home as a relative name.
+    const distro = wslDistroName();
+    const shared = distro ? posixPathFromWslShare(raw, distro) : undefined;
+    if (shared) return resolve(shared);
+    if (isWindowsAbsolutePath(raw)) {
+      throw new InvalidCreateDirectoryError(distro
+        ? `directory '${raw}' is a Windows path; this server runs in WSL (${distro}) and opens its Linux paths, such as /mnt/c/… for drive C:`
+        : `directory '${raw}' is a Windows path; this server opens ${process.platform === 'darwin' ? 'macOS' : 'Linux'} paths`);
+    }
+  }
   const expanded = raw === '~'
     ? os.homedir()
     : /^~[\\/]/.test(raw)
@@ -7555,6 +7575,7 @@ server = Bun.serve<WsData>({
             503,
           );
         }
+        if (err instanceof InvalidCreateDirectoryError) return json({ error: err.message }, 400);
         if (isSessionCreateTemporarilyUnavailableError(err)) {
           return json({
             error: err.message,

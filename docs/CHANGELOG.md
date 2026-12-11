@@ -135,6 +135,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- On a server running in WSL, a new session in a folder that a Windows program
+  reported as `\\wsl.localhost\<distro>\…` (for example, sessions from a
+  Windows OpenCode) now starts in that folder's Linux path. Before, every agent
+  failed to start there, and OpenCode showed a `FileSystem.realPath` error. Any
+  other Windows path is refused with a message instead of being joined to your
+  home folder. When the OpenCode server that a WSL server reaches runs on
+  Windows, new sessions are now sent the folder path Windows can open.
 - A DeepSeek Harness subagent session listed under its parent now opens,
   read-only. It is read through its parent and cannot be prompted or forked from
   cosyncing.
