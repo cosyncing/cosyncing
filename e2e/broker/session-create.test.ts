@@ -4,7 +4,9 @@
  * and title, a model or mode the agent no longer offers is refused rather than substituted, and the
  * session keeps its app origin, title and model across a broker restart. A create waits for a
  * broker-managed OpenCode serve that is still starting (or restarting) and then creates exactly once,
- * and fails fast with a typed answer when the serve never comes up.
+ * and fails fast with a typed answer when the serve never comes up. Inside WSL, a folder in the
+ * share form a Windows process reports opens as its Linux path, any other Windows path is refused,
+ * and a Windows OpenCode serve is sent the form it can open.
  *
  * Agents are fakes: a `claude` CLI that records each launch, a `cline` CLI that records each call
  * (plus Cline sessions on disk), an OpenCode server the test controls, a compiled `opencode` whose
@@ -280,6 +282,73 @@ describe('creating a session from the app', () => {
       title: 'Title from an older broker',
       projectName: 'Project from an older broker',
     });
+  });
+});
+
+describe('creating a session inside WSL from a folder a Windows process reported', () => {
+  const DISTRO = 'Fixture-Distro';
+  let broker: Broker;
+  let client: BrokerClient;
+  let claude: FakeClaudeCli;
+  let opencode: FakeOpenCodeCatalog;
+  let workspace: string;
+  /** `workspace` as Windows opens it: the share form `wslpath -w` prints. */
+  const share = (): string => `\\\\wsl.localhost\\${DISTRO}${workspace.replaceAll('/', '\\')}`;
+
+  beforeAll(async () => {
+    broker = await startBroker({
+      name: 'create-wsl',
+      setup: (paths) => {
+        workspace = join(paths.home, 'projects', 'wsl-folder');
+        mkdirSync(workspace, { recursive: true });
+        claude = installFakeClaudeCli(paths.bin);
+        // A Windows `opencode.exe` reached over mirrored networking answers with its Windows home.
+        opencode = startFakeOpenCodeCatalog(workspace, { home: 'C:\\fixture-home' });
+      },
+      env: () => ({
+        COSYNCING_CLAUDE_BIN: claude.path,
+        OPENCODE_URL: opencode.url,
+        WSL_DISTRO_NAME: DISTRO,
+      }),
+    });
+    client = broker.client();
+  });
+  afterAll(async () => {
+    client?.closeAll();
+    await broker?.stop();
+    opencode?.stop();
+  });
+
+  test('a share path into this distro opens its Linux folder; another distro or a drive path is refused, not resolved under home', async () => {
+    const created = await client.post('/api/sessions/claude', { directory: share() });
+    expect(created.status).toBe(200);
+    expect(created.body.session.cwd).toBe(workspace);
+    // The older `\\wsl$` spelling, with the distro named in another case, is the same folder.
+    const legacy = share().replace('wsl.localhost', 'wsl$').replace(DISTRO, DISTRO.toLowerCase());
+    expect((await client.post('/api/sessions/claude', { directory: legacy })).body.session.cwd).toBe(workspace);
+
+    const before = opencode.createDirectories.length;
+    for (const directory of [share().replace(DISTRO, 'Other-Distro'), 'C:\\work']) {
+      for (const tool of ['claude', 'opencode']) {
+        const refused = await client.post(`/api/sessions/${tool}`, { directory });
+        expect(refused.status).toBe(400);
+        expect(refused.body.error).toContain('is a Windows path');
+      }
+    }
+    expect(opencode.createDirectories).toHaveLength(before);
+  });
+
+  test('a Windows OpenCode serve is sent the folder in the form it opens, and its own report round-trips', async () => {
+    const created = await client.post('/api/sessions/opencode', { directory: workspace });
+    expect(created.status).toBe(200);
+    expect(opencode.createDirectories.at(-1)).toBe(share());
+    // The serve reports the share form; a new session from that project reaches the same folder.
+    expect(created.body.session.cwd).toBe(share());
+    expect((await client.post('/api/sessions/opencode', { directory: share() })).status).toBe(200);
+    expect(opencode.createDirectories.at(-1)).toBe(share());
+    // A Windows drive mounted in the distro is sent as the drive path.
+    expect((await client.post('/api/sessions/opencode', { directory: '/mnt/c/work/project' })).status).toBe(200);
+    expect(opencode.createDirectories.at(-1)).toBe('C:\\work\\project');
   });
 });
 
