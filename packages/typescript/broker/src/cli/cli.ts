@@ -803,6 +803,14 @@ async function defaultRunUpgrade(options: {
   catch { /* Preserve the installer result; the broker deadline reconciles an unreadable job. */ }
   writeCommandResult(result, options.json, options.stdout, options.stderr);
   if (!options.json) {
+    // No installer copy was recorded, so the result says no client changed; a downloaded copy enrolled for
+    // in-app updates is the reason, and the operator should not go looking for a broken update.
+    if (result.desktopClient?.detailCode === 'desktop-client-unrecorded') {
+      const copy = (await import('../updates/standalone-client-copy.ts')).inspectStandaloneClientCopy(process.env);
+      if (copy?.current) {
+        options.stdout.write(`${cliMessages(persistedCliLanguage()).update.standaloneCopy(copy.root)}\n`);
+      }
+    }
     for (const line of postUpgrade.renderPostUpgradeChecks(result, cliPaint(options.color))) {
       options.stdout.write(`${line}\n`);
     }
@@ -905,6 +913,17 @@ export async function runCli(argv: string[], dependencies: CliDependencies = {})
         stdout.write(`${JSON.stringify({ ok: true })}\n`); return 0;
       } catch {
         stdout.write(`${JSON.stringify({ ok: false, detailCode: 'desktop-update-helper-setup-failed' })}\n`); return 1;
+      }
+    }
+    // Run by the newly installed build after `cosy update`, and by the installer for an unsandboxed app:
+    // refresh an owned bridge while a sandboxed app needs it, retire it once none does.
+    if (args.length === 1 && args[0] === 'refresh-helper') {
+      try {
+        const outcome = await (await import('../updates/desktop-update-bridge.ts')).refreshDesktopBridge(deps);
+        stdout.write(`${JSON.stringify({ ok: true, ...outcome })}\n`); return 0;
+      } catch {
+        stdout.write(`${JSON.stringify({ ok: false, status: 'failed', detailCode: 'desktop-update-helper-refresh-failed' })}\n`);
+        return 1;
       }
     }
     return runDesktopUpdateCommand(args, deps, stdout);

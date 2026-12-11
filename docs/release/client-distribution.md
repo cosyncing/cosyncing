@@ -46,7 +46,29 @@ sufficiently long background interval, without requiring a broker connection.
 They authenticate the exact manifest bytes with the release key pinned in the
 application and in `docs/release/release-public-key.txt`. Linux, macOS, and
 Windows use its accepted semantic version to offer the exact platform download
-in the browser; they do not silently replace a running desktop app.
+in the browser. A desktop app replaces itself only through the in-app update
+below, on a host a release supports, after the user confirms; it never does so
+silently.
+
+Native clients read that manifest, Android downloads its APK, and an in-app
+desktop update downloads its archive from the download mirror
+`https://dl.cosyncing.com` first and from the GitHub release second. The broker
+uses the same order for the official release URLs: `cosy update`, the server
+update the app starts, and the installed desktop helper read the release
+manifest, the broker artifact, the web app and the desktop archive from the
+mirror first. The mirror holds a byte-identical copy of each promoted broker
+release under `broker-v<version>/`, plus `latest/release-manifest.json` and its
+`.sig`. It is only a transport: every reader verifies the same signature and
+digests whichever source answered, and any failure there, including a bad
+signature or digest, moves to the next source. The broker also moves on when
+the mirror still serves a release older than the running build, or not the
+release a reviewed update pinned, so a mirror that has not caught up can delay
+discovering a new release but never refuses an update. A release the mirror
+does not hold, such as an unpromoted candidate, is read from GitHub.
+`release-mirror.yml` writes the mirror after promotion. It verifies the
+released assets again, uploads them, moves the `latest/` pointer only when that
+release is GitHub's latest, and reads every copy back through the public
+address. A failed mirror run can be dispatched again for the same tag.
 
 Android additionally requires both semantic version and `versionCode` to
 advance, verifies the downloaded size and digest, then asks Android to confirm
@@ -57,10 +79,48 @@ manifest. Candidate publication also refuses a `versionCode` that does not
 exceed the previous stable APK. The web UI keeps its existing automatic
 same-origin handoff and does not show native-client update controls.
 
+## In-app desktop updates
+
+Each running desktop app works out who owns it before it offers anything:
+
+- **The installer's copy.** `client-receipt` in the broker's state home names
+  this executable and its digest. The installed broker bundle is its helper
+  (its `client-update` command): it stages the reviewed release beside the
+  app while the app keeps running, and after the app quits it swaps the
+  folders, reopens the app and keeps the update only once the new build
+  reports that it started. This copy is also updated by `cosy update`.
+- **A copy the user downloaded.** Nothing is replaced until the user enables
+  in-app updates for that copy on the Updates screen, which records an
+  enrollment receipt in the app's own support directory. The app then downloads
+  and verifies the release itself and hands the swap to a script it ships.
+  Copies in protected or packaged locations, a translocated macOS app and one
+  on a mounted disk image are refused with guidance instead.
+- **Anything else** keeps the download link.
+
+Both paths pin the release the user reviewed, verify the archive against the
+signed manifest's size and digest, and restore the previous version when the
+new one does not report a start and the release allows a downgrade; otherwise
+both copies are kept for recovery. For the installer's copy, the update also
+stops before the app closes when another copy of the same install is running,
+and the user can retry, force quit that copy, or cancel.
+
+A release offers an in-app update only to hosts it advertises: `updater.desktop`
+for the installer's copy and `standaloneUpdater.hosts` for a downloaded copy.
+Release assembly writes a host there only once it is listed in
+`QUALIFIED_DESKTOP_UPDATER_HOSTS` or `QUALIFIED_STANDALONE_CLIENT_HOSTS`, after
+acceptance on real hardware for that host. Both lists are empty today, so every
+desktop app still offers the download link.
+
+The macOS app no longer runs in the App Sandbox. Older sandboxed builds reach
+the helper through a launchd agent that earlier installers set up; `cosy
+update` keeps that agent in step with the broker while the installed app is
+sandboxed and removes it once the installed app is not.
+
 ## Who owns the `latest` pointer
 
 GitHub keeps exactly one `latest` release per repository. Installer-owned brokers
-use `releases/latest/download/release-manifest.json` as their update channel;
+use `releases/latest/download/release-manifest.json` as their update channel
+(read from the mirror's `latest/` copy first);
 npm-owned brokers use their package manager. **Only the broker release may hold that pointer.** A client promotion
 that claims it moves `latest` to a release with no manifest, and every installed
 broker's update check then 404s.

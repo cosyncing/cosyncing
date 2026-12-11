@@ -1,7 +1,13 @@
 import type { DesktopClientHost } from './desktop-client-types.ts';
 import type { BrokerServiceProvider } from '../runtime/service-boundary.ts';
 
-export const DESKTOP_UPDATE_HELPER_VERSION = '1.0.0';
+/**
+ * The installed broker bundle is the bundled client's helper, so a helper fix
+ * reaches a host only through `cosy update`. 1.1.0: canonical Windows path
+ * identity, sharing-violation retry around the swap, absolute System32 tar and
+ * the relaunch environment. Releases require it through `minimumHelperVersion`.
+ */
+export const DESKTOP_UPDATE_HELPER_VERSION = '1.1.0';
 export const DESKTOP_HELPER_RESOURCE_ID = 'desktop-update-helper';
 
 /**
@@ -15,3 +21,45 @@ export const QUALIFIED_DESKTOP_UPDATER_HOSTS: readonly DesktopClientHost[] = [];
 /** Native providers require independent handoff, restart and rollback acceptance.
  * Windows uses the isolated signed-upgrade journey in the native Windows suite. */
 export const QUALIFIED_BROKER_UPDATE_PROVIDERS: readonly BrokerServiceProvider[] = ['systemd', 'task-scheduler'];
+
+/**
+ * The standalone client updater (a downloaded ZIP, tar archive or DMG copy that
+ * replaces itself) is a different engine from the bundled helper above: the
+ * app stages the release and a pinned script swaps and relaunches it. A host
+ * is added only once enrollment, replacement, relaunch, failed-start recovery
+ * and every refusal have been accepted on real hardware for that host. Empty:
+ * the signed manifest carries no `standaloneUpdater` key and every standalone
+ * copy keeps download guidance.
+ */
+export const QUALIFIED_STANDALONE_CLIENT_HOSTS: readonly DesktopClientHost[] = [];
+/** Format of the standalone helper scripts the client ships (apps/client/assets/updater). */
+export const STANDALONE_CLIENT_HELPER_VERSION = '1.0.0';
+export const STANDALONE_UPDATER_CAPABILITIES = ['replace', 'relaunch', 'rollback'] as const;
+
+/**
+ * The signed advertisement for standalone self-update.
+ *
+ * A top-level manifest key on purpose. `parseManifest` rebuilds the `updater`
+ * block field by field before the canonical signature check, so a key added
+ * inside `updater` (or a new capability string there) would fail signature
+ * verification on every deployed broker. Unknown top-level keys stay in the
+ * signed payload untouched; the installers' digest walk ignores this key
+ * because it holds no `name` or `sha256`.
+ */
+export interface StandaloneUpdaterAdvertisement {
+  schemaVersion: 1;
+  minimumHelperVersion: string;
+  hosts: Partial<Record<DesktopClientHost, { capabilities: Array<(typeof STANDALONE_UPDATER_CAPABILITIES)[number]> }>>;
+}
+
+/** The key to sign into a release for `hosts`, or nothing while no host is qualified. */
+export function standaloneUpdaterAdvertisement(
+  hosts: readonly DesktopClientHost[],
+): StandaloneUpdaterAdvertisement | undefined {
+  if (hosts.length === 0) return undefined;
+  return {
+    schemaVersion: 1,
+    minimumHelperVersion: STANDALONE_CLIENT_HELPER_VERSION,
+    hosts: Object.fromEntries(hosts.map((host) => [host, { capabilities: [...STANDALONE_UPDATER_CAPABILITIES] }])),
+  };
+}

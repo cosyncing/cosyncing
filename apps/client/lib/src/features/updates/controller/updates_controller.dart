@@ -154,6 +154,29 @@ class UpdatesState {
       return comparison != null && comparison >= 0;
     }
 
+    final newer =
+        compareStableReleaseVersions(
+          manifest?['version'] as String? ?? '',
+          local!['version'] as String? ?? '',
+        ) ==
+        1;
+    if (local!['channel'] == 'standalone') {
+      // A downloaded copy installs only where the signed release advertises
+      // the standalone updater for this host, beside the archive it replaces.
+      final standalone = manifest?['standaloneUpdater'] as Map?;
+      final row = (standalone?['hosts'] as Map?)?[local!['host']] as Map?;
+      final capabilities = row?['capabilities'] as List?;
+      return metadata?['schemaVersion'] == 1 &&
+          metadata?['clientContract'] is Map &&
+          standalone?['schemaVersion'] == 1 &&
+          meetsFloor('helperVersion', standalone?['minimumHelperVersion']) &&
+          capabilities != null &&
+          capabilities.contains('replace') &&
+          capabilities.contains('relaunch') &&
+          capabilities.contains('rollback') &&
+          (manifest?['desktopClients'] as Map?)?[local!['host']] is Map &&
+          newer;
+    }
     return metadata?['schemaVersion'] == 1 &&
         metadata?['clientContract'] is Map &&
         meetsFloor('helperVersion', metadata?['minimumHelperVersion']) &&
@@ -162,12 +185,13 @@ class UpdatesState {
         caps.contains('prepare') &&
         caps.contains('client-replace') &&
         caps.contains('client-relaunch') &&
-        compareStableReleaseVersions(
-              manifest?['version'] as String? ?? '',
-              local!['version'] as String? ?? '',
-            ) ==
-            1;
+        newer;
   }
+
+  /// A downloaded copy that may be enrolled to replace itself.
+  bool get standaloneEnrollable =>
+      localError == 'standalone-enrollment-available' ||
+      localError == 'standalone-receipt-stale';
 
   bool get appNewer =>
       local != null &&
@@ -721,6 +745,15 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
           var job = await _desktopJob(step);
           if (resuming &&
               const ['failed', 'rolled_back'].contains(job['phase'])) {
+            // A refusal only the user can lift (macOS App Management) is
+            // shown once before the retry, or Continue would quit the app
+            // into the same refusal again without saying why.
+            if (job['detailCode'] == 'swap-refused' &&
+                step['refusalShown'] != step['id']) {
+              step['refusalShown'] = step['id'];
+              await _save();
+              throw StateError('swap-refused');
+            }
             final local = await ref.read(localDesktopUpdaterProvider).inspect();
             if (local['version'] != step['from'] ||
                 local['installationId'] != step['installationId']) {
@@ -955,6 +988,62 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
       _publish(_data.copy(working: false, error: _errorCode(error)));
       await _save();
     }
+  }
+
+  /// The user's explicit consent for this downloaded copy to replace itself.
+  /// Every ownership check runs again; a refusal reads like a check result.
+  Future<void> enrollStandalone() async {
+    if (_data.working || _data.checking || _data.unfinished) return;
+    _publish(_data.copy(working: true));
+    try {
+      await ref.read(localDesktopUpdaterProvider).enrollStandalone();
+    } on DesktopUpdaterUnavailable catch (error) {
+      // A refusal is this copy's reason, shown as its own guidance.
+      if (_disposed) return;
+      _publish(_data.copy(working: false, localError: error.detailCode));
+      return;
+    } on Object catch (error) {
+      if (_disposed) return;
+      _publish(_data.copy(working: false, error: _errorCode(error)));
+      return;
+    }
+    if (_disposed) return;
+    _publish(_data.copy(working: false));
+    await refresh();
+  }
+
+  /// The in-app Force quit: ends the other copies of this install that keep
+  /// it in use, never this app, then continues the update. The job is bound
+  /// to this app again first, so a restart cannot make it the one ended.
+  Future<void> forceQuitOtherCopies() async {
+    final operation = _data.operation;
+    if (_data.working || operation == null) return;
+    final step = (operation['steps']! as List)
+        .cast<Map<String, dynamic>>()
+        .where((s) => s['profileId'] == null && s['phase'] != 'succeeded')
+        .firstOrNull;
+    if (step == null) return;
+    _publish(_data.copy(working: true));
+    try {
+      final job = await _desktopJob(step);
+      if (job['phase'] != 'ready') {
+        throw StateError(
+          job['detailCode'] as String? ?? 'update-status-unknown',
+        );
+      }
+      await ref
+          .read(localDesktopUpdaterProvider)
+          .forceQuitOthers(step['id']! as String);
+    } on Object catch (error) {
+      if (_disposed) return;
+      operation['detailCode'] = _errorCode(error);
+      _publish(_data.copy(working: false, error: _errorCode(error)));
+      await _save();
+      return;
+    }
+    if (_disposed) return;
+    _publish(_data.copy(working: false));
+    await continueOperation();
   }
 
   Future<void> permission(

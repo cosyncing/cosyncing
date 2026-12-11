@@ -4,6 +4,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
+import 'package:cosyncing_client/src/platform/update/android_update_operation.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -246,9 +247,7 @@ class _AndroidUpdateRow extends ConsumerWidget {
                   );
                   if (!accepted || !context.mounted) return;
                 }
-                await ref
-                    .read(androidClientUpdateControllerProvider.notifier)
-                    .downloadAndInstall();
+                await ref.read(androidUpdateOperationProvider.notifier).start();
               },
               child: Text(
                 permission

@@ -45,7 +45,9 @@ export function stageBrokerUpdateRunner(deps: BrokerUpdateTriggerDependencies): 
   const root = join(deps.stateHome, 'updates', 'runners', randomUUID());
   ensureOwnerOnlyDirectory(root);
   const application = join(root, 'runner.js'); atomicWriteOwnerOnly(application, bytes);
-  // A reviewed release is fetched by its immutable tag; latest was discovery only.
+  // A reviewed release is fetched by its immutable tag; latest was discovery only. The upgrade reads the
+  // download mirror's copy of the same tag first and falls back to this URL (release-sources.ts); either
+  // copy must carry the release signature and name the pinned release.
   const version = deps.pinnedReleaseId && releaseIdVersion(deps.pinnedReleaseId);
   const manifestUrl = version
     ? `https://github.com/cosyncing/cosyncing/releases/download/broker-v${version}/release-manifest.json`
@@ -59,10 +61,16 @@ export function stageBrokerUpdateRunner(deps: BrokerUpdateTriggerDependencies): 
     return { ...staged, windowsPayloadPath };
   }
   if (deps.service.provider !== 'launchd') return staged;
-  const label = `dev.cosyncing.update.${root.split(/[\\/]/).at(-1)}`;
+  sweepLaunchdUpdateJobs(deps.launchctlPath ?? '/bin/launchctl');
+  const label = `${LAUNCHD_UPDATE_LABEL_PREFIX}${root.split(/[\\/]/).at(-1)}`;
+  // The delegated upgrade runs with the service's own tool search path, as the Windows payload does.
+  // launchd would otherwise start it with /usr/bin:/bin:/usr/sbin:/sbin, and the CLI would discover a
+  // different set of agents than the service it is replacing.
+  const servicePath = process.env.PATH;
   const command = ['/usr/bin/env', `COSYNCING_HOME=${deps.stateHome}`,
     ...(deps.cacheRoot ? [`COSYNCING_CACHE_DIR=${deps.cacheRoot}`] : []),
     ...(deps.userHome ? [`HOME=${deps.userHome}`] : []),
+    ...(servicePath && !/[\0\r\n]/.test(servicePath) ? [`PATH=${servicePath}`] : []),
     deps.runtimePath, application, 'upgrade', '--yes', '--json', '--components', 'broker',
     ...(deps.pinnedReleaseId ? ['--release', deps.pinnedReleaseId] : []),
     ...(deps.preparedJobId ? ['--prepared-job', deps.preparedJobId] : []),
@@ -78,6 +86,42 @@ export function stageBrokerUpdateRunner(deps: BrokerUpdateTriggerDependencies): 
 <key>StandardErrorPath</key><string>${xml(join(root, 'error.log'))}</string>
 </dict></plist>\n`);
   return { ...staged, launchdPlistPath: plist };
+}
+
+/** Labels this product gives its one-shot launchd updater jobs: the prefix plus the runner directory UUID. */
+export const LAUNCHD_UPDATE_LABEL_PREFIX = 'dev.cosyncing.update.';
+
+/**
+ * The updater jobs a new handoff may boot out: this product's, and only those with no running process.
+ *
+ * A one-shot job (`RunAtLoad`, no `KeepAlive`) stays loaded in `gui/<uid>` after it exits until logout,
+ * so without this every in-app server update would leave one more. A job with a pid is still working
+ * and is never touched; neither is any label outside the prefix. Parses `launchctl list`:
+ * `PID<TAB>Status<TAB>Label`, with `-` for a job that is not running.
+ */
+export function staleLaunchdUpdateLabels(list: string): string[] {
+  const labels: string[] = [];
+  for (const line of list.split('\n')) {
+    const [pid, status, label, ...rest] = line.trim().split(/\s+/);
+    if (rest.length || pid !== '-' || status === undefined || label === undefined) continue;
+    const id = label.slice(LAUNCHD_UPDATE_LABEL_PREFIX.length);
+    if (label.startsWith(LAUNCHD_UPDATE_LABEL_PREFIX)
+        && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) labels.push(label);
+  }
+  return labels;
+}
+
+/** Best effort and bounded: a sweep that cannot run leaves the new handoff exactly as it was. */
+function sweepLaunchdUpdateJobs(launchctl: string): void {
+  const uid = process.getuid?.();
+  if (uid === undefined) return;
+  try {
+    const listed = Bun.spawnSync([launchctl, 'list'], { stdout: 'pipe', stderr: 'ignore', timeout: 5_000 });
+    if (listed.exitCode !== 0) return;
+    for (const label of staleLaunchdUpdateLabels(listed.stdout.toString())) {
+      Bun.spawnSync([launchctl, 'bootout', `gui/${uid}/${label}`], { stdout: 'ignore', stderr: 'ignore', timeout: 5_000 });
+    }
+  } catch { /* no launchctl here: nothing was loaded by it either */ }
 }
 
 function windowsPayload(deps: BrokerUpdateTriggerDependencies) {

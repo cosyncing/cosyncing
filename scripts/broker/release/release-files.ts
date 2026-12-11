@@ -28,7 +28,10 @@ import {
   PINNED_BUN_RUNTIME_VERSION,
 } from '../../../packages/typescript/broker/src/runtime/application-identity.ts';
 import { pinnedReleaseBunRuntime } from '../../../packages/typescript/broker/src/updates/bun-runtime-upgrade.ts';
-import { DESKTOP_UPDATE_HELPER_VERSION, QUALIFIED_DESKTOP_UPDATER_HOSTS } from '../../../packages/typescript/broker/src/updates/desktop-updater-support.ts';
+import {
+  DESKTOP_UPDATE_HELPER_VERSION, QUALIFIED_DESKTOP_UPDATER_HOSTS, QUALIFIED_STANDALONE_CLIENT_HOSTS,
+  standaloneUpdaterAdvertisement, type StandaloneUpdaterAdvertisement,
+} from '../../../packages/typescript/broker/src/updates/desktop-updater-support.ts';
 import { CLIENT_MINIMUM_BROKER_CONTRACT_REVISION, UPDATE_MANAGEMENT_CONTRACT_VERSION } from '../../../packages/typescript/protocol/src/index.ts';
 import {
   PUBLISHED_SCHEMA_VERSIONS,
@@ -355,6 +358,11 @@ export interface ReleaseAssemblyOptions {
   /** ECDSA P-256 key pair for the sibling signatures. See {@link P256_PUBLIC_KEY_NAME}. */
   p256PrivateKeyPem: string;
   p256PublicKeyPem: string;
+  /**
+   * Hosts whose standalone self-update this release advertises. Defaults to the qualified list; only
+   * assembly tests pass another, to prove the signed key and its old-reader compatibility.
+   */
+  standaloneClientHosts?: readonly ClientHost[];
 }
 
 export interface ReleaseAssemblyResult {
@@ -935,7 +943,11 @@ export function assembleRelease(options: ReleaseAssemblyOptions): ReleaseAssembl
     options.privateKeyPem,
   );
 
-  const unsigned: Omit<ReleaseManifest, 'signature'> = {
+  const standaloneUpdater = standaloneUpdaterAdvertisement(
+    (options.standaloneClientHosts ?? QUALIFIED_STANDALONE_CLIENT_HOSTS)
+      .filter((host) => clients.some((client) => client.host === host)),
+  );
+  const unsigned: Omit<ReleaseManifest, 'signature'> & { standaloneUpdater?: StandaloneUpdaterAdvertisement } = {
     schemaVersion: 1,
     product: PRODUCT_IDENTITY.productName,
     version: releaseVersion,
@@ -1000,6 +1012,9 @@ export function assembleRelease(options: ReleaseAssemblyOptions): ReleaseAssembl
       url: `${releaseBase}/${androidClient.name}`,
       signerSha256: androidClient.signerSha256,
     },
+    // Top level, never inside `updater`: deployed brokers rebuild that block before verifying the
+    // signature, so a new key there would fail every installed broker's update check.
+    ...(standaloneUpdater ? { standaloneUpdater } : {}),
   };
   const manifest: ReleaseManifest = {
     ...unsigned,

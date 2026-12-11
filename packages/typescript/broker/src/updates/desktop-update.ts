@@ -2,25 +2,44 @@
 import { captureWindowsProcessSnapshot } from '@cosyncing/adapter-api';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync, renameSync, rmSync, statfsSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { acquireInstallationLock } from '../installation/installation-lock.ts';
 import { inspectInstallState } from '../installation/install-state.ts';
 import { atomicWriteJsonOwnerOnly, atomicWriteOwnerOnly,
   createOwnerOnlyFileExclusive, ensureOwnerOnlyDirectory, inspectOwnerOnlyFile } from '../security/secure-files.ts';
 import { assertDesktopClientStopped, assertDesktopClientUnchanged, desktopClientExecutable,
-  expectedDesktopClientPath, inspectDesktopClient, renderDesktopClientReceipt, stageDesktopClient,
+  DesktopClientRunningError, expectedDesktopClientPath, forceQuitDesktopClient, inspectDesktopClient,
+  otherDesktopClientProcessIds, renderDesktopClientReceipt, stageDesktopClient,
   type DesktopClientContext, type DesktopClientReceipt, type PreparedDesktopClient } from './desktop-client.ts';
 import { isReleaseId, releaseIdFromManifest, releaseKeys, verifySignedManifest,
   type ReleaseManifest } from './release-upgrade.ts';
 import { compareReleaseVersions, isSupportedReleaseUpdater, satisfiesMinimum } from './updater-metadata.ts';
+import { fromReleaseSources } from './release-sources.ts';
 import { trustedDesktopHelper } from './desktop-update-bridge.ts';
 
 import { DESKTOP_UPDATE_HELPER_VERSION } from './desktop-updater-support.ts';
 export { DESKTOP_UPDATE_HELPER_VERSION } from './desktop-updater-support.ts';
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TERMINAL = new Set(['succeeded', 'failed', 'rolled_back', 'needs_attention', 'cancelled']);
+/**
+ * What the relaunched app inherits: the session it was started in, never
+ * credentials. The display/session keys keep the same window system, theme and
+ * portals on Linux; the Windows keys are the ones a normal Explorer start has
+ * and a stripped environment silently lacks (shell resolution, profile paths).
+ */
+export const DESKTOP_RELAUNCH_ENVIRONMENT = [
+  'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'XAUTHORITY',
+  'XDG_CURRENT_DESKTOP', 'XDG_SESSION_TYPE', 'XDG_SESSION_DESKTOP', 'DESKTOP_SESSION', 'GDK_BACKEND',
+  'XDG_DATA_DIRS', 'XDG_CONFIG_DIRS', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'COSYNCING_HOME',
+  'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'TZ', 'PATH',
+  'SystemRoot', 'WINDIR', 'SystemDrive', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432',
+  'CommonProgramFiles', 'PATHEXT', 'ComSpec', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME', 'PUBLIC',
+  'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP',
+] as const;
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+/** Bounded retry for a locked client tree; a longer lock fails the update and restores. */
+export const RENAME_SETTLE_MS = 20_000;
 type ProcessIdentity = { pid: number; start: string; executable: string };
 export type DesktopUpdateJob = {
   schemaVersion: 1; id: string; releaseId: string; version: string;
@@ -77,8 +96,25 @@ export function desktopProcessIdentity(pid: number): ProcessIdentity | undefined
 }
 
 function samePath(a: string, b: string): boolean {
-  const normalize = (value: string) => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value);
-  return normalize(a) === normalize(b);
+  if (process.platform !== 'win32') return resolve(a) === resolve(b);
+  // Windows spells one file several ways (8.3 short names, case). When both
+  // exist, the native canonical path is the identity; a path that no longer
+  // exists keeps the lexical, case-folded comparison.
+  try { return realpathSync.native(resolve(a)) === realpathSync.native(resolve(b)); } catch { /* lexical below */ }
+  return resolve(a).toLowerCase() === resolve(b).toLowerCase();
+}
+/** Sharing violations right after an exit (image unmapping, antivirus, Explorer) are transient. */
+const TRANSIENT_RENAME = new Set(['EBUSY', 'EPERM', 'EACCES']);
+async function settledRename(deps: DesktopUpdateDependencies, from: string, to: string): Promise<void> {
+  const rename = deps.context.rename ?? renameSync;
+  let failure: unknown;
+  const moved = await (deps.wait ?? waitUntil)(() => {
+    try { rename(from, to); return true; } catch (error) {
+      if (!TRANSIENT_RENAME.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      failure = error; return false;
+    }
+  }, RENAME_SETTLE_MS);
+  if (!moved) throw failure ?? new Error('desktop-update-swap-locked');
 }
 function identity(deps: DesktopUpdateDependencies, pid: number): ProcessIdentity | undefined {
   return (deps.processIdentity ?? desktopProcessIdentity)(pid);
@@ -208,9 +244,14 @@ export async function prepareDesktopUpdate(deps: DesktopUpdateDependencies,
   const version = /^rel-(\d+\.\d+\.\d+)\+/.exec(request.releaseId)![1]!;
   // Production never resolves latest after review. Fixture feeds may be injected by tests only.
   const url = deps.manifestUrl ?? `https://github.com/cosyncing/cosyncing/releases/download/broker-v${version}/release-manifest.json`;
-  const manifest = verifySignedManifest(JSON.parse(Buffer.from(await download(deps, url, 256 * 1024)).toString()),
-    deps.trustedKeys ?? releaseKeys());
-  if (releaseIdFromManifest(manifest) !== request.releaseId) throw new Error('desktop-update-target-changed');
+  // The release's own manifest, from the mirror first; a copy is used only once its signature verifies
+  // and it names the reviewed release.
+  const manifest = await fromReleaseSources(url, async (source) => {
+    const value = verifySignedManifest(JSON.parse(Buffer.from(await download(deps, source, 256 * 1024)).toString()),
+      deps.trustedKeys ?? releaseKeys());
+    if (releaseIdFromManifest(value) !== request.releaseId) throw new Error('desktop-update-target-changed');
+    return value;
+  });
   const metadata = manifest.updater;
   const platform = metadata && isSupportedReleaseUpdater(metadata) ? metadata.desktop?.[current.receipt.host] : undefined;
   if (!metadata || !isSupportedReleaseUpdater(metadata) || !platform
@@ -232,9 +273,7 @@ export async function prepareDesktopUpdate(deps: DesktopUpdateDependencies,
     installationId: installation(deps), installationGeneration: generation(deps), previous: current.receipt as DesktopClientReceipt,
     previousReceipt: current.receiptBytes!.toString('utf8'), process: executableProcess(deps, request.pid, request.executable),
     manifest, safeDowngrade: metadata.safeDowngrade === true, environment: {} };
-  for (const key of ['DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'XAUTHORITY',
-    'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA',
-    'LANG', 'LC_ALL', 'LC_CTYPE', 'PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP']) {
+  for (const key of DESKTOP_RELAUNCH_ENVIRONMENT) {
     const value = (deps.context.env ?? process.env)[key]; if (value) job.environment[key] = value;
   }
   write(deps, job, 'preparing', 'downloading');
@@ -285,6 +324,11 @@ export async function armDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
   const job = readDesktopUpdate(deps, id);
   if (job.phase !== 'ready') return job;
   assertDesktopClientUnchanged(prepared(job, deps), deps.context, true);
+  // Another copy of this install keeps its tree in use after this app quits. Ask while the asking app
+  // is still open (retry, force quit or cancel) rather than closing it into a refusal.
+  if (otherDesktopClientProcessIds(job.previous.path, job.process.pid, deps.context).length > 0) {
+    throw new Error('desktop-client-other-instance');
+  }
   const state = inspectInstallState(deps.context.home);
   const owned = state.committed && state.state.resources.find((row) => row.id === 'broker-binary');
   const installedRunner = owned && samePath(owned.target, deps.applicationPath)
@@ -302,6 +346,24 @@ export async function armDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
     throw new Error('desktop-update-runner-unavailable');
   }
   return readDesktopUpdate(deps, id);
+}
+
+/**
+ * The in-app "Force quit": end the other copies of the recorded install, never the app the job is bound
+ * to, and only before the commit. The same evidence rules as `cosy update`'s choice; a copy that is
+ * still running afterwards is reported, never ignored.
+ */
+export async function forceQuitOtherDesktopClients(deps: DesktopUpdateDependencies, id: string): Promise<DesktopUpdateJob> {
+  const job = readDesktopUpdate(deps, id);
+  if (job.phase !== 'ready') throw new Error('desktop-update-cannot-force-quit');
+  assertDesktopClientUnchanged(prepared(job, deps), deps.context, true);
+  // A job bound to an app that is gone could name a pid now reused; the asking app re-prepares first.
+  if (!sameProcess(identity(deps, job.process.pid), job.process)) throw new Error('desktop-update-identity-mismatch');
+  await forceQuitDesktopClient(job.previous.path, deps.context, job.process.pid);
+  if (otherDesktopClientProcessIds(job.previous.path, job.process.pid, deps.context).length > 0) {
+    throw new Error('desktop-client-other-instance');
+  }
+  return job;
 }
 
 /** New app calls only after durable storage and the first shell frame are ready. */
@@ -392,8 +454,8 @@ export async function runDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
     assertDesktopClientUnchanged(previous, deps.context);
     write(deps, job, 'replacing', 'swap-started');
     rmSync(oldStage, { recursive: true });
-    renameSync(job.previous.path, retired);
-    renameSync(candidate, job.previous.path);
+    await settledRename(deps, job.previous.path, retired);
+    await settledRename(deps, candidate, job.previous.path);
     const row = job.manifest.desktopClients![job.previous.host]!;
     const receipt: DesktopClientReceipt = { ...job.previous, version: row.version, sha256: row.sha256,
       executableSha256: job.candidateDigest! };
@@ -411,13 +473,17 @@ export async function runDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
     try { rmSync(retired, { recursive: true }); rmSync(job.stage, { recursive: true }); } catch { /* retain inert copies */ }
     return job;
   } catch (error) {
-    const code = error instanceof Error ? error.message : 'desktop-update-failed';
+    // A typed code, never the refusal's prose. After the asking app exited, a running copy of the tree is
+    // another one, opened since apply; during recovery it may be the reopened app itself.
+    const code = error instanceof DesktopClientRunningError
+      ? observedExit ? 'desktop-client-other-instance' : error.detailCode
+      : error instanceof Error ? error.message : 'desktop-update-failed';
     if (existsSync(retired)) {
       try {
         assertDesktopClientStopped(previous, deps.context);
         if (!existsSync(job.previous.path) || job.safeDowngrade) {
           if (existsSync(job.previous.path)) rmSync(job.previous.path, { recursive: true });
-          renameSync(retired, job.previous.path);
+          await settledRename(deps, retired, job.previous.path);
           atomicWriteOwnerOnly(previous.receiptPath, job.previousReceipt);
           launchApp(deps, job);
           return write(deps, job, 'rolled_back', code);
@@ -426,6 +492,8 @@ export async function runDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
       return write(deps, job, 'needs_attention', code);
     }
     if (observedExit && ['waiting-for-exit', 'replacing'].includes(job.phase)) {
+      // Nothing was swapped and a copy of this install is already open: that copy is the app now.
+      if (error instanceof DesktopClientRunningError) return write(deps, job, 'failed', code);
       try {
         // Nothing was swapped. Reopen only the same intact, stopped install,
         // under the original installation identity and mutation lock.

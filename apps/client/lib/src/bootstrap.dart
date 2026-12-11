@@ -4,6 +4,7 @@ import 'dart:developer';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
 import 'package:cosyncing_client/src/platform/startup/browser_context_menu_startup.dart';
 import 'package:cosyncing_client/src/platform/startup/executing_client_build_identity.dart';
+import 'package:cosyncing_client/src/platform/storage/client_storage_location.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -39,6 +40,9 @@ Future<void> bootstrap(Widget Function() builder) async {
       // container, and release builds compile out the SDK assert that guards
       // the resulting double registration. See the web implementation.
       await disableBrowserContextMenuBeforeFirstFrame();
+      // Before any provider opens the database or reads a pairing offer: on
+      // macOS this moves a sandboxed build's data out of its container once.
+      await prepareClientStorage();
       publishExecutingClientBuildIdentity();
       runApp(
         ProviderScope(

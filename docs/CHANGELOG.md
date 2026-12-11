@@ -63,6 +63,33 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   Cline refuses them with that reason. Each Cline model shows its context window
   from Cline's catalog, and sessions written by Cline 3.0.76 are read in
   Observe.
+- Updates remembers an Android update when the app closes: after the system
+  installer is closed without installing, the app is swiped away during the
+  download, or the new version installs, the screen says what happened, and
+  Update tries again.
+- A desktop app downloaded as a ZIP or tar archive can enable in-app updates
+  for that copy from Updates. Once enabled, and once a release supports your
+  platform, the app downloads and verifies the new version, closes, replaces
+  itself and reopens. If the new version does not report that it started, the
+  previous one comes back when the release allows it; otherwise both copies are
+  kept for recovery.
+- The desktop app now tells apart a copy installed together with the server by
+  the one-line installer (updated with the server) from one you downloaded
+  yourself.
+- On macOS, a downloaded copy of the app can enable in-app updates too, once a
+  release supports it. If macOS stops the app from replacing itself, Updates
+  says where to allow it (System Settings › Privacy & Security › App
+  Management).
+- When an in-app desktop update finds another copy of the app still running
+  from the same install, perhaps only in the notification area, Updates now
+  asks before the app closes. **Continue remaining updates** checks again,
+  **Force quit the other copy** ends that copy (never the app you are using),
+  and **Cancel** stops. Like the other in-app desktop updates, this applies
+  once a release supports your platform.
+- `cosy doctor` now says how the desktop app on this computer is updated: with
+  the server by `cosy update`, or from its own Updates screen for a copy you
+  downloaded and enabled for in-app updates. `cosy update` says the same when
+  it leaves such a copy alone.
 
 ### Changed
 
@@ -72,6 +99,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - An OpenCode 1 subagent session that the shared server listed was offered for
   Drive. It is now Observe-only, and its requests are answered from its parent
   session.
+- The macOS app no longer runs in the App Sandbox. On its first start it moves
+  your saved servers, settings, drafts and history out of the sandbox
+  container into `~/Library/Application Support/com.cosyncing.client`, keeps
+  the container as it was, and carries over an installer pairing offer that
+  was still waiting. Paired credentials stay in your login keychain; macOS may
+  ask once to allow access to them.
 - When `cosy update` or the Windows all-in-one installer (`install.ps1`) finds
   the desktop client running, it now asks what to do instead of stopping.
   **Retry** checks again after you quit the app. **Force quit the desktop
@@ -80,6 +113,17 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   English or Simplified Chinese, following the language chosen at setup. Runs
   with `--yes` or `--json`, and installer runs without a console, still stop
   with the same message as before.
+- The Android and desktop apps now check for updates at the download mirror
+  `dl.cosyncing.com` first and fall back to GitHub, and Android downloads its
+  update from the mirror the same way. Updates now reach people whose network
+  blocks or slows GitHub's download servers. Every copy is checked against the
+  same release signature and digests, so the mirror cannot change what gets
+  installed. Apps on 0.10.1 or earlier still fetch their next update from
+  GitHub.
+- `cosy update`, a server update started from the app, and in-app desktop
+  updates now also download from the mirror first and fall back to GitHub,
+  with the same signature and digest checks. A mirror that has not caught up
+  with a new release can delay finding it, but never stops an update.
 
 ### Fixed
 
@@ -94,6 +138,16 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   screens without a top bar, such as the session list and open sessions. On
   Windows, the title bar now also follows a light or dark mode chosen in the
   app, not only the system setting.
+- In-app desktop updates on Windows tolerate the brief file lock right after
+  the app closes, find the system `tar.exe`, and compare install paths that
+  Windows spells two ways.
+- A server update started from the app on macOS keeps the server's own tool
+  search path and removes its finished updater jobs.
+- On macOS, `cosy update` now refreshes the desktop update helper that older,
+  sandboxed builds of the app use, so the helper no longer keeps an old copy
+  of the server or stops working after the server's Bun runtime changes. Once
+  the installed app is a build without the sandbox, `cosy update` and the
+  installer remove that helper.
 
 ## 0.10.1 — 2026-12-05
 
