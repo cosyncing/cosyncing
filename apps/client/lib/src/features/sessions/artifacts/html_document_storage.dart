@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:meta/meta.dart';
 
 /// Settings-table prefix; the next `:`-delimited segment is the
 /// percent-encoded broker scope key, so profile deletion purges these rows.
@@ -99,7 +101,8 @@ final class HtmlDocumentStorageStore {
       }
     } finally {
       // Synchronous with the last check: a later save starts a new drain.
-      _drains.remove(key);
+      // The removed future is this drain's own.
+      unawaited(_drains.remove(key));
     }
   }
 
@@ -158,6 +161,7 @@ final class HtmlDocumentStorageStore {
   }
 }
 
+@immutable
 final class _Binding implements HtmlDocumentStorage {
   _Binding(this.store, this.scope, String document)
     : key =

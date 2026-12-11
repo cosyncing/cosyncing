@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as path;
 
 /// Restrictive CSP for broker-independent HTML preview hardening.
@@ -82,6 +83,7 @@ final RegExp _prologPattern = RegExp(
 /// tagged messages, to the app window on web or to
 /// [interactiveHtmlStorageChannel] natively. The host decides which document
 /// a snapshot belongs to; the artifact supplies only the data.
+@immutable
 final class InteractiveHtmlDocument {
   /// Prepares [source] once per content revision.
   factory InteractiveHtmlDocument(String source) {

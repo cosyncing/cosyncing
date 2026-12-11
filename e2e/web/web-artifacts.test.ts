@@ -292,6 +292,12 @@ describe('delivered files in the web client', () => {
       const close = async (): Promise<void> => {
         await page.getByRole('button', { name: 'Close', exact: true }).last().click();
         await eventually(() => page.frames().length === 1, { what: 'close removes every frame' });
+        // Dismiss the close notice: its own Close button would otherwise be
+        // the last one when the next file is closed.
+        const undo = page.getByRole('button', { name: 'Undo', exact: true });
+        await undo.waitFor();
+        await page.getByRole('button', { name: 'Close', exact: true }).last().click();
+        await undo.waitFor({ state: 'hidden' });
       };
       const expectSaved = async (): Promise<void> => {
         expect(await child().locator('#keys').innerText()).toBe('wc-comment,wc-done');
