@@ -2536,16 +2536,18 @@ export class ClaudeObserveConnection implements SessionConnection {
         this.unknownLineTypes,
         this.peerNames,
       );
+      // The tracker reads the mapped rows BEFORE they go out: it stamps a prompt Claude absorbed into
+      // the running turn with that turn's id (ClaudeRuntimeTracker.feed). The emission order is unchanged.
+      const tasks = this.taskLedger ? this.taskLedger.feed(ln) : [];
+      const runtime = this.runtime ? this.runtime.feed(ln, mapped) : [];
       for (const m of mapped) this.emit(m);
-      if (this.taskLedger) for (const m of this.taskLedger.feed(ln)) this.emit(m); // live TaskCreate/TaskUpdate → panel refresh
-      if (this.runtime) {
-        for (const m of this.runtime.feed(ln, mapped)) {
-          if (m.type === 'run-summary') {
-            if (m.status === 'running') this.emit({ type: 'status', status: 'running' });
-            else if (m.status !== 'cancelled' || m.completedAt !== undefined) this.emit({ type: 'status', status: 'idle' });
-          }
-          this.emit(m);
+      for (const m of tasks) this.emit(m); // live TaskCreate/TaskUpdate → panel refresh
+      for (const m of runtime) {
+        if (m.type === 'run-summary') {
+          if (m.status === 'running') this.emit({ type: 'status', status: 'running' });
+          else if (m.status !== 'cancelled' || m.completedAt !== undefined) this.emit({ type: 'status', status: 'idle' });
         }
+        this.emit(m);
       }
     }
   }
@@ -3473,10 +3475,10 @@ export class ClaudeResumeConnection implements SessionConnection {
   /** USER-ECHO TAIL + FOREIGN-WRITE DETECTION (item-12 follow-up; issue 15a). Drive stdout emits NO
    *  user events at all (probed 2.1.207) — neither for a direct prompt nor for a mid-turn message the
    *  CLI queued and later delivered. The app therefore draws its own optimistic bubble on send, but a
-   *  QUEUED send's dimmed bubble could never clear: the delivery proof exists only as a user line in
-   *  the transcript. This narrow tail polls the live transcript and emits ONLY user-message frames from
-   *  appended lines (everything else — tool results, assistant turns — already arrives via stdout and
-   *  must not double).
+   *  QUEUED send's dimmed bubble could never clear: the delivery proof exists only in the transcript, as
+   *  a user line or, for a prompt absorbed mid-turn, a `queued_command` attachment. This narrow tail
+   *  polls the live transcript and emits ONLY user-message frames from appended lines (everything else —
+   *  tool results, assistant turns — already arrives via stdout and must not double).
    *
    *  Issue 15a gives the same tail a second job: takeover now resumes IN PLACE on a transcript a
    *  terminal may also write, and Claude's JSONL is a parent-linked tree — two writers produce sibling
@@ -3647,14 +3649,25 @@ export class ClaudeResumeConnection implements SessionConnection {
           this.emit(m);
         }
       } else if (ln.type === 'attachment') {
-        this.emitPeerDelivery(ln);
+        // A prompt Claude absorbed into the running turn is delivered by this attachment, never by a
+        // user line (mapAbsorbedDelivery). It gets what a delivering user line gets: the same
+        // foreign-write verdict, its pending row retired, its key re-emitted without `queued`. Its
+        // turn is the one already running. Every other attachment is a peer delivery or nothing.
+        const delivered = mapAbsorbedDelivery(ln, this.queuedSends);
+        if (delivered) {
+          if (!this.demoted && !this.exonerateSubmitted(delivered.text)) this.demoteToObserve();
+          const turnId = this.runtime?.openTurnId();
+          if (turnId) delivered.turnId = turnId;
+          this.retirePendingDriven(delivered);
+          this.emit(delivered);
+        } else this.emitPeerDelivery(ln);
       } else if (ln.type === 'queue-operation') {
         // The CLI's queue sidecar on the live tail, through the SAME mapper the replay uses: a
         // terminal-typed enqueue registers (and shows) its queued bubble, and a `remove` retires the
         // link it names (see retireRemovedSend) so a DROPPED driven prompt cannot lend its key to the
         // next identical prompt — before this the tail ignored the op and the stale link stole the
         // later delivery. The dropped prompt's own row (pendingDriven) is untouched: it stays
-        // honestly queued.
+        // honestly queued. An `absorbed_mid_turn` remove retires nothing: its attachment delivers.
         for (const m of mapLine(ln, this.callMeta, this.seenTokenIds, this.queuedSends, undefined, undefined, undefined, this.peerNames)) this.emit(m);
       } else if (
         !this.demoted && ln.type === 'assistant' && !this.running
@@ -3795,10 +3808,11 @@ export class ClaudeResumeConnection implements SessionConnection {
     this.emit(this.runtime.startLive(id, Date.now(), { continuation: true, background: !peer, provisional: !turnId }));
   }
 
-  /** Retire the pending row a delivered echo just claimed (P1a). mapUser never sets `queued`, so a
-   *  keyed row without the flag IS the delivery. A prompt the CLI dropped instead (content-less
-   *  `remove`, no user line ever) is never retired: its row stays queued in getHistory(), which is the
-   *  honest state — typed, never delivered — and matches how a transcript enqueue behaves on a drop. */
+  /** Retire the pending row a delivered echo just claimed (P1a). Neither mapUser nor mapAbsorbedDelivery
+   *  sets `queued`, so a keyed row without the flag IS the delivery. A prompt the CLI dropped instead
+   *  (content-less `remove`, no user line or attachment ever) is never retired: its row stays queued in
+   *  getHistory(), which is the honest state — typed, never delivered — and matches how a transcript
+   *  enqueue behaves on a drop. */
   private retirePendingDriven(m: AgentMessage): void {
     if (m.type !== 'user-message' || m.queued) return;
     const i = this.pendingDriven.findIndex((p) => p.key === m.key);
@@ -5260,9 +5274,10 @@ function claimBlockOrdinals(state: ClaudeBlockOrdinals | undefined, messageId: s
  *  copy ClaudeResumeConnection.getHistory() makes of the live state: a seeded entry is never retired by a
  *  transcript `remove` (the live tail already applied that op to the live state), and is matched only by a
  *  user line stamped at or after the send it stands for, so an older identical line cannot claim it. */
-/** One pending link from a queued prompt's row key to the transcript user line that will deliver it.
- *  `driven`: minted by THIS connection's sendPrompt (`queued:app:` key; the CLI records no content for
- *  its queue ops). `seeded`: a replay-only copy of a live entry (never retired, fenced by `notBefore`). */
+/** One pending link from a queued prompt's row key to the transcript line that will deliver it (a user
+ *  line, or the `queued_command` attachment of a prompt absorbed mid-turn).
+ *  `driven`: minted by THIS connection's sendPrompt (`queued:app:` key; the CLI's enqueue for it carries
+ *  no content). `seeded`: a replay-only copy of a live entry (never retired, fenced by `notBefore`). */
 export type ClaudeQueuedSendEntry = { text: string; key: string; driven?: true; seeded?: true; notBefore?: number; notBeforeOffset?: number };
 
 /** Byte offset of a parsed transcript line within its file, stamped by parseLinesWithOffsets (history
@@ -5332,7 +5347,11 @@ export function feedQueuedSends(state: ClaudeQueuedSends, ln: any): void {
   if (!ln || typeof ln !== 'object') return;
   if (ln.type === 'queue-operation') {
     if (isRenderableEnqueue(ln)) pushTerminalLink(state, String(ln.content).trim(), queuedSendKey(ln));
-    else if (ln.operation === 'remove') retireRemovedSend(state, ln); // dropped without delivery
+    else if (ln.operation === 'remove') retireRemovedSend(state, ln); // dropped or retracted (an absorbed one is not)
+    return;
+  }
+  if (ln.type === 'attachment' && state.pending.length) {
+    mapAbsorbedDelivery(ln, state); // delivered into the running turn: the link is spent
     return;
   }
   if (ln.type === 'user' && state.pending.length) {
@@ -5342,21 +5361,58 @@ export function feedQueuedSends(state: ClaudeQueuedSends, ln: any): void {
   }
 }
 
+/** The typed prompt a `queued_command` attachment hands into a RUNNING turn, trimmed — the text its
+ *  queued link was registered under — or undefined for the attachment's other carriers: a task
+ *  notification, a peer message ({@link claudePeerMessage} owns those) or harness wrapper text.
+ *
+ *  Claude Code takes a queued prompt between tool calls (from 2.1.280; read up to 2.1.345) by writing
+ *  this attachment beside a `remove` with `reason: 'absorbed_mid_turn'`, and NO `user` line ever
+ *  follows: the attachment is the delivery. The two records come in either order (2.1.307 wrote the
+ *  attachment first, 2.1.312 and 2.1.345 the remove). `prompt` is a string from the terminal and text
+ *  blocks from a Drive send. */
+function claudeAbsorbedPromptText(ln: any): string | undefined {
+  const att = ln?.type === 'attachment' ? ln.attachment : undefined;
+  if (att?.type !== 'queued_command' || att.commandMode === 'task-notification' || att.origin?.kind === 'peer') return undefined;
+  const p = att.prompt;
+  const text = (typeof p === 'string' ? p : Array.isArray(p) ? p.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text ?? '')).join('\n') : '').trim();
+  return text && !isWrapper(text) && !isPeerWrapper(text) ? text : undefined;
+}
+
+/** A queued prompt Claude absorbed into the running turn, delivered: it claims its row's key exactly as a
+ *  delivering user line does ({@link takeQueuedSendKey}: a driven link first, the same replay fences) and
+ *  re-emits that row without `queued`, so the badge clears in place. Nothing is emitted when no row is
+ *  waiting for the text — a coordinator's message to a subagent, or an attachment with no enqueue before
+ *  it, keeps showing nothing. No `turnId` here: the message belongs to the turn already running, which
+ *  only the run tracker knows ({@link ClaudeRuntimeTracker.feed} and the Drive echo tail stamp it). */
+function mapAbsorbedDelivery(ln: any, queuedSends?: ClaudeQueuedSends): Extract<AgentMessage, { type: 'user-message' }> | undefined {
+  if (!queuedSends) return undefined;
+  const text = claudeAbsorbedPromptText(ln);
+  if (text === undefined) return undefined;
+  const sentAt = timestampToMs(ln.timestamp);
+  const key = takeQueuedSendKey(queuedSends, String(ln.uuid ?? ''), text, sentAt, lineOffsetOf(ln));
+  return key === undefined ? undefined : { type: 'user-message', text, key, ...(sentAt !== undefined ? { sentAt } : {}) };
+}
+
 /** Apply a `queue-operation: remove` to the pending links. WHICH entry the CLI dropped is read from the
  *  line, never guessed FIFO — the queue mixes this connection's driven prompts with terminal-typed
  *  enqueues, and a wrong guess unlinks a prompt that is still going to be delivered (its echo then
  *  lands on a uuid key beside the row that stays queued forever). Local corpus, 1,716 removes,
  *  CLI 2.1.107–2.1.238:
+ *  - `reason: 'absorbed_mid_turn'` (2.1.280 onwards): NOT a drop. Claude took the prompt into the
+ *    running turn, and the `queued_command` attachment beside it delivers it
+ *    ({@link mapAbsorbedDelivery}). It carries the text even for a driven prompt (2.1.307, 2.1.345).
+ *    Retiring the link here left the row queued for good. Nothing is retired.
  *  - `content` present: every terminal remove since 2.1.203 carries the retracted text verbatim, and
  *    706/706 matched a pending enqueue exactly. Retire the transcript entry with that text — never a
- *    driven one, for which the CLI writes no content (probed 2.1.207). No match (the enqueue was
- *    harness noise we never registered) retires nothing.
+ *    driven one, whose drop writes no content (probed 2.1.207). No match (the enqueue was harness
+ *    noise we never registered) retires nothing.
  *  - no `content`, a driven entry pending: the CLI dropped a driven prompt at turn end — oldest first.
  *  - no `content`, none driven: a CLI ≤ 2.1.202 retracting a terminal message without recording the
  *    text. 659 of those 1,010 are followed by a re-enqueue (an edit), so the retracted one is the
  *    NEWEST; oldest-first was wrong nine times in ten.
  *  A seeded (replay) copy is never retired: the live tail already applied the op to the live state. */
 function retireRemovedSend(state: ClaudeQueuedSends, ln: any): void {
+  if (ln?.reason === 'absorbed_mid_turn') return;
   const content = typeof ln?.content === 'string' ? ln.content.trim() : '';
   const pending = state.pending;
   let i: number;
@@ -5709,7 +5765,9 @@ export function mapLine(
       return mapUser(ln, callMeta, queuedSends, peerNames);
     case 'attachment': {
       const peer = claudePeerMessage(ln, peerNames);
-      return peer ? [peer] : [];
+      if (peer) return [peer];
+      const delivered = mapAbsorbedDelivery(ln, queuedSends);
+      return delivered ? [delivered] : [];
     }
     case 'system':
       return mapSystem(ln);
@@ -5718,8 +5776,10 @@ export function mapLine(
       // submits it — the CLI can even silently drop it at turn end (verified live 2.1.202: enqueue →
       // remove, no user line, gone from the TUI too). Surface the enqueue as a keyed QUEUED user
       // bubble so the app never loses the user's words; when the real user line lands it takes over
-      // the key (see mapUser) and the queued styling clears in place. A dropped message keeps its
-      // dimmed bubble — honest "typed but never delivered".
+      // the key (see mapUser) and the queued styling clears in place. A prompt Claude absorbs into the
+      // running turn gets no user line: its `queued_command` attachment takes over the key instead
+      // (see mapAbsorbedDelivery). A dropped message keeps its dimmed bubble — honest "typed but
+      // never delivered".
       if (isRenderableEnqueue(ln)) {
         const key = queuedSendKey(ln);
         if (queuedSends) pushTerminalLink(queuedSends, String(ln.content).trim(), key);
@@ -6819,6 +6879,15 @@ export class ClaudeRuntimeTracker {
     // with mapUser's real-prompt gating (isMeta/isWrapper/isCompactSummary/tool_result-only suppression) — do
     // not reimplement that predicate here. If mapUser's filters change, this follows automatically.
     const userMsg = mapped.find((m): m is Extract<AgentMessage, { type: 'user-message' }> => m.type === 'user-message');
+    // A prompt Claude absorbed into the running turn (a `queued_command` attachment, mapAbsorbedDelivery)
+    // opens nothing: the same turn carries on, and treating it as a boundary closed that turn as
+    // cancelled. The row takes the open turn's id instead — the contract's "turn this message belongs
+    // to" — so the client keeps it in place inside that turn, as it keeps a Codex steer. The mapper's
+    // own object is stamped: every caller emits it only after this feed.
+    if (userMsg && ln?.type === 'attachment') {
+      if (this.current && userMsg.turnId === undefined) userMsg.turnId = this.current.turnId;
+      return [];
+    }
     if (userMsg) {
       this.lastClosed = undefined;
       const out = this.current ? this.close('cancelled', undefined) : [];

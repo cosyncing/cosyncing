@@ -135,6 +135,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- A Claude Code message sent while a turn is running no longer stays marked
+  queued after Claude reads it. Claude Code can hand a waiting message to the
+  agent in the middle of a turn, between tool calls, and cosyncing did not
+  recognize that delivery. The message now loses its queued mark and shows as
+  part of the running turn. This applies to messages sent from the app in Take
+  over and to messages typed in the terminal. A Take over session also no
+  longer stays open for a message it has already delivered.
 - An HTML page that saves its state in `localStorage`, such as ticked
   checkboxes and review comments, keeps it when you close and reopen the file,
   switch to Source and back, or reload the app. Rendered previews used to

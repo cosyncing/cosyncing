@@ -1,0 +1,15 @@
+{
+  "provenance": "synthetic, derived from local Claude Code transcripts (2.1.312 terminal and 2.1.307/2.1.345 Drive absorbed_mid_turn records; field sets kept, text replaced)",
+  "description": "a prompt typed while a turn runs and taken INTO that turn: Claude writes a queue-operation remove with reason absorbed_mid_turn and a queued_command attachment, never a user line. The attachment takes over the queued bubble's key, so it clears in place, carries the open run's turnId, and opens no run of its own. History has the remove first (2.1.312, string prompt), the tail the attachment first (2.1.307, text blocks). A queued_command with no enqueue before it shows nothing.",
+  "userTexts": [
+    "Run the build and report.",
+    "Also check the lint output.",
+    "Now run the tests.",
+    "Include the coverage numbers."
+  ],
+  "delivered": [
+    "Also check the lint output.",
+    "Include the coverage numbers."
+  ],
+  "sessionId": "5d1c0a7e-6b2f-4c8e-9a3d-2f7b1e4c6a90"
+}

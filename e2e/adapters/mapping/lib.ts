@@ -27,6 +27,9 @@ export interface CaseMeta {
   userTexts?: string[];
   /** Texts that must replay as exactly one row each (a streamed answer is one row, not one per chunk). */
   oneRow?: string[];
+  /** Prompts queued while a turn ran that the agent then received: in history, live and replay alike, the last
+   *  bubble showing the text is not queued (the queued styling cleared in place). */
+  delivered?: string[];
   /**
    * A product bug this case reproduces. The case runs as `test.failing` (its invariants only, no golden), so it
    * stays red-in-spirit until the product is fixed; then delete this field and generate the golden.
@@ -221,6 +224,15 @@ export function assertInvariants(meta: CaseMeta, streams: Streams, canonicalType
   for (const [id, m] of lastBy([...streams.history, ...streams.live])) {
     if (meta.identitiesMayVanish && !replayLast.has(id)) continue;
     expect(project(m), `tail/history and resync agree on ${id}`).toEqual(project(replayLast.get(id)));
+  }
+
+  // a delivered queued prompt ends delivered wherever it shows, and the resync shows it
+  for (const text of meta.delivered ?? []) {
+    for (const [label, list] of [['history', streams.history], ['live', streams.live], ['replay', streams.replay]] as const) {
+      const rows = list.filter((m) => m.type === 'user-message' && String(m.text ?? '').trim() === text);
+      if (label === 'replay') expect(rows.length, `${JSON.stringify(text)} is in the resync`).toBeGreaterThan(0);
+      if (rows.length > 0) expect(rows.at(-1)!.queued, `${label}: the last ${JSON.stringify(text)} bubble is delivered, not queued`).toBeFalsy();
+    }
   }
 
   // a streamed answer replays as one row

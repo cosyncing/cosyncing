@@ -143,6 +143,70 @@ async function main(): Promise<void> {
     await h.conn.close();
   }
 
+  // ── (b2) a send Claude takes INTO the running turn: delivered by an attachment, never a user line ─
+  // Captured on 2.1.307 and 2.1.345 (Drive, sdk-cli): the content-less enqueue is followed by a `remove`
+  // with `reason: 'absorbed_mid_turn'` that DOES carry the text, and a `queued_command` attachment whose
+  // prompt is text blocks — in either order. No user line follows, so the row used to stay queued for
+  // good and the hub held the session for it.
+  const absorbedLines = (text: string, id: string) => ({
+    remove: { type: 'queue-operation', operation: 'remove', timestamp: nowIso(), content: text, reason: 'absorbed_mid_turn', commandUuid: `cmd-${id}`, deliveryId: `dlv-${id}` },
+    attachment: {
+      parentUuid: null, isSidechain: false, type: 'attachment', uuid: `att-${id}`, timestamp: nowIso(), renderedRole: 'system', entrypoint: 'sdk-cli',
+      attachment: { type: 'queued_command', prompt: [{ type: 'text', text }], source_uuid: `cmd-${id}`, delivery_id: `dlv-${id}`, commandMode: 'prompt', rowSource: 'local', timestamp: nowIso(), hostsOwnTurn: true },
+    },
+  });
+  for (const order of ['remove first (2.1.345)', 'attachment first (2.1.307)'] as const) {
+    const h = newConn();
+    await h.conn.sendPrompt({ text: 'first turn' });
+    const run = (h.msgs as any[]).find((m) => m.type === 'run-summary' && m.status === 'running');
+    h.append(userLine('deliv-first', 'first turn', nowIso()));
+    h.drain();
+    await h.conn.sendPrompt({ text: 'absorbed mid-turn' });
+    const queued = h.um().find((u) => u.text === 'absorbed mid-turn')!;
+    h.append({ type: 'queue-operation', operation: 'enqueue', timestamp: nowIso() }); // driven: no content
+    const { remove, attachment } = absorbedLines('absorbed mid-turn', order.startsWith('remove') ? 'r' : 'a');
+    for (const line of order.startsWith('remove') ? [remove, attachment] : [attachment, remove]) h.append(line);
+    h.drain();
+    const rows = h.um().filter((u) => u.key === queued.key);
+    check(`absorbed, ${order}: the attachment re-emits the queued row's key WITHOUT the flag`,
+      queued.queued === true && rows.length === 2 && rows[1].queued === undefined && rows[1].text === 'absorbed mid-turn', JSON.stringify(h.um()));
+    check(`absorbed, ${order}: the delivery joins the running turn and the connection keeps driving`,
+      !!run && rows[1]?.turnId === run.turnId && (h.conn as any).pendingDriven.length === 0 && (h.conn as any).demoted === false,
+      JSON.stringify({ run, delivered: rows[1] }));
+    const history = await h.history();
+    const users = history.filter((m: any) => m.type === 'user-message') as any[];
+    check(`absorbed, ${order}: history holds each prompt once, under its app key, delivered`,
+      users.length === 2 && users[0].key !== queued.key && users[1].key === queued.key && users.every((u) => u.queued === undefined)
+        && users[1].turnId === 'deliv-first',
+      JSON.stringify(users));
+    check(`absorbed, ${order}: the replay closes no run as cancelled (the turn carried on)`,
+      !history.some((m: any) => m.type === 'run-summary' && m.status === 'cancelled'), JSON.stringify(history.filter((m: any) => m.type === 'run-summary')));
+    await h.conn.close();
+  }
+
+  // ── (b3) the reload race for an absorbed send: the replay meets the attachment before the tail ───
+  {
+    const h = newConn();
+    await h.conn.sendPrompt({ text: 'first turn' });
+    h.append(userLine('deliv-first', 'first turn', nowIso()));
+    await h.conn.sendPrompt({ text: 'absorbed before the tail' });
+    const queued = h.um().find((u) => u.text === 'absorbed before the tail')!;
+    h.append({ type: 'queue-operation', operation: 'enqueue', timestamp: nowIso() });
+    const { remove, attachment } = absorbedLines('absorbed before the tail', 'race');
+    h.append(remove);
+    h.append(attachment);
+    const users = await h.historyUsers(); // getHistory() BEFORE drainUserEcho()
+    check('absorbed race: the replay delivers the row once, under the app key, and retires it',
+      users.length === 2 && users[1].key === queued.key && users[1].queued === undefined
+        && (h.conn as any).pendingDriven.length === 0 && (h.conn as any).queuedSends.pending.length === 0,
+      JSON.stringify(users));
+    h.drain();
+    const rows = h.um().filter((u) => u.key === queued.key);
+    check('absorbed race: the tail then re-emits the SAME key, delivered (an idempotent upsert)',
+      rows.length === 2 && rows[1].queued === undefined && !h.um().some((u) => u.key === 'att-race'), JSON.stringify(h.um()));
+    await h.conn.close();
+  }
+
   // ── (c) a dropped prompt stays queued — honest "typed, never delivered" ──────────────────────────
   {
     const h = newConn();
