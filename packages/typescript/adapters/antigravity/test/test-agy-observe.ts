@@ -33,6 +33,7 @@ import {
   type AgyTrace,
 } from '../src/index.ts';
 import { buildAgyFixtureTree, FIXTURE, jsonl } from './fixtures/tree.ts';
+import { loadAgyAcpCapture } from './fixtures/acp-fake.ts';
 
 const results: Array<{ name: string; ok: boolean }> = [];
 function check(name: string, ok: boolean, detail = ''): void {
@@ -178,14 +179,13 @@ function duplicates(messages: AgentMessage[]): string[] {
   }
 }
 
-// ── 1b. An image attached outside the app replays as agy's note, not an image ──
+// ── 1b. An attached image replays as a file card on the user row ─────────────
 //
 // Captured on agy 1.5.27 through `agy acp` (see the fixture's provenance): agy
 // copies the image into `.user_uploaded/`, lists it under a `media` key on the
-// USER_INPUT row, and names it again in the row's ADDITIONAL_METADATA. The app
-// cannot attach (the stream-json input a Drive writes refuses every non-text
-// block), and an attachment made elsewhere is not turned into a file card here:
-// the user's words stay the bubble, and agy's own note is where the upload shows.
+// USER_INPUT row, and names it again in the row's ADDITIONAL_METADATA. The image
+// becomes one user-side file card under the row. This prompt's file mentions name a
+// workspace file, not the app's inbox, so they stay in the text as agy wrote them.
 {
   const ATTACHMENT = await Bun.file(new URL('./fixtures/agy-1.5.27-attachment.json', import.meta.url)).json() as {
     uploadedMedia: string;
@@ -208,8 +208,67 @@ function duplicates(messages: AgentMessage[]): string[] {
     check('the upload is named in the row\'s context, from agy\'s own metadata',
       context.some((m) => m.name === 'context.injection' && (m.payload.body ?? '').includes(ATTACHMENT.uploadedMedia)),
       JSON.stringify(context).slice(0, 300));
-    check('no file card is invented for an attachment the adapter cannot serve',
-      !history.some((m) => m.type === 'file-artifact'));
+    const userKey = (users[0] as { key?: string } | undefined)?.key;
+    const cards = history.filter((m) => m.type === 'file-artifact') as Array<{
+      path: string; mimeType: string; userMessageKey?: string; artifactKey?: string;
+    }>;
+    check('the row\'s image is one file card under the row, at agy\'s copy',
+      cards.length === 1 && cards[0]!.path === ATTACHMENT.uploadedMedia && cards[0]!.mimeType === 'image/png'
+        && cards[0]!.userMessageKey === userKey && cards[0]!.artifactKey === `${userKey}:attachment:0`,
+      JSON.stringify(cards));
+    check('the row counts its image', (users[0] as { imageCount?: number } | undefined)?.imageCount === 1);
+    check('a mention of a file outside the inbox stays text',
+      users[0]!.text.includes('@[<workspace>/note.txt]'), users[0]!.text.slice(0, 200));
+    await connection.close();
+  } finally {
+    tree.cleanup();
+  }
+}
+
+// ── 1c. Every captured attachment line replays as its typed words plus file cards ──
+//
+// The lines agy 1.5.27 wrote for prompts sent over `agy acp` (`agy-1.5.27-acp.json`,
+// `attachments`): images in `media`, inbox files as `@[<path>]` appended to the request.
+// Read with no Drive, as a second client or a restart reads them.
+{
+  const ACP = await loadAgyAcpCapture();
+  const tree = buildAgyFixtureTree({ withoutSettlement: true });
+  try {
+    const workspace = join(tree.dir, 'ws', 'proj');
+    const lines = ACP.attachments.map((entry, index) => JSON.parse(JSON.stringify({ ...entry.userInput, step_index: index })
+      .replaceAll('<workspace>', workspace).replaceAll('<home>', tree.dir)) as Record<string, unknown>);
+    writeFileSync(tree.transcriptPath, jsonl(lines));
+    const connection = new AgyObserveConnection({
+      roots: tree.roots, conversationId: CONVERSATION, info: infoFor(CONVERSATION), trace: () => {},
+    });
+    const history = await connection.getHistory();
+    const users = history.filter((m) => m.type === 'user-message') as Array<{ key: string; text: string; imageCount?: number }>;
+    const cards = history.filter((m) => m.type === 'file-artifact') as Array<{
+      path: string; name: string; mimeType: string; userMessageKey?: string; artifactKey?: string;
+    }>;
+    check('every captured attachment line replays one user row', users.length === ACP.attachments.length,
+      `${users.length} rows`);
+    for (const [index, entry] of ACP.attachments.entries()) {
+      const row = users[index];
+      const typed = entry.prompt.filter((block) => block.type === 'text').map((block) => String(block.text)).join('').trim();
+      const media = (entry.userInput.media as Array<{ uri: string; mime_type: string }> | undefined) ?? [];
+      const links = entry.prompt.filter((block) => block.type === 'resource_link')
+        .map((block) => decodeURIComponent(String(block.uri).replace('file://<workspace>', workspace)));
+      const own = cards.filter((card) => card.userMessageKey === row?.key);
+      check(`${entry.scenario}: the row shows only what was typed`, row?.text === typed, JSON.stringify(row?.text));
+      check(`${entry.scenario}: images first, then files, each a card keyed in order`,
+        JSON.stringify(own.map((c) => c.path)) === JSON.stringify([...media.map((m) => m.uri.replace('<home>', tree.dir)), ...links])
+          && own.every((c, i) => c.artifactKey === `${row?.key}:attachment:${i}`),
+        JSON.stringify(own.map((c) => c.path)));
+      check(`${entry.scenario}: names and types come from the path and agy's media type`,
+        own.every((c) => c.name === c.path.split('/').at(-1))
+          && own.slice(0, media.length).every((c, i) => c.mimeType === media[i]!.mime_type)
+          && (row?.imageCount ?? 0) === media.length,
+        JSON.stringify(own.map((c) => [c.name, c.mimeType])));
+    }
+    const again = await connection.getHistory();
+    check('a second replay names the same cards',
+      JSON.stringify(again.filter((m) => m.type === 'file-artifact')) === JSON.stringify(cards));
     await connection.close();
   } finally {
     tree.cleanup();

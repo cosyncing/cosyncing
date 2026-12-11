@@ -13,13 +13,16 @@ important problems. Shipped work belongs in the [changelog](../CHANGELOG.md).
 - Test changes that affect installation or platform behavior on packaged
   clients and supported broker hosts.
 
-### Finish Kimi Code and DeepSeek Harness support
+### Finish Kimi Code, DeepSeek Harness and Antigravity support
 
-Both shipped as provisional integrations. What remains before either becomes a
-full support claim:
+All three shipped as provisional integrations. What remains before any becomes
+a full support claim:
 
 - Add the DeepSeek Harness background subscription and its remaining
   presentation work.
+- Verify Antigravity's `agy acp` Drive on macOS and Windows, with an account
+  the CLI offers Auto to, and again on each new CLI version, including how the
+  CLI reports a failed turn.
 - Complete the physical acceptance each one needs on the platforms its claims
   depend on.
 - Keep unsupported functions visibly unavailable instead of approximating them,

@@ -19,31 +19,49 @@
  *     exit-0 trap, and a silent version of it hangs forever.
  *  8. Turn outcome is read from `result`, never from an exit code.
  *
+ * Sections 23–35 are the Drive over `agy acp` (agy 1.5.27+): the same properties on
+ * that transport, plus what only it has (approvals, Stop, attachments, Create).
+ *
  * The real `agy` is never spawned: the child is a scripted fake that speaks the
- * measured wire and records its argv and stdin.
+ * measured wire and records its argv and stdin (stream-json) or every frame (`agy acp`).
  *
  *   bun run packages/typescript/adapters/antigravity/test/test-agy-drive.ts   (exit 0 = all pass)
  */
 export {};
-import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentMessage, SessionInfo } from '@cosyncing/adapter-api';
+import { fileURLToPath } from 'node:url';
+import type { AgentMessage, FileInput, SessionInfo } from '@cosyncing/adapter-api';
+import { PRODUCT_IDENTITY, SessionCreateTemporarilyUnavailableError } from '@cosyncing/adapter-api';
 import {
+  AGY_ACP_DRIVE_MIN_VERSION,
+  AGY_ACP_TURN_FAILURE_PREFIX,
   AGY_CANCELED_STATUS,
   AGY_MAX_STEP_TEXT_BYTES,
   AGY_PROVIDER_ID,
   AGY_STEP_TRUNCATION_NOTE,
+  AgyAcpDriveConnection,
   AgyAdapter,
   AgyDriveConnection,
   AgyLineFramer,
   agyCommandState,
   agyDriveArgs,
+  agyStepKey,
   agyStepStatusForState,
   isTerminalStreamState,
   truncateToUtf8Bytes,
   type AgyTrace,
 } from '../src/index.ts';
 import { buildAgyFixtureTree, FIXTURE, jsonl, writeFakeAgyBinary, type AgyFakeScript } from './fixtures/tree.ts';
+import {
+  loadAgyAcpCapture,
+  writeFakeAgyAcpBinary,
+  type AgyAcpCapturedTurn,
+  type AgyAcpFakeBinary,
+  type AgyAcpFakeScript,
+  type AgyAcpTurnAction,
+} from './fixtures/acp-fake.ts';
 
 /** Verbatim agy 1.5.16/1.5.18 output on modes (AG-4) — see `_provenance` in the file. */
 const MODES_1_5_16 = await Bun.file(new URL('./fixtures/agy-1.5.16-modes.json', import.meta.url)).json() as {
@@ -1349,6 +1367,760 @@ for (const version of ['1.5.16', '1.5.18'] as const) {
       JSON.stringify(rows.map((m) => (m as { text: string }).text)));
   } finally {
     h.cleanup();
+  }
+}
+
+// ══ Drive over `agy acp` (agy 1.5.27+) ═══════════════════════════════════════
+//
+// The child is `fixtures/acp-fake.ts`, which answers from `agy-1.5.27-acp.json`: frames and
+// transcript lines captured from agy 1.5.27 itself. Each turn appends the transcript lines agy
+// wrote for that prompt (re-indexed to follow the fixture tree's steps) and sends the updates and
+// the response agy sent.
+
+const ACP = await loadAgyAcpCapture();
+
+interface AcpHarness {
+  connection: AgyAcpDriveConnection;
+  messages: AgentMessage[];
+  fake: AgyAcpFakeBinary;
+  transcriptPath: string;
+  home: string;
+  workspace: string;
+  inbox: string;
+  dir: string;
+  users(): Array<{ key: string; text: string; queued?: boolean; clientKey?: string; imageCount?: number }>;
+  errors(): string[];
+  notices(): string[];
+  summaries(): Array<{ status: string; turnId: string; userMessageKey?: string; tokens?: Record<string, number> }>;
+  of<T extends AgentMessage['type']>(type: T): Array<Extract<AgentMessage, { type: T }>>;
+  /** The step index the next appended line takes. */
+  nextStep(): number;
+  cleanup(): void;
+}
+
+/** A Drive over the fake, subscribed and replayed the way a client attaches (the replay primes the tail). */
+async function newAcpDrive(
+  script: Partial<AgyAcpFakeScript> = {},
+  options: { mode?: string; model?: string } = {},
+): Promise<AcpHarness> {
+  const tree = buildAgyFixtureTree({ transcriptSteps: 3, withoutSettlement: true });
+  const workspace = join(tree.dir, 'ws', 'proj');
+  const inbox = join(workspace, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox');
+  mkdirSync(inbox, { recursive: true });
+  const fake = writeFakeAgyAcpBinary(join(tree.dir, 'bin'), {
+    capture: ACP,
+    transcriptPath: tree.transcriptPath,
+    home: tree.dir,
+    workspace,
+    ...script,
+  });
+  const info: SessionInfo = {
+    id: CONVERSATION,
+    nativeId: CONVERSATION,
+    tool: 'agy',
+    title: 'Demo Project Review',
+    status: 'idle',
+    attachMode: 'resume',
+    cwd: workspace,
+    ...(options.model ? { currentModel: { providerID: AGY_PROVIDER_ID, modelID: options.model } } : {}),
+  };
+  const connection = new AgyAcpDriveConnection({
+    roots: tree.roots,
+    conversationId: CONVERSATION,
+    info,
+    binary: fake.path,
+    trace: () => {},
+    ...(options.mode !== undefined ? { mode: options.mode } : {}),
+  });
+  const messages: AgentMessage[] = [];
+  connection.subscribe((message) => messages.push(message));
+  await connection.getHistory();
+  const of = <T extends AgentMessage['type']>(type: T) =>
+    messages.filter((m) => m.type === type) as Array<Extract<AgentMessage, { type: T }>>;
+  return {
+    connection,
+    messages,
+    fake,
+    transcriptPath: tree.transcriptPath,
+    home: tree.dir,
+    workspace,
+    inbox,
+    dir: tree.dir,
+    users: () => of('user-message') as never,
+    errors: () => of('error').map((m) => m.message),
+    notices: () => of('notice').map((m) => (m as { message: string }).message),
+    summaries: () => of('run-summary') as never,
+    of,
+    nextStep: () => {
+      const lines = readFileSync(tree.transcriptPath, 'utf8').split('\n').filter((line) => line.trim());
+      return lines.length === 0 ? 0 : Number((JSON.parse(lines[lines.length - 1]!) as { step_index: number }).step_index) + 1;
+    },
+    cleanup: () => {
+      void connection.close();
+      tree.cleanup();
+    },
+  };
+}
+
+/** Captured lines, renumbered to follow the steps already in the fixture transcript. */
+function reindexed(lines: Array<Record<string, unknown>>, start: number): Array<Record<string, unknown>> {
+  return lines.map((line, index) => ({ ...line, step_index: start + index }));
+}
+
+/** A captured turn as the fake plays it: the prompt's line first, as agy writes it, then the rest. */
+function capturedTurn(turn: AgyAcpCapturedTurn, start: number, hold: AgyAcpTurnAction[] = []): AgyAcpTurnAction[] {
+  const [user, ...rest] = reindexed(turn.transcript, start);
+  return [
+    { append: [user!] },
+    ...hold,
+    ...turn.updates.map((update) => ({ update })),
+    ...(rest.length > 0 ? [{ append: rest }] : []),
+    { result: turn.result },
+  ];
+}
+
+/** A text-only prompt's line, from the captured second prompt of `basic` with other words in it. */
+function capturedUserInput(stepIndex: number, text: string): Record<string, unknown> {
+  const template = ACP.userInputTemplate as { content: string };
+  return {
+    ...ACP.userInputTemplate,
+    step_index: stepIndex,
+    content: template.content.replace('<USER_REQUEST>\nhello two\n</USER_REQUEST>', `<USER_REQUEST>\n${text}\n</USER_REQUEST>`),
+  };
+}
+
+function capturedTokens(result: Record<string, unknown>): Record<string, number> {
+  const usage = result.usage as { inputTokens: number; outputTokens: number; cachedReadTokens: number };
+  return { input: usage.inputTokens, output: usage.outputTokens, cacheRead: usage.cachedReadTokens };
+}
+
+// ── 23. [acp] Attach spawns nothing; the first prompt starts `agy acp` and resumes (#3) ──
+{
+  const start = 3;
+  const h = await newAcpDrive({ turns: [capturedTurn(ACP.turn, start), [{ append: [capturedUserInput(start + 2, 'again')] }, { result: ACP.turn.result }]] });
+  try {
+    await h.connection.getHistory();
+    check('[acp] attach and replay start no child', h.fake.launches().length === 0, JSON.stringify(h.fake.launches()));
+
+    await h.connection.sendPrompt({ text: ACP.turn.prompt });
+    await waitFor(() => h.summaries().length === 1);
+    const launches = h.fake.launches();
+    check('[acp] the first prompt starts one `agy acp` child in the session directory',
+      launches.length === 1 && JSON.stringify(launches[0]!.argv) === '["acp"]' && launches[0]!.cwd === h.workspace,
+      JSON.stringify(launches));
+    const methods = h.fake.received().filter((frame) => typeof frame.msg.method === 'string').map((frame) => frame.msg.method);
+    check('[acp] the child is resumed in place, then given its mode, then the prompt',
+      JSON.stringify(methods.slice(0, 4)) === JSON.stringify(['initialize', 'session/resume', 'session/set_mode', 'session/prompt']),
+      methods.join(','));
+    const resume = h.fake.calls('session/resume')[0]?.msg.params as Record<string, unknown> | undefined;
+    check('[acp] session/resume names this conversation and directory, with no MCP servers',
+      resume?.sessionId === CONVERSATION && resume?.cwd === h.workspace && JSON.stringify(resume?.mcpServers) === '[]',
+      JSON.stringify(resume));
+    check('[acp] nothing is replayed through the child (no session/load) and nothing created (no session/new)',
+      h.fake.calls('session/load').length === 0 && h.fake.calls('session/new').length === 0);
+    check('[acp] no model is set when none was chosen', h.fake.calls('session/set_model').length === 0);
+
+    await h.connection.sendPrompt({ text: 'again' });
+    await waitFor(() => h.summaries().length === 2);
+    check('[acp] a later prompt reuses the child', h.fake.launches().length === 1, `${h.fake.launches().length} launches`);
+  } finally {
+    h.cleanup();
+  }
+}
+
+// ── 24. [acp] The queued row is minted at send and claimed by the delivering line (#5) ──
+{
+  const start = 3;
+  const gate = join(tmpdir(), `agy-acp-gate-${process.pid}-24`);
+  const h = await newAcpDrive({ turns: [capturedTurn(ACP.turn, start, [{ awaitFile: gate }])] });
+  try {
+    await h.connection.sendPrompt({ text: ACP.turn.prompt, clientMessageId: 'client-24' });
+    const minted = h.users()[0];
+    check('[acp] an accepted prompt shows at once under a queued key with its client key',
+      minted?.text === ACP.turn.prompt && minted.key.startsWith('queued:agy:') && minted.clientKey === 'client-24',
+      JSON.stringify(minted));
+    const before = await h.connection.getHistory();
+    check('[acp] a replay before delivery keeps the accepted row',
+      before.some((m) => m.type === 'user-message' && (m as { key?: string }).key === minted?.key));
+
+    await waitFor(() => readFileSync(h.transcriptPath, 'utf8').includes(ACP.turn.prompt));
+    await tailed(h);
+    writeFileSync(gate, '');
+    await waitFor(() => h.summaries().length === 1);
+    const after = (await h.connection.getHistory()).filter((m) => m.type === 'user-message'
+      && (m as { text: string }).text === ACP.turn.prompt) as Array<{ key: string; clientKey?: string }>;
+    check('[acp] the delivering line claims the row: one row, the same key and client key',
+      after.length === 1 && after[0]!.key === minted?.key && after[0]!.clientKey === 'client-24',
+      JSON.stringify(after));
+    const live = h.users().filter((u) => u.text === ACP.turn.prompt);
+    check('[acp] the live tail re-emits the row under the minted key, no longer queued (no second row)',
+      new Set(live.map((u) => u.key)).size === 1 && live.at(-1)?.queued === undefined,
+      JSON.stringify(live));
+  } finally {
+    rmSync(gate, { force: true });
+    h.cleanup();
+  }
+}
+
+// ── 25. [acp] The prompt response ends the turn: run-summary, token-count, context meter (#8) ──
+{
+  const start = 3;
+  const h = await newAcpDrive({ turns: [capturedTurn(ACP.turn, start)] });
+  try {
+    await h.connection.sendPrompt({ text: ACP.turn.prompt });
+    await waitFor(() => h.summaries().length === 1 && h.of('status').some((m) => m.status === 'idle'));
+    const summary = h.summaries()[0];
+    const user = h.users()[0];
+    check('[acp] one run-summary, done, keyed by the step that delivered the prompt',
+      summary?.status === 'done' && summary.turnId === agyStepKey(CONVERSATION, start) && summary.userMessageKey === user?.key,
+      JSON.stringify(summary));
+    const tokens = h.of('token-count')[0] as Record<string, unknown> | undefined;
+    const expected = capturedTokens(ACP.turn.result);
+    check('[acp] token-count carries the response\'s input, output and cache-read tokens',
+      tokens?.input === expected.input && tokens?.output === expected.output && tokens?.cacheRead === expected.cacheRead,
+      JSON.stringify(tokens));
+    check('[acp] the run-summary carries the same tokens', JSON.stringify(summary?.tokens) === JSON.stringify(expected),
+      JSON.stringify(summary?.tokens));
+    const usage = ACP.turn.updates.find((u) => u.sessionUpdate === 'usage_update') as { used: number; size: number };
+    const meter = h.of('metadata-update').filter((m) => m.key === 'contextUsage').map((m) => m.value as { used: number; max: number });
+    check('[acp] usage_update feeds the context meter (used of the window size)',
+      meter.some((v) => v.used === usage.used && v.max === usage.size), JSON.stringify(meter));
+    const statuses = h.of('status').map((m) => m.status);
+    check('[acp] status runs, then goes idle when the queue is empty',
+      statuses[0] === 'running' && statuses[statuses.length - 1] === 'idle', statuses.join(','));
+    check('[acp] the reply row comes from the transcript',
+      h.of('model-output').some((m) => String((m as { text?: string }).text).includes('FIXTURE_OK')),
+      h.messages.map((m) => m.type).join(','));
+  } finally {
+    h.cleanup();
+  }
+}
+
+// ── 26. [acp] A prompt sent during a turn waits for it: one response per prompt, in order (#6) ──
+//
+// Sent at once, agy would fold the second prompt into the running turn (MEASURED `concurrent`:
+// the first request ends at once with no usage, the second carries both). The Drive sends it only
+// after the first response.
+{
+  const start = 3;
+  const gate = join(tmpdir(), `agy-acp-gate-${process.pid}-26`);
+  const h = await newAcpDrive({
+    turns: [
+      capturedTurn(ACP.turn, start, [{ awaitFile: gate }]),
+      [{ append: [reindexed([ACP.userInputTemplate], start + 2)[0]!] }, { result: ACP.turn.result }],
+    ],
+  });
+  try {
+    check('[acp] the captured steering shape: a concurrent first prompt ends with no usage',
+      ACP.steering.first.usage === undefined && ACP.steering.second.usage !== undefined);
+    await h.connection.sendPrompt({ text: ACP.turn.prompt });
+    await h.connection.sendPrompt({ text: 'hello two' });
+    await waitFor(() => h.fake.calls('session/prompt').length >= 1);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    check('[acp] the second prompt is not sent while the first turn runs',
+      h.fake.calls('session/prompt').length === 1, `${h.fake.calls('session/prompt').length} prompts sent`);
+    check('[acp] the second row shows as queued', h.users()[1]?.queued === true, JSON.stringify(h.users()));
+    writeFileSync(gate, '');
+    await waitFor(() => h.summaries().length === 2);
+    const prompts = h.fake.calls('session/prompt').map((frame) =>
+      ((frame.msg.params as { prompt: Array<{ text?: string }> }).prompt[0]?.text));
+    check('[acp] the second prompt goes out after the first response, in order',
+      JSON.stringify(prompts) === JSON.stringify([ACP.turn.prompt, 'hello two']), JSON.stringify(prompts));
+    const summaries = h.summaries();
+    check('[acp] each prompt gets its own run-summary, in order, under its own row',
+      summaries.length === 2 && summaries[0]!.userMessageKey === h.users()[0]!.key
+        && summaries[1]!.userMessageKey === h.users()[1]!.key
+        && summaries[0]!.turnId === agyStepKey(CONVERSATION, start)
+        && summaries[1]!.turnId === agyStepKey(CONVERSATION, start + 2),
+      JSON.stringify(summaries));
+    check('[acp] each prompt gets its own token-count', h.of('token-count').length === 2);
+  } finally {
+    rmSync(gate, { force: true });
+    h.cleanup();
+  }
+}
+
+// ── 27. A failed model call is a failed turn, on both transports (#9) ───────
+{
+  const start = 3;
+  const h = await newAcpDrive({ turns: [capturedTurn(ACP.failedTurn, start), capturedTurn(ACP.turn, start + 1)] });
+  try {
+    check('[acp] the captured failure: end_turn, no usage, and agy\'s error chunk',
+      ACP.failedTurn.result.stopReason === 'end_turn' && ACP.failedTurn.result.usage === undefined
+        && ACP.failedTurn.updates.some((u) => String((u.content as { text?: string } | undefined)?.text).includes(AGY_ACP_TURN_FAILURE_PREFIX)));
+    await h.connection.sendPrompt({ text: ACP.failedTurn.prompt });
+    await waitFor(() => h.summaries().length === 1);
+    check('[acp] the turn surfaces as an error carrying agy\'s reason',
+      h.errors().some((e) => e.startsWith('Antigravity reported an error') && e.includes('Error 400')), JSON.stringify(h.errors()));
+    check('[acp] its run-summary is error', h.summaries()[0]?.status === 'error', JSON.stringify(h.summaries()));
+    check('[acp] a failed turn reports no tokens', h.of('token-count').length === 0);
+    await h.connection.sendPrompt({ text: ACP.turn.prompt });
+    await waitFor(() => h.summaries().length === 2);
+    check('[acp] the next prompt runs normally after a failure', h.summaries()[1]?.status === 'done', JSON.stringify(h.summaries()));
+  } finally {
+    h.cleanup();
+  }
+
+  const s = newDrive({ init: INIT_EVENT, defaultTurn: [ACP.failedTurn.streamJsonResult] });
+  try {
+    await s.connection.sendPrompt({ text: ACP.failedTurn.prompt });
+    await waitFor(() => s.messages.some((m) => m.type === 'run-summary'));
+    check('[stream-json] the captured ERROR result surfaces as an error with agy\'s reason',
+      s.errors().some((e) => e.startsWith('Antigravity reported ERROR') && e.includes('Error 400')), JSON.stringify(s.errors()));
+    const summary = s.messages.find((m) => m.type === 'run-summary') as { status?: string } | undefined;
+    check('[stream-json] its run-summary is error', summary?.status === 'error', JSON.stringify(summary));
+  } finally {
+    s.cleanup();
+  }
+}
+
+// ── 28. [acp] A terminal writer takes the conversation: the Drive stops at once (#12) ──
+//
+// The held ACP session never sees a terminal turn and would reuse its step indices (MEASURED
+// `foreign`), so the foreign line ends the Drive before it can write again.
+{
+  const start = 3;
+  const gate = join(tmpdir(), `agy-acp-gate-${process.pid}-28`);
+  const h = await newAcpDrive({ turns: [capturedTurn(ACP.turn, start, [{ awaitFile: gate }])] });
+  try {
+    await h.connection.sendPrompt({ text: ACP.turn.prompt });
+    await waitFor(() => readFileSync(h.transcriptPath, 'utf8').includes(ACP.turn.prompt));
+    await tailed(h);
+    appendFileSync(h.transcriptPath, jsonl([capturedUserInput(h.nextStep(), 'typed in a terminal')]));
+    await waitFor(() => !h.connection.driving && h.summaries().length === 1);
+    check('[acp] a foreign prompt on the tail ends the Drive', h.connection.driving === false);
+    check('[acp] the user is told the conversation was taken over',
+      h.notices().some((n) => /taken over in a terminal/.test(n)), JSON.stringify(h.notices()));
+    check('[acp] the turn in flight is closed cancelled', h.summaries()[0]?.status === 'cancelled', JSON.stringify(h.summaries()));
+    check('[acp] the posture is observing, with takeover offered',
+      h.of('metadata-update').some((m) => JSON.stringify(m.value).includes('"state":"observing"')
+        && JSON.stringify(m.value).includes('"takeoverAvailable":true')));
+    let refused = '';
+    await h.connection.sendPrompt({ text: 'one more' }).catch((error: Error) => { refused = error.message; });
+    check('[acp] a later send is refused before any row', /taken over/.test(refused) && !h.users().some((u) => u.text === 'one more'),
+      refused);
+    check('[acp] the child was sent nothing more', h.fake.calls('session/prompt').length === 1);
+    check('[acp] the foreign prompt stays in the conversation',
+      h.users().some((u) => u.text === 'typed in a terminal'), JSON.stringify(h.users()));
+  } finally {
+    rmSync(gate, { force: true });
+    h.cleanup();
+  }
+}
+
+// ── 29. [acp] The model is applied after every resume and per prompt (#15) ──
+{
+  const ids = ((ACP.sessionNew.models as { availableModels: Array<{ modelId: string }> }).availableModels).map((m) => m.modelId);
+  const chosen = 'gemini-3.8-flash-high';
+  const other = ids.find((id) => id !== chosen && id !== (ACP.sessionResume.models as { currentModelId: string }).currentModelId)!;
+  check('[acp] the captured catalog offers the variant the model-mode capture launched', ids.includes(chosen), ids.join(','));
+  const start = 3;
+  const h = await newAcpDrive({
+    turns: [
+      [{ append: [capturedUserInput(start, 'first')] }, { result: ACP.turn.result }],
+      [{ append: [capturedUserInput(start + 1, 'second')] }, { result: ACP.turn.result }],
+    ],
+  }, { model: chosen });
+  try {
+    await h.connection.sendPrompt({ text: 'first' });
+    await waitFor(() => h.summaries().length === 1);
+    const methods = h.fake.received().map((frame) => frame.msg.method).filter(Boolean);
+    const setModel = h.fake.calls('session/set_model').map((frame) => (frame.msg.params as { modelId: string }).modelId);
+    check('[acp] the session\'s model is set right after resume, before the mode and the prompt',
+      JSON.stringify(methods.slice(1, 4)) === JSON.stringify(['session/resume', 'session/set_model', 'session/set_mode'])
+        && setModel[0] === chosen,
+      `${methods.join(',')} / ${setModel.join(',')}`);
+    check('[acp] the row reports the applied model',
+      h.connection.info.currentModel?.modelID === chosen, JSON.stringify(h.connection.info.currentModel));
+
+    await h.connection.sendPrompt({ text: 'second', model: { providerID: AGY_PROVIDER_ID, modelID: other } });
+    await waitFor(() => h.summaries().length === 2);
+    const order = h.fake.received().map((frame) => frame.msg.method).filter(Boolean);
+    const lastPrompt = order.lastIndexOf('session/prompt');
+    check('[acp] a model chosen with a prompt is set before that prompt, on the same child',
+      order[lastPrompt - 1] === 'session/set_model'
+        && (h.fake.calls('session/set_model').at(-1)?.msg.params as { modelId?: string }).modelId === other
+        && h.fake.launches().length === 1,
+      order.join(','));
+
+    let refused = '';
+    await h.connection.sendPrompt({ text: 'third', model: { providerID: AGY_PROVIDER_ID, modelID: 'no-such-model' } });
+    await waitFor(() => h.summaries().length === 3);
+    refused = h.errors().at(-1) ?? '';
+    check('[acp] a model agy does not offer fails that prompt with agy\'s reason, and it is never sent',
+      refused.includes(ACP.setModelUnknown.message.split(':')[0]!) && h.summaries()[2]?.status === 'error'
+        && h.fake.calls('session/prompt').length === 2,
+      refused);
+    check('[acp] the refused prompt\'s row does not linger as a pending send',
+      !(await h.connection.getHistory()).some((m) => m.type === 'user-message' && (m as { text: string }).text === 'third'
+        && (m as { queued?: boolean }).queued === true));
+  } finally {
+    h.cleanup();
+  }
+}
+
+{
+  // A conversation recorded on a model agy no longer offers: the launch keeps agy's model and says so.
+  const retired = 'gemini-retired-model';
+  const agyDefault = (ACP.sessionResume.models as { currentModelId: string }).currentModelId;
+  const h = await newAcpDrive({
+    turns: [[{ append: [capturedUserInput(3, 'still works')] }, { result: ACP.turn.result }]],
+  }, { model: retired });
+  try {
+    await h.connection.sendPrompt({ text: 'still works' });
+    await waitFor(() => h.summaries().length === 1);
+    check('[acp] a row model agy refuses does not block the prompt',
+      h.summaries()[0]?.status === 'done' && h.fake.calls('session/prompt').length === 1, JSON.stringify(h.summaries()));
+    check('[acp] the session stays on agy\'s model, and the user is told',
+      h.connection.info.currentModel?.modelID === agyDefault
+        && h.notices().some((n) => n.includes(retired) && n.includes(agyDefault)),
+      `${JSON.stringify(h.connection.info.currentModel)} ${JSON.stringify(h.notices())}`);
+  } finally {
+    h.cleanup();
+  }
+}
+
+// ── 30. [acp] Every launch sets the mode; Auto refused runs in Default and says so (#16/#17) ──
+{
+  const start = 3;
+  const plan = await newAcpDrive({
+    turns: [
+      [{ append: [capturedUserInput(start, 'plan it')] }, { result: ACP.turn.result }],
+      [{ append: [capturedUserInput(start + 1, 'now edit')] }, { result: ACP.turn.result }],
+    ],
+  }, { mode: 'plan' });
+  try {
+    await plan.connection.sendPrompt({ text: 'plan it' });
+    await waitFor(() => plan.summaries().length === 1);
+    const modes = () => plan.fake.calls('session/set_mode').map((frame) => (frame.msg.params as { modeId: string }).modeId);
+    check('[acp] the launch sets the mode the conversation was driven in', modes()[0] === 'plan', modes().join(','));
+    check('[acp] currentMode follows agy\'s current_mode_update', plan.connection.info.currentMode === 'plan');
+    await plan.connection.sendPrompt({ text: 'now edit', permissionMode: 'accept-edits' });
+    await waitFor(() => plan.summaries().length === 2);
+    const order = plan.fake.received().map((frame) => frame.msg.method).filter(Boolean);
+    check('[acp] a mode chosen with a prompt is set before that prompt, on the same child',
+      modes().at(-1) === 'accept-edits' && order[order.lastIndexOf('session/prompt') - 1] === 'session/set_mode'
+        && plan.fake.launches().length === 1,
+      `${modes().join(',')} / ${order.join(',')}`);
+    check('[acp] the row reports the new mode', plan.connection.info.currentMode === 'accept-edits');
+  } finally {
+    plan.cleanup();
+  }
+
+  const auto = await newAcpDrive({
+    autoRefused: true,
+    turns: [[{ append: [capturedUserInput(start, 'go')] }, { result: ACP.turn.result }]],
+  }, { mode: 'auto' });
+  try {
+    await auto.connection.sendPrompt({ text: 'go' });
+    await waitFor(() => auto.summaries().length === 1);
+    const modes = auto.fake.calls('session/set_mode').map((frame) => (frame.msg.params as { modeId: string }).modeId);
+    check('[acp] Auto is asked for, and Default set when agy refuses it',
+      JSON.stringify(modes) === JSON.stringify(['auto', 'default']), modes.join(','));
+    check('[acp] the user is told, with agy\'s reason',
+      auto.notices().some((n) => n.includes('Auto') && n.includes(ACP.setModeAutoRefused.message) && n.includes('Default')),
+      JSON.stringify(auto.notices()));
+    check('[acp] currentMode says Default, and the prompt still ran',
+      auto.connection.info.currentMode === 'default' && auto.summaries()[0]?.status === 'done',
+      `${auto.connection.info.currentMode} ${JSON.stringify(auto.summaries())}`);
+  } finally {
+    auto.cleanup();
+  }
+}
+
+// ── 31. Approvals: the approval card over `agy acp`; none over stream-json (#27) ──
+{
+  const start = 3;
+  const turn = ACP.permissionTurn;
+  const { sessionId: _captured, ...request } = turn.request;
+  const permissionPlan = (from: number): AgyAcpTurnAction[] => {
+    const [user, ...rest] = reindexed(turn.transcript, from);
+    return [
+      { append: [user!] },
+      { permission: request },
+      ...turn.updatesAfter.map((update) => ({ update })),
+      { append: rest },
+      { result: turn.result },
+    ];
+  };
+  const h = await newAcpDrive({ turns: [permissionPlan(start), permissionPlan(start + turn.transcript.length)] });
+  try {
+    await h.connection.sendPrompt({ text: turn.prompt });
+    await waitFor(() => h.of('permission-request').length === 1);
+    const card = h.of('permission-request')[0]!;
+    const toolCall = turn.request.toolCall as { toolCallId: string; title: string; name: string };
+    check('[acp] agy\'s request_permission becomes an approval card',
+      card.requestId === toolCall.toolCallId && card.title === toolCall.title && card.toolName === toolCall.name
+        && JSON.stringify(card.options) === '["approve","reject"]',
+      JSON.stringify(card));
+    check('[acp] the card names what agy will run', String(card.detail).includes('echo fixture-cmd'), String(card.detail));
+    check('[acp] a client that attaches while agy waits sees the card',
+      (h.connection.getPending() as Array<{ requestId?: string }>).some((m) => m.requestId === card.requestId));
+    let offered = '';
+    await h.connection.respondPermission(card.requestId, 'approve-session').catch((error: Error) => { offered = error.message; });
+    check('[acp] a decision agy did not offer is refused', /did not offer/.test(offered), offered);
+    await h.connection.respondPermission(card.requestId, 'approve');
+    await waitFor(() => h.summaries().length === 1);
+    const answer = h.fake.received().find((frame) => frame.msg.method === undefined && frame.msg.result !== undefined
+      && JSON.stringify(frame.msg.result).includes('outcome'));
+    check('[acp] approve answers agy with its allow option, as the capture did',
+      JSON.stringify(answer?.msg.result) === JSON.stringify(turn.answer), JSON.stringify(answer?.msg.result));
+    check('[acp] the card closes with the decision',
+      h.of('permission-resolved').some((m) => m.requestId === card.requestId && m.decision === 'approve'));
+    check('[acp] the approved turn completes', h.summaries()[0]?.status === 'done');
+
+    // Unanswered, then stopped: agy is told `cancelled` (a denial) and the card closes.
+    await h.connection.sendPrompt({ text: turn.prompt });
+    await waitFor(() => h.of('permission-request').length === 2);
+    await h.connection.runCommand('stop');
+    await waitFor(() => h.summaries().length === 2);
+    const answers = h.fake.received().filter((frame) => frame.msg.method === undefined && JSON.stringify(frame.msg.result ?? '').includes('outcome'));
+    check('[acp] Stop answers an open approval cancelled',
+      JSON.stringify(answers.at(-1)?.msg.result) === JSON.stringify({ outcome: { outcome: 'cancelled' } }),
+      JSON.stringify(answers.at(-1)?.msg.result));
+    check('[acp] and closes its card as decided elsewhere',
+      h.of('permission-resolved').some((m) => m.decision === 'external'));
+    check('[acp] the stopped turn is cancelled', h.summaries()[1]?.status === 'cancelled', JSON.stringify(h.summaries()));
+  } finally {
+    h.cleanup();
+  }
+
+  const s = newDrive({ init: INIT_EVENT, defaultTurn: [RESULT_OK] });
+  try {
+    let refused = '';
+    await s.connection.respondPermission('any', 'approve').catch((error: Error) => { refused = error.message; });
+    check('[stream-json] approvals are not relayed (headless agy decides by its own policy)',
+      /cannot relay/.test(refused), refused);
+  } finally {
+    s.cleanup();
+  }
+}
+
+// ── 32. Stop: session/cancel over `agy acp`; no Stop over stream-json (#29) ──
+{
+  const start = 3;
+  const h = await newAcpDrive({
+    turns: [
+      [{ append: [capturedUserInput(start, 'long task')] }, { awaitCancel: true }],
+      capturedTurn(ACP.turn, start + 1),
+    ],
+  });
+  try {
+    const idle = await h.connection.runCommand('stop');
+    check('[acp] Stop with no turn running says so', /no turn running/.test(String((idle as { notice?: string })?.notice)),
+      JSON.stringify(idle));
+    await h.connection.sendPrompt({ text: 'long task' });
+    await waitFor(() => h.fake.calls('session/prompt').length === 1);
+    const result = await h.connection.runCommand('stop');
+    check('[acp] Stop is accepted', (result as { notice?: string })?.notice === 'Stop requested.', JSON.stringify(result));
+    await waitFor(() => h.summaries().length === 1);
+    const cancel = h.fake.calls('session/cancel')[0];
+    check('[acp] Stop sends session/cancel for this conversation',
+      (cancel?.msg.params as { sessionId?: string } | undefined)?.sessionId === CONVERSATION && cancel?.msg.id === undefined,
+      JSON.stringify(cancel?.msg));
+    check('[acp] the cancelled response closes the turn cancelled, with no error',
+      h.summaries()[0]?.status === 'cancelled' && h.errors().length === 0,
+      `${JSON.stringify(h.summaries())} ${JSON.stringify(h.errors())}`);
+    await h.connection.sendPrompt({ text: ACP.turn.prompt });
+    await waitFor(() => h.summaries().length === 2);
+    check('[acp] the next prompt runs normally', h.summaries()[1]?.status === 'done' && h.fake.launches().length === 1);
+    let other = '';
+    await h.connection.runCommand('compact').catch((error: Error) => { other = error.message; });
+    check('[acp] other commands are refused as prompt text', /as prompt text/.test(other), other);
+  } finally {
+    h.cleanup();
+  }
+  check('[stream-json] the stream-json Drive has no Stop (the broker answers command-unsupported)',
+    typeof (AgyDriveConnection.prototype as { runCommand?: unknown }).runCommand !== 'function');
+}
+
+// ── 33. [acp] Attachments: sent as captured, claimed, and shown as file cards (#30) ──
+//
+// Each case replays one captured prompt: the test stages the same files in the workspace inbox,
+// sends the prompt the way the broker hands it over (files with their staged path), and the fake
+// appends the line agy wrote for it. `two-links` (a PNG sent as a link) and `raw-uri` (an
+// unencoded URI) are prompts this Drive never sends; their lines are replayed in the observe suite.
+{
+  const SENT = ['attach/text-image-file', 'attach/image-only', 'attach/file-only', 'attach/untrimmed-text',
+    'attach-names/encoded-uri', 'attach-names/percent-uri', 'attach-names/two-images-one-file'];
+  const cases = ACP.attachments.filter((entry) => SENT.includes(entry.scenario));
+  check('[acp] every sent attachment case is in the capture', cases.length === SENT.length, `${cases.length}`);
+  const start = 3;
+  const h = await newAcpDrive({
+    turns: cases.map((entry, index) => [
+      { append: reindexed([entry.userInput], start + index) },
+      { result: entry.result },
+    ]),
+  });
+  try {
+    for (const [index, entry] of cases.entries()) {
+      const text = entry.prompt.filter((block) => block.type === 'text').map((block) => String(block.text)).join('');
+      const files: FileInput[] = [];
+      let image = 0;
+      for (const block of entry.prompt) {
+        if (block.type === 'image') {
+          const name = `image-${++image}.png`;
+          const path = join(h.inbox, name);
+          writeFileSync(path, Buffer.from(String(block.data), 'base64'));
+          files.push({ name, mimeType: String(block.mimeType), brokerPath: path });
+        } else if (block.type === 'resource_link') {
+          const path = fileURLToPath(String(block.uri).replace('<workspace>', h.workspace));
+          writeFileSync(path, 'fixture attachment\n');
+          files.push({ name: String(block.name), mimeType: String(block.mimeType), brokerPath: path });
+        }
+      }
+      const rowsBefore = h.users().length;
+      await h.connection.sendPrompt({ text, files });
+      await waitFor(() => h.summaries().length === index + 1);
+      await tailed(h);
+
+      const sent = h.fake.calls('session/prompt').at(-1)?.msg.params as { prompt: Array<Record<string, unknown>> };
+      const expected = JSON.parse(JSON.stringify(entry.prompt).replaceAll('<workspace>', h.workspace));
+      check(`[acp] ${entry.scenario}: the blocks sent are the captured ones (text as typed, images, then links)`,
+        JSON.stringify(sent.prompt) === JSON.stringify(expected), JSON.stringify(sent.prompt).slice(0, 300));
+
+      const live = h.users().slice(rowsBefore);
+      const row = live.at(-1);
+      check(`[acp] ${entry.scenario}: agy's line claims the row (one key, the queued one)`,
+        new Set(live.map((u) => u.key)).size === 1 && row?.key.startsWith('queued:agy:') === true
+          && row.queued === undefined,
+        JSON.stringify(live));
+      const media = (entry.userInput.media as Array<{ uri: string; mime_type: string }> | undefined) ?? [];
+      const links = entry.prompt.filter((block) => block.type === 'resource_link')
+        .map((block) => fileURLToPath(String(block.uri).replace('<workspace>', h.workspace)));
+      const cards = h.of('file-artifact').filter((card) => card.userMessageKey === row?.key);
+      const wantPaths = [...media.map((m) => m.uri.replace('<home>', h.home)), ...links];
+      check(`[acp] ${entry.scenario}: one file card per attachment under the row, images first, keyed in order`,
+        JSON.stringify(cards.map((c) => c.path)) === JSON.stringify(wantPaths)
+          && cards.every((c, i) => c.artifactKey === `${row?.key}:attachment:${i}`),
+        JSON.stringify(cards.map((c) => [c.path, c.artifactKey])));
+      check(`[acp] ${entry.scenario}: the row shows the typed words and its image count`,
+        row?.text === text.trim() && (row?.imageCount ?? 0) === media.length, JSON.stringify(row));
+    }
+
+    const replay = await h.connection.getHistory();
+    const liveCards = h.of('file-artifact').map((c) => `${c.userMessageKey}|${c.artifactKey}|${c.path}`);
+    const replayCards = replay.filter((m) => m.type === 'file-artifact')
+      .map((m) => { const c = m as { userMessageKey?: string; artifactKey?: string; path: string }; return `${c.userMessageKey}|${c.artifactKey}|${c.path}`; });
+    check('[acp] a replay names every card exactly as the live tail did',
+      JSON.stringify(replayCards) === JSON.stringify(liveCards), `${replayCards.length} vs ${liveCards.length}`);
+
+    let outside = '';
+    const stray = join(h.workspace, 'notes.txt');
+    writeFileSync(stray, 'x');
+    await h.connection.sendPrompt({ text: 'outside', files: [{ name: 'notes.txt', mimeType: 'text/plain', brokerPath: stray }] })
+      .catch((error: Error) => { outside = error.message; });
+    check('[acp] a file outside the workspace inbox is refused before any row',
+      /outside the workspace inbox/.test(outside) && !h.users().some((u) => u.text === 'outside'), outside);
+  } finally {
+    h.cleanup();
+  }
+}
+
+// ── 34. The transport follows the installed agy; older agy refuses attachments (#26, #30) ──
+{
+  const cases: Array<{ version?: string; acp: boolean }> = [
+    { version: ACP.version, acp: true },
+    { version: '1.6.0', acp: true },
+    { version: '1.5.26', acp: false },
+    { acp: false },
+  ];
+  for (const { version, acp } of cases) {
+    const tree = buildAgyFixtureTree({ withoutSettlement: true });
+    try {
+      const fake = writeFakeAgyAcpBinary(join(tree.dir, 'bin'), { capture: ACP, ...(version ? { version } : {}) });
+      const adapter = new AgyAdapter({ roots: tree.roots, env: { PATH: join(tree.dir, 'bin') }, trace: () => {} });
+      const drive = await adapter.attach(CONVERSATION, 'resume');
+      const label = version ?? 'an unreadable version';
+      check(`agy ${label}: the Drive runs over ${acp ? '`agy acp`' : 'stream-json'}`,
+        (drive instanceof AgyAcpDriveConnection) === acp && (drive instanceof AgyDriveConnection) === !acp);
+      check(`agy ${label}: attach still starts no child (only the version probe ran)`, fake.launches().length === 0,
+        JSON.stringify(fake.launches()));
+      if (!acp) {
+        let refused = '';
+        const messages: AgentMessage[] = [];
+        drive.subscribe((message) => messages.push(message));
+        await drive.sendPrompt({ text: 'see attached', files: [{ name: 'notes.txt', mimeType: 'text/plain', brokerPath: '/x' }] })
+          .catch((error: Error) => { refused = error.message; });
+        check(`[stream-json] agy ${label}: an attachment is refused with the version it needs`,
+          refused.includes(AGY_ACP_DRIVE_MIN_VERSION) && (version ? refused.includes(version) : /could not be read/.test(refused)),
+          refused);
+        check(`[stream-json] agy ${label}: the refused prompt leaves no row and starts nothing`,
+          !messages.some((m) => m.type === 'user-message') && fake.launches().length === 0);
+      }
+      await drive.close();
+    } finally {
+      tree.cleanup();
+    }
+  }
+  const tree = buildAgyFixtureTree({ withoutSettlement: true });
+  try {
+    check('the adapter takes attachments (an older agy refuses them per prompt, with the reason)',
+      new AgyAdapter({ roots: tree.roots, env: { PATH: '' } }).capabilities.supportsNativeFileInput === true);
+  } finally {
+    tree.cleanup();
+  }
+}
+
+// ── 35. Create over `agy acp`: agy names the conversation; the pending row stands in (#14) ──
+{
+  const tree = buildAgyFixtureTree({ withoutSettlement: true });
+  try {
+    const workspace = join(tree.dir, 'ws', 'new');
+    mkdirSync(workspace, { recursive: true });
+    const created = 'c0ffee00-0000-4000-8000-000000000a01';
+    const fake = writeFakeAgyAcpBinary(join(tree.dir, 'bin'), {
+      capture: ACP,
+      version: ACP.version,
+      models: ACP.models,
+      newSessionId: created,
+      transcriptPath: join(tree.roots.appData, 'brain', created, '.system_generated', 'logs', 'transcript.jsonl'),
+      turns: [[{ append: [capturedUserInput(0, 'first words')] }, { result: ACP.turn.result }]],
+    });
+    const adapter = new AgyAdapter({ roots: tree.roots, env: { PATH: join(tree.dir, 'bin') }, trace: () => {} });
+    const row = await adapter.createSession({ directory: workspace, title: 'Made in the app' });
+    check('[acp] Create returns the id agy chose', row.id === created && row.title === 'Made in the app' && row.cwd === workspace,
+      JSON.stringify({ id: row.id, title: row.title, cwd: row.cwd }));
+    const create = fake.calls('session/new')[0]?.msg.params as { cwd?: string; mcpServers?: unknown } | undefined;
+    check('[acp] Create asks agy for a session in the chosen directory',
+      create?.cwd === workspace && JSON.stringify(create?.mcpServers) === '[]' && fake.launches()[0]?.cwd === workspace,
+      JSON.stringify(create));
+
+    // agy makes the conversation's brain directory at once (MEASURED `new-then-kill`), with no transcript.
+    mkdirSync(join(tree.roots.appData, 'brain', created), { recursive: true });
+    const rows = (await adapter.discoverSessions()).filter((r) => r.id === created);
+    check('[acp] before the first prompt the roster shows one row, the app\'s',
+      rows.length === 1 && rows[0]!.title === 'Made in the app' && rows[0]!.cwd === workspace, JSON.stringify(rows));
+
+    const drive = await adapter.attach(created, 'resume');
+    await drive.getHistory();
+    check('[acp] the created session attaches as an `agy acp` Drive with the app\'s title and directory',
+      drive instanceof AgyAcpDriveConnection && drive.info.title === 'Made in the app' && drive.info.cwd === workspace);
+    const messages: AgentMessage[] = [];
+    drive.subscribe((message) => messages.push(message));
+    await drive.sendPrompt({ text: 'first words' });
+    await waitFor(() => messages.some((m) => m.type === 'run-summary'));
+    const resume = fake.calls('session/resume')[0]?.msg.params as { sessionId?: string } | undefined;
+    check('[acp] the first prompt resumes agy\'s conversation', resume?.sessionId === created, JSON.stringify(resume));
+    await drive.close();
+    const after = (await adapter.discoverSessions()).filter((r) => r.id === created);
+    check('[acp] once agy writes the transcript, the store\'s row replaces the record', after.length === 1, JSON.stringify(after));
+  } finally {
+    tree.cleanup();
+  }
+
+  const signedOut = buildAgyFixtureTree({ withoutSettlement: true });
+  try {
+    writeFakeAgyAcpBinary(join(signedOut.dir, 'bin'), { capture: ACP, version: ACP.version, signedOut: true });
+    const adapter = new AgyAdapter({ roots: signedOut.roots, env: { PATH: join(signedOut.dir, 'bin') }, trace: () => {} });
+    let refusal: unknown;
+    await adapter.createSession({ directory: signedOut.dir }).catch((error) => { refusal = error; });
+    check('[acp] Create while agy is signed out is the typed, retryable refusal',
+      refusal instanceof SessionCreateTemporarilyUnavailableError
+        && (refusal as SessionCreateTemporarilyUnavailableError).detailCode === 'agy-sign-in-required',
+      String(refusal));
+  } finally {
+    signedOut.cleanup();
   }
 }
 
