@@ -271,13 +271,14 @@
  *   | `currentMode` on a ROW      | broker record     | C2 SETTLED: agy keeps no per-conversation mode. A DRIVE connection publishes the mode it LAUNCHED with — never from `init`, which answers a different axis (Q2) — and a row carries the mode the app last drove it with, from the broker's own record |
  *   | `token-count` in REPLAY     | unsupported       | counts live in the protobuf store and in the live `result` event, never in the JSONL. Drive emits it; a replay cannot |
  *   | `usage.thinking`            | unsupported       | agy reports a fourth token bucket the protocol has no field for. NOT folded into `output` — inventing a sum is the exact error `token-count` warns about |
- *   | `respondPermission`         | unsupported       | agy publishes no permission channel over stream-json, and answering by writing a prompt would put words in the conversation the user never typed |
+ *   | `respondPermission`         | agy 1.5.27+       | `agy acp` asks with `session/request_permission` (MEASURED 1.5.27); stream-json has no channel and headless agy decides by its own policy, so older agy cannot relay one |
+ *   | Stop                        | agy 1.5.27+       | `session/cancel` ends the turn `cancelled` (MEASURED 1.5.27); stream-json has no cancel |
  *   | `listModels`                | SUPPORTED (P2a)   | 19 rows from the cockpit catalog; effort variants collapsed, `--effort` never passed (Q1) |
  *   | `listModes`                 | SUPPORTED (P2b)   | the execution modes compiled into the binary (Q2): `default`, `accept-edits`, `auto` (1.3.5+), `plan` |
  *   | `--effort` on the wire      | unsupported       | a real flag, deliberately unused: every catalog id is already an effort variant and the binary rejects `--model <variant> --effort <same>` |
  *   | slash commands              | unsupported       | upstream: `/x` is "unavailable with `--input-format stream-json`" — so `listCommands` stays absent under drive |
  *   | `exportTranscript`          | SUPPORTED (P2f)   | no export subcommand exists, so the export IS the JSONL re-emitted as one JSON document, through the same bounded reader history uses |
- *   | `sendFile` / attachments    | unsupported       | the stream-json input a Drive writes takes `text` blocks only and passes `@` mentions through as text (MEASURED 1.5.27); agy attaches only in its terminal UI and in `agy acp`, which this adapter does not drive — see Q13 |
+ *   | attachments                 | agy 1.5.27+       | the Drive runs over `agy acp` there and sends images inline and inbox files as links (MEASURED 1.5.27); the stream-json Drive older agy keeps takes `text` blocks only and refuses an attachment prompt with the reason — see Q13 |
  *   | rename                      | unsupported       | no rename surface; `title` is empty on all 32 rows |
  *   | fork / clone                | unsupported       | the binary references a fork path but no flag exposes it |
  *   | a task that is RUNNING NOW  | unsupported       | a settlement proves a task ENDED; its absence proves only that this transcript recorded no ending, which after a crash looks identical. The ledger says `in-progress`, which is the honest word |
@@ -301,36 +302,17 @@
  *   what P0 did — would have listed 12 supplementary rows and refused all of them.
  *
  * Q13 — ATTACHMENTS.  [MEASURED 2026-12-10 / 1.5.27, scratch home, no sign-in]
- *   The surface a Drive writes to has NO attachment input, so
- *   `supportsNativeFileInput` is false and the broker refuses an attachment
- *   prompt before it reaches this adapter.
- *   - The stream-json input takes `content` as a string or a list of blocks,
- *     and every block must be `text`: an `image`, `image_url` or `file` block
- *     fails the whole run — `stream input content block type "image" is not
- *     supported (only "text")`, exit 1 — before any model request is made.
- *   - `@red.png`, `@[red.png]` and `@/abs/red.png` in a stream-json or `-p`
- *     prompt reach the model verbatim as text: no expansion, no image part on
- *     the model request, nothing written to `.user_uploaded/`.
- *   - No flag takes a file; `--help` lists none.
- *   agy DOES attach in two places this adapter does not drive: its interactive
- *   terminal UI (paste or drag an image in) and its ACP server, `agy acp`,
- *   whose `initialize` advertises `promptCapabilities: {image, audio,
- *   embeddedContext}`. Measured through `agy acp`, the echo is: the image is
- *   copied byte for byte to `brain/<id>/.user_uploaded/uploaded_media_<ms>.<ext>`,
- *   the `USER_INPUT` row gains `media: [{mime_type, uri}]` naming that copy, and
- *   its ADDITIONAL_METADATA adds "The user has uploaded N image(s):" with the
- *   path. An embedded text resource becomes an `@[<path> (editor contents)]`
- *   mention whose text is inlined in ADDITIONAL_METADATA; a resource link
- *   becomes a bare `@[<path>]` mention the agent reads itself. Sending files from
- *   the app would therefore mean driving `agy acp` instead of the stream-json
- *   child — a different Drive, not a flag on this one.
- *   Replay of such a row today: the bubble is the user's words, agy's upload
- *   note arrives with the row's stripped metadata as context, and no
- *   `file-artifact` is emitted for the `media` entry. If an attachment input is
- *   ever wired, the mapping is already fixed (reflection §12): the echoed
- *   artifact carries `file-artifact.userMessageKey` pointing at its owning user
- *   row, and an attachment-only prompt still emits an empty-text `user-message`
- *   for it to point at.
+ *   Only `agy acp` (and the terminal UI) takes attachments; agy's stream-json input takes `text`
+ *   blocks only — an `image`, `image_url` or `file` block fails the whole run, and `@path` stays
+ *   text. So from agy 1.5.27 (`AGY_ACP_DRIVE_MIN_VERSION`, the version measured) the Drive is
+ *   `AgyAcpDriveConnection` (`acp-drive.ts`); an older agy, or one whose version cannot be read,
+ *   keeps the stream-json Drive and refuses an attachment prompt with the version it needs.
+ *   Over ACP an image block is copied byte for byte to
+ *   `brain/<id>/.user_uploaded/uploaded_media_[<n>_]<ms>.<ext>` and named in the row's
+ *   `media: [{mime_type, uri}]`, with an upload note in ADDITIONAL_METADATA; a `resource_link` to
+ *   an inbox file is appended to the request text as `@[<decoded path>]`, no separator. Replay
+ *   (`splitAgyInboxMentions` in `mapping.ts`) turns both into user-side `file-artifact` cards
+ *   (`userMessageKey` = the row's key; images first, then files) and shows the typed words.
  *
  * Q14 — CAN ONE DRIVE CONNECTION SERVE TWO SOCKETS?
  *   Yes — `supportsCrossClientDriveSharing: true`, declared explicitly below with
@@ -401,9 +383,11 @@ import type {
   SetupDiagnosisContext,
 } from '@cosyncing/adapter-api';
 import { SessionCreateTemporarilyUnavailableError, sessionPromptPreview, isSessionInstruction } from '@cosyncing/adapter-api';
+import { AgyAcpDriveConnection, createAgyAcpSession } from './acp-drive.ts';
 import {
   agyCliCatalogFailure,
   agyCliCatalogForPicker,
+  agyCliVersion,
   cachedAgyCliCatalog,
   ensureAgyCliCatalog,
   type AgyCliCatalogFailure,
@@ -412,7 +396,7 @@ import {
 import { diagnoseAgySetup } from './diagnostics.ts';
 import { AgyObserveConnection } from './observe.ts';
 import { AgyDriveConnection } from './drive.ts';
-import { createAgyQueuedSends, stripAgyUserWrappers, type AgyQueuedSends } from './mapping.ts';
+import { createAgyQueuedSends, splitAgyInboxMentions, stripAgyUserWrappers, type AgyQueuedSends } from './mapping.ts';
 import {
   AGY_MAX_LINE_BYTES,
   AGY_TRANSCRIPT_MAX_BYTES,
@@ -421,6 +405,8 @@ import {
   readContainedThroughLastNewline,
 } from './safe-read.ts';
 import {
+  AGY_ACP_DRIVE_MIN_VERSION,
+  agyDrivesOverAcp,
   defaultAgyRoots,
   findAgyBinary,
   isAgyConversationId,
@@ -482,6 +468,22 @@ interface AgyDiscoveryCandidate {
   brain?: AgyBrainRow;
 }
 
+/**
+ * A session created from the app that has no transcript yet (P3).
+ *
+ * `acp` marks one created over `agy acp` (agy 1.5.27+): agy chose its id and its store already
+ * knows it (brain directory, summaries row), but holds none of what the app asked for, so the
+ * record stands in for the row until the first prompt writes a transcript. A stream-json create
+ * is known to no store until its first prompt runs.
+ */
+interface AgyPendingCreate {
+  cwd: string;
+  title?: string;
+  currentModel?: SessionInfo['currentModel'];
+  createdAt: number;
+  acp?: boolean;
+}
+
 /** How many driven conversations keep their queued-send state (see `AgyAdapter.queuedSends`). */
 const AGY_QUEUED_SEND_SESSIONS = 64;
 
@@ -525,9 +527,9 @@ export const AGY_CAPABILITIES: AgentCapabilities = {
   // No measured artifact signal. `.user_uploaded/` holds what the USER attached
   // (Q13), never something the agent produced.
   supportsNativeArtifact: false,
-  // Q13: the stream-json input a Drive writes takes text blocks only (MEASURED
-  // 1.5.27); agy attaches only in its terminal UI and `agy acp`.
-  supportsNativeFileInput: false,
+  // Q13: from agy 1.5.27 the Drive runs over `agy acp`, which takes images and files. An older
+  // agy's stream-json Drive refuses an attachment prompt at the connection, with the reason.
+  supportsNativeFileInput: true,
   // P1 relaunches with `--model`; observe ignores it.
   supportsModelSwitch: true,
   // `settings.json.permissions.allow` is per command name (84 entries, MEASURED).
@@ -596,7 +598,7 @@ export class AgyAdapter implements AgentBackend {
    * one that just took over: the session would drive on while every roster row
    * read "observing". Only the registered owner may remove its own entry.
    */
-  private readonly drivenSessions = new Map<string, AgyDriveConnection>();
+  private readonly drivenSessions = new Map<string, AgyDriveConnection | AgyAcpDriveConnection>();
   /**
    * Each driven conversation's queued-send state: the Drive connection's pending prompt links and
    * the claims their delivering transcript lines took. Created by a Drive attach, read by every
@@ -618,12 +620,7 @@ export class AgyAdapter implements AgentBackend {
    * prompt names a conversation NOTHING ever wrote, and persisting it would
    * advertise sessions no store can open after a broker restart.
    */
-  private readonly pendingCreates = new Map<string, {
-    cwd: string;
-    title?: string;
-    currentModel?: SessionInfo['currentModel'];
-    createdAt: number;
-  }>();
+  private readonly pendingCreates = new Map<string, AgyPendingCreate>();
 
   constructor(options: AgyAdapterOptions = {}) {
     this.roots = options.roots ?? defaultAgyRoots();
@@ -911,15 +908,20 @@ export class AgyAdapter implements AgentBackend {
         ));
     }
 
-    // Pending creates ride the roster until the store learns their id: without
-    // this a refresh between create and the first prompt would lose the session
-    // the app just showed. Once EITHER source knows the id, the disk row is the
-    // truth and the pending record has done its job.
+    // Pending creates ride the roster until the store holds their conversation: without
+    // this a refresh between create and the first prompt would lose the session the app
+    // just showed. A stream-json create is done once EITHER source knows the id. One made
+    // over `agy acp` is in both sources at once, with none of what the app asked for (no
+    // title, no transcript), so its record replaces that row until the first prompt writes
+    // a transcript.
     for (const [sessionId, pending] of this.pendingCreates) {
-      if (byId.has(sessionId)) {
+      const done = pending.acp ? this.hasTranscript(sessionId) : byId.has(sessionId);
+      if (done) {
         this.pendingCreates.delete(sessionId);
         continue;
       }
+      const disk = out.findIndex((row) => row.id === sessionId);
+      if (disk >= 0) out.splice(disk, 1);
       out.push(this.pendingRow(sessionId, pending));
     }
     if (this.pendingCreates.size > 0) out.sort((a, b) => (b.updatedAt ?? -1) - (a.updatedAt ?? -1));
@@ -1110,19 +1112,25 @@ export class AgyAdapter implements AgentBackend {
   /**
    * Create a new conversation from the app (P3).
    *
-   * Nothing touches the store here. agy materializes a conversation the first
-   * time the CLI runs with the id, so create mints a UUID — the same shape as
-   * every native id (Q4) — records the request, and returns a row whose control
-   * state routes the client into a resume attach. The drive connection then
-   * launches `agy --conversation <id> [--model <id>]` on the first prompt, in
-   * the chosen directory, which is the measured creation path.
+   * On agy 1.5.27 and later, `agy acp` creates it (`session/new` in the chosen directory) and
+   * names it: agy refuses an id the app made up (MEASURED). The child is closed again; the first
+   * prompt starts the Drive's own, which resumes the conversation and applies the chosen model.
+   *
+   * On an older agy nothing touches the store here: agy materializes a conversation the first
+   * time the CLI runs with the id, so create mints a UUID — the same shape as every native id
+   * (Q4) — and the stream-json Drive launches `agy --conversation <id> [--model <id>]` on the
+   * first prompt, in the chosen directory, which is the measured creation path.
+   *
+   * Either way the request is recorded and the returned row's control state routes the client
+   * into a resume attach.
    */
   async createSession(opts: {
     directory?: string;
     title?: string;
     model?: PromptInput['model'];
   } = {}): Promise<SessionInfo> {
-    if (!findAgyBinary(this.env)) {
+    const binary = findAgyBinary(this.env);
+    if (!binary) {
       // The typed, retryable refusal every adapter gives when it cannot create right now: installing
       // agy is how the user recovers, so the broker answers 503 SESSION_CREATE_TEMPORARILY_UNAVAILABLE.
       throw new SessionCreateTemporarilyUnavailableError(
@@ -1133,7 +1141,13 @@ export class AgyAdapter implements AgentBackend {
     }
     const cwd = opts.directory?.trim() || homedir();
     if (!existsSync(cwd)) throw new Error(`agy createSession directory does not exist: ${cwd}`);
-    const sessionId = randomUUID();
+    // From agy 1.5.27 the conversation is created over `agy acp`, the transport its Drive will use,
+    // and agy names it; an older agy's stream-json Drive creates it from the id minted here on the
+    // first prompt.
+    const acp = agyDrivesOverAcp(await agyCliVersion(binary, this.catalogOptions(binary)));
+    const sessionId = acp
+      ? await createAgyAcpSession({ binary, cwd, trace: this.trace })
+      : randomUUID();
     let currentModel: SessionInfo['currentModel'];
     if (opts.model) {
       // Label from the same catalog the create dialog offered. A failed read
@@ -1153,8 +1167,12 @@ export class AgyAdapter implements AgentBackend {
       ...(opts.title?.trim() ? { title: opts.title.trim() } : {}),
       ...(currentModel ? { currentModel } : {}),
       createdAt: Date.now(),
+      ...(acp ? { acp: true } : {}),
     });
-    this.trace?.({ op: 'create-pending', detail: `${sessionId} in ${cwd}${currentModel ? ` model ${currentModel.modelID}` : ''}` });
+    this.trace?.({
+      op: 'create-pending',
+      detail: `${sessionId} in ${cwd}${currentModel ? ` model ${currentModel.modelID}` : ''}${acp ? ' over agy acp' : ''}`,
+    });
     return this.pendingRow(sessionId, { cwd, title, currentModel, createdAt: this.pendingCreates.get(sessionId)!.createdAt });
   }
 
@@ -1202,6 +1220,16 @@ export class AgyAdapter implements AgentBackend {
     const subagentParent = this.subagentParentOf(sessionId);
     if (subagentParent !== undefined && mode === 'resume') {
       throw new Error(AGY_SUBAGENT_DRIVE_REFUSAL);
+    }
+
+    // A session created over `agy acp` is in agy's store before its first prompt, with none of
+    // what the app asked for: until a transcript exists its info is the create record's.
+    const created = this.pendingCreates.get(sessionId);
+    if (created?.acp && !this.hasTranscript(sessionId)) {
+      const info = this.pendingRow(sessionId, created);
+      info.attachMode = mode === 'resume' ? 'resume' : 'observe';
+      info.control = agyControlState(false, sessionId);
+      return this.openConnection(sessionId, mode, info, subagentParent);
     }
 
     const summaries = readAgySummaries(this.roots, { trace: this.trace });
@@ -1295,13 +1323,20 @@ export class AgyAdapter implements AgentBackend {
     return this.openConnection(sessionId, mode, info, subagentParent);
   }
 
-  /** The one connection builder attach's three info branches share. */
-  private openConnection(
+  /**
+   * The one connection builder attach's info branches share.
+   *
+   * A Drive's transport follows the installed agy: `agy acp` from {@link AGY_ACP_DRIVE_MIN_VERSION},
+   * the stream-json child below it or when the version cannot be read. The version is one cached
+   * `agy --version` per binary image (the probe the mode picker already reads); the child itself
+   * still starts on the first prompt.
+   */
+  private async openConnection(
     sessionId: string,
     mode: AttachMode | undefined,
     info: SessionInfo,
     subagentParent?: string,
-  ): SessionConnection {
+  ): Promise<SessionConnection> {
     if (subagentParent !== undefined) {
       // The lineage the roster row carries, so an attach never contradicts it.
       info.origin = 'subagent';
@@ -1315,8 +1350,9 @@ export class AgyAdapter implements AgentBackend {
         // prompt would fail, and the client would have been told it was driving.
         throw new Error('The `agy` command is not on PATH, so this session cannot be driven from the app.');
       }
+      const version = await agyCliVersion(binary, this.catalogOptions(binary));
       const queuedSends = this.drivenQueuedSends(sessionId);
-      const connection = new AgyDriveConnection({
+      const shared = {
         roots: this.roots,
         conversationId: sessionId,
         info,
@@ -1327,14 +1363,17 @@ export class AgyAdapter implements AgentBackend {
         // The mode the app last drove this conversation with: the row already says so, and the
         // first child launches in it unless a prompt chooses another.
         ...(info.currentMode ? { mode: info.currentMode } : {}),
-        // Compare-and-swap: only the REGISTERED owner may deregister itself, so a
-        // stale close cannot evict the replacement that already took over.
-        onClose: (closing) => {
-          if (this.drivenSessions.get(sessionId) === closing) {
-            this.drivenSessions.delete(sessionId);
-          }
-        },
-      });
+      };
+      // Compare-and-swap: only the REGISTERED owner may deregister itself, so a
+      // stale close cannot evict the replacement that already took over.
+      const onClose = (closing: AgyDriveConnection | AgyAcpDriveConnection): void => {
+        if (this.drivenSessions.get(sessionId) === closing) {
+          this.drivenSessions.delete(sessionId);
+        }
+      };
+      const connection = agyDrivesOverAcp(version)
+        ? new AgyAcpDriveConnection({ ...shared, onClose })
+        : new AgyStreamJsonDriveConnection({ ...shared, onClose }, version);
       this.drivenSessions.set(sessionId, connection);
       return connection;
     }
@@ -1501,9 +1540,37 @@ export class AgyAdapter implements AgentBackend {
   }
 
   /** The connection driving this session, if any. Lets the hub join an existing Drive (Q14). */
-  driveConnection(sessionId: string): AgyDriveConnection | undefined {
+  driveConnection(sessionId: string): AgyDriveConnection | AgyAcpDriveConnection | undefined {
     return this.drivenSessions.get(sessionId);
   }
+}
+
+/**
+ * The stream-json Drive, for an agy older than {@link AGY_ACP_DRIVE_MIN_VERSION} or one whose
+ * version could not be read. Its input takes `text` blocks only (Q13), so a prompt with an
+ * attachment is refused here, before anything is written, with the version attachments need.
+ */
+class AgyStreamJsonDriveConnection extends AgyDriveConnection {
+  private readonly agyVersionRead?: string;
+
+  constructor(options: ConstructorParameters<typeof AgyDriveConnection>[0], version: string | undefined) {
+    super(options);
+    if (version) this.agyVersionRead = version;
+  }
+
+  override sendPrompt(input: PromptInput): Promise<void> {
+    if ((input.files?.length ?? 0) > 0 || (input.images?.length ?? 0) > 0) {
+      return Promise.reject(new Error(agyAttachmentsNeedAcp(this.agyVersionRead)));
+    }
+    return super.sendPrompt(input);
+  }
+}
+
+/** Why an attachment cannot reach this agy. */
+export function agyAttachmentsNeedAcp(version: string | undefined): string {
+  return `Attachments to Antigravity need agy ${AGY_ACP_DRIVE_MIN_VERSION} or later; `
+    + (version ? `this computer has agy ${version}. ` : 'the installed agy\'s version could not be read. ')
+    + 'Update agy, then send the attachment again.';
 }
 
 /**
@@ -1600,6 +1667,7 @@ function agyTitle(
 export function agySupplementaryTitle(
   firstUserContent: string | undefined,
 ): string {
-  const stripped = stripAgyUserWrappers(firstUserContent ?? '').text.trim();
+  // An app attachment's `@[<inbox path>]` mention is not part of what the user typed.
+  const stripped = splitAgyInboxMentions(stripAgyUserWrappers(firstUserContent ?? '').text.trim()).text;
   return isSessionInstruction(stripped) ? '' : sessionPromptPreview(stripped) ?? '';
 }

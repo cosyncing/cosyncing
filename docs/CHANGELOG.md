@@ -13,6 +13,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- Antigravity sessions on CLI 1.5.27 and later are driven through the CLI's
+  ACP server (`agy acp`). You can attach images and files, answer the CLI's
+  approvals from the app, stop a running turn, see a failed turn as failed and
+  follow the context meter. A prompt sent during a turn waits for it, and an
+  attachment shows as a file card on its prompt when the conversation is
+  replayed. A session created from the app is created by the CLI at once. On
+  older CLI versions Drive is unchanged, and an attachment is refused with a
+  message asking you to update the CLI.
 - A Claude Code session you drive from the app or sync through the cosyncing
   mod, and a Codex thread cosyncing creates or opens in Drive, can now send you
   a file. cosyncing gives that session a delivery folder of its own through
@@ -127,6 +135,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- On a server running in WSL, a new session in a folder that a Windows program
+  reported as `\\wsl.localhost\<distro>\…` (for example, sessions from a
+  Windows OpenCode) now starts in that folder's Linux path. Before, every agent
+  failed to start there, and OpenCode showed a `FileSystem.realPath` error. Any
+  other Windows path is refused with a message instead of being joined to your
+  home folder. When the OpenCode server that a WSL server reaches runs on
+  Windows, new sessions are now sent the folder path Windows can open.
 - A DeepSeek Harness subagent session listed under its parent now opens,
   read-only. It is read through its parent and cannot be prompted or forked from
   cosyncing.

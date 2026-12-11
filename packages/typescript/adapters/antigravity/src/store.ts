@@ -1167,6 +1167,21 @@ function agyVersionBelow(version: string | undefined, min: string): boolean {
   return version !== undefined && compareAgyVersions(version, min) < 0;
 }
 
+/**
+ * The first agy whose Drive runs over `agy acp`, the only agy input that takes attachments.
+ *
+ * The version this repository measured the ACP Drive on (2026-12-10). `agy acp` itself ships in
+ * 1.5.0, but 1.5.0–1.5.26 carry ACP fixes that touch Drive (background work, the directory shell
+ * commands run in, early turn ends, cancel) and were never run here, so they keep the stream-json
+ * Drive, as does an agy whose version could not be read.
+ */
+export const AGY_ACP_DRIVE_MIN_VERSION = '1.5.27';
+
+/** Does this agy's Drive run over `agy acp`? Only a read version at or past the measured floor does. */
+export function agyDrivesOverAcp(version: string | undefined): boolean {
+  return version !== undefined && compareAgyVersions(version, AGY_ACP_DRIVE_MIN_VERSION) >= 0;
+}
+
 /** Does this agy have Auto mode at all? Whether this account and machine may use it is agy's to say at launch. */
 export function agyHasAutoMode(version: string | undefined, platform: NodeJS.Platform = process.platform): boolean {
   return !agyVersionBelow(version, platform === 'win32' ? AGY_AUTO_MODE_MIN_VERSION_WINDOWS : AGY_AUTO_MODE_MIN_VERSION);

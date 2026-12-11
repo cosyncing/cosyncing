@@ -63,7 +63,7 @@ export const agyProfile: ConformanceProfile = {
     supportsLiveAttach: false,
     supportsCrossClientDriveSharing: true,
     supportsNativeArtifact: false,
-    supportsNativeFileInput: false,
+    supportsNativeFileInput: true,
     supportsModelSwitch: true,
     permissionGranularity: 'per-tool',
   },
@@ -103,17 +103,21 @@ export const agyProfile: ConformanceProfile = {
   missingBinaryRoster: 'observe-only',
   scenarios: {
     C07: {
-      skip: 'agy has no native create: the broker mints the conversation id and the CLI materialises it on the '
-        + 'first prompt, so there is no session/new, no id to refuse as already stored and no child to adopt '
-        + '(the create extra asserts the real flow).',
+      skip: 'this kit runs the stream-json Drive (fake agy 1.1.17), which has no native create: the broker mints '
+        + 'the conversation id and the CLI materialises it on the first prompt, so there is no session/new, no id '
+        + 'to refuse as already stored and no child to adopt (the create extra asserts the real flow; the agy acp '
+        + 'session/new path of agy 1.5.27+ is covered by the adapter Drive suite).',
     },
     C11: {
-      skip: 'agy cannot relay an approval: permissions are answered where the session runs, and a Drive child '
-        + 'asks nothing (the Antigravity approvals notice is asserted by the card-less drive extras).',
+      skip: 'the stream-json Drive this kit runs (fake agy 1.1.17) cannot relay an approval: permissions are '
+        + 'answered where the session runs, and a Drive child asks nothing (the Antigravity approvals notice is '
+        + 'asserted by the card-less drive extras; agy acp approval cards on 1.5.27+ are covered by the adapter '
+        + 'Drive suite).',
     },
     C12: {
-      refuse: 'agy advertises no stop action and its child has no cancel input: the product offers no Stop and '
-        + 'refuses a crafted one before the child.',
+      refuse: 'the stream-json Drive this kit runs (fake agy 1.1.17) has no cancel input: the product offers no '
+        + 'Stop and refuses a crafted one before the child (Stop over agy acp on 1.5.27+ is covered by the '
+        + 'adapter Drive suite).',
     },
     C16: {
       skip: 'agy has no runtime version gate: Drive needs only the binary on PATH (C17), and the version floor is '

@@ -166,8 +166,10 @@ and read-only observe for every stored conversation, Drive through a
 broker-owned `agy` child that starts on the first prompt, a cross-client join
 that shares one Drive between two clients, release to a terminal writer,
 session creation, and model selection with reasoning efforts read from the
-CLI's live catalog. Image and file input are unavailable: the CLI's
-stream-json mode that Drive uses accepts text only. See
+CLI's live catalog. On CLI 1.5.27 and later that child is the CLI's ACP server
+(`agy acp`), which adds image and file input, approvals, Stop, failed-turn
+reporting and a context meter; older CLI versions keep the text-only
+stream-json Drive and refuse attachments with the version they need. See
 [Antigravity setup](../supported_agents/antigravity.md).
 
 omp has evidence-backed rows in the generated matrix and completed terminal,

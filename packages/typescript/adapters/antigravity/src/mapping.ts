@@ -22,6 +22,7 @@
  */
 import {
   CONTEXT_INJECTION_EVENT,
+  PRODUCT_IDENTITY,
   boundContextBody,
   boundToolSemantic,
   boundedStream,
@@ -51,7 +52,22 @@ export interface AgyStep {
   truncated_fields?: string[];
   exit_code?: number;
   error?: string;
+  /**
+   * Images the user attached to a `USER_INPUT` row, in the order they were sent: agy copies each
+   * one to `brain/<id>/.user_uploaded/uploaded_media_[<n>_]<ms>.<ext>` and names the copy here
+   * (MEASURED 1.5.27 over `agy acp`: `[{"mime_type":"image/png","uri":"<absolute path>"}]`).
+   */
+  media?: AgyStepMedia[];
 }
+
+/** One `media` entry of a `USER_INPUT` row. */
+export interface AgyStepMedia {
+  mime_type: string;
+  uri: string;
+}
+
+/** The most `media` entries one row may carry into the fold. */
+const AGY_MEDIA_LIMIT = 64;
 
 /**
  * Byte offset of a parsed line within its transcript, stamped non-enumerably.
@@ -101,6 +117,7 @@ export function parseAgyStep(line: string, byteOffset?: number): AgyStep | undef
       : {}),
     ...(typeof row.exit_code === 'number' ? { exit_code: row.exit_code } : {}),
     ...(typeof row.error === 'string' ? { error: row.error } : {}),
+    ...(Array.isArray(row.media) ? { media: row.media.filter(isStepMedia).slice(0, AGY_MEDIA_LIMIT) } : {}),
   };
   if (byteOffset !== undefined) {
     Object.defineProperty(step, AGY_LINE_OFFSET, { value: byteOffset, enumerable: false });
@@ -110,6 +127,111 @@ export function parseAgyStep(line: string, byteOffset?: number): AgyStep | undef
 
 function isToolCall(value: unknown): value is { name: string; args?: unknown } {
   return !!value && typeof value === 'object' && typeof (value as { name?: unknown }).name === 'string';
+}
+
+function isStepMedia(value: unknown): value is AgyStepMedia {
+  if (!value || typeof value !== 'object') return false;
+  const entry = value as { mime_type?: unknown; uri?: unknown };
+  return typeof entry.uri === 'string' && entry.uri.length > 0 && entry.uri.length <= 4096
+    && typeof entry.mime_type === 'string' && entry.mime_type.length <= 255;
+}
+
+// ── App attachments on a user row ────────────────────────────────────────────
+
+const AGY_PRODUCT_DIR_PATTERN = PRODUCT_IDENTITY.repositoryDirectoryName.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
+
+/** A file the broker staged in the session's workspace inbox, named by its absolute path. */
+const AGY_INBOX_FILE_PATH = new RegExp(
+  '^(?:[A-Za-z]:)?[\\\\/].*[\\\\/]' + AGY_PRODUCT_DIR_PATTERN + '[\\\\/]inbox[\\\\/][^\\\\/]+$',
+);
+
+/**
+ * Split the inbox files an app prompt attached off the end of a user row's request text.
+ *
+ * Over `agy acp`, each `resource_link` block becomes `@[<absolute path>]` appended to the request
+ * text in block order, with no separator and the typed text left as sent (MEASURED 1.5.27:
+ * `two files@[…/inbox/notes.txt]@[…/inbox/red.png]`; a file-only prompt is the mentions alone;
+ * a percent-encoded URI is written decoded, so `my notes é.txt` and `a%b [1].txt` appear as is).
+ * Only a trailing mention of a file inside the workspace inbox is taken: a mention the user typed,
+ * or one naming any other path, stays text. A name may itself hold `]` or `@[`, so each mention is
+ * found from the end as the last `@[` whose remainder is an inbox path.
+ */
+export function splitAgyInboxMentions(text: string): { text: string; files: string[] } {
+  const files: string[] = [];
+  let rest = text;
+  while (rest.endsWith(']')) {
+    let found = -1;
+    for (let at = rest.lastIndexOf('@['); at >= 0; at = at > 0 ? rest.lastIndexOf('@[', at - 1) : -1) {
+      if (AGY_INBOX_FILE_PATH.test(rest.slice(at + 2, -1))) {
+        found = at;
+        break;
+      }
+    }
+    if (found < 0) break;
+    files.unshift(rest.slice(found + 2, -1));
+    rest = rest.slice(0, found);
+  }
+  return files.length > 0 ? { text: rest.trim(), files } : { text, files };
+}
+
+/**
+ * The request text agy records for a prompt sent over `agy acp`: the typed text, then one
+ * `@[<path>]` per attached inbox file, trimmed as the fold trims it. The line that delivers the
+ * prompt claims its queued row by this exact text.
+ */
+export function agyAcpClaimText(text: string, filePaths: readonly string[]): string {
+  return `${text}${filePaths.map((path) => `@[${path}]`).join('')}`.trim();
+}
+
+/** The last path component, on either separator. */
+function agyPathName(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+/** The common types an inbox file is shown as on replay; agy records no type for a linked file. */
+const AGY_ATTACHMENT_TYPES: Readonly<Record<string, string>> = Object.freeze({
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  json: 'application/json',
+  csv: 'text/csv',
+});
+
+function agyAttachmentType(path: string): string {
+  const extension = /\.([A-Za-z0-9]{1,8})$/.exec(agyPathName(path))?.[1]?.toLowerCase();
+  return (extension && AGY_ATTACHMENT_TYPES[extension]) || 'application/octet-stream';
+}
+
+/**
+ * The attachments of one user row, as the user-side file cards the protocol defines
+ * (`file-artifact.userMessageKey`): the row's images first, in `media` order, then its inbox
+ * files, in mention order. A Drive's prompt is shown under its queued key once its line claims
+ * it, so the cards follow whichever key the row took and every reader names them alike.
+ */
+function agyAttachmentArtifacts(
+  userKey: string,
+  media: readonly AgyStepMedia[],
+  files: readonly string[],
+): AgentMessage[] {
+  const images = media.map((entry) => ({
+    path: entry.uri,
+    mimeType: entry.mime_type || 'application/octet-stream',
+  }));
+  const linked = files.map((path) => ({ path, mimeType: agyAttachmentType(path) }));
+  return [...images, ...linked].map((attachment, index) => ({
+    type: 'file-artifact' as const,
+    path: attachment.path,
+    name: agyPathName(attachment.path),
+    mimeType: attachment.mimeType,
+    artifactKey: `${userKey}:attachment:${index}`,
+    userMessageKey: userKey,
+  }));
 }
 
 // ── Keys ─────────────────────────────────────────────────────────────────────
@@ -772,20 +894,27 @@ function mapUnmappedStep(step: AgyStep, state: AgyMapState): AgentMessage[] {
 function mapUserStep(step: AgyStep, state: AgyMapState, key: string, truncated: boolean): AgentMessage[] {
   const stripped = stripAgyUserWrappers(step.content ?? '');
   const sentAt = Date.parse(step.created_at);
+  // The claim compares the text agy recorded, attachment mentions included: that is what a Drive
+  // over `agy acp` registered for the prompt (`agyAcpClaimText`).
   const claimed = takeAgyQueuedSendKey(
     state.queuedSends,
     step.step_index,
     stripped.text,
     agyStepOffset(step),
   );
+  const attached = splitAgyInboxMentions(stripped.text);
+  const media = step.media ?? [];
+  const userKey = claimed?.key ?? key;
   const out: AgentMessage[] = [
     {
       type: 'user-message',
-      text: truncated ? `${stripped.text}\n\n${AGY_TRUNCATION_NOTE}` : stripped.text,
-      key: claimed?.key ?? key,
+      text: truncated ? `${attached.text}\n\n${AGY_TRUNCATION_NOTE}` : attached.text,
+      key: userKey,
       ...(claimed?.clientKey ? { clientKey: claimed.clientKey } : {}),
+      ...(media.length > 0 ? { imageCount: media.length } : {}),
       ...(Number.isFinite(sentAt) ? { sentAt } : {}),
     },
+    ...agyAttachmentArtifacts(userKey, media, attached.files),
   ];
   // What was stripped is agent-visible material the user did not type. It is
   // surfaced as context rather than deleted, so nothing the agent was handed

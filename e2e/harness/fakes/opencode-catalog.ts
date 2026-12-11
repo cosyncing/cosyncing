@@ -6,7 +6,8 @@
  *
  * The test changes the catalog at will, can fail it with an HTTP status, and can hold each catalog
  * read until it answers it, so it decides exactly what every read the broker makes returns. Every
- * request and every create body is recorded.
+ * request and every create body and `?directory=` is recorded. Given a `home`, it also answers
+ * `GET /path` as a serve on that host would (a Windows home stands for a Windows `opencode.exe`).
  *
  *   const opencode = startFakeOpenCodeCatalog(worktree, { models: [{ id: 'm', name: 'M' }] });
  *   startBroker({ env: { OPENCODE_URL: opencode.url } });
@@ -39,6 +40,8 @@ export interface FakeOpenCodeCatalog {
   readonly requests: string[];
   /** Every `POST /session` body, in order. */
   readonly creates: Array<Record<string, unknown>>;
+  /** Every `POST /session`'s `?directory=` (null when absent), in order. */
+  readonly createDirectories: Array<string | null>;
   /** Every prompt sent to a session (`POST /session/:id/prompt_async`), in order. */
   readonly prompts: Array<{ sessionId: string; body: Record<string, unknown> }>;
   setModels(answer: CatalogAnswer): void;
@@ -67,7 +70,7 @@ function providerBody(models: CatalogModel[]): unknown {
 
 export function startFakeOpenCodeCatalog(
   worktree: string,
-  initial: { models?: CatalogAnswer; agents?: CatalogAgent[] | number; sessionId?: string } = {},
+  initial: { models?: CatalogAnswer; agents?: CatalogAgent[] | number; sessionId?: string; home?: string } = {},
 ): FakeOpenCodeCatalog {
   const sessionId = initial.sessionId ?? 'ses_catalog';
   let models: CatalogAnswer = initial.models ?? [{ id: 'test-model', name: 'Test model' }];
@@ -79,6 +82,7 @@ export function startFakeOpenCodeCatalog(
   const held: HeldCatalogRead[] = [];
   const requests: string[] = [];
   const creates: Array<Record<string, unknown>> = [];
+  const createDirectories: Array<string | null> = [];
   const prompts: Array<{ sessionId: string; body: Record<string, unknown> }> = [];
   const sessions: Array<Record<string, unknown>> = [
     { id: sessionId, slug: 'catalog', directory: worktree, title: 'Catalog session', time: { created: 1, updated: 2 } },
@@ -115,6 +119,7 @@ export function startFakeOpenCodeCatalog(
       if (path === '/session' && request.method === 'POST') {
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         creates.push(body);
+        createDirectories.push(url.searchParams.get('directory'));
         if (createFailure !== undefined) {
           const status = createFailure;
           createFailure = undefined;
@@ -134,6 +139,9 @@ export function startFakeOpenCodeCatalog(
         return Response.json(created);
       }
       if (path === '/session') return Response.json(sessions);
+      if (path === '/path' && initial.home !== undefined) {
+        return Response.json({ home: initial.home, worktree: '/', directory: url.searchParams.get('directory') ?? worktree });
+      }
       if (path === '/session/status') return Response.json({});
       if (path === '/project') return Response.json([{ worktree }]);
       if (path === '/permission' || path === '/question') return Response.json([]);
@@ -162,6 +170,7 @@ export function startFakeOpenCodeCatalog(
     sessionId,
     requests,
     creates,
+    createDirectories,
     prompts,
     setModels(answer) {
       models = answer;

@@ -1,4 +1,5 @@
 /** @cosyncing/adapter-antigravity — the Antigravity (`agy`) CLI backend. */
+export * from './acp-drive.ts';
 export * from './cli-catalog.ts';
 export * from './diagnostics.ts';
 export * from './drive.ts';
