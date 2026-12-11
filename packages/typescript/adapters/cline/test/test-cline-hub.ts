@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { AgentMessage, AttachMode, HistorySourceIdentity, SessionConnection } from '@cosyncing/adapter-api';
 import { AgentRegistry, isNativeSessionRenameUnsupportedError } from '@cosyncing/adapter-api';
 import { CLINE_HUB_CATALOG_FAILURE_TTL_MS, ClineAdapter } from '../src/implementation.ts';
@@ -91,6 +92,16 @@ interface CapturedSubagentTurn {
 }
 
 /** The managed profile's providers as a Hub with `providers.list` reports them. */
+/** An answered `ask_question` turn captured from Cline 3.0.76 (prompt fixture, `question`). */
+interface CapturedQuestion {
+  requested: { sessionId: string; payload: Record<string, any> };
+  respond: Record<string, any>;
+  resolved: { sessionId: string; payload: Record<string, any> };
+  messages: Array<ClineNativeMessage & { ts: number }>;
+  emptyAnswerResult: ClineNativeMessage & { ts: number };
+  createContributions: Array<Record<string, unknown>>;
+}
+
 interface FakeProviderCatalog {
   list: Record<string, unknown>;
   models: Record<string, Record<string, unknown>>;
@@ -152,8 +163,115 @@ class FakeHub {
   providerListCalls = 0;
   /** Set, `client.register` is never answered, as by a Hub that serves `/health` but stalls. */
   stallRegistration = false;
+  /** The client that created the session. The Hub asks it, and only it, `ask_question` (measured). */
+  creatorClientId?: string;
+  private questionTurnNext?: CapturedQuestion;
+  private openQuestion?: {
+    socket: FakeSocket;
+    envelope: Record<string, any>;
+    requestId: string;
+    callId: string;
+    run: number;
+    turn: CapturedQuestion;
+  };
 
   constructor(readonly profile: string, readonly cwd: string) {}
+
+  /**
+   * The user row the Hub persists for a `run.start` (core 0.2.2): the prompt's text block, each
+   * `userImages` data URI as an `image` block, then each `userFiles` path as a `file` block holding
+   * the text Cline read from it, or the error it read instead. The captured row this must
+   * reproduce is the prompt fixture's `attachments.messages`; unlike the Hub, the fake keeps the
+   * text without its mode envelope, which Drive reads either way.
+   */
+  private userContent(payload: Record<string, any>): Array<Record<string, unknown>> {
+    const attachments = payload.attachments ?? {};
+    const images = ((attachments.userImages ?? []) as string[]).map((uri) => {
+      const match = /^data:([^;,]+);base64,(.+)$/u.exec(uri.trim());
+      return match ? { type: 'image', mediaType: match[1], data: match[2] } : { type: 'image', mediaType: 'image/png', data: uri.trim() };
+    });
+    const files = ((attachments.userFiles ?? []) as string[]).map((path) => {
+      let content: string;
+      try {
+        const text = readFileSync(path, 'utf8');
+        content = text.includes('\0') ? 'Error fetching content: Cannot read binary file into context.' : text;
+      } catch (error) {
+        content = `Error fetching content: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      return { type: 'file', path: path.replace(/\\/gu, '/'), content };
+    });
+    return [{ type: 'text', text: String(payload.prompt ?? '') }, ...images, ...files];
+  }
+
+  /** The next run.start replays the captured `ask_question` turn: the model asks, the Hub asks the
+   *  session's creator, and the answer `capability.respond` returns decides the rest. */
+  askQuestionNext(turn: CapturedQuestion): void { this.questionTurnNext = turn; }
+
+  private startQuestionTurn(socket: FakeSocket, envelope: Record<string, any>, userId: string, turn: CapturedQuestion): void {
+    const run = this.runCounter;
+    const [, asking] = turn.messages;
+    // Every id is made this run's own, so the captured turn can be replayed more than once.
+    const callId = `${String(asking!.content[0]!.id)}-${run}`;
+    this.status = 'running';
+    this.messages.push({ id: userId, role: 'user', ts: Date.now(), content: this.userContent(envelope.payload) });
+    this.event('run.started', this.sessionId, { clientId: envelope.clientId, runId: `run-${run}` });
+    this.messages.push({ ...structuredClone(asking!), id: `${asking!.id}-${run}`, content: [{ ...asking!.content[0], id: callId }] });
+    this.writeMessages();
+    const requestId = `${turn.requested.payload.requestId}-${run}`;
+    this.openQuestion = { socket, envelope, requestId, callId, run, turn };
+    const requested = structuredClone(turn.requested.payload);
+    requested.payload.context.sessionId = this.sessionId;
+    requested.payload.context.toolCallId = callId;
+    this.event('capability.requested', this.sessionId, {
+      ...requested,
+      requestId,
+      targetClientId: this.creatorClientId,
+    });
+  }
+
+  /** The Hub records the answer as the tool's result, adds its hook row when there was one, and the
+   *  model answers: the captured rows, the result replaced by what was sent. */
+  private finishQuestionTurn(respond: Record<string, any>, clientId: string): void {
+    const open = this.openQuestion!;
+    this.openQuestion = undefined;
+    const { run, turn, callId } = open;
+    const [, , answeredResult, hookRow, answer] = turn.messages;
+    const result = respond.ok === true ? String(respond.payload?.result ?? '') : '';
+    this.event('capability.resolved', this.sessionId, {
+      ...structuredClone(turn.resolved.payload),
+      requestId: open.requestId,
+      targetClientId: this.creatorClientId,
+      respondedByClientId: clientId,
+      ok: respond.ok === true,
+      ...(respond.ok === true ? { payload: { result } } : { error: respond.error }),
+    });
+    if (result.trim()) {
+      this.messages.push(
+        {
+          ...structuredClone(answeredResult!),
+          id: `${answeredResult!.id}-${run}`,
+          content: [{ ...answeredResult!.content[0], tool_use_id: callId, content: result }],
+        },
+        { ...structuredClone(hookRow!), id: `${hookRow!.id}-${run}` },
+      );
+    } else {
+      const failed = structuredClone(turn.emptyAnswerResult);
+      if (respond.ok !== true) failed.content[0]!.content = JSON.stringify({ error: String(respond.error) });
+      this.messages.push({ ...failed, id: `${failed.id}-${run}`, content: [{ ...failed.content[0], tool_use_id: callId }] });
+    }
+    this.messages.push({ ...structuredClone(answer!), id: `${answer!.id}-${run}`, content: [{ type: 'text', text: `GOT:${result}` }] });
+    this.writeMessages();
+    this.status = 'idle';
+    open.socket.message({
+      kind: 'reply',
+      envelope: {
+        version: CLINE_HUB_PROTOCOL_VERSION,
+        requestId: open.envelope.requestId,
+        ok: true,
+        payload: { result: { finishReason: 'completed', text: `GOT:${result}` } },
+      },
+    });
+  }
 
 
   socketFactory: ClineHubSocketFactory = (url, protocols) => {
@@ -228,6 +346,7 @@ class FakeHub {
       return;
     }
     if (command === 'session.create') {
+      if (!this.created) this.creatorClientId = envelope.clientId;
       const create = () => {
         if (!this.created) {
           this.created = true;
@@ -346,6 +465,12 @@ class FakeHub {
       this.streamedTurnNext = undefined;
       const subagentTurn = this.subagentTurnNext;
       this.subagentTurnNext = undefined;
+      const questionTurn = this.questionTurnNext;
+      this.questionTurnNext = undefined;
+      if (questionTurn) {
+        this.startQuestionTurn(socket, envelope, userId, questionTurn);
+        return;
+      }
       if (subagentTurn) {
         this.status = 'running';
         this.messages.push({ id: userId, role: 'user', ts: Date.now(), content: [{ type: 'text', text: String(payload.prompt) }] });
@@ -483,7 +608,7 @@ class FakeHub {
           id: userId,
           role: 'user',
           content: [
-            { type: 'text', text: String(payload.prompt) },
+            ...this.userContent(payload),
             ...(extraUserBlock ? [{ type: 'text', text: 'unexpected foreign block' }] : []),
           ],
         });
@@ -642,7 +767,26 @@ class FakeHub {
       return;
     }
     if (command === 'capability.respond') {
+      if (this.openQuestion && payload.requestId === this.openQuestion.requestId) {
+        // The captured reply to an answer.
+        reply({ requestId: payload.requestId, ok: true });
+        this.finishQuestionTurn(payload, String(envelope.clientId));
+        return;
+      }
       reply({ accepted: true });
+      return;
+    }
+    if (command === 'session.update_connection') {
+      // Measured: `{sessionId, updated: true}`, and the session file's top-level `model` follows
+      // while its `metadata.model` keeps the model the session was created with.
+      const updates = payload.updates as Record<string, unknown>;
+      this.sessionMetadata = {
+        ...this.sessionMetadata,
+        ...(typeof updates.providerId === 'string' ? { provider: updates.providerId } : {}),
+        ...(typeof updates.modelId === 'string' ? { model: updates.modelId } : {}),
+      };
+      this.writeMetadata();
+      reply({ sessionId: payload.sessionId, updated: true });
       return;
     }
     throw new Error(`unexpected fake Hub command ${command}`);
@@ -1001,6 +1145,8 @@ class FakeHub {
       started_at: '2026-09-01T00:00:00.000Z',
       status: 'idle',
       metadata: {
+        // The Hub keeps every key Create sent (measured), the Drive client id among them.
+        ...create.metadata,
         title: create.metadata.title,
         mode: create.runtimeOptions.mode,
         autoApproveTools: create.runtimeOptions.autoApproveTools,
@@ -1288,14 +1434,15 @@ try {
     check('a sweep with no managed session sends no Hub probe, with the pair unset',
       catalogHealthProbes === probesBeforeEmptySweep,
       `probes=${catalogHealthProbes - probesBeforeEmptySweep}`);
+    // Each model carries the context window Cline's own catalog states for it.
     const expectedCatalog = [
-      { providerID: 'deepseek', providerLabel: 'DeepSeek', modelID: 'deepseek-v4-flash', label: 'deepseek-v4-flash' },
-      { providerID: 'deepseek', providerLabel: 'DeepSeek', modelID: 'deepseek-flash', label: 'DeepSeek V4.1 Flash 1017' },
-      { providerID: 'deepseek', providerLabel: 'DeepSeek', modelID: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' },
-      { providerID: 'openai-compatible', providerLabel: 'OpenAI Compatible', modelID: 'gpt-4o', label: 'gpt-4o' },
+      { providerID: 'deepseek', providerLabel: 'DeepSeek', modelID: 'deepseek-v4-flash', label: 'deepseek-v4-flash', contextWindow: 128000 },
+      { providerID: 'deepseek', providerLabel: 'DeepSeek', modelID: 'deepseek-flash', label: 'DeepSeek V4.1 Flash 1017', contextWindow: 1048576 },
+      { providerID: 'deepseek', providerLabel: 'DeepSeek', modelID: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', contextWindow: 1048576 },
+      { providerID: 'openai-compatible', providerLabel: 'OpenAI Compatible', modelID: 'gpt-4o', label: 'gpt-4o', contextWindow: 128000 },
     ];
     const listed = await unpairedAdapter.listModels!();
-    check('without the pair, the picker lists the configured providers in Hub order, each provider default first',
+    check('without the pair, the picker lists the configured providers in Hub order, each provider default first, with its catalog context window',
       JSON.stringify(listed) === JSON.stringify(expectedCatalog),
       JSON.stringify(listed));
     check('and Create is available from them, with one catalog read for both answers',
@@ -1339,9 +1486,9 @@ try {
         && catalogCreate.metadata.model === 'gpt-4o',
       JSON.stringify({ currentModel: catalogCreated.currentModel, create: catalogCreate?.sessionConfig }));
     const catalogConnection = await unpairedAdapter.attach(catalogCreated.id, 'resume');
-    check('a driven session lists only its own model: the model does not change per turn',
+    check('a driven session lists the models of its own provider only; this profile lists one',
       JSON.stringify(await catalogConnection.listModels!())
-        === JSON.stringify([{ providerID: 'openai-compatible', modelID: 'gpt-4o', label: 'gpt-4o' }]));
+        === JSON.stringify([expectedCatalog.find((model) => model.providerID === 'openai-compatible')]));
     await catalogConnection.close();
     check('every answer so far came from the one cached catalog read', catalogHub.providerListCalls === 1,
       `calls=${catalogHub.providerListCalls}`);
@@ -1498,6 +1645,234 @@ try {
         && catalogOwnershipChecks === ownershipBeforeBareHub,
       `calls=${catalogHub.providerListCalls - listCallsBeforeBareHub} ownership=${catalogOwnershipChecks - ownershipBeforeBareHub}`);
     rmSync(catalogProfile, { recursive: true, force: true });
+  }
+
+  // A Cline 3.0.76 Hub (core 0.2.2) takes a prompt's attachments, asks the session's creator its
+  // `ask_question` questions, and switches the session's model. Each exchange below is held to the
+  // shapes the prompt fixture captured from one (`cline-3.0.76-prompt-redacted.json`).
+  {
+    const prompt076 = JSON.parse(readFileSync(new URL('./fixtures/cline-3.0.76-prompt-redacted.json', import.meta.url), 'utf8'));
+    const promptProfile = join(fake.root, 'managed-cline-prompt');
+    mkdirSync(join(promptProfile, 'locks', 'hub'), { recursive: true });
+    writeFileSync(join(promptProfile, 'locks', 'hub', 'cosyncing.json'), `${JSON.stringify({
+      hubId: 'fixture-prompt-hub',
+      protocolVersion: CLINE_HUB_PROTOCOL_VERSION,
+      capabilities: ['session.create', 'session.run', 'session.abort', 'run.enqueue', 'run.list', 'stream.replay',
+        ...captured076.providers.capabilities],
+      coreVersion: prompt076.hubCoreVersion,
+      authToken: 'fixture-owner-token',
+      host: '127.0.0.1',
+      port: 25464,
+      url: 'ws://127.0.0.1:25464/hub',
+      pid: process.pid,
+      startedAt: '2026-12-10T00:00:00.000Z',
+      updatedAt: '2026-12-10T00:00:00.000Z',
+    })}\n`, { mode: 0o600 });
+    const { COSYNCING_CLINE_PROVIDER: _promptProvider, COSYNCING_CLINE_MODEL: _promptModel, ...promptBase } = env;
+    const promptHub = new FakeHub(promptProfile, fake.cwd);
+    promptHub.providerCatalog = { list: captured076.providers.list, models: captured076.providers.models };
+    const promptAdapter = new ClineAdapter({
+      command: fake.path,
+      env: { ...promptBase, COSYNCING_CLINE_PROFILE_DIR: promptProfile, FAKE_CLINE_MANAGED_DATA_ROOT: promptProfile },
+      homeDir: fake.root,
+      fetcher: healthAt(prompt076.hubCoreVersion),
+      hubSocketFactory: promptHub.socketFactory,
+      isManagedHostOwned: async () => true,
+    });
+    const approveTurn = async (connection: SessionConnection, turn: Promise<void>): Promise<void> => {
+      await waitWhile(async () => !(await connection.getPending!()).some((row) => row.type === 'permission-request'));
+      const permission = (await connection.getPending!()).find((row) => row.type === 'permission-request');
+      await connection.respondPermission(permission!.requestId, 'approve');
+      await turn;
+    };
+    const commandFrames = (command: string) => promptHub.frames.filter((frame) => frame.envelope?.command === command);
+    const usersOf = (rows: readonly AgentMessage[]) => rows
+      .filter((row): row is Extract<AgentMessage, { type: 'user-message' }> => row.type === 'user-message');
+
+    const created = await promptAdapter.createSession!({
+      directory: fake.cwd,
+      model: { providerID: 'deepseek', modelID: 'deepseek-v4-flash' },
+      permissionMode: 'ask',
+    });
+    const create = commandFrames('session.create').at(-1)?.envelope;
+    check('Create on a core 0.2.2 Hub adds the captured ask_question executor, lets it run unapproved, and records its client',
+      JSON.stringify(create?.payload.runtimeOptions.clientContributions) === JSON.stringify(prompt076.question.createContributions)
+        && JSON.stringify(create?.payload.toolPolicies.ask_question) === JSON.stringify({ autoApprove: true, enabled: true })
+        && create?.payload.toolPolicies['*'].autoApprove === false
+        && create?.payload.metadata.cosyncingDriveClient === create?.clientId
+        && promptHub.creatorClientId === create?.clientId,
+      JSON.stringify(create?.payload.runtimeOptions));
+    const first = await promptAdapter.attach(created.id, 'resume');
+    const deepseek = [
+      { providerID: 'deepseek', providerLabel: 'DeepSeek', modelID: 'deepseek-v4-flash', label: 'deepseek-v4-flash', contextWindow: 128000 },
+      { providerID: 'deepseek', providerLabel: 'DeepSeek', modelID: 'deepseek-flash', label: 'DeepSeek V4.1 Flash 1017', contextWindow: 1048576 },
+      { providerID: 'deepseek', providerLabel: 'DeepSeek', modelID: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', contextWindow: 1048576 },
+    ];
+    check('a driven session offers the models its provider lists, each with its context window, and no other provider',
+      JSON.stringify(await first.listModels!()) === JSON.stringify(deepseek),
+      JSON.stringify(await first.listModels!()));
+
+    // Attachments: the image as a data URI and the text file by its inbox path, as captured.
+    const capturedAttach = prompt076.attachments.messages[0];
+    const inbox = join(fake.cwd, '.cosyncing', 'inbox');
+    mkdirSync(inbox, { recursive: true });
+    const pixel = join(inbox, 'pixel.png');
+    const note = join(inbox, 'note.txt');
+    const blob = join(inbox, 'blob.bin');
+    writeFileSync(pixel, Buffer.from(capturedAttach.content[1].data, 'base64'));
+    writeFileSync(note, capturedAttach.content[2].content);
+    writeFileSync(blob, Buffer.from([0x00, 0x01, 0x02, 0xff]));
+    const outside = join(fake.root, 'outside.txt');
+    writeFileSync(outside, 'not staged');
+    const live: AgentMessage[] = [];
+    const unsubscribe = first.subscribe((row) => live.push(row));
+    await approveTurn(first, first.sendPrompt({
+      text: 'ATTACH: what did I send?',
+      files: [
+        { name: 'pixel.png', mimeType: 'image/png', brokerPath: pixel },
+        { name: 'note.txt', mimeType: 'text/plain', brokerPath: note },
+      ],
+      clientMessageId: 'client-attach',
+    }));
+    const sentAttachments = commandFrames('run.start').at(-1)?.envelope.payload.attachments;
+    const persistedAttach = promptHub.snapshotMessages().find((message) => message.role === 'user'
+      && message.content.length === 3);
+    const capturedRow = JSON.parse(JSON.stringify(capturedAttach.content).replaceAll('/workspace', fake.cwd));
+    check('an attachment prompt sends the image as a data URI and the file by its inbox path, as captured',
+      isDeepStrictEqual(sentAttachments, JSON.parse(
+        JSON.stringify(prompt076.attachments.runStart.attachments).replaceAll('/workspace', fake.cwd),
+      )),
+      JSON.stringify(sentAttachments).slice(0, 300));
+    check('and its persisted echo carries the image and file blocks the Hub wrote',
+      isDeepStrictEqual(persistedAttach?.content.slice(1), capturedRow.slice(1)),
+      JSON.stringify(persistedAttach?.content.slice(1)).slice(0, 300));
+    let history = await first.getHistory();
+    const attachUser = usersOf(history).find((row) => row.clientKey === 'client-attach');
+    check('the settled prompt is the sender\'s own row, with its image counted and its file shown as context',
+      attachUser?.text === 'ATTACH: what did I send?' && attachUser.imageCount === 1
+        && live.some((row) => row.type === 'user-message' && row.key === 'client-attach' && row.imageCount === 1)
+        && history.some((row) => row.type === 'event' && (row.payload as { source?: string }).source === 'Cline attached file')
+        && first.info.control?.drive.state === 'driving',
+      JSON.stringify(attachUser));
+    const runsBeforeRefusals = commandFrames('run.start').length;
+    await assert.rejects(first.sendPrompt({
+      text: 'and this binary?', files: [{ name: 'blob.bin', mimeType: 'application/octet-stream', brokerPath: blob }],
+      clientMessageId: 'client-binary',
+    }), /blob\.bin is binary/u);
+    await assert.rejects(first.sendPrompt({
+      text: 'from elsewhere', files: [{ name: 'outside.txt', mimeType: 'text/plain', brokerPath: outside }],
+      clientMessageId: 'client-outside',
+    }), /not staged in the session inbox/u);
+    check('a binary file, which the Hub would read as an error, and a file outside the inbox are refused unsent',
+      commandFrames('run.start').length === runsBeforeRefusals
+        && (await first.getPending!()).length === 0);
+    await approveTurn(first, first.sendPrompt({
+      text: '', files: [{ name: 'pixel.png', mimeType: 'image/png', brokerPath: pixel }], clientMessageId: 'client-image-only',
+    }));
+    history = await first.getHistory();
+    const imageOnly = usersOf(history).find((row) => row.clientKey === 'client-image-only');
+    check('an image-only prompt is sent with an empty text, as captured, and settles as the sender\'s row',
+      commandFrames('run.start').at(-1)?.envelope.payload.prompt === ''
+        && imageOnly?.text === '' && imageOnly.imageCount === 1
+        && first.info.control?.drive.state === 'driving',
+      JSON.stringify(imageOnly));
+
+    // ask_question: the card is the existing question card, and the answer goes back to the Hub.
+    const question = prompt076.question as CapturedQuestion;
+    promptHub.askQuestionNext(question);
+    const asked = first.sendPrompt({ text: 'ASK_Q: ask me which colour.', clientMessageId: 'client-question' });
+    await waitWhile(async () => !(await first.getPending!()).some((row) => row.type === 'question-request'));
+    const card = (await first.getPending!()).find((row): row is Extract<AgentMessage, { type: 'question-request' }> =>
+      row.type === 'question-request');
+    check('ask_question opens the existing question card with Cline\'s question and options',
+      JSON.stringify(card?.questions) === JSON.stringify([{
+        question: question.requested.payload.payload.args[0],
+        options: question.requested.payload.payload.args[1].map((label: string) => ({ label })),
+      }]) && first.info.status === 'needs-input',
+      JSON.stringify(card));
+    await first.answerQuestion!(card!.requestId, [['Blue']]);
+    await asked;
+    const answered = commandFrames('capability.respond').at(-1)?.envelope.payload;
+    history = await first.getHistory();
+    check('the answer goes back as the captured capability.respond, and the card closes with it',
+      JSON.stringify(answered) === JSON.stringify({ ...question.respond, requestId: card!.requestId })
+        && live.some((row) => row.type === 'question-resolved' && row.requestId === card!.requestId
+          && JSON.stringify(row.answers) === JSON.stringify([['Blue']])),
+      JSON.stringify(answered));
+    check('the answered turn settles as one prompt, its answer as the tool result and Cline\'s hook row as context',
+      usersOf(history).filter((row) => row.turnId === usersOf(history).find((user) => user.clientKey === 'client-question')?.turnId).length === 1
+        && history.some((row) => row.type === 'tool-result' && row.toolName === 'ask_question' && row.result === 'Blue')
+        && history.some((row) => row.type === 'event' && (row.payload as { source?: string }).source === 'Cline hook context')
+        && history.some((row) => row.type === 'model-output' && row.text === 'GOT:Blue')
+        && first.info.control?.drive.state === 'driving',
+      JSON.stringify(usersOf(history).map((row) => row.text)));
+    promptHub.askQuestionNext(question);
+    const dismissed = first.sendPrompt({ text: 'ASK_Q: dismiss this one.', clientMessageId: 'client-dismiss' });
+    await waitWhile(async () => !(await first.getPending!()).some((row) => row.type === 'question-request'));
+    const dismissCard = (await first.getPending!()).find((row) => row.type === 'question-request')!;
+    await first.rejectQuestion!(dismissCard.type === 'question-request' ? dismissCard.requestId : '');
+    await dismissed;
+    const dismissal = promptHub.snapshotMessages().filter((message) => message.content[0]?.type === 'tool_result').at(-1);
+    check('dismissing sends an empty answer, which Cline records as its own "did not answer" tool error',
+      commandFrames('capability.respond').at(-1)?.envelope.payload.payload.result === ''
+        && JSON.stringify(dismissal?.content[0]?.content) === JSON.stringify(question.emptyAnswerResult.content[0]!.content)
+        && live.some((row) => row.type === 'question-resolved' && dismissCard.type === 'question-request'
+          && row.requestId === dismissCard.requestId && row.answers === undefined)
+        && first.info.control?.drive.state === 'driving');
+
+    // Model switch: the next turn runs on another model of the same provider.
+    await approveTurn(first, first.sendPrompt({
+      text: 'SWITCH: hello',
+      model: { providerID: 'deepseek', modelID: 'deepseek-v4-pro' },
+      clientMessageId: 'client-switch',
+    }));
+    const switchIndex = promptHub.frames.findIndex((frame) => frame.envelope?.command === 'session.update_connection');
+    const switchRun = promptHub.frames.findIndex((frame) => frame.envelope?.command === 'run.start'
+      && frame.envelope.payload.prompt === 'SWITCH: hello');
+    const update = promptHub.frames[switchIndex]?.envelope.payload;
+    check('a listed model is switched to with the captured session.update_connection, before the turn it was sent with',
+      switchIndex >= 0 && switchIndex < switchRun
+        && JSON.stringify(Object.keys(update ?? {})) === JSON.stringify(Object.keys(prompt076.modelSwitch.command))
+        && JSON.stringify(update) === JSON.stringify({
+          sessionId: created.id, updates: { providerId: 'deepseek', modelId: 'deepseek-v4-pro' },
+        })
+        && JSON.stringify(first.info.currentModel)
+          === JSON.stringify({ providerID: 'deepseek', modelID: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' })
+        && live.some((row) => row.type === 'metadata-update'
+          && (row.value as { currentModel?: { modelID?: string } }).currentModel?.modelID === 'deepseek-v4-pro'),
+      JSON.stringify(update));
+    const switchesBefore = commandFrames('session.update_connection').length;
+    await assert.rejects(first.sendPrompt({ text: 'x', model: { providerID: 'openai-compatible', modelID: 'gpt-4o' } }), /own provider/u);
+    await assert.rejects(first.sendPrompt({ text: 'x', model: { providerID: 'deepseek', modelID: 'deepseek-unlisted' } }), /does not list/u);
+    await assert.rejects(first.sendPrompt({
+      text: 'x', model: { providerID: 'deepseek', modelID: 'deepseek-v4-flash', reasoningEffort: 'high' },
+    }), /reasoning effort/u);
+    const row = (await promptAdapter.discoverSessions()).find((session) => session.id === created.id);
+    check('another provider, an unlisted model and a reasoning effort are refused unsent; the roster follows the switch',
+      commandFrames('session.update_connection').length === switchesBefore
+        && row?.currentModel?.modelID === 'deepseek-v4-pro',
+      JSON.stringify(row?.currentModel));
+    unsubscribe();
+    await first.close();
+
+    // A later Resume registers under the creating client's id, which is the one the Hub asks.
+    const second = await promptAdapter.attach(created.id, 'resume');
+    const registered = commandFrames('client.register').at(-1)?.envelope.payload.clientId;
+    promptHub.askQuestionNext(question);
+    const askedAgain = second.sendPrompt({ text: 'ASK_Q: ask again.', clientMessageId: 'client-question-again' });
+    await waitWhile(async () => !(await second.getPending!()).some((row) => row.type === 'question-request'));
+    const againCard = (await second.getPending!()).find((row) => row.type === 'question-request')!;
+    await second.answerQuestion!(againCard.type === 'question-request' ? againCard.requestId : '', [['Red']]);
+    await askedAgain;
+    check('a Resume after the creating connection closed is asked, and answers, the session\'s questions',
+      registered === promptHub.creatorClientId
+        && (await second.getHistory()).some((entry) => entry.type === 'model-output' && entry.text === 'GOT:Red')
+        && second.info.control?.drive.state === 'driving',
+      `registered=${String(registered)} creator=${String(promptHub.creatorClientId)}`);
+    await second.close();
+    rmSync(inbox, { recursive: true, force: true });
+    rmSync(outside, { force: true });
+    rmSync(promptProfile, { recursive: true, force: true });
   }
 
   const hub = new FakeHub(profile, fake.cwd);
@@ -1750,6 +2125,21 @@ try {
     emptyReloadObserver.conn.sendPrompt({ text: 'empty reload must stay read-only' }),
     /Observe is read-only/u,
   );
+  // Core 0.0.82 has no `run.start` attachments and no `session.update_connection`: both are refused
+  // before anything is queued or sent.
+  const framesBeforeOldCoreRefusals = hub.frames.length;
+  await assert.rejects(connection.sendPrompt({
+    text: 'with a file',
+    files: [{ name: 'note.txt', mimeType: 'text/plain', brokerPath: join(fake.cwd, '.cosyncing', 'inbox', 'note.txt') }],
+    clientMessageId: 'client-old-core-file',
+  }), /does not take prompt attachments/u);
+  await assert.rejects(connection.sendPrompt({
+    text: 'on another model',
+    model: { providerID: 'openai-compatible', modelID: 'another-model' },
+    clientMessageId: 'client-old-core-model',
+  }), /does not support per-turn model changes/u);
+  check('a core 0.0.82 Hub refuses attachments and a model change before queueing or sending anything',
+    hub.frames.length === framesBeforeOldCoreRefusals && (await connection.getPending!()).length === 0);
   const live: AgentMessage[] = [];
   connection.subscribe((message) => live.push(message));
   const turn = connection.sendPrompt({ text: 'first managed prompt', clientMessageId: 'client-first' });

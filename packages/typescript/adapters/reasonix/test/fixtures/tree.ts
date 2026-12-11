@@ -182,6 +182,14 @@ const modelArg = process.argv.indexOf('--model');
 let currentModel = modelArg >= 0 ? process.argv[modelArg + 1] : 'provider/model';
 let currentEffort = 'auto';
 let currentMode = 'ask';
+// 2.61.0's \`--permission-mode\`: the posture a NEW session starts in (upstream startingPosture).
+const ceilingArg = process.argv.indexOf('--permission-mode');
+const ceiling = ceilingArg >= 0 ? process.argv[ceilingArg + 1] : undefined;
+// FAKE_REASONIX_CAPTURED_CONFIG names a file holding configOptions exactly as a captured Reasonix
+// sent them; the fake answers with them, its own current values filled in.
+const capturedConfig = process.env.FAKE_REASONIX_CAPTURED_CONFIG
+  ? JSON.parse(readFileSync(process.env.FAKE_REASONIX_CAPTURED_CONFIG, 'utf8'))
+  : undefined;
 const persistAcpMetadata = (state) => {
   const durableCwd = process.env.FAKE_REASONIX_MATERIALIZED_CWD || sessionCwd;
   const durableModel = process.env.FAKE_REASONIX_MATERIALIZED_MODEL || currentModel;
@@ -282,7 +290,12 @@ const persistConfiguredMode = () => {
     writeFileSync(path, JSON.stringify(metadata) + '\\n');
   } catch {}
 };
-const configOptions = () => [
+const configOptions = () => capturedConfig ? capturedConfig.map((option) => ({
+  ...option,
+  ...(option.id === 'model' ? { currentValue: currentModel } : {}),
+  ...(option.id === 'effort' ? { currentValue: currentEffort } : {}),
+  ...(option.id === 'tool_approval' ? { currentValue: currentMode } : {}),
+})) : [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: currentModel, options: [
     { value: 'provider/model', name: 'Provider Model' },
     { value: 'provider/other', name: 'Provider Other' },
@@ -347,6 +360,7 @@ process.stdin.on('data', (chunk) => {
       else finishLoad();
     } else if (frame.method === 'session/new') {
       sessionCwd = frame.params && frame.params.cwd || '';
+      if (ceiling) currentMode = ceiling;
       if (process.env.FAKE_REASONIX_MATERIALIZE_ON_PROMPT === '1') {
         const inbox = join(process.env.REASONIX_HOME, 'sessions', config.sessionId + '.inbox');
         mkdirSync(inbox, { recursive: true });

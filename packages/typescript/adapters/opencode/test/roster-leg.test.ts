@@ -179,7 +179,7 @@ test.skipIf(!posix)('a private-store leg hands over finished rows in slices and 
   }
 });
 
-type StoredSession = { id: string; slug: string; directory: string; title: string; time: { created: number; updated: number } };
+type StoredSession = { id: string; slug: string; directory: string; title: string; parentID?: string; time: { created: number; updated: number } };
 
 /** A store with the given sessions, as OpenCode's database or as legacy JSON files. A legacy file is
  *  dated by its modification time, so each one is set to its session's update time. */
@@ -192,8 +192,8 @@ function storeWith(name: string, layout: 'sqlite' | 'json', sessions: readonly S
       db.exec(`create table session (id text primary key, parent_id text, slug text, directory text, title text, model text, revert text, time_created integer, time_updated integer, time_archived integer);
         create table message (id text primary key, session_id text, time_created integer, time_updated integer, data text);
         create table part (id text primary key, message_id text, session_id text, time_created integer, time_updated integer, data text);`);
-      const insert = db.query('insert into session (id, slug, directory, title, time_created, time_updated) values (?, ?, ?, ?, ?, ?)');
-      for (const s of sessions) insert.run(s.id, s.slug, s.directory, s.title, s.time.created, s.time.updated);
+      const insert = db.query('insert into session (id, parent_id, slug, directory, title, time_created, time_updated) values (?, ?, ?, ?, ?, ?, ?)');
+      for (const s of sessions) insert.run(s.id, s.parentID ?? null, s.slug, s.directory, s.title, s.time.created, s.time.updated);
     } finally {
       db.close();
     }
@@ -264,6 +264,83 @@ for (const layout of ['sqlite', 'json'] as const) {
       lists = false;
       const unlisted = await new OpenCodeAdapter({ baseUrl: serve.baseUrl, storageDir: data }).discoverSessions();
       expect(byId.get(stale.id)).toEqual(unlisted.find((row) => row.id === stale.id));
+    } finally {
+      serve.stop();
+    }
+  });
+}
+
+for (const layout of ['sqlite', 'json'] as const) {
+  test.skipIf(!posix)(`subagent sessions are listed under their parent, Observe-only, recent and at most 32 per parent (${layout} store)`, async () => {
+    const now = Date.now();
+    const directory = join(root, 'work', `subagents-${layout}`);
+    const stored = (key: string, title: string, at: number, parentID?: string): StoredSession => ({
+      id: `ses_sub_${layout}_${key}`, slug: `sub-${key}`, directory, title, ...(parentID ? { parentID } : {}), time: { created: at - 1_000, updated: at },
+    });
+    const parent = stored('parent', 'Parent', now - 60_000);
+    // A subagent the serve lists, as OpenCode 1.19.6 listed one while it waited on a permission: same
+    // directory as its parent, `parentID` naming it, titled by the `task` tool.
+    const live = {
+      ...stored('live', 'Synthetic child task (@general subagent)', now - 1_000, parent.id),
+      projectID: 'global', agent: 'general', version: '1.19.6',
+      model: { id: 'fixture', providerID: 'fixture', variant: 'default' },
+      permission: [{ permission: 'task', pattern: '*', action: 'deny' }],
+    };
+    // 33 more the store holds: with the live one that is 34, so the two oldest are left out.
+    const many = Array.from({ length: 33 }, (_, index) => stored(`many-${String(index).padStart(2, '0')}`, `Task ${index}`, now - 120_000 - index * 1_000, parent.id));
+    const nested = stored('nested', 'Nested task', now - 2_000, live.id);
+    const old = stored('old', 'Old task', now - 8 * 24 * 60 * 60 * 1000, parent.id);
+    const orphan = stored('orphan', 'Orphaned task', now - 2_000, `ses_sub_${layout}_gone`);
+    const data = storeWith(`subagents-${layout}`, layout, [parent, ...many, nested, old, orphan]);
+    let lists = true;
+    const serve = fakeServe((_request, url) => {
+      if (url.pathname === '/project') return Response.json([{ worktree: directory }]);
+      if (url.pathname === '/session') return Response.json(lists && url.searchParams.get('directory') === directory ? [live, parent] : []);
+      if (url.pathname === '/session/status') return Response.json({});
+      // The live subagent's pending permission, in the shape `GET /permission` answered on 1.19.6.
+      if (url.pathname === '/permission' && lists) {
+        return Response.json([{ id: 'per_fixture_subagent', sessionID: live.id, permission: 'bash', patterns: ['printf child-shell-ran'], metadata: { command: 'printf child-shell-ran' }, always: ['printf *'] }]);
+      }
+      if (url.pathname === '/question' || url.pathname === '/permission') return Response.json([]);
+      return new Response('not found', { status: 404 });
+    });
+    try {
+      const rows = await new OpenCodeAdapter({ baseUrl: serve.baseUrl, storageDir: data }).discoverSessions();
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      const position = (id: string) => rows.findIndex((row) => row.id === id);
+
+      // The parent stays the live, drivable row, and waits on input while its subagent does.
+      expect(byId.get(parent.id)).toMatchObject({ attachMode: 'live', status: 'needs-input', nativeId: parent.id });
+      expect(byId.get(parent.id)?.origin).toBeUndefined();
+      // Its subagent carries the lineage the client nests on, and no control: no Drive and no terminal sync.
+      const child = byId.get(live.id)!;
+      expect(child).toMatchObject({ origin: 'subagent', nativeId: live.id, parentThreadId: parent.id, attachMode: 'observe', status: 'needs-input' });
+      expect(child.control).toEqual({
+        drive: { supported: false, state: 'observing', reason: 'This session is controlled by its parent agent.' },
+        terminalSync: { supported: false, syncAvailable: false, active: false, reason: 'This session is controlled by its parent agent.' },
+      });
+      expect(child.terminalSyncHint).toBeUndefined();
+      // The store's subagents are listed too, Observe-only, the 32 most recent per parent.
+      const children = rows.filter((row) => row.parentThreadId === parent.id);
+      expect(children).toHaveLength(32);
+      expect(children.every((row) => row.attachMode === 'observe' && row.control?.drive?.supported === false)).toBe(true);
+      expect(byId.has(many[31]!.id)).toBe(false);
+      expect(byId.has(many[32]!.id)).toBe(false);
+      expect(byId.get(many[30]!.id)).toMatchObject({ origin: 'subagent', parentThreadId: parent.id });
+      // A subagent's own subagent nests under it; one older than 7 days, or whose parent is gone, is left out.
+      expect(byId.get(nested.id)).toMatchObject({ origin: 'subagent', parentThreadId: live.id });
+      expect(byId.has(old.id)).toBe(false);
+      expect(byId.has(orphan.id)).toBe(false);
+      // Parents come first, so a leg cut short never hands over a subagent without its parent.
+      for (const row of rows) if (row.parentThreadId) expect(position(row.parentThreadId)).toBeLessThan(position(row.id));
+
+      // Once the serve no longer lists them, the store's rows remain; the serve-only subagent is gone.
+      lists = false;
+      const offline = await new OpenCodeAdapter({ baseUrl: serve.baseUrl, storageDir: data }).discoverSessions();
+      expect(offline.find((row) => row.id === live.id)).toBeUndefined();
+      expect(offline.find((row) => row.id === parent.id)).toMatchObject({ attachMode: 'observe', status: 'idle' });
+      expect(offline.filter((row) => row.parentThreadId === parent.id)).toHaveLength(32);
+      expect(offline.find((row) => row.id === nested.id)).toBeUndefined();
     } finally {
       serve.stop();
     }

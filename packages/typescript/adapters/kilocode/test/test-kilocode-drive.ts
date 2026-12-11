@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
@@ -7,13 +7,16 @@ import {
   ControlRefusedError,
   EXTERNAL_HOST_DISCOVERY_BUDGET_MS,
   SessionCreateTemporarilyUnavailableError,
+  SessionNotFoundError,
+  isAgentOwnedSessionError,
+  isTranscriptExportTooLargeError,
   type AgentMessage,
   type HistorySourceIdentity,
   type SessionConnection,
   type SessionInfo,
 } from '@cosyncing/adapter-api';
 import { EventEmitter } from 'node:events';
-import { KiloAdapter, type KiloAdapterOptions } from '../src/implementation.ts';
+import { KiloAdapter, kiloResumeCommand, type KiloAdapterOptions } from '../src/implementation.ts';
 import { discoverKiloStore, kiloHistorySourceIdentity, readKiloHistory } from '../src/store.ts';
 import { KILO_MEASURED_VERSIONS, kiloVerifiedInvocation } from '../src/version.ts';
 import { AttentionPolicy } from '../../../broker/src/attention/attention-policy.ts';
@@ -139,6 +142,10 @@ let serveDown = false;
 /** Whether the serve answering is the exact managed host the broker owns. */
 let hostOwnedNow = true;
 const childPromptHistory: any[] = [];
+/** `GET /provider` answers past the 8 MiB every other answer keeps, as Kilo 7.8.40's did (8.6 MB). */
+let oversizedProviderCatalog = false;
+/** What `POST /permission/allow-everything` answers next, when not Kilo's `true`. */
+let nextModeRouteStatus: number | undefined;
 
 // The store watch a driven session opens, fired by hand: a check says when the store changed.
 const storeListeners = new Set<(event: string, filename: string | null) => void>();
@@ -224,12 +231,41 @@ const fakeFetch = (async (input: string | URL | Request, init: RequestInit = {})
   if (parsed.pathname === '/provider') return json({
     connected: ['fixture', 'native-provider', 'later-native-provider'],
     all: [
-      { id: 'fixture', models: { model: { name: 'Fixture model' } } },
-      { id: 'native-provider', models: { 'native-model': { name: 'Native model' } } },
+      // The limit a provider the Kilo config adds states (captured 2026-12-10: `limit: { context: 32768,
+      // output: 2048 }`, from the config's own model entry).
+      { id: 'fixture', models: { model: { name: 'Fixture model', limit: { context: 32768, output: 2048 } } } },
+      // Kilo states 0 for a model it knows no window of (156 catalog models on 7.8.40, e.g. mistral's voxtral-mini-latest).
+      { id: 'native-provider', models: { 'native-model': { name: 'Native model', limit: { context: 0, output: 0 } } } },
       { id: 'later-native-provider', models: { 'later-native-model': { name: 'Later native model' } } },
       { id: 'disconnected', models: { unavailable: { name: 'Unavailable model' } } },
+      ...(oversizedProviderCatalog
+        ? [{ id: 'padding', models: { padding: { name: 'Padding', description: 'x'.repeat(9 * 1024 * 1024) } } }]
+        : []),
     ],
   });
+  // Kilo's session auto-approve switch: it answers `true` (captured on 7.4.23, 7.5.16 and 7.8.40).
+  if (parsed.pathname === '/permission/allow-everything' && method === 'POST') {
+    if (nextModeRouteStatus !== undefined) {
+      const code = nextModeRouteStatus;
+      nextModeRouteStatus = undefined;
+      return json({ error: 'fixture mode refusal' }, code);
+    }
+    return json(true);
+  }
+  // Kilo's fork: a new root session in the source's directory, written to the store before it answers.
+  if (/^\/session\/[^/]+\/fork$/u.test(parsed.pathname) && method === 'POST') {
+    const database = new Database(join(root, 'kilo.db'));
+    database.query(`insert or ignore into session
+      (id, parent_id, slug, directory, title, model, revert, agent, time_created, time_updated, time_archived)
+      values (?, null, ?, ?, ?, null, null, ?, ?, ?, null)`).run(
+      'ses_forked', 'ses_forked', root, 'Created fixture (fork #1)', 'code', 11, 11,
+    );
+    database.close();
+    return json({
+      id: 'ses_forked', slug: 'ses_forked', projectID: 'global', directory: root, title: 'Created fixture (fork #1)',
+      version: healthVersion, time: { created: 11, updated: 11 },
+    });
+  }
   if (parsed.pathname === '/session' && method === 'GET') {
     const requestedDirectory = parsed.searchParams.get('directory') ?? '';
     if (hangingDirectories.includes(requestedDirectory) && hangScopedLists) {
@@ -717,6 +753,15 @@ try {
   check('Kilo model catalog excludes disconnected providers from the real all/connected shape',
     models.length === 3 && models.some((model) =>
       model.providerID === 'fixture' && model.modelID === 'model' && model.label === 'Fixture model'));
+  check('each model carries the context window Kilo\'s catalog states for it, and a 0 or missing limit none',
+    models.find((model) => model.modelID === 'model')?.contextWindow === 32768
+      && models.filter((model) => model.contextWindow !== undefined).length === 1,
+    JSON.stringify(models));
+  oversizedProviderCatalog = true;
+  const largeCatalog = await adapter.listModels!();
+  oversizedProviderCatalog = false;
+  check('a provider catalog past 8 MiB, as Kilo 7.8.40 answers, still loads',
+    largeCatalog.length === 3 && largeCatalog.some((model) => model.contextWindow === 32768));
   const created = await adapter.createSession!({
     directory: root,
     title: 'Created fixture',
@@ -726,7 +771,7 @@ try {
     created.attachMode === 'live' && created.control?.drive.supported === true
       && created.control.drive.state === 'observing'
       && created.currentModel?.providerID === 'fixture' && created.currentModel?.label === 'Fixture model'
-      && created.currentMode === undefined
+      && created.currentMode === 'default'
       && calls.some((call) => call.url === '/session' && call.method === 'POST'
         && call.hasSignal
         && call.body?.title === 'Created fixture'
@@ -737,6 +782,52 @@ try {
       && calls.some((call) => call.url === '/session/ses_created' && call.method === 'PATCH'
         && call.hasSignal
         && call.body?.title === 'Renamed fixture'));
+
+  // Terminal resume: Kilo's TUI on the exact session (`kilo --session <id>`), never a join.
+  const withheld = created.control;
+  check('a session of a 7.4.23 managed serve offers no terminal resume, and says why',
+    !!withheld && withheld.terminalSync.command === undefined && withheld.drive.handoffAvailable === false
+      && withheld.terminalSync.supported === false
+      && /7\.5\.16 and newer/u.test(withheld.terminalSync.reason ?? ''),
+    JSON.stringify(withheld));
+  healthVersion = '7.8.40';
+  const resumable = (await adapter.renameSession!(created.id, 'Renamed fixture')).control;
+  healthVersion = '7.4.23';
+  const resumeCommand = resumable?.terminalSync.command ?? '';
+  check('a session of a newer managed serve offers Kilo\'s own resume of exactly that session, never a join',
+    !!resumable && resumeCommand === kiloResumeCommand(fakeKilo, 'ses_created', root)
+      && resumeCommand.startsWith('cd ') && resumeCommand.endsWith(' --session ses_created')
+      && resumable.terminalSync.label === 'Resume in Kilo Code'
+      && resumable.terminalSync.supported === false && resumable.terminalSync.syncAvailable === false
+      && resumable.terminalSync.active === false && resumable.drive.handoffAvailable === true,
+    JSON.stringify(resumable));
+  check('the resume command quotes a directory the shell would split',
+    kiloResumeCommand('kilo', 'ses_x', "/work/it's here") === "cd '/work/it'\\''s here' && kilo --session ses_x"
+      && kiloResumeCommand('/opt/kilo bin/kilo', 'ses_x') === "'/opt/kilo bin/kilo' --session ses_x");
+  check('a created session reports the approval mode its own permission rules put it in',
+    created.currentMode === 'default');
+
+  // Fork: Kilo's own route, from the whole session or before one of its messages.
+  const forkCallsFrom = calls.length;
+  const forked = await adapter.forkSession!(created.id);
+  const forkCalls = calls.slice(forkCallsFrom).filter((call) => call.url === '/session/ses_created/fork');
+  check('a fork asks Kilo to copy the whole session, in its own directory, and records the copy\'s boundary',
+    forked.id === 'ses_forked' && forked.cwd === root && forked.title === 'Created fixture (fork #1)'
+      && forkCalls.length === 1 && forkCalls[0]?.method === 'POST' && same(forkCalls[0].body, {})
+      && forkCalls[0].search === `?directory=${encodeURIComponent(root)}` && forkCalls[0].hasSignal
+      && boundaries.has('ses_forked'),
+    JSON.stringify({ forked, forkCalls }));
+  const forkPoint = 'msg_25f2d01bf001lnIa1QYLpowjQp';
+  await adapter.forkSession!(created.id, { messageId: forkPoint });
+  check('a fork at a message names that message as Kilo\'s fork point',
+    same(calls.filter((call) => call.url === '/session/ses_created/fork').at(-1)?.body, { messageID: forkPoint }));
+  const strayForkFrom = calls.length;
+  await assert.rejects(adapter.forkSession!(created.id, { messageId: 'not a message' }), /own message ids/u);
+  await assert.rejects(adapter.forkSession!('ses_lineage_child'), (error: unknown) => isAgentOwnedSessionError(error));
+  check('a fork point that is not a Kilo message id, and a subagent session, are refused before any fork',
+    !calls.slice(strayForkFrom).some((call) => call.url.endsWith('/fork')));
+  adapter.releaseDriveEligibility!('ses_forked');
+  check('handing a session to the terminal releases the app\'s Drive record of it', !boundaries.has('ses_forked'));
   failNextCreate = true;
   await assert.rejects(
     adapter.createSession!({ directory: root, title: 'Ambiguous create' }),
@@ -778,7 +869,8 @@ try {
     /accepted but returned no bounded stable session identity/u,
   );
   check('unusable successful mutation bodies remain ambiguous after native acceptance', true);
-  check('Kilo withholds an unmeasured permission mode selector', adapter.listModes === undefined);
+  check('Kilo offers no create-time permission mode: its approval mode is set on a session that exists',
+    adapter.listModes === undefined);
   await assert.rejects(
     adapter.createSession!({ directory: root, permissionMode: 'ask' }),
     /permission mode is unavailable/u,
@@ -932,9 +1024,19 @@ try {
   // The list is refused at attach, the way a serve without the route answers it (404). The wire reads
   // the pending lists together with the status, so the question list must not take the rest down.
   questionListFailure = 'not-found';
+  // Attached while the managed serve reports a Kilo that takes a terminal prompt beside it.
+  healthVersion = '7.8.40';
   const conn = await adapter.attach('ses_child', 'live');
+  healthVersion = '7.4.23';
   const live: AgentMessage[] = [];
   conn.subscribe((message) => live.push(message));
+  const drivingControl = conn.info.control;
+  check('a driven session offers the terminal handoff, with Kilo\'s resume of exactly that session',
+    drivingControl?.drive.state === 'driving' && drivingControl.drive.handoffAvailable === true
+      && drivingControl.terminalSync.command === kiloResumeCommand(fakeKilo, 'ses_child', root)
+      && drivingControl.terminalSync.syncAvailable === false && drivingControl.terminalSync.active === false
+      && typeof drivingControl.terminalSync.note === 'string',
+    JSON.stringify(drivingControl));
   await until('late attach seeding', () => conn.info.status === 'needs-input');
   const pendingWithoutQuestions = await conn.getPending!();
   check('late attach seeds needs-input from point-in-time busy and pending state',
@@ -1219,6 +1321,7 @@ try {
       && promptIds[0]! < promptIds[1]!,
     JSON.stringify(promptIds));
 
+
   // The broker raises "turn finished" / "turn failed" only when a LIVE `running` run-summary is
   // followed by a terminal one under the SAME key. The SSE bus announces the driven prompt's
   // assistant message before it completes and again once `time.completed` is set; both map to the
@@ -1311,6 +1414,82 @@ try {
   await conn.runCommand?.('stop');
   check('stop command maps to a bounded native abort request',
     calls.some((call) => call.url.endsWith('/abort') && call.method === 'POST' && call.hasSignal));
+  // Approval modes: Kilo's auto-approve rule for this session, set or cleared before the prompt that names it.
+  await settleIdle('ses_child');
+  const modes = await conn.listModes!();
+  check('a driven Kilo session offers the default approvals and Kilo\'s auto-approve, and reports the default',
+    same(modes.map((mode) => [mode.value, mode.category]), [['default', 'ask-permission'], ['auto-approve', 'full-access']])
+      && conn.info.currentMode === 'default',
+    JSON.stringify(modes));
+  const modeCallsFrom = calls.length;
+  const modeRowsFrom = live.length;
+  await conn.sendPrompt({ text: 'auto approved', permissionMode: 'auto-approve' });
+  const modePosts = calls.slice(modeCallsFrom).filter((call) => call.method === 'POST');
+  check('choosing auto-approve sets Kilo\'s rule for this session, then sends the prompt without the mode',
+    modePosts.length === 2 && modePosts[0]?.url === '/permission/allow-everything'
+      && modePosts[0].search === `?directory=${encodeURIComponent(root)}` && modePosts[0].hasSignal
+      && same(modePosts[0].body, { enable: true, sessionID: 'ses_child' })
+      && modePosts[1]?.url === '/session/ses_child/prompt_async' && modePosts[1].body?.parts?.[0]?.text === 'auto approved'
+      && !('permissionMode' in (modePosts[1].body ?? {}))
+      && conn.info.currentMode === 'auto-approve'
+      && live.slice(modeRowsFrom).some((row) => row.type === 'metadata-update' && row.key === 'sessionInfo'
+        && (row.value as Partial<SessionInfo>).currentMode === 'auto-approve'),
+    JSON.stringify(modePosts));
+  await settleIdle('ses_child');
+  const keptModeFrom = calls.length;
+  await conn.sendPrompt({ text: 'still auto approved', permissionMode: 'auto-approve' });
+  check('a prompt naming the mode the session is already in changes nothing on Kilo',
+    !calls.slice(keptModeFrom).some((call) => call.url === '/permission/allow-everything')
+      && calls.slice(keptModeFrom).some((call) => call.url === '/session/ses_child/prompt_async'));
+  await settleIdle('ses_child');
+  nextModeRouteStatus = 500;
+  const refusedModeFrom = calls.length;
+  await assert.rejects(
+    conn.sendPrompt({ text: 'never sent', permissionMode: 'default' }),
+    /approval mode change failed \(500\), so the prompt was not sent/u,
+  );
+  check('a mode change Kilo does not confirm sends no prompt, keeps the mode shown, and keeps Drive',
+    !calls.slice(refusedModeFrom).some((call) => call.url.endsWith('/prompt_async'))
+      && conn.info.currentMode === 'auto-approve' && conn.info.attachMode === 'live' && conn.info.status === 'idle');
+  const clearedModeFrom = calls.length;
+  await conn.sendPrompt({ text: 'asks again', permissionMode: 'default' });
+  check('choosing the default clears Kilo\'s rule for this session',
+    calls.slice(clearedModeFrom).some((call) => call.url === '/permission/allow-everything'
+      && same(call.body, { enable: false, sessionID: 'ses_child' }))
+      && conn.info.currentMode === 'default');
+  await settleIdle('ses_child');
+
+  // Files: copied to the session's inbox and named by absolute path, the way the captured prompt Kilo read them.
+  const attachment = 'Kilo capture notes: a plain text attachment.\n';
+  const inboxFile = join(root, '.cosyncing', 'inbox', 'notes.txt');
+  const fileFrom = calls.length;
+  await conn.sendPrompt({
+    text: 'summarise the file',
+    files: [{ name: 'notes.txt', mimeType: 'text/plain', data: Buffer.from(attachment).toString('base64') }],
+  });
+  const filePrompt = calls.slice(fileFrom).find((call) => call.url === '/session/ses_child/prompt_async')?.body;
+  check('a file reaches Kilo as its inbox path in the prompt text, and only as text',
+    filePrompt?.parts?.length === 1
+      && filePrompt.parts[0].text === 'summarise the file\n\nAttached file(s) - read them from these paths:\n'
+        + `- notes.txt (text/plain) -> \`${inboxFile}\``
+      && readFileSync(inboxFile, 'utf8') === attachment,
+    JSON.stringify(filePrompt));
+  await settleIdle('ses_child');
+  const stagedFrom = calls.length;
+  await conn.sendFile!({ name: 'notes.txt', mimeType: 'text/plain', brokerPath: inboxFile });
+  const stagedPrompt = calls.slice(stagedFrom).find((call) => call.url === '/session/ses_child/prompt_async')?.body;
+  check('a file the broker staged, sent on its own, is a prompt that only names it',
+    stagedPrompt?.parts?.[0]?.text === `Attached file(s) - read them from these paths:\n- notes.txt (text/plain) -> \`${inboxFile}\``,
+    JSON.stringify(stagedPrompt));
+  await settleIdle('ses_child');
+  const strayFrom = calls.length;
+  await assert.rejects(
+    conn.sendPrompt({ text: 'stray', files: [{ name: 'x.txt', mimeType: 'text/plain', brokerPath: join(root, 'x.txt') }] }),
+    /untrusted broker attachment path/u,
+  );
+  check('a staged path outside the session inbox is refused before anything reaches Kilo',
+    !calls.slice(strayFrom).some((call) => call.method === 'POST'));
+
   await settleIdle('ses_child');
   const accepted503CallsBefore = calls.filter((call) => call.url.endsWith('/prompt_async')
     && call.body?.parts?.[0]?.text === 'accepted-then-503').length;
@@ -1849,7 +2028,71 @@ try {
   check('the roster withholds Drive from an owned session whose database was replaced', await diskDrive() === false);
   check('...and so does the row its rename returns', await renamedDrive('Renamed after a replacement') === false);
 
-  // The updater suppression, at the ONE place this adapter starts a kilo child.
+  // Transcript export: `kilo export <id>`, Kilo's own JSON document of the session (fixtures/kilo-export.json
+  // is that command's stdout for the captured tool turn on 7.8.40, scrubbed like kilo-tools.json).
+  const exportRoot = mkdtempSync(join(tmpdir(), 'cosyncing-kilo-export-'));
+  try {
+    const exportDocument = readFileSync(join(import.meta.dir, 'fixtures', 'kilo-export.json'), 'utf8');
+    const exportedId = String(JSON.parse(exportDocument).info.id);
+    const exportStore = new Database(join(root, 'kilo.db'));
+    for (const id of [exportedId, 'ses_export_missing']) {
+      exportStore.query(`insert or ignore into session
+        (id, parent_id, slug, directory, title, model, revert, agent, time_created, time_updated, time_archived)
+        values (?, null, ?, ?, ?, null, null, ?, ?, ?, null)`).run(id, id, root, 'Exported', 'code', 12, 12);
+    }
+    exportStore.close();
+    const documentPath = join(exportRoot, 'document.json');
+    writeFileSync(documentPath, exportDocument);
+    const exportLog = join(exportRoot, 'runs.log');
+    writeFileSync(exportLog, '');
+    const exportKilo = join(exportRoot, 'kilo');
+    writeFileSync(exportKilo, [
+      '#!/bin/sh',
+      'if [ "$1" = "--version" ]; then echo "kilo 7.8.40"; exit 0; fi',
+      `printf '%s|%s|%s\n' "$*" "$(pwd)" "\${KILO_DISABLE_AUTOUPDATE-<unset>}" >> ${JSON.stringify(exportLog)}`,
+      'if [ "$2" = "ses_export_missing" ]; then echo "Error: Session not found" >&2; exit 1; fi',
+      'echo "Exporting session: $2" >&2',
+      `cat ${JSON.stringify(documentPath)}`,
+      '',
+    ].join('\n'), { mode: 0o755 });
+    const exporter = new KiloAdapter({
+      command: exportKilo, env: { PATH: '/usr/bin:/bin', KILO_DATA_DIR: root }, homeDir: root,
+      baseUrl: 'http://127.0.0.1:4097', serverPassword: 'fixture-password', fetch: fakeFetch,
+    });
+    const exportDir = join(exportRoot, 'out');
+    mkdirSync(exportDir);
+    const exported = await exporter.exportTranscript(exportedId, { tempDir: exportDir, maxBytes: 1024 * 1024, timeoutMs: 10_000 });
+    const runs = () => readFileSync(exportLog, 'utf8').split('\n').filter(Boolean);
+    const [args, cwd, updater] = (runs().at(-1) ?? '').split('|');
+    check('a transcript export is Kilo\'s own JSON document of the session, from `kilo export <id>` in its directory',
+      exporter.transcriptExportFormat === 'json' && exported.format === 'json'
+        && exported.path === join(exportDir, 'export.json') && readFileSync(exported.path, 'utf8') === exportDocument
+        && args === `export ${exportedId}` && (cwd === root || cwd === realpathSync(root)) && updater === '1',
+      JSON.stringify(runs()));
+    await assert.rejects(
+      exporter.exportTranscript(exportedId, { tempDir: exportDir, maxBytes: 1024, timeoutMs: 10_000 }),
+      (error: unknown) => isTranscriptExportTooLargeError(error),
+    );
+    await assert.rejects(
+      exporter.exportTranscript('ses_export_missing', { tempDir: exportDir, maxBytes: 1024 * 1024, timeoutMs: 10_000 }),
+      /kilo export exited 1: Error: Session not found/u,
+    );
+    const runsBeforeRefusals = runs().length;
+    await assert.rejects(
+      exporter.exportTranscript('not a session', { tempDir: exportDir, maxBytes: 1024 * 1024, timeoutMs: 10_000 }),
+      (error: unknown) => error instanceof SessionNotFoundError,
+    );
+    await assert.rejects(
+      exporter.exportTranscript('ses_not_stored', { tempDir: exportDir, maxBytes: 1024 * 1024, timeoutMs: 10_000 }),
+      (error: unknown) => error instanceof SessionNotFoundError,
+    );
+    check('an export past the byte cap, one Kilo refuses, and an id the store does not hold all fail, the last before any kilo runs',
+      runs().length === runsBeforeRefusals && runsBeforeRefusals === 3, JSON.stringify(runs()));
+  } finally {
+    rmSync(exportRoot, { recursive: true, force: true });
+  }
+
+  // The updater suppression at the version probe (the export above checks it for `kilo export`).
   //
   // This existed only as a claim before: `kiloChildEnv` was applied to the env
   // handed to `discoverKiloStore`, which reads it for `XDG_DATA_HOME` and

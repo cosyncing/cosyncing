@@ -55,8 +55,9 @@ export const clineProfile: ConformanceProfile = {
     supportsLiveAttach: false,
     supportsCrossClientDriveSharing: true,
     supportsNativeArtifact: false,
-    supportsNativeFileInput: false,
-    supportsModelSwitch: false,
+    // Hub core 0.2.1 and later; this fake reports 0.0.82, where both are refused by the adapter.
+    supportsNativeFileInput: true,
+    supportsModelSwitch: true,
     permissionGranularity: 'per-tool',
   },
   minimumClientRevision: 14,
@@ -106,7 +107,7 @@ export const clineProfile: ConformanceProfile = {
       skip: 'Drive is a client connection to the managed Hub: there is no lazy resume, no child to start and no '
         + 'session/load (the "Drive is a Hub client" extra asserts that no process but the Hub is involved).',
     },
-    C18: { refuse: 'Cline cannot switch model: the isolated profile names one provider and model, and a crafted switch is refused.' },
+    C18: { refuse: 'This fake Hub reports core 0.0.82, which has no session.update_connection: the session lists only its own model, and a crafted switch is refused.' },
     C19: { skip: 'Cline offers the stop action and no template commands (the catalog extra asserts that).' },
   },
   hostileStore: [

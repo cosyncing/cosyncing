@@ -132,7 +132,7 @@ describe.each(['sqlite', 'json'] as StoreLayout[])('OpenCode without a serve, %s
   const row = (id: string) => client.waitForSession((candidate) => candidate.id === id);
   const spawns = (from = 0) => ledger.entries().slice(from).filter((entry) => entry.kind === 'spawn');
 
-  test('a stored session is listed as Observe, and its sub-agent children are not', async () => {
+  test('a stored session is listed as Observe, with its sub-agent children nested under it', async () => {
     const main = await row(ids.main);
     expect(main).toMatchObject({ tool: 'opencode', title: 'Private main', cwd: workspace, attachMode: 'observe' });
     expect(main.currentModel).toMatchObject({ providerID: 'test-provider', modelID: 'model-a' });
@@ -140,9 +140,26 @@ describe.each(['sqlite', 'json'] as StoreLayout[])('OpenCode without a serve, %s
     // No serve, so there is nothing for a terminal to join.
     expect(main.control.terminalSync).toMatchObject({ supported: false, syncAvailable: false, active: false });
     expect(main.terminalSyncHint).toBeUndefined();
-    // Discovery from disk stays parent-only: the child exists, but is not listed.
-    await row(ids.drive);
-    expect((await client.sessions({ refresh: true })).some((candidate) => candidate.id === ids.child)).toBe(false);
+    // A sub-agent's session names its parent: it is listed under it, and only its parent's run writes to it.
+    const child = await row(ids.child);
+    expect(child).toMatchObject({ tool: 'opencode', origin: 'subagent', parentThreadId: ids.main, title: 'Private child', attachMode: 'observe' });
+    expect(child.control.drive).toEqual({ supported: false, state: 'observing', reason: 'This session is controlled by its parent agent.' });
+    expect(child.terminalSyncHint).toBeUndefined();
+    // Observe reads it from the store; a Resume is refused without running anything, and falls back to Observe.
+    const mark = ledger.mark();
+    const before = treeSnapshot(store.dataDir);
+    const refused = await client.attach('opencode', ids.child, { mode: 'resume', reason: 'takeover' });
+    try {
+      await refused.waitForKind('attach-conflict');
+      const history = await refused.waitForKind('history');
+      expect(refused.ofKind('session').at(-1)!.authority?.canMutate).toBe(false);
+      expect(userTexts(history.messages)).toEqual(['seeded prompt 1']);
+      expect((await refused.sendAndAwait({ kind: 'prompt', text: 'must not reach the sub-agent' })).kind).toBe('nack');
+    } finally {
+      refused.close();
+    }
+    expect(spawns(mark)).toEqual([]);
+    expect(treeSnapshot(store.dataDir)).toEqual(before);
   });
 
   test('Observe replays the conversation in order and refuses every write, changing nothing', async () => {

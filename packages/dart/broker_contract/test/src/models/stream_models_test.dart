@@ -58,6 +58,7 @@ void main() {
         'label': 'Claude Sonnet',
         'description': 'Fast model',
         'variant': 'default',
+        'contextWindow': 200000,
       };
 
       final model = ModelOption.fromJson(json);
@@ -66,6 +67,7 @@ void main() {
       expect(model.label, 'Claude Sonnet');
       expect(model.description, 'Fast model');
       expect(model.variant, 'default');
+      expect(model.contextWindow, 200000);
     });
 
     test('fromJson handles null optional fields', () {
@@ -81,6 +83,7 @@ void main() {
       expect(model.variant, isNull);
       expect(model.description, isNull);
       expect(model.reasoningEfforts, isNull);
+      expect(model.contextWindow, isNull);
     });
 
     test('fromJson parses reasoningEfforts', () {

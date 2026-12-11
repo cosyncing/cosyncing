@@ -54,8 +54,24 @@ Sessions that a 1.x release from 1.38.8 on keeps in `sessions-v4/`, and the
   requests its command catalog before the first prompt. New
   sessions are offered only when the CLI is available and the ACP id appears in
   the durable store.
+- On 2.61.0 the ACP child starts with `--permission-mode yolo`, the flag under
+  which Reasonix offers all five approval modes. A new session starts at that
+  flag's mode, so the adapter sets it to Ask (or the mode you chose) before it
+  runs anything. 1.25.2 has no such flag and starts without it.
+- Approval modes: Ask, Auto and Yolo on both versions, and Read only and
+  Don't ask on 2.61.0. A session saved in any of them shows that mode.
+- A driven session lists the models its Reasonix child offers. Choosing another
+  model switches it in place before the next prompt; Reasonix stores the new
+  model and the session row follows it. Effort levels are listed for the model
+  Reasonix is running, as Reasonix offers them for that model.
 - Prompts are queued in order, survive reattach before Reasonix flushes them,
   and reconcile with the durable transcript without duplicate rows.
+- Attached files are saved in the workspace's `.cosyncing/inbox/` folder and
+  named in the prompt as Reasonix `@` references
+  (`@.cosyncing/inbox/<name>`, a space escaped with a backslash). Reasonix
+  keeps that text as the prompt, and the model reads the file with its own
+  tools. On 2.61.0 an image named this way is attached for a model that reads
+  images.
 - Answer and reasoning output stream in separate lanes. Per-turn runtime,
   cumulative token counters, and USD cost are shown when ACP attributes them to
   the session. Partial usage updates merge without lowering token counters or
@@ -76,9 +92,19 @@ Sessions that a 1.x release from 1.38.8 on keeps in `sessions-v4/`, and the
   shown as context, not as user messages.
 - Per-tool ACP permission requests can be approved once, approved as a rule, or
   rejected from the app.
-- Protocol-shaped ACP slash commands are offered when the resumed child
-  publishes its command catalog. Invoking one sends the advertised `/<name>`
-  form through that same writer.
+- Questions the model asks with Reasonix's `ask` tool are shown one at a time
+  as question cards; pick one option to answer. Dismissing a card ends the
+  Reasonix turn, which Reasonix reports as an error; the session stays
+  writable.
+- The resumed child's slash commands are offered as Reasonix publishes them
+  (on 2.61.0: explore, init, install-capability, locate, reasonix-guide,
+  research, review, security-review and test; 1.25.2 has no locate). Invoking
+  one sends `/<name> <arguments>` through the same writer. 1.25.2 stores a
+  skill command as the expanded skill text; the adapter recognizes that as the
+  command it sent.
+- Sub-agent runs (the explore, locate, research, review and security-review
+  commands, and sub-agents the model starts itself) are listed as read-only
+  child rows under the session that ran them.
 - Multiple clients join the same Drive connection and one ACP stdin. A
   detectable foreign transcript write cancels that writer and demotes every
   joined client to read-only Observe.
@@ -92,19 +118,31 @@ Sessions that a 1.x release from 1.38.8 on keeps in `sessions-v4/`, and the
   the exact expected row can therefore be indistinguishable from the broker's
   own echo. This is a residual native-identity limitation, not a safe
   coexistence mode; do not run another writer against a driven session.
-- Existing-session model switching, files, images, artifact delivery, question
-  dialogs, subagent rows, rename, fork, and export are not exposed by this
-  adapter.
+- Reasonix sends only text over ACP, so it has no way to deliver a file to the
+  app.
+- Rename, fork and export are not available: Reasonix's ACP connection has no
+  method for them, and its `session` command only lists, shows and recovers
+  sessions.
+- Neither version puts a file's contents into the prompt over ACP; the model
+  sees the reference and reads the file itself. 1.25.2 does not attach images.
+  Images sent the older inline way, rather than as files, are refused.
+- A question takes exactly one option: Reasonix accepts one selected option per
+  question, so multiple choice and typed answers are not offered. A question in
+  any other shape is dismissed, which ends the turn.
+- A sub-agent row appears once the sub-agent finishes, because Reasonix keeps a
+  running sub-agent in memory and writes it at the end. Sub-agent rows cannot
+  be driven; drive the session that ran them.
+- 1.25.2 offers only the Ask, Auto and Yolo approval modes.
+- On 1.25.2 a custom command or an MCP prompt invoked as a slash command is
+  stored as its expansion, which the adapter cannot match to the line it sent:
+  Drive stops and the session stays readable in Observe mode. Skill commands,
+  which are all the built-in ones, are recognized.
+- Reasonix states a context window for each provider, not for each model, so
+  the model picker shows none.
 - Reasonix does not store the task list that `complete_step` advances. After a
   reload, and on Observe-only connections, the panel shows the last list the
   model wrote with `todo_write`, which can trail steps signed off after it.
   Reasonix's own session reload shows the same list.
-- The app offers the Ask, Auto and Yolo approval modes. The `readOnly` and
-  `dontAsk` modes Reasonix 2.61.0 has only under `reasonix acp
-  --permission-mode` are not offered, and a session saved in one of them shows
-  no current mode.
-- The installed-version capture confirms the command-update event but does not
-  yet pin its catalog payload or a native command result; command support stays provisional.
 - Durable tool rows replay their bounded result, name, and call id. They do not
   retain the live tool-call arguments, so a reattached client cannot reconstruct
   the earlier tool-call card in full.

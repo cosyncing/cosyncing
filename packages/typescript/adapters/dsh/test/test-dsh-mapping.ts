@@ -27,6 +27,7 @@ import {
   dshMessageKey,
   dshProjectionMessages,
   DshProjectionStore,
+  DSH_SUBAGENT_DRIVE_REASON,
   foldDshSurface,
   mapDshApproval,
   mapDshEvent,
@@ -1595,6 +1596,50 @@ function typesOf(messages: Array<{ type: string }>): string {
     check(`a ${text ? 'captioned' : 'textless'} native image echo retains its user identity and image count`,
       rows.length === 1 && rows[0]?.type === 'user-message' && rows[0].text === text
         && rows[0].imageCount === 1 && rows[0].key === dshMessageKey(SESSION_ID, 'image-echo'));
+  }
+}
+
+// Files, forks and subagent children, from the 0.2 captures (both builds).
+{
+  const CAPTURE = await Bun.file(new URL('./fixtures/dsh-0.2-files-forks-subagents.json', import.meta.url)).json() as Record<string, any>;
+  for (const version of ['0.2.0-rc.2', '0.2.2-rc.5']) {
+    const run = CAPTURE[version];
+    const sessionId = run.childRow.parentSessionId as string;
+    const state = createDshMapState(sessionId, true);
+    const echoed = mapDshEvent({ event: run.fileUserEvent }, state);
+    const user = echoed[0];
+    const file = echoed[1];
+    const uploaded = run.upload.envelope.result.value.file;
+    check(`${version}: a captured text-and-file echo is one user row owning one file card`,
+      echoed.length === 2 && user?.type === 'user-message' && user.text === 'Read the attached file.'
+        && user.key === dshMessageKey(sessionId, run.fileUserEvent.data.id) && user.imageCount === undefined
+        && file?.type === 'file-artifact' && file.userMessageKey === user.key && file.name === uploaded.name
+        && file.size === uploaded.bytes && file.mimeType === 'application/octet-stream' && file.url === undefined
+        && file.artifactKey === file.path && file.path.startsWith(`dsh-file:${sessionId}:`),
+      JSON.stringify(echoed));
+    const only = mapDshEvent({ event: run.fileOnlyUserEvent }, state);
+    check(`${version}: a captured file-only echo still gets an empty user row that owns both files`,
+      only.length === 3 && only[0]?.type === 'user-message' && only[0].text === ''
+        && only.slice(1).every((row) => row.type === 'file-artifact' && row.userMessageKey === (only[0] as { key?: string }).key)
+        && new Set(only.slice(1).map((row) => (row as { artifactKey?: string }).artifactKey)).size === 2,
+      JSON.stringify(only));
+
+    const child = mapDshSession(run.childRow)!;
+    check(`${version}: a captured subagent row nests under its parent and is read-only with the reason`,
+      child.origin === 'subagent' && child.parentThreadId === sessionId && child.attachMode === 'live'
+        && child.control?.drive.supported === false && child.control.drive.state === 'unavailable'
+        && child.control.drive.reason === DSH_SUBAGENT_DRIVE_REASON,
+      JSON.stringify(child.control));
+    const fork = mapDshSession(run.forkRow)!;
+    check(`${version}: a captured fork row is an ordinary drivable session`,
+      fork.origin === undefined && fork.control?.drive.supported === true
+        && fork.parentThreadId === (run.forkRow.parentSessionId as string | undefined),
+      JSON.stringify({ parent: fork.parentThreadId, control: fork.control?.drive }));
+    const pressure = run.childContextPressure as { pressureTokens: number; contextWindow: number };
+    const usage = dshProjectionMessages('contextPressure', pressure)[0];
+    check(`${version}: the context reading carries the window the host configured, which the model catalog does not publish`,
+      usage?.type === 'metadata-update' && JSON.stringify(usage.value) === JSON.stringify({ used: pressure.pressureTokens, max: 123456 })
+        && !JSON.stringify(run.modelCatalog).includes('123456'));
   }
 }
 

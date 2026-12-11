@@ -69,6 +69,7 @@ import {
   clineHubEpoch,
   clineHubHistoryIdentity,
   clineHubHistorySourceId,
+  clineHubOffersPromptExtensions,
   clineHubOffersProviderCatalog,
   clineManagedDataRoot,
   clineManagedHubDiscoveryPath,
@@ -87,6 +88,7 @@ import {
 import type { ClineMapTrace, ClineTerminalSummary } from './mapping.ts';
 import { ClineObserveConnection, type ClineObserveOptions } from './observe.ts';
 import {
+  CLINE_DRIVE_CLIENT_METADATA_KEY,
   CLINE_MINIMUM_SUPPORTED_VERSION,
   clineDataRoot,
   clineHistorySourceIdentity,
@@ -109,9 +111,22 @@ export const CLINE_CAPABILITIES: AgentCapabilities = Object.freeze({
   supportsLiveAttach: false,
   supportsCrossClientDriveSharing: true,
   supportsNativeArtifact: false,
-  supportsNativeFileInput: false,
-  supportsModelSwitch: false,
+  // Both need a Hub core of 0.2.1 or newer; on an older Hub the prompt is refused with that reason.
+  supportsNativeFileInput: true,
+  supportsModelSwitch: true,
   permissionGranularity: 'per-tool',
+});
+
+/**
+ * The `ask_question` tool Create adds to a session (Hub core 0.2.1 and later). Cline's own tool, run
+ * by the Hub, which asks the client that created the session for the answer: measured, the Hub
+ * sends `capability.requested` `tool_executor.askQuestion` with `args: [question, options]` and
+ * records the answer `capability.respond` returns as the tool's result.
+ */
+const CLINE_ASK_QUESTION_CONTRIBUTION = Object.freeze({
+  kind: 'toolExecutor',
+  executor: 'askQuestion',
+  capabilityName: 'tool_executor.askQuestion',
 });
 
 const CLINE_CREATION_MODES: readonly ModeOption[] = Object.freeze([
@@ -823,6 +838,8 @@ export class ClineAdapter implements AgentBackend {
             ...(provider.name ? { providerLabel: provider.name } : {}),
             modelID: model.id,
             label: model.name ?? model.id,
+            // Only what Cline's own catalog states; the environment pair states none.
+            ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
           });
         }
       }
@@ -850,10 +867,14 @@ export class ClineAdapter implements AgentBackend {
     return CLINE_CREATION_MODES.map((mode) => ({ ...mode }));
   }
 
-  private newHubClient(discovery: NonNullable<Awaited<ReturnType<typeof probeClineHub>>>, cwd: string): ClineHubClient {
+  private newHubClient(
+    discovery: NonNullable<Awaited<ReturnType<typeof probeClineHub>>>,
+    cwd: string,
+    clientId = `cosyncing-${randomUUID()}`,
+  ): ClineHubClient {
     return this.hubClientFactory({
       discovery,
-      clientId: `cosyncing-${randomUUID()}`,
+      clientId,
       workspaceRoot: cwd,
       cwd,
       capabilities: [
@@ -903,6 +924,9 @@ export class ClineAdapter implements AgentBackend {
     if (!discovery) throw new NativeSessionUnresumableError('Cline managed Hub is not ready.');
     const existingIds = new Set((await this.storedSessions()).map((session) => session.id));
     const client = this.newHubClient(discovery, cwd);
+    // The Hub asks `ask_question` of the client that created the session, so Create records that
+    // client's id in the session for a later Resume to register under.
+    const askQuestion = clineHubOffersPromptExtensions(discovery);
     let createdId = '';
     let createdSessionIsNew = false;
     let connection: ClineHubDriveConnection | undefined;
@@ -934,6 +958,7 @@ export class ClineAdapter implements AgentBackend {
           enableTeams: false,
           interactive: true,
           ...(title ? { title } : {}),
+          ...(askQuestion ? { [CLINE_DRIVE_CLIENT_METADATA_KEY]: client.clientId } : {}),
         },
         runtimeOptions: {
           mode: nativeMode,
@@ -941,9 +966,14 @@ export class ClineAdapter implements AgentBackend {
           enableSpawn: true,
           enableTeams: false,
           autoApproveTools: mode === 'auto',
+          ...(askQuestion ? { clientContributions: [{ ...CLINE_ASK_QUESTION_CONTRIBUTION }] } : {}),
         },
         modelSelection: { provider: configuredModel.providerID, model: configuredModel.modelID },
-        toolPolicies: { '*': { autoApprove: mode === 'auto', enabled: true } },
+        toolPolicies: {
+          '*': { autoApprove: mode === 'auto', enabled: true },
+          // Asking is not an action to approve: the question card is the approval.
+          ...(askQuestion ? { ask_question: { autoApprove: true, enabled: true } } : {}),
+        },
       }, undefined, null);
       createdId = responseSessionId(created) ?? '';
       if (!createdId) {
@@ -973,6 +1003,7 @@ export class ClineAdapter implements AgentBackend {
         metadataPath: join(sessionDir, `${createdId}.json`),
         messagesPath: join(sessionDir, `${createdId}.messages.json`),
         managedCosyncingRoot: profileRoot,
+        ...(askQuestion ? { driveClientId: client.clientId } : {}),
       };
       const driveInfo = sessionInfo(provisional, this.command, true, true, true, mode);
       driveInfo.currentModel = { ...configuredModel };
@@ -1323,7 +1354,7 @@ export class ClineAdapter implements AgentBackend {
         const connection = this.hubConnection(
           session,
           info,
-          this.newHubClient(discovery, session.cwd),
+          this.newHubClient(discovery, session.cwd, session.driveClientId),
           storedBoundaryValid ? stored?.historyBoundary : undefined,
           this.sessionPromptCorrelations(
             sessionId,
@@ -1615,7 +1646,8 @@ export class ClineAdapter implements AgentBackend {
       info,
       client,
       profileRoot: clineManagedDataRoot(this.env, this.homeDir),
-      // A session keeps one model; the connection lists exactly that one.
+      // The session's own model. A Hub that switches models adds the profile's other models of
+      // the same provider (`catalogModels`).
       models: info.currentModel ? [{
         providerID: info.currentModel.providerID,
         modelID: info.currentModel.modelID,
@@ -1623,6 +1655,8 @@ export class ClineAdapter implements AgentBackend {
       }] : [],
       modes: CLINE_CREATION_MODES,
       permissionMode: this.driveModes.get(sessionId) ?? session.currentMode ?? 'ask',
+      promptExtensions: clineHubOffersPromptExtensions(client.options.discovery),
+      catalogModels: async () => (await this.managedModels(client.options.discovery))?.models ?? [],
       ...(expectedHistoryBoundary ? { expectedHistoryBoundary } : {}),
       ...(promptCorrelations ? { promptCorrelations } : {}),
       terminalSummaryRegistry,

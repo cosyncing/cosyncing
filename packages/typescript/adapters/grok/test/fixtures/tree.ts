@@ -151,7 +151,7 @@ export function writeFakeGrokBinary(
   writeFileSync(ledger, '');
   writeFileSync(configPath, JSON.stringify({ ledger, root, version, sessionId }));
   writeFileSync(path, `#!/usr/bin/env bun
-import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const config = JSON.parse(readFileSync(process.env.FAKE_GROK_CONFIG, 'utf8'));
 const record = (value) => appendFileSync(config.ledger, JSON.stringify(value) + '\\n');
@@ -203,12 +203,13 @@ const runningModel = process.env.FAKE_GROK_LOAD_MODEL_OVERRIDE || modelKey(argVa
 const models = {
   currentModelId: runningModel,
   currentReasoningEffort: process.env.FAKE_GROK_LOAD_EFFORT_OVERRIDE || argValue('--reasoning-effort') || 'high',
+  // totalContextTokens as Grok 1.0.106 states it for its hosted models (a 2026-12-10 capture).
   availableModels: [
-    { modelId: 'grok-4.6', name: 'Grok 4.6', _meta: { reasoningEfforts: [
+    { modelId: 'grok-4.6', name: 'Grok 4.6', _meta: { totalContextTokens: 500000, reasoningEfforts: [
       { value: 'high', label: 'High', default: true },
       { value: 'low', label: 'Low', default: false },
     ] } },
-    { modelId: 'grok-4.5', name: 'Grok 4.5' },
+    { modelId: 'grok-4.5', name: 'Grok 4.5', _meta: { totalContextTokens: 500000 } },
     ...(customModel ? [{ modelId: 'byok', name: 'BYOK model' }, { modelId: 'byok-alt', name: 'BYOK alt model' }] : []),
   ],
 };
@@ -219,10 +220,19 @@ const sessionPaths = (cwd) => {
   const dir = join(config.root, 'sessions', encodeURIComponent(cwd), config.sessionId);
   return { dir, summary: join(dir, 'summary.json'), updates: join(dir, 'updates.jsonl'), signals: join(dir, 'signals.json') };
 };
+// A title set with _x.ai/session/rename survives Grok's later summary saves, as Grok 1.0.106 keeps it.
+const manualTitle = (summaryPath) => {
+  try {
+    const summary = JSON.parse(readFileSync(summaryPath, 'utf8'));
+    return summary.title_is_manual === true ? { generated_title: summary.generated_title, title_is_manual: true } : {};
+  } catch { return {}; }
+};
 const ensureSession = (cwd) => {
   const paths = sessionPaths(cwd);
   mkdirSync(paths.dir, { recursive: true });
+  const kept = manualTitle(paths.summary);
   writeFileSync(paths.summary, JSON.stringify({
+    ...kept,
     info: { id: config.sessionId, cwd },
     session_summary: 'Fake Grok session',
     created_at: '2026-08-30T10:00:00.000Z',
@@ -239,8 +249,40 @@ const ensureSession = (cwd) => {
   writeFileSync(paths.signals, JSON.stringify({ contextTokensUsed: 0, contextWindowTokens: 500000 }) + '\\n');
   return paths;
 };
+// Every session directory in the store, as Grok finds one by id.
+const findSessionDir = (id) => {
+  const groups = join(config.root, 'sessions');
+  if (typeof id !== 'string' || !existsSync(groups)) return undefined;
+  for (const group of readdirSync(groups)) {
+    const dir = join(groups, group, id);
+    if (existsSync(join(dir, 'summary.json'))) return dir;
+  }
+  return undefined;
+};
+let loadedSessionId;
+let pendingQuestion;
 const handle = (frame) => {
   record({ kind: 'frame', frame });
+  if (frame.method === undefined && pendingQuestion && frame.id === pendingQuestion.id) {
+    const question = pendingQuestion;
+    pendingQuestion = undefined;
+    record({ kind: 'question-answer', result: frame.result, pid: process.pid });
+    send({ jsonrpc: '2.0', method: '_x.ai/session_notification', params: { sessionId: config.sessionId,
+      update: { sessionUpdate: 'interaction_resolved', tool_call_id: question.toolCallId } } });
+    setTimeout(question.finish, 0);
+    return;
+  }
+  if (frame.method === 'session/cancel' && pendingQuestion) {
+    // Grok 1.0.106 on session/cancel with a question open (a 2026-12-10 capture): it withdraws the
+    // interaction, leaves the question request unanswered, and ends the turn cancelled.
+    const question = pendingQuestion;
+    pendingQuestion = undefined;
+    record({ kind: 'question-withdrawn', pid: process.pid });
+    send({ jsonrpc: '2.0', method: '_x.ai/session_notification', params: { sessionId: config.sessionId,
+      update: { sessionUpdate: 'interaction_resolved', tool_call_id: question.toolCallId } } });
+    question.cancel();
+    return;
+  }
   if (frame.method === undefined && frame.id === 'permission-before-exit' && pendingPermissionFinish) {
     const finish = pendingPermissionFinish;
     pendingPermissionFinish = undefined;
@@ -325,6 +367,7 @@ const handle = (frame) => {
       send({ jsonrpc: '2.0', method: '_x.ai/session_notification', params: { sessionId: config.sessionId,
         update: { sessionUpdate: 'model_changed', model_id: runningModel } } });
     }
+    loadedSessionId = frame.params.sessionId;
     send({ jsonrpc: '2.0', id: frame.id, result: { models, modes } });
     if (rewriteMs > 0) {
       const started = Date.now();
@@ -352,6 +395,75 @@ const handle = (frame) => {
     send({ jsonrpc: '2.0', id: frame.id, result: {} });
     return;
   }
+  if (frame.method === '_x.ai/session/rename') {
+    // As Grok 1.0.106 renames (a 2026-12-10 capture): the title goes to summary.json as
+    // generated_title with title_is_manual, and also to session_summary while no prompt has run;
+    // a child that has the session loaded announces it; an unknown id or a blank title is refused.
+    const dir = findSessionDir(frame.params?.sessionId);
+    const title = typeof frame.params?.title === 'string' ? frame.params.title.trim() : '';
+    record({ kind: 'rename', sessionId: frame.params?.sessionId, title, pid: process.pid });
+    if (process.env.FAKE_GROK_RENAME_UNSUPPORTED === '1') {
+      send({ jsonrpc: '2.0', id: frame.id, error: { code: -32601, message: 'Method not found' } });
+      return;
+    }
+    if (!dir) {
+      send({ jsonrpc: '2.0', id: frame.id, error: { code: -32600, message: 'Invalid request', data: 'session not found' } });
+      return;
+    }
+    if (!title) {
+      send({ jsonrpc: '2.0', id: frame.id, error: { code: -32602, message: 'Invalid params', data: 'title must not be blank' } });
+      return;
+    }
+    const summaryPath = join(dir, 'summary.json');
+    const summary = JSON.parse(readFileSync(summaryPath, 'utf8'));
+    summary.generated_title = title;
+    summary.title_is_manual = true;
+    if (!summary.num_messages) summary.session_summary = title;
+    writeFileSync(summaryPath, JSON.stringify(summary) + '\\n');
+    if (loadedSessionId === frame.params.sessionId && process.env.FAKE_GROK_SESSION_NOTICES === '1') {
+      send({ jsonrpc: '2.0', method: '_x.ai/session_notification', params: { sessionId: loadedSessionId,
+        update: { sessionUpdate: 'session_summary_generated', session_summary: title }, _meta: { 'x.ai/titleIsManual': true } } });
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: loadedSessionId,
+        update: { sessionUpdate: 'session_info_update', title }, _meta: { 'x.ai/titleIsManual': true } } });
+    }
+    send({ jsonrpc: '2.0', id: frame.id, result: { success: true } });
+    return;
+  }
+  if (frame.method === '_x.ai/session/fork') {
+    // As Grok 1.0.106 forks (a 2026-12-10 capture): a whole-session copy under a new id, its
+    // updates rewritten to the new id, summary.json with session_kind "fork" and the source as
+    // parent_session_id, and the answer naming both.
+    const source = findSessionDir(frame.params?.sourceSessionId);
+    if (!source || typeof frame.params?.sourceCwd !== 'string' || typeof frame.params?.newCwd !== 'string') {
+      send({ jsonrpc: '2.0', id: frame.id, error: { code: -32602, message: 'Invalid params' } });
+      return;
+    }
+    const forkId = process.env.FAKE_GROK_FORK_ID || '019f9d70-e38e-7591-9a24-74a06ad89490';
+    const target = join(config.root, 'sessions', encodeURIComponent(frame.params.newCwd), forkId);
+    mkdirSync(target, { recursive: true });
+    let updates = '';
+    try { updates = readFileSync(join(source, 'updates.jsonl'), 'utf8'); } catch {}
+    const lines = updates.split('\\n').filter(Boolean);
+    writeFileSync(join(target, 'updates.jsonl'), lines.map((line) => line.split(frame.params.sourceSessionId).join(forkId) + '\\n').join(''));
+    const summary = JSON.parse(readFileSync(join(source, 'summary.json'), 'utf8'));
+    writeFileSync(join(target, 'summary.json'), JSON.stringify({
+      ...summary,
+      info: { id: forkId, cwd: frame.params.newCwd },
+      parent_session_id: frame.params.sourceSessionId,
+      forked_at: new Date().toISOString(),
+      session_kind: 'fork',
+    }) + '\\n');
+    record({ kind: 'fork', sourceSessionId: frame.params.sourceSessionId, forkId, pid: process.pid });
+    send({ jsonrpc: '2.0', id: frame.id, result: {
+      newSessionId: forkId,
+      chatMessagesCopied: lines.length,
+      updatesCopied: lines.length,
+      planStateCopied: false,
+      newCwd: frame.params.newCwd,
+      parentSessionId: frame.params.sourceSessionId,
+    } });
+    return;
+  }
   if (frame.method === 'session/prompt') {
     promptCount += 1;
     if (process.env.FAKE_GROK_SESSION_NOTICES === '1' && promptCount === 1) {
@@ -371,8 +483,16 @@ const handle = (frame) => {
     const params = {
       sessionId: config.sessionId,
       _meta: { eventId, promptId, agentTimestampMs: Date.now() },
-      update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text } },
+      update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text }, _meta: { promptIndex: promptCount - 1 } },
     };
+    // Grok 1.0.106 stores each further prompt block as its own chunk after the text, under the same
+    // promptIndex (a 2026-12-10 capture). The blocks are also kept on the ledger as sent.
+    const attachmentParams = frame.params.prompt.slice(1).map((content, index) => ({
+      sessionId: config.sessionId,
+      _meta: { eventId: eventId + '-block-' + (index + 1), agentTimestampMs: Date.now() },
+      update: { sessionUpdate: 'user_message_chunk', content, _meta: { promptIndex: promptCount - 1 } },
+    }));
+    record({ kind: 'prompt-blocks', blocks: frame.params.prompt, pid: process.pid });
     const echoDelay = Math.max(0, Math.min(2000, Number(process.env.FAKE_GROK_ECHO_DELAY_MS || 0) || 0));
     if (process.env.FAKE_GROK_VENDOR_NOTICES === '1') {
       // Shapes as Grok 1.0.92 sends them during a turn (a 2026-11-24 capture): one
@@ -389,6 +509,21 @@ const handle = (frame) => {
       send({ jsonrpc: '2.0', method: 'session/update', params });
       const paths = ensureSession(process.cwd());
       appendFileSync(paths.updates, JSON.stringify({ timestamp: new Date().toISOString(), method: 'session/update', params }) + '\\n');
+      for (const attachment of attachmentParams) {
+        send({ jsonrpc: '2.0', method: 'session/update', params: attachment });
+        appendFileSync(paths.updates, JSON.stringify({ timestamp: new Date().toISOString(), method: 'session/update', params: attachment }) + '\\n');
+      }
+      const end = (stopReason) => {
+        const doneParams = {
+          sessionId: config.sessionId,
+          _meta: { eventId: eventId + '-done', promptId },
+          update: { sessionUpdate: 'turn_completed', prompt_id: promptId, stop_reason: stopReason },
+        };
+        const doneMethod = process.env.FAKE_GROK_DONE_METHOD || '_x.ai/session/update';
+        send({ jsonrpc: '2.0', method: doneMethod, params: doneParams });
+        appendFileSync(paths.updates, JSON.stringify({ timestamp: new Date().toISOString(), method: doneMethod, params: doneParams }) + '\\n');
+        send({ jsonrpc: '2.0', id: frame.id, result: { stopReason } });
+      };
       const finish = () => {
         const answerParams = {
           sessionId: config.sessionId,
@@ -407,7 +542,18 @@ const handle = (frame) => {
         appendFileSync(paths.updates, JSON.stringify({ timestamp: new Date().toISOString(), method: doneMethod, params: doneParams }) + '\\n');
         send({ jsonrpc: '2.0', id: frame.id, result: { stopReason: 'end_turn' } });
       };
-      if (process.env.FAKE_GROK_PERMISSION_BEFORE_EXIT === '1' && promptCount === 1) {
+      if (process.env.FAKE_GROK_QUESTION_FILE && promptCount === 1) {
+        // The _x.ai/ask_user_question request as Grok 1.0.106 sent it (a 2026-12-10 capture, kept
+        // as a fixture): an interaction_resolved notice first, then the request, which stays open
+        // until the client answers it.
+        const captured = JSON.parse(readFileSync(process.env.FAKE_GROK_QUESTION_FILE, 'utf8'));
+        const toolCallId = captured.request.params.toolCallId;
+        send({ jsonrpc: '2.0', method: '_x.ai/session_notification', params: { sessionId: config.sessionId,
+          update: { sessionUpdate: 'interaction_resolved', tool_call_id: toolCallId } } });
+        pendingQuestion = { id: 'ask-user-question-1', toolCallId, finish, cancel: () => end('cancelled') };
+        send({ jsonrpc: '2.0', id: 'ask-user-question-1', method: '_x.ai/ask_user_question',
+          params: { ...captured.request.params, sessionId: config.sessionId } });
+      } else if (process.env.FAKE_GROK_PERMISSION_BEFORE_EXIT === '1' && promptCount === 1) {
         pendingPermissionFinish = finish;
         send({ jsonrpc: '2.0', id: 'permission-before-exit', method: 'session/request_permission', params: {
           sessionId: config.sessionId,

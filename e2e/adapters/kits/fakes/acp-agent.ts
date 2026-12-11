@@ -28,7 +28,7 @@
  *   reasonix  sessions/<id>.jsonl + .jsonl.meta, .display-index.json,
  *             .event-index.json, .acp.json
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface FakeAcpConfig {
@@ -226,6 +226,8 @@ interface TurnStore {
   announceCommands(session: NativeSession): void;
   /** `session/set_config_option`: returns the resulting config options. */
   configure?(configId: string, value: string, session: NativeSession | undefined): Json[];
+  /** Grok's `_x.ai/session/rename`: the JSON-RPC result, or the error it answers with. */
+  rename?(sessionId: unknown, title: unknown): { result: Json } | { error: Json };
 }
 
 function runFakeAgent(): void {
@@ -322,6 +324,27 @@ function runFakeAgent(): void {
         writeFileSync(path, `${JSON.stringify(summary)}\n`);
       },
       announceCommands() { /* Grok advertises commands in initialize _meta. */ },
+      rename(sessionId, title) {
+        // As Grok 1.0.106 renames (a 2026-12-10 capture, packages/typescript/adapters/grok/test/
+        // fixtures/grok-1.0.106/rename.summary.json): any stored session, loaded here or not; the
+        // title goes to summary.json as a manual generated_title, and to session_summary while no
+        // prompt has run. An unknown id or a blank title is refused.
+        const groups = join(config.storeRoot, 'sessions');
+        const dir = typeof sessionId === 'string' && existsSync(groups)
+          ? readdirSync(groups).map((group) => join(groups, group, sessionId))
+            .find((candidate) => existsSync(join(candidate, 'summary.json')))
+          : undefined;
+        const trimmed = typeof title === 'string' ? title.trim() : '';
+        if (!dir) return { error: { code: -32600, message: 'Invalid request', data: 'session not found' } };
+        if (!trimmed) return { error: { code: -32602, message: 'Invalid params', data: 'title must not be blank' } };
+        const path = join(dir, 'summary.json');
+        const summary = JSON.parse(readFileSync(path, 'utf8'));
+        summary.generated_title = trimmed;
+        summary.title_is_manual = true;
+        if (!summary.num_messages) summary.session_summary = trimmed;
+        writeFileSync(path, `${JSON.stringify(summary)}\n`);
+        return { result: { success: true } };
+      },
     };
   };
 
@@ -329,7 +352,7 @@ function runFakeAgent(): void {
   const reasonixStore = (): TurnStore => {
     let mode = 'ask';
     let effort = 'auto';
-    const model = argValue('--model') ?? 'provider/model';
+    let model = argValue('--model') ?? 'provider/model';
     const pendingUsers = new Map<number, ReasonixRow>();
     // The measured v1.25.2 config surface: model, effort and tool approval.
     const configOptions = (): Json[] => [
@@ -369,13 +392,15 @@ function runFakeAgent(): void {
       },
       configure(configId, value, session) {
         if (configId === 'effort') effort = value;
-        if (configId !== 'tool_approval') return configOptions();
-        mode = value;
-        // The approval mode persists durably, as Reasonix does.
+        if (configId !== 'tool_approval' && configId !== 'model') return configOptions();
+        if (configId === 'tool_approval') mode = value;
+        else model = value;
+        // The approval mode and the model persist durably, as Reasonix does.
         const path = session && join(config.storeRoot, 'sessions', `${session.id}.acp.json`);
         if (path && existsSync(path)) {
           const acp = JSON.parse(readFileSync(path, 'utf8'));
-          acp.toolApprovalMode = value;
+          if (configId === 'tool_approval') acp.toolApprovalMode = value;
+          else acp.model = value;
           writeFileSync(path, `${JSON.stringify(acp)}\n`);
         }
         return configOptions();
@@ -394,13 +419,13 @@ function runFakeAgent(): void {
           ...readReasonixRows(config.storeRoot, session.id),
           ...(user ? [user] : []),
           reasonixAssistantRow(text),
-        ], { mode });
+        ], { mode, model });
       },
       complete(session, turn) {
         const user = pendingUsers.get(turn);
         pendingUsers.delete(turn);
         // A cancelled turn leaves its user row durable with no assistant row.
-        if (user) writeReasonixFiles(config.storeRoot, session, [...readReasonixRows(config.storeRoot, session.id), user], { mode });
+        if (user) writeReasonixFiles(config.storeRoot, session, [...readReasonixRows(config.storeRoot, session.id), user], { mode, model });
       },
       announceCommands(session) {
         send({ method: 'session/update', params: {
@@ -528,6 +553,14 @@ function runFakeAgent(): void {
         return;
       case 'session/close':
         send({ id: frame.id, result: {} });
+        return;
+      case '_x.ai/session/rename':
+        if (!store.rename) {
+          record({ kind: 'unimplemented', method: frame.method });
+          send({ id: frame.id, error: { code: -32601, message: 'fake does not implement _x.ai/session/rename' } });
+          return;
+        }
+        send({ id: frame.id, ...store.rename(frame.params?.sessionId, frame.params?.title) });
         return;
       default:
         record({ kind: 'unimplemented', method: frame.method });

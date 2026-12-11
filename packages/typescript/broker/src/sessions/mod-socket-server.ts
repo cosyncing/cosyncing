@@ -89,6 +89,12 @@ export interface ModSocketServerOptions {
   /** A registration was accepted or replaced. `turnId` and `turnEndedAt` are what the registering
    *  mod said, when it said them. */
   onRegister?: (sessionId: string, info: { cwd: string; claudeVersion: string; model?: string; isInteractive: boolean; surface: string; peerPid: number; turnId?: string; turnEndedAt?: number }) => void;
+  /**
+   * This registration's delivery directory, or nothing. Called once per accepted registration,
+   * after the row is filed, and carried on the reply as `sessionOutbox`. Never throws into the
+   * register answer: a directory that cannot be issued is only a terminal with no delivery.
+   */
+  sessionOutbox?: (registration: { sessionId: string; cwd: string; isInteractive: boolean; surface: string }) => string | undefined;
   /** Fired on every refusal, so a refusal in the field is diagnosable from the broker log alone. */
   onRefusal?: (code: ModRefusalCode, detail: string, route: string) => void;
   log?: ModSocketServerLog;
@@ -655,6 +661,21 @@ export class ModSocketServer {
     }
   }
 
+  private issueSessionOutbox(row: { sessionId: string; cwd: string; isInteractive: boolean; surface: string }): string | undefined {
+    try {
+      const directory = this.options.sessionOutbox?.({
+        sessionId: row.sessionId,
+        cwd: row.cwd,
+        isInteractive: row.isInteractive,
+        surface: row.surface,
+      });
+      return typeof directory === 'string' && directory.length > 0 ? directory : undefined;
+    } catch (error) {
+      this.options.log?.warn(`mod session outbox not issued for ${row.sessionId}: ${String((error as Error)?.message ?? error).slice(0, 120)}`);
+      return undefined;
+    }
+  }
+
   private refuseOn(socket: ModConnection, refusal: Refusal | { ok: false; code: ModRefusalCode; message?: string }, route: string): void {
     this.refuse(refusal.code, refusal.message ?? '', route);
     void this.respond(socket, MOD_REFUSAL_STATUS[refusal.code], refusalBody(refusal.code, refusal.message));
@@ -777,6 +798,7 @@ export class ModSocketServer {
       // a hold leg parked as the old row's claimant stops being one.
       this.wakePolls(row.sessionId);
       this.holds.wake(row.sessionId);
+      const sessionOutbox = this.issueSessionOutbox(row);
       void this.respond(
         socket,
         200,
@@ -787,6 +809,7 @@ export class ModSocketServer {
           peerPidAgrees: row.peerPidAgrees,
           state: this.registry.status(row.sessionId).state,
           killSwitch: this.options.killSwitch(),
+          ...(sessionOutbox ? { sessionOutbox } : {}),
         }),
       );
       return;

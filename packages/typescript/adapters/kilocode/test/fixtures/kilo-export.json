@@ -1,0 +1,1232 @@
+{
+  "info": {
+    "id": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+    "slug": "quiet-harbor",
+    "projectID": "global",
+    "directory": "/fixture/workspace",
+    "path": "srv/work/gaps",
+    "title": "tools",
+    "agent": "code",
+    "model": {
+      "id": "fixture",
+      "providerID": "fixture",
+      "variant": "default"
+    },
+    "version": "7.8.40",
+    "summary": {
+      "additions": 0,
+      "deletions": 0,
+      "files": 0
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 9900,
+      "output": 275,
+      "reasoning": 0,
+      "cache": {
+        "read": 6600,
+        "write": 0
+      }
+    },
+    "time": {
+      "created": 1796893152170,
+      "updated": 1796893154474
+    }
+  },
+  "messages": [
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1796893152224
+        },
+        "agent": "code",
+        "model": {
+          "providerID": "fixture",
+          "modelID": "fixture"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "TOOLS_RUN: use each tool in turn, then reply TOOLS_DONE.",
+          "id": "prt_25f2d941c001GBkQppzHvtxfSA",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d93be001BRR9fYGbPrIn1O"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 1020,
+          "input": 400,
+          "output": 20,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893152342,
+          "completed": 1796893152843
+        },
+        "finish": "tool-calls",
+        "id": "msg_25f2d9456001n64m4wNDjEJ3Sg",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893152562
+          },
+          "id": "prt_25f2d9579001g7Zplb8g1kgws0",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9456001n64m4wNDjEJ3Sg"
+        },
+        {
+          "type": "tool",
+          "tool": "bash",
+          "callID": "call_fixture_bash_6c7f33",
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "echo TOOL_OK",
+              "description": "Print a marker"
+            },
+            "output": "TOOL_OK\n",
+            "metadata": {
+              "output": "TOOL_OK\n",
+              "exit": 0,
+              "description": "Print a marker",
+              "truncated": false,
+              "approval": {
+                "source": "manual"
+              }
+            },
+            "title": "Print a marker",
+            "time": {
+              "start": 1796893152655,
+              "end": 1796893152797
+            }
+          },
+          "id": "prt_25f2d9583001TO1KaOYP8G2NEq",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9456001n64m4wNDjEJ3Sg"
+        },
+        {
+          "reason": "tool-calls",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893152562,
+            "end": 1796893152819,
+            "elapsed": 257
+          },
+          "metrics": {
+            "generation": 77.82101167315174,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 1020,
+            "input": 400,
+            "output": 20,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d9636001HNvAF5NxCFM4m4",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9456001n64m4wNDjEJ3Sg"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 1121,
+          "input": 500,
+          "output": 21,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893152857,
+          "completed": 1796893153073
+        },
+        "finish": "tool-calls",
+        "id": "msg_25f2d9659001VKZ9WWGHh2whnU",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893152952
+          },
+          "id": "prt_25f2d96ce0013fPRz1BCus12Xd",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9659001VKZ9WWGHh2whnU"
+        },
+        {
+          "type": "tool",
+          "tool": "bash",
+          "callID": "call_fixture_bash_5d9c18",
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "echo TOOL_ERR >&2; exit 3",
+              "description": "Fail on purpose"
+            },
+            "output": "TOOL_ERR\n",
+            "metadata": {
+              "output": "TOOL_ERR\n",
+              "exit": 3,
+              "description": "Fail on purpose",
+              "truncated": false,
+              "approval": {
+                "source": "manual"
+              }
+            },
+            "title": "Fail on purpose",
+            "time": {
+              "start": 1796893152990,
+              "end": 1796893153040
+            }
+          },
+          "id": "prt_25f2d96d4001sJSiuOB7cWDDLs",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9659001VKZ9WWGHh2whnU"
+        },
+        {
+          "reason": "tool-calls",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893152952,
+            "end": 1796893153056,
+            "elapsed": 104
+          },
+          "metrics": {
+            "generation": 201.92307692307693,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 1121,
+            "input": 500,
+            "output": 21,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d9722001vrw48PAOBPgtey",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9659001VKZ9WWGHh2whnU"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 1222,
+          "input": 600,
+          "output": 22,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893153086,
+          "completed": 1796893153254
+        },
+        "finish": "tool-calls",
+        "id": "msg_25f2d973e001dB8v6oFnrdROp8",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893153162
+          },
+          "id": "prt_25f2d97b5001VEb02tUAcW8opN",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d973e001dB8v6oFnrdROp8"
+        },
+        {
+          "type": "tool",
+          "tool": "write",
+          "callID": "call_fixture_write_fcaebd",
+          "state": {
+            "status": "completed",
+            "input": {
+              "filePath": "/fixture/workspace/report.html",
+              "content": "<h1>report</h1>\n<p>alpha</p>\n"
+            },
+            "output": "Wrote file successfully.",
+            "metadata": {
+              "diagnostics": {},
+              "filepath": "/fixture/workspace/report.html",
+              "exists": false,
+              "filediff": {
+                "file": "/fixture/workspace/report.html",
+                "additions": 2,
+                "deletions": 0,
+                "patch": "Index: /fixture/workspace/report.html\n===================================================================\n--- /fixture/workspace/report.html\n+++ /fixture/workspace/report.html\n@@ -0,0 +1,2 @@\n+<h1>report</h1>\n+<p>alpha</p>\n"
+              },
+              "truncated": false,
+              "approval": {
+                "source": "global",
+                "rule": {
+                  "permission": "edit",
+                  "pattern": "*",
+                  "action": "allow"
+                }
+              }
+            },
+            "title": "srv/work/gaps/report.html",
+            "time": {
+              "start": 1796893153217,
+              "end": 1796893153225
+            }
+          },
+          "id": "prt_25f2d97b9001QeFPEm2XOUuxgL",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d973e001dB8v6oFnrdROp8"
+        },
+        {
+          "reason": "tool-calls",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893153162,
+            "end": 1796893153241,
+            "elapsed": 79
+          },
+          "metrics": {
+            "generation": 278.4810126582278,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 1222,
+            "input": 600,
+            "output": 22,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d97db001kBVD06mTN7ZR9L",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d973e001dB8v6oFnrdROp8"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 1323,
+          "input": 700,
+          "output": 23,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893153265,
+          "completed": 1796893153457
+        },
+        "finish": "tool-calls",
+        "id": "msg_25f2d97f1001f1DNSPODykLj7d",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893153356
+          },
+          "id": "prt_25f2d985f0011VJ63so8KfCB0Z",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d97f1001f1DNSPODykLj7d"
+        },
+        {
+          "type": "tool",
+          "tool": "read",
+          "callID": "call_fixture_read_bcc295",
+          "state": {
+            "status": "completed",
+            "input": {
+              "filePath": "/fixture/workspace/report.html"
+            },
+            "output": "<path>/fixture/workspace/report.html</path>\n<type>file</type>\n<content>\n1: <h1>report</h1>\n2: <p>alpha</p>\n\n(End of file - total 2 lines)\n</content>",
+            "metadata": {
+              "preview": "<h1>report</h1>\n<p>alpha</p>",
+              "truncated": false,
+              "loaded": [],
+              "display": {
+                "type": "file",
+                "path": "/fixture/workspace/report.html",
+                "text": "<h1>report</h1>\n<p>alpha</p>",
+                "lineStart": 1,
+                "lineEnd": 2,
+                "totalLines": 2,
+                "truncated": false
+              },
+              "approval": {
+                "source": "agent",
+                "agent": "code",
+                "rule": {
+                  "permission": "read",
+                  "pattern": "*",
+                  "action": "allow"
+                }
+              }
+            },
+            "title": "srv/work/gaps/report.html",
+            "time": {
+              "start": 1796893153387,
+              "end": 1796893153430
+            }
+          },
+          "id": "prt_25f2d9864001UxBbZToDWqq51R",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d97f1001f1DNSPODykLj7d"
+        },
+        {
+          "reason": "tool-calls",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893153356,
+            "end": 1796893153445,
+            "elapsed": 89
+          },
+          "metrics": {
+            "generation": 258.4269662921348,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 1323,
+            "input": 700,
+            "output": 23,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d98a60014he66XR6iajE7G",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d97f1001f1DNSPODykLj7d"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 1424,
+          "input": 800,
+          "output": 24,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893153466,
+          "completed": 1796893153613
+        },
+        "finish": "tool-calls",
+        "id": "msg_25f2d98ba001qFUEVh4r0XYj3L",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893153548
+          },
+          "id": "prt_25f2d992000109rzBEBtpeWBRS",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d98ba001qFUEVh4r0XYj3L"
+        },
+        {
+          "type": "tool",
+          "tool": "edit",
+          "callID": "call_fixture_edit_1fd0f8",
+          "state": {
+            "status": "completed",
+            "input": {
+              "filePath": "/fixture/workspace/report.html",
+              "oldString": "<p>alpha</p>",
+              "newString": "<p>beta</p>"
+            },
+            "output": "Edit applied successfully.",
+            "metadata": {
+              "diagnostics": {},
+              "filediff": {
+                "file": "/fixture/workspace/report.html",
+                "additions": 1,
+                "deletions": 1,
+                "patch": "Index: /fixture/workspace/report.html\n===================================================================\n--- /fixture/workspace/report.html\n+++ /fixture/workspace/report.html\n@@ -1,2 +1,2 @@\n <h1>report</h1>\n-<p>alpha</p>\n+<p>beta</p>\n"
+              },
+              "truncated": false,
+              "approval": {
+                "source": "global",
+                "rule": {
+                  "permission": "edit",
+                  "pattern": "*",
+                  "action": "allow"
+                }
+              }
+            },
+            "title": "srv/work/gaps/report.html",
+            "time": {
+              "start": 1796893153579,
+              "end": 1796893153587
+            }
+          },
+          "id": "prt_25f2d9925001PLRutnW4c2vqtq",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d98ba001qFUEVh4r0XYj3L"
+        },
+        {
+          "reason": "tool-calls",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893153548,
+            "end": 1796893153602,
+            "elapsed": 54
+          },
+          "metrics": {
+            "generation": 444.44444444444446,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 1424,
+            "input": 800,
+            "output": 24,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d9943001kUp42iCorTW6kN",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d98ba001qFUEVh4r0XYj3L"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 1525,
+          "input": 900,
+          "output": 25,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893153624,
+          "completed": 1796893153805
+        },
+        "finish": "tool-calls",
+        "id": "msg_25f2d9958001AZPkAmgfQ98yXT",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893153739
+          },
+          "id": "prt_25f2d99df001wsnJligkoGqRqw",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9958001AZPkAmgfQ98yXT"
+        },
+        {
+          "type": "tool",
+          "tool": "glob",
+          "callID": "call_fixture_glob_10d817",
+          "state": {
+            "status": "completed",
+            "input": {
+              "pattern": "*.html"
+            },
+            "output": "/fixture/workspace/report.html",
+            "metadata": {
+              "count": 1,
+              "truncated": false,
+              "approval": {
+                "source": "agent",
+                "agent": "code",
+                "rule": {
+                  "permission": "*",
+                  "pattern": "*",
+                  "action": "allow"
+                }
+              }
+            },
+            "title": "srv/work/gaps",
+            "time": {
+              "start": 1796893153769,
+              "end": 1796893153785
+            }
+          },
+          "id": "prt_25f2d99e3001R95qzarB4u6f4a",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9958001AZPkAmgfQ98yXT"
+        },
+        {
+          "reason": "tool-calls",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893153739,
+            "end": 1796893153797,
+            "elapsed": 57
+          },
+          "metrics": {
+            "generation": 438.5964912280702,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 1525,
+            "input": 900,
+            "output": 25,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d9a06001v6UUq3Ra2okg57",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9958001AZPkAmgfQ98yXT"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 1626,
+          "input": 1000,
+          "output": 26,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893153812,
+          "completed": 1796893153944
+        },
+        "finish": "tool-calls",
+        "id": "msg_25f2d9a14001AOM8z6oSD5qaBB",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893153885
+          },
+          "id": "prt_25f2d9a6d001Wv2yFAj5kh4215",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9a14001AOM8z6oSD5qaBB"
+        },
+        {
+          "type": "tool",
+          "tool": "grep",
+          "callID": "call_fixture_grep_8f7075",
+          "state": {
+            "status": "completed",
+            "input": {
+              "pattern": "beta",
+              "include": "*.html"
+            },
+            "output": "Found 1 matches\n/fixture/workspace/report.html:\n  Line 2: <p>beta</p>\n",
+            "metadata": {
+              "matches": 1,
+              "truncated": false,
+              "approval": {
+                "source": "agent",
+                "agent": "code",
+                "rule": {
+                  "permission": "*",
+                  "pattern": "*",
+                  "action": "allow"
+                }
+              }
+            },
+            "title": "beta",
+            "time": {
+              "start": 1796893153908,
+              "end": 1796893153925
+            }
+          },
+          "id": "prt_25f2d9a70001yAx6EKJnUc53tV",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9a14001AOM8z6oSD5qaBB"
+        },
+        {
+          "reason": "tool-calls",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893153885,
+            "end": 1796893153936,
+            "elapsed": 51
+          },
+          "metrics": {
+            "generation": 509.80392156862746,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 1626,
+            "input": 1000,
+            "output": 26,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d9a91001nqbkt7BypSzXvI",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9a14001AOM8z6oSD5qaBB"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 1727,
+          "input": 1100,
+          "output": 27,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893153952,
+          "completed": 1796893154077
+        },
+        "finish": "tool-calls",
+        "id": "msg_25f2d9aa0001P08AbJjgVThKmy",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893154030
+          },
+          "id": "prt_25f2d9b01001iZXSK1apd2pT6V",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9aa0001P08AbJjgVThKmy"
+        },
+        {
+          "type": "tool",
+          "tool": "todowrite",
+          "callID": "call_fixture_todowrite_6e7882",
+          "state": {
+            "status": "completed",
+            "input": {
+              "todos": [
+                {
+                  "content": "Check the report",
+                  "status": "completed",
+                  "priority": "high"
+                },
+                {
+                  "content": "Ship the report",
+                  "status": "in_progress",
+                  "priority": "low"
+                }
+              ]
+            },
+            "output": "[\n  {\n    \"content\": \"Check the report\",\n    \"status\": \"completed\",\n    \"priority\": \"high\"\n  },\n  {\n    \"content\": \"Ship the report\",\n    \"status\": \"in_progress\",\n    \"priority\": \"low\"\n  }\n]",
+            "metadata": {
+              "todos": [
+                {
+                  "content": "Check the report",
+                  "status": "completed",
+                  "priority": "high"
+                },
+                {
+                  "content": "Ship the report",
+                  "status": "in_progress",
+                  "priority": "low"
+                }
+              ],
+              "view": {
+                "mode": "full",
+                "todos": [
+                  {
+                    "content": "Check the report",
+                    "status": "completed",
+                    "priority": "high"
+                  },
+                  {
+                    "content": "Ship the report",
+                    "status": "in_progress",
+                    "priority": "low"
+                  }
+                ],
+                "hiddenBefore": 0,
+                "hiddenAfter": 0,
+                "changed": 2
+              },
+              "truncated": false,
+              "approval": {
+                "source": "agent",
+                "agent": "code",
+                "rule": {
+                  "permission": "*",
+                  "pattern": "*",
+                  "action": "allow"
+                }
+              }
+            },
+            "title": "1 todos",
+            "time": {
+              "start": 1796893154055,
+              "end": 1796893154057
+            }
+          },
+          "id": "prt_25f2d9b04001Bpp3wc2xC0MNd3",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9aa0001P08AbJjgVThKmy"
+        },
+        {
+          "reason": "tool-calls",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893154030,
+            "end": 1796893154065,
+            "elapsed": 34
+          },
+          "metrics": {
+            "generation": 794.1176470588235,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 1727,
+            "input": 1100,
+            "output": 27,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d9b13001tH6ZaDInmqJtAC",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9aa0001P08AbJjgVThKmy"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 1828,
+          "input": 1200,
+          "output": 28,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893154087,
+          "completed": 1796893154190
+        },
+        "finish": "tool-calls",
+        "id": "msg_25f2d9b27001PugEb1w4VTnNtD",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893154149
+          },
+          "id": "prt_25f2d9b73001R6y578MPY0pUrv",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9b27001PugEb1w4VTnNtD"
+        },
+        {
+          "type": "tool",
+          "tool": "read",
+          "callID": "call_fixture_read_013533",
+          "state": {
+            "status": "error",
+            "input": {
+              "filePath": "/fixture/workspace/missing.txt"
+            },
+            "error": "File not found: /fixture/workspace/missing.txt",
+            "metadata": {
+              "approval": {
+                "source": "agent",
+                "agent": "code",
+                "rule": {
+                  "permission": "read",
+                  "pattern": "*",
+                  "action": "allow"
+                }
+              }
+            },
+            "time": {
+              "start": 1796893154170,
+              "end": 1796893154174
+            }
+          },
+          "id": "prt_25f2d9b76001yg9q6qCYiYNBkA",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9b27001PugEb1w4VTnNtD"
+        },
+        {
+          "reason": "tool-calls",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893154149,
+            "end": 1796893154183,
+            "elapsed": 33
+          },
+          "metrics": {
+            "generation": 848.4848484848485,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 1828,
+            "input": 1200,
+            "output": 28,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d9b88001lti4jmrmp6h317",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9b27001PugEb1w4VTnNtD"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 1929,
+          "input": 1300,
+          "output": 29,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893154196,
+          "completed": 1796893154330
+        },
+        "finish": "tool-calls",
+        "id": "msg_25f2d9b94001KStKo3gMWYDtGB",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893154280
+          },
+          "id": "prt_25f2d9bf9001EPK3JFLXy8B3ee",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9b94001KStKo3gMWYDtGB"
+        },
+        {
+          "type": "tool",
+          "tool": "webfetch",
+          "callID": "call_fixture_webfetch_ed336d",
+          "state": {
+            "status": "completed",
+            "input": {
+              "url": "http://fixture.invalid/page",
+              "format": "text"
+            },
+            "output": "Fixture pageWEBFETCH_BODY",
+            "metadata": {
+              "truncated": false,
+              "approval": {
+                "source": "global",
+                "rule": {
+                  "permission": "webfetch",
+                  "pattern": "*",
+                  "action": "allow"
+                }
+              }
+            },
+            "title": "http://fixture.invalid/page (text/html)",
+            "time": {
+              "start": 1796893154303,
+              "end": 1796893154308
+            }
+          },
+          "id": "prt_25f2d9bfc0014gNHGZBMOhYmp2",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9b94001KStKo3gMWYDtGB"
+        },
+        {
+          "reason": "tool-calls",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893154280,
+            "end": 1796893154318,
+            "elapsed": 38
+          },
+          "metrics": {
+            "generation": 763.1578947368421,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 1929,
+            "input": 1300,
+            "output": 29,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d9c10001YTuoa3PVTej734",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9b94001KStKo3gMWYDtGB"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_25f2d93be001BRR9fYGbPrIn1O",
+        "role": "assistant",
+        "mode": "code",
+        "agent": "code",
+        "path": {
+          "cwd": "/fixture/workspace",
+          "root": "/"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 2030,
+          "input": 1400,
+          "output": 30,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 600
+          }
+        },
+        "modelID": "fixture",
+        "providerID": "fixture",
+        "time": {
+          "created": 1796893154337,
+          "completed": 1796893154455
+        },
+        "finish": "stop",
+        "id": "msg_25f2d9c21001C8u9U4g2iwgTp6",
+        "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U"
+      },
+      "parts": [
+        {
+          "type": "step-start",
+          "time": {
+            "start": 1796893154421
+          },
+          "id": "prt_25f2d9c7a001abaJUUg8J0aeI3",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9c21001C8u9U4g2iwgTp6"
+        },
+        {
+          "type": "text",
+          "text": "TOOLS_DONE",
+          "time": {
+            "start": 1796893154432,
+            "end": 1796893154436
+          },
+          "id": "prt_25f2d9c80001L9GqSIOSxqTQjA",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9c21001C8u9U4g2iwgTp6"
+        },
+        {
+          "reason": "stop",
+          "type": "step-finish",
+          "time": {
+            "start": 1796893154421,
+            "end": 1796893154446,
+            "elapsed": 25
+          },
+          "metrics": {
+            "generation": 1200,
+            "source": "computed"
+          },
+          "tokens": {
+            "total": 2030,
+            "input": 1400,
+            "output": 30,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 600
+            }
+          },
+          "cost": 0,
+          "id": "prt_25f2d9c8f001LZP1tN4NfFo6n2",
+          "sessionID": "ses_da0d26c55ffeIj4FXoz94PJm5U",
+          "messageID": "msg_25f2d9c21001C8u9U4g2iwgTp6"
+        }
+      ]
+    }
+  ]
+}

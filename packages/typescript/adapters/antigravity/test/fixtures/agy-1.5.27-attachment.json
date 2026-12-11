@@ -1,0 +1,39 @@
+{
+  "_provenance": {
+    "capturedOn": "2026-12-10",
+    "source": "agy 1.5.27 (linux-x64, a copy of the CLI image installed that day), run in a bwrap sandbox with a tmpfs OS home, a scratch HOME, its own network namespace and AGY_CLI_DISABLE_AUTO_UPDATE=true. No Google sign-in: settings.json held {\"modelProvider\":\"gemini\"} with a placeholder GEMINI_API_KEY and GOOGLE_GEMINI_BASE_URL pointing at a scripted local Gemini-API stand-in that answered every request with the text FIXTURE_OK. The conversation was started through `agy acp` (session/new, then one session/prompt carrying a text block, a 75-byte PNG image block, an embedded text resource and a resource_link to the same workspace file).",
+    "sanitized": true,
+    "note": "`transcript` is the conversation's .system_generated/logs/transcript.jsonl copied line for line. Scrubbed: the scratch HOME prefix -> <home> and the scratch workspace -> <workspace>. Nothing else was changed. agy copied the image, byte for byte, to brain/<id>/.user_uploaded/uploaded_media_1796897227575.png; .user_uploaded held nothing else. The same build refuses an image block on the stream-json input the Drive child reads (`stream input content block type \"image\" is not supported (only \"text\")`) and passes @-mentions there through as literal text."
+  },
+  "conversationId": "2f8c7c9e-9d29-4962-b447-d9d38d3b0726",
+  "uploadedMedia": "<home>/.gemini/antigravity-cli/brain/2f8c7c9e-9d29-4962-b447-d9d38d3b0726/.user_uploaded/uploaded_media_1796897227575.png",
+  "typedText": "What colour is the attached image, and what does the attached note say?",
+  "transcript": [
+    {
+      "step_index": 0,
+      "source": "USER_EXPLICIT",
+      "type": "USER_INPUT",
+      "status": "DONE",
+      "created_at": "2026-12-10T10:07:07Z",
+      "content": "<USER_REQUEST>\nWhat colour is the attached image, and what does the attached note say?@[<workspace>/note.txt]@[<workspace>/note.txt (editor contents)]@[<workspace>/note.txt]\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-10T18:07:07+08:00.\n\nThe user has mentioned some items in the form @[ITEM]. Here is extra information about the items that were mentioned by the user, in the order that they appear:\n\n@[<workspace>/note.txt] is a [File]:\n<workspace>/note.txt\n@[<workspace>/note.txt (editor contents)] is a [Text Block]:\nATTACHED_TEXT_MARKER_42\n\n@[<workspace>/note.txt] is a [File]:\n<workspace>/note.txt\n\nThe user has uploaded 1 image(s):\n- <home>/.gemini/antigravity-cli/brain/2f8c7c9e-9d29-4962-b447-d9d38d3b0726/.user_uploaded/uploaded_media_1796897227575.png\nYou can embed this image in an artifact if you need the USER to review it.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 3.1 Pro (Low). No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.\n</USER_SETTINGS_CHANGE>",
+      "media": [
+        {
+          "mime_type": "image/png",
+          "uri": "<home>/.gemini/antigravity-cli/brain/2f8c7c9e-9d29-4962-b447-d9d38d3b0726/.user_uploaded/uploaded_media_1796897227575.png"
+        }
+      ]
+    },
+    {
+      "step_index": 1,
+      "source": "MODEL",
+      "type": "PLANNER_RESPONSE",
+      "status": "DONE",
+      "created_at": "2026-12-10T10:07:07Z",
+      "model": "gemini-3.1-pro-low",
+      "input_tokens": 11,
+      "cache_read_tokens": 0,
+      "output_tokens": 2,
+      "content": "FIXTURE_OK"
+    }
+  ]
+}

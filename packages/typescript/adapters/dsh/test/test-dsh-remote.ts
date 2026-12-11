@@ -290,6 +290,46 @@ check(`fixture is the captured 0.2.0-rc.2 host (run ${FIXTURE.provenance.capture
       && !/dsh-auth-[A-Za-z0-9_-]{20,}/.test(JSON.stringify(FIXTURE)));
 }
 
+// ── 7. File uploads, fork and subagent addressing, as both 0.2 builds accepted them ──
+
+{
+  const CAPTURE = await Bun.file(new URL('./fixtures/dsh-0.2-files-forks-subagents.json', import.meta.url)).json() as any;
+  for (const version of ['0.2.0-rc.2', '0.2.2-rc.5'] as const) {
+    const run = CAPTURE[version];
+    const upload = run.upload;
+    check(`${version}: the file upload names the session agentId and carries canonical base64 under request`,
+      eq(DshRemoteArgs.uploadFile(upload.args.agentId, upload.args.request), upload.args)
+        && dshRemotePath('fileUploads/upload') === '/api/fileUploads/upload'
+        && upload.envelope.result.ok === true && typeof upload.envelope.result.value.receiptId === 'string'
+        && upload.envelope.result.value.file.name === 'notes.txt' && upload.envelope.result.value.file.bytes === 32,
+      JSON.stringify(upload.envelope.result));
+    check(`${version}: an upload is stored without a name as "file", and a path-shaped name keeps only its leaf`,
+      run.uploadNoName.value.file.name === 'file' && run.uploadPathName.result.value.file.name === 'pass wd.txt');
+    const prompt = run.promptFile.args.request;
+    check(`${version}: a file prompt part names only the receipt the upload minted`,
+      eq(prompt.content[1], { type: 'file', receiptId: upload.envelope.result.value.receiptId })
+        && run.promptFile.envelope.result.ok === true);
+    check(`${version}: a receipt is single-use and session-scoped`,
+      run.promptReusedReceipt.error?.details?.reason === 'FILE_NOT_STAGED'
+        && run.promptForeignReceipt.error?.details?.reason === 'FILE_NOT_STAGED');
+    const fork = run.fork;
+    check(`${version}: session/fork takes the session alone and answers with the new id`,
+      eq(DshRemoteArgs.fork(fork.args.request.sessionId), fork.args) && dshRemotePath('session/fork') === '/api/session/fork'
+        && typeof fork.envelope.result.value.sessionId === 'string'
+        && run.forkNoCompletedTurn.error?.code === 'session/fork-unavailable');
+    const child = run.childRow;
+    const accepted = run.childFollowUnknownMode;
+    check(`${version}: a subagent child is followed through its parent's address, which the plain address is refused for`,
+      eq(DshRemoteArgs.follow({ sessionId: child.sessionId, parentSessionId: child.parentSessionId, assistantStream: true }), accepted.args)
+        && accepted.first.type === 'item' && accepted.first.snapshotCursor === run.childFollowSnapshot.cursor
+        && run.childFollowSessionAddress.error?.code === 'session/agent-busy'
+        && run.childFollowWrongParent.error?.code === 'subagent/unauthorized'
+        && run.childFollowSnapshot.type === 'snapshot' && run.childFollowSnapshot.header.origin === 'subagent');
+    check(`${version}: an ordinary session keeps the plain session address`,
+      eq((DshRemoteArgs.page({ sessionId: 's', throughSeq: 3 }) as any).request.address, { kind: 'session', sessionId: 's' }));
+  }
+}
+
 const failed = results.filter((entry) => !entry.ok);
 console.log(`\n${String(results.length - failed.length)} passed, ${String(failed.length)} failed`);
 if (failed.length > 0) process.exit(1);

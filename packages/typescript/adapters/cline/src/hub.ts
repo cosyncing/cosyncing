@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { compareSemanticVersions, NO_FOLLOW_FLAG, STORE_READ_FLAGS, type HistorySourceIdentity } from '@cosyncing/adapter-api';
 import {
   CLINE_HUB_CORE_MINIMUM_VERSION,
+  CLINE_HUB_PROMPT_EXTENSIONS_CORE,
   CLINE_MAX_BLOCKS_PER_MESSAGE,
   CLINE_MAX_MESSAGES,
   CLINE_MAX_MESSAGES_BYTES,
@@ -39,6 +40,17 @@ export function clineHubCoreVersionSupported(version: unknown): boolean {
   if (typeof version !== 'string') return false;
   if (version === CLINE_HUB_CORE_MINIMUM_VERSION) return true;
   const order = compareSemanticVersions(version, CLINE_HUB_CORE_MINIMUM_VERSION);
+  return order !== undefined && order >= 0;
+}
+
+/**
+ * Whether a Hub runs the core that takes prompt attachments, answers `ask_question` through the
+ * client that created the session, and switches a session's model with `session.update_connection`
+ * ({@link CLINE_HUB_PROMPT_EXTENSIONS_CORE}). Discovery advertises none of the three, so the core
+ * version is the only signal.
+ */
+export function clineHubOffersPromptExtensions(discovery: Pick<ClineHubDiscovery, 'coreVersion'>): boolean {
+  const order = compareSemanticVersions(discovery.coreVersion, CLINE_HUB_PROMPT_EXTENSIONS_CORE);
   return order !== undefined && order >= 0;
 }
 export const CLINE_MANAGED_HUB_PORT = 25_464;
@@ -288,14 +300,31 @@ export function parseClineHubConfiguredProviders(reply: unknown): ClineHubProvid
   return out;
 }
 
-/** The models a `providers.models.list` reply lists for `providerId`, provider default first. */
+export interface ClineHubProviderModel {
+  id: string;
+  name?: string;
+  /** The context window Cline's own catalog states for the model, in tokens. */
+  contextWindow?: number;
+}
+
+/** A context window as Cline's catalog states it: a positive whole number of tokens, else nothing. */
+function contextWindow(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+/**
+ * The models a `providers.models.list` reply lists for `providerId`, provider default first. Each
+ * entry carries the `contextWindow` Cline's catalog gives it (measured on cores 0.2.1 and 0.2.2);
+ * for `openai-compatible` that is the window of Cline's placeholder model, which is the window
+ * Cline itself runs the session against.
+ */
 export function parseClineHubProviderModels(
   provider: ClineHubProvider,
   reply: unknown,
-): Array<{ id: string; name?: string }> | undefined {
+): ClineHubProviderModel[] | undefined {
   const value = record(reply);
   if (!value || value.providerId !== provider.id || !Array.isArray(value.models)) return undefined;
-  const out: Array<{ id: string; name?: string }> = [];
+  const out: ClineHubProviderModel[] = [];
   const seen = new Set<string>();
   for (const raw of value.models) {
     const model = record(raw);
@@ -303,7 +332,8 @@ export function parseClineHubProviderModels(
     if (!model || !id || seen.has(id)) continue;
     seen.add(id);
     const name = field(model.name, 512);
-    out.push({ id, ...(name ? { name } : {}) });
+    const window = contextWindow(model.contextWindow);
+    out.push({ id, ...(name ? { name } : {}), ...(window === undefined ? {} : { contextWindow: window }) });
     if (out.length >= MAX_PROVIDER_MODELS) break;
   }
   const preferred = out.findIndex((model) => model.id === provider.defaultModelId);

@@ -272,7 +272,7 @@ describe('the closed write surface', () => {
     /^\/api\/v1\/sessions\/[^/:]+\/skills\/[^/]+:activate$/,
   ];
 
-  test('observing and listing issue only GETs; every write the host ever saw is one of the ten named operations', async () => {
+  test('observing and listing issue only GETs; every write the host ever saw is one of the eleven named operations', async () => {
     const stored = fake.seedSession({ title: 'only read' });
     await client.waitForSession((row) => row.id === stored.id);
     const mark = fake.ledger.mark();

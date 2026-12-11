@@ -506,9 +506,14 @@ describe('chunked uploads, staged attachments and inbox collection', () => {
     for (const id of ['codex', 'claude', 'opencode', 'pi']) {
       expect([id, agents.get(id)?.capabilities?.supportsNativeFileInput]).toEqual([id, true]);
     }
-    for (const id of ['grok', 'cline', 'kilocode', 'reasonix']) {
-      if (agents.has(id)) expect([id, agents.get(id).capabilities?.supportsNativeFileInput]).toEqual([id, false]);
-    }
+    // Reasonix takes them as workspace-inbox `@` references.
+    if (agents.has('reasonix')) expect(['reasonix', agents.get('reasonix').capabilities?.supportsNativeFileInput]).toEqual(['reasonix', true]);
+    // Kilo Code reads them from workspace-inbox paths named in the prompt.
+    if (agents.has('kilocode')) expect(['kilocode', agents.get('kilocode').capabilities?.supportsNativeFileInput]).toEqual(['kilocode', true]);
+    // Grok takes images inline and other files as resource links to the workspace inbox.
+    if (agents.has('grok')) expect(['grok', agents.get('grok').capabilities?.supportsNativeFileInput]).toEqual(['grok', true]);
+    // Cline takes images inline and text files by workspace-inbox path (Hub core 0.2.1+).
+    if (agents.has('cline')) expect(['cline', agents.get('cline').capabilities?.supportsNativeFileInput]).toEqual(['cline', true]);
   });
 
   test('a delivered attachment is collected once it is older than the retention age, staged or inline', async () => {

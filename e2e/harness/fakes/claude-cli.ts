@@ -31,6 +31,8 @@ export interface ClaudeLaunch {
   argv: string[];
   /** The directory the agent was started in. */
   cwd: string;
+  /** The session-outbox directory the launch was handed (`COSYNCING_SESSION_OUTBOX`), if any. */
+  outbox?: string;
   /** Parsed stdin lines, in order. */
   stdin: any[];
 }
@@ -52,7 +54,7 @@ const { appendFileSync, existsSync } = require('node:fs');
 const ledger = process.argv[1] + '.ledger.jsonl';
 const record = (entry) => appendFileSync(ledger, JSON.stringify({ pid: process.pid, ...entry }) + '\\n');
 const argv = process.argv.slice(2);
-record({ kind: 'argv', argv, cwd: process.cwd() });
+record({ kind: 'argv', argv, cwd: process.cwd(), outbox: process.env.COSYNCING_SESSION_OUTBOX });
 if (argv.includes('--version')) {
   process.stdout.write('2.1.0 (Claude Code)\\n');
   process.exit(0);
@@ -181,6 +183,7 @@ export function installFakeClaudeCli(directory: string): FakeClaudeCli {
         if (entry.kind === 'argv') {
           launch.argv = entry.argv;
           launch.cwd = entry.cwd;
+          if (typeof entry.outbox === 'string') launch.outbox = entry.outbox;
         } else if (entry.kind === 'stdin') {
           launch.stdin.push(entry.value ?? entry.raw);
         }

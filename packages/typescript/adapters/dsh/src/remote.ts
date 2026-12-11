@@ -80,10 +80,12 @@ export const DSH_REMOTE_ENDPOINTS = Object.freeze([
   '$events/result',
   'commands/execute',
   'commands/list',
+  'fileUploads/upload',
   'permissionPresets/catalog',
   'session/attachment',
   'session/cancel',
   'session/create',
+  'session/fork',
   'session/list',
   'session/modelCatalog',
   'session/page',
@@ -104,9 +106,10 @@ export type DshRemoteEndpoint = typeof DSH_REMOTE_ENDPOINTS[number];
  * to a frozen list. Two families are here for different reasons and the
  * difference matters:
  *
- *  - `session/fork`, `session/search`, `goal/*`, `schedule/*`,
- *    `pluginManager/*`, `settings/*`, `credentials/*`, `account/*` are features
- *    cosyncing has not built. They stay here on purpose.
+ *  - `session/search`, `goals/*`, `schedule/*`, `pluginManager/*`,
+ *    `settings/*`, `credentials/*`, `account/*`, `workspace/*` mutations and
+ *    `subagents/*` writes have no existing app surface to land on, or (search)
+ *    are disabled by the default host composition. They stay here on purpose.
  *  - `session/control`, `session/follow`, `workspace/follow`, `job/list`,
  *    `job/follow`, `userQuestions/attachWait` are STREAMS. They are reached
  *    through the mux carrier, and posting them to `/api/...` is not a
@@ -135,7 +138,6 @@ export const DSH_DEFERRED_REMOTE_ENDPOINTS: readonly string[] = Object.freeze([
   'settings/mutate',
   'settings/replace',
   'settings/update',
-  'session/fork',
   'session/openWorkspacePath',
   'session/search',
   'skills/list',
@@ -188,12 +190,24 @@ export function dshRemotePath(endpoint: string): string {
 
 /**
  * A session-addressed request. `session/follow` and `session/page` both take an
- * `address`, and the subagent form is deliberately unreachable from here:
- * cosyncing surfaces ordinary sessions, and an address that names a child would
- * need its parent's identity to be meaningful.
+ * `address`.
+ *
+ * A subagent child is readable ONLY through the subagent form, which names its
+ * parent: both 0.2 builds refuse the plain session address for a child with
+ * `session/agent-busy` ("subagent Sessions require their durable parent
+ * address"), and refuse a parent the child does not belong to with
+ * `subagent/unauthorized` (captured on 0.2.0-rc.2 and 0.2.2-rc.5). `mode` is
+ * `unknown` because the child's own `subagent/descriptor` is in the history the
+ * address is used to read; both builds accept it for follow and page.
  */
-export function dshSessionAddress(sessionId: string): { kind: 'session'; sessionId: string } {
-  return { kind: 'session', sessionId };
+export type DshSessionAddress =
+  | { kind: 'session'; sessionId: string }
+  | { kind: 'subagent'; parentSessionId: string; childSessionId: string; mode: 'unknown' };
+
+export function dshSessionAddress(sessionId: string, parentSessionId?: string): DshSessionAddress {
+  return parentSessionId === undefined
+    ? { kind: 'session', sessionId }
+    : { kind: 'subagent', parentSessionId, childSessionId: sessionId, mode: 'unknown' };
 }
 
 /** Named `args` builders, one per endpoint shape. */
@@ -201,13 +215,15 @@ export const DshRemoteArgs = Object.freeze({
   list: (request?: { cursor?: string }): Record<string, unknown> => ({ _request: request ?? {} }),
   page: (request: {
     sessionId: string;
+    /** Set for a subagent child: see {@link dshSessionAddress}. */
+    parentSessionId?: string;
     throughSeq: number;
     beforeSeq?: number;
     maxMessages?: number;
     turnWindow?: { minMessages: number; minTurns: number };
   }): Record<string, unknown> => ({
     request: {
-      address: dshSessionAddress(request.sessionId),
+      address: dshSessionAddress(request.sessionId, request.parentSessionId),
       throughSeq: request.throughSeq,
       ...(request.beforeSeq === undefined ? {} : { beforeSeq: request.beforeSeq }),
       ...(request.maxMessages === undefined ? {} : { maxMessages: request.maxMessages }),
@@ -216,12 +232,14 @@ export const DshRemoteArgs = Object.freeze({
   }),
   follow: (request: {
     sessionId: string;
+    /** Set for a subagent child: see {@link dshSessionAddress}. */
+    parentSessionId?: string;
     assistantStream?: boolean;
     maxMessages?: number;
     turnWindow?: { minMessages: number; minTurns: number };
   }): Record<string, unknown> => ({
     request: {
-      address: dshSessionAddress(request.sessionId),
+      address: dshSessionAddress(request.sessionId, request.parentSessionId),
       ...(request.assistantStream === undefined ? {} : { assistantStream: request.assistantStream }),
       ...(request.maxMessages === undefined ? {} : { maxMessages: request.maxMessages }),
       ...(request.turnWindow === undefined ? {} : { turnWindow: request.turnWindow }),
@@ -231,6 +249,18 @@ export const DshRemoteArgs = Object.freeze({
     request: request ?? {},
   }),
   rename: (sessionId: string, title: string): Record<string, unknown> => ({ request: { sessionId, title } }),
+  /** No `atSeq`: the host then forks the latest completed-turn prefix. */
+  fork: (sessionId: string): Record<string, unknown> => ({ request: { sessionId } }),
+  /**
+   * One verbatim file upload into a session's staging table. The Remote names
+   * the session `agentId` and takes canonical base64 under `request`; the answer
+   * is `{receiptId, file: {attachmentId, name, bytes}}`, and the receipt is good
+   * for one prompt in that session only.
+   */
+  uploadFile: (agentId: string, request: { data: string; name?: string }): Record<string, unknown> => ({
+    agentId,
+    request: { data: request.data, ...(request.name === undefined ? {} : { name: request.name }) },
+  }),
   cancel: (sessionId: string): Record<string, unknown> => ({ request: { sessionId } }),
   prompt: (request: {
     requestId: string;

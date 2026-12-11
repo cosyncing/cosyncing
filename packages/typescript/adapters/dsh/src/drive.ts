@@ -23,7 +23,7 @@
  */
 import { dirname, resolve } from 'node:path';
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
-import { PRODUCT_IDENTITY, type ModelOption, type PromptInput } from '@cosyncing/adapter-api';
+import { PRODUCT_IDENTITY, PROMPT_ATTACHMENT_LIMITS, type ModelOption, type PromptInput } from '@cosyncing/adapter-api';
 import {
   describeDshFailure,
   type DshFailure,
@@ -52,17 +52,30 @@ export class DshDriveError extends Error {
 }
 
 /**
- * Non-image files are refused rather than silently dropped.
+ * Non-image files on the legacy 0.1 contract are refused rather than silently
+ * dropped.
  *
- * The adapter currently stages text and images. DSH 0.2 has a separate file
- * upload surface that this adapter does not expose. Sending the text alone
- * would deliver a prompt referring to a file the agent never received.
+ * 0.1.0-rc.6 takes text and inline image bytes on the prompt and has no file
+ * intake at all, so sending the text alone would deliver a prompt referring to
+ * a file the agent never received. The 0.2 contract does take files (an upload
+ * route that mints a per-session receipt, and a `file` prompt part naming it),
+ * and the 0.2 write path uses it; see {@link dshStagedAttachments}.
  *
  * A PATH is not an option either, the way it is for Claude: dsh may run on
  * another machine, so a broker-local path names nothing the host can open.
  */
 export const DSH_FILE_UNSUPPORTED =
-  'Cosyncing’s DeepSeek Harness adapter supports image attachments only; paste the file’s contents as text instead.';
+  'DeepSeek Harness 0.1.0-rc.6 has no file upload, so the adapter supports image attachments only on that host; paste the file’s contents as text instead.';
+
+/**
+ * The largest non-image file the 0.2 write path uploads.
+ *
+ * The host stores a file verbatim and publishes no size limit of its own, so
+ * the bound here is the broker's own per-file transport limit, the size the
+ * broker already refuses to stage above. It is checked again before the read
+ * because the upload carries the bytes base64-encoded in one request body.
+ */
+export const DSH_MAX_FILE_UPLOAD_BYTES = PROMPT_ATTACHMENT_LIMITS.maxFileBytes;
 
 /** Refused before anything is read: an attachment that arrived without staging. */
 export const DSH_FILE_UNSTAGED = 'a DeepSeek Harness attachment arrived without a staged broker path';
@@ -314,7 +327,7 @@ export class DshDriver {
     if (!outcome.ok) throw new DshDriveError('prompt', outcome.failure);
   }
 
-  /** Delegates to {@link dshStagedImages}, the family-neutral attachment reader. */
+  /** Delegates to {@link dshStagedImages}, the legacy (0.1) images-only attachment reader. */
   private stagedImages(
     files: NonNullable<PromptInput['files']>,
     limits: DshImageLimits | undefined,
@@ -580,14 +593,96 @@ export class DshDriver {
   }
 }
 
+/** Every staged-attachment refusal: the prompt fails whole, before anything is sent. */
+function refuseAttachment(message: string): never {
+  throw new DshDriveError('prompt', { kind: 'rpc', code: 'attachment-unsupported', message });
+}
+
+/** The session's staging inbox, resolved once per prompt; a staged file must sit directly in it. */
+function stagingInbox(sessionCwd: string | undefined): string {
+  if (!sessionCwd) refuseAttachment('this DeepSeek Harness session has no workspace to stage an attachment in');
+  try {
+    return realpathSync(resolve(sessionCwd!, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox'));
+  } catch {
+    return refuseAttachment(DSH_FILE_UNTRUSTED);
+  }
+}
+
 /**
- * The family-neutral attachment reader.
+ * Read one broker-staged file's bytes under the attachment trust boundary.
  *
- * Exported rather than left private because BOTH contract families need it
- * verbatim: the attachment trust boundary is about broker-staged bytes, not about
- * which route the prompt travels, and a second copy would be a second place to
- * get the symlink and size checks wrong. The long contract note below is the one
- * the 0.1 driver has carried since that boundary was established.
+ * `oversize` is the refusal for a file over `maxBytes`, checked on the open
+ * descriptor's size before a byte is read.
+ */
+function readStagedBytes(
+  file: NonNullable<PromptInput['files']>[number],
+  inbox: string,
+  maxBytes: number | undefined,
+  oversize: string,
+): Buffer {
+  if (!file.brokerPath) refuseAttachment(DSH_FILE_UNSTAGED);
+  const staged = resolve(file.brokerPath!);
+  // Resolve the PARENT, never the leaf. Calling `realpathSync` on the file
+  // itself is already a follow — it would report the target's location and
+  // hide exactly the substitution being defended against.
+  let parent: string;
+  try {
+    parent = realpathSync(dirname(staged));
+  } catch {
+    return refuseAttachment(DSH_FILE_UNTRUSTED);
+  }
+  if (parent !== inbox) refuseAttachment(DSH_FILE_UNTRUSTED);
+  // O_NOFOLLOW makes the leaf decision ATOMIC WITH THE OPEN: the kernel
+  // fails with ELOOP if the final component is a symlink at the instant it
+  // is opened, so there is no window in which a checked path can be swapped
+  // for a link. Checking first and opening second cannot achieve this — the
+  // fd would then be the attacker's target and `fstat` would call it a
+  // perfectly ordinary regular file. Every staged file the broker writes is
+  // a real file, so refusing links outright costs nothing.
+  let fd: number;
+  try {
+    fd = openSync(staged, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch {
+    return refuseAttachment(DSH_FILE_UNTRUSTED);
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) refuseAttachment(DSH_FILE_UNTRUSTED);
+    if (typeof maxBytes === 'number' && stat.size > maxBytes) refuseAttachment(oversize);
+    // The broker recorded the size it staged. Bytes that disagree with the
+    // record are not the attachment the user picked.
+    if (typeof file.size === 'number' && file.size !== stat.size) refuseAttachment(DSH_FILE_UNTRUSTED);
+    const bytes = Buffer.alloc(stat.size);
+    let read = 0;
+    while (read < stat.size) {
+      const chunk = readSync(fd, bytes, read, stat.size - read, read);
+      if (chunk <= 0) break;
+      read += chunk;
+    }
+    if (read !== stat.size) refuseAttachment(DSH_FILE_UNTRUSTED);
+    return bytes;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether a staged file travels as an image part: the host's own media types, when it publishes them. */
+function stagedAsImage(mimeType: string, limits: DshImageLimits | undefined): boolean {
+  const allowed = limits?.mediaTypes;
+  return allowed && allowed.length > 0 ? allowed.includes(mimeType) : mimeType.startsWith('image/');
+}
+
+const imageOversize = (name: string | undefined, maxBytes: number | undefined): string =>
+  `"${name ?? 'image'}" is larger than the ${String(maxBytes)} bytes this DeepSeek Harness host accepts for one image.`;
+
+/**
+ * The legacy (0.1) attachment reader: images only.
+ *
+ * The trust boundary itself ({@link readStagedBytes}) is shared with the 0.2
+ * reader, because it is about broker-staged bytes rather than about which route
+ * the prompt travels, and a second copy would be a second place to get the
+ * symlink and size checks wrong. A non-image is refused on its TYPE before any
+ * staged path is opened, so the message names the real problem.
  */
 export function dshStagedImages(
   files: NonNullable<PromptInput['files']>,
@@ -595,77 +690,54 @@ export function dshStagedImages(
   sessionCwd: string | undefined,
 ): { data: string; mimeType: string; name?: string }[] {
   if (files.length === 0) return [];
-    const refuse = (message: string): never => {
-      throw new DshDriveError('prompt', { kind: 'rpc', code: 'attachment-unsupported', message });
-    };
-    const allowed = limits?.mediaTypes;
-    const isImage = (mimeType: string): boolean =>
-      allowed && allowed.length > 0
-        ? allowed.includes(mimeType)
-        : mimeType.startsWith('image/');
-    for (const file of files) {
-      if (!isImage(file.mimeType.trim().toLowerCase())) refuse(DSH_FILE_UNSUPPORTED);
+  for (const file of files) {
+    if (!stagedAsImage(file.mimeType.trim().toLowerCase(), limits)) refuseAttachment(DSH_FILE_UNSUPPORTED);
+  }
+  const inbox = stagingInbox(sessionCwd);
+  const maxBytes = limits?.maxImageBytes;
+  return files.map((file) => ({
+    data: readStagedBytes(file, inbox, maxBytes, imageOversize(file.name, maxBytes)).toString('base64'),
+    mimeType: file.mimeType.trim().toLowerCase(),
+    ...(file.name ? { name: file.name } : {}),
+  }));
+}
+
+/** One staged attachment as the 0.2 write path sends it, in the user's order. */
+export type DshStagedAttachment =
+  | { kind: 'image'; data: string; mimeType: string; name?: string }
+  | { kind: 'file'; data: string; name?: string; bytes: number };
+
+/**
+ * The 0.2 attachment reader: images and every other file.
+ *
+ * A file whose type the host lists in its `imageLimits` projection travels as
+ * an inline image part, checked against that policy. Anything else is uploaded
+ * verbatim and named by a `file` part — what the host's own client does with a
+ * non-image (captured on 0.2.0-rc.2 and 0.2.2-rc.5). The host publishes no file
+ * size limit, so a file is bounded by {@link DSH_MAX_FILE_UPLOAD_BYTES}.
+ */
+export function dshStagedAttachments(
+  files: NonNullable<PromptInput['files']>,
+  limits: DshImageLimits | undefined,
+  sessionCwd: string | undefined,
+): DshStagedAttachment[] {
+  if (files.length === 0) return [];
+  const inbox = stagingInbox(sessionCwd);
+  return files.map((file): DshStagedAttachment => {
+    const mimeType = file.mimeType.trim().toLowerCase();
+    if (stagedAsImage(mimeType, limits)) {
+      const maxBytes = limits?.maxImageBytes;
+      return {
+        kind: 'image',
+        data: readStagedBytes(file, inbox, maxBytes, imageOversize(file.name, maxBytes)).toString('base64'),
+        mimeType,
+        ...(file.name ? { name: file.name } : {}),
+      };
     }
-    if (!sessionCwd) refuse('this DeepSeek Harness session has no workspace to stage an attachment in');
-    let inbox: string;
-    try {
-      inbox = realpathSync(resolve(sessionCwd!, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox'));
-    } catch {
-      return refuse(DSH_FILE_UNTRUSTED);
-    }
-    const maxBytes = limits?.maxImageBytes;
-    return files.map((file) => {
-      if (!file.brokerPath) refuse(DSH_FILE_UNSTAGED);
-      const staged = resolve(file.brokerPath!);
-      // Resolve the PARENT, never the leaf. Calling `realpathSync` on the file
-      // itself is already a follow — it would report the target's location and
-      // hide exactly the substitution being defended against.
-      let parent: string;
-      try {
-        parent = realpathSync(dirname(staged));
-      } catch {
-        return refuse(DSH_FILE_UNTRUSTED);
-      }
-      if (parent !== inbox) refuse(DSH_FILE_UNTRUSTED);
-      // O_NOFOLLOW makes the leaf decision ATOMIC WITH THE OPEN: the kernel
-      // fails with ELOOP if the final component is a symlink at the instant it
-      // is opened, so there is no window in which a checked path can be swapped
-      // for a link. Checking first and opening second cannot achieve this — the
-      // fd would then be the attacker's target and `fstat` would call it a
-      // perfectly ordinary regular file. Every staged file the broker writes is
-      // a real file, so refusing links outright costs nothing.
-      let fd: number;
-      try {
-        fd = openSync(staged, constants.O_RDONLY | constants.O_NOFOLLOW);
-      } catch {
-        return refuse(DSH_FILE_UNTRUSTED);
-      }
-      try {
-        const stat = fstatSync(fd);
-        if (!stat.isFile()) refuse(DSH_FILE_UNTRUSTED);
-        if (typeof maxBytes === 'number' && stat.size > maxBytes) {
-          refuse(`"${file.name ?? 'image'}" is larger than the ${maxBytes} bytes this DeepSeek Harness host accepts for one image.`);
-        }
-        // The broker recorded the size it staged. Bytes that disagree with the
-        // record are not the attachment the user picked.
-        if (typeof file.size === 'number' && file.size !== stat.size) refuse(DSH_FILE_UNTRUSTED);
-        const bytes = Buffer.alloc(stat.size);
-        let read = 0;
-        while (read < stat.size) {
-          const chunk = readSync(fd, bytes, read, stat.size - read, read);
-          if (chunk <= 0) break;
-          read += chunk;
-        }
-        if (read !== stat.size) refuse(DSH_FILE_UNTRUSTED);
-        return {
-          data: bytes.toString('base64'),
-          mimeType: file.mimeType.trim().toLowerCase(),
-          ...(file.name ? { name: file.name } : {}),
-        };
-      } finally {
-        closeSync(fd);
-      }
-    });
+    const bytes = readStagedBytes(file, inbox, DSH_MAX_FILE_UPLOAD_BYTES,
+      `"${file.name ?? 'file'}" is larger than the ${DSH_MAX_FILE_UPLOAD_BYTES} bytes cosyncing uploads to a DeepSeek Harness host for one file.`);
+    return { kind: 'file', data: bytes.toString('base64'), bytes: bytes.length, ...(file.name ? { name: file.name } : {}) };
+  });
 }
 
 /**

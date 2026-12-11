@@ -47,7 +47,14 @@ cannot decode would cost them their whole agent list.
 
 ## Limits
 
-- Image and file attachments are not supported.
+- Images and files cannot be attached from the app. The CLI mode cosyncing
+  drives (`--input-format stream-json`) takes text only: it refuses an image or
+  file in a prompt, and an `@file` mention reaches the agent as plain text
+  rather than as an attachment. The CLI accepts attachments only in its own
+  interactive interface and in its ACP server (`agy acp`), which cosyncing does
+  not drive. An image attached through `agy acp` is not shown when the
+  conversation is replayed in the app; the CLI's own note naming the uploaded
+  file appears with that prompt's context instead.
 - Where the CLI does not offer Auto to an account or computer, a session
   launched in Auto on CLI 1.5.7 or later falls back without saying so: the app
   can show Auto while the CLI runs in a stricter mode.

@@ -6,17 +6,23 @@
  * root sessions created by this broker may Drive; native children and foreign
  * sessions remain visible but Observe-only.
  */
-import { watch, type FSWatcher } from 'node:fs';
+import { existsSync, mkdirSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { lstat } from 'node:fs/promises';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
+  AgentOwnedSessionError,
   ControlRefusedError,
   EXTERNAL_HOST_DISCOVERY_BUDGET_MS,
+  PRODUCT_IDENTITY,
   SessionCreateTemporarilyUnavailableError,
   SessionNotFoundError,
+  TranscriptExportTooLargeError,
+  bunSpawnResolvedInvocation,
   resolveInvocation,
+  compareSemanticVersions,
   type AgentBackend,
+  type FileInput,
   type AgentMessage,
   type AgentMessageHandler,
   type AgentOption,
@@ -65,6 +71,7 @@ import {
   type KiloStoreTrace,
 } from './store.ts';
 import {
+  kiloChildEnv,
   kiloStandingAllowsDrive,
   kiloVerifiedInvocation,
   kiloVersionStanding,
@@ -82,6 +89,49 @@ const KILO_QUESTION_REPLY_TIMEOUT_MS = 8_000;
 const KILO_LIVE_MAX_QUESTION_IDS = 256;
 const KILO_HTTP_MUTATION_TIMEOUT_MS = 30_000;
 const KILO_HTTP_MAX_BODY_BYTES = 8 * 1024 * 1024;
+/**
+ * `GET /provider` lists every provider Kilo knows, connected or not, with each model's limits. Kilo
+ * 7.8.40 answered it with 8.6 MB (328 providers; 7.4.23: 5.5 MB, 7.5.16: 6.1 MB, captured 2026-12-10),
+ * past the bound every other answer keeps, so the catalog has a bound of its own.
+ */
+export const KILO_MAX_PROVIDER_CATALOG_BYTES = 32 * 1024 * 1024;
+/**
+ * Kilo's session auto-approve rule. `POST /permission/allow-everything {enable, sessionID}` appends
+ * it to the session's own permission rules or removes it; `GET /session/:id` shows those rules
+ * (captured on 7.4.23, 7.5.16 and 7.8.40, 2026-12-10). Kilo's own UI calls the result "auto-approve".
+ */
+const KILO_AUTO_APPROVE_RULE = Object.freeze({ permission: '*', pattern: '*', action: 'allow' });
+const KILO_MODE_DEFAULT = 'default';
+const KILO_MODE_AUTO_APPROVE = 'auto-approve';
+const KILO_PERMISSION_MODES: readonly ModeOption[] = Object.freeze([
+  {
+    value: KILO_MODE_DEFAULT,
+    label: 'Default approvals',
+    description: 'Kilo asks before each tool call your Kilo configuration does not already allow.',
+    category: 'ask-permission',
+  },
+  {
+    value: KILO_MODE_AUTO_APPROVE,
+    label: 'Auto-approve',
+    description: 'Kilo\'s auto-approve rule for this session: tool calls run without asking.',
+    category: 'full-access',
+  },
+]);
+/**
+ * The terminal command's note: what `kilo --session` is, and what it does to Drive. The TUI opened the
+ * exact session beside a running managed serve, and a prompt from a second Kilo process reached the
+ * store but not the serve's event stream (7.5.16 and 7.8.40, captured 2026-12-10).
+ */
+const KILO_RESUME_NOTE = 'This resumes the session in a separate Kilo Code process, which does not join the '
+  + 'managed server. Once the terminal writes to the session, the app can only observe it.';
+/**
+ * The first Kilo measured to take a prompt from a second Kilo process while the managed serve runs.
+ * On 7.4.23 `kilo run --session` and a prompt typed into `kilo --session` never reached the store
+ * while a serve ran (it did once the serve stopped); 7.5.16 and 7.8.40 took both (2026-12-10).
+ */
+const KILO_TERMINAL_RESUME_FLOOR = '7.5.16';
+/** A Kilo message id (`msg_` and Kilo's ascending identifier), the only fork point passed to Kilo. */
+const KILO_MESSAGE_ID = /^msg_[0-9A-Za-z]{1,128}$/u;
 const KILO_LIVE_MAX_ROWS_PER_SCOPE = 4_096;
 const KILO_LIVE_MAX_STATUS_ENTRIES = 4_096;
 const KILO_LIVE_MAX_MERGED_SESSIONS = 8_192;
@@ -450,8 +500,8 @@ async function readBoundedText(
   }
 }
 
-async function readBoundedJson(response: Response): Promise<unknown | undefined> {
-  const text = await readBoundedText(response);
+async function readBoundedJson(response: Response, maxBytes = KILO_HTTP_MAX_BODY_BYTES): Promise<unknown | undefined> {
+  const text = await readBoundedText(response, maxBytes);
   if (text === undefined) return undefined;
   try { return JSON.parse(text); } catch { return undefined; }
 }
@@ -466,6 +516,7 @@ async function boundedKiloFetch(
   const url = new URL(String(input instanceof Request ? input.url : input));
   const returnsJson = method === 'GET'
     || (method === 'POST' && url.pathname === '/session')
+    || (method === 'POST' && /^\/session\/[^/]+\/fork$/u.test(url.pathname))
     || (method === 'PATCH' && /^\/session\/[^/]+$/u.test(url.pathname));
   if (!returnsJson) {
     // These connection mutations consume status only, so the body is drained
@@ -488,7 +539,9 @@ async function boundedKiloFetch(
     || response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) return response;
   const maxBytes = /\/session\/[^/]+\/message$/u.test(url.pathname)
     ? KILO_MAX_RAW_HISTORY_BYTES
-    : KILO_HTTP_MAX_BODY_BYTES;
+    : url.pathname === '/provider'
+      ? KILO_MAX_PROVIDER_CATALOG_BYTES
+      : KILO_HTTP_MAX_BODY_BYTES;
   const text = await readBoundedText(response, maxBytes);
   if (text === undefined) {
     return new Response(null, { status: 502, statusText: 'Kilo response exceeded the bounded JSON body limit' });
@@ -508,7 +561,9 @@ export const KILO_CAPABILITIES: AgentCapabilities = Object.freeze({
   supportsLiveAttach: true,
   supportsCrossClientDriveSharing: true,
   supportsNativeArtifact: false,
-  supportsNativeFileInput: false,
+  // A file reaches Kilo as a path in the prompt to the copy in `<cwd>/.cosyncing/inbox`, which Kilo's
+  // own read tool opens (an image comes back as an image attachment), as with OpenCode.
+  supportsNativeFileInput: true,
   supportsModelSwitch: true,
   permissionGranularity: 'per-tool',
 });
@@ -541,6 +596,9 @@ export interface KiloAdapterOptions {
   recordStoredDriveBoundary?: (info: {
     tool: string; id: string; nativeId?: string; historyBoundary: HistorySourceIdentity;
   }) => void;
+  /** Record a session the app forked as one the app created: the provenance Drive requires, as the
+   *  broker's create route records it for a created session. */
+  recordAppForkedSession?: (info: SessionInfo) => void;
   /** App-selected model persisted by the broker until Kilo records native model evidence. */
   resolveStoredCurrentModel?: (info: {
     tool: string;
@@ -556,30 +614,92 @@ export interface KiloAdapterOptions {
   }) => void;
 }
 
-function liveControl(reason?: string, driving = true): SessionInfo['control'] {
+type KiloTerminalSync = NonNullable<SessionInfo['control']>['terminalSync'];
+
+/** What the terminal resume command is built from. */
+interface KiloTerminalResume {
+  /** The kilo command as configured: `kilo`, or `COSYNCING_KILO_BIN`. */
+  command: string;
+  /** The version the managed serve last reported in its health answer, when one answered. */
+  serveVersion?: string;
+}
+
+const KILO_NO_TERMINAL_JOIN = 'Kilo Code exposes no channel that joins a terminal to the managed server.';
+
+function shellWord(value: string): string {
+  return /^[A-Za-z0-9_/:=.,@%+\-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** `kilo --session <id>`: Kilo's own TUI on exactly this session (`kilo [project] --session`, 7.4.23 on). */
+export function kiloResumeCommand(command: string, sessionId: string, cwd?: string): string {
+  return `${cwd ? `cd ${shellWord(cwd)} && ` : ''}${shellWord(command)} --session ${shellWord(sessionId)}`;
+}
+
+/**
+ * The terminal section of a session's control: never a join (no channel joins a terminal to the
+ * managed serve), and the resume command where one is measured to work: a root session, with no
+ * managed serve older than {@link KILO_TERMINAL_RESUME_FLOOR} running beside it.
+ */
+function kiloTerminalSync(
+  resume: KiloTerminalResume | undefined,
+  info: { id: string; cwd?: string; origin?: string },
+): KiloTerminalSync {
+  const closed = { supported: false, syncAvailable: false, active: false } as const;
+  if (!resume) return { ...closed, reason: KILO_NO_TERMINAL_JOIN };
+  if (info.origin === 'subagent') {
+    return { ...closed, reason: 'Kilo Code subagent sessions are Observe-only; a terminal resume of one is unmeasured.' };
+  }
+  const order = resume.serveVersion ? compareSemanticVersions(resume.serveVersion, KILO_TERMINAL_RESUME_FLOOR) : undefined;
+  if (order !== undefined && order < 0) {
+    return {
+      ...closed,
+      reason: `The managed Kilo Code server is ${resume.serveVersion}; while it runs, a second Kilo Code ${resume.serveVersion} `
+        + `process does not take a prompt. Kilo Code ${KILO_TERMINAL_RESUME_FLOOR} and newer do.`,
+    };
+  }
+  return {
+    ...closed,
+    label: 'Resume in Kilo Code',
+    command: kiloResumeCommand(resume.command, info.id, info.cwd),
+    note: KILO_RESUME_NOTE,
+    reason: KILO_NO_TERMINAL_JOIN,
+  };
+}
+
+function liveControl(reason?: string, driving = true, terminal?: KiloTerminalSync): SessionInfo['control'] {
+  const handoffAvailable = !!terminal?.command;
   return {
     drive: reason
       ? { state: 'unavailable', supported: false, reason }
       : driving
-        ? { state: 'driving', supported: true, handoffAvailable: false }
-        : { state: 'observing', supported: true, handoffAvailable: false },
-    terminalSync: {
-      supported: false,
-      syncAvailable: false,
-      active: false,
-      reason: reason ?? 'Kilo Code exposes no measured terminal join channel.',
-    },
+        ? { state: 'driving', supported: true, handoffAvailable }
+        : { state: 'observing', supported: true, handoffAvailable },
+    terminalSync: reason
+      ? { supported: false, syncAvailable: false, active: false, reason }
+      : terminal ?? { supported: false, syncAvailable: false, active: false, reason: KILO_NO_TERMINAL_JOIN },
   };
 }
 
-function observeControl(reason: string): SessionInfo['control'] {
+function observeControl(reason: string, terminal?: KiloTerminalSync): SessionInfo['control'] {
   return {
     drive: { state: 'observing', supported: false, reason },
-    terminalSync: {
-      supported: false, syncAvailable: false, active: false,
-      reason: 'Kilo Code exposes no measured terminal join channel.',
-    },
+    terminalSync: terminal ?? { supported: false, syncAvailable: false, active: false, reason: KILO_NO_TERMINAL_JOIN },
   };
+}
+
+/**
+ * The approval mode a session's own permission rules put it in: Kilo's auto-approve rule present, or
+ * not (no rules at all is the default). Rules of another shape say nothing either way.
+ */
+function kiloPermissionMode(permission: unknown): string | undefined {
+  if (permission === undefined || permission === null) return KILO_MODE_DEFAULT;
+  if (!Array.isArray(permission)) return undefined;
+  return permission.some((rule) => rule && typeof rule === 'object'
+    && rule.permission === KILO_AUTO_APPROVE_RULE.permission
+    && rule.pattern === KILO_AUTO_APPROVE_RULE.pattern
+    && rule.action === KILO_AUTO_APPROVE_RULE.action)
+    ? KILO_MODE_AUTO_APPROVE
+    : KILO_MODE_DEFAULT;
 }
 
 function permissionFromEvent(raw: unknown, sessionId: string): AgentMessage | undefined {
@@ -841,7 +961,8 @@ function kiloRequestDialect(
 }
 
 /**
- * The shared OpenCode-lineage live connection, with Kilo's question transport.
+ * The shared OpenCode-lineage live connection, with Kilo's question transport, its approval modes
+ * and its file delivery.
  *
  * Kilo's `question` tool is on for serve clients (`KILO_CLIENT` defaults to `cli`): the turn waits
  * on `question.asked` until `POST /question/{id}/reply` (`{ answers }`) or `/reject` (no body), both
@@ -850,12 +971,28 @@ function kiloRequestDialect(
  * adds the answer and the dismissal, under the guards a permission reply passes (a writable Drive,
  * the ownership check before the mutation, an ambiguous transport demotes). The card closes on
  * Kilo's own `question.replied` / `question.rejected`, as an OpenCode question does.
+ *
+ * The approval mode is the prompt's `permissionMode`, applied before the prompt is sent: Kilo's
+ * auto-approve rule for this session, set or cleared through `POST /permission/allow-everything`
+ * (`{ enable, sessionID }`), which writes the session's own permission rules and nothing of its
+ * transcript. Kilo keeps it on the session, so it is sent only when it changes.
+ *
+ * A file is copied to `<cwd>/.cosyncing/inbox` (the broker has usually staged it there already) and
+ * named by its absolute path in the prompt's text, which Kilo stores as sent; Kilo's read tool then
+ * opens it. Kilo's own `file` parts are not used: Kilo turns each into text parts of its own (a
+ * text file's content, an error for an image the model cannot take) that read as the user's prompt.
  */
 class KiloLiveConnection extends OpenCodeLiveConnection {
   private readonly questions: KiloQuestionLedger;
   private readonly questionContext: OpenCodeLiveRequestContext;
   private readonly writer?: OpenCodeLiveOwnershipHooks;
   private ended = false;
+  /** Every subscriber, as subscribed: a mode change this connection makes is told to each. */
+  private readonly listeners = new Set<AgentMessageHandler>();
+  /** A prompt of this connection is being sent: its files and mode first, then the wire's own send. */
+  private preparingPrompt = false;
+  /** A mode change whose outcome Kilo did not confirm: the next prompt sends its mode whatever it is. */
+  private modeUnconfirmed = false;
 
   constructor(options: Omit<OpenCodeLiveConnectionOptions, 'dialect'>, questions = new KiloQuestionLedger()) {
     super({
@@ -878,7 +1015,42 @@ class KiloLiveConnection extends OpenCodeLiveConnection {
   }
 
   override subscribe(handler: AgentMessageHandler): Unsubscribe {
-    return super.subscribe((message) => handler(this.questions.restate(message)));
+    const listener: AgentMessageHandler = (message) => handler(this.questions.restate(message));
+    this.listeners.add(listener);
+    const stop = super.subscribe(listener);
+    return () => {
+      this.listeners.delete(listener);
+      stop();
+    };
+  }
+
+  /** The approval modes a prompt may name. A connection that cannot write offers none. */
+  async listModes(): Promise<ModeOption[]> {
+    return this.driveWritable() ? KILO_PERMISSION_MODES.map((mode) => ({ ...mode })) : [];
+  }
+
+  override async sendPrompt(input: PromptInput): Promise<void> {
+    if (this.preparingPrompt) {
+      throw new Error(`${KILO_DISPLAY_NAME} cannot accept another prompt while one is being sent.`);
+    }
+    this.preparingPrompt = true;
+    try {
+      const { files, permissionMode, ...prompt } = input;
+      // Refused before a file is written or a mode changed, as the wire refuses the prompt itself.
+      if (files?.length || permissionMode !== undefined) this.assertQuestionWritable('prompt');
+      const text = files?.length ? this.withAttachmentPaths(input.text, files) : input.text;
+      if (permissionMode !== undefined && (this.modeUnconfirmed || permissionMode !== this.info.currentMode)) {
+        await this.applyPermissionMode(permissionMode);
+      }
+      await super.sendPrompt({ ...prompt, text });
+    } finally {
+      this.preparingPrompt = false;
+    }
+  }
+
+  /** A file on its own: a prompt with no text of its own that names the file. */
+  async sendFile(file: FileInput): Promise<void> {
+    await this.sendPrompt({ text: '', files: [file] });
   }
 
   async answerQuestion(requestId: string, answers: string[][]): Promise<void> {
@@ -894,11 +1066,106 @@ class KiloLiveConnection extends OpenCodeLiveConnection {
     await super.close();
   }
 
+  private driveWritable(): boolean {
+    return !this.ended && this.info.attachMode !== 'observe' && this.info.control?.drive.supported === true;
+  }
+
   /** A demoted, withheld (serve away) or read-only connection sends nothing. */
-  private assertQuestionWritable(): void {
-    if (!this.ended && this.info.attachMode !== 'observe' && this.info.control?.drive.supported === true) return;
+  private assertQuestionWritable(what = 'question reply'): void {
+    if (this.driveWritable()) return;
     throw new Error(this.info.control?.drive.reason
-      ?? `${KILO_DISPLAY_NAME} question reply refused: this connection is read-only.`);
+      ?? `${KILO_DISPLAY_NAME} ${what} refused: this connection is read-only.`);
+  }
+
+  /**
+   * Set or clear Kilo's auto-approve rule for this session, under the guards a prompt passes: a
+   * writable Drive, an idle session, the ownership check. The prompt is not sent unless Kilo
+   * confirmed the change; one Kilo may or may not have made is sent again with the next prompt.
+   */
+  private async applyPermissionMode(mode: string): Promise<void> {
+    if (mode !== KILO_MODE_DEFAULT && mode !== KILO_MODE_AUTO_APPROVE) {
+      throw new Error(`${KILO_DISPLAY_NAME} has no approval mode ${JSON.stringify(mode)}.`);
+    }
+    this.assertQuestionWritable('approval mode change');
+    if (this.info.status !== 'idle') {
+      throw new Error(`${KILO_DISPLAY_NAME} cannot accept another prompt while the session is ${this.info.status}.`);
+    }
+    try {
+      await this.writer?.beforeMutation('prompt');
+    } catch (error) {
+      if (!(error instanceof OpenCodeLiveOwnershipUnprovenError)) {
+        this.demote(error instanceof Error ? error.message : String(error));
+      }
+      throw error;
+    }
+    this.assertQuestionWritable('approval mode change');
+    const { baseUrl, directory } = this.questionContext;
+    let response: Response;
+    try {
+      response = await this.questionContext.fetch(
+        `${baseUrl}/permission/allow-everything${directory ? `?directory=${encodeURIComponent(directory)}` : ''}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enable: mode === KILO_MODE_AUTO_APPROVE, sessionID: this.info.id }),
+          signal: AbortSignal.timeout(KILO_QUESTION_REPLY_TIMEOUT_MS),
+        },
+      );
+    } catch (error) {
+      this.modeUnconfirmed = true;
+      throw new Error(`${KILO_DISPLAY_NAME} did not confirm the approval mode change, so the prompt was not sent: `
+        + (error instanceof Error ? error.message : String(error)));
+    }
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        const message = `${KILO_DISPLAY_NAME} authentication was rejected while changing the approval mode.`;
+        this.demote(message);
+        throw new OpenCodeLiveMutationAmbiguousError(message);
+      }
+      if (response.status >= 500) this.modeUnconfirmed = true;
+      throw new Error(`${KILO_DISPLAY_NAME} approval mode change failed (${response.status}), so the prompt was not sent.`);
+    }
+    this.modeUnconfirmed = false;
+    this.info.currentMode = mode;
+    const update: AgentMessage = { type: 'metadata-update', key: 'sessionInfo', value: { currentMode: mode } };
+    for (const listener of this.listeners) listener(update);
+  }
+
+  /** The prompt text with each file named by its absolute path under `<cwd>/.cosyncing/inbox`. */
+  private withAttachmentPaths(text: string, files: readonly FileInput[]): string {
+    const refs = files.map((file) => {
+      const path = this.inboxPath(file);
+      return `- ${oneLine(file.name) || 'file'} (${oneLine(file.mimeType) || 'application/octet-stream'}) -> \`${path}\``;
+    });
+    const note = `Attached file(s) - read them from these paths:\n${refs.join('\n')}`;
+    return text.trim() ? `${text}\n\n${note}` : note;
+  }
+
+  /** Where one file is in the session's inbox: the broker's staged copy (checked), or a new one. */
+  private inboxPath(file: FileInput): string {
+    if (!this.info.cwd) throw new Error(`${KILO_DISPLAY_NAME} attachment delivery requires a workspace.`);
+    const inbox = resolve(this.info.cwd, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox');
+    if (file.brokerPath) {
+      const brokerPath = resolve(file.brokerPath);
+      if (dirname(brokerPath) !== inbox || !existsSync(brokerPath)) {
+        throw new Error(`${KILO_DISPLAY_NAME} rejected an untrusted broker attachment path.`);
+      }
+      return brokerPath;
+    }
+    if (typeof file.data !== 'string') throw new Error(`${KILO_DISPLAY_NAME} attachment bytes are missing.`);
+    try {
+      mkdirSync(inbox, { recursive: true });
+      const base = basename(file.name).replace(/[^\w.\- ]+/gu, '_') || 'file';
+      const ext = extname(base);
+      const stem = ext ? base.slice(0, -ext.length) : base;
+      let name = base;
+      for (let n = 2; existsSync(join(inbox, name)); n += 1) name = `${stem}-${n}${ext}`;
+      const path = join(inbox, name);
+      writeFileSync(path, Buffer.from(file.data, 'base64'), { flag: 'wx' });
+      return path;
+    } catch (error) {
+      throw new Error(`${KILO_DISPLAY_NAME} could not write attachment ${oneLine(file.name)}: ${String(error)}`);
+    }
   }
 
   private async sendQuestion(requestId: string, action: 'reply' | 'reject', body?: { answers: string[][] }): Promise<void> {
@@ -952,6 +1219,11 @@ class KiloLiveConnection extends OpenCodeLiveConnection {
   }
 }
 
+/** A file name or type as one line of the prompt's attachment note. */
+function oneLine(value: string): string {
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f`]+/gu, ' ').trim().slice(0, 256);
+}
+
 async function respondToKiloPermission(
   context: OpenCodeLiveRequestContext,
   requestId: string,
@@ -993,6 +1265,17 @@ async function respondToKiloPermission(
   }
 }
 
+/**
+ * The context window Kilo's own catalog states for one model: its `limit.context` in `GET /provider`
+ * (captured on 7.4.23, 7.5.16 and 7.8.40: the configured 32768 of a provider the config adds, 256000
+ * for kilo/kilo-auto/free). Kilo's terminal divides its context figure by the same number. A 0, or
+ * anything that is not a positive whole number, is no window.
+ */
+function kiloContextWindow(limit: unknown): number | undefined {
+  const context = limit && typeof limit === 'object' ? (limit as { context?: unknown }).context : undefined;
+  return typeof context === 'number' && Number.isSafeInteger(context) && context > 0 ? context : undefined;
+}
+
 function modelOptions(raw: unknown): ModelOption[] {
   const body = raw && typeof raw === 'object' ? raw as Record<string, any> : {};
   const providers = Array.isArray(body.all) ? body.all : Array.isArray(raw) ? raw : [];
@@ -1032,18 +1315,20 @@ function modelOptions(raw: unknown): ModelOption[] {
       if (!providerID || !modelID) continue;
       const label = String((modelValue as any)?.name ?? (modelValue as any)?.label ?? modelID).trim();
       const key = `${providerID}\0${modelID}`;
+      const contextWindow = kiloContextWindow((modelValue as any)?.limit);
       if (!out.has(key)) out.set(key, {
         providerID,
         ...(providerLabel ? { providerLabel } : {}),
         modelID,
         label,
+        ...(contextWindow ? { contextWindow } : {}),
       });
     }
   }
   return [...out.values()];
 }
 
-function sessionInfo(session: KiloStoredSession): SessionInfo {
+function sessionInfo(session: KiloStoredSession, resume?: KiloTerminalResume): SessionInfo {
   return {
     id: session.id, nativeId: session.nativeId, tool: 'kilo', title: session.title,
     cwd: session.cwd, status: session.status, attachMode: 'observe',
@@ -1060,7 +1345,7 @@ function sessionInfo(session: KiloStoredSession): SessionInfo {
         supported: false,
         reason: 'Kilo Code Drive requires the exact broker-owned managed host and durable app-created root ownership.',
       },
-      terminalSync: { supported: false, syncAvailable: false, active: false, reason: 'No measured Kilo Code terminal join command exists.' },
+      terminalSync: kiloTerminalSync(resume, session),
     },
   };
 }
@@ -1090,9 +1375,12 @@ export class KiloAdapter implements AgentBackend {
   private readonly resolveStoredDriveState?: KiloAdapterOptions['resolveStoredDriveState'];
   private readonly revokeStoredDriveEligibility?: KiloAdapterOptions['revokeStoredDriveEligibility'];
   private readonly recordStoredDriveBoundary?: KiloAdapterOptions['recordStoredDriveBoundary'];
+  private readonly recordAppForkedSession?: KiloAdapterOptions['recordAppForkedSession'];
   private readonly driven = new Map<string, OpenCodeLiveConnection>();
   /** The health answer roster discovery may reuse, and until when (see KILO_SWEEP_READY_TTL_MS). */
   private sweepReadiness?: { ready: boolean; until: number };
+  /** The version the managed serve last reported in a health answer (see {@link kiloTerminalSync}). */
+  private serveVersion?: string;
   /** Roster requests (route and directory) that timed out, and until when they are not sent. */
   private readonly sweepTimeouts = new Map<string, number>();
   private readonly opening = new Set<string>();
@@ -1111,6 +1399,8 @@ export class KiloAdapter implements AgentBackend {
     permissionMode?: string;
   }) => Promise<SessionInfo>;
   declare readonly renameSession?: (sessionId: string, title: string | null) => Promise<SessionInfo>;
+  /** `kilo export <id>`: Kilo's own JSON document of the session (`{ info, messages }`). */
+  readonly transcriptExportFormat = 'json' as const;
 
   constructor(options: KiloAdapterOptions = {}) {
     this.env = options.env ?? process.env;
@@ -1129,6 +1419,7 @@ export class KiloAdapter implements AgentBackend {
     this.resolveStoredDriveState = options.resolveStoredDriveState;
     this.revokeStoredDriveEligibility = options.revokeStoredDriveEligibility;
     this.recordStoredDriveBoundary = options.recordStoredDriveBoundary;
+    this.recordAppForkedSession = options.recordAppForkedSession;
     if (options.homeDir) this.homeDir = options.homeDir;
     if (options.trace) this.trace = options.trace;
     if (options.observe) this.observe = options.observe;
@@ -1253,8 +1544,10 @@ export class KiloAdapter implements AgentBackend {
     // The roster offers Drive only where an attach would take it: not where the store already
     // differs from what the session's Drive last proved.
     const ownedHistoryChanged = new Set(sessions.flatMap((session) => session.ownedHistoryChanged ? [session.id] : []));
-    const local = sessions.map(sessionInfo);
-    if (!await this.sweepServerReady(signal)) return local;
+    // Read before the rows are built: the serve's version decides whether they offer a terminal resume.
+    const ready = await this.sweepServerReady(signal);
+    const local = sessions.map((session) => sessionInfo(session, this.terminalResume()));
+    if (!ready) return local;
     const live = await this.listLiveSessions(
       [...liveDirectories, ...local.flatMap((info) => info.cwd ? [info.cwd] : [])],
       signal,
@@ -1456,7 +1749,7 @@ export class KiloAdapter implements AgentBackend {
     })).find((candidate) => candidate.id === sessionId);
     if (session) {
       return new KiloObserveConnection({
-        session, info: sessionInfo(session), ...(this.trace ? { trace: this.trace } : {}), ...this.observe,
+        session, info: sessionInfo(session, this.terminalResume()), ...(this.trace ? { trace: this.trace } : {}), ...this.observe,
       });
     }
     if (!await this.liveServerAvailable()) {
@@ -1467,7 +1760,7 @@ export class KiloAdapter implements AgentBackend {
     live.attachMode = 'observe';
     live.control = observeControl(live.origin === 'subagent'
       ? 'Kilo Code subagent sessions are Observe-only.'
-      : 'This Kilo Code session has no durable app-created writer ownership.');
+      : 'This Kilo Code session has no durable app-created writer ownership.', kiloTerminalSync(this.terminalResume(), live));
     const connection = new KiloLiveConnection({
       baseUrl: this.baseUrl,
       info: live,
@@ -1543,6 +1836,7 @@ export class KiloAdapter implements AgentBackend {
       // gate already admitted, and the shapes this adapter reads from it are
       // checked structurally elsewhere. Requiring an exact match here would
       // refuse a server the CLI gate had just accepted.
+      if (typeof health.version === 'string' && health.version.length <= 64) this.serveVersion = health.version;
       const standing = kiloVersionStanding(typeof health.version === 'string' ? health.version : undefined);
       if (!kiloStandingAllowsDrive(standing)) {
         return {
@@ -1573,7 +1867,9 @@ export class KiloAdapter implements AgentBackend {
   }): Promise<SessionInfo> {
     await this.prepareCreateSession();
     if (options.permissionMode !== undefined) {
-      throw new Error('Kilo Code create-time permission mode is unavailable until a native mode transport is measured.');
+      // Kilo keeps its approval mode as the session's own permission rules, set on a session that exists:
+      // the first prompt names the mode (see KiloLiveConnection).
+      throw new Error('Kilo Code create-time permission mode is unavailable; the first prompt sets the session\'s approval mode.');
     }
     const directory = options.directory ? `?directory=${encodeURIComponent(options.directory)}` : '';
     const body: Record<string, unknown> = {};
@@ -1611,28 +1907,7 @@ export class KiloAdapter implements AgentBackend {
         'Kilo Code create was accepted but returned no bounded stable session identity.',
       );
     }
-    let materialized: KiloStoredSession | undefined;
-    for (let attempt = 0; attempt < 80; attempt += 1) {
-      materialized = (await discoverKiloStore({
-        env: this.env,
-        ...(this.homeDir ? { homeDir: this.homeDir } : {}),
-        includeUnverifiedChildren: true,
-      })).find((candidate) => candidate.id === info.id && candidate.origin !== 'subagent');
-      if (materialized) break;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    const snapshot = materialized ? await readKiloHistory(materialized) : undefined;
-    if (!materialized || !snapshot) {
-      throw new OpenCodeLiveMutationAmbiguousError(
-        'Kilo Code create did not materialize one stable root SQLite identity.',
-      );
-    }
-    this.recordStoredDriveBoundary?.({
-      tool: this.id,
-      id: materialized.id,
-      nativeId: materialized.nativeId,
-      historyBoundary: kiloHistorySourceIdentity(materialized, snapshot),
-    });
+    await this.recordNewSessionBoundary(info.id, 'create');
     let selectedModel: SessionInfo['currentModel'];
     if (options.model) {
       const catalogModel = this.cachedModels.find((candidate) =>
@@ -1649,6 +1924,179 @@ export class KiloAdapter implements AgentBackend {
     // This create response must already advertise live attach so the client can
     // open the writer without waiting for another roster refresh.
     return this.retagLiveInfo(info, false, true);
+  }
+
+  /**
+   * The store row of a session the managed serve just made (a create, a fork), recorded as the
+   * boundary its Drive starts from: the serve writes it to SQLite after it answers.
+   */
+  private async recordNewSessionBoundary(id: string, what: 'create' | 'fork'): Promise<void> {
+    let materialized: KiloStoredSession | undefined;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      materialized = (await discoverKiloStore({
+        env: this.env,
+        ...(this.homeDir ? { homeDir: this.homeDir } : {}),
+        includeUnverifiedChildren: true,
+      })).find((candidate) => candidate.id === id && candidate.origin !== 'subagent');
+      if (materialized) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const snapshot = materialized ? await readKiloHistory(materialized) : undefined;
+    if (!materialized || !snapshot) {
+      throw new OpenCodeLiveMutationAmbiguousError(
+        `Kilo Code ${what} did not materialize one stable root SQLite identity.`,
+      );
+    }
+    this.recordStoredDriveBoundary?.({
+      tool: this.id,
+      id: materialized.id,
+      nativeId: materialized.nativeId,
+      historyBoundary: kiloHistorySourceIdentity(materialized, snapshot),
+    });
+  }
+
+  /** Whether a fork can run now: the managed serve Create needs, as the last health check found it. */
+  async canForkSession(): Promise<boolean> {
+    return !!await kiloVerifiedInvocation(this.command, this.env) && await this.sweepServerReady();
+  }
+
+  /**
+   * Kilo's own fork, `POST /session/:id/fork` with `{ messageID? }` (in every Kilo from 7.4.23): a new
+   * root session in the source's directory, titled "<title> (fork #n)", holding copies of the source's
+   * messages: all of them, or those before `messageID` (captured 2026-12-10 on 7.4.23, 7.5.16 and
+   * 7.8.40). The copy is a session of the managed serve like a created one, so its store row is
+   * recorded as the boundary its Drive would start from; whether it may be driven is the broker's
+   * record of the sessions the app created.
+   */
+  async forkSession(sessionId: string, opts: { messageId?: string | null } = {}): Promise<SessionInfo> {
+    if (!kiloSessionIdAdmissible(sessionId)) throw new SessionNotFoundError('This Kilo Code session id is not a session id.');
+    const messageID = opts.messageId?.trim() || undefined;
+    if (messageID !== undefined && !KILO_MESSAGE_ID.test(messageID)) {
+      throw new Error('Kilo Code can fork only at one of its own message ids.');
+    }
+    await this.prepareCreateSession();
+    const source = await this.fetchLiveSession(sessionId);
+    if (!source) throw new SessionNotFoundError('The managed Kilo Code server does not list this session.');
+    if (source.origin === 'subagent') {
+      throw new AgentOwnedSessionError('Kilo Code subagent sessions are written by their parent run and cannot be forked.', 'fork');
+    }
+    const directory = source.cwd ? `?directory=${encodeURIComponent(source.cwd)}` : '';
+    let response: Response;
+    try {
+      response = await this.fetcher(`${this.baseUrl}/session/${encodeURIComponent(sessionId)}/fork${directory}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(messageID ? { messageID } : {}),
+        signal: AbortSignal.timeout(KILO_HTTP_MUTATION_TIMEOUT_MS),
+      });
+    } catch (error) {
+      throw new OpenCodeLiveMutationAmbiguousError(
+        `Kilo Code fork transport became ambiguous: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    if (!response.ok) {
+      if (response.status === 404) throw new SessionNotFoundError('The managed Kilo Code server does not list this session.');
+      if (response.status === 502 && /bounded JSON body limit/u.test(response.statusText)) {
+        throw new OpenCodeLiveMutationAmbiguousError('Kilo Code fork was accepted but returned no bounded stable session identity.');
+      }
+      if (response.status >= 500) {
+        throw new OpenCodeLiveMutationAmbiguousError(
+          `Kilo Code fork may have been accepted before the server failed (${response.status}).`,
+        );
+      }
+      throw new Error(`Kilo Code fork failed (${response.status}).`);
+    }
+    const info = this.liveSessionInfo(await readBoundedJson(response));
+    if (!info || info.id === sessionId || info.origin === 'subagent') {
+      throw new OpenCodeLiveMutationAmbiguousError('Kilo Code fork was accepted but returned no bounded stable session identity.');
+    }
+    await this.recordNewSessionBoundary(info.id, 'fork');
+    // The copy is the app's own session, like a created one: Drive follows the same provenance.
+    this.recordAppForkedSession?.(info);
+    const identity = this.currentManagedIdentity();
+    const managedHostOwned = !!identity && await this.isManagedHostOwned?.(identity) === true;
+    return this.retagLiveInfo(info, false, false, managedHostOwned);
+  }
+
+  /**
+   * `kilo export <id>`: Kilo's JSON document of the session on stdout (`{ info, messages }`; its
+   * "Exporting session" line goes to stderr), run from the session's own directory, also beside a
+   * running managed serve (captured 2026-12-10 on 7.4.23, 7.5.16 and 7.8.40). Without `--sanitize`:
+   * that replaces every text part, tool input and tool output with a placeholder, which leaves no
+   * transcript to export. The broker redacts what it delivers.
+   */
+  async exportTranscript(
+    sessionId: string,
+    opts: { tempDir: string; maxBytes: number; timeoutMs: number },
+  ): Promise<{ path: string; format: 'json' }> {
+    // The id becomes an argv word: one that is not a session id never reaches the CLI.
+    if (!kiloSessionIdAdmissible(sessionId)) throw new SessionNotFoundError('This Kilo Code session id is not a session id.');
+    const invocation = await kiloVerifiedInvocation(this.command, this.env);
+    if (!invocation) {
+      throw new Error(`Kilo Code transcript export requires kilo ${KILO_MINIMUM_SUPPORTED_VERSION} or newer.`);
+    }
+    const stored = (await discoverKiloStore({
+      env: this.env,
+      ...(this.homeDir ? { homeDir: this.homeDir } : {}),
+      includeUnverifiedChildren: true,
+    })).find((candidate) => candidate.id === sessionId);
+    if (!stored) throw new SessionNotFoundError('Kilo Code session is missing from its store.');
+    const cwd = stored.cwd && existsSync(stored.cwd) ? stored.cwd : this.homeDir ?? this.env.HOME ?? process.cwd();
+    const proc = bunSpawnResolvedInvocation(invocation, ['export', sessionId], {
+      cwd,
+      env: kiloChildEnv(this.env),
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const stderr = new Response(proc.stderr).text().catch(() => '');
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let timedOut = false;
+    let tooLarge = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { proc.kill(); } catch { /* already exited */ }
+    }, opts.timeoutMs);
+    try {
+      const reader = proc.stdout.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > opts.maxBytes) {
+          tooLarge = true;
+          try { proc.kill(); } catch { /* already exited */ }
+          break;
+        }
+        chunks.push(Buffer.from(value));
+      }
+      const code = await proc.exited;
+      if (tooLarge) throw new TranscriptExportTooLargeError('kilo export exceeded the size cap', opts.maxBytes);
+      if (timedOut) throw new Error('kilo export timed out');
+      if (code !== 0) {
+        throw new Error(`kilo export exited ${code}: ${(await stderr).split('\n')[0]?.slice(0, 200) ?? ''}`);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    const text = Buffer.concat(chunks).toString('utf8');
+    let exported: any;
+    try { exported = JSON.parse(text); } catch { exported = undefined; }
+    if (exported?.info?.id !== sessionId || !Array.isArray(exported?.messages)) {
+      throw new Error('kilo export did not write the session\'s JSON document.');
+    }
+    const path = join(opts.tempDir, 'export.json');
+    writeFileSync(path, text);
+    return { path, format: 'json' };
+  }
+
+  /** Terminal handoff ends the app's Drive of this session for good (see {@link AgentBackend.releaseDriveEligibility}). */
+  releaseDriveEligibility(sessionId: string): void {
+    if (!kiloSessionIdAdmissible(sessionId)) return;
+    this.revokeStoredDriveEligibility?.({ tool: this.id, id: sessionId, nativeId: sessionId });
   }
 
   private async renameLiveSession(sessionId: string, title: string | null): Promise<SessionInfo> {
@@ -1740,16 +2188,21 @@ export class KiloAdapter implements AgentBackend {
       && this.resolveStoredDriveState?.({ tool: this.id, id: info.id, nativeId: info.nativeId })?.historyBoundary !== undefined;
     const driving = forceDriving || this.driven.has(info.id);
     const eligible = forceEligible || driving || (durable && managedHostOwned);
+    const terminal = kiloTerminalSync(this.terminalResume(), info);
     if (driving || eligible) {
       info.attachMode = 'live';
-      info.control = liveControl(undefined, driving);
+      info.control = liveControl(undefined, driving, terminal);
     } else {
       info.attachMode = 'observe';
       info.control = observeControl(info.origin === 'subagent'
         ? 'Kilo Code subagent sessions are Observe-only.'
-        : 'Kilo Code Drive is restricted to durable root sessions created by this broker installation.');
+        : 'Kilo Code Drive is restricted to durable root sessions created by this broker installation.', terminal);
     }
     return info;
+  }
+
+  private terminalResume(): KiloTerminalResume {
+    return { command: this.command, ...(this.serveVersion ? { serveVersion: this.serveVersion } : {}) };
   }
 
   private currentManagedIdentity(): string | undefined {
@@ -1794,7 +2247,8 @@ export class KiloAdapter implements AgentBackend {
       ...(typeof raw.parentID === 'string' && raw.parentID
         ? { origin: 'subagent' as const, parentThreadId: raw.parentID }
         : {}),
-      ...(typeof raw.permission === 'string' ? { currentMode: raw.permission } : {}),
+      // The session's own permission rules (`GET /session/:id`): Kilo's auto-approve rule, or not.
+      ...(kiloPermissionMode(raw.permission) ? { currentMode: kiloPermissionMode(raw.permission)! } : {}),
       ...(Number.isFinite(raw.time?.created) ? { createdAt: Number(raw.time.created) } : {}),
       ...(Number.isFinite(raw.time?.updated) ? { updatedAt: Number(raw.time.updated) } : {}),
       control: liveControl(),
@@ -1948,7 +2402,7 @@ export class KiloAdapter implements AgentBackend {
       await response.body?.cancel().catch(() => undefined);
       throw new Error(`Kilo model catalog request failed with HTTP ${response.status}.`);
     }
-    this.cachedModels = modelOptions(await readBoundedJson(response));
+    this.cachedModels = modelOptions(await readBoundedJson(response, KILO_MAX_PROVIDER_CATALOG_BYTES));
     return this.cachedModels.map((model) => ({ ...model }));
   }
 }

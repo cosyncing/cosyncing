@@ -1,7 +1,8 @@
 # Cline (experimental)
 
-The shipped adapter is measured against Cline CLI 3.0.60, 3.0.61 and 3.0.75,
-and Hub cores 0.0.82 and 0.2.1 (the Hub that 3.0.75 ships). The floors are
+The shipped adapter is measured against Cline CLI 3.0.60, 3.0.61, 3.0.75 and
+3.0.76, and Hub cores 0.0.82, 0.2.1 (the Hub that 3.0.75 ships) and 0.2.2 (the
+Hub that 3.0.76 ships). The floors are
 3.0.61 and core 0.0.82, not pins: a newer CLI or Hub is admitted, because the
 wire contracts that matter -- Hub protocol `v1`, the ACP agent identity, and
 the on-disk snapshot schema -- are each checked structurally at use.
@@ -78,9 +79,9 @@ Setup does not install or update Cline, copy credentials, or read
   (from the pair, or from a provider the Hub reports configured), a ready
   isolated Hub, and broker ownership proof all agree. Provider/model and
   Ask/Auto/Plan mode propagate into native `session.create`. A session keeps
-  its model. With the pair set, Resume needs the session's model to be the
-  pair's model; without the pair, it needs the session's provider to be one the
-  Hub still reports configured.
+  its mode, and its model unless switched (see below). With the pair set,
+  Resume needs the session's model to be the pair's model; without the pair, it
+  needs the session's provider to be one the Hub still reports configured.
 - Hub Drive serializes prompts. A queued user row becomes durable only after a
   terminal native run reply and an exact transcript reread identify one causal
   native user row. Joined app clients reuse that one writer.
@@ -91,6 +92,29 @@ Setup does not install or update Cline, copy credentials, or read
   A `spawn_agent` subagent streams on its parent's session: its card appears
   when the call starts and carries the subagent's own token usage, while its
   text and usage stay out of the parent's answer and token count.
+- With Hub core 0.2.1 or newer (Cline 3.0.75 and later), a driven session also
+  takes the following. On an older Hub each is refused with that reason.
+  - Attachments. PNG, JPEG, GIF and WebP files go to Cline as images; any
+    other file goes as a text file that Cline reads from the session's inbox
+    into the prompt. Cline stores both on the prompt's own row, so the prompt
+    shows its image count and each file appears as the context the model
+    received. A binary file that is not one of those images is refused before
+    sending, because Cline would read nothing from it. Each attachment may be
+    up to 4 MiB, with at most 16 per prompt. Cline keeps attachments inside the
+    session transcript, so a prompt whose attachments would take the transcript
+    past the 32 MiB a session may hold is refused.
+  - Questions. Sessions created here add Cline's `ask_question` tool. Its
+    question and options open the existing question card, and the answer,
+    picked or typed, goes back to Cline as the tool's result. Dismissing the
+    card tells Cline that the user did not answer. Cline asks only the
+    connection that created the session, so the session records that
+    connection's id and a later Resume reconnects under it.
+  - Model switch. A driven session lists the models that the managed profile
+    offers for the session's own provider, and a prompt sent with another of
+    them runs on it: the switch reaches Cline before that prompt's turn starts
+    (`session.update_connection`), and the session keeps the new model.
+- The model list shows each model's context window as Cline's own catalog
+  states it.
 - Native rename updates a parent title through the exact-id CLI route.
 - A replacement broker client can rejoin while the same managed Hub process is
   alive and the durable boundary is unchanged.
@@ -103,15 +127,38 @@ Setup does not install or update Cline, copy credentials, or read
   old sessions. Their durable snapshots remain observable. Cline can
   seed a same-id runtime from messages, but its persisted pid/status remains
   stale, so cosyncing does not advertise that unsafe restart path.
-- Provider/model and permission mode are fixed at session creation. Per-turn
-  model switching is not advertised.
+- Permission mode is fixed at session creation. A model switch stays within the
+  session's provider. For a switch to another provider, Cline replaces only the
+  provider id, and what it then does with the first provider's connection
+  settings is unmeasured.
+- Sessions created on a Hub older than core 0.2.1, or before this release,
+  have no `ask_question` tool. If the connection a question is meant for is
+  gone, Cline waits 7 s and then returns "The app running this task
+  disconnected before it could respond" to the model as the tool's result.
 - Parent rows offer `cline --id <sessionId>` as a separate terminal handoff.
   It does not join the broker-owned Drive. Subagent rows have no independent
   terminal handoff.
 - Pending tools from Observe snapshots are display-only. Actionable approvals
   exist only on the owned managed-Hub writer.
-- Native files, images, artifact delivery, questions, todo mutation, slash
-  commands, fork, clone, export, and true terminal coexistence remain
-  unsupported.
-- Cline exposes token/cost data but no trustworthy context-window denominator,
-  so the client does not fabricate a context meter.
+- Artifact delivery is unsupported. The Hub declares an `artifact.created`
+  event that core 0.2.2 never sends, and `assistant.media` carries only media
+  the model generated, so Cline has no signal for a file it wants delivered.
+- Todo mutation is unsupported. Cline's `tasks` tool and the Hub's `task.*`
+  commands manage workspace-wide tasks, both durable to-dos and scheduled
+  runs, rather than a per-session list. A session has no task list to show or
+  edit.
+- Slash commands are limited to Stop. The Hub answers `prompt_commands.list`
+  and `prompt_commands.execute` with `unsupported_command`, and
+  `plugins.commands.list` returns no commands for a default profile.
+- Fork, clone and export are unsupported. The Hub answers `session.fork` with
+  `unsupported_command`, and `session.restore` needs a workspace git
+  checkpoint, which these sessions do not create. `cline history export`
+  writes an HTML page, but when no Hub is running it starts Cline's default
+  Hub, the one on the user's own Hub address. cosyncing therefore does not run
+  it.
+- True terminal coexistence is unsupported: `cline --id` runs in its own
+  process against the default profile and does not join the broker-owned Hub.
+- There is no context meter. Cline's catalog gives each model's context window,
+  but the Hub reports usage only as running totals for a turn and a session,
+  never what one request held in context, so the client does not fabricate a
+  context meter.

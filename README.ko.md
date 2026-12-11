@@ -84,28 +84,36 @@ omp 또는 Reasonix 조작 세션에 참여할 수 있습니다. mod가 없는 C
 
 **실험적:** 소스 기여자를 위한 잠정 어댑터가 여덟 개 있습니다.
 [Kimi Code](docs/supported_agents/kimi.md)는 `kimi web` 서버의 모든 세션을 읽기
-전용으로 관찰하고, cosyncing이 만든 세션은 직접 조작하며(프롬프트, 승인, 모델 선택), 그렇지 않은
-세션은 명시적으로 제어권을 가져옵니다. [DeepSeek Harness](docs/supported_agents/dsh.md)는
+전용으로 관찰하고, cosyncing이 만든 세션은 직접 조작하며(프롬프트, 승인, 모델 선택, 승인 모드와
+계획 모드), 그렇지 않은 세션은 명시적으로 제어권을 가져옵니다.
+[DeepSeek Harness](docs/supported_agents/dsh.md)는
 `dsh web` 호스트에 연결해, 활성 포그라운드 클라이언트에 공유 대화 기록과 조작 화면을 제공합니다.
-모델과 추론 강도 선택, 권한 프리셋, 호스트 자체의 슬래시 명령, 이미지 첨부를 지원합니다. 일반
-파일 첨부는 지원하지 않으며(호스트가 이미지만 받습니다), 백그라운드 상주 구독과 일부 메시지
-표시는 후속 작업으로 남아 있습니다. [Antigravity](docs/supported_agents/antigravity.md)는
+모델과 추론 강도 선택, 권한 프리셋, 호스트 자체의 슬래시 명령, 이미지 첨부를 지원합니다. 0.2
+호스트에서는 이미지 외의 파일 첨부, 세션 포크, 하위 에이전트 세션을 읽기 전용으로 여는 기능도
+지원합니다. 백그라운드 상주 구독과 일부 메시지 표시는 후속 작업으로 남아 있습니다.
+[Antigravity](docs/supported_agents/antigravity.md)는
 Antigravity CLI 자체의 대화 저장소를 읽고(서버가 없습니다) 모든 대화를 읽기 전용으로 재생하며,
 Broker가 소유한 `agy` 자식 프로세스를 통해 조작합니다. 두 클라이언트가 하나의 Drive를 공유할 수
 있고, 터미널에서 쓰기가 일어나면 세션을 돌려줍니다.
 [omp](docs/supported_agents/omp.md)는 전용 패키지 브리지와 RPC 방언으로 세션 검색, 실시간 동기화,
 프롬프트, 승인, 명령, 모델, 파일 입력, 세션 생성을 지원합니다.
 [Reasonix](docs/supported_agents/reasonix.md)는 크기가 제한된 로컬 저장소를 관찰하고 필요할 때 Broker가
-소유한 ACP 자식 프로세스로 재개합니다. 여러 클라이언트가 하나의 writer를 공유하지만 터미널 true
-sync와 파일 입력은 지원하지 않습니다. [Grok Build](docs/supported_agents/grok-build.md)는 크기가 제한된
-로컬 저장소를 읽기 전용으로 관찰합니다. 네이티브 ACP 승인이 끝날 때까지 새 세션과 Resume은 비활성화되며,
-터미널 true sync와 파일 입력도 지원하지 않습니다.
-[Cline](docs/supported_agents/cline.md)은 상위 세션과 하위 에이전트의 크기 제한 스냅샷을 읽기
-전용으로 관찰합니다. 네이티브 hub 또는 ACP 계약을 측정할 때까지 새 세션, Drive, 네이티브 승인,
-모델 및 모드 변경은 비활성화됩니다.
-[Kilo Code](docs/supported_agents/kilocode.md)는 크기가 제한된 로컬 SQLite 스냅샷을 읽기
-전용으로 관찰합니다. CLI와 라이브 통신 계약을 측정할 때까지 새 세션, Drive, 관리형 serve,
-터미널 인계, 모델 및 에이전트 변경은 비활성화됩니다.
+소유한 ACP 자식 프로세스로 재개합니다. 여러 클라이언트가 하나의 writer를 공유하며, 이 writer로 모델
+전환, 작업 공간 파일 전송, Reasonix 질문에 대한 답변이 가능합니다. 완료된 하위 에이전트는 읽기 전용
+하위 세션으로 표시됩니다. [Grok Build](docs/supported_agents/grok-build.md)는 크기가 제한된
+로컬 저장소를 관찰하고, 1.0.13 이상에서는 Broker가 소유한 인증된 ACP로 새 세션과 Resume, 프롬프트,
+승인, 명령, 모델/추론 강도/모드 조작, 이미지와 파일, Grok 질문을 지원합니다. cosyncing이 만든 세션은
+Grok 자체에서 이름을 바꾸거나 포크할 수 있습니다.
+[Cline](docs/supported_agents/cline.md)은 기본 프로필의 상위 세션과 하위 에이전트의 크기 제한
+스냅샷을 읽기 전용으로 관찰하고, 앱에서 만든 세션은 격리된 Broker 소유 Hub를 통해 새 세션과
+Resume, 이미지와 파일을 포함한 프롬프트, 중지, 승인, Cline 질문, 생성 시 모델/모드 선택과 같은
+제공자 내 모델 전환, 공유 Drive를 지원합니다. ID를 지정한
+터미널 인계는 이 writer와 별개입니다.
+[Kilo Code](docs/supported_agents/kilocode.md)는 크기가 제한된 로컬 SQLite 스냅샷을 관찰하고,
+7.4.23 이상에서는 전용 루프백 포트 4097의 Broker 소유 호스트를 통해 인증된 새 세션과 Drive, 승인과
+승인 모드, 모델 선택, 파일, 이름 변경, 포크, 내보내기를 지원하며 Kilo의 도구 호출을 표시합니다.
+7.5.16 이상에서는 세션을 별도 프로세스로 Kilo 터미널에서 재개할 수 있습니다. Reasonix, Grok Build,
+Cline, Kilo Code는 모두 터미널 true sync를 지원하지 않습니다.
 
 여덟 어댑터 모두 롤아웃 플래그가 필요 없습니다. 서버를 쓰는 두 어댑터는 터미널을 열어 둘 필요도 없습니다. 설치된 cosyncing 서비스가
 호스트가 실행 중이 아니면 시작하고, 죽으면 다시 시작하며, 자신이 시작한 것만 중지합니다.

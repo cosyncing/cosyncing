@@ -27,8 +27,11 @@
 import {
   CLIENT_REVISION_WITH_TOLERANT_INTEGRATION_KIND_DECODE,
   EXTERNAL_HOST_DISCOVERY_BUDGET_MS,
+  AgentOwnedSessionError,
+  NativeSessionUnresumableError,
   PRODUCT_IDENTITY,
   SessionCreateTemporarilyUnavailableError,
+  SessionNotFoundError,
   type AgentBackend,
   type AgentCapabilities,
   type AgentSetupDiagnosis,
@@ -69,8 +72,8 @@ import { DshExecutableVersionReader } from './executable-version.ts';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { DshDriver, dshModelDisplayName, dshModelOptions } from './drive.ts';
-import { mapDshSession, type DshSessionSummary, type DshWorkspaceSummary } from './mapping.ts';
+import { DshDriveError, DshDriver, dshModelDisplayName, dshModelOptions } from './drive.ts';
+import { dshSubagentParent, mapDshSession, type DshSessionSummary, type DshWorkspaceSummary } from './mapping.ts';
 import { DshSessionConnection, type DshConnectionOptions } from './observe.ts';
 import {
   DshDownlinks,
@@ -556,13 +559,12 @@ export class DshAdapter implements AgentBackend {
    * are wired, and a per-prompt override is applied as the durable session
    * selection the host actually models.
    *
-   * `supportsNativeFileInput` is true with a real limit behind it. The host
-   * takes inline image bytes on the prompt and has no route for anything else,
-   * so the adapter delivers images and refuses other types outright. This flag
-   * governs whether the client offers an attach control at all, and it is a
-   * per-agent fact rather than a per-file one — leaving it false would remove
-   * the only affordance that reaches the host's image intake, so an honest
-   * immediate refusal for a non-image is the better trade.
+   * `supportsNativeFileInput` is true. A 0.2 host takes images as inline
+   * prompt parts and any other file through its upload route (a per-session
+   * receipt named by a `file` prompt part), so both reach the agent. The legacy
+   * 0.1 contract takes images only and has no file route, so there a non-image
+   * is refused outright. This flag governs whether the client offers an attach
+   * control at all, and it is a per-agent fact rather than a per-file one.
    *
    * `observe` is NOT offered: dsh serves one undifferentiated client contract, so
    * an "observe" attach would hold the same full Drive authority as `live` and
@@ -1684,7 +1686,9 @@ export class DshAdapter implements AgentBackend {
    */
   private attachRemoteSession(info: SessionInfo): SessionConnection {
     const host = this.remote();
-    const channel = host.channel(info.id);
+    // A subagent child is read through its parent's address; the plain session
+    // address is refused for a child on both 0.2 builds.
+    const channel = host.channel(info.id, dshSubagentParent(info));
     const connection = new DshSessionConnection(info, {
       ...(this.options.connection ?? {}),
       channel,
@@ -1921,6 +1925,71 @@ export class DshAdapter implements AgentBackend {
       launchSurface: 'app',
       ...(created.agentPreset ? { currentAgent: created.agentPreset } : {}),
       ...(currentModel ? { model: currentModel.modelID, currentModel } : {}),
+    };
+  }
+
+  /**
+   * Fork is the 0.2 contract's `session/fork`; the legacy 0.1 contract is not
+   * offered it. Gated per call on the cached contract fingerprint only: no
+   * roster read, because the broker asks this on every agent-list request and
+   * the fork itself verifies the host before writing.
+   */
+  async canForkSession(): Promise<boolean> {
+    if (this.installedVersionRefusal() !== undefined) return false;
+    return this.usingRemoteHost().catch(() => false);
+  }
+
+  /**
+   * Fork a session at its latest completed turn, through the app's existing
+   * fork action.
+   *
+   * The host's fork takes an exact event seq or nothing, and cosyncing's
+   * message identities are native MESSAGE ids, not seqs, so a fork from a
+   * chosen message is refused rather than silently moved to the latest turn.
+   * A subagent child is refused too: its parent's run is its only writer, the
+   * same rule the broker's fork route applies to every agent-owned session.
+   */
+  async forkSession(sessionId: string, opts: { messageId?: string | null } = {}): Promise<SessionInfo> {
+    // Permanent refusals are typed, so the broker's fork route answers them with
+    // their reason instead of a retry-inviting "fork failed".
+    if (opts.messageId) {
+      throw new NativeSessionUnresumableError('DeepSeek Harness forks a session at its latest completed turn; forking from a chosen message is not available.');
+    }
+    this.assertInstalledVersionAccepted();
+    if (!(await this.usingRemoteHost())) {
+      throw new NativeSessionUnresumableError('Forking needs a DeepSeek Harness 0.2 host; the 0.1.0-rc.6 contract has no fork that cosyncing supports.');
+    }
+    const source = (await this.discoverSessions()).find((session) => session.id === sessionId);
+    if (source?.origin === 'subagent') {
+      throw new AgentOwnedSessionError('A DeepSeek Harness subagent session cannot be forked; it is run by its parent agent.', 'fork');
+    }
+    await this.requireVerifiedHost();
+    let forked: { sessionId: string };
+    try {
+      forked = await this.remote().forkSession(sessionId);
+    } catch (error) {
+      if (error instanceof DshDriveError && error.code === 'session/not-found') {
+        throw new SessionNotFoundError('The DeepSeek Harness host does not list this session.');
+      }
+      // Captured on both 0.2 builds: a session with no completed turn has nothing to fork yet.
+      if (error instanceof DshDriveError && error.code === 'session/fork-unavailable') {
+        throw new NativeSessionUnresumableError(error.message);
+      }
+      throw error;
+    }
+    // The session exists from here on, so a roster read that has not caught up
+    // degrades to a minimal row rather than reporting a fork failure.
+    const landed = (await this.discoverSessions().catch(() => [] as SessionInfo[]))
+      .find((session) => session.id === forked.sessionId);
+    return landed ?? {
+      id: forked.sessionId,
+      tool: this.id,
+      nativeId: forked.sessionId,
+      title: '',
+      ...(source?.cwd ? { cwd: source.cwd } : {}),
+      status: 'idle',
+      attachMode: 'live',
+      launchSurface: 'app',
     };
   }
 

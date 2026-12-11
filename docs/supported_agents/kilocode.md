@@ -28,8 +28,12 @@ records and supervises only the process it owns. A user-managed server on port
   the Kilo data directory. Files outside that directory are never searched.
 - User text, answers, reasoning, terminal summaries, model/provider,
   display-only agent state, and cache-aware token usage map through the shared
-  OpenCode-lineage contract. Native Kilo tool display remains unsupported
-  until a captured tool part proves its identity and field semantics.
+  OpenCode-lineage contract.
+- Kilo's tool calls show as tool rows, in history and live: a command with its
+  output and exit code, a written or edited file with its diff and line counts,
+  a read with its path and preview, glob and grep with their counts, a web
+  fetch with its address, and the to-do list. Kilo Code 7.4.23, 7.5.16 and
+  7.8.40 store and stream the same tool parts field for field.
 - Recent incomplete rows do not imply that a Kilo process is still live. A
   live-qualified row gets working/idle status only from the authenticated
   managed server.
@@ -58,14 +62,53 @@ records and supervises only the process it owns. A user-managed server on port
   send, which names it, and Kilo records it for the session with that prompt.
   Until you choose, the picker shows the agent Kilo last recorded. Measured
   against Kilo Code 7.5.16 and 7.8.40.
+- The permission mode selector of a driven session offers Default approvals and
+  Auto-approve. Auto-approve is Kilo's own auto-approve rule for that one
+  session: its tool calls run without asking. (`/auto-approve` in Kilo's
+  terminal sets the same rule for every session.) A choice reaches Kilo just
+  before the next prompt you send, and the selector shows the mode Kilo has
+  for the session. Measured against Kilo Code 7.4.23, 7.5.16 and 7.8.40.
+- Files you attach are copied to `.cosyncing/inbox` in the session's folder and
+  named by path at the end of your prompt. Kilo's read tool opens them, an
+  image as an image. Kilo keeps the prompt as sent, so the transcript shows
+  the path note. Measured against Kilo Code 7.4.23, 7.5.16 and 7.8.40.
+- A driven session can be handed to Kilo's own terminal: Resume in Kilo Code
+  copies `cd <folder> && kilo --session <id>`, which opens exactly that session
+  in Kilo's terminal interface, and the app goes back to Observe. Kilo's
+  terminal is a separate process that does not join the managed server, so the
+  hand-off ends the app's Drive of that session. Observed sessions offer the
+  same command. Measured against Kilo Code 7.5.16 and 7.8.40.
+- Fork copies a session, whole or up to a message you choose, into a new
+  session in the same folder, using Kilo's own fork. Measured against Kilo Code
+  7.4.23, 7.5.16 and 7.8.40.
+- Transcript export runs `kilo export`, Kilo's own JSON document of the session,
+  which cosyncing redacts before it is delivered. Measured against Kilo Code
+  7.4.23, 7.5.16 and 7.8.40.
+- The model list carries each model's context window as Kilo's catalog states
+  it. A model whose window Kilo states as 0 has none.
+- Kilo's model catalog lists every provider it knows, 8.6 MB on 7.8.40. It
+  loads whole, so the model list and Drive work on current Kilo Code.
+- A document, page, image or other deliverable file that Kilo writes with its
+  write tool inside the session's folder shows as a file card, as for other
+  agents.
 - Native child rows are Observe-only and require a live-server-qualified
   `parent_id` relationship. The installed physical capture confirmed native
   parent/child identity while keeping the child free of writer controls.
 
 ## Limits
 
-- No terminal handoff, permission-mode vocabulary, files, artifacts, fork,
-  clone, export, or trustworthy context-window denominator has been measured.
+- No context meter yet: the model's context window is known, but the context in
+  use is not reported for Kilo sessions.
+- No terminal join. While the managed server is Kilo Code 7.4.x, no resume
+  command is offered: a second Kilo Code 7.4.23 process did not take a prompt
+  while a 7.4.23 server ran. Kilo Code 7.5.16 and newer did.
+- A fork opens Observe-only. Drive is offered for sessions the app created.
+- No clone: Kilo has no copy of a session other than fork.
+- No permission mode at creation: Kilo keeps the mode on a session that
+  exists, so the first prompt sets it.
+- Kilo cannot send a file to the app. Kilo's `send_file` tool delivers to Kilo's
+  own cloud and mobile app, not to cosyncing, and cosyncing adds no tool to
+  Kilo. Only files Kilo writes in the session's folder show as file cards.
 - A mode chosen in the app reaches Kilo only with the next prompt. If the
   session is closed and opened again before then, the choice is gone and the
   picker shows the agent Kilo last recorded.
@@ -75,9 +118,8 @@ records and supervises only the process it owns. A user-managed server on port
 - Kilo v2 (the `kilo2` binary, released as `0.0.0-v2-…`) is a separate product
   and is not supported yet. Its sessions are not shown, Create and Drive stay
   off while `kilo` is Kilo v2, and `cosy doctor` says so.
-- Native tool display stays disabled until a captured Kilo tool part proves its
-  identity and field semantics; shared OpenCode ancestry is not enough.
 - The installed physical pass confirmed the managed host, Create/Drive, model
   propagation, exact answer, token telemetry, native rename, and child roster.
-  No terminal join is claimed or required because the adapter does not
-  advertise one.
+  Tool display, permission modes, files, terminal resume, fork, and export were
+  measured against downloaded Kilo Code builds in a sandbox, not in an
+  installed physical pass.

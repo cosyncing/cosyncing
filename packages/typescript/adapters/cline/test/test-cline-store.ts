@@ -172,8 +172,29 @@ try {
     isDeepStrictEqual(mapped075, expected075)
       && capturedToolResult.content[0].content === capturedResultBody,
     JSON.stringify(mapped075).slice(0, 800));
+  // Cline 3.0.76 (core 0.2.2) writes the same document again, stamped `origin.version: 3.0.76`:
+  // captured from the CLI's own write of a one-turn session (fixture `cli`).
+  const captured076 = JSON.parse(readFileSync(new URL('./fixtures/cline-3.0.76-prompt-redacted.json', import.meta.url), 'utf8'));
+  tree.writeParent(captured076.cli.messages, undefined, { origin: { ...captured076.cli.origin, sessionId: tree.id } });
+  const parent076 = (await discoverClineStore({ env: { CLINE_DIR: tree.root }, processAlive: () => false }))
+    .find((session) => session.id === tree.id);
+  const replay076 = parent076 ? await readClineMessages(parent076) : undefined;
+  const mapped076 = replay076 ? mapClineTranscript(tree.id, replay076.messages) : [];
+  check('a 3.0.76 CLI snapshot, the same document as 3.0.75, is observed and its captured turn replays',
+    isDeepStrictEqual(captured076.cli.documentKeys, captured.parent.documentKeys)
+      && captured076.cli.agent === 'lead' && captured076.cli.version === captured.messagesDocumentVersion
+      && captured076.cli.origin.version === '3.0.76' && captured076.cli.metadataOrigin.version === '3.0.76'
+      && replay076?.issues.length === 0
+      && replay076.model === 'openai-compatible/fixture-model'
+      && isDeepStrictEqual(
+        mapped076.filter((row) => row.type === 'user-message' || row.type === 'model-output')
+          .map((row) => `${row.type}:${'text' in row ? row.text : ''}`),
+        ['user-message:CLI_SNAPSHOT: reply OK.', 'model-output:OK'],
+      ),
+    JSON.stringify(replay076 && { issues: replay076.issues, model: replay076.model, mapped076 }).slice(0, 800));
+
   // Still an enumeration: the next, uncaptured build is not read on the strength of ordering.
-  writeCapturedTree('3.0.76');
+  writeCapturedTree('3.0.77');
   const unmeasured = await discoverClineStore({ env: { CLINE_DIR: tree.root }, processAlive: () => false });
   check('a snapshot stamped by an uncaptured newer build is still refused, parent and child',
     !unmeasured.some((session) => session.id === tree.id || session.id === uuidChildId),

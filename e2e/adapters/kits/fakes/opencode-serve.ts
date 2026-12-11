@@ -34,8 +34,9 @@ export interface FakeServeOptions {
   /** Called with every request and every notable fake-side event. */
   record: (entry: Json) => void;
   version?: string;
-  /** `provider/model` catalog the `/provider` route answers. */
-  models?: Array<{ providerID: string; modelID: string; name: string }>;
+  /** `provider/model` catalog the `/provider` route answers. `limit` is the catalog's token limits
+   *  (OpenCode 1.19.6 lists `{ context, output }` on every model, 0 where it knows none). */
+  models?: Array<{ providerID: string; modelID: string; name: string; limit?: { context: number; output: number } }>;
   /** Primary agents `/agent` lists. */
   agents?: Array<{ name: string; description: string }>;
   /** Template commands `/command` lists. */
@@ -551,7 +552,7 @@ export class FakeOpenCodeServe {
           id: providerID,
           name: providerID,
           models: Object.fromEntries(models.filter((model) => model.providerID === providerID)
-            .map((model) => [model.modelID, { id: model.modelID, name: model.name }])),
+            .map((model) => [model.modelID, { id: model.modelID, name: model.name, ...(model.limit ? { limit: model.limit } : {}) }])),
         })),
       });
     }

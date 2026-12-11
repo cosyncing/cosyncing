@@ -1,6 +1,7 @@
 /** Production Cline Drive over one broker-owned isolated Hub connection. */
 import { watch, type FSWatcher } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { lstat, readFile } from 'node:fs/promises';
+import { basename, dirname, resolve } from 'node:path';
 import type {
   AgentMessage,
   AgentMessageHandler,
@@ -13,7 +14,12 @@ import type {
   SessionInfo,
   Unsubscribe,
 } from '@cosyncing/adapter-api';
-import { classifyDirectoryWatchEvent, ControlRefusedError, TerminalSummaryRegistry } from '@cosyncing/adapter-api';
+import {
+  classifyDirectoryWatchEvent,
+  ControlRefusedError,
+  PRODUCT_IDENTITY,
+  TerminalSummaryRegistry,
+} from '@cosyncing/adapter-api';
 import {
   ClineHubClient,
   type ClineHubEvent,
@@ -30,10 +36,13 @@ import {
   clineSubagentStarted,
   clineTurnId,
   clineTurnTokens,
+  isClineHookContextRow,
   mapClineTranscript,
 } from './mapping.ts';
 import type { ClineMapTrace, ClineTerminalSummary } from './mapping.ts';
 import {
+  CLINE_HUB_PROMPT_EXTENSIONS_CORE,
+  CLINE_MAX_MESSAGES_BYTES,
   CLINE_MAX_PROMPT_CORRELATIONS,
   clineNativeMessageDigest,
   clinePromptCorrelationHistoryIdentity,
@@ -75,6 +84,24 @@ const TRANSCRIPT_RETRY_ATTEMPTS = 5;
 
 const MAX_PENDING_PROMPTS = 64;
 const MAX_PENDING_PERMISSIONS = 64;
+const MAX_PENDING_QUESTIONS = 16;
+const MAX_QUESTION_OPTIONS = 16;
+
+/** The capability a session created with the `askQuestion` tool executor asks its creator for. */
+const ASK_QUESTION_CAPABILITY = 'tool_executor.askQuestion';
+
+/** Image types sent to Cline as images. Any other attachment goes as a text file, or is refused. */
+const CLINE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+/**
+ * Cline keeps every attachment inline in the session's one transcript file: an image as base64 in
+ * an `image` block, a text file's whole content in a `file` block. Every later read of the session
+ * takes that file whole and refuses it past {@link CLINE_MAX_MESSAGES_BYTES}, so one attachment is
+ * bounded well below that, and a prompt whose attachments would bring the transcript near it is
+ * refused before it is sent, leaving room for the turn's own replies.
+ */
+const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+const MAX_ATTACHMENTS = 16;
+const TRANSCRIPT_REPLY_HEADROOM_BYTES = 2 * 1024 * 1024;
 const MAX_LIVE_SUBAGENTS = 64;
 const MAX_FIELD_CHARS = 4_096;
 
@@ -116,9 +143,30 @@ function isChildAgent(agent: ClineEventAgent): boolean {
   return agent.kind === 'subagent' || agent.kind === 'teammate' || agent.parentAgentId !== undefined;
 }
 
+/**
+ * A prompt as Cline persists it on its user row: the text, inside Cline's mode envelope, then each
+ * attached image as an `image` block (`mediaType`, base64 `data`) and each attached text file as a
+ * `file` block (`path`, `content`), images first. An attachment-only prompt persists an empty text
+ * block with no envelope. Measured on Hub cores 0.2.1 and 0.2.2.
+ */
+interface ClineUserEcho {
+  text: string;
+  images: Array<{ mediaType: string; data: string }>;
+  files: string[];
+}
+
+/** The attachments of one prompt, read and checked before it is admitted. */
+interface ClineAttachments {
+  images: Array<{ mediaType: string; data: string }>;
+  /** Absolute paths, in the session inbox, of text files the Hub reads into the prompt. */
+  files: string[];
+  /** What they add to the transcript file, as JSON. */
+  encodedBytes: number;
+}
+
 interface PendingPrompt {
   key: string;
-  text: string;
+  echo: ClineUserEcho;
   /** The transcript its turn started from; absent while it waits behind an earlier turn. */
   beforeMessages?: readonly ClineNativeMessage[];
   row: Extract<AgentMessage, { type: 'user-message' }>;
@@ -127,6 +175,12 @@ interface PendingPrompt {
 interface PendingPermission {
   message: Extract<AgentMessage, { type: 'permission-request' }>;
   approvalId: string;
+}
+
+interface PendingQuestion {
+  message: Extract<AgentMessage, { type: 'question-request' }>;
+  /** An answer is on its way to the Hub; the turn may end before its reply, and must not cancel it. */
+  answering?: boolean;
 }
 
 interface UnpublishedPromptCorrelation {
@@ -169,6 +223,14 @@ export interface ClineHubDriveOptions {
   renameNativeTitle?: (title: string) => Promise<boolean>;
   turnTimeoutSeconds?: number;
   authoritySettleTimeoutMs?: number;
+  /**
+   * The Hub's core takes prompt attachments, asks this session's creator its `ask_question`
+   * questions, and switches the session's model ({@link CLINE_HUB_PROMPT_EXTENSIONS_CORE}).
+   */
+  promptExtensions?: boolean;
+  /** The models the managed profile offers, from which a switch picks one of the session's own
+   *  provider. Read when the picker asks, so it follows the profile. */
+  catalogModels?: () => Promise<readonly ModelOption[]>;
 }
 
 export class ClineHubCreateBoundaryUnprovenError extends Error {
@@ -212,10 +274,50 @@ function sameModel(left: PromptInput['model'] | undefined, right: SessionInfo['c
     && (left.reasoningEffort ?? '') === (right.reasoningEffort ?? '');
 }
 
-function nativeUserText(message: ClineNativeMessage): string | undefined {
-  if (message.role !== 'user' || message.content.length !== 1) return undefined;
-  const block = message.content[0];
-  return block?.type === 'text' ? clineDrivenUserText(block.text) : undefined;
+/** A Drive-written user row read back as the prompt it persists, or `undefined` for any other row. */
+function nativeUserEcho(message: ClineNativeMessage): ClineUserEcho | undefined {
+  if (message.role !== 'user' || message.content.length === 0) return undefined;
+  const [first, ...rest] = message.content;
+  if (first?.type !== 'text' || typeof first.text !== 'string') return undefined;
+  const images: ClineUserEcho['images'] = [];
+  const files: string[] = [];
+  for (const block of rest) {
+    if (block.type === 'image' && files.length === 0
+      && typeof block.mediaType === 'string' && typeof block.data === 'string') {
+      images.push({ mediaType: block.mediaType, data: block.data });
+    } else if (block.type === 'file' && typeof block.path === 'string') {
+      files.push(block.path);
+    } else {
+      return undefined;
+    }
+  }
+  const text = first.text === '' && rest.length > 0 ? '' : clineDrivenUserText(first.text);
+  return text === undefined ? undefined : { text, images, files };
+}
+
+function sameEcho(native: ClineUserEcho | undefined, sent: ClineUserEcho): boolean {
+  return native !== undefined && native.text === sent.text
+    && native.images.length === sent.images.length
+    && native.images.every((image, index) => image.mediaType === sent.images[index]!.mediaType
+      && image.data === sent.images[index]!.data)
+    && native.files.length === sent.files.length
+    && native.files.every((path, index) => path === sent.files[index]);
+}
+
+/** A question as `ask_question` passes it to its executor: `[question, options]`. */
+function askQuestionArgs(payload: Record<string, unknown> | undefined): { question: string; options: string[] } | undefined {
+  const args = payload?.args;
+  if (!Array.isArray(args) || args.length < 2) return undefined;
+  const question = field(args[0], MAX_FIELD_CHARS);
+  const options = args[1];
+  if (!question || !Array.isArray(options) || options.length > MAX_QUESTION_OPTIONS) return undefined;
+  const labels: string[] = [];
+  for (const option of options) {
+    const label = field(typeof option === 'string' ? option.trim() : undefined, 512);
+    if (!label) return undefined;
+    if (!labels.includes(label)) labels.push(label);
+  }
+  return { question, options: labels };
 }
 
 function messageIds(messages: readonly ClineNativeMessage[]): string[] {
@@ -242,14 +344,15 @@ function isNativeToolResultCarrier(message: ClineNativeMessage): boolean {
     && message.content.every((block) => block?.type === 'tool_result');
 }
 
-/** Rows the assistant's own turn produces: its reply, and the tool results feeding it. */
+/** Rows the assistant's own turn produces: its reply, the tool results feeding it, and the
+ *  context row a hook adds after a tool. */
 export function isTurnInternalRow(message: ClineNativeMessage): boolean {
-  return message.role === 'assistant' || isNativeToolResultCarrier(message);
+  return message.role === 'assistant' || isNativeToolResultCarrier(message) || isClineHookContextRow(message);
 }
 
-/** Appended human prompts only — tool-result transport is not a prompt. */
+/** Appended human prompts only — tool-result transport and hook context are not prompts. */
 function appendedUserRows(appended: readonly ClineNativeMessage[]): ClineNativeMessage[] {
-  return appended.filter((message) => message.role === 'user' && !isNativeToolResultCarrier(message));
+  return appended.filter((message) => message.role === 'user' && !isTurnInternalRow(message));
 }
 
 function isAssistantOnlyAppend(
@@ -288,7 +391,7 @@ function keyOwnedTurnRows(
   let anchor: string | undefined;
   let segment = 0;
   for (const message of messages) {
-    if (message.role === 'user' && !isNativeToolResultCarrier(message)) {
+    if (message.role === 'user' && !isTurnInternalRow(message)) {
       anchor = promptKey(message.id);
       segment = 0;
       continue;
@@ -387,6 +490,8 @@ export class ClineHubDriveConnection implements SessionConnection {
   private readonly pendingPrompts: PendingPrompt[] = [];
   private readonly pendingPermissions = new Map<string, PendingPermission>();
   private readonly retiredPermissionIds = new Set<string>();
+  /** Open `ask_question` cards, by the Hub's capability request id. */
+  private readonly pendingQuestions = new Map<string, PendingQuestion>();
   private readonly claimedUserCorrelations = new Map<string, ClinePromptCorrelation>();
   private readonly unpublishedUserCorrelations = new Map<string, UnpublishedPromptCorrelation>();
   private readonly unsubscribeEvent: () => void;
@@ -589,11 +694,136 @@ export class ClineHubDriveConnection implements SessionConnection {
     return [
       ...this.pendingPrompts.map((entry) => entry.row),
       ...[...this.pendingPermissions.values()].map((entry) => entry.message),
+      ...[...this.pendingQuestions.values()].map((entry) => entry.message),
     ];
   }
 
+  /**
+   * The session's own model and, on a Hub that switches models, every other model the managed
+   * profile lists for the same provider. A switch to another provider is not offered: the Hub
+   * changes only the provider id, and what it then does with the first provider's connection
+   * settings is unmeasured.
+   */
   async listModels(): Promise<ModelOption[]> {
-    return this.options.models.map((model) => ({ ...model }));
+    const current = this.info.currentModel;
+    const own: ModelOption[] = current
+      ? [{ providerID: current.providerID, modelID: current.modelID, label: current.label ?? current.modelID }]
+      : this.options.models.map((model) => ({ ...model }));
+    if (!current || !this.options.promptExtensions || !this.options.catalogModels) return own;
+    const catalog = await this.options.catalogModels().catch(() => undefined);
+    if (!catalog) return own;
+    const sameProvider = catalog.filter((model) => model.providerID === current.providerID);
+    const listed = sameProvider.some((model) => model.modelID === current.modelID)
+      ? sameProvider
+      : [...own, ...sameProvider];
+    return listed.map((model) => ({ ...model }));
+  }
+
+  /** The listed model a prompt switches to, or `undefined` when it keeps the session's own. */
+  private async requestedModelSwitch(model: PromptInput['model']): Promise<ModelOption | undefined> {
+    if (!model || sameModel(model, this.info.currentModel)) return undefined;
+    if (!this.options.promptExtensions) {
+      throw new Error(`Cline Hub core below ${CLINE_HUB_PROMPT_EXTENSIONS_CORE} does not support per-turn model changes; create a session with the required model.`);
+    }
+    if (model.reasoningEffort !== undefined || model.variant !== undefined) {
+      throw new Error('Cline Hub model switching takes no reasoning effort or variant.');
+    }
+    const current = this.info.currentModel;
+    if (!current || model.providerID !== current.providerID) {
+      throw new Error('Cline Hub switches a session only between models of its own provider; create a session for another provider.');
+    }
+    const listed = (await this.listModels()).find((candidate) =>
+      candidate.providerID === model.providerID && candidate.modelID === model.modelID);
+    if (!listed) throw new Error(`Cline Hub does not list ${model.providerID}/${model.modelID} for this session.`);
+    return listed;
+  }
+
+  /** The next turn runs on `model`. Measured: the Hub answers `updated: true`, the next reply comes
+   *  from the new model, and the session's stored model follows. */
+  private async switchModel(model: ModelOption): Promise<void> {
+    await this.options.client.command('session.update_connection', {
+      sessionId: this.info.id,
+      updates: { providerId: model.providerID, modelId: model.modelID },
+    }, this.info.id, 10_000);
+    this.info.currentModel = {
+      providerID: model.providerID,
+      modelID: model.modelID,
+      label: model.label ?? model.modelID,
+    };
+    this.emit({ type: 'metadata-update', key: 'sessionInfo', value: { currentModel: { ...this.info.currentModel } } });
+    this.options.onConfiguration?.(this);
+  }
+
+  /**
+   * A prompt's files and images, read and checked now so a refusal reaches the sender before
+   * anything is queued. Files must be the broker's staged copies in this session's inbox. PNG,
+   * JPEG, GIF and WebP go to Cline as images; any other file goes as a text file, whose content the
+   * Hub reads into the prompt, and a binary one is refused here: the Hub would read nothing from it
+   * and send the model an error in its place.
+   */
+  private async readAttachments(input: PromptInput): Promise<ClineAttachments | undefined> {
+    const files = input.files ?? [];
+    const images = input.images ?? [];
+    if (files.length === 0 && images.length === 0) return undefined;
+    if (!this.options.promptExtensions) {
+      throw new Error(`Cline Hub core below ${CLINE_HUB_PROMPT_EXTENSIONS_CORE} does not take prompt attachments.`);
+    }
+    if (files.length + images.length > MAX_ATTACHMENTS) {
+      throw new Error(`Cline takes at most ${MAX_ATTACHMENTS} attachments in one prompt.`);
+    }
+    const out: ClineAttachments = { images: [], files: [], encodedBytes: 0 };
+    const maxBase64 = Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4;
+    for (const image of images) {
+      const mediaType = typeof image.mimeType === 'string' ? image.mimeType.toLowerCase() : '';
+      if (!CLINE_IMAGE_TYPES.has(mediaType)) {
+        throw new Error(`Cline takes PNG, JPEG, GIF and WebP images, not ${mediaType || 'an untyped image'}.`);
+      }
+      if (typeof image.data !== 'string' || image.data.length === 0 || image.data.length > maxBase64
+        || !/^[A-Za-z0-9+/]+={0,2}$/u.test(image.data)) {
+        throw new Error(`Cline takes images up to ${MAX_ATTACHMENT_BYTES} bytes, as base64.`);
+      }
+      out.images.push({ mediaType, data: image.data });
+      out.encodedBytes += image.data.length + 64;
+    }
+    const cwd = this.info.cwd;
+    const inbox = cwd ? resolve(cwd, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox') : undefined;
+    for (const file of files) {
+      const name = field(file.name, 512) ?? 'file';
+      const path = file.brokerPath ? resolve(file.brokerPath) : undefined;
+      if (!inbox || !path || dirname(path) !== inbox) {
+        throw new Error('Cline rejected an attachment that is not staged in the session inbox.');
+      }
+      const stat = await lstat(path).catch(() => undefined);
+      if (!stat?.isFile()) throw new Error(`Cline attachment ${name} is not a regular file.`);
+      if (stat.size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(`Cline takes attachments up to ${MAX_ATTACHMENT_BYTES} bytes; ${name} is ${stat.size}.`);
+      }
+      const bytes = await readFile(path);
+      const mediaType = typeof file.mimeType === 'string' ? file.mimeType.toLowerCase() : '';
+      if (CLINE_IMAGE_TYPES.has(mediaType)) {
+        const data = bytes.toString('base64');
+        out.images.push({ mediaType, data });
+        out.encodedBytes += data.length + 64;
+        continue;
+      }
+      if (bytes.includes(0)) {
+        throw new Error(`Cline reads only text files and PNG, JPEG, GIF or WebP images into a prompt; ${name} is binary.`);
+      }
+      // Cline records the path with forward slashes.
+      out.files.push(path.replace(/\\/gu, '/'));
+      out.encodedBytes += Buffer.byteLength(JSON.stringify(bytes.toString('utf8')), 'utf8')
+        + Buffer.byteLength(path, 'utf8') + 64;
+    }
+    return out;
+  }
+
+  /** Refuses attachments that would bring the transcript near the size every read refuses. */
+  private assertTranscriptRoom(before: readonly ClineNativeMessage[], attachments: ClineAttachments): void {
+    let bytes = 2;
+    for (const message of before) bytes += Buffer.byteLength(JSON.stringify(message), 'utf8') + 1;
+    if (bytes + attachments.encodedBytes + TRANSCRIPT_REPLY_HEADROOM_BYTES > CLINE_MAX_MESSAGES_BYTES) {
+      throw new Error(`Cline keeps attachments inside the session transcript, and these would bring it past the ${CLINE_MAX_MESSAGES_BYTES} bytes a session may hold; attach them in a new session.`);
+    }
   }
 
   /**
@@ -615,25 +845,37 @@ export class ClineHubDriveConnection implements SessionConnection {
   async sendPrompt(input: PromptInput): Promise<void> {
     this.assertWritable('prompt');
     if (this.stopping) throw new Error('Cline Hub prompt refused because Stop is in progress.');
-    if (input.files?.length || input.images?.length) {
-      throw new Error('Cline Hub file/image input remains disabled until its durable native echo is captured.');
-    }
-    if (input.model && !sameModel(input.model, this.info.currentModel)) {
-      throw new Error('Cline Hub does not support per-turn model changes; create a session with the required model.');
-    }
     if (input.permissionMode && input.permissionMode !== this.options.permissionMode) {
       throw new Error('Cline Hub permission mode is fixed at session creation.');
     }
     if (this.pendingPrompts.length >= MAX_PENDING_PROMPTS) {
       throw new Error(`Cline Hub Drive has ${MAX_PENDING_PROMPTS} pending prompts; refusing another.`);
     }
+    const attachments = await this.readAttachments(input);
+    const modelSwitch = await this.requestedModelSwitch(input.model);
+    this.assertWritable('prompt');
+    if (this.stopping) throw new Error('Cline Hub prompt refused because Stop is in progress.');
     const generation = this.turnGeneration;
     const key = input.clientMessageId?.trim()
       || `cline:queued:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+    // The Hub sends an attachment-only prompt as an empty text block, without its mode envelope.
+    const text = attachments && input.text.trim() === '' ? '' : input.text;
+    const echo: ClineUserEcho = {
+      text,
+      images: attachments?.images.map((image) => ({ ...image })) ?? [],
+      files: attachments?.files.slice() ?? [],
+    };
     const pending: PendingPrompt = {
       key,
-      text: input.text,
-      row: { type: 'user-message', text: input.text, key, clientKey: key, queued: true },
+      echo,
+      row: {
+        type: 'user-message',
+        text,
+        ...(echo.images.length > 0 ? { imageCount: echo.images.length } : {}),
+        key,
+        clientKey: key,
+        queued: true,
+      },
     };
     // Admitted now, so every tab shows it queued while an earlier turn still runs, not only once
     // its own turn starts.
@@ -654,6 +896,13 @@ export class ClineHubDriveConnection implements SessionConnection {
           }
           before.messages = reconciled.messages;
           before.identity = reconciled.identity;
+        }
+        if (attachments) this.assertTranscriptRoom(before.messages, attachments);
+        // Switched immediately before its own turn, so a queued prompt runs on the model it was
+        // sent with, after the turns ahead of it ran on theirs.
+        if (modelSwitch && !sameModel(modelSwitch, this.info.currentModel)) {
+          await this.switchModel(modelSwitch);
+          this.assertPromptAdmission(generation);
         }
       } catch (error) {
         // Never delivered: its queued row goes. (A demotion has already reset every view.)
@@ -679,7 +928,7 @@ export class ClineHubDriveConnection implements SessionConnection {
         // fail-closed causal proof, but give that durable write a bounded settle window instead of treating
         // one immediate empty snapshot as foreign ownership. A rewrite, second user, or mismatched user is
         // still terminal on the first snapshot that proves it.
-        const settled = await this.readSettledCausalTurn(before.messages, input.text, finishReason);
+        const settled = await this.readSettledCausalTurn(before.messages, echo, finishReason);
         // Stop owns this generation change and deliberately reconciles the still-pending key against its
         // final post-settlement snapshot. Foreign demotion clears pending state; close is not a correlation
         // handoff. Preserve the ordinary active-Stop behavior without allowing either of those paths through.
@@ -785,8 +1034,16 @@ export class ClineHubDriveConnection implements SessionConnection {
         this.releaseRunStart = release;
         try {
           reply = await this.options.client.command('run.start', {
-            prompt: input.text,
+            prompt: text,
             mode,
+            ...(attachments ? {
+              attachments: {
+                ...(attachments.images.length > 0 ? {
+                  userImages: attachments.images.map((image) => `data:${image.mediaType};base64,${image.data}`),
+                } : {}),
+                ...(attachments.files.length > 0 ? { userFiles: attachments.files.slice() } : {}),
+              },
+            } : {}),
             timeoutSeconds: this.options.turnTimeoutSeconds ?? 600,
           }, this.info.id, null, release.signal);
         } catch (commandError) {
@@ -827,7 +1084,10 @@ export class ClineHubDriveConnection implements SessionConnection {
         this.liveSubagents.clear();
         this.subagentCalls.clear();
         // A Stop in progress rejects the open cards itself: the user did refuse them.
-        if (!this.stopping) this.cancelPendingPermissions('Cline turn ended before the permission was resolved.');
+        if (!this.stopping) {
+          this.cancelPendingPermissions('Cline turn ended before the permission was resolved.');
+          this.cancelPendingQuestions('The Cline turn ended before the question was answered.');
+        }
         if (!this.demoted && !this.closed && generation === this.turnGeneration) {
           this.info.status = 'idle';
           this.emit({ type: 'metadata-update', key: 'sessionInfo', value: { status: 'idle' } });
@@ -860,6 +1120,75 @@ export class ClineHubDriveConnection implements SessionConnection {
     if (!this.demoted && !this.closed) {
       this.info.status = 'working';
       this.emit({ type: 'metadata-update', key: 'sessionInfo', value: { status: 'working' } });
+    }
+  }
+
+  /**
+   * Answers an `ask_question` card. The tool takes one answer as text, so the labels picked, or the
+   * text typed, are sent as one line. Cline then records the answer as the tool's result and the
+   * turn goes on.
+   */
+  async answerQuestion(requestId: string, answers: string[][]): Promise<void> {
+    this.assertWritable('question');
+    const pending = this.pendingQuestions.get(requestId);
+    if (!pending) throw new ControlRefusedError('Cline question is no longer pending.', 'request-not-pending');
+    const picked = (answers[0] ?? []).map((value) => value.trim()).filter((value) => value.length > 0);
+    const answer = picked.join(', ');
+    if (!answer) throw new Error('A Cline question needs an answer; dismiss it instead to leave it unanswered.');
+    if (answer.length > MAX_FIELD_CHARS) throw new Error(`A Cline answer is at most ${MAX_FIELD_CHARS} characters.`);
+    await this.respondToQuestion(pending, requestId, answer);
+    this.settleQuestion(requestId, picked);
+  }
+
+  private async respondToQuestion(pending: PendingQuestion, requestId: string, result: string): Promise<void> {
+    if (pending.answering) throw new ControlRefusedError('Cline question is already being answered.', 'request-not-pending');
+    pending.answering = true;
+    try {
+      await this.options.client.command('capability.respond', {
+        requestId,
+        ok: true,
+        payload: { result },
+      }, this.info.id, 5_000);
+    } catch (error) {
+      pending.answering = false;
+      throw error;
+    }
+  }
+
+  /** Dismisses an `ask_question` card. Sent as an empty answer, which Cline itself turns into the
+   *  tool error "The user did not answer. Do not assume an answer: ...". */
+  async rejectQuestion(requestId: string): Promise<void> {
+    this.assertWritable('question');
+    const pending = this.pendingQuestions.get(requestId);
+    if (!pending) throw new ControlRefusedError('Cline question is no longer pending.', 'request-not-pending');
+    await this.respondToQuestion(pending, requestId, '');
+    this.settleQuestion(requestId);
+  }
+
+  private settleQuestion(requestId: string, answers?: string[]): void {
+    if (!this.pendingQuestions.delete(requestId)) return;
+    this.emit({ type: 'question-resolved', requestId, ...(answers ? { answers: [answers] } : {}) });
+    if (!this.demoted && !this.closed && this.activeTurn
+      && this.pendingPermissions.size === 0 && this.pendingQuestions.size === 0) {
+      this.info.status = 'working';
+      this.emit({ type: 'metadata-update', key: 'sessionInfo', value: { status: 'working' } });
+    }
+  }
+
+  /** Closes every open question. The Hub is told the question failed, so the tool returns an
+   *  error rather than waiting on a card nobody can answer any more. */
+  private cancelPendingQuestions(reason: string): void {
+    for (const [requestId, pending] of [...this.pendingQuestions]) {
+      if (pending.answering) continue;
+      this.pendingQuestions.delete(requestId);
+      if (this.options.client.alive) {
+        void this.options.client.command('capability.respond', {
+          requestId,
+          ok: false,
+          error: reason,
+        }, this.info.id, 2_000).catch(() => undefined);
+      }
+      this.emit({ type: 'question-resolved', requestId });
     }
   }
 
@@ -912,6 +1241,7 @@ export class ClineHubDriveConnection implements SessionConnection {
       await this.captureOwnedTranscript();
       this.publishUnpublishedClaims();
       this.cancelPendingPermissions('Stopped from cosyncing.', 'reject');
+      this.cancelPendingQuestions('Stopped from cosyncing.');
       this.pendingPrompts.length = 0;
       this.emit({ type: 'history-reset' });
       this.info.status = 'idle';
@@ -931,7 +1261,7 @@ export class ClineHubDriveConnection implements SessionConnection {
 
   private async readSettledCausalTurn(
     before: readonly ClineNativeMessage[],
-    prompt: string,
+    prompt: ClineUserEcho,
     finishReason: string,
   ): Promise<{
     messages: ClineNativeMessage[];
@@ -947,7 +1277,7 @@ export class ClineHubDriveConnection implements SessionConnection {
       }
       const appended = after.messages.slice(before.length);
       const userRows = appendedUserRows(appended);
-      if (userRows.length > 1 || (userRows.length === 1 && nativeUserText(userRows[0]!) !== prompt)) {
+      if (userRows.length > 1 || (userRows.length === 1 && !sameEcho(nativeUserEcho(userRows[0]!), prompt))) {
         throw new Error('Cline Hub turn did not persist one exact causal user row.');
       }
       const user = userRows[0];
@@ -1143,6 +1473,16 @@ export class ClineHubDriveConnection implements SessionConnection {
     const payload = event.payload ?? {};
     if (event.event === 'capability.requested') {
       if (event.sessionId === this.info.id) this.acceptCapabilityRequest(payload);
+      return;
+    }
+    if (event.event === 'capability.resolved') {
+      // Settled by another client, so the card closes. This connection's own answer settles it
+      // when the Hub replies, which may come after this event.
+      const requestId = field(payload.requestId, 512);
+      if (event.sessionId === this.info.id && requestId && this.pendingQuestions.has(requestId)
+        && payload.respondedByClientId !== this.options.client.clientId) {
+        this.settleQuestion(requestId);
+      }
       return;
     }
     if (event.sessionId !== this.info.id) return;
@@ -1349,6 +1689,10 @@ export class ClineHubDriveConnection implements SessionConnection {
     const requestId = field(payload.requestId, 512);
     const capabilityName = field(payload.capabilityName, 512);
     if (!requestId || !capabilityName) return;
+    if (capabilityName === ASK_QUESTION_CAPABILITY) {
+      this.acceptQuestion(requestId, record(payload.payload));
+      return;
+    }
     const allowed = capabilityName === 'hook.beforeRun'
       || capabilityName === 'hook.onEvent'
       || capabilityName === 'hook.afterRun';
@@ -1367,6 +1711,39 @@ export class ClineHubDriveConnection implements SessionConnection {
         this.demote(`Cline Hub capability response failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     });
+  }
+
+  /**
+   * `ask_question`, through the executor Create contributes: the Hub asks the session's creating
+   * client, by client id, and waits for its answer with no time limit while that client is
+   * connected. Shown as the existing question card. A question this connection cannot show is
+   * failed back to the Hub at once, so the tool returns an error instead of waiting.
+   */
+  private acceptQuestion(requestId: string, payload: Record<string, unknown> | undefined): void {
+    if (this.pendingQuestions.has(requestId)) return;
+    const asked = askQuestionArgs(payload);
+    const refusal = this.closed || this.closing || this.demoted ? 'Cline Hub Drive is no longer active.'
+      : !this.activeTurn ? 'This Cline session has no turn running in cosyncing.'
+        : !asked ? 'cosyncing could not read the question.'
+          : this.pendingQuestions.size >= MAX_PENDING_QUESTIONS ? 'Too many Cline questions are open.'
+            : undefined;
+    if (refusal || !asked) {
+      void this.options.client.command('capability.respond', {
+        requestId,
+        ok: false,
+        error: refusal ?? 'cosyncing could not read the question.',
+      }, this.info.id, 5_000).catch(() => undefined);
+      return;
+    }
+    const message: PendingQuestion['message'] = {
+      type: 'question-request',
+      requestId,
+      questions: [{ question: asked.question, options: asked.options.map((label) => ({ label })) }],
+    };
+    this.pendingQuestions.set(requestId, { message });
+    this.info.status = 'needs-input';
+    this.emit(message);
+    this.emit({ type: 'metadata-update', key: 'sessionInfo', value: { status: 'needs-input' } });
   }
 
   private acceptApproval(payload: Record<string, unknown>): void {
@@ -1426,7 +1803,7 @@ export class ClineHubDriveConnection implements SessionConnection {
       const appended = messages.slice(pending.beforeMessages.length);
       const userRows = appendedUserRows(appended);
       if (userRows.length === 0) continue;
-      if (userRows.length !== 1 || nativeUserText(userRows[0]!) !== pending.text) {
+      if (userRows.length !== 1 || !sameEcho(nativeUserEcho(userRows[0]!), pending.echo)) {
         this.demote('The Cline Hub persisted an ambiguous user echo for the queued prompt.');
         return claimed;
       }
@@ -1801,6 +2178,7 @@ export class ClineHubDriveConnection implements SessionConnection {
       },
     };
     this.cancelPendingPermissions(reason);
+    this.cancelPendingQuestions(reason);
     this.pendingPrompts.length = 0;
     this.claimedUserCorrelations.clear();
     this.unpublishedUserCorrelations.clear();
@@ -1844,6 +2222,7 @@ export class ClineHubDriveConnection implements SessionConnection {
     this.closed = true;
     this.disarmTranscriptWatch();
     this.cancelPendingPermissions('Cline Hub Drive connection closed.');
+    this.cancelPendingQuestions('Cline Hub Drive connection closed.');
     this.pendingPrompts.length = 0;
     this.unsubscribeEvent();
     this.unsubscribeClose();

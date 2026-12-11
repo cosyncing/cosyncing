@@ -170,6 +170,11 @@ const state = {
    */
   betweenTurns: false,
   killSwitch: false,
+  /**
+   * What this process's `COSYNCING_SESSION_OUTBOX` was last set to: the delivery directory the
+   * broker issued with the current registration, '' once cleared, null before either.
+   */
+  outbox: null,
   /** Open holds, oldest first, each with its own band. See `headBand`. */
   bands: [],
   loopToken: 0,
@@ -416,6 +421,22 @@ function canHold() {
     && state.socketPath.length > 0;
 }
 
+// The session's own delivery directory, in this process's environment and so in every command
+// Claude's Bash tool starts after it: the model hands the app a file by writing it there. Issued
+// with each registration and cleared whenever there is none, so after a `/clear` or a resume no
+// command writes into a directory that belongs to the session before. A refusal (`HELD`,
+// `PINNED`, `OUT_OF_STEP`, `HOST_RULE`) leaves this terminal without delivery and changes nothing
+// else.
+async function setOutbox($, directory) {
+  if (state.outbox === directory) return;
+  try {
+    await $.env.set('COSYNCING_SESSION_OUTBOX', directory);
+    state.outbox = directory;
+  } catch (error) {
+    log($, 'outbox not set: ' + String((error && error.code) || 'refused').slice(0, 40));
+  }
+}
+
 async function registerSession($) {
   const id = await currentSessionId($);
   if (!id) return false;
@@ -446,6 +467,7 @@ async function registerSession($) {
     state.killSwitch = reply.killSwitch === true;
     state.registeredId = id;
     log($, 'registered ' + id + ' as ' + reply.state + ' peer ' + reply.peerPid);
+    await setOutbox($, typeof reply.sessionOutbox === 'string' ? reply.sessionOutbox : '');
     // A registration is the broker's first word from this terminal: a new session, a reload, a
     // broker that restarted. Each of those starts from no reading of the context window.
     void reportUsage($);
@@ -455,6 +477,7 @@ async function registerSession($) {
     // loop parks and asks again on its own cadence, which is how this terminal takes the session
     // over once that process dies or stops polling.
     state.registeredId = '';
+    await setOutbox($, '');
     const code = String(error.message || error);
     if (PERMANENT_REFUSALS.includes(code)) {
       state.refusedForGood = code;
@@ -1447,6 +1470,7 @@ export function register(on) {
     // The loop survives and registers the NEXT id, which is also what a real process exit costs:
     // nothing, because the process is going anyway and the broker's pid watch closes the row.
     report($, 'session.end', undefined, undefined, ended);
+    await setOutbox($, '');
     return next(e);
   });
 

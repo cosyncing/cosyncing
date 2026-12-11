@@ -59,6 +59,7 @@ class ModelOption {
     this.description,
     this.reasoningEfforts,
     this.defaultReasoningEffort,
+    this.contextWindow,
   });
 
   factory ModelOption.fromJson(Map<String, dynamic> json) =>
@@ -74,6 +75,10 @@ class ModelOption {
   /// Available reasoning effort levels for this model.
   final List<ReasoningEffort>? reasoningEfforts;
   final String? defaultReasoningEffort;
+
+  /// The model's context window in tokens, as the agent's own catalog states
+  /// it. Absent when the agent states none; the client keeps no model table.
+  final int? contextWindow;
 
   Map<String, dynamic> toJson() => _$ModelOptionToJson(this);
 }

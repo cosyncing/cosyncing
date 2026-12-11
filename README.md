@@ -86,29 +86,33 @@ another client, while OpenCode keeps its shared-live behavior. Background Observ
 
 **Experimental:** Eight provisional adapters are available to source contributors.
 [Kimi Code](docs/supported_agents/kimi.md) observes every session on a
-`kimi web` server read-only, drives the ones cosyncing created — prompts, approvals, model selection —
-and takes over the ones it did not, explicitly. [DeepSeek Harness](docs/supported_agents/dsh.md)
-connects to a `dsh web` host and gives active foreground clients a shared transcript and control
-surface, with model and reasoning-effort selection, permission presets, the host's own slash commands,
-and image attachments. General file attachments are not supported — the host accepts image content
-only — and background resident subscriptions and some message presentation remain follow-up work.
+`kimi web` server read-only, drives the ones cosyncing created — prompts, approvals, model selection,
+approval modes and plan mode — and takes over the ones it did not, explicitly.
+[DeepSeek Harness](docs/supported_agents/dsh.md) connects to a `dsh web` host and gives active
+foreground clients a shared transcript and control surface, with model and reasoning-effort
+selection, permission presets, the host's own slash commands, and image attachments. On a 0.2 host
+it also takes other files, forks sessions and opens subagent sessions read-only; background
+resident subscriptions and some message presentation remain follow-up work.
 [Antigravity](docs/supported_agents/antigravity.md) reads the Antigravity CLI's own conversation
 store — no server involved — replays every conversation read-only, and drives one through a
 broker-owned `agy` child; two clients can share a Drive, and a write from a terminal hands the
 session back. [omp](docs/supported_agents/omp.md) uses its own packaged bridge and native RPC
 dialect for discovery, live sync, prompts, approvals, commands, models, file input, and session
 creation. [Reasonix](docs/supported_agents/reasonix.md) observes its bounded local store and resumes
-through a lazy broker-owned ACP child; joined clients share one writer, while terminal true sync and
-file input remain unsupported. [Grok Build](docs/supported_agents/grok-build.md) observes its bounded
-local store and, on 1.0.13 or newer, adds authenticated broker-owned ACP Create/Resume, prompts,
-approvals, commands, and model/effort/mode controls. [Cline](docs/supported_agents/cline.md) keeps
+through a lazy broker-owned ACP child; joined clients share one writer, which can switch model, send
+workspace files and answer Reasonix's questions, and finished sub-agents appear as read-only child
+sessions. [Grok Build](docs/supported_agents/grok-build.md) observes its bounded local store and, on
+1.0.13 or newer, adds authenticated broker-owned ACP Create/Resume, prompts, approvals, commands,
+model/effort/mode controls, images and files, and Grok's questions, with native rename and fork for
+the sessions cosyncing created. [Cline](docs/supported_agents/cline.md) keeps
 bounded default-profile parent/subagent snapshots read-only, while app-created sessions use
-an isolated broker-owned Hub for Create/Resume, prompts, Stop, approvals, create-time model/mode,
-and shared Drive. Exact-id terminal handoff stays separate from that writer.
+an isolated broker-owned Hub for Create/Resume, prompts with images and files, Stop, approvals,
+Cline's questions, create-time model/mode with same-provider model switching, and shared Drive. Exact-id terminal handoff stays separate from that writer.
 [Kilo Code](docs/supported_agents/kilocode.md) observes bounded local SQLite snapshots and, on 7.4.23
-or newer, adds authenticated Create/Drive, approvals, model selection, and rename through a
-broker-owned host on dedicated loopback port 4097. Terminal true sync remains unsupported for all
-three.
+or newer, adds authenticated Create/Drive, approvals and approval modes, model selection, files,
+rename, fork and export through a broker-owned host on dedicated loopback port 4097, and shows Kilo's
+tool calls; from 7.5.16 a session can be resumed in Kilo's terminal as a separate process. Terminal
+true sync remains unsupported for Reasonix, Grok Build, Cline and Kilo Code.
 
 None needs a rollout flag. Managed-host adapters need no terminal left open: an installed cosyncing
 service starts a host when none is running, restarts one that crashes, and stops only the process it

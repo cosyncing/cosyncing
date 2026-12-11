@@ -3,24 +3,24 @@
  *
  * {@link KimiReadOnlyHttp} proves "this cannot write" by exposing one GET-only
  * operation. The mirror-image property is proved here: {@link KimiDriveHttp}
- * exposes exactly ten named operations and has no generic `post(path, body)`
+ * exposes exactly eleven named operations and has no generic `post(path, body)`
  * door, no verb parameter, and no escape hatch reaching the underlying fetch.
  * So the set of writes this adapter can perform is not a convention a later
- * refactor could widen — it is the list of methods on this class, and adding an
- * eleventh write means adding an eleventh method, in review, on purpose.
+ * refactor could widen — it is the list of methods on this class, and adding a
+ * twelfth write means adding a twelfth method, in review, on purpose.
  *
  * Why the bar is that high: two processes writing one Kimi session silently
  * fork its journal. A terminal `kimi -S <id>` resuming a session cosyncing owns
  * appends to the same on-disk wire journal while the server re-folds history
- * from disk — the two writers never see each other's turns. Nine of the ten
+ * from disk — the two writers never see each other's turns. Ten of the eleven
  * methods are therefore reachable ONLY from a drive connection on a session
  * this process created (see the ownership model in `implementation.ts`), and a
  * proven foreign write demotes that connection to observe before another write
- * lands. The tenth, {@link KimiDriveHttp.renameSession}, is the reviewed
+ * lands. The eleventh, {@link KimiDriveHttp.renameSession}, is the reviewed
  * exception: a title is metadata the SERVER applies through its own
  * `ISessionMetadata.setTitle` and broadcasts as `session.meta.updated` — it
  * appends nothing to the wire journal, so it carries none of the fork risk the
- * other nine exist to prevent, and the adapter's rename hook may reach it for
+ * other ten exist to prevent, and the adapter's rename hook may reach it for
  * any session the server lists.
  *
  * Transport policy is SHARED with the read door rather than restated: the same
@@ -124,6 +124,25 @@ export interface KimiUploadedFileMeta {
  */
 export interface KimiGoalControlBody {
   agent_config: { goal_control: 'pause' | 'resume' | 'cancel' };
+}
+
+/**
+ * Plan mode on or off through the same `POST /api/v1/sessions/{sid}/profile`
+ * `agent_config` dispatch: `plan_mode: true` enters plan mode, `false` leaves
+ * it, and a value the session already has changes nothing (the dispatch
+ * compares first). Present on both wires from 0.35.0 (`sessionLegacyService`
+ * `applyAgentConfig`) through 2.9.1 (`routes/sessionAgentConfig.ts`); captured
+ * on 0.43.1, 2.7.2 and 2.9.1. On 0.x the answer is the session row; on KAP it
+ * carries the agent state with `plan_mode` set. It starts no turn and appends
+ * no user row.
+ *
+ * The prompt body's own `plan_mode` field is NOT used: every one of those
+ * versions accepts it in the schema and then ignores it (the prompt routes
+ * apply model, thinking and permission mode only), so a prompt carrying it
+ * would look like a mode switch that silently did nothing.
+ */
+export interface KimiPlanModeBody {
+  agent_config: { plan_mode: boolean };
 }
 
 /**
@@ -290,7 +309,7 @@ export interface KimiDriveHttpOptions {
   fetchImpl?: KimiWriteFetch;
   /**
    * The wire the identity gate verified for this server (`server.ts`
-   * `resolveVerifiedInstance`); 0.x when absent. On `'kap'` three of the ten
+   * `resolveVerifiedInstance`); 0.x when absent. On `'kap'` three of the eleven
    * operations take their KAP paths and bodies — cancel, and the interaction
    * answers — two answers are reshaped to the 0.x `data` callers read, and a
    * prompt submitted with `steer` is promoted into the running turn
@@ -322,7 +341,7 @@ export class KimiDriveHttp {
     return this.baseUrl;
   }
 
-  // ── The allowlist. Ten operations, no eleventh door. ──────────────────────
+  // ── The allowlist. Eleven operations, no twelfth door. ────────────────────
 
   /**
    * Create a session. One of `workspace_id`/`metadata.cwd` is required; this adapter always sends cwd.
@@ -437,7 +456,7 @@ export class KimiDriveHttp {
    * Rename a session. The one write reachable OUTSIDE a drive connection — see
    * the file header: the server applies the title to its own metadata document
    * and broadcasts `session.meta.updated`, so the journal-fork case the other
-   * nine methods are gated against does not exist here.
+   * ten methods are gated against does not exist here.
    */
   renameSession(sessionId: string, body: KimiRenameSessionBody): Promise<KimiWriteOutcome> {
     return this.#post(`/api/v1/sessions/${encodeURIComponent(sessionId)}/profile`, body);
@@ -461,9 +480,20 @@ export class KimiDriveHttp {
    * Pause, resume, or cancel the session's goal through the profile route's
    * `agent_config` dispatch. Shares the path with {@link renameSession} but not
    * its exemption: a goal control is answered for the session's agent, so it is
-   * reachable only from a drive connection, like the other eight.
+   * reachable only from a drive connection, like the other nine.
    */
   controlGoal(sessionId: string, body: KimiGoalControlBody): Promise<KimiWriteOutcome> {
+    return this.#post(`/api/v1/sessions/${encodeURIComponent(sessionId)}/profile`, body);
+  }
+
+  /**
+   * Turn the session's plan mode on or off through the profile route's
+   * `agent_config` dispatch ({@link KimiPlanModeBody}). The same path as
+   * {@link renameSession} and {@link controlGoal}, and the same standing as the
+   * latter: plan mode belongs to the session's agent and is recorded in its
+   * journal, so this is reachable only from a drive connection.
+   */
+  setPlanMode(sessionId: string, body: KimiPlanModeBody): Promise<KimiWriteOutcome> {
     return this.#post(`/api/v1/sessions/${encodeURIComponent(sessionId)}/profile`, body);
   }
 
@@ -490,7 +520,7 @@ export class KimiDriveHttp {
   /**
    * An ECMAScript PRIVATE method, and that is the whole allowlist mechanism: no
    * caller outside this class can name a path, so the reachable write set is
-   * exactly the ten methods above.
+   * exactly the eleven methods above.
    *
    * `#post` rather than `private post`, deliberately. TypeScript's `private` is
    * erased at compile time — the method still lands on the prototype and

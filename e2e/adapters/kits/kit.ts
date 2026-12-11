@@ -185,9 +185,11 @@ export interface ConformanceProfile {
   /**
    * How a model switch lands (C18): `relaunch` (default) restarts the writer
    * on the selected model and reloads the same id; `per-turn` rides the next
-   * turn's own request on the existing writer (Codex `turn/start`).
+   * turn's own request on the existing writer (Codex `turn/start`);
+   * `config-option` sets it on the existing writer with ACP
+   * `session/set_config_option` before the turn (Reasonix).
    */
-  modelSwitch?: 'relaunch' | 'per-turn';
+  modelSwitch?: 'relaunch' | 'per-turn' | 'config-option';
   /**
    * The native answer to a permission request approved once, and a fragment
    * the agent's answer then mentions (C11). Default: the ACP allow-once

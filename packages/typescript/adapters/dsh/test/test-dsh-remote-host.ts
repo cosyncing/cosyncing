@@ -19,7 +19,7 @@
  *   bun run packages/typescript/adapters/dsh/test/test-dsh-remote-host.ts   (exit 0 = all pass)
  */
 export {};
-import type { AgentMessage, SessionInfo } from '@cosyncing/adapter-api';
+import { PRODUCT_IDENTITY, type AgentMessage, type SessionInfo } from '@cosyncing/adapter-api';
 import { DshAuthSession, type DshCookie, type DshCredentialStore } from '../src/auth.ts';
 import { DshRemoteClient } from '../src/remote.ts';
 import { DshRemoteHostLink, DSH_INTERACTION_HANDOFF_MS } from '../src/remote-host.ts';
@@ -30,6 +30,11 @@ import { DshAssistantStream } from '../src/assistant-stream.ts';
 import type { DshMuxSocketLike } from '../src/mux.ts';
 import type { DshFetch, DshFetchResponse } from '../src/envelope.ts';
 import type { DshAuthFetch, DshAuthResponseLike } from '../src/auth.ts';
+import { DSH_SUBAGENT_DRIVE_REASON } from '../src/mapping.ts';
+import { DSH_MAX_FILE_UPLOAD_BYTES } from '../src/drive.ts';
+import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const BASE_URL = 'http://127.0.0.1:17834';
 const SESSION_ID = 'session-fixture-001';
@@ -2707,6 +2712,165 @@ for (const scenario of ['interrupted', 'missed-end', 'admitted', 'late-receipt']
   check('a corrected continued answer remains available after refusal', connection.getPending().length === 0
     && h.host.unaryCalls.filter(call => call.endpoint === 'userQuestions/answer').length === 2);
   await connection.close(); h.link.stop();
+}
+
+// ── Files, forks and subagent children on 0.2 (captured on both 0.2 builds) ──
+//
+// Everything below replays `fixtures/dsh-0.2-files-forks-subagents.json`: the
+// upload answer, the durable and queued echoes, the fork answer, the child roster
+// row and the child's follow snapshot are what a disposable 0.2.0-rc.2 and a
+// disposable 0.2.2-rc.5 host said with a local scripted provider.
+{
+  const CAPTURE = await Bun.file(new URL('./fixtures/dsh-0.2-files-forks-subagents.json', import.meta.url)).json() as Record<string, any>;
+  for (const version of ['0.2.0-rc.2', '0.2.2-rc.5']) {
+    const run = CAPTURE[version];
+    const workspace = mkdtempSync(join(tmpdir(), 'dsh-files-'));
+    const inbox = join(workspace, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox');
+    mkdirSync(inbox, { recursive: true });
+    // The bytes the captured host stored, staged where the broker stages them.
+    const notes = Buffer.from(run.upload.args.request.data as string, 'base64');
+    writeFileSync(join(inbox, 'notes.txt'), notes);
+    try {
+      const h = harness();
+      h.host.followSnapshot = { ...SNAPSHOT, cursor: 0, records: [], hasMore: false };
+      // The host's workspace is the session's cwd: it replaces the attach-time one, and the broker
+      // stages into, and the adapter trusts, only `<that cwd>/.cosyncing/inbox`.
+      h.host.workspaces = [{ workspaceId: 'ws-1', path: workspace, title: 'fixture', sessionIds: [SESSION_ID] }];
+      await h.link.verify();
+      // `control: undefined`, as the scenarios above: an earlier connection that saw its session
+      // removed wrote an unavailable Drive into the shared `info`.
+      const { connection, messages } = attach(h, { ...info, control: undefined, cwd: workspace }); await flush();
+      await connection.getHistory();
+      h.host.unaryHandlers.set('fileUploads/upload', () => ({ value: run.upload.envelope.result.value }));
+      h.host.unaryHandlers.set('session/prompt', () => ({ value: { accepted: true } }));
+      await connection.sendPrompt({ text: 'Read the attached file.', files: [
+        { name: 'notes.txt', mimeType: 'text/plain', brokerPath: join(inbox, 'notes.txt'), size: notes.length },
+      ] });
+      const upload = h.host.unaryCalls.findIndex((call) => call.endpoint === 'fileUploads/upload');
+      const prompt = h.host.unaryCalls.findIndex((call) => call.endpoint === 'session/prompt');
+      const request = h.host.unaryCalls[prompt]?.args.request as { content?: unknown } | undefined;
+      check(`${version}: a staged text file is uploaded with the bytes the host stored, then named by its receipt`,
+        upload >= 0 && prompt > upload
+          && JSON.stringify(h.host.unaryCalls[upload]!.args) === JSON.stringify({ agentId: SESSION_ID, request: run.upload.args.request })
+          && JSON.stringify(request?.content) === JSON.stringify([
+            { type: 'text', text: 'Read the attached file.' },
+            { type: 'file', receiptId: run.upload.envelope.result.value.receiptId },
+          ]),
+        JSON.stringify(h.host.unaryCalls.slice(upload)));
+
+      const follow = h.host.stream('session/follow').streamId;
+      h.host.live.item(follow, { type: 'event', event: run.fileUserEvent }); await flush();
+      const owner = messages.find((m) => m.type === 'user-message' && m.text === 'Read the attached file.');
+      const card = messages.find((m) => m.type === 'file-artifact');
+      check(`${version}: the durable echo renders the file as a card under the user's own message`,
+        owner?.type === 'user-message' && card?.type === 'file-artifact' && card.userMessageKey === owner.key
+          && card.name === 'notes.txt' && card.size === notes.length && card.url === undefined,
+        JSON.stringify({ owner, card }));
+
+      h.host.live.item(follow, { type: 'event', event: run.fileOnlyInboxInsert }); await flush();
+      const queuedRow = messages.find((m) => m.type === 'user-message' && m.queued === true && m.text === '');
+      const queuedCards = messages.filter((m) => m.type === 'file-artifact' && m.userMessageKey === (queuedRow as { key?: string } | undefined)?.key);
+      check(`${version}: a queued file-only prompt shows a queued bubble owning both files`,
+        !!queuedRow && queuedCards.length === 2, JSON.stringify(messages.slice(-4)));
+      const overlays = await connection.getHistoryOverlays();
+      check(`${version}: the queued files survive a history refresh as overlays`,
+        overlays.filter((m) => m.type === 'file-artifact').length === 2
+          && overlays.some((m) => m.type === 'user-message' && m.queued === true && m.text === ''));
+      h.host.live.item(follow, { type: 'event', event: run.fileOnlyUserEvent }); await flush();
+      const durable = messages.filter((m) => m.type === 'user-message' && m.text === '' && !m.queued);
+      const durableCards = messages.filter((m) => m.type === 'file-artifact' && m.userMessageKey === (durable[0] as { key?: string } | undefined)?.key);
+      check(`${version}: the delivered message replaces the queued bubble and upserts the same two file cards`,
+        durable.length === 1 && (durable[0] as { key?: string }).key === (queuedRow as { key?: string } | undefined)?.key
+          && new Set(durableCards.map((m) => (m as { artifactKey?: string }).artifactKey)).size === 2
+          && durableCards.every((m) => queuedCards.some((q) => (q as { artifactKey?: string }).artifactKey === (m as { artifactKey?: string }).artifactKey)));
+
+      // A refused upload stops the prompt; a refused image stops the uploads.
+      const mark = h.host.unaryCalls.length;
+      h.host.unaryHandlers.set('fileUploads/upload', () => ({ error: run.uploadBadBase64.error }));
+      await expectRejection(`${version}: an upload the host refuses fails the prompt`, () => connection.sendPrompt({ text: 'x', files: [
+        { name: 'notes.txt', mimeType: 'text/plain', brokerPath: join(inbox, 'notes.txt'), size: notes.length },
+      ] }));
+      check(`${version}: nothing is prompted after a refused upload`,
+        !h.host.unaryCalls.slice(mark).some((call) => call.endpoint === 'session/prompt'));
+      const images = Array.from({ length: 21 }, (_, index) => {
+        writeFileSync(join(inbox, `shot-${index}.png`), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        return { name: `shot-${index}.png`, mimeType: 'image/png', brokerPath: join(inbox, `shot-${index}.png`), size: 4 };
+      });
+      const beforeImages = h.host.unaryCalls.length;
+      await expectRejection(`${version}: more images than the host's own limit are refused`, () => connection.sendPrompt({ text: 'x', files: [
+        { name: 'notes.txt', mimeType: 'text/plain', brokerPath: join(inbox, 'notes.txt'), size: notes.length }, ...images,
+      ] }));
+      check(`${version}: an image refusal costs no file upload and no prompt`,
+        !h.host.unaryCalls.slice(beforeImages).some((call) => call.endpoint === 'fileUploads/upload' || call.endpoint === 'session/prompt'));
+      // The host publishes no file limit; the broker's own per-file bound applies,
+      // on the staged size, before a byte is read.
+      writeFileSync(join(inbox, 'huge.bin'), '');
+      truncateSync(join(inbox, 'huge.bin'), DSH_MAX_FILE_UPLOAD_BYTES + 1);
+      const beforeHuge = h.host.unaryCalls.length;
+      let huge: unknown;
+      await connection.sendPrompt({ text: 'x', files: [
+        { name: 'huge.bin', mimeType: 'application/octet-stream', brokerPath: join(inbox, 'huge.bin'), size: DSH_MAX_FILE_UPLOAD_BYTES + 1 },
+      ] }).catch((error: unknown) => { huge = error; });
+      check(`${version}: a file over the per-file bound is refused by name, with nothing uploaded`,
+        huge instanceof Error && huge.message.includes('"huge.bin" is larger than')
+          && !h.host.unaryCalls.slice(beforeHuge).some((call) => call.endpoint === 'fileUploads/upload' || call.endpoint === 'session/prompt'),
+        huge instanceof Error ? huge.message : String(huge));
+      await connection.close(); h.link.stop();
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+
+    // The adapter: a subagent child opens read-only through its parent's address,
+    // and fork reaches the host's own route.
+    const host = new ScriptedHost();
+    const scope = dshCredentialScope(BASE_URL, '/fixture/dsh-home');
+    const adapter = adapterOver(host, memoryStore({ [scope]: COOKIE }));
+    const parentId = run.childRow.parentSessionId as string;
+    host.unaryHandlers.set('session/list', () => ({ value: { items: [run.childRow, run.forkRow] } }));
+    host.followSnapshot = run.childFollowSnapshot;
+    const childId = run.childRow.sessionId as string;
+    const roster = await adapter.discoverSessions();
+    const childRow = roster.find((row) => row.id === childId);
+    check(`${version}: the roster nests the captured subagent row under its parent, read-only`,
+      childRow?.parentThreadId === parentId && childRow.origin === 'subagent' && childRow.control?.drive.supported === false);
+    const child = await adapter.attach(childId, 'live');
+    const history = await child.getHistory();
+    const opened = host.stream('session/follow').args.request as { address?: unknown };
+    check(`${version}: the child is followed through its parent's address and its transcript reads`,
+      JSON.stringify(opened.address) === JSON.stringify({ kind: 'subagent', parentSessionId: parentId, childSessionId: childId, mode: 'unknown' })
+        && history.some((m) => m.type === 'model-output' && m.final === true && m.text === 'Child done.'),
+      JSON.stringify(opened));
+    const beforeChildPrompt = host.unaryCalls.length;
+    let refused: unknown;
+    await child.sendPrompt({ text: 'to the child' }).catch((error: unknown) => { refused = error; });
+    check(`${version}: a prompt to the child is refused with the reason and never reaches the host`,
+      refused instanceof Error && refused.message.includes(DSH_SUBAGENT_DRIVE_REASON)
+        && !host.unaryCalls.slice(beforeChildPrompt).some((call) => call.endpoint === 'session/prompt'));
+    let childFork: unknown;
+    await adapter.forkSession(childId).catch((error: unknown) => { childFork = error; });
+    check(`${version}: forking the child is the agent-owned refusal, with no fork request`,
+      childFork instanceof Error && childFork.name === 'AgentOwnedSessionError'
+        && !host.unaryCalls.some((call) => call.endpoint === 'session/fork'));
+    await child.close();
+
+    host.unaryHandlers.set('session/fork', () => ({ value: run.fork.envelope.result.value }));
+    const forked = await adapter.forkSession(parentId);
+    const forkCall = host.unaryCalls.find((call) => call.endpoint === 'session/fork');
+    check(`${version}: fork sends the captured request and returns the new session's roster row`,
+      JSON.stringify(forkCall?.args) === JSON.stringify(run.fork.args) && forked.id === run.forkRow.sessionId
+        && forked.control?.drive.supported === true && await adapter.canForkSession() === true,
+      JSON.stringify({ args: forkCall?.args, forked: forked.id }));
+    const forks = host.unaryCalls.filter((call) => call.endpoint === 'session/fork').length;
+    await expectRejection(`${version}: a fork from a chosen message is refused`, () => adapter.forkSession(parentId, { messageId: 'chosen' }));
+    host.unaryHandlers.set('session/fork', () => ({ error: run.forkNoCompletedTurn.error }));
+    let noTurn: unknown;
+    await adapter.forkSession(parentId).catch((error: unknown) => { noTurn = error; });
+    check(`${version}: a message-point fork sends nothing, and the host's no-completed-turn refusal is reported`,
+      host.unaryCalls.filter((call) => call.endpoint === 'session/fork').length === forks + 1
+        && noTurn instanceof Error && noTurn.message.includes('no completed turn'),
+      noTurn instanceof Error ? noTurn.message : String(noTurn));
+    (adapter as unknown as { remoteHost?: { stop(): void } }).remoteHost?.stop();
+  }
 }
 
 console.log(`\n${String(results.filter((entry) => entry.ok).length)}/${String(results.length)} checks passed`);

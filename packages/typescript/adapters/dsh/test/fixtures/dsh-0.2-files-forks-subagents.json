@@ -1,0 +1,1976 @@
+{
+ "provenance": {
+  "versions": [
+   "0.2.0-rc.2",
+   "0.2.2-rc.5"
+  ],
+  "source": "disposable dsh web hosts (0.2.0-rc.2 and 0.2.2-rc.5 scratch installs) driven over the raw 0.2 Remote and mux carrier, with a local scripted Messages provider",
+  "capturedAt": "2026-12-10",
+  "modelBacked": false,
+  "providerSpending": 0,
+  "patch": "llm-deepseek model deepseek-flash configured with contextWindow 123456; session-title-llm disabled",
+  "scrubbed": [
+   "disposable home path -> /captured-home",
+   "scratch install prefix -> /captured-prefix",
+   "launch token and cookie values were never written",
+   "childFollowSnapshot drops system/message, request/header, request/context (tool schemas) and runtime-context/skill-catalog/time-context/agent-instructions user rows (install and home paths); the count is childFollowSnapshotDroppedRecords"
+  ]
+ },
+ "0.2.0-rc.2": {
+  "upload": {
+   "endpoint": "fileUploads/upload",
+   "args": {
+    "agentId": "session-7e39bab5-27be-492f-886b-af67bf949fd2",
+    "request": {
+     "data": "Y29zeW5jaW5nIGNhcHR1cmUgZmlsZQpsaW5lIHR3bwo=",
+     "name": "notes.txt"
+    }
+   },
+   "envelope": {
+    "type": "server-response",
+    "rpcId": "afa4ce75-fb16-428f-9fa9-157f2b1a984c",
+    "result": {
+     "ok": true,
+     "value": {
+      "receiptId": "a0ef2417-7d14-46a9-8f2e-fea228151def",
+      "file": {
+       "attachmentId": "sha256:6fdcd52f4c1413d333be3760c2041519ae06d4e5d1711c0db9c83c4e0e03d61a",
+       "name": "notes.txt",
+       "bytes": 32
+      }
+     }
+    }
+   }
+  },
+  "uploadNoName": {
+   "ok": true,
+   "value": {
+    "receiptId": "14123196-2645-4f27-aa5b-b103118a39b3",
+    "file": {
+     "attachmentId": "sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "name": "file",
+     "bytes": 1
+    }
+   }
+  },
+  "uploadPathName": {
+   "args": {
+    "agentId": "session-7e39bab5-27be-492f-886b-af67bf949fd2",
+    "request": {
+     "data": "eQ==",
+     "name": "../../etc/pass wd.txt"
+    }
+   },
+   "result": {
+    "ok": true,
+    "value": {
+     "receiptId": "4619dde0-c4e8-49bb-aec0-5eeb12f6fc14",
+     "file": {
+      "attachmentId": "sha256:a1fce4363854ff888cff4b8e7875d600c2682390412a8cf79b37d0b11148b0fa",
+      "name": "pass wd.txt",
+      "bytes": 1
+     }
+    }
+   }
+  },
+  "uploadBadBase64": {
+   "ok": false,
+   "error": {
+    "code": "session/attachment-invalid",
+    "message": "File upload is not canonical base64.",
+    "details": {
+     "reason": "INVALID_FILE_BASE64"
+    }
+   }
+  },
+  "uploadUnknownSession": {
+   "ok": false,
+   "error": {
+    "code": "session/not-found",
+    "message": "session \"session-00000000-0000-4000-8000-000000000000\" not found",
+    "details": {
+     "sessionId": "session-00000000-0000-4000-8000-000000000000"
+    }
+   }
+  },
+  "coldUploadAfterRestart": {
+   "ok": true,
+   "value": {
+    "receiptId": "e5fb5c57-050d-4d16-8de8-806fd7a35560",
+    "file": {
+     "attachmentId": "sha256:e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb",
+     "name": "cold.txt",
+     "bytes": 4
+    }
+   }
+  },
+  "promptFile": {
+   "endpoint": "session/prompt",
+   "args": {
+    "request": {
+     "requestId": "req-3da8498d-eaea-424e-8cf4-969d02d3d256",
+     "sessionId": "session-7e39bab5-27be-492f-886b-af67bf949fd2",
+     "mode": "queue",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read the attached file."
+      },
+      {
+       "type": "file",
+       "receiptId": "a0ef2417-7d14-46a9-8f2e-fea228151def"
+      }
+     ]
+    }
+   },
+   "envelope": {
+    "type": "server-response",
+    "rpcId": "179b066e-505e-4763-94c2-89eba1b4163d",
+    "result": {
+     "ok": true,
+     "value": {
+      "accepted": true
+     }
+    }
+   }
+  },
+  "promptReusedReceipt": {
+   "ok": false,
+   "error": {
+    "code": "session/attachment-invalid",
+    "message": "File was not uploaded for this session.",
+    "details": {
+     "reason": "FILE_NOT_STAGED"
+    }
+   }
+  },
+  "promptForeignReceipt": {
+   "ok": false,
+   "error": {
+    "code": "session/attachment-invalid",
+    "message": "File was not uploaded for this session.",
+    "details": {
+     "reason": "FILE_NOT_STAGED"
+    }
+   }
+  },
+  "fileUserEvent": {
+   "type": "user/message",
+   "seq": 8,
+   "time": 1796896300701,
+   "data": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Read the attached file."
+     },
+     {
+      "type": "file",
+      "attachment": {
+       "attachmentId": "sha256:6fdcd52f4c1413d333be3760c2041519ae06d4e5d1711c0db9c83c4e0e03d61a",
+       "name": "notes.txt",
+       "bytes": 32
+      }
+     }
+    ],
+    "source": {
+     "kind": "user",
+     "rpcId": "req-3da8498d-eaea-424e-8cf4-969d02d3d256"
+    },
+    "role": "user",
+    "id": "6c271265-a152-4d2e-ae18-1c54aee993cf"
+   },
+   "surfaceOp": "append"
+  },
+  "fileOnlyUserEvent": {
+   "type": "user/message",
+   "seq": 21,
+   "time": 1796896300867,
+   "data": {
+    "content": [
+     {
+      "type": "file",
+      "attachment": {
+       "attachmentId": "sha256:e346432021b04179518d9614f3560ccd71354a4ee101ddcb893d6959a9d6301c",
+       "name": "data.json",
+       "bytes": 8
+      }
+     },
+     {
+      "type": "file",
+      "attachment": {
+       "attachmentId": "sha256:ff5d8507b6a72bee2debce2c0054798deaccdc5d8a1b945b6280ce8aa9cba52e",
+       "name": "raw.bin",
+       "bytes": 5
+      }
+     }
+    ],
+    "source": {
+     "kind": "user",
+     "rpcId": "req-e8626e07-2f3e-427d-a07c-f47d226f43e7"
+    },
+    "role": "user",
+    "id": "85b0faa6-649c-4aee-b05a-662567150d82"
+   },
+   "surfaceOp": "append"
+  },
+  "fileOnlyInboxInsert": {
+   "type": "agent/inbox/spliced",
+   "seq": 17,
+   "time": 1796896300828,
+   "data": {
+    "target": "next-turn",
+    "start": 0,
+    "inserted": [
+     {
+      "content": [
+       {
+        "type": "file",
+        "attachment": {
+         "attachmentId": "sha256:e346432021b04179518d9614f3560ccd71354a4ee101ddcb893d6959a9d6301c",
+         "name": "data.json",
+         "bytes": 8
+        }
+       },
+       {
+        "type": "file",
+        "attachment": {
+         "attachmentId": "sha256:ff5d8507b6a72bee2debce2c0054798deaccdc5d8a1b945b6280ce8aa9cba52e",
+         "name": "raw.bin",
+         "bytes": 5
+        }
+       }
+      ],
+      "source": {
+       "kind": "user",
+       "rpcId": "req-e8626e07-2f3e-427d-a07c-f47d226f43e7"
+      },
+      "role": "user",
+      "id": "85b0faa6-649c-4aee-b05a-662567150d82"
+     }
+    ]
+   }
+  },
+  "fork": {
+   "endpoint": "session/fork",
+   "args": {
+    "request": {
+     "sessionId": "session-7e39bab5-27be-492f-886b-af67bf949fd2"
+    }
+   },
+   "envelope": {
+    "type": "server-response",
+    "rpcId": "9c4a7236-bdb8-4d30-8545-a7e9cd8ab2f5",
+    "result": {
+     "ok": true,
+     "value": {
+      "sessionId": "session-d82ba9bd-b2ec-439d-aa8a-2ad371f47350"
+     }
+    }
+   }
+  },
+  "forkNoCompletedTurn": {
+   "ok": false,
+   "error": {
+    "code": "session/fork-unavailable",
+    "message": "session \"session-f98239f3-3564-4e9f-8630-4c98ef3a15de\" has no completed turn to fork from",
+    "details": {
+     "sessionId": "session-f98239f3-3564-4e9f-8630-4c98ef3a15de"
+    }
+   }
+  },
+  "forkRow": {
+   "sessionId": "session-d82ba9bd-b2ec-439d-aa8a-2ad371f47350",
+   "updatedAt": 1796896300965,
+   "agentAvailable": true,
+   "running": false,
+   "blank": false,
+   "parentSessionId": "session-7e39bab5-27be-492f-886b-af67bf949fd2",
+   "cwd": "/captured-home/work",
+   "projections": {
+    "kind": "sequenced",
+    "asOfSeq": 26,
+    "values": {
+     "title": "Read the attached file.",
+     "goal": null,
+     "tokenUsage": {
+      "uncachedInputTokens": 20,
+      "outputTokens": 8,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0
+     },
+     "contextPressure": {
+      "pressureTokens": 10,
+      "projectedTokens": 22,
+      "contextWindow": 123456
+     },
+     "contextBreakdown": {
+      "systemTokens": 1470,
+      "toolsTokens": 5157,
+      "messageTokens": 303
+     },
+     "inbox": {
+      "next-turn": [],
+      "next-step": []
+     },
+     "sessionStats": {
+      "turns": 2,
+      "steps": 2,
+      "llmMs": 58,
+      "toolMs": 0,
+      "ttftMs": 55,
+      "ttftSteps": 2,
+      "decodeMs": 3,
+      "decodeTokens": 8
+     },
+     "turnOutline": [
+      {
+       "turn": 1,
+       "seq": 4,
+       "prompt": "Read the attached file.",
+       "response": "Fixture reply."
+      },
+      {
+       "turn": 2,
+       "seq": 18,
+       "prompt": "",
+       "response": "Fixture reply."
+      }
+     ],
+     "agentPreset": "standard",
+     "userQuestions": {
+      "active": [],
+      "settled": []
+     },
+     "subagentCatalog": [],
+     "subagentTiming": {
+      "settledMs": 0
+     },
+     "subagent": null,
+     "permissions": {
+      "currentValue": "workspace-write"
+     },
+     "todos": null,
+     "plan": {
+      "active": false,
+      "pending": false
+     },
+     "modelSelection": {
+      "lastUsed": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash",
+       "reasoningEffort": "off"
+      },
+      "next": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash",
+       "reasoningEffort": "off"
+      }
+     },
+     "sessionListMetadata": {
+      "blank": false,
+      "lastPromptAt": 1796896300867
+     },
+     "imageLimits": {
+      "maxImageBytes": 20971520,
+      "maxImagesPerMessage": 20,
+      "maxMessageImageBytes": 209715200,
+      "maxImagePixels": 64000000,
+      "maxImageDimension": 8192,
+      "mediaTypes": [
+       "image/png",
+       "image/jpeg",
+       "image/webp",
+       "image/gif"
+      ]
+     }
+    }
+   }
+  },
+  "childRow": {
+   "sessionId": "d3568611-200b-41e8-a92b-19cdd520afde",
+   "updatedAt": 1796896301124,
+   "agentAvailable": false,
+   "running": false,
+   "blank": false,
+   "parentSessionId": "session-7e39bab5-27be-492f-886b-af67bf949fd2",
+   "origin": "subagent",
+   "cwd": "/captured-home/work",
+   "projections": {
+    "kind": "cached",
+    "asOfSeq": 16,
+    "values": {
+     "title": "CHILD-MARKER reply with one line.",
+     "goal": null,
+     "tokenUsage": {
+      "uncachedInputTokens": 10,
+      "outputTokens": 4,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0
+     },
+     "contextPressure": {
+      "pressureTokens": 10,
+      "projectedTokens": 21,
+      "contextWindow": 123456
+     },
+     "contextBreakdown": {
+      "systemTokens": 1470,
+      "toolsTokens": 5157,
+      "messageTokens": 382
+     },
+     "inbox": {
+      "next-turn": [],
+      "next-step": []
+     },
+     "sessionStats": {
+      "turns": 1,
+      "steps": 1,
+      "llmMs": 16,
+      "toolMs": 0,
+      "ttftMs": 16,
+      "ttftSteps": 1,
+      "decodeMs": 0,
+      "decodeTokens": 4
+     },
+     "turnOutline": [
+      {
+       "turn": 1,
+       "seq": 4,
+       "prompt": "CHILD-MARKER reply with one line. Your parent age\u2026",
+       "response": "Child done."
+      }
+     ],
+     "agentPreset": "standard",
+     "userQuestions": {
+      "active": [],
+      "settled": []
+     },
+     "subagentCatalog": [],
+     "subagentTiming": {
+      "settledMs": 66,
+      "lastTurnCompleted": true
+     },
+     "subagent": {
+      "mode": "continuable",
+      "label": "Fixture child",
+      "seq": 0
+     },
+     "permissions": {
+      "currentValue": "custom"
+     },
+     "todos": null,
+     "plan": {
+      "active": false,
+      "pending": false
+     },
+     "modelSelection": {
+      "lastUsed": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash",
+       "reasoningEffort": "off"
+      },
+      "next": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash",
+       "reasoningEffort": "off"
+      }
+     },
+     "sessionListMetadata": {
+      "blank": false,
+      "lastPromptAt": 1796896301124
+     },
+     "imageLimits": {
+      "maxImageBytes": 20971520,
+      "maxImagesPerMessage": 20,
+      "maxMessageImageBytes": 209715200,
+      "maxImagePixels": 64000000,
+      "maxImageDimension": 8192,
+      "mediaTypes": [
+       "image/png",
+       "image/jpeg",
+       "image/webp",
+       "image/gif"
+      ]
+     }
+    }
+   }
+  },
+  "childFollowSessionAddress": {
+   "type": "error",
+   "streamId": "5713a5b7-6336-4de5-8a16-e2348266aff2",
+   "error": {
+    "code": "session/agent-busy",
+    "message": "subagent Sessions require their durable parent address",
+    "details": {
+     "reason": "use subagent delivery for this child session"
+    }
+   }
+  },
+  "childFollowWrongParent": {
+   "type": "error",
+   "streamId": "d1a654e7-9220-4778-bffd-79ae4c8c398f",
+   "error": {
+    "code": "subagent/unauthorized",
+    "message": "subagent does not belong to the supplied parent",
+    "details": {
+     "childSessionId": "d3568611-200b-41e8-a92b-19cdd520afde"
+    }
+   }
+  },
+  "childFollowUnknownMode": {
+   "args": {
+    "request": {
+     "address": {
+      "kind": "subagent",
+      "parentSessionId": "session-7e39bab5-27be-492f-886b-af67bf949fd2",
+      "childSessionId": "d3568611-200b-41e8-a92b-19cdd520afde",
+      "mode": "unknown"
+     },
+     "assistantStream": true
+    }
+   },
+   "first": {
+    "type": "item",
+    "snapshotCursor": 16,
+    "recordTypes": [
+     "subagent/descriptor",
+     "sandbox/mode",
+     "approval/policy",
+     "agent/inbox/spliced",
+     "turn/start",
+     "agent/inbox/spliced",
+     "step/start",
+     "system/message",
+     "user/message",
+     "user/message",
+     "request/header",
+     "request/context",
+     "session/title",
+     "session-log-deepseek/delivery-accepted",
+     "assistant/message",
+     "step/end",
+     "turn/end"
+    ]
+   }
+  },
+  "childFollowSnapshot": {
+   "type": "snapshot",
+   "header": {
+    "version": 4,
+    "id": "d3568611-200b-41e8-a92b-19cdd520afde",
+    "createdAt": 1796896301057,
+    "cwd": "/captured-home/work",
+    "parentSession": "session-7e39bab5-27be-492f-886b-af67bf949fd2",
+    "isSeeded": false,
+    "origin": "subagent",
+    "delegationDepth": 1,
+    "agentPreset": "standard"
+   },
+   "cursor": 16,
+   "records": [
+    {
+     "type": "event",
+     "event": {
+      "type": "subagent/descriptor",
+      "seq": 0,
+      "time": 1796896301058,
+      "data": {
+       "version": 3,
+       "mode": "continuable",
+       "provider": "spawn",
+       "label": "Fixture child",
+       "agentProvider": "deepseek-official",
+       "agentModel": "deepseek-flash",
+       "agentReasoningEffort": "off"
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "sandbox/mode",
+      "seq": 1,
+      "time": 1796896301058,
+      "data": {
+       "mode": "workspace-write",
+       "source": "delegation"
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "approval/policy",
+      "seq": 2,
+      "time": 1796896301058,
+      "data": {
+       "policy": "never",
+       "source": "delegation"
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "agent/inbox/spliced",
+      "seq": 3,
+      "time": 1796896301074,
+      "data": {
+       "target": "next-turn",
+       "start": 0,
+       "inserted": [
+        {
+         "content": [
+          {
+           "type": "text",
+           "text": "CHILD-MARKER reply with one line."
+          },
+          {
+           "type": "text",
+           "text": "Your parent agent id is \"session-7e39bab5-27be-492f-886b-af67bf949fd2\". Before you finish, send your result to that agent with send_message({ agent_id: \"session-7e39bab5-27be-492f-886b-af67bf949fd2\", message: \"<self-contained result>\" }). The parent shares your workspace but does not automatically receive your transcript, tool output, or reasoning. Send earlier messages as well when a finding changes what the parent should do next; sending a message does not end your turn."
+          }
+         ],
+         "source": {
+          "kind": "user"
+         },
+         "role": "user",
+         "id": "7272ffcc-8ebe-4ed3-9eab-604988cd0cc8"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "turn/start",
+      "seq": 4,
+      "time": 1796896301074,
+      "data": {
+       "turn": 1
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "agent/inbox/spliced",
+      "seq": 5,
+      "time": 1796896301075,
+      "data": {
+       "target": "next-turn",
+       "start": 0,
+       "removedCount": 1,
+       "inserted": []
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "step/start",
+      "seq": 6,
+      "time": 1796896301123,
+      "data": {
+       "turn": 1,
+       "step": 1
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "user/message",
+      "seq": 8,
+      "time": 1796896301124,
+      "data": {
+       "content": [
+        {
+         "type": "text",
+         "text": "CHILD-MARKER reply with one line."
+        },
+        {
+         "type": "text",
+         "text": "Your parent agent id is \"session-7e39bab5-27be-492f-886b-af67bf949fd2\". Before you finish, send your result to that agent with send_message({ agent_id: \"session-7e39bab5-27be-492f-886b-af67bf949fd2\", message: \"<self-contained result>\" }). The parent shares your workspace but does not automatically receive your transcript, tool output, or reasoning. Send earlier messages as well when a finding changes what the parent should do next; sending a message does not end your turn."
+        }
+       ],
+       "source": {
+        "kind": "user"
+       },
+       "role": "user",
+       "id": "7272ffcc-8ebe-4ed3-9eab-604988cd0cc8"
+      },
+      "surfaceOp": "append"
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "session/title",
+      "seq": 12,
+      "time": 1796896301126,
+      "data": {
+       "title": "CHILD-MARKER reply with one line.",
+       "messageSeqs": [
+        8
+       ],
+       "source": {
+        "kind": "fallback"
+       }
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "session-log-deepseek/delivery-accepted",
+      "seq": 13,
+      "time": 1796896301138,
+      "data": {
+       "sessionId": "d3568611-200b-41e8-a92b-19cdd520afde",
+       "sessionFormatVersion": 4,
+       "throughSeq": 12
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "assistant/message",
+      "seq": 14,
+      "time": 1796896301139,
+      "data": {
+       "turn": 1,
+       "step": 1,
+       "message": {
+        "role": "assistant",
+        "content": [
+         {
+          "type": "text",
+          "text": "Child done."
+         }
+        ],
+        "source": {
+         "kind": "model",
+         "provider": "deepseek-official",
+         "model": "deepseek-flash",
+         "replayState": {
+          "response": {
+           "kind": "deepseek-messages",
+           "version": 1,
+           "model": "deepseek-flash"
+          },
+          "blocks": [
+           {
+            "type": "text"
+           }
+          ]
+         }
+        },
+        "id": "37aa42fe-9027-4020-a635-bcbba0aba31f"
+       },
+       "usage": {
+        "inputTokens": 10,
+        "outputTokens": 4,
+        "totalTokens": 14
+       },
+       "stream": [
+        {
+         "type": "chunk",
+         "time": 1796896301139,
+         "chunk": {
+          "type": "block-start",
+          "index": 0,
+          "blockType": "text"
+         }
+        },
+        {
+         "type": "text-chunks",
+         "time0": 1796896301139,
+         "index": 0,
+         "dt": [],
+         "texts": [
+          "Child done."
+         ]
+        },
+        {
+         "type": "chunk",
+         "time": 1796896301139,
+         "chunk": {
+          "type": "block-end",
+          "index": 0,
+          "block": {
+           "type": "text",
+           "text": "Child done."
+          }
+         }
+        },
+        {
+         "type": "chunk",
+         "time": 1796896301139,
+         "chunk": {
+          "type": "usage",
+          "usage": {
+           "inputTokens": 10,
+           "outputTokens": 4,
+           "totalTokens": 14
+          }
+         }
+        },
+        {
+         "type": "chunk",
+         "time": 1796896301139,
+         "chunk": {
+          "type": "finish",
+          "reason": {
+           "kind": "stop"
+          },
+          "replayState": {
+           "response": {
+            "kind": "deepseek-messages",
+            "version": 1,
+            "model": "deepseek-flash"
+           },
+           "blocks": [
+            {
+             "type": "text"
+            }
+           ]
+          }
+         }
+        }
+       ]
+      },
+      "surfaceOp": "append"
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "step/end",
+      "seq": 15,
+      "time": 1796896301140,
+      "data": {
+       "turn": 1,
+       "step": 1
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "turn/end",
+      "seq": 16,
+      "time": 1796896301140,
+      "data": {
+       "turn": 1,
+       "reason": {
+        "kind": "completed"
+       }
+      }
+     }
+    }
+   ],
+   "hasMore": false,
+   "projections": {
+    "asOfSeq": 16,
+    "values": {
+     "title": "CHILD-MARKER reply with one line.",
+     "goal": null,
+     "tokenUsage": {
+      "uncachedInputTokens": 10,
+      "outputTokens": 4,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0
+     },
+     "contextPressure": {
+      "pressureTokens": 10,
+      "projectedTokens": 21,
+      "contextWindow": 123456
+     },
+     "contextBreakdown": {
+      "systemTokens": 1470,
+      "toolsTokens": 5157,
+      "messageTokens": 382
+     },
+     "inbox": {
+      "next-turn": [],
+      "next-step": []
+     },
+     "sessionStats": {
+      "turns": 1,
+      "steps": 1,
+      "llmMs": 16,
+      "toolMs": 0,
+      "ttftMs": 16,
+      "ttftSteps": 1,
+      "decodeMs": 0,
+      "decodeTokens": 4
+     },
+     "turnOutline": [
+      {
+       "turn": 1,
+       "seq": 4,
+       "prompt": "CHILD-MARKER reply with one line. Your parent age\u2026",
+       "response": "Child done."
+      }
+     ],
+     "agentPreset": "standard",
+     "userQuestions": {
+      "active": [],
+      "settled": []
+     },
+     "subagentCatalog": [],
+     "subagentTiming": {
+      "settledMs": 66,
+      "lastTurnCompleted": true
+     },
+     "subagent": {
+      "mode": "continuable",
+      "label": "Fixture child",
+      "seq": 0
+     },
+     "permissions": {
+      "currentValue": "custom"
+     },
+     "todos": null,
+     "plan": {
+      "active": false,
+      "pending": false
+     },
+     "modelSelection": {
+      "lastUsed": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash",
+       "reasoningEffort": "off"
+      },
+      "next": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash",
+       "reasoningEffort": "off"
+      }
+     },
+     "sessionListMetadata": {
+      "blank": false,
+      "lastPromptAt": 1796896301124
+     },
+     "imageLimits": {
+      "maxImageBytes": 20971520,
+      "maxImagesPerMessage": 20,
+      "maxMessageImageBytes": 209715200,
+      "maxImagePixels": 64000000,
+      "maxImageDimension": 8192,
+      "mediaTypes": [
+       "image/png",
+       "image/jpeg",
+       "image/webp",
+       "image/gif"
+      ]
+     }
+    }
+   }
+  },
+  "childFollowSnapshotDroppedRecords": 4,
+  "childPrompt": {
+   "ok": false,
+   "error": {
+    "code": "session/agent-busy",
+    "message": "session \"d3568611-200b-41e8-a92b-19cdd520afde\" is owned by subagent routing",
+    "details": {
+     "reason": "use subagent delivery for this child session"
+    }
+   }
+  },
+  "modelCatalog": {
+   "ok": true,
+   "value": {
+    "default": {
+     "provider": "deepseek-official",
+     "model": "deepseek-flash"
+    },
+    "routableProviders": [
+     "deepseek-official"
+    ],
+    "groups": [
+     {
+      "id": "deepseek-official",
+      "name": "DeepSeek",
+      "models": [
+       {
+        "id": "deepseek-flash",
+        "name": "Fixture",
+        "reasoning": {
+         "efforts": [
+          {
+           "id": "off",
+           "name": "Off",
+           "description": "Use for simple tasks that do not need reasoning."
+          }
+         ],
+         "defaultEffort": "off"
+        }
+       }
+      ]
+     }
+    ],
+    "failures": []
+   }
+  },
+  "childContextPressure": {
+   "pressureTokens": 10,
+   "projectedTokens": 21,
+   "contextWindow": 123456
+  },
+  "search": {
+   "ok": false,
+   "error": {
+    "code": "gateway/internal",
+    "message": "session search failed: SessionQueryError: session search is disabled: this deployment configures the session-query index with openAt \"never\"",
+    "details": {}
+   }
+  }
+ },
+ "0.2.2-rc.5": {
+  "upload": {
+   "endpoint": "fileUploads/upload",
+   "args": {
+    "agentId": "session-d8b23a19-9c14-43f7-bc7f-a98315687f1e",
+    "request": {
+     "data": "Y29zeW5jaW5nIGNhcHR1cmUgZmlsZQpsaW5lIHR3bwo=",
+     "name": "notes.txt"
+    }
+   },
+   "envelope": {
+    "type": "server-response",
+    "rpcId": "f2e940b4-b1b0-4786-98ac-3f4e57a5d93a",
+    "result": {
+     "ok": true,
+     "value": {
+      "receiptId": "c56683ef-0bc4-4af9-b40e-b16e43bb45f2",
+      "file": {
+       "attachmentId": "sha256:6fdcd52f4c1413d333be3760c2041519ae06d4e5d1711c0db9c83c4e0e03d61a",
+       "name": "notes.txt",
+       "bytes": 32
+      }
+     }
+    }
+   }
+  },
+  "uploadNoName": {
+   "ok": true,
+   "value": {
+    "receiptId": "7b2540ed-4958-4a8a-b558-c0aea9444198",
+    "file": {
+     "attachmentId": "sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+     "name": "file",
+     "bytes": 1
+    }
+   }
+  },
+  "uploadPathName": {
+   "args": {
+    "agentId": "session-d8b23a19-9c14-43f7-bc7f-a98315687f1e",
+    "request": {
+     "data": "eQ==",
+     "name": "../../etc/pass wd.txt"
+    }
+   },
+   "result": {
+    "ok": true,
+    "value": {
+     "receiptId": "6a5dcbd1-8000-4b9d-9208-66f7de305279",
+     "file": {
+      "attachmentId": "sha256:a1fce4363854ff888cff4b8e7875d600c2682390412a8cf79b37d0b11148b0fa",
+      "name": "pass wd.txt",
+      "bytes": 1
+     }
+    }
+   }
+  },
+  "uploadBadBase64": {
+   "ok": false,
+   "error": {
+    "code": "session/attachment-invalid",
+    "message": "File upload is not canonical base64.",
+    "details": {
+     "reason": "INVALID_FILE_BASE64"
+    }
+   }
+  },
+  "uploadUnknownSession": {
+   "ok": false,
+   "error": {
+    "code": "session/not-found",
+    "message": "session \"session-00000000-0000-4000-8000-000000000000\" not found",
+    "details": {
+     "sessionId": "session-00000000-0000-4000-8000-000000000000"
+    }
+   }
+  },
+  "coldUploadAfterRestart": {
+   "ok": true,
+   "value": {
+    "receiptId": "90d5779c-27ad-4834-a81e-88d96a421ad2",
+    "file": {
+     "attachmentId": "sha256:e272deecde720ffc773d7a6a81adabbc366ccbb64da5abdb6b26f52cd3f952cb",
+     "name": "cold.txt",
+     "bytes": 4
+    }
+   }
+  },
+  "promptFile": {
+   "endpoint": "session/prompt",
+   "args": {
+    "request": {
+     "requestId": "req-6da00954-c49e-48ba-abe9-bdcefff1da42",
+     "sessionId": "session-d8b23a19-9c14-43f7-bc7f-a98315687f1e",
+     "mode": "queue",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read the attached file."
+      },
+      {
+       "type": "file",
+       "receiptId": "c56683ef-0bc4-4af9-b40e-b16e43bb45f2"
+      }
+     ]
+    }
+   },
+   "envelope": {
+    "type": "server-response",
+    "rpcId": "40634a10-943a-4394-b6f4-b324372d1bf8",
+    "result": {
+     "ok": true,
+     "value": {
+      "accepted": true
+     }
+    }
+   }
+  },
+  "promptReusedReceipt": {
+   "ok": false,
+   "error": {
+    "code": "session/attachment-invalid",
+    "message": "File was not uploaded for this session.",
+    "details": {
+     "reason": "FILE_NOT_STAGED"
+    }
+   }
+  },
+  "promptForeignReceipt": {
+   "ok": false,
+   "error": {
+    "code": "session/attachment-invalid",
+    "message": "File was not uploaded for this session.",
+    "details": {
+     "reason": "FILE_NOT_STAGED"
+    }
+   }
+  },
+  "fileUserEvent": {
+   "type": "user/message",
+   "seq": 8,
+   "time": 1796896310508,
+   "data": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Read the attached file."
+     },
+     {
+      "type": "file",
+      "attachment": {
+       "attachmentId": "sha256:6fdcd52f4c1413d333be3760c2041519ae06d4e5d1711c0db9c83c4e0e03d61a",
+       "name": "notes.txt",
+       "bytes": 32
+      }
+     }
+    ],
+    "source": {
+     "kind": "user",
+     "rpcId": "req-6da00954-c49e-48ba-abe9-bdcefff1da42"
+    },
+    "role": "user",
+    "id": "d70fa011-25f3-4f2a-b8f0-1d66ea750e42"
+   },
+   "surfaceOp": "append"
+  },
+  "fileOnlyUserEvent": {
+   "type": "user/message",
+   "seq": 23,
+   "time": 1796896310749,
+   "data": {
+    "content": [
+     {
+      "type": "file",
+      "attachment": {
+       "attachmentId": "sha256:e346432021b04179518d9614f3560ccd71354a4ee101ddcb893d6959a9d6301c",
+       "name": "data.json",
+       "bytes": 8
+      }
+     },
+     {
+      "type": "file",
+      "attachment": {
+       "attachmentId": "sha256:ff5d8507b6a72bee2debce2c0054798deaccdc5d8a1b945b6280ce8aa9cba52e",
+       "name": "raw.bin",
+       "bytes": 5
+      }
+     }
+    ],
+    "source": {
+     "kind": "user",
+     "rpcId": "req-6db19c83-d5f2-4335-ae89-f173bd60f0af"
+    },
+    "role": "user",
+    "id": "2ca0255f-ef06-49d0-a8f9-8425f97b3a05"
+   },
+   "surfaceOp": "append"
+  },
+  "fileOnlyInboxInsert": {
+   "type": "agent/inbox/spliced",
+   "seq": 19,
+   "time": 1796896310718,
+   "data": {
+    "target": "next-turn",
+    "start": 0,
+    "inserted": [
+     {
+      "content": [
+       {
+        "type": "file",
+        "attachment": {
+         "attachmentId": "sha256:e346432021b04179518d9614f3560ccd71354a4ee101ddcb893d6959a9d6301c",
+         "name": "data.json",
+         "bytes": 8
+        }
+       },
+       {
+        "type": "file",
+        "attachment": {
+         "attachmentId": "sha256:ff5d8507b6a72bee2debce2c0054798deaccdc5d8a1b945b6280ce8aa9cba52e",
+         "name": "raw.bin",
+         "bytes": 5
+        }
+       }
+      ],
+      "source": {
+       "kind": "user",
+       "rpcId": "req-6db19c83-d5f2-4335-ae89-f173bd60f0af"
+      },
+      "role": "user",
+      "id": "2ca0255f-ef06-49d0-a8f9-8425f97b3a05"
+     }
+    ]
+   }
+  },
+  "fork": {
+   "endpoint": "session/fork",
+   "args": {
+    "request": {
+     "sessionId": "session-d8b23a19-9c14-43f7-bc7f-a98315687f1e"
+    }
+   },
+   "envelope": {
+    "type": "server-response",
+    "rpcId": "daea2c64-4769-4dce-9b39-0177ba8f05cc",
+    "result": {
+     "ok": true,
+     "value": {
+      "sessionId": "session-87eee976-2d37-4cf5-9abd-14c6b629c549"
+     }
+    }
+   }
+  },
+  "forkNoCompletedTurn": {
+   "ok": false,
+   "error": {
+    "code": "session/fork-unavailable",
+    "message": "session \"session-c0c89aa5-b972-4699-8bb0-bb3f6dcdb9af\" has no completed turn to fork from",
+    "details": {
+     "sessionId": "session-c0c89aa5-b972-4699-8bb0-bb3f6dcdb9af"
+    }
+   }
+  },
+  "forkRow": {
+   "sessionId": "session-87eee976-2d37-4cf5-9abd-14c6b629c549",
+   "updatedAt": 1796896310848,
+   "agentAvailable": true,
+   "formatStatus": "current",
+   "running": false,
+   "blank": false,
+   "cwd": "/captured-home/work",
+   "projections": {
+    "kind": "sequenced",
+    "asOfSeq": 28,
+    "values": {
+     "userQuestions": {
+      "active": [],
+      "settled": []
+     },
+     "tokenUsage": {
+      "uncachedInputTokens": 20,
+      "outputTokens": 8,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0
+     },
+     "title": "Read the attached file.",
+     "agentPreset": "standard",
+     "goal": null,
+     "modelSelection": {
+      "lastUsed": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash"
+      },
+      "next": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash"
+      }
+     },
+     "workingDirectory": "/captured-home/work",
+     "inbox": {
+      "next-turn": [],
+      "next-step": []
+     },
+     "permissions": {
+      "currentValue": "workspace-write"
+     },
+     "subagentCatalog": [],
+     "subagentTiming": {
+      "settledMs": 0
+     },
+     "subagent": null,
+     "agentTeam": {
+      "enabled": false,
+      "tasks": []
+     },
+     "plan": {
+      "active": false,
+      "pending": false
+     },
+     "conversationContinuation": null,
+     "sessionListMetadata": {
+      "blank": false,
+      "lastPromptAt": 1796896310749
+     }
+    }
+   }
+  },
+  "childRow": {
+   "sessionId": "20854b3f-93ef-4a11-8f04-ce8df336659e",
+   "updatedAt": 1796896311010,
+   "agentAvailable": false,
+   "formatStatus": "current",
+   "running": false,
+   "blank": false,
+   "parentSessionId": "session-d8b23a19-9c14-43f7-bc7f-a98315687f1e",
+   "origin": "subagent",
+   "cwd": "/captured-home/work",
+   "projections": {
+    "kind": "cached",
+    "asOfSeq": 18,
+    "values": {
+     "userQuestions": {
+      "active": [],
+      "settled": []
+     },
+     "tokenUsage": {
+      "uncachedInputTokens": 10,
+      "outputTokens": 4,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0
+     },
+     "title": "CHILD-MARKER reply with one line.",
+     "agentPreset": "standard",
+     "goal": null,
+     "modelSelection": {
+      "lastUsed": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash",
+       "reasoningEffort": "off"
+      },
+      "next": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash",
+       "reasoningEffort": "off"
+      }
+     },
+     "workingDirectory": "/captured-home/work",
+     "inbox": {
+      "next-turn": [],
+      "next-step": []
+     },
+     "permissions": {
+      "currentValue": "custom"
+     },
+     "subagentCatalog": [],
+     "subagentTiming": {
+      "settledMs": 86,
+      "lastTurnCompleted": true
+     },
+     "subagent": {
+      "mode": "continuable",
+      "label": "Fixture child",
+      "seq": 0
+     },
+     "agentTeam": {
+      "enabled": false,
+      "tasks": []
+     },
+     "plan": {
+      "active": false,
+      "pending": false
+     },
+     "conversationContinuation": null,
+     "sessionListMetadata": {
+      "blank": false,
+      "lastPromptAt": 1796896311010
+     }
+    }
+   }
+  },
+  "childFollowSessionAddress": {
+   "type": "error",
+   "streamId": "7cc92282-734a-402d-b676-17f34e831b32",
+   "error": {
+    "code": "session/agent-busy",
+    "message": "subagent Sessions require their durable parent address",
+    "details": {
+     "reason": "use subagent delivery for this child session"
+    }
+   }
+  },
+  "childFollowWrongParent": {
+   "type": "error",
+   "streamId": "f45f813a-d39d-41f8-8ea0-a983320abd43",
+   "error": {
+    "code": "subagent/unauthorized",
+    "message": "subagent does not belong to the supplied parent",
+    "details": {
+     "childSessionId": "20854b3f-93ef-4a11-8f04-ce8df336659e"
+    }
+   }
+  },
+  "childFollowUnknownMode": {
+   "args": {
+    "request": {
+     "address": {
+      "kind": "subagent",
+      "parentSessionId": "session-d8b23a19-9c14-43f7-bc7f-a98315687f1e",
+      "childSessionId": "20854b3f-93ef-4a11-8f04-ce8df336659e",
+      "mode": "unknown"
+     },
+     "assistantStream": true
+    }
+   },
+   "first": {
+    "type": "item",
+    "snapshotCursor": 18,
+    "recordTypes": [
+     "subagent/descriptor",
+     "sandbox/mode",
+     "approval/policy",
+     "agent/inbox/spliced",
+     "turn/start",
+     "agent/inbox/spliced",
+     "step/start",
+     "system/message",
+     "user/message",
+     "user/message",
+     "user/message",
+     "user/message",
+     "request/header",
+     "request/context",
+     "session/title",
+     "session-log-deepseek/delivery-accepted",
+     "assistant/message",
+     "step/end",
+     "turn/end"
+    ]
+   }
+  },
+  "childFollowSnapshot": {
+   "type": "snapshot",
+   "header": {
+    "version": 4,
+    "id": "20854b3f-93ef-4a11-8f04-ce8df336659e",
+    "createdAt": 1796896310932,
+    "cwd": "/captured-home/work",
+    "parentSession": "session-d8b23a19-9c14-43f7-bc7f-a98315687f1e",
+    "isSeeded": false,
+    "origin": "subagent",
+    "delegationDepth": 1,
+    "agentPreset": "standard"
+   },
+   "projections": {
+    "asOfSeq": 18,
+    "values": {
+     "sessionStats": {
+      "turns": 1,
+      "steps": 1,
+      "llmMs": 18,
+      "toolMs": 0,
+      "ttftMs": 17,
+      "ttftSteps": 1,
+      "decodeMs": 1,
+      "decodeTokens": 4
+     },
+     "turnOutline": [
+      {
+       "turn": 1,
+       "seq": 4,
+       "prompt": "CHILD-MARKER reply with one line. Your final answ\u2026",
+       "response": "Child done."
+      }
+     ],
+     "userQuestions": {
+      "active": [],
+      "settled": []
+     },
+     "tokenUsage": {
+      "uncachedInputTokens": 10,
+      "outputTokens": 4,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0
+     },
+     "contextPressure": {
+      "pressureTokens": 10,
+      "projectedTokens": 21,
+      "contextWindow": 123456
+     },
+     "title": "CHILD-MARKER reply with one line.",
+     "agentPreset": "standard",
+     "goal": null,
+     "modelSelection": {
+      "lastUsed": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash",
+       "reasoningEffort": "off"
+      },
+      "next": {
+       "provider": "deepseek-official",
+       "model": "deepseek-flash",
+       "reasoningEffort": "off"
+      }
+     },
+     "workingDirectory": "/captured-home/work",
+     "contextBreakdown": {
+      "systemTokens": 1487,
+      "toolsTokens": 7659,
+      "messageTokens": 1071
+     },
+     "inbox": {
+      "next-turn": [],
+      "next-step": []
+     },
+     "permissions": {
+      "currentValue": "custom"
+     },
+     "subagentCatalog": [],
+     "subagentTiming": {
+      "settledMs": 86,
+      "lastTurnCompleted": true
+     },
+     "subagent": {
+      "mode": "continuable",
+      "label": "Fixture child",
+      "seq": 0
+     },
+     "agentTeam": {
+      "enabled": false,
+      "tasks": []
+     },
+     "todos": null,
+     "plan": {
+      "active": false,
+      "pending": false
+     },
+     "conversationContinuation": null,
+     "sessionListMetadata": {
+      "blank": false,
+      "lastPromptAt": 1796896311010
+     },
+     "imageLimits": {
+      "maxImageBytes": 52428800,
+      "maxImagesPerMessage": 20,
+      "maxMessageImageBytes": 209715200,
+      "maxImagePixels": 64000000,
+      "maxImageDimension": 65535,
+      "mediaTypes": [
+       "image/png",
+       "image/jpeg",
+       "image/webp",
+       "image/gif"
+      ]
+     }
+    }
+   },
+   "cursor": 18,
+   "records": [
+    {
+     "type": "event",
+     "event": {
+      "type": "subagent/descriptor",
+      "seq": 0,
+      "time": 1796896310935,
+      "data": {
+       "version": 3,
+       "mode": "continuable",
+       "provider": "spawn",
+       "label": "Fixture child",
+       "agentProvider": "deepseek-official",
+       "agentModel": "deepseek-flash",
+       "agentReasoningEffort": "off"
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "sandbox/mode",
+      "seq": 1,
+      "time": 1796896310936,
+      "data": {
+       "mode": "workspace-write",
+       "source": "delegation"
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "approval/policy",
+      "seq": 2,
+      "time": 1796896310936,
+      "data": {
+       "policy": "never",
+       "source": "delegation"
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "agent/inbox/spliced",
+      "seq": 3,
+      "time": 1796896310940,
+      "data": {
+       "target": "next-turn",
+       "start": 0,
+       "inserted": [
+        {
+         "content": [
+          {
+           "type": "text",
+           "text": "CHILD-MARKER reply with one line."
+          },
+          {
+           "type": "text",
+           "text": "Your final answer is delivered automatically if your parent is still online. Include the result and relevant evidence in that answer; the parent does not receive your full transcript, tool output, or reasoning. If your last action is a message to your parent, the completion notice omits your final answer; include the result and relevant evidence in that message."
+          }
+         ],
+         "source": {
+          "kind": "user"
+         },
+         "role": "user",
+         "id": "64136d5d-4ed6-40ac-995d-b74d541323e2"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "turn/start",
+      "seq": 4,
+      "time": 1796896310941,
+      "data": {
+       "turn": 1
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "agent/inbox/spliced",
+      "seq": 5,
+      "time": 1796896310941,
+      "data": {
+       "target": "next-turn",
+       "start": 0,
+       "removedCount": 1,
+       "inserted": []
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "step/start",
+      "seq": 6,
+      "time": 1796896311008,
+      "data": {
+       "turn": 1,
+       "step": 1
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "user/message",
+      "seq": 8,
+      "time": 1796896311010,
+      "data": {
+       "content": [
+        {
+         "type": "text",
+         "text": "CHILD-MARKER reply with one line."
+        },
+        {
+         "type": "text",
+         "text": "Your final answer is delivered automatically if your parent is still online. Include the result and relevant evidence in that answer; the parent does not receive your full transcript, tool output, or reasoning. If your last action is a message to your parent, the completion notice omits your final answer; include the result and relevant evidence in that message."
+        }
+       ],
+       "source": {
+        "kind": "user"
+       },
+       "role": "user",
+       "id": "64136d5d-4ed6-40ac-995d-b74d541323e2"
+      },
+      "surfaceOp": "append"
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "session/title",
+      "seq": 14,
+      "time": 1796896311013,
+      "data": {
+       "title": "CHILD-MARKER reply with one line.",
+       "messageSeqs": [
+        8
+       ],
+       "source": {
+        "kind": "fallback"
+       }
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "session-log-deepseek/delivery-accepted",
+      "seq": 15,
+      "time": 1796896311024,
+      "data": {
+       "sessionId": "20854b3f-93ef-4a11-8f04-ce8df336659e",
+       "sessionFormatVersion": 4,
+       "throughSeq": 14
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "assistant/message",
+      "seq": 16,
+      "time": 1796896311026,
+      "data": {
+       "turn": 1,
+       "step": 1,
+       "message": {
+        "role": "assistant",
+        "content": [
+         {
+          "type": "text",
+          "text": "Child done."
+         }
+        ],
+        "source": {
+         "kind": "model",
+         "provider": "deepseek-official",
+         "model": "deepseek-flash",
+         "replayState": {
+          "response": {
+           "kind": "deepseek-messages",
+           "version": 1,
+           "model": "deepseek-flash"
+          },
+          "blocks": [
+           {
+            "type": "text"
+           }
+          ]
+         }
+        },
+        "id": "23c03e5a-f0e3-47d3-8f27-254f5a664a7e"
+       },
+       "usage": {
+        "inputTokens": 10,
+        "outputTokens": 4,
+        "totalTokens": 14
+       },
+       "stream": [
+        {
+         "type": "chunk",
+         "time": 1796896311025,
+         "chunk": {
+          "type": "block-start",
+          "index": 0,
+          "blockType": "text"
+         }
+        },
+        {
+         "type": "text-chunks",
+         "time0": 1796896311025,
+         "index": 0,
+         "dt": [],
+         "texts": [
+          "Child done."
+         ]
+        },
+        {
+         "type": "chunk",
+         "time": 1796896311025,
+         "chunk": {
+          "type": "block-end",
+          "index": 0,
+          "block": {
+           "type": "text",
+           "text": "Child done."
+          }
+         }
+        },
+        {
+         "type": "chunk",
+         "time": 1796896311025,
+         "chunk": {
+          "type": "usage",
+          "usage": {
+           "inputTokens": 10,
+           "outputTokens": 4,
+           "totalTokens": 14
+          }
+         }
+        },
+        {
+         "type": "chunk",
+         "time": 1796896311025,
+         "chunk": {
+          "type": "finish",
+          "reason": {
+           "kind": "stop"
+          },
+          "replayState": {
+           "response": {
+            "kind": "deepseek-messages",
+            "version": 1,
+            "model": "deepseek-flash"
+           },
+           "blocks": [
+            {
+             "type": "text"
+            }
+           ]
+          }
+         }
+        }
+       ]
+      },
+      "surfaceOp": "append"
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "step/end",
+      "seq": 17,
+      "time": 1796896311026,
+      "data": {
+       "turn": 1,
+       "step": 1
+      }
+     }
+    },
+    {
+     "type": "event",
+     "event": {
+      "type": "turn/end",
+      "seq": 18,
+      "time": 1796896311027,
+      "data": {
+       "turn": 1,
+       "reason": {
+        "kind": "completed"
+       }
+      }
+     }
+    }
+   ],
+   "hasMore": false
+  },
+  "childFollowSnapshotDroppedRecords": 6,
+  "childPrompt": {
+   "ok": false,
+   "error": {
+    "code": "session/agent-busy",
+    "message": "session \"20854b3f-93ef-4a11-8f04-ce8df336659e\" is owned by subagent routing",
+    "details": {
+     "reason": "use subagent delivery for this child session"
+    }
+   }
+  },
+  "modelCatalog": {
+   "ok": true,
+   "value": {
+    "default": {
+     "provider": "deepseek-official",
+     "model": "deepseek-flash"
+    },
+    "routableProviders": [
+     "deepseek-official"
+    ],
+    "groups": [
+     {
+      "id": "deepseek-official",
+      "name": "DeepSeek",
+      "models": [
+       {
+        "id": "deepseek-flash",
+        "name": "Fixture",
+        "reasoning": {
+         "efforts": [
+          {
+           "id": "off",
+           "name": "Off",
+           "description": "Use for simple tasks that do not need reasoning."
+          }
+         ],
+         "defaultEffort": "off"
+        }
+       }
+      ]
+     }
+    ],
+    "failures": []
+   }
+  },
+  "childContextPressure": {
+   "pressureTokens": 10,
+   "projectedTokens": 21,
+   "contextWindow": 123456
+  },
+  "search": {
+   "ok": false,
+   "error": {
+    "code": "gateway/internal",
+    "message": "session search failed: SessionQueryError: session search is disabled: this deployment configures the session-query index with openAt \"never\"",
+    "details": {}
+   }
+  }
+ }
+}

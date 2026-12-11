@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 export {};
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentMessage } from '@cosyncing/adapter-api';
@@ -929,6 +929,157 @@ try {
     } finally {
       tree.cleanup();
     }
+  }
+
+  // Rename, fork, images and questions through the fake Grok, which answers them in the shapes
+  // Grok 1.0.106 used (a 2026-12-10 capture; the question request is the one kept in
+  // fixtures/grok-1.0.106/ask-user-question.json).
+  {
+    const gapsHome = join(root, 'gaps-home');
+    const gapsFake = writeFakeGrokBinary(join(root, 'gaps-bin'), gapsHome);
+    gapsFake.env.FAKE_GROK_SESSION_NOTICES = '1';
+    const gapsAdapter = new GrokAdapter({ command: gapsFake.path, env: gapsFake.env, requestTimeoutMs: 2_000 });
+    const renames = () => gapsFake.events().filter((event) => event.kind === 'rename');
+    const summaryOf = (id: string) => JSON.parse(readFileSync(
+      join(gapsHome, 'sessions', encodeURIComponent(cwd), id, 'summary.json'), 'utf8')) as Record<string, unknown>;
+    const rowTitle = async (id: string) => (await gapsAdapter.discoverSessions()).find((row) => row.id === id)?.title;
+    const errorName = async (work: Promise<unknown>) => {
+      try { await work; return 'resolved'; } catch (error) { return error instanceof Error ? error.name : String(error); }
+    };
+
+    const gapsCreated = await gapsAdapter.createSession({
+      directory: cwd,
+      title: 'Named at Create',
+      model: { providerID: 'xai', modelID: 'grok-4.6', reasoningEffort: 'high' },
+    });
+    check('a title given at Create is stored by Grok as the session\'s own name',
+      renames().length === 1
+        && renames()[0]?.title === 'Named at Create'
+        && summaryOf(gapsCreated.id).title_is_manual === true
+        && summaryOf(gapsCreated.id).generated_title === 'Named at Create'
+        && await rowTitle(gapsCreated.id) === 'Named at Create',
+      JSON.stringify({ renames: renames(), summary: summaryOf(gapsCreated.id) }));
+    const gapsModels = await gapsAdapter.listModels();
+    check('the model picker carries the window Grok states for each model',
+      gapsModels.length === 2 && gapsModels.every((model) => model.contextWindow === 500_000),
+      JSON.stringify(gapsModels));
+
+    const gapsDrive = await gapsAdapter.attach(gapsCreated.id, 'resume') as GrokDriveConnection;
+    const gapsLive: AgentMessage[] = [];
+    gapsDrive.subscribe((message) => gapsLive.push(message));
+    const imageData = Buffer.from('fixture image bytes').toString('base64');
+    await gapsDrive.sendPrompt({ text: 'with an image', images: [{ data: imageData, mimeType: 'image/png' }] });
+    const promptBlocks = gapsFake.events().filter((event) => event.kind === 'prompt-blocks').at(-1)?.blocks;
+    const imageRows = (messages: readonly AgentMessage[]) => messages.filter((message) =>
+      message.type === 'user-message' && message.text === 'with an image');
+    const gapsHistory = await gapsDrive.getHistory();
+    check('an image reaches Grok after the prompt text, and the prompt row counts it live and in history',
+      JSON.stringify(promptBlocks) === JSON.stringify([
+        { type: 'text', text: 'with an image' },
+        { type: 'image', mimeType: 'image/png', data: imageData },
+      ])
+        && imageRows(gapsLive).length > 0
+        && imageRows(gapsLive).every((message) => message.type === 'user-message' && message.imageCount === 1)
+        && imageRows(gapsHistory).length === 1
+        && imageRows(gapsHistory).every((message) => message.type === 'user-message' && message.imageCount === 1)
+        && gapsHistory.every((message) => message.type !== 'event'
+          || (message.payload as { source?: unknown } | undefined)?.source !== 'Grok attachment')
+        && gapsDrive.driving,
+      JSON.stringify({ promptBlocks, live: imageRows(gapsLive), history: imageRows(gapsHistory) }));
+
+    const spawnsBeforeRename = gapsFake.spawnCount();
+    const drivenRename = await gapsAdapter.renameSession(gapsCreated.id, 'Renamed while driven');
+    check('a driven session is renamed through the child that runs it, and the open session shows the name',
+      gapsFake.spawnCount() === spawnsBeforeRename
+        && renames().at(-1)?.title === 'Renamed while driven'
+        && drivenRename?.title === 'Renamed while driven'
+        && gapsDrive.info.title === 'Renamed while driven'
+        && gapsDrive.driving
+        && summaryOf(gapsCreated.id).generated_title === 'Renamed while driven',
+      JSON.stringify({ spawns: gapsFake.spawnCount() - spawnsBeforeRename, drivenRename, title: gapsDrive.info.title }));
+    await gapsDrive.close();
+
+    const spawnsBeforeColdRename = gapsFake.spawnCount();
+    const coldRename = await gapsAdapter.renameSession(gapsCreated.id, 'Renamed at rest');
+    check('a session nobody drives is renamed through a short child of its own, and the roster shows it',
+      gapsFake.spawnCount() === spawnsBeforeColdRename + 1
+        && coldRename?.title === 'Renamed at rest'
+        && await rowTitle(gapsCreated.id) === 'Renamed at rest',
+      JSON.stringify({ coldRename, summary: summaryOf(gapsCreated.id) }));
+
+    const foreignId = '019f9d70-e38e-7591-9a24-74a06ad89495';
+    mkdirSync(join(gapsHome, 'sessions', encodeURIComponent(cwd), foreignId), { recursive: true });
+    writeFileSync(join(gapsHome, 'sessions', encodeURIComponent(cwd), foreignId, 'summary.json'), `${JSON.stringify({
+      info: { id: foreignId, cwd },
+      session_summary: 'Started in the Grok terminal',
+    })}\n`);
+    const renamesBeforeRefusals = renames().length;
+    const foreignRename = await errorName(gapsAdapter.renameSession(foreignId, 'Not ours'));
+    const missingRename = await errorName(gapsAdapter.renameSession('019f9d70-e38e-7591-9a24-74a06ad89499', 'Nowhere'));
+    gapsFake.env.FAKE_GROK_RENAME_UNSUPPORTED = '1';
+    const unsupportedRename = await errorName(gapsAdapter.renameSession(gapsCreated.id, 'Old build'));
+    delete gapsFake.env.FAKE_GROK_RENAME_UNSUPPORTED;
+    check('a session this broker did not create keeps the app\'s name, an unknown id is not found, and a build without rename says so',
+      foreignRename === 'NativeSessionRenameUnsupportedError'
+        && missingRename === 'SessionNotFoundError'
+        && unsupportedRename === 'NativeSessionRenameUnsupportedError'
+        && renames().length === renamesBeforeRefusals + 1
+        && summaryOf(foreignId).title_is_manual === undefined,
+      JSON.stringify({ foreignRename, missingRename, unsupportedRename, renames: renames().slice(renamesBeforeRefusals) }));
+
+    gapsFake.env.FAKE_GROK_QUESTION_FILE = join(import.meta.dir, 'fixtures', 'grok-1.0.106', 'ask-user-question.json');
+    const askDrive = await gapsAdapter.attach(gapsCreated.id, 'resume') as GrokDriveConnection;
+    const askLive: AgentMessage[] = [];
+    askDrive.subscribe((message) => askLive.push(message));
+    const asking = askDrive.sendPrompt({ text: 'ask me something' });
+    asking.catch(() => undefined);
+    const asked = await waitFor(() => askLive.some((message) => message.type === 'question-request'), 3_000);
+    const askedCard = askLive.find((message) => message.type === 'question-request');
+    const askedPending = askDrive.getPending().some((message) => message.type === 'question-request');
+    if (askedCard?.type === 'question-request') await askDrive.answerQuestion(askedCard.requestId, [['Red']]);
+    let askError: unknown;
+    try { await asking; } catch (error) { askError = error; }
+    const answer = gapsFake.events().find((event) => event.kind === 'question-answer')?.result;
+    check('Grok\'s question is a card the app answers, and Grok gets the label in the shape it takes',
+      asked && askedPending
+        && askedCard?.type === 'question-request'
+        && askedCard.requestId === 'call_fixture_0a6ea8e7'
+        && askedCard.questions[0]?.question === 'Which color do you want?'
+        && askLive.some((message) => message.type === 'question-resolved' && message.requestId === askedCard.requestId)
+        && JSON.stringify(answer) === JSON.stringify({ outcome: 'accepted', answers: { 'Which color do you want?': 'Red' } })
+        && askError === undefined
+        && askDrive.getPending().every((message) => message.type !== 'question-request'),
+      JSON.stringify({ asked, askedCard, answer, askError: String(askError ?? '') }));
+    await askDrive.close();
+
+    const stopDrive = await gapsAdapter.attach(gapsCreated.id, 'resume') as GrokDriveConnection;
+    const stopLive: AgentMessage[] = [];
+    stopDrive.subscribe((message) => stopLive.push(message));
+    const stopping = stopDrive.sendPrompt({ text: 'ask me and then stop' });
+    stopping.catch(() => undefined);
+    const stopAsked = await waitFor(() => stopLive.some((message) => message.type === 'question-request'), 3_000);
+    stopDrive.cancel();
+    const withdrawn = await waitFor(() => gapsFake.events().some((event) => event.kind === 'question-withdrawn'), 3_000);
+    check('Stop with a question open closes its card and Grok withdraws the question',
+      stopAsked && withdrawn
+        && stopLive.some((message) => message.type === 'question-resolved')
+        && stopDrive.getPending().every((message) => message.type !== 'question-request'),
+      JSON.stringify({ stopAsked, withdrawn, live: stopLive.map((message) => message.type) }));
+    await Promise.race([stopping.catch(() => undefined), Bun.sleep(3_000)]);
+    await stopDrive.close();
+    delete gapsFake.env.FAKE_GROK_QUESTION_FILE;
+
+    const forked = await gapsAdapter.forkSession(gapsCreated.id);
+    const forkRow = (await gapsAdapter.discoverSessions()).find((row) => row.id === forked.id);
+    const fromMessage = await errorName(gapsAdapter.forkSession(gapsCreated.id, { messageId: 'any-message' }));
+    check('a fork is Grok\'s whole-session copy under a new id, offered for Drive, and a fork from one message is refused',
+      forked.id === '019f9d70-e38e-7591-9a24-74a06ad89490'
+        && forked.control?.drive.supported === true
+        && forkRow?.origin === undefined
+        && forkRow?.title === 'Renamed at rest'
+        && gapsFake.events().some((event) => event.kind === 'fork' && event.sourceSessionId === gapsCreated.id)
+        && fromMessage === 'NativeSessionUnresumableError',
+      JSON.stringify({ forked, forkRow, fromMessage }));
   }
 } finally {
   rmSync(root, { recursive: true, force: true });

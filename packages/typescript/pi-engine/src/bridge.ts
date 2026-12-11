@@ -50,7 +50,7 @@ import {
 } from '@cosyncing/adapter-api';
 // The bridge is Pi-specific, so it shares Pi's tool-result enrichment (diff/exitCode/path/truncation
 // → canonical chips) with the resume adapter — both paths enrich identically (shared-surface fix).
-import { enrichPiToolResult, piContextUsageMessage, piToolDisplayClass, piToolSemantic } from './implementation.ts';
+import { enrichPiToolResult, piCatalogContextWindow, piContextUsageMessage, piToolDisplayClass, piToolSemantic } from './implementation.ts';
 import { PI_DIALECT, type PiDialect } from './dialect.ts';
 import { normalizePiThinkingLevel as normalizeAnyPiThinkingLevel, piThinkingEfforts } from './thinking-levels.ts';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -212,6 +212,9 @@ function piModelOptionFromWire(model: any, currentEffort?: string): ModelOption 
     option.reasoningEfforts = efforts;
     if (currentEffort && efforts.some((e) => e.effort === currentEffort)) option.defaultReasoningEffort = currentEffort;
   }
+  // A bridge from before the window was relayed sends none; the option then carries none.
+  const contextWindow = piCatalogContextWindow(model);
+  if (contextWindow !== undefined) option.contextWindow = contextWindow;
   return option;
 }
 

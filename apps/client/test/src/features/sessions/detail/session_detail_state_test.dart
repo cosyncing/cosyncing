@@ -1082,6 +1082,122 @@ void main() {
       expect(telemetryState.messageEvents, hasLength(4));
     });
 
+    group('a reading without its own window', () {
+      const usedOnly = MessageWireEvent(
+        seq: 2,
+        message: AgentMessage(
+          type: AgentMessageType.metadataUpdate,
+          raw: {
+            'type': 'metadata-update',
+            'key': 'contextUsage',
+            'value': {'used': 50000},
+          },
+        ),
+      );
+      SessionDetailState stateWith({
+        required List<WireEvent> events,
+        String? modelID = 'model-a',
+      }) => SessionDetailState(
+        tool: 'opencode',
+        sessionId: 'session-window',
+        sessionInfo: SessionInfo(
+          id: 'session-window',
+          tool: 'opencode',
+          title: 'Window',
+          status: SessionStatus.idle,
+          attachMode: AttachMode.live,
+          currentModel: modelID == null
+              ? null
+              : SessionCurrentModel(providerID: 'p', modelID: modelID),
+        ),
+        events: events,
+      );
+      const catalog = OptionsWireEvent(
+        models: [
+          ModelOption(
+            providerID: 'p',
+            modelID: 'model-a',
+            label: 'A',
+            contextWindow: 200000,
+          ),
+          ModelOption(providerID: 'p', modelID: 'model-b', label: 'B'),
+        ],
+        agents: [],
+      );
+
+      test('is measured against the current model catalog window', () {
+        final telemetry = stateWith(
+          events: const [catalog, usedOnly],
+        ).telemetry;
+
+        expect(telemetry.contextPercent, closeTo(25, 0.001));
+        expect(telemetry.contextUsedTokens, 50000);
+        expect(telemetry.contextMaxTokens, 200000);
+      });
+
+      test('shows no meter when the current model states no window', () {
+        expect(
+          stateWith(
+            events: const [catalog, usedOnly],
+            modelID: 'model-b',
+          ).telemetry.hasContext,
+          isFalse,
+        );
+        expect(
+          stateWith(
+            events: const [catalog, usedOnly],
+            modelID: null,
+          ).telemetry.hasContext,
+          isFalse,
+        );
+        expect(
+          stateWith(events: const [usedOnly]).telemetry.hasContext,
+          isFalse,
+        );
+      });
+
+      test("keeps the adapter's own window over the catalog", () {
+        const paired = MessageWireEvent(
+          seq: 3,
+          message: AgentMessage(
+            type: AgentMessageType.metadataUpdate,
+            raw: {
+              'type': 'metadata-update',
+              'key': 'contextUsage',
+              'value': {'used': 50000, 'max': 100000},
+            },
+          ),
+        );
+        final telemetry = stateWith(
+          events: const [catalog, usedOnly, paired],
+        ).telemetry;
+
+        expect(telemetry.contextPercent, closeTo(50, 0.001));
+        expect(telemetry.contextMaxTokens, 100000);
+      });
+
+      test('replaces an earlier percentage instead of mixing with it', () {
+        const earlierPair = MessageWireEvent(
+          seq: 1,
+          message: AgentMessage(
+            type: AgentMessageType.metadataUpdate,
+            raw: {
+              'type': 'metadata-update',
+              'key': 'contextUsage',
+              'value': {'used': 90, 'max': 100},
+            },
+          ),
+        );
+        final telemetry = stateWith(
+          events: const [earlierPair, usedOnly],
+          modelID: 'model-b',
+        ).telemetry;
+
+        expect(telemetry.hasContext, isFalse);
+        expect(telemetry.contextUsedTokens, 50000);
+      });
+    });
+
     test('a run summary keeps its transcript row', () {
       const state = SessionDetailState(
         tool: 'claude',

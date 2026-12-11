@@ -417,6 +417,99 @@ check('the captured stopped turn keeps the answer text Grok stored before Stop',
     === 'PONG|DONE|1 is the multiplicative identity —|AGAIN|RESUMED',
   JSON.stringify(typed(captured, 'model-output')));
 
+// Grok 1.0.106, captured 2026-12-10 against a scripted model and scrubbed into
+// fixtures/grok-1.0.106 from the capture runs `cap-106-content` and `cap-106`. content.updates.jsonl is
+// six prompts sent over ACP: text + image, text + resource_link, text + embedded resource, an image
+// with no text block, an empty text block + image, and text + image + resource_link.
+// image-dropped.updates.jsonl is the same with a 16x16 image, which Grok refuses to pass on.
+const fixture106 = (name: string) => readFileSync(join(import.meta.dir, 'fixtures', 'grok-1.0.106', name), 'utf8')
+  .split('\n')
+  .filter((line) => line.trim())
+  .map((line, lineIndex) => ({ record: JSON.parse(line) as GrokUpdateRecord, lineIndex, offset: lineIndex * 1_000, length: line.length + 1 }));
+const contentId = '01a25f41-0097-7942-ab6c-08ec991bcfdc';
+const contentEntries = fixture106('content.updates.jsonl');
+const contentTraces: string[] = [];
+const content = mapGrokTranscript(contentId, contentEntries, (event) => contentTraces.push(`${event.op}:${event.detail}`));
+const contentUsers = typed(content, 'user-message');
+const contentRuns = typed(content, 'run-summary');
+const attachmentBodies = typed(content, 'event')
+  .filter((event) => (event.payload as { source?: unknown } | undefined)?.source === 'Grok attachment')
+  .map((event) => String((event.payload as { body?: unknown }).body));
+check('each prompt with a text block is one row, its images counted on it, and its attachment chunks open no turn',
+  contentTraces.length === 0
+    && contentUsers.map((row) => `${row.text}:${row.imageCount ?? 0}`).join('|')
+      === 'CONTENT_A describe the attachments:1|CONTENT_B read the linked file:0|CONTENT_C use the embedded file:0|:1|CONTENT_D two attachments:1'
+    && contentRuns.length === 6
+    && contentUsers.every((row) => contentRuns.some((run) => run.userMessageKey === row.key && run.turnId === row.turnId)),
+  JSON.stringify({ contentTraces, users: contentUsers, runs: contentRuns.map((run) => [run.turnId, run.userMessageKey]) }));
+check('a linked or embedded file is shown as named context, never as a user row',
+  attachmentBodies.length === 4
+    && attachmentBodies.filter((body) => body.startsWith('Attached file: notes-link.txt\nType: text/plain\nLocation: file:///workspace/capture/notes-link.txt')).length === 2
+    && attachmentBodies.some((body) => body.startsWith('Attached file: embedded.txt'))
+    && attachmentBodies.includes('Attached image'),
+  JSON.stringify(attachmentBodies));
+check('an image sent with no text block, which Grok stores without one, is shown as context and its turn still ends',
+  contentRuns.filter((run) => run.userMessageKey === undefined).length === 1,
+  JSON.stringify(contentRuns.map((run) => run.userMessageKey ?? null)));
+const imageChunk = contentEntries.find((entry) =>
+  (entry.record.params as { update?: { content?: { type?: unknown } } }).update?.content?.type === 'image')!;
+check('a live image chunk alone publishes nothing: its prompt row carries the count',
+  mapGrokUpdate(imageChunk.record, { sessionId: contentId, lineIndex: imageChunk.lineIndex }).length === 0);
+const dropped = mapGrokTranscript('01a25f40-3a97-7e63-a694-1f5388fde7a8', fixture106('image-dropped.updates.jsonl'));
+check('Grok\'s note that it did not pass an image on is a notice with its own words, and the image still counts on its row',
+  typed(dropped, 'notice').length === 2
+    && typed(dropped, 'notice').every((notice) => notice.message === 'Image 1 was dropped before send: too small (16×16 = 256 px); images must have at least 512 total pixels.')
+    && typed(dropped, 'user-message')[0]?.imageCount === 1,
+  JSON.stringify({ notices: typed(dropped, 'notice'), users: typed(dropped, 'user-message') }));
+
+// todo.updates.jsonl: one turn whose model called todo_write with two todos (1.0.106, 2026-12-10).
+const todoId = '01a25f41-d63a-7db0-ace5-4404f6c41dea';
+const todo = mapGrokTranscript(todoId, fixture106('todo.updates.jsonl'));
+const plans = typed(todo, 'task-list-state');
+check('the plan todo_write stores is the session\'s task list, with Grok\'s statuses and priorities',
+  plans.length === 1
+    && plans[0]?.key === `grok:${todoId}:plan`
+    && plans[0]?.status === 'running'
+    && plans[0]?.source === 'native'
+    && plans[0]?.sourceTool === 'todo_write'
+    && JSON.stringify(plans[0]?.items) === JSON.stringify([
+      { id: '0', title: 'First step', status: 'in-progress', priority: 'normal' },
+      { id: '1', title: 'Second step', status: 'open', priority: 'normal' },
+    ])
+    && typed(todo, 'event').length === 0,
+  JSON.stringify({ plans, events: typed(todo, 'event') }));
+const planOf = (entries: unknown[]) => mapGrokUpdate({
+  method: 'session/update',
+  params: { sessionId: todoId, update: { sessionUpdate: 'plan', entries } },
+}, { sessionId: todoId, lineIndex: 0 });
+const settledPlan = typed(planOf([
+  { content: 'First step', priority: 'high', status: 'completed' },
+  { content: 'Second step', priority: 'low', status: 'cancelled' },
+]), 'task-list-state')[0];
+const emptied = typed(planOf([]), 'task-list-state')[0];
+check('a plan with every todo settled is done, and an emptied plan clears the panel',
+  settledPlan?.status === 'done'
+    && settledPlan.items.map((item) => `${item.status}:${item.priority}`).join() === 'done:high,cancelled:low'
+    && emptied?.status === 'cleared' && emptied.items.length === 0,
+  JSON.stringify({ settledPlan, emptied }));
+
+// subagent.updates.jsonl: one turn that spawned a foreground subagent (1.0.106, 2026-12-10).
+const subagentRun = mapGrokTranscript('01a25f43-6311-7f23-82e7-2ad5d268d4d1', fixture106('subagent.updates.jsonl'));
+const subagentCards = typed(subagentRun, 'agent-activity');
+check('a subagent card is named by the description the model gave it, and keeps that name when it finishes',
+  subagentCards.length === 2
+    && subagentCards.every((card) => card.key === 'agent:01a25f43-63aa-7b60-a6fa-a6a236fb483a'
+      && card.title === 'Child probe' && card.subtitle === 'general-purpose')
+    && subagentCards[0]?.status === 'running'
+    && subagentCards[1]?.status === 'done' && subagentCards[1]?.elapsedMs === 112 && subagentCards[1]?.toolCalls === 0,
+  JSON.stringify(subagentCards));
+const finishedAlone = typed(mapGrokUpdate(fixture106('subagent.updates.jsonl')
+  .find((entry) => (entry.record.params as { update?: { sessionUpdate?: unknown } }).update?.sessionUpdate === 'subagent_finished')!.record,
+{ sessionId: '01a25f43-6311-7f23-82e7-2ad5d268d4d1', lineIndex: 0 }), 'agent-activity')[0];
+check('a subagent_finished read without its spawn falls back to the child id',
+  finishedAlone?.title === 'Grok subagent 01a25f43-63aa-7b60-a6fa-a6a236fb483a' && finishedAlone.status === 'done',
+  JSON.stringify(finishedAlone));
+
 const failed = results.filter((result) => !result.ok).length;
 console.log(`\n${results.length - failed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

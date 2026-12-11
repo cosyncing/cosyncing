@@ -50,7 +50,7 @@ export const grokProfile: ConformanceProfile = {
     supportsLiveAttach: false,
     supportsCrossClientDriveSharing: true,
     supportsNativeArtifact: false,
-    supportsNativeFileInput: false,
+    supportsNativeFileInput: true,
     supportsModelSwitch: true,
     permissionGranularity: 'per-tool',
   },

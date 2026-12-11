@@ -5,7 +5,7 @@
  * The posture rests on the write set being closed by construction rather than
  * by convention, so the first block asserts it structurally — over both class
  * surfaces and over the source text — rather than by "we did not call it": the
- * shared HTTP door names only GET, the one write door exposes exactly ten
+ * shared HTTP door names only GET, the one write door exposes exactly eleven
  * named POST operations with no generic post, no other adapter source names a
  * mutating verb, and the socket's frame set excludes every mutating frame. The
  * rest asserts the gate fails CLOSED: no live server, several live servers, an
@@ -64,8 +64,10 @@ import {
   mapKimiBackgroundTask,
   mapKimiCreatedSession,
   mapKimiMessagePage,
+  mapKimiModelCatalog,
   mapKimiQuestionRequest,
   mapKimiSessionPage,
+  mapKimiSessionStatus,
   mapKimiTurnFailure,
   mapKimiWorkChanged,
   type KimiMappedRow,
@@ -157,7 +159,7 @@ function boundMeta(extra: Record<string, unknown> = {}): Record<string, unknown>
 
   // `drive-http.ts` is deliberately NOT in this list — it is the one file
   // allowed to name POST. Every other source, including the drive CONNECTION,
-  // must reach a write only by calling one of that file's ten named methods.
+  // must reach a write only by calling one of that file's eleven named methods.
   const adapterSources = [
     'index.ts', 'implementation.ts', 'observe.ts', 'mapping.ts', 'diagnostics.ts',
     'drive.ts', 'usage.ts', 'timing.ts', 'server.ts', 'kap.ts',
@@ -172,9 +174,9 @@ function boundMeta(extra: Record<string, unknown> = {}): Record<string, unknown>
   // ── The write door, allowlisted by construction ──────────────────────────
   //
   // The mirror of the read door's proof. `KimiDriveHttp` can write, so what has
-  // to be provable is that the set of writes is CLOSED: ten named operations,
+  // to be provable is that the set of writes is CLOSED: eleven named operations,
   // no generic `post(path, body)`, and no other exported way to reach the
-  // transport. An eleventh write must cost an eleventh method, in review.
+  // transport. A twelfth write must cost a twelfth method, in review.
   {
     const surface = new Set<string>();
     for (
@@ -189,9 +191,9 @@ function boundMeta(extra: Record<string, unknown> = {}): Record<string, unknown>
     const expected = [
       'abortSession', 'activateSkill', 'answerQuestion', 'controlGoal',
       'createSession', 'dismissQuestion', 'renameSession', 'resolveApproval',
-      'submitPrompt', 'uploadFile',
+      'setPlanMode', 'submitPrompt', 'uploadFile',
     ];
-    check('the write door exposes exactly the ten allowlisted operations',
+    check('the write door exposes exactly the eleven allowlisted operations',
       [...surface].sort().join(',') === expected.join(','),
       [...surface].sort().join(','));
 
@@ -1989,6 +1991,19 @@ const kapTaskFrames = (key: string): KapFrameRow[] => {
   if (!frames) throw new Error(`the 2.7.2 task fixture has no ws.${key}`);
   return frames;
 };
+/**
+ * Mode switching on a real Kimi Code 2.9.1 server (fixtures/kimi-modes.json,
+ * the `kap` half): plan mode switched on and off through the profile route,
+ * whose answers carry the agent state, and the model catalog.
+ */
+const KAP_MODES = (await Bun.file(new URL('./fixtures/kimi-modes.json', import.meta.url)).json() as {
+  kap: { kimiVersion: string; rest: Record<string, KapExchange | undefined> };
+}).kap;
+const kapModesExchange = (key: string): KapExchange => {
+  const entry = KAP_MODES.rest[key];
+  if (!entry) throw new Error(`the mode fixture has no kap.rest.${key}`);
+  return entry;
+};
 const KAP_BGSHELL = kapTaskSession('bgshell');
 const KAP_BGFAIL = kapTaskSession('bgfail');
 const KAP_AGENTFG = kapTaskSession('agentfg');
@@ -2096,7 +2111,15 @@ const kapServer = Bun.serve({
         if (sessionId === KAP_PLAN_ONE && tail?.startsWith('interactions/')) return kapTaskServe('planOneOptionRespond');
         if (sessionId === KAP_PLAN_REJECT && tail?.startsWith('interactions/')) return kapTaskServe('planRejectRespond');
         if (tail === 'prompts') return kapServe(sessionId === KAP_LOCKED ? 'promptWhileLocked' : 'submitPrompt');
-        if (tail === 'profile') return kapServe(sessionId === KAP_LOCKED ? 'renameWhileLocked' : 'rename');
+        if (tail === 'profile') {
+          // A plan-mode switch gets the 2.9.1 server's own answer to that switch.
+          const planMode = (body as { agent_config?: { plan_mode?: unknown } } | undefined)?.agent_config?.plan_mode;
+          if (typeof planMode === 'boolean') {
+            const exchange = kapModesExchange(planMode ? 'profilePlanOn' : 'profilePlanOff');
+            return Response.json(exchange.response, { status: exchange.httpStatus });
+          }
+          return kapServe(sessionId === KAP_LOCKED ? 'renameWhileLocked' : 'rename');
+        }
         if (tail?.startsWith('interactions/')) {
           const answer = body as { kind?: unknown; decision?: unknown; dismissed?: unknown } | undefined;
           if (answer?.kind === 'approval') return kapServe(answer.decision === 'rejected' ? 'approvalReject' : 'approvalApprove');
@@ -2220,6 +2243,11 @@ try {
       && kapModels[0]?.label === 'Qwen 3.8 Flash Next'
       && (kapModels[0]?.reasoningEfforts ?? []).map((effort) => effort.effort).join(',') === 'low,medium,high',
     JSON.stringify(kapModels));
+  check('...and each option carries the window the catalog states for it (`max_context_size`)',
+    kapModels[0]?.contextWindow === 262_144, JSON.stringify(kapModels[0]));
+  const laterCatalog = mapKimiModelCatalog(kapModesExchange('models').response.data);
+  check('...which the 2.9.1 catalog still states the same way',
+    laterCatalog.length === 1 && laterCatalog[0]?.contextWindow === 262_144, JSON.stringify(laterCatalog));
 
   const kapPosts = () => kapRequests.filter((entry) => entry.method === 'POST');
   const renamed = await kapAdapter.renameSession(KAP_LIVE, 'kap live');
@@ -2596,6 +2624,16 @@ try {
     isKimiWriteError(lockedPrompt) && lockedPrompt.code === KIMI_SESSION_LOCKED_CODE
       && /in use by another Kimi Code/.test(lockedPrompt.message),
     String(lockedPrompt));
+  for (const on of [true, false]) {
+    const captured = kapModesExchange(on ? 'profilePlanOn' : 'profilePlanOff');
+    const switched = await kapDoor.setPlanMode(KAP_LIVE, { agent_config: { plan_mode: on } });
+    check(`plan mode ${on ? 'on' : 'off'} posts the captured body to the profile route, and 2.9.1 answers with the agent in that mode`,
+      lastPost()?.path === `/api/v1/sessions/${KAP_LIVE}/profile`
+        && JSON.stringify(lastPost()?.body) === JSON.stringify(captured.body)
+        && switched.code === 0
+        && (switched.data as { agent?: { plan_mode?: unknown } }).agent?.plan_mode === on,
+      `${lastPost()?.path} ${JSON.stringify(lastPost()?.body)} ${JSON.stringify(switched.data)}`);
+  }
   // NEGATIVE CONTROL: the 0.x door is unchanged, and 2.7.2 refuses its stop.
   const legacyStop = await new KimiDriveHttp({ baseUrl: kapBaseUrl, token: 'fixture-token' }).abortSession(KAP_LIVE)
     .then(() => undefined, (error: unknown) => error);
@@ -2985,6 +3023,25 @@ try {
       livePlan?.detail === planCard?.detail
         && kapPayloads(planEvents, 'event.approval.resolved')[0]?.decision === 'approved',
       JSON.stringify(planEvents.map((frame) => frame.type)));
+    // Plan mode as the server reports it, on the `agent` frame: the mode
+    // picker reads a session in plan mode as `plan`, and the approval mode
+    // again once the approved plan has ended plan mode (captured: the frames
+    // go false, true while the plan is written and reviewed, then false).
+    const planFrames = kapTaskFrames('plan');
+    const enteredAt = planFrames.findIndex((row) => row.frame?.type === 'agent' && row.frame.plan_mode === true);
+    const pickerModeAfter = async (frames: KapFrameRow[]): Promise<unknown> => {
+      kapReplay(hub, frames, KAP_PLAN);
+      const status = await kapHttp.getJson<unknown>(`/api/v1/sessions/${KAP_PLAN}/status`);
+      const info = status.ok
+        ? mapKimiSessionStatus(status.data).find((message) => message.type === 'metadata-update' && message.key === 'sessionInfo')
+        : undefined;
+      return (info as { value?: { currentMode?: unknown } } | undefined)?.value?.currentMode;
+    };
+    const whilePlanning = await pickerModeAfter(planFrames.slice(0, enteredAt + 1));
+    const afterApproval = await pickerModeAfter(planFrames);
+    check('a KAP session in plan mode reads as `plan` on the mode picker, and as its approval mode once the approved plan ends it',
+      enteredAt > 0 && whilePlanning === 'plan' && afterApproval === 'manual',
+      `entered@${enteredAt} while=${String(whilePlanning)} after=${String(afterApproval)}`);
     const rejectEvents = kapEvents(kapReplay(hub, kapTaskFrames('planReject'), KAP_PLAN_REJECT).received);
     check('...and a rejected one resolves as rejected',
       kapPayloads(rejectEvents, 'event.approval.resolved')[0]?.decision === 'rejected',

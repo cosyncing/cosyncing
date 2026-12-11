@@ -2,6 +2,7 @@ import { compareSemanticVersions, ControlRefusedError, SessionCreateTemporarilyU
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BindingResolver, V2Binding } from '../binding.ts';
+import { boundedLineage } from '../lineage.ts';
 import { attachedV2TuiSessions, v2TuiPresenceSupported, TUI_PRESENCE_WATCH_MS } from '../tui-presence.ts';
 import { OpenCodeV2Connection } from './connection.ts';
 import { JOB_EVENT_MINIMUM_VERSION, JOB_LIST_MINIMUM_VERSION } from './jobs.ts';
@@ -380,6 +381,8 @@ export class OpenCodeV2Backend {
     const migration = await this.transport!.json('/api/experimental/migration/v1', { signal: options?.signal });
     if (!['required', 'running', 'completed', 'error'].includes(migration?.status)) throw new V2Error('invalid-response');
     const rows: SessionInfo[] = [];
+    // Subagent rows wait for the whole listing: only then is it known which parents are listed.
+    const subagents: SessionInfo[] = [];
     const cursors = new Set<string>();
     let cursor: string | undefined;
     let complete = false;
@@ -397,7 +400,7 @@ export class OpenCodeV2Backend {
         for (const listener of this.importWatchers.get(item.id) ?? []) listener();
         const info = this.info(item);
         if (options?.updatedAfter !== undefined && info.status === 'idle' && (info.updatedAt ?? 0) < options.updatedAfter) continue;
-        rows.push(info);
+        (info.parentThreadId ? subagents : rows).push(info);
       }
       options?.onPartialRows?.(rows);
       cursor = value.cursor?.next;
@@ -416,7 +419,11 @@ export class OpenCodeV2Backend {
         control: { drive: { supported: false, state: 'observing', reason: 'This session has not yet been imported by OpenCode.' }, terminalSync: { supported: false, syncAvailable: false, active: false } },
       });
     }
-    return rows;
+    return boundedLineage([...rows, ...subagents], {
+      id: (row) => row.id,
+      parent: (row) => row.parentThreadId,
+      updated: (row) => row.updatedAt ?? row.createdAt ?? 0,
+    });
   }
 
   async getSession(id: string): Promise<Native> {

@@ -1,0 +1,22 @@
+{
+  "info": {
+    "id": "01a25f43-63aa-7b60-a6fa-a6a236fb483a",
+    "cwd": "/workspace/capture"
+  },
+  "agent_id": "01a25f43-63aa-7b60-a6fa-a6a236fb483a",
+  "attempt_id": "at1.00000000000000000000000000000002",
+  "session_summary": "CHILDTASK reply with CHILD_DONE only",
+  "created_at": "2026-12-10T09:23:01.687820457Z",
+  "updated_at": "2026-12-10T09:23:01.794359693Z",
+  "num_messages": 3,
+  "num_chat_messages": 3,
+  "current_model_id": "fixture",
+  "next_trace_turn": 1,
+  "chat_format_version": 1,
+  "session_kind": "subagent",
+  "grok_home": "/capture/grok-home",
+  "last_active_at": "2026-12-10T09:23:01.794359693Z",
+  "generated_title": "CHILDTASK reply with CHILD_DONE only",
+  "agent_name": "general-purpose",
+  "sandbox_profile": "off"
+}

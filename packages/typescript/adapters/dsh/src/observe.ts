@@ -52,7 +52,9 @@ import { DshDriver, dshModelOptions, type DshImageLimits } from './drive.ts';
 import { DshLegacySessionChannel, type DshHistoryPage, type DshSessionChannel } from './protocol.ts';
 import {
   createDshMapState,
+  dshFileCount,
   dshImageCount,
+  dshUserFileArtifacts,
   dshUserImageArtifacts,
   dshMessageKey,
   dshProjectionMessages,
@@ -396,7 +398,9 @@ export class DshSessionConnection implements SessionConnection {
         const id = typeof message.id === 'string' ? message.id : undefined;
         const text = dshQueueText(message.content);
         const imageCount = dshImageCount(message.content);
-        if (id && (text || imageCount)) rows.push({ type: 'user-message', key: dshMessageKey(this.info.id, id), text, queued: true, ...(imageCount ? { imageCount } : {}) });
+        const fileCount = dshFileCount(message.content);
+        if (id && (text || imageCount || fileCount)) rows.push({ type: 'user-message', key: dshMessageKey(this.info.id, id), text, queued: true, ...(imageCount ? { imageCount } : {}) });
+        rows.push(...dshUserFileArtifacts(message.content, id, this.info.id));
         if (imageCount) rows.push(...await this.imageArtifacts({ type: 'user/message', data: message }, imageBudget));
       }
     }
@@ -1243,7 +1247,11 @@ export class DshSessionConnection implements SessionConnection {
       const source = message.source as { kind?: string } | undefined;
       const text = dshQueueText(message.content); const id = typeof message.id === 'string' ? message.id : undefined;
       const imageCount = dshImageCount(message.content);
-      if (live && source?.kind === 'user' && (text || imageCount) && id) this.deliver({ type: 'user-message', key: dshMessageKey(this.info.id, id), text, queued: true, ...(imageCount ? { imageCount } : {}) });
+      const fileCount = dshFileCount(message.content);
+      if (live && source?.kind === 'user' && (text || imageCount || fileCount) && id) {
+        this.deliver({ type: 'user-message', key: dshMessageKey(this.info.id, id), text, queued: true, ...(imageCount ? { imageCount } : {}) });
+        for (const file of dshUserFileArtifacts(message.content, id, this.info.id)) this.deliver(file);
+      }
       if (live && imageCount && source?.kind === 'user') {
         const epoch = this.imageEpoch;
         void this.imageArtifacts({ type: 'user/message', data: message }).then((rows) => {

@@ -277,7 +277,7 @@
  *   | `--effort` on the wire      | unsupported       | a real flag, deliberately unused: every catalog id is already an effort variant and the binary rejects `--model <variant> --effort <same>` |
  *   | slash commands              | unsupported       | upstream: `/x` is "unavailable with `--input-format stream-json`" — so `listCommands` stays absent under drive |
  *   | `exportTranscript`          | SUPPORTED (P2f)   | no export subcommand exists, so the export IS the JSONL re-emitted as one JSON document, through the same bounded reader history uses |
- *   | `sendFile` / attachments    | unsupported       | `.user_uploaded/` is EMPTY on every conversation, so the echo shape is entirely unmeasured; CAPTURE C6. kimi round 1 shipped a fixture asserting a shape the server cannot produce — that is the trap this refuses to repeat |
+ *   | `sendFile` / attachments    | unsupported       | the stream-json input a Drive writes takes `text` blocks only and passes `@` mentions through as text (MEASURED 1.5.27); agy attaches only in its terminal UI and in `agy acp`, which this adapter does not drive — see Q13 |
  *   | rename                      | unsupported       | no rename surface; `title` is empty on all 32 rows |
  *   | fork / clone                | unsupported       | the binary references a fork path but no flag exposes it |
  *   | a task that is RUNNING NOW  | unsupported       | a settlement proves a task ENDED; its absence proves only that this transcript recorded no ending, which after a crash looks identical. The ledger says `in-progress`, which is the honest word |
@@ -300,15 +300,37 @@
  *   that discovers can always open. Requiring a summaries row there — which is
  *   what P0 did — would have listed 12 supplementary rows and refused all of them.
  *
- * Q13 — ATTACHMENT ECHO.
- *   UNMEASURED, and blocked on CAPTURE C6 DELIBERATELY. `.user_uploaded/` exists
- *   on every conversation and is empty on every one, so no echo shape has ever
- *   been observed. `supportsNativeFileInput: false` is an honest no, not a guess.
- *   When the capture lands, the shape is already fixed by decisions made
- *   elsewhere (reflection §12): the echoed artifact carries
- *   `file-artifact.userMessageKey` pointing at its owning user row, and an
- *   attachment-only prompt still emits an empty-text `user-message` for it to
- *   point at.
+ * Q13 — ATTACHMENTS.  [MEASURED 2026-12-10 / 1.5.27, scratch home, no sign-in]
+ *   The surface a Drive writes to has NO attachment input, so
+ *   `supportsNativeFileInput` is false and the broker refuses an attachment
+ *   prompt before it reaches this adapter.
+ *   - The stream-json input takes `content` as a string or a list of blocks,
+ *     and every block must be `text`: an `image`, `image_url` or `file` block
+ *     fails the whole run — `stream input content block type "image" is not
+ *     supported (only "text")`, exit 1 — before any model request is made.
+ *   - `@red.png`, `@[red.png]` and `@/abs/red.png` in a stream-json or `-p`
+ *     prompt reach the model verbatim as text: no expansion, no image part on
+ *     the model request, nothing written to `.user_uploaded/`.
+ *   - No flag takes a file; `--help` lists none.
+ *   agy DOES attach in two places this adapter does not drive: its interactive
+ *   terminal UI (paste or drag an image in) and its ACP server, `agy acp`,
+ *   whose `initialize` advertises `promptCapabilities: {image, audio,
+ *   embeddedContext}`. Measured through `agy acp`, the echo is: the image is
+ *   copied byte for byte to `brain/<id>/.user_uploaded/uploaded_media_<ms>.<ext>`,
+ *   the `USER_INPUT` row gains `media: [{mime_type, uri}]` naming that copy, and
+ *   its ADDITIONAL_METADATA adds "The user has uploaded N image(s):" with the
+ *   path. An embedded text resource becomes an `@[<path> (editor contents)]`
+ *   mention whose text is inlined in ADDITIONAL_METADATA; a resource link
+ *   becomes a bare `@[<path>]` mention the agent reads itself. Sending files from
+ *   the app would therefore mean driving `agy acp` instead of the stream-json
+ *   child — a different Drive, not a flag on this one.
+ *   Replay of such a row today: the bubble is the user's words, agy's upload
+ *   note arrives with the row's stripped metadata as context, and no
+ *   `file-artifact` is emitted for the `media` entry. If an attachment input is
+ *   ever wired, the mapping is already fixed (reflection §12): the echoed
+ *   artifact carries `file-artifact.userMessageKey` pointing at its owning user
+ *   row, and an attachment-only prompt still emits an empty-text `user-message`
+ *   for it to point at.
  *
  * Q14 — CAN ONE DRIVE CONNECTION SERVE TWO SOCKETS?
  *   Yes — `supportsCrossClientDriveSharing: true`, declared explicitly below with
@@ -500,9 +522,11 @@ export const AGY_CAPABILITIES: AgentCapabilities = {
    * existing gap, not a precedent.
    */
   supportsCrossClientDriveSharing: true,
-  // No measured artifact signal. `.user_uploaded/` is empty on every conversation.
+  // No measured artifact signal. `.user_uploaded/` holds what the USER attached
+  // (Q13), never something the agent produced.
   supportsNativeArtifact: false,
-  // Q13: an honest no until CAPTURE C6 measures the echo shape.
+  // Q13: the stream-json input a Drive writes takes text blocks only (MEASURED
+  // 1.5.27); agy attaches only in its terminal UI and `agy acp`.
   supportsNativeFileInput: false,
   // P1 relaunches with `--model`; observe ignores it.
   supportsModelSwitch: true,

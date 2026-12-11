@@ -81,6 +81,8 @@ export interface FakePiModel {
   thinkingLevelMap?: Record<string, string | null>;
   /** omp: the efforts the model lists (`thinking.efforts`). */
   efforts?: string[];
+  /** The Model object's `contextWindow` (Pi 1.6.0 and omp 19.1.0 list one per model, captured). */
+  contextWindow?: number;
 }
 
 export interface FakePiConfig {
@@ -326,6 +328,7 @@ function runFakePi(): void {
     reasoning: entry?.reasoning === true,
     ...(dialect === 'pi' && entry?.thinkingLevelMap ? { thinkingLevelMap: entry.thinkingLevelMap } : {}),
     ...(dialect === 'omp' && entry?.efforts ? { thinking: { mode: 'effort', efforts: entry.efforts, requiresEffort: true } } : {}),
+    ...(entry?.contextWindow !== undefined ? { contextWindow: entry.contextWindow } : {}),
   });
   const currentEntry = (): FakePiModel | undefined =>
     config.models.find((candidate) => candidate.provider === model.provider && candidate.id === model.id);

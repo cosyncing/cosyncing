@@ -1,6 +1,7 @@
+import { statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { basename } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import {
   AcpClient,
   AcpRpcError,
@@ -16,6 +17,7 @@ import type {
   AgentMessage,
   CommandInput,
   CommandResult,
+  FileInput,
   HistoryQuery,
   ModeOption,
   ModelOption,
@@ -24,7 +26,12 @@ import type {
   SessionInfo,
   SlashCommand,
 } from '@cosyncing/adapter-api';
-import { CONTEXT_INJECTION_EVENT, ControlRefusedError, boundContextBody } from '@cosyncing/adapter-api';
+import {
+  CONTEXT_INJECTION_EVENT,
+  ControlRefusedError,
+  PRODUCT_IDENTITY,
+  boundContextBody,
+} from '@cosyncing/adapter-api';
 import {
   boundedReasonixToolPayload,
   isReasonixHumanUserRecord,
@@ -57,7 +64,9 @@ export interface ReasonixAcpTransport {
   sessionCancel(sessionId: string): void;
   listModels?(): Promise<ModelOption[]>;
   listModes?(): Promise<ModeOption[]>;
-  configureModel?(selection: PromptInput['model']): Promise<void>;
+  /** Resolves the native model value once `session/set_config_option` confirmed the selection
+   *  (and its effort), with `changed` false when Reasonix already ran it. */
+  configureModel?(selection: PromptInput['model']): Promise<{ value: string; changed: boolean } | undefined>;
   /** Resolves `true` only when `session/set_config_option` changed the mode and its answer
    *  confirmed the requested one; a mode Reasonix already reports changes nothing. */
   configureMode?(mode: string | undefined): Promise<boolean | void>;
@@ -69,8 +78,16 @@ export interface ReasonixDriveOpenOptions extends Omit<ReasonixObserveOptions, '
   env?: NodeJS.ProcessEnv;
   model?: string;
   permissionMode?: ReasonixApprovalMode;
+  /**
+   * Start the child with `--permission-mode yolo` (2.61.0 only): the ceiling under which Reasonix
+   * offers all five tool-approval postures. A new session then starts at the ceiling, so create
+   * sets `ask` (or the requested mode) before anything runs.
+   */
+  approvalCeiling?: boolean;
   requestTimeoutMs?: number;
   onClose?: (connection: ReasonixDriveConnection) => void;
+  /** A model, effort or mode change Reasonix confirmed: the session's catalogs changed. */
+  onCatalogChange?: () => void;
   pendingCreate?: {
     cwd: string;
     model?: string;
@@ -134,9 +151,27 @@ function matchesSentPromptExactly(nativeText: string | undefined, sentText: stri
   return false;
 }
 
+/**
+ * 1.25.2 resolves a `/<skill> <args>` prompt before it stores it, so the durable `raw_content` is
+ * the rendered skill, not the line sent (upstream 1.25.2 `resolveSlashPrompt` and `skill.Render`;
+ * measured 2026-12-10: `/explore CAP_LOCATE …` stored as `# Skill: explore\n> …\n\nArguments:
+ * CAP_LOCATE …`). The render starts with the skill's name and ends with the arguments line, so
+ * both are checked; the body between them is the skill's own text. 2.61.0 stores the line as sent.
+ */
+function matchesRenderedSkill(nativeText: string, sentText: string): boolean {
+  const command = /^\/([^\s/]+)(?: (\S[^\n]*))?$/u.exec(sentText);
+  if (!command) return false;
+  const [, name, args] = command;
+  if (!nativeText.startsWith(`# Skill: ${name!}\n`)) return false;
+  return args === undefined
+    ? !nativeText.includes('\n\nArguments: ')
+    : nativeText.endsWith(`\n\nArguments: ${args}`);
+}
+
 export function isReasonixDurablePromptEcho(nativeText: string | undefined, sentText: string): boolean {
   if (matchesSentPromptExactly(nativeText, sentText)) return true;
   if (nativeText === undefined) return false;
+  if (matchesRenderedSkill(nativeText, sentText)) return true;
   const withoutRoute = nativeText.replace(REASONIX_CAPABILITY_ROUTE_PREFIX, '');
   if (withoutRoute === nativeText) return false;
   return matchesSentPromptExactly(withoutRoute, sentText);
@@ -263,10 +298,14 @@ function reasonixConfigCatalog(
       }
     }
   }
+  // Reasonix offers the effort option only for a model that has effort levels, so an answer that
+  // carries the model option but no effort option means the running model has none: keep no stale
+  // levels from the model it ran before.
+  const answeredModel = catalog.modelConfigId !== undefined;
   if (catalog.models.length === 0 && fallback) catalog.models = fallback.models;
   if (!catalog.modelConfigId && fallback) catalog.modelConfigId = fallback.modelConfigId;
   if (!catalog.currentModel && fallback) catalog.currentModel = fallback.currentModel;
-  if (catalog.efforts.length === 0 && fallback) {
+  if (catalog.efforts.length === 0 && fallback && !answeredModel) {
     catalog.efforts = fallback.efforts;
     catalog.effortConfigId = fallback.effortConfigId;
     catalog.currentEffort = fallback.currentEffort;
@@ -276,22 +315,128 @@ function reasonixConfigCatalog(
     catalog.modeConfigId = fallback.modeConfigId;
     catalog.currentMode = fallback.currentMode;
   }
-  if (catalog.efforts.length > 0) {
-    const reasoningEfforts = catalog.efforts.map((entry) => ({
-      effort: entry.value,
-      label: entry.label,
-      ...(entry.description ? { description: entry.description } : {}),
-    }));
-    catalog.models = catalog.models.map((entry) => ({
+  // The levels belong to the model running now; another model's are unknown until it runs.
+  const reasoningEfforts = catalog.efforts.map((entry) => ({
+    effort: entry.value,
+    label: entry.label,
+    ...(entry.description ? { description: entry.description } : {}),
+  }));
+  catalog.models = catalog.models.map((entry) => {
+    const { reasoningEfforts: _previous, defaultReasoningEffort: _previousDefault, ...option } = entry.option;
+    return {
       ...entry,
-      option: {
-        ...entry.option,
-        reasoningEfforts,
-        ...(catalog.currentEffort ? { defaultReasoningEffort: catalog.currentEffort } : {}),
-      },
-    }));
-  }
+      option: entry.value === catalog.currentModel && reasoningEfforts.length > 0
+        ? {
+            ...option,
+            reasoningEfforts: reasoningEfforts.map((effort) => ({ ...effort })),
+            ...(catalog.currentEffort ? { defaultReasoningEffort: catalog.currentEffort } : {}),
+          }
+        : option,
+    };
+  });
   return catalog;
+}
+
+/** The universal grouping of a Reasonix tool-approval posture. */
+export function reasonixModeCategory(mode: ReasonixApprovalMode): NonNullable<ModeOption['category']> {
+  if (mode === 'ask') return 'ask-permission';
+  if (mode === 'auto') return 'approve-for-me';
+  if (mode === 'yolo') return 'full-access';
+  // `readOnly` refuses every call that is not a read; `dontAsk` refuses gated calls instead of asking.
+  return 'custom';
+}
+
+/** The argv of a Drive child: contract point 21 adds the 2.61.0 approval ceiling. */
+function reasonixAcpArgs(model: string | undefined, approvalCeiling: boolean | undefined): string[] {
+  return [
+    'acp',
+    ...(model ? ['--model', model] : []),
+    ...(approvalCeiling ? ['--permission-mode', 'yolo'] : []),
+    '--workspace-only',
+  ];
+}
+
+/** One child's config state; both transports apply `session/set_config_option` through it. */
+interface ReasonixConfigState {
+  catalog: ReasonixConfigCatalog;
+}
+
+function reasonixModeOptions(state: ReasonixConfigState): ModeOption[] {
+  return state.catalog.modes.map((entry) => ({ ...entry, category: reasonixModeCategory(entry.value) }));
+}
+
+function reasonixModelOptions(state: ReasonixConfigState): ModelOption[] {
+  return state.catalog.models.map((entry) => ({
+    ...entry.option,
+    ...(entry.option.reasoningEfforts
+      ? { reasoningEfforts: entry.option.reasoningEfforts.map((effort) => ({ ...effort })) }
+      : {}),
+  }));
+}
+
+async function setReasonixConfig(
+  client: AcpClient,
+  sessionId: string,
+  state: ReasonixConfigState,
+  configId: string,
+  value: string,
+): Promise<void> {
+  const result = await client.sessionSetConfigOption({ sessionId, configId, value });
+  state.catalog = reasonixConfigCatalog(result.configOptions, undefined, state.catalog);
+}
+
+async function configureReasonixMode(
+  client: AcpClient,
+  sessionId: string,
+  state: ReasonixConfigState,
+  value: string | undefined,
+): Promise<boolean> {
+  if (value === undefined) return false;
+  const mode = reasonixApprovalMode(value);
+  if (!mode || !state.catalog.modeConfigId || !state.catalog.modes.some((entry) => entry.value === mode)) {
+    throw new Error(`Reasonix did not advertise permission mode ${value}.`);
+  }
+  if (state.catalog.currentMode === mode) return false;
+  await setReasonixConfig(client, sessionId, state, state.catalog.modeConfigId, mode);
+  if (state.catalog.currentMode !== mode) throw new Error(`Reasonix did not confirm permission mode ${mode}.`);
+  return true;
+}
+
+async function configureReasonixModel(
+  client: AcpClient,
+  sessionId: string,
+  state: ReasonixConfigState,
+  selection: PromptInput['model'],
+): Promise<{ value: string; changed: boolean } | undefined> {
+  if (!selection) return undefined;
+  const target = state.catalog.models.find((entry) =>
+    entry.option.providerID === selection.providerID && entry.option.modelID === selection.modelID);
+  if (!target || !state.catalog.modelConfigId) {
+    throw new Error(`Reasonix did not advertise model ${selection.providerID}/${selection.modelID}.`);
+  }
+  let changed = false;
+  if (target.value !== state.catalog.currentModel) {
+    await setReasonixConfig(client, sessionId, state, state.catalog.modelConfigId, target.value);
+    if (state.catalog.currentModel !== target.value) {
+      throw new Error(`Reasonix did not confirm model ${selection.providerID}/${selection.modelID}.`);
+    }
+    changed = true;
+  }
+  if (selection.reasoningEffort) {
+    // Read after the switch: the levels are the ones Reasonix offers for the model now running.
+    const effort = state.catalog.efforts.find((entry) => entry.value === selection.reasoningEffort);
+    if (!effort || !state.catalog.effortConfigId) {
+      throw new Error(`Reasonix did not advertise reasoning effort ${selection.reasoningEffort}.`);
+    }
+    if (effort.value !== state.catalog.currentEffort) {
+      await setReasonixConfig(client, sessionId, state, state.catalog.effortConfigId, effort.value);
+      if (state.catalog.currentEffort !== effort.value) {
+        throw new Error(`Reasonix did not confirm reasoning effort ${selection.reasoningEffort}.`);
+      }
+      changed = true;
+    }
+  }
+  return { value: target.value, changed };
 }
 
 /** Starts the native ACP child when command discovery or the first prompt needs it. */
@@ -303,7 +448,7 @@ class LazyReasonixAcpTransport implements ReasonixAcpTransport {
   private closed = false;
   private prompting = false;
   private cancelGeneration = 0;
-  private configCatalog: ReasonixConfigCatalog = { models: [], efforts: [], modes: [] };
+  private readonly config: ReasonixConfigState = { catalog: { models: [], efforts: [], modes: [] } };
 
   constructor(
     private readonly session: ReasonixStoredSession,
@@ -340,81 +485,25 @@ class LazyReasonixAcpTransport implements ReasonixAcpTransport {
 
   async listModels(): Promise<ModelOption[]> {
     await this.ensureClient();
-    return this.configCatalog.models.map((entry) => ({
-      ...entry.option,
-      ...(entry.option.reasoningEfforts
-        ? { reasoningEfforts: entry.option.reasoningEfforts.map((effort) => ({ ...effort })) }
-        : {}),
-    }));
+    return reasonixModelOptions(this.config);
   }
 
   async listModes(): Promise<ModeOption[]> {
     await this.ensureClient();
-    return this.configCatalog.modes.map((entry) => ({
-      ...entry,
-      category: entry.value === 'ask'
-        ? 'ask-permission'
-        : entry.value === 'auto' ? 'approve-for-me' : 'full-access',
-    }));
+    return reasonixModeOptions(this.config);
   }
 
   async configureMode(value: string | undefined): Promise<boolean> {
     if (value === undefined) return false;
-    const mode = reasonixApprovalMode(value);
-    if (!mode) throw new Error(`Reasonix permission mode ${value} is not in the measured native vocabulary.`);
-    const client = await this.ensureClient();
-    if (!this.configCatalog.modeConfigId || !this.configCatalog.modes.some((entry) => entry.value === mode)) {
-      throw new Error(`Reasonix did not advertise permission mode ${mode}.`);
+    if (!reasonixApprovalMode(value)) {
+      throw new Error(`Reasonix permission mode ${value} is not in the measured native vocabulary.`);
     }
-    if (this.configCatalog.currentMode === mode) return false;
-    const result = await client.sessionSetConfigOption({
-      sessionId: this.session.id,
-      configId: this.configCatalog.modeConfigId,
-      value: mode,
-    });
-    this.configCatalog = reasonixConfigCatalog(result.configOptions, undefined, this.configCatalog);
-    if (this.configCatalog.currentMode !== mode) {
-      throw new Error(`Reasonix did not confirm permission mode ${mode}.`);
-    }
-    return true;
+    return configureReasonixMode(await this.ensureClient(), this.session.id, this.config, value);
   }
 
-  async configureModel(selection: PromptInput['model']): Promise<void> {
-    if (!selection) return;
-    const client = await this.ensureClient();
-    const target = this.configCatalog.models.find((entry) =>
-      entry.option.providerID === selection.providerID && entry.option.modelID === selection.modelID);
-    if (!target || !this.configCatalog.modelConfigId) {
-      throw new Error(`Reasonix did not advertise model ${selection.providerID}/${selection.modelID}.`);
-    }
-    if (target.value !== this.configCatalog.currentModel) {
-      const result = await client.sessionSetConfigOption({
-        sessionId: this.session.id,
-        configId: this.configCatalog.modelConfigId,
-        value: target.value,
-      });
-      this.configCatalog = reasonixConfigCatalog(result.configOptions, undefined, this.configCatalog);
-      if (this.configCatalog.currentModel !== target.value) {
-        throw new Error(`Reasonix did not confirm model ${selection.providerID}/${selection.modelID}.`);
-      }
-    }
-    if (selection.reasoningEffort) {
-      const effort = this.configCatalog.efforts.find((entry) => entry.value === selection.reasoningEffort);
-      if (!effort || !this.configCatalog.effortConfigId) {
-        throw new Error(`Reasonix did not advertise reasoning effort ${selection.reasoningEffort}.`);
-      }
-      if (effort.value !== this.configCatalog.currentEffort) {
-        const result = await client.sessionSetConfigOption({
-          sessionId: this.session.id,
-          configId: this.configCatalog.effortConfigId,
-          value: effort.value,
-        });
-        this.configCatalog = reasonixConfigCatalog(result.configOptions, undefined, this.configCatalog);
-        if (this.configCatalog.currentEffort !== effort.value) {
-          throw new Error(`Reasonix did not confirm reasoning effort ${selection.reasoningEffort}.`);
-        }
-      }
-    }
+  async configureModel(selection: PromptInput['model']): Promise<{ value: string; changed: boolean } | undefined> {
+    if (!selection) return undefined;
+    return configureReasonixModel(await this.ensureClient(), this.session.id, this.config, selection);
   }
 
   async close(force = false): Promise<void> {
@@ -452,7 +541,7 @@ class LazyReasonixAcpTransport implements ReasonixAcpTransport {
         this.startupAbort = startupAbort;
         const client = await AcpClient.connect({
           command: this.options.command ?? 'reasonix',
-          args: ['acp', ...(model ? ['--model', model] : []), '--workspace-only'],
+          args: reasonixAcpArgs(model, this.options.approvalCeiling),
           cwd,
           env: this.options.env,
           requestTimeoutMs: this.options.requestTimeoutMs,
@@ -496,8 +585,8 @@ class LazyReasonixAcpTransport implements ReasonixAcpTransport {
             cwd,
             mcpServers: [],
           });
-          this.configCatalog = reasonixConfigCatalog(loaded.configOptions, loaded.models);
-          if (this.configCatalog.currentMode) this.hooks.onMode(this.configCatalog.currentMode);
+          this.config.catalog = reasonixConfigCatalog(loaded.configOptions, loaded.models);
+          if (this.config.catalog.currentMode) this.hooks.onMode(this.config.catalog.currentMode);
           if (this.closed) throw new Error('Reasonix ACP transport closed during startup.');
           this.client = client;
           this.startupClient = undefined;
@@ -520,13 +609,16 @@ class LazyReasonixAcpTransport implements ReasonixAcpTransport {
 /** Keeps the exact child that answered session/new; it must never session/load or spawn again. */
 class CreatedReasonixAcpTransport implements ReasonixAcpTransport {
   private closed = false;
+  private readonly config: ReasonixConfigState;
 
   constructor(
     private readonly client: AcpClient,
     private readonly sessionId: string,
-    private configCatalog: ReasonixConfigCatalog,
+    catalog: ReasonixConfigCatalog,
     private readonly trace?: ReasonixDriveOpenOptions['trace'],
-  ) {}
+  ) {
+    this.config = { catalog };
+  }
 
   get alive(): boolean { return !this.closed && this.client.alive; }
   async initialize(): Promise<void> {}
@@ -537,33 +629,20 @@ class CreatedReasonixAcpTransport implements ReasonixAcpTransport {
 
   sessionCancel(sessionId: string): void { this.client.sessionCancel(sessionId); }
 
+  async listModels(): Promise<ModelOption[]> {
+    return reasonixModelOptions(this.config);
+  }
+
   async listModes(): Promise<ModeOption[]> {
-    return this.configCatalog.modes.map((entry) => ({
-      ...entry,
-      category: entry.value === 'ask'
-        ? 'ask-permission'
-        : entry.value === 'auto' ? 'approve-for-me' : 'full-access',
-    }));
+    return reasonixModeOptions(this.config);
   }
 
   async configureMode(value: string | undefined): Promise<boolean> {
-    if (value === undefined) return false;
-    const mode = reasonixApprovalMode(value);
-    if (!mode || !this.configCatalog.modeConfigId
-      || !this.configCatalog.modes.some((entry) => entry.value === mode)) {
-      throw new Error(`Reasonix did not advertise permission mode ${value}.`);
-    }
-    if (this.configCatalog.currentMode === mode) return false;
-    const result = await this.client.sessionSetConfigOption({
-      sessionId: this.sessionId,
-      configId: this.configCatalog.modeConfigId,
-      value: mode,
-    });
-    this.configCatalog = reasonixConfigCatalog(result.configOptions, undefined, this.configCatalog);
-    if (this.configCatalog.currentMode !== mode) {
-      throw new Error(`Reasonix did not confirm permission mode ${mode}.`);
-    }
-    return true;
+    return configureReasonixMode(this.client, this.sessionId, this.config, value);
+  }
+
+  async configureModel(selection: PromptInput['model']): Promise<{ value: string; changed: boolean } | undefined> {
+    return configureReasonixModel(this.client, this.sessionId, this.config, selection);
   }
 
   async close(force = false): Promise<void> {
@@ -665,6 +744,8 @@ interface PendingPermission {
 interface PendingQuestion {
   message: Extract<AgentMessage, { type: 'question-request' }>;
   optionIds: Map<string, string>;
+  /** Reasonix's own `<id>:cancel` option, selected when the question is dismissed. */
+  cancelOptionId?: string;
   resolve: (result: AcpRequestPermissionResult) => void;
 }
 
@@ -734,46 +815,79 @@ function permissionDecisionMap(options: readonly AcpPermissionOption[]): Map<Per
   return decisions;
 }
 
-function reasonixQuestionShape(params: AcpRequestPermissionParams): {
+/**
+ * One question of Reasonix's `ask` tool, as a single-choice question card.
+ *
+ * Measured 2026-12-10 on 1.25.2 and 2.61.0 (upstream `requestAsk`): the tool sends one
+ * `session/request_permission` per question, in turn, with `toolCallId` `ask-…`, the question as
+ * the title, its header as the only text content, rawInput `{id, question, options, multi}` whose
+ * options carry Go's field names `Label` and `Description`, and native options `<id>:<n>`
+ * (`allow_once`, one per choice in order) plus `<id>:cancel` (`reject_once`). Reasonix reads back
+ * one selected option, so the card takes exactly one label and offers no free text; any other
+ * outcome dismisses the whole ask and ends the turn. A shape outside that, `multi: true` included,
+ * is not exposed (the request is cancelled).
+ */
+export function reasonixQuestionShape(params: AcpRequestPermissionParams): {
   message: Extract<AgentMessage, { type: 'question-request' }>;
   optionIds: Map<string, string>;
+  cancelOptionId?: string;
 } | undefined {
   const toolCallId = typeof params.toolCall?.toolCallId === 'string' ? params.toolCall.toolCallId : undefined;
   if (!toolCallId?.startsWith('ask-') || toolCallId.length > MAX_PERMISSION_FIELD_CHARS) return undefined;
   const raw = params.toolCall?.rawInput;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
-  const input = raw as { id?: unknown; question?: unknown; options?: unknown };
+  const input = raw as { id?: unknown; question?: unknown; options?: unknown; multi?: unknown };
   if (typeof input.id !== 'string' || input.id.length === 0 || input.id.length > MAX_PERMISSION_FIELD_CHARS
     || typeof input.question !== 'string' || input.question.length === 0 || input.question.length > 4_000
+    || (input.multi !== undefined && input.multi !== false)
     || !Array.isArray(input.options) || input.options.length === 0
-    || input.options.length > MAX_NATIVE_PERMISSION_OPTIONS) return undefined;
+    || input.options.length >= MAX_NATIVE_PERMISSION_OPTIONS) return undefined;
 
-  const nativeIds = new Set((params.options ?? []).map(optionId).filter((id): id is string => !!id));
+  const nativeOptions = params.options ?? [];
+  if (nativeOptions.length === 0 || nativeOptions.length > MAX_NATIVE_PERMISSION_OPTIONS) return undefined;
+  const nativeKinds = new Map<string, unknown>();
+  for (const option of nativeOptions) {
+    const id = optionId(option);
+    if (!id || nativeKinds.has(id)) return undefined;
+    nativeKinds.set(id, option.kind);
+  }
+  const cancelOptionId = `${input.id}:cancel`;
+  const cancelKind = nativeKinds.get(cancelOptionId);
+  if (cancelKind !== undefined && cancelKind !== 'reject_once') return undefined;
   const optionIds = new Map<string, string>();
   const options: Array<{ label: string; description?: string }> = [];
   for (let index = 0; index < input.options.length; index += 1) {
     const rawOption = input.options[index];
     if (typeof rawOption !== 'object' || rawOption === null || Array.isArray(rawOption)) return undefined;
-    const option = rawOption as { label?: unknown; description?: unknown };
-    if (typeof option.label !== 'string' || option.label.length === 0
-      || option.label.length > MAX_PERMISSION_FIELD_CHARS || optionIds.has(option.label)
-      || (option.description !== undefined && (typeof option.description !== 'string'
-        || option.description.length > 4_000))) return undefined;
+    const option = rawOption as { Label?: unknown; Description?: unknown };
+    if (typeof option.Label !== 'string' || option.Label.length === 0
+      || option.Label.length > MAX_PERMISSION_FIELD_CHARS || optionIds.has(option.Label)
+      || (option.Description !== undefined && (typeof option.Description !== 'string'
+        || option.Description.length > 4_000))) return undefined;
     const nativeId = `${input.id}:${index + 1}`;
-    if (!nativeIds.has(nativeId)) return undefined;
-    optionIds.set(option.label, nativeId);
+    if (nativeKinds.get(nativeId) !== 'allow_once') return undefined;
+    optionIds.set(option.Label, nativeId);
     options.push({
-      label: option.label,
-      ...(typeof option.description === 'string' && option.description ? { description: option.description } : {}),
+      label: option.Label,
+      ...(typeof option.Description === 'string' && option.Description ? { description: option.Description } : {}),
     });
   }
+  // Every native option is accounted for: one per choice, and at most the cancel.
+  if (nativeKinds.size !== options.length + (cancelKind === undefined ? 0 : 1)) return undefined;
+  const header = toolContentText(params.toolCall?.content)?.trim();
   return {
     message: {
       type: 'question-request',
       requestId: toolCallId,
-      questions: [{ question: input.question, options }],
+      questions: [{
+        question: input.question,
+        ...(header && header !== input.question && header.length <= MAX_PERMISSION_FIELD_CHARS ? { header } : {}),
+        options,
+        freeText: false,
+      }],
     },
     optionIds,
+    ...(cancelKind === undefined ? {} : { cancelOptionId }),
   };
 }
 
@@ -950,6 +1064,48 @@ export function reasonixAvailableCommands(update: Record<string, unknown>): Slas
   return commands;
 }
 
+/**
+ * The prompt text that carries broker-staged files to Reasonix (contract point 13): the user's
+ * text, then one `@<workspace-relative path>` per file, joined by blank lines the way Reasonix
+ * joins prompt parts. Only a file the broker staged in `<cwd>/.cosyncing/inbox` and that exists
+ * is named; a space or tab is escaped with a backslash as Reasonix's own `EscapeRefPath` does, and
+ * any other whitespace or control character is refused because no reference can carry it.
+ *
+ * Synchronous on purpose: Drive composes before it admits, and admission must not yield, or a
+ * prompt sent after this one by a joined client could be queued (and delivered) first.
+ */
+function isRegularFile(path: string): boolean {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    return false;
+  }
+}
+
+export function reasonixPromptWithFiles(
+  cwd: string | undefined,
+  text: string,
+  files: readonly FileInput[] | undefined,
+): string {
+  if (!files?.length) return text;
+  if (!cwd) throw new Error('Reasonix attachment delivery requires a workspace.');
+  const inbox = resolve(cwd, PRODUCT_IDENTITY.repositoryDirectoryName, 'inbox');
+  const references: string[] = [];
+  for (const file of files) {
+    const brokerPath = file.brokerPath === undefined ? undefined : resolve(file.brokerPath);
+    if (!brokerPath || dirname(brokerPath) !== inbox || !isRegularFile(brokerPath)) {
+      throw new Error('Reasonix rejected an untrusted broker attachment path.');
+    }
+    const name = basename(brokerPath);
+    if (/[\u0000-\u0008\u000a-\u001f\u007f]/u.test(name)) {
+      throw new Error(`Reasonix cannot reference attachment ${JSON.stringify(name)}: its name has a control character.`);
+    }
+    const path = `${PRODUCT_IDENTITY.repositoryDirectoryName}/inbox/${name}`;
+    references.push(`@${path.replace(/[ \t]/gu, (character) => `\\${character}`)}`);
+  }
+  return [...(text === '' ? [] : [text]), ...references].join('\n\n');
+}
+
 export class ReasonixDriveConnection extends ReasonixObserveConnection {
   private readonly transport: ReasonixAcpTransport;
   /** Stable connection identity used by the adapter's compare-and-swap owner registry. */
@@ -976,6 +1132,8 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
   private ownershipIndexFence?: number;
   private turnChain: Promise<void> = Promise.resolve();
   private readonly onCloseHook?: (connection: ReasonixDriveConnection) => void;
+  private readonly onCatalogChange?: () => void;
+  private questionsDismissed = 0;
   private sequence = 0;
   private promptAdmissions = 0;
   private cancelGeneration = 0;
@@ -1033,6 +1191,7 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
     });
     this.transport = transport;
     if (options.onClose) this.onCloseHook = options.onClose;
+    if (options.onCatalogChange) this.onCatalogChange = options.onCatalogChange;
     if (options.pendingCreate) {
       this.pendingCreate = options.pendingCreate;
       this.publishCreatedInitialSnapshot = true;
@@ -1068,7 +1227,7 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
     };
     const client = await AcpClient.connect({
       command: options.command ?? 'reasonix',
-      args: ['acp', ...(options.model ? ['--model', options.model] : []), '--workspace-only'],
+      args: reasonixAcpArgs(options.model, options.approvalCeiling),
       cwd,
       env: options.env,
       requestTimeoutMs: options.requestTimeoutMs,
@@ -1087,7 +1246,10 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
       }
       let createdCatalog = reasonixConfigCatalog(created.configOptions, created.models);
       const createdModel = options.model ?? createdCatalog.currentModel;
-      const requestedMode = options.permissionMode;
+      // Under the 2.61.0 ceiling a new session starts AT the ceiling (`yolo`; upstream
+      // `startingPosture`, measured 2026-12-10), so it is set to Reasonix's own default before any
+      // prompt can run in it.
+      const requestedMode = options.permissionMode ?? (options.approvalCeiling ? 'ask' : undefined);
       if (requestedMode) {
         if (!createdCatalog.modeConfigId
           || !createdCatalog.modes.some((entry) => entry.value === requestedMode)) {
@@ -1243,8 +1405,14 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
     ];
   }
 
+  /** The loaded child's own ACP model options (contract point 19). */
   async listModels(): Promise<ModelOption[]> {
-    return [];
+    try {
+      return await this.transport.listModels?.() ?? [];
+    } catch (error) {
+      this.demote(`Reasonix ACP model discovery failed: ${error instanceof Error ? error.message : String(error)}.`);
+      throw error;
+    }
   }
 
   async listModes(): Promise<ModeOption[]> {
@@ -1254,6 +1422,24 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
       this.demote(`Reasonix ACP mode discovery failed: ${error instanceof Error ? error.message : String(error)}.`);
       throw error;
     }
+  }
+
+  /**
+   * A model Reasonix confirmed for this session: the row, the composer and a created session's
+   * first-prompt identity check all follow it (`.acp.json` stores the native value).
+   */
+  private recordConfirmedModel(selection: NonNullable<PromptInput['model']>, nativeValue: string): void {
+    const currentModel = {
+      providerID: selection.providerID,
+      modelID: selection.modelID,
+      ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
+    };
+    this.session.model = nativeValue;
+    this.session.currentModel = { providerID: selection.providerID, modelID: selection.modelID };
+    this.info.model = nativeValue;
+    this.info.currentModel = currentModel;
+    if (this.pendingCreate) this.pendingCreate.model = nativeValue;
+    this.emitLive({ type: 'metadata-update', key: 'sessionInfo', value: { model: nativeValue, currentModel } });
   }
 
   async runCommand(name: string, args?: string, input: CommandInput = {}): Promise<CommandResult | void> {
@@ -1270,16 +1456,25 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
     await this.sendPrompt({ text: `/${command.name}${suffix ? ` ${suffix}` : ''}`, ...input });
   }
 
+  /** A standalone upload: the file reference alone, as a prompt (contract point 13). */
+  async sendFile(file: FileInput): Promise<void> {
+    await this.sendPrompt({ text: '', files: [file] });
+  }
+
   override async sendPrompt(input: PromptInput): Promise<void> {
     if (this.closedDrive || this.demoted || !this.transport.alive) {
       throw new Error('Reasonix Drive is not writable; refusing prompt before touching run state.');
     }
-    if (input.images?.length || input.files?.length) {
-      throw new Error('Reasonix native file input is not supported by the measured adapter contract.');
+    if (input.images?.length) {
+      throw new Error('Reasonix takes attachments as workspace files; inline images are not delivered.');
     }
-    if (input.model) {
-      throw new Error('Reasonix existing-session model selection is disabled until a native set_config_option probe proves it.');
+    if (input.model && !this.transport.configureModel) {
+      throw new Error('Reasonix Drive cannot confirm a model switch on this connection.');
     }
+    // Composed before admission, without yielding: the queued row and the durable echo check both
+    // use this text, and a later prompt must not be admitted ahead of this one.
+    const text = reasonixPromptWithFiles(this.session.cwd, input.text, input.files);
+    if (text === '') throw new Error('Reasonix needs prompt text or an attachment.');
     if (this.pendingPrompts.length >= MAX_PENDING_PROMPTS) {
       throw new Error(`Reasonix Drive has ${MAX_PENDING_PROMPTS} pending prompts; refusing another.`);
     }
@@ -1293,14 +1488,14 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
     this.promptAdmissions += 1;
     const row: AgentMessage = {
       type: 'user-message',
-      text: input.text,
+      text,
       key,
       queued: true,
       ...(input.clientMessageId ? { clientKey: input.clientMessageId } : {}),
     };
     this.pendingPrompts.push({
       key,
-      text: input.text,
+      text,
       // The delivery chain refreshes this fence immediately before touching
       // ACP. Keeping admission synchronous preserves socket arrival order and
       // makes the pending/admission limits atomic across joined clients.
@@ -1322,17 +1517,19 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
         const admitted = this.pendingPrompts.find((entry) => entry.key === key);
         if (!admitted) throw new Error('Reasonix queued prompt disappeared before native delivery.');
         await this.assertFreshDriveEligibility();
-        await this.transport.configureModel?.(input.model);
+        const model = await this.transport.configureModel?.(input.model);
         const modeChanged = await this.transport.configureMode?.(input.permissionMode) === true;
+        // Announced even when the prompt is then withdrawn: Reasonix already runs the new model.
+        if (model?.changed || modeChanged) this.onCatalogChange?.();
         if (this.closedDrive || admissionCancelGeneration !== this.cancelGeneration) {
           throw new ReasonixPromptCancelledBeforeDelivery();
         }
-        if (input.model) {
-          this.emitLive({ type: 'metadata-update', key: 'sessionInfo', value: { currentModel: input.model } });
-        }
+        if (input.model && model) this.recordConfirmedModel(input.model, model.value);
         if (input.permissionMode) {
           const mode = reasonixApprovalMode(input.permissionMode);
           if (mode) this.recordAuthoritativeMode(mode);
+          // A created session's first turn then stores this mode, not the one it was created in.
+          if (mode && modeChanged && this.pendingCreate) this.pendingCreate.permissionMode = mode;
         }
         admitted.byteFence = await stat(this.session.transcriptPath).then((value) => value.size, () => 0);
         if (this.closedDrive || admissionCancelGeneration !== this.cancelGeneration) {
@@ -1355,10 +1552,11 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
         if (admitted.materializesCreate) this.startPendingCreateProbe();
         let turnFailure: string | undefined;
         let result: AcpSessionPromptResult;
+        const questionsDismissedBefore = this.questionsDismissed;
         try {
           result = await this.transport.sessionPrompt({
             sessionId: this.session.id,
-            prompt: [{ type: 'text', text: input.text }],
+            prompt: [{ type: 'text', text }],
           });
         } catch (error) {
           // 2.61.0's provider failure: one failed turn, settled like 1.25.2's stopReason `error`.
@@ -1418,14 +1616,20 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
             `Reasonix reported ${result.stopReason} before its durable transcript proved whether the prompt was stored.`,
           );
         }
+        if (result.stopReason === 'error' && durableUser && this.questionsDismissed > questionsDismissedBefore) {
+          this.settleDismissedQuestionTurn(snapshot);
+        }
         this.resolveDrivenTurn(key, result.stopReason, snapshot);
         if (result.stopReason === 'refusal') this.emitLive({ type: 'error', message: 'Reasonix refused the turn.' });
         if (result.stopReason === 'error') {
           this.emitLive({
             type: 'error',
-            message: turnFailure === undefined
-              ? 'Reasonix ended the turn with an error.'
-              : `Reasonix ended the turn with an error: ${turnFailure}`,
+            message: this.questionsDismissed > questionsDismissedBefore
+              // Reasonix ends the turn when its question is dismissed (contract point 20).
+              ? 'Reasonix ended the turn because its question was dismissed.'
+              : turnFailure === undefined
+                ? 'Reasonix ended the turn with an error.'
+                : `Reasonix ended the turn with an error: ${turnFailure}`,
           });
         }
         if (result.stopReason === 'max_tokens') this.emitLive({ type: 'notice', message: 'Reasonix reached the turn token limit.' });
@@ -1517,7 +1721,12 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
     const pending = this.pendingQuestions.get(requestId);
     if (!pending) throw new ControlRefusedError(`Reasonix question ${requestId} is not pending.`, 'request-not-pending');
     this.pendingQuestions.delete(requestId);
-    pending.resolve({ outcome: { outcome: 'cancelled' } });
+    // Reasonix's own Cancel. Either way Reasonix dismisses the whole ask and ends the turn (measured
+    // 2026-12-10: 2.61.0 fails the prompt `context canceled`, 1.25.2 answers stopReason `error`).
+    this.questionsDismissed += 1;
+    pending.resolve(pending.cancelOptionId
+      ? { outcome: { outcome: 'selected', optionId: pending.cancelOptionId } }
+      : { outcome: { outcome: 'cancelled' } });
     this.emitLive({ type: 'question-resolved', requestId });
   }
 
@@ -2342,6 +2551,23 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
     this.nextNativeIndex = lastDisplayIndex + 1;
   }
 
+  /**
+   * A turn Reasonix ended because its question was dismissed stores no final assistant row: its last
+   * row is the `ask` tool's result (measured 2026-12-10 on 2.61.0 and 1.25.2). The wait for that
+   * row would refuse every later prompt, so the ended turn's own tool row closes it instead.
+   */
+  private settleDismissedQuestionTurn(
+    read: Awaited<ReturnType<ReasonixObserveConnection['inspectHistoryForDrive']>>,
+  ): void {
+    const floor = this.durableRebaseAfterIndex;
+    if (floor === undefined || read.issues.length > 0) return;
+    let last: ReasonixDisplayEntry | undefined;
+    for (const entry of read.displayEntries) if (!last || entry.index > last.index) last = entry;
+    if (!last || last.index <= floor || last.role !== 'tool') return;
+    this.durableRebaseAfterIndex = undefined;
+    this.nextNativeIndex = last.index + 1;
+  }
+
   private maybeEmitDeferredIdle(): void {
     if (!this.deferredNativeIdle || this.awaitingAssistantIndexes.size > 0 || this.demoted || this.closedDrive) return;
     this.deferredNativeIdle = false;
@@ -2366,6 +2592,24 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
     if (this.pendingPermissions.size + this.pendingQuestions.size >= MAX_PENDING_PERMISSIONS) {
       this.trace?.({ op: 'observe', detail: `permission request refused at ${MAX_PENDING_PERMISSIONS}-request cap` });
       return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+    }
+    if (nativeId?.startsWith('ask-')) {
+      // Reasonix's `ask` tool (contract point 20). A shape this adapter does not know is cancelled,
+      // which Reasonix reads as the user dismissing the question.
+      const question = reasonixQuestionShape(params);
+      if (!question) {
+        this.trace?.({ op: 'observe', detail: `question request ${requestId} has an unmeasured shape; cancelled` });
+        return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+      }
+      return new Promise((resolve) => {
+        this.pendingQuestions.set(requestId, {
+          message: question.message,
+          optionIds: question.optionIds,
+          ...(question.cancelOptionId ? { cancelOptionId: question.cancelOptionId } : {}),
+          resolve,
+        });
+        this.emitLive(question.message);
+      });
     }
     const title = typeof params.toolCall?.title === 'string'
       ? params.toolCall.title.slice(0, MAX_PERMISSION_FIELD_CHARS)

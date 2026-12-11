@@ -2,7 +2,9 @@
 export {};
 import { strict as assert } from 'node:assert';
 import { EventEmitter } from 'node:events';
-import { appendFileSync, readFileSync, renameSync, unlinkSync, writeFileSync, type FSWatcher, type watch } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, type FSWatcher, type watch } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   AcpRpcError,
   type AcpRequestPermissionParams,
@@ -23,6 +25,7 @@ import {
   GrokDriveConnection,
   parseGrokModelCatalog,
   type GrokAcpTransport,
+  type GrokQuestionAnswer,
 } from '../src/drive.ts';
 import {
   GrokObserveConnection,
@@ -126,6 +129,8 @@ class FakeTransport implements GrokAcpTransport {
 type InternalDrive = {
   acceptUpdate(method: string, params: AcpSessionUpdateParams): void;
   requestPermission(params: AcpRequestPermissionParams): Promise<AcpRequestPermissionResult>;
+  requestQuestion(params: unknown): Promise<GrokQuestionAnswer>;
+  withdrawQuestion(toolCallId: string): void;
 };
 
 function driveInfo(id: string, cwd: string): SessionInfo {
@@ -2293,6 +2298,165 @@ try {
   clearTimeout(watcherGapDeadline);
   await watcherGapConnection?.close();
   watcherGapTree.cleanup();
+}
+
+// Grok 1.0.106's catalogue as initialize states it (a 2026-12-10 capture, scrubbed into
+// fixtures/grok-1.0.106/model-state.json): its hosted models, a custom model with
+// `context_window = 131072`, and one with none, for which Grok states its 200000 default.
+{
+  const modelState = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures', 'grok-1.0.106', 'model-state.json'), 'utf8'));
+  const windows = parseGrokModelCatalog(modelState).map((model) => `${model.modelID}=${model.contextWindow ?? '-'}`);
+  const unstated = parseGrokModelCatalog({ availableModels: [
+    { modelId: 'a', name: 'A' },
+    { modelId: 'b', name: 'B', _meta: { totalContextTokens: -1 } },
+    { modelId: 'c', name: 'C', _meta: { totalContextTokens: 1.5 } },
+    { modelId: 'd', name: 'D', _meta: { totalContextTokens: '500000' } },
+  ] });
+  check('each model\'s context window is the one Grok\'s catalogue states for it',
+    windows.join() === 'grok-4.6=500000,grok-4.5=500000,fixture=131072,fixture-nowin=200000',
+    windows.join());
+  check('a model whose window is missing or not a positive whole number has none',
+    unstated.length === 4 && unstated.every((model) => model.contextWindow === undefined),
+    JSON.stringify(unstated));
+}
+
+// Images and files sent with a prompt, as ACP content blocks after its text.
+const attachTree = buildGrokFixtureTree();
+let attachConnection: GrokDriveConnection | undefined;
+try {
+  const attachSession = (await discoverGrokStore({ root: attachTree.root }))[0]!;
+  const attachTransport = new FakeTransport();
+  attachConnection = await GrokDriveConnection.fromTransport(attachSession, driveInfo(attachSession.id, attachSession.cwd), attachTransport);
+  const inbox = join(attachSession.cwd, '.cosyncing', 'inbox');
+  mkdirSync(inbox, { recursive: true });
+  writeFileSync(join(inbox, 'notes.txt'), 'staged notes\n');
+  writeFileSync(join(inbox, 'shot.png'), Buffer.from('png bytes'));
+  writeFileSync(join(attachTree.root, 'outside.txt'), 'not staged\n');
+  let outsideRefused = false;
+  try {
+    await attachConnection.sendPrompt({
+      text: 'outside',
+      files: [{ name: 'outside.txt', mimeType: 'text/plain', brokerPath: join(attachTree.root, 'outside.txt') }],
+    });
+  } catch { outsideRefused = true; }
+  check('a file from outside the workspace inbox is refused before anything is sent',
+    outsideRefused && attachTransport.prompts.length === 0 && attachConnection.getPending().length === 0);
+  let started: (() => void) | undefined;
+  const sent = new Promise<void>((resolve) => { started = resolve; });
+  attachTransport.onPrompt = () => {
+    started?.();
+    return new Promise<AcpSessionPromptResult>(() => undefined);
+  };
+  const attachSend = attachConnection.sendPrompt({
+    text: 'look at these',
+    images: [{ data: 'aW1hZ2U=', mimeType: 'image/png', name: 'pasted.png' }],
+    files: [
+      { name: 'notes.txt', mimeType: 'text/plain', brokerPath: join(inbox, 'notes.txt') },
+      { name: 'shot.png', mimeType: 'image/png', brokerPath: join(inbox, 'shot.png') },
+    ],
+  });
+  attachSend.catch(() => undefined);
+  await within(sent, 2_000);
+  const blocks = (attachTransport.prompts[0]?.prompt ?? []) as Array<Record<string, unknown>>;
+  check('the prompt goes as its text, then each image inline and each other file as a link to its staged copy',
+    JSON.stringify(blocks) === JSON.stringify([
+      { type: 'text', text: 'look at these' },
+      { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' },
+      { type: 'resource_link', uri: pathToFileURL(join(inbox, 'notes.txt')).href, name: 'notes.txt', mimeType: 'text/plain' },
+      { type: 'image', mimeType: 'image/png', data: Buffer.from('png bytes').toString('base64') },
+    ]),
+    JSON.stringify(blocks));
+  check('the queued row counts the images sent with it',
+    attachConnection.getPending().some((message) => message.type === 'user-message'
+      && message.text === 'look at these' && message.imageCount === 2),
+    JSON.stringify(attachConnection.getPending()));
+} finally {
+  await attachConnection?.close();
+  attachTree.cleanup();
+}
+
+// Grok's `_x.ai/ask_user_question` request (a 2026-12-10 capture of 1.0.106, scrubbed into
+// fixtures/grok-1.0.106/ask-user-question.json) as a question card, and the answers Grok took.
+const questionTree = buildGrokFixtureTree();
+let questionConnection: GrokDriveConnection | undefined;
+try {
+  const questionSession = (await discoverGrokStore({ root: questionTree.root }))[0]!;
+  const questionTransport = new FakeTransport();
+  questionConnection = await GrokDriveConnection.fromTransport(
+    questionSession,
+    driveInfo(questionSession.id, questionSession.cwd),
+    questionTransport,
+  );
+  const questionInternal = questionConnection as unknown as InternalDrive;
+  const questionLive: AgentMessage[] = [];
+  questionConnection.subscribe((message) => questionLive.push(message));
+  const capturedQuestion = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures', 'grok-1.0.106', 'ask-user-question.json'), 'utf8'));
+  const ask = (toolCallId: string, multiSelect: boolean | null = null) => questionInternal.requestQuestion({
+    ...capturedQuestion.request.params,
+    sessionId: questionSession.id,
+    toolCallId,
+    questions: capturedQuestion.request.params.questions.map((question: Record<string, unknown>) => ({ ...question, multiSelect })),
+  });
+  const cards = () => questionLive.filter((message): message is Extract<AgentMessage, { type: 'question-request' }> =>
+    message.type === 'question-request');
+  const resolutions = () => questionLive.filter((message): message is Extract<AgentMessage, { type: 'question-resolved' }> =>
+    message.type === 'question-resolved');
+
+  const picked = ask('call_fixture_0a6ea8e7');
+  check('the question becomes a card under its tool call id, with Grok\'s options, pending until answered',
+    JSON.stringify(cards()[0]) === JSON.stringify({
+      type: 'question-request',
+      requestId: 'call_fixture_0a6ea8e7',
+      questions: [{
+        question: 'Which color do you want?',
+        options: [{ label: 'Blue (Recommended)', description: 'A cool color' }, { label: 'Red', description: 'A warm color' }],
+      }],
+    })
+      && questionConnection.getPending().some((message) => message.type === 'question-request'),
+    JSON.stringify(cards()));
+  await questionConnection.answerQuestion('call_fixture_0a6ea8e7', [['Red']]);
+  check('a picked label goes back as Grok took it: the question text mapped to that label',
+    JSON.stringify(await within(picked, 1_000)) === JSON.stringify({ outcome: 'accepted', answers: { 'Which color do you want?': 'Red' } })
+      && JSON.stringify(resolutions()[0]) === JSON.stringify({ type: 'question-resolved', requestId: 'call_fixture_0a6ea8e7', answers: [['Red']] })
+      && questionConnection.getPending().every((message) => message.type !== 'question-request'),
+    JSON.stringify(resolutions()));
+
+  const several = ask('multi-1', true);
+  check('a multi-select question is offered as one', cards().at(-1)?.questions[0]?.multiple === true);
+  await questionConnection.answerQuestion('multi-1', [['Blue (Recommended)', 'Red']]);
+  const typed = ask('typed-1');
+  await questionConnection.answerQuestion('typed-1', [['Green please']]);
+  check('several labels go back as a list, and typed text as the answer itself',
+    JSON.stringify(await within(several, 1_000)) === JSON.stringify({ outcome: 'accepted', answers: { 'Which color do you want?': ['Blue (Recommended)', 'Red'] } })
+      && JSON.stringify(await within(typed, 1_000)) === JSON.stringify({ outcome: 'accepted', answers: { 'Which color do you want?': 'Green please' } }));
+
+  const dismissed = ask('dismissed-1');
+  await questionConnection.rejectQuestion('dismissed-1');
+  check('a dismissed question tells Grok the user declined it',
+    JSON.stringify(await within(dismissed, 1_000)) === JSON.stringify({ outcome: 'cancelled' })
+      && resolutions().at(-1)?.requestId === 'dismissed-1' && resolutions().at(-1)?.answers === undefined);
+
+  const withdrawn = ask('withdrawn-1');
+  questionInternal.withdrawQuestion('withdrawn-1');
+  const stopped = ask('stopped-1');
+  questionConnection.cancel();
+  check('a question Grok withdraws, or one open when the turn is stopped, closes its card',
+    JSON.stringify(await within(withdrawn, 1_000)) === JSON.stringify({ outcome: 'cancelled' })
+      && JSON.stringify(await within(stopped, 1_000)) === JSON.stringify({ outcome: 'cancelled' })
+      && ['withdrawn-1', 'stopped-1'].every((id) => resolutions().some((message) => message.requestId === id))
+      && questionConnection.getPending().every((message) => message.type !== 'question-request'));
+
+  let unknownRefused = false;
+  try { await questionConnection.answerQuestion('never-asked', [['Red']]); } catch { unknownRefused = true; }
+  const foreignSession = await within(questionInternal.requestQuestion({ ...capturedQuestion.request.params, sessionId: 'another-session' }), 1_000);
+  check('an answer to no pending question is refused, and a question for another session is declined unshown',
+    unknownRefused
+      && JSON.stringify(foreignSession) === JSON.stringify({ outcome: 'cancelled' })
+      && cards().length === 6,
+    JSON.stringify({ unknownRefused, foreignSession, cards: cards().length }));
+} finally {
+  await questionConnection?.close();
+  questionTree.cleanup();
 }
 
 const failed = results.filter((result) => !result.ok).length;

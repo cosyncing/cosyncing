@@ -958,6 +958,13 @@ export function groupAgyModelFamilies(
  * its own id in `description` — the only thing that tells them apart, and the
  * host's own string rather than a name invented here. What never happens is the
  * reverse join: a label is never resolved back to "the" id.
+ *
+ * No row carries `contextWindow`, because no listing states one (MEASURED
+ * 2026-12-10 / 1.5.27): `agy models` prints `id<TAB>displayName` and refuses
+ * `--output-format`, `agy -p /model --output-format json` names only the current
+ * model's id, label and effort, and the cockpit file holds `id`, `displayName`
+ * and `modelConstant`. agy states a window only at runtime, for the session's
+ * active model (`agy acp`'s `usage_update.size`), which this adapter does not run.
  */
 export function agyModelOptions(
   catalog: AgyModelCatalog,

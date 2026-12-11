@@ -41,7 +41,15 @@ export interface GrokMapContext {
    *  Grok's only carrier of per-turn token usage with it. Publishing the key gives the same binding
    *  every peer adapter already provides. */
   turnUserMessageKey?: string;
+  /** Subagent card titles by child session id, carried across records: Grok names a subagent
+   *  (`description`, `subagent_type`) only when it spawns it, and `subagent_finished` must not
+   *  rename the card it replaces. */
+  subagentTitles?: GrokSubagentTitles;
 }
+
+/** See {@link GrokMapContext.subagentTitles}. */
+export type GrokSubagentTitles = Map<string, { title: string; subtitle?: string }>;
+const MAX_SUBAGENT_TITLES = 256;
 
 const MAX_EVENT_ID_CHARS = 512;
 const MAX_TOOL_FIELD_CHARS = 512;
@@ -63,6 +71,30 @@ function boundedString(value: unknown, maxChars = MAX_TOOL_FIELD_CHARS): string 
   return typeof value === 'string' && value.length > 0 && value.length <= maxChars
     ? value
     : undefined;
+}
+
+/**
+ * A prompt's text chunk: the `user_message_chunk` that opens a turn.
+ *
+ * Grok 1.0.106 stores a prompt as one `user_message_chunk` per ACP content block, in prompt order
+ * (a 2026-12-10 capture): the text, then one chunk for each image, `resource_link` or `resource`.
+ * Only the text chunk is the prompt's row. An attachment chunk belongs to the turn its text opened,
+ * so it must not start another one.
+ */
+export function isGrokPromptTextChunk(record: GrokUpdateRecord): boolean {
+  const update = updateOf(record);
+  return isGrokSessionUpdateMethod(record.method)
+    && update?.sessionUpdate === 'user_message_chunk'
+    && contentText(update.content) !== undefined;
+}
+
+/** An attachment chunk of a prompt: a `user_message_chunk` whose content is not text. */
+export function isGrokAttachmentChunk(record: GrokUpdateRecord): boolean {
+  const update = updateOf(record);
+  return isGrokSessionUpdateMethod(record.method)
+    && update?.sessionUpdate === 'user_message_chunk'
+    && isRecord(update.content)
+    && contentText(update.content) === undefined;
 }
 
 function contentText(value: unknown): string | undefined {
@@ -314,9 +346,76 @@ function taskMessages(update: Record<string, unknown>, key: string): AgentMessag
   return [contextEvent('Grok task completion', `willWake=${String(update.will_wake)}`)];
 }
 
+/**
+ * One attachment chunk of a prompt (see {@link isGrokAttachmentChunk}).
+ *
+ * An image is not a row of its own: it is counted on the prompt's row as `imageCount`
+ * ({@link mapGrokTranscript} folds it; Drive knows the count of what it sent). A
+ * `resource_link` or embedded `resource` is shown as named context, never as a user message:
+ * Grok reads the file and passes its contents to the model with the prompt.
+ */
+function attachmentMessages(content: Record<string, unknown>): AgentMessage[] {
+  if (content.type === 'image') return [];
+  const resource = isRecord(content.resource) ? content.resource : undefined;
+  const uri = boundedString(content.uri, 4_096) ?? boundedString(resource?.uri, 4_096);
+  const name = boundedString(content.name, 1_024)
+    ?? (uri ? uri.slice(uri.lastIndexOf('/') + 1) || uri : undefined);
+  const mimeType = boundedString(content.mimeType, 256) ?? boundedString(resource?.mimeType, 256);
+  if (content.type === 'resource_link' || content.type === 'resource') {
+    return [contextEvent('Grok attachment', [
+      `Attached file: ${name ?? 'unnamed file'}`,
+      ...(mimeType ? [`Type: ${mimeType}`] : []),
+      ...(uri ? [`Location: ${uri}`] : []),
+    ].join('\n'))];
+  }
+  return [contextEvent('Grok attachment', `Attached ${String(content.type)} content`)];
+}
+
+/** Grok's priority words, as the protocol's. */
+function planPriority(value: unknown): 'low' | 'normal' | 'high' | undefined {
+  if (value === 'high') return 'high';
+  if (value === 'low') return 'low';
+  if (value === 'medium') return 'normal';
+  return undefined;
+}
+
+/**
+ * The task list the model keeps with `todo_write`, from the standard ACP `plan` update.
+ *
+ * Grok 1.0.106 sends and stores one `plan` with the whole list after every `todo_write` (a
+ * 2026-12-10 capture: `{content, priority, status}` per entry, no ids). One panel per session,
+ * replaced each time.
+ */
+function planMessages(update: Record<string, unknown>, sessionId: string): AgentMessage[] | undefined {
+  if (!Array.isArray(update.entries) || update.entries.length > MAX_TASKS) return undefined;
+  const items = update.entries.flatMap((raw, index) => {
+    if (!isRecord(raw)) return [];
+    const title = boundedString(raw.content, 4_000);
+    if (!title || !title.trim()) return [];
+    const nativeStatus = typeof raw.status === 'string' ? raw.status.toLowerCase() : '';
+    const status = nativeStatus === 'completed' ? 'done' as const
+      : nativeStatus === 'cancelled' ? 'cancelled' as const
+        : nativeStatus === 'in_progress' ? 'in-progress' as const
+          : 'open' as const;
+    const priority = planPriority(raw.priority);
+    return [{ id: String(index), title, status, ...(priority ? { priority } : {}) }];
+  });
+  return [{
+    type: 'task-list-state',
+    key: `grok:${sessionId}:plan`,
+    status: items.length === 0 ? 'cleared'
+      : items.every((item) => item.status === 'done' || item.status === 'cancelled') ? 'done'
+        : 'running',
+    source: 'native',
+    sourceTool: 'todo_write',
+    items,
+  }];
+}
+
 function subagentMessages(
   update: Record<string, unknown>,
   sessionId: string,
+  titles?: GrokSubagentTitles,
 ): AgentMessage[] | undefined {
   if (update.sessionUpdate !== 'subagent_spawned' && update.sessionUpdate !== 'subagent_finished') {
     return undefined;
@@ -327,28 +426,52 @@ function subagentMessages(
   if (!childId || (subagentId && subagentId !== childId) || (parentId && parentId !== sessionId)) {
     return [contextEvent('Grok malformed subagent update', `sessionUpdate=${String(update.sessionUpdate)}`)];
   }
-  const title = `Grok subagent ${childId}`;
+  // Grok 1.0.106 names the subagent when it spawns it: the `description` the model gave and its
+  // `subagent_type`; `subagent_finished` adds `duration_ms` and `tool_calls` (a 2026-12-10 capture).
   if (update.sessionUpdate === 'subagent_spawned') {
+    const description = boundedString(update.description, 1_024)?.trim();
+    const agentType = boundedString(update.subagent_type, 256)?.trim();
+    const named = {
+      title: description || agentType || `Grok subagent ${childId}`,
+      ...(description && agentType && agentType !== description ? { subtitle: agentType } : {}),
+    };
+    if (titles) {
+      titles.delete(childId);
+      titles.set(childId, named);
+      while (titles.size > MAX_SUBAGENT_TITLES) {
+        const oldest = titles.keys().next().value;
+        if (oldest === undefined) break;
+        titles.delete(oldest);
+      }
+    }
     return [{
       type: 'agent-activity',
       key: `agent:${childId}`,
       kind: 'subagent',
-      title,
+      ...named,
       status: 'running',
       agentsDone: 0,
       agentsTotal: 1,
     }];
   }
+  const named = titles?.get(childId) ?? { title: `Grok subagent ${childId}` };
   const nativeStatus = typeof update.status === 'string' ? update.status.toLowerCase() : '';
   const done = /complete|success|done/u.test(nativeStatus);
+  const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+  const elapsedMs = count(update.duration_ms);
+  const toolCalls = count(update.tool_calls);
   return [{
     type: 'agent-activity',
     key: `agent:${childId}`,
     kind: 'subagent',
-    title,
+    ...named,
     status: done ? 'done' : 'error',
     agentsDone: done ? 1 : 0,
     agentsTotal: 1,
+    ...(elapsedMs === undefined ? {} : { elapsedMs }),
+    ...(toolCalls === undefined ? {} : { toolCalls }),
   }];
 }
 
@@ -380,6 +503,21 @@ export function mapGrokUpdate(record: GrokUpdateRecord, context: GrokMapContext)
     if (update.sessionUpdate === 'user_message_chunk' && text !== undefined) {
       const sentAt = timestampMs(record.timestamp) ?? timestampMs(isRecord(params._meta) ? params._meta.agentTimestampMs : undefined);
       return [{ type: 'user-message', text, key, turnId, ...(sentAt === undefined ? {} : { sentAt }) }];
+    }
+    if (update.sessionUpdate === 'user_message_chunk' && isRecord(update.content)) {
+      return attachmentMessages(update.content);
+    }
+    if (update.sessionUpdate === 'plan') {
+      const plan = planMessages(update, context.sessionId);
+      if (plan) return plan;
+    }
+    if (update.sessionUpdate === 'image_dropped') {
+      // Grok 1.0.106 stores this when it does not pass an attached image to the model, with its
+      // reason, for example "too small (16×16 = 256 px)" (a 2026-12-10 capture).
+      const notes = Array.isArray(update.notes)
+        ? update.notes.filter((note): note is string => typeof note === 'string' && note.length > 0)
+        : [];
+      return [{ type: 'notice', message: (notes.join('\n') || 'Grok did not pass an attached image to the model.').slice(0, MAX_NOTICE_CHARS) }];
     }
     if (update.sessionUpdate === 'agent_message_chunk' && text !== undefined) {
       return [{ type: 'model-output', delta: text, key: `${turnId}:answer:${streamKey}` }];
@@ -420,7 +558,7 @@ export function mapGrokUpdate(record: GrokUpdateRecord, context: GrokMapContext)
       const attempt = numericToken(update.attempt ?? update.attempts);
       return [{ type: 'notice', message: attempt === undefined ? reason : `${reason} (attempt ${attempt})` }];
     }
-    const subagents = subagentMessages(update, context.sessionId);
+    const subagents = subagentMessages(update, context.sessionId, context.subagentTitles);
     if (subagents) return subagents;
     if (update.sessionUpdate === 'task_backgrounded' || update.sessionUpdate === 'task_completed') {
       return taskMessages(update, key);
@@ -456,12 +594,13 @@ export function turnPromptIds(entries: readonly GrokUpdateEntry[]): Map<number, 
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index];
     if (!entry) continue;
-    if (updateOf(entry.record)?.sessionUpdate !== 'user_message_chunk') continue;
+    if (!isGrokPromptTextChunk(entry.record)) continue;
     if (grokPromptId(entry.record) !== undefined) continue;
     for (let ahead = index + 1; ahead < entries.length; ahead += 1) {
       const next = entries[ahead];
       if (!next) continue;
-      if (updateOf(next.record)?.sessionUpdate === 'user_message_chunk') break;
+      // The prompt's attachment chunks follow its text and name no prompt: still this turn.
+      if (isGrokPromptTextChunk(next.record)) break;
       const promptId = grokPromptId(next.record);
       if (promptId !== undefined) {
         resolved.set(entry.lineIndex, promptId);
@@ -476,6 +615,7 @@ export function mapGrokTranscript(
   sessionId: string,
   entries: readonly GrokUpdateEntry[],
   trace?: (event: GrokMapTrace) => void,
+  subagentTitles: GrokSubagentTitles = new Map(),
 ): AgentMessage[] {
   const resolved = turnPromptIds(entries);
   // promptId -> the key of the row that opened that turn. Keyed by prompt id, never by "most
@@ -483,24 +623,45 @@ export function mapGrokTranscript(
   // be allowed to claim a newer turn's prompt. `test-grok-drive` guards exactly that.
   const promptUserKeys = new Map<string, string>();
   for (const entry of entries) {
-    if (updateOf(entry.record)?.sessionUpdate !== 'user_message_chunk') continue;
+    if (!isGrokPromptTextChunk(entry.record)) continue;
     const promptId = grokPromptId(entry.record) ?? resolved.get(entry.lineIndex);
     if (promptId === undefined || promptUserKeys.has(promptId)) continue;
     promptUserKeys.set(promptId, grokMessageKey(sessionId, entry.record, entry.lineIndex));
   }
+  // The prompt row an image chunk is counted on: the latest text chunk, while the records after it
+  // are still that prompt's (its other attachment chunks, or Grok's note that it dropped an image).
+  let promptRow: Extract<AgentMessage, { type: 'user-message' }> | undefined;
+  let promptIndex: unknown;
   return settleStreamedText(entries.flatMap((entry) => {
     const turnPromptId = resolved.get(entry.lineIndex);
     const ownPromptId = grokPromptId(entry.record);
     const turnUserMessageKey = ownPromptId === undefined
       ? undefined
       : promptUserKeys.get(ownPromptId);
-    return mapGrokUpdate(entry.record, {
+    const messages = mapGrokUpdate(entry.record, {
       sessionId,
       lineIndex: entry.lineIndex,
       trace,
+      subagentTitles,
       ...(turnPromptId === undefined ? {} : { turnPromptId }),
       ...(turnUserMessageKey === undefined ? {} : { turnUserMessageKey }),
     });
+    const update = updateOf(entry.record);
+    if (isGrokPromptTextChunk(entry.record)) {
+      promptRow = messages.find((message): message is Extract<AgentMessage, { type: 'user-message' }> =>
+        message.type === 'user-message');
+      promptIndex = isRecord(update?._meta) ? update._meta.promptIndex : undefined;
+    } else if (isGrokAttachmentChunk(entry.record) && isRecord(update?.content) && update.content.type === 'image') {
+      const ownIndex = isRecord(update?._meta) ? update._meta.promptIndex : undefined;
+      if (promptRow && ownIndex === promptIndex) {
+        promptRow.imageCount = (promptRow.imageCount ?? 0) + 1;
+      } else {
+        messages.push(contextEvent('Grok attachment', 'Attached image'));
+      }
+    } else if (!isGrokAttachmentChunk(entry.record) && update?.sessionUpdate !== 'image_dropped') {
+      promptRow = undefined;
+    }
+    return messages;
   }));
 }
 
@@ -597,7 +758,7 @@ export function mapGrokInterruptedTail(
   for (const entry of entries) {
     if (!isGrokSessionUpdateMethod(entry.record.method)) continue;
     const update = updateOf(entry.record);
-    if (update?.sessionUpdate === 'user_message_chunk') lastUser = entry;
+    if (isGrokPromptTextChunk(entry.record)) lastUser = entry;
     if (update?.sessionUpdate === 'turn_completed') lastUser = undefined;
   }
   if (!lastUser) return undefined;

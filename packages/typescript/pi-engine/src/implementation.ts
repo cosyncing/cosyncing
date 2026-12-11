@@ -4591,7 +4591,17 @@ function piModelOption(model: any, currentEffort?: string, catalog?: PiThinkingC
     option.reasoningEfforts = efforts;
     if (currentEffort && efforts.some((e) => e.effort === currentEffort)) option.defaultReasoningEffort = currentEffort;
   }
+  const contextWindow = piCatalogContextWindow(model);
+  if (contextWindow !== undefined) option.contextWindow = contextWindow;
   return option;
+}
+
+/** The window the runtime's own Model object states (`contextWindow`, the figure Pi and omp also
+ *  compact against; captured on Pi 1.6.0 and omp 19.1.0). A missing or non-positive value is
+ *  unknown, never a default. */
+export function piCatalogContextWindow(model: any): number | undefined {
+  const value = model?.contextWindow;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
 type PiSessionSurface = { model?: string; currentModel?: SessionInfo['currentModel']; thinkingLevel?: string };
