@@ -42,8 +42,11 @@ source of local notifications; live session events never post one.
 Sessions with `origin: 'subagent'`, including Codex Guardian reviews, raise no
 attention events. Their requests and outcomes belong to the parent agent.
 They retain live status in the roster and transcript, but Overview excludes
-them from its running and waiting counts and lists. Roster visibility settings
-do not change this attention policy.
+them from its running and waiting counts and lists. Their work still counts for
+the session that owns them: an idle Overview session with a working subagent
+descendant reads Running, matching the roster's rollup. A subagent's
+`needs-input` is not lifted. Roster visibility settings do not change this
+attention policy.
 
 ## Client notifications
 
