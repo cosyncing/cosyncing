@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_lifetime.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_preview_html_policy.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -19,17 +21,30 @@ bool get canRenderHtmlInPane => switch (debugDefaultTargetPlatformOverride ??
   _ => false,
 };
 
-/// [html] is a trusted wrapper with an opaque-origin sandboxed child. No file
-/// URL, authenticated base URL or JavaScript channel is installed here.
+/// [document] opens as a trusted wrapper with an opaque-origin sandboxed
+/// child. No file URL or authenticated base URL is installed here; the only
+/// JavaScript channel replaces this document's own [storage] snapshot.
 Widget buildInteractiveHtmlView({
-  required String html,
+  required InteractiveHtmlDocument document,
+  HtmlDocumentStorage? storage,
   void Function({bool Function()? isCurrent})? onError,
   Key? key,
-}) => _HtmlView(key: key, html: html, onError: onError);
+}) => _HtmlView(
+  key: key,
+  document: document,
+  storage: storage,
+  onError: onError,
+);
 
 class _HtmlView extends StatefulWidget {
-  const _HtmlView({required this.html, this.onError, super.key});
-  final String html;
+  const _HtmlView({
+    required this.document,
+    this.storage,
+    this.onError,
+    super.key,
+  });
+  final InteractiveHtmlDocument document;
+  final HtmlDocumentStorage? storage;
   final void Function({bool Function()? isCurrent})? onError;
 
   @override
@@ -69,7 +84,30 @@ class _HtmlViewState extends HtmlDocumentState<_HtmlView> {
       if (!isCurrentDocument(generation)) return;
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       if (!isCurrentDocument(generation)) return;
-      await controller.loadHtmlString(widget.html);
+      final storage = widget.storage;
+      var seed = const <String, String>{};
+      if (storage != null) {
+        try {
+          seed = await storage.load();
+          if (!isCurrentDocument(generation)) return;
+          // Bound to this binding, not the generation: a snapshot sent just
+          // before a close still belongs to this document.
+          await controller.addJavaScriptChannel(
+            interactiveHtmlStorageChannel,
+            onMessageReceived: (message) {
+              final items = decodeInteractiveHtmlStorageMessage(
+                message.message,
+              );
+              if (items != null) unawaited(storage.save(items));
+            },
+          );
+        } on Object {
+          // The page still runs, keeping storage for its own lifetime. An
+          // unread snapshot is never replaced by one that started empty.
+        }
+        if (!isCurrentDocument(generation)) return;
+      }
+      await controller.loadHtmlString(widget.document.wrapper(seed));
       if (!isCurrentDocument(generation)) return;
       setState(() => _controller = controller);
     } on Object {
@@ -116,7 +154,10 @@ class _HtmlViewState extends HtmlDocumentState<_HtmlView> {
   @override
   void didUpdateWidget(covariant _HtmlView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.html != widget.html) replaceDocument();
+    if (oldWidget.document != widget.document ||
+        oldWidget.storage != widget.storage) {
+      replaceDocument();
+    }
   }
 
   @override

@@ -24,9 +24,7 @@ FileRendererDescriptor htmlFileRenderer() => FileRendererDescriptor(
         canRenderHtmlInPane &&
             !request.truncated &&
             request.content is TextFileContent
-        ? prepareInteractiveHtmlDocument(
-            (request.content as TextFileContent).text,
-          )
+        ? InteractiveHtmlDocument((request.content as TextFileContent).text)
         : null,
     notice: canRenderHtmlInPane ? null : FileRenderNotice.htmlSourceOnly,
   ),
@@ -47,6 +45,7 @@ Widget _buildHtml(BuildContext context, FileRenderRequest request) {
   return buildInteractiveHtmlView(
     key: ValueKey('file-viewer-html:${request.path}'),
     onError: request.onRenderFailed,
-    html: request.prepared! as String,
+    document: request.prepared! as InteractiveHtmlDocument,
+    storage: request.documentStorage,
   );
 }

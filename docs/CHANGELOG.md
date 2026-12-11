@@ -135,6 +135,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- An HTML page that saves its state in `localStorage`, such as ticked
+  checkboxes and review comments, keeps it when you close and reopen the file,
+  switch to Source and back, or reload the app. Rendered previews used to
+  refuse that storage silently, so the page started empty each time. Each
+  document has its own storage on the device, which is removed with its broker
+  profile; other unsaved page state still resets.
 - On a server running in WSL, a new session in a folder that a Windows program
   reported as `\\wsl.localhost\<distro>\…` (for example, sessions from a
   Windows OpenCode) now starts in that folder's Linux path. Before, every agent

@@ -267,6 +267,69 @@ describe('delivered files in the web client', () => {
     });
   });
 
+  test.concurrent('HTML pages keep their own localStorage per document across close, reopen and reload', async () => {
+    await scenario(async (f, page) => {
+      // A typical review page: it saves with localStorage and
+      // swallows the error a sandbox throws, so a lost save is silent.
+      const review = (title: string): string => `<!doctype html><html lang="en"><head><title>${title}</title></head><body>
+        <label><input type="checkbox" id="done"> Done</label>
+        <div id="comment" contenteditable role="textbox" aria-label="Comment"></div>
+        <output id="keys"></output><script>
+        const done = document.getElementById('done'), comment = document.getElementById('comment'), keys = document.getElementById('keys');
+        try { done.checked = localStorage.getItem('wc-done') === '1'; comment.textContent = localStorage['wc-comment'] || ''; } catch {}
+        done.addEventListener('change', () => { try { localStorage.setItem('wc-done', done.checked ? '1' : '0'); } catch {} });
+        comment.addEventListener('input', () => { try { localStorage['wc-comment'] = comment.textContent; } catch {} });
+        try { keys.textContent = Object.keys(localStorage).sort().join(',') || 'none'; } catch { keys.textContent = 'unavailable'; }
+        document.body.dataset.mode = document.compatMode; document.body.dataset.ready = 'yes';
+        </script></body></html>`;
+      writeFileSync(join(f.workspace, 'a-review.html'), review('A'));
+      writeFileSync(join(f.workspace, 'b-review.html'), review('B'));
+      const child = () => page.frameLocator('iframe').frameLocator('iframe');
+      const open = async (index: number): Promise<void> => {
+        await page.getByRole('button', { name: 'Preview file', exact: true }).nth(index).click();
+        await child().locator('body[data-ready="yes"]').waitFor();
+      };
+      const close = async (): Promise<void> => {
+        await page.getByRole('button', { name: 'Close', exact: true }).last().click();
+        await eventually(() => page.frames().length === 1, { what: 'close removes every frame' });
+      };
+      const expectSaved = async (): Promise<void> => {
+        expect(await child().locator('#keys').innerText()).toBe('wc-comment,wc-done');
+        expect(await child().getByRole('checkbox', { name: 'Done' }).isChecked()).toBe(true);
+        expect(await child().getByRole('textbox', { name: 'Comment' }).innerText()).toBe('Ship it');
+      };
+      await openFromRoster(page, f.a.url, 'Artifact owner');
+      await openView(page, 'Files');
+      await open(0);
+      // The shim precedes the page without costing it standards mode.
+      await child().locator('body[data-mode="CSS1Compat"]').waitFor();
+      expect(await child().locator('#keys').innerText()).toBe('none');
+      await child().getByRole('checkbox', { name: 'Done' }).check();
+      await child().getByRole('textbox', { name: 'Comment' }).fill('Ship it');
+      await close();
+      await open(0);
+      await expectSaved();
+      await page.getByRole('button', { name: 'Source', exact: true }).click();
+      await eventually(() => page.frames().length === 1, { what: 'Source removes all HTML contexts' });
+      await page.getByRole('button', { name: 'Rendered', exact: true }).click();
+      await child().locator('body[data-ready="yes"]').waitFor();
+      await expectSaved();
+      await close();
+      // Another document never sees this one's storage.
+      await open(1);
+      expect(await child().locator('#keys').innerText()).toBe('none');
+      await close();
+      // Durable, not a cache: a full reload of the app restores it.
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitForFlutter(page);
+      await openFromRoster(page, f.a.url, 'Artifact owner');
+      await openView(page, 'Files');
+      await open(0);
+      await expectSaved();
+      await close();
+    });
+  });
+
   test.concurrent('HTML policy precedes malformed bytes and isolates embedded and external documents', async () => {
     const requestPrefix = `/${randomUUID()}/`;
     const requests: string[] = [];
@@ -292,7 +355,8 @@ describe('delivered files in the web client', () => {
         writeFileSync(join(f.workspace, 'attack.xhtml'), `<script>
           window.checks={}; const check=(name, fn)=>{try{fn();checks[name]=false}catch{checks[name]=true}};
           check('parent',()=>parent.document.body); check('top',()=>top.document.body);
-          check('storage',()=>localStorage.getItem('token')); check('cookie',()=>document.cookie);
+          check('storage',()=>sessionStorage.getItem('token')); check('cookie',()=>document.cookie);
+          checks.pageStorage = localStorage.getItem('token') === null && localStorage.length === 0;
           check('eval',()=>eval('1')); check('worker',()=>new Worker('${target}worker'));
           checks.bridge = !window.webkit?.messageHandlers && !window.flutter_inappwebview;
           fetch('${target}fetch').catch(()=>{}); new WebSocket('${target.replace('http:', 'ws:')}socket');
@@ -312,7 +376,7 @@ describe('delivered files in the web client', () => {
         const inner = page.frameLocator('iframe').frameLocator('iframe');
         await inner.locator('body[data-ready="yes"]').waitFor();
         const frame = page.frames().find((frame) => frame.parentFrame()?.parentFrame())!;
-        expect(await frame.evaluate<Record<string, boolean>>('window.checks')).toEqual({ parent: true, top: true, storage: true, cookie: true, eval: true, worker: true, bridge: true });
+        expect(await frame.evaluate<Record<string, boolean>>('window.checks')).toEqual({ parent: true, top: true, storage: true, cookie: true, eval: true, worker: true, bridge: true, pageStorage: true });
         await inner.locator('#svg[data-ready="yes"]').waitFor();
         await inner.getByRole('button', { name: 'Interact' }).click();
         await inner.getByRole('button', { name: 'Worked' }).waitFor();

@@ -42,6 +42,7 @@ final class BrokerProfileLocalDataPurge {
     'session_model_preference:',
     'session_model_default:',
     'session_live_state_archived_v2:',
+    'html_document_storage_v1:',
   ];
 
   /// Settings-table key prefixes followed directly by the RAW broker scope

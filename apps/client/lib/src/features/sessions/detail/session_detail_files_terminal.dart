@@ -225,6 +225,16 @@ class _FilesPanelState extends ConsumerState<_FilesPanel> {
       return FileViewerPane(
         key: const Key('session-detail-files-viewer'),
         content: FileViewerSource(preview: preview),
+        // The file tab's identity, so both surfaces share one page storage.
+        documentStorage: ref
+            .watch(htmlDocumentStorageStoreProvider)
+            .forDocument(
+              scope: browserKey.brokerScopeKey,
+              document: FilePaneKey(
+                session: widget.sessionKey,
+                path: preview.path,
+              ).key,
+            ),
         onOpenWith: kIsWeb
             ? null
             : () => openWorkspaceFileWithApp(
