@@ -268,7 +268,13 @@ describe('delivered files in the web client', () => {
   });
 
   test.concurrent('HTML pages keep their own localStorage per document across close, reopen and reload', async () => {
+    const started = Date.now();
+    const phase = (name: string): void => {
+      if (process.env.FILE_PREVIEW_REVIEW === '1') console.error(`[HTML storage +${Date.now() - started}ms] ${name}`);
+    };
+    phase('starting fixture');
     await scenario(async (f, page) => {
+      phase('fixture ready');
       // A typical review page: it saves with localStorage and
       // swallows the error a sandbox throws, so a lost save is silent.
       const review = (title: string): string => `<!doctype html><html lang="en"><head><title>${title}</title></head><body>
@@ -292,12 +298,14 @@ describe('delivered files in the web client', () => {
       const close = async (): Promise<void> => {
         await page.getByRole('button', { name: 'Close', exact: true }).last().click();
         await eventually(() => page.frames().length === 1, { what: 'close removes every frame' });
+        phase('closed: frames gone');
         // Dismiss the close notice: its own Close button would otherwise be
         // the last one when the next file is closed.
         const undo = page.getByRole('button', { name: 'Undo', exact: true });
         await undo.waitFor();
         await page.getByRole('button', { name: 'Close', exact: true }).last().click();
         await undo.waitFor({ state: 'hidden' });
+        phase('closed: notice dismissed');
       };
       const expectSaved = async (): Promise<void> => {
         expect(await child().locator('#keys').innerText()).toBe('wc-comment,wc-done');
@@ -306,33 +314,47 @@ describe('delivered files in the web client', () => {
       };
       await openFromRoster(page, f.a.url, 'Artifact owner');
       await openView(page, 'Files');
+      phase('files view');
       await open(0);
+      phase('opened A');
       // The shim precedes the page without costing it standards mode.
       await child().locator('body[data-mode="CSS1Compat"]').waitFor();
       expect(await child().locator('#keys').innerText()).toBe('none');
       await child().getByRole('checkbox', { name: 'Done' }).check();
       await child().getByRole('textbox', { name: 'Comment' }).fill('Ship it');
+      phase('edited A');
       await close();
       await open(0);
       await expectSaved();
+      phase('reopened A with its storage');
       await page.getByRole('button', { name: 'Source', exact: true }).click();
       await eventually(() => page.frames().length === 1, { what: 'Source removes all HTML contexts' });
       await page.getByRole('button', { name: 'Rendered', exact: true }).click();
       await child().locator('body[data-ready="yes"]').waitFor();
       await expectSaved();
+      phase('Source and back kept A');
       await close();
       // Another document never sees this one's storage.
       await open(1);
       expect(await child().locator('#keys').innerText()).toBe('none');
+      phase('B is empty');
       await close();
       // Durable, not a cache: a full reload of the app restores it.
       await page.reload({ waitUntil: 'domcontentloaded' });
       await waitForFlutter(page);
-      await openFromRoster(page, f.a.url, 'Artifact owner');
+      phase('reloaded');
+      // The tab is restored, not reopened. Clicking its roster row while the
+      // restored tab's semantics are still building opens the session's info
+      // dialog, which then hides the tab from every later lookup.
+      await sessionTab(page, 'Artifact owner').first().waitFor({ state: 'attached' });
+      phase('owner tab after reload');
       await openView(page, 'Files');
+      phase('files view after reload');
       await open(0);
       await expectSaved();
+      phase('A restored after reload');
       await close();
+      phase('done');
     });
   });
 
