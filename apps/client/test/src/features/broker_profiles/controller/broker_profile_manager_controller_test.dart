@@ -11,6 +11,7 @@ import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_pr
 import 'package:cosyncing_client/src/features/connection/data/active_broker_profile_store.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_identity_store.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_store.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/roster_snapshot_store.dart';
@@ -86,6 +87,8 @@ void main() {
         final modelPreferences = DriftSessionModelPreferenceStore(database);
         final identityStore = DriftBrokerIdentityStore(database);
         final openSessions = DriftOpenSessionsStore(database);
+        final pages = HtmlDocumentStorageStore(database);
+        const page = 'claude/session-1#review.html';
 
         // Authority the profile accumulated while it lived — including one
         // legacy bare-id record from before endpoint qualification.
@@ -136,6 +139,9 @@ void main() {
           ),
         );
         await identityStore.writeHello(scope, defaultScriptedHello);
+        await pages.forDocument(scope: scope, document: page)!.save(const {
+          'wc-d1': 'comment written before deletion',
+        });
         await openSessions.save(
           profile.id,
           const OpenSessionsSnapshot(
@@ -189,6 +195,9 @@ void main() {
             title: 'Other open',
           ),
         );
+        await pages.forDocument(scope: otherScope, document: page)!.save(const {
+          'wc-d1': 'other profile comment',
+        });
 
         await container
             .read(brokerProfileManagerControllerProvider)
@@ -237,6 +246,16 @@ void main() {
           await identityStore.readHello(scope),
           isNull,
           reason: "the deleted profile's negotiated identity goes with it",
+        );
+        final reread = HtmlDocumentStorageStore(database);
+        expect(
+          await reread.forDocument(scope: scope, document: page)!.load(),
+          isEmpty,
+          reason: 'HTML page storage goes with the profile',
+        );
+        expect(
+          await reread.forDocument(scope: otherScope, document: page)!.load(),
+          {'wc-d1': 'other profile comment'},
         );
         expect(
           container

@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/file_media_view
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers_builtin.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_source_body.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
 import 'package:cosyncing_client/src/formatting/file_size.dart';
 import 'package:flutter/material.dart';
@@ -118,6 +119,7 @@ class FileViewerPane extends StatefulWidget {
     this.onViewChanged,
     this.onOpenExternally,
     this.onOpenWith,
+    this.documentStorage,
     super.key,
   });
 
@@ -175,6 +177,12 @@ class FileViewerPane extends StatefulWidget {
 
   /// Downloads on demand and asks the OS to choose a file handler.
   final Future<bool> Function()? onOpenWith;
+
+  /// Durable `localStorage` for an interactive rendering of this document.
+  ///
+  /// Supplied by the host, which knows the document's identity; null keeps a
+  /// page's storage for its own lifetime only.
+  final HtmlDocumentStorage? documentStorage;
 
   @override
   State<FileViewerPane> createState() => _FileViewerPaneState();
@@ -926,6 +934,7 @@ class _FileViewerPaneState extends State<FileViewerPane> {
           : null,
       anchorColumn: preview.anchorColumn,
       onCopy: (text) => unawaited(_copy(context, text)),
+      documentStorage: widget.documentStorage,
       onRenderFailed: ({isCurrent}) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted ||

@@ -6,6 +6,7 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_media_source.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_file_service.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_preview_html_policy.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_body.dart';
@@ -493,6 +494,20 @@ void main() {
           ),
           html.NavigationDecision.prevent,
         );
+        // The page's own localStorage is the one state that outlives its
+        // document. Only the wrapper's tagged snapshot reaches the store.
+        final channel = first.channels.single;
+        expect(channel.name, interactiveHtmlStorageChannel);
+        channel.onMessageReceived(
+          const html.JavaScriptMessage(message: '{"wc-d1":"untagged"}'),
+        );
+        channel.onMessageReceived(
+          const html.JavaScriptMessage(
+            message:
+                '$interactiveHtmlStorageMessagePrefix'
+                '{"wc-d1":"Ship it","wc-done":"1"}',
+          ),
+        );
         app.tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.inactive,
         );
@@ -522,6 +537,8 @@ void main() {
         await app.settle();
         expect(platform.controllers, hasLength(2));
         final revised = platform.controllers.last;
+        expect(revised.page, contains('Ship it'));
+        expect(revised.page, isNot(contains('untagged')));
         await app.tapKey('file-viewer-mode-source');
         await app.pumpUntil(
           () => revised.blanked,
@@ -573,6 +590,24 @@ void main() {
         await app.pumpUntil(
           () => platform.controllers.every((c) => c.blanked),
           reason: 'all owned documents retired',
+        );
+        final closed = platform.controllers.length;
+        await app.tapKey('session-detail-files-preview-report.html');
+        await app.pumpUntil(
+          () =>
+              platform.controllers.length > closed &&
+              platform.controllers.last.running,
+          reason: 'reopen after close',
+        );
+        expect(
+          platform.controllers.last.page,
+          contains('Ship it'),
+          reason: 'close and reopen keep the page storage',
+        );
+        await app.tapKey('file-viewer-close');
+        await app.pumpUntil(
+          () => platform.controllers.every((c) => c.blanked),
+          reason: 'reopened document retired',
         );
         expect(app.tester.takeException(), isNull);
       },
@@ -1172,6 +1207,8 @@ class _HtmlController extends html.PlatformWebViewController {
   bool running = false;
   bool blanked = false;
   int documentLoads = 0;
+  String? page;
+  final channels = <html.JavaScriptChannelParams>[];
   Completer<void>? cleanup;
   @override
   Future<void> setPlatformNavigationDelegate(
@@ -1185,11 +1222,16 @@ class _HtmlController extends html.PlatformWebViewController {
   @override
   Future<void> setJavaScriptMode(html.JavaScriptMode mode) async {}
   @override
+  Future<void> addJavaScriptChannel(
+    html.JavaScriptChannelParams params,
+  ) async => channels.add(params);
+  @override
   Future<void> loadHtmlString(String text, {String? baseUrl}) async {
     expect(baseUrl, isNull);
     running = text.contains('<iframe');
     if (running) {
       documentLoads++;
+      page = text;
     } else {
       blanked = true;
     }

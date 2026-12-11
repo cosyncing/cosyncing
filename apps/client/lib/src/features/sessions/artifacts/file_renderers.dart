@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
 import 'package:flutter/widgets.dart';
 
 /// Bytes handed to a renderer.
@@ -120,7 +121,12 @@ final class FileRenderRequest {
     this.onCopy,
     this.onExternalLink,
     this.onRenderFailed,
+    this.documentStorage,
   });
+
+  /// What an interactive document sees as its `localStorage`. Null keeps that
+  /// storage for the document's own lifetime only.
+  final HtmlDocumentStorage? documentStorage;
 
   /// Reports an unavailable rendered preview so the host can show source.
   final void Function({bool Function()? isCurrent})? onRenderFailed;

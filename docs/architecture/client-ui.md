@@ -74,8 +74,8 @@ Complete self-contained HTML opens in Rendered by default; remembered Source
 choices and source-line links still win. Inline scripts, event handlers, canvas,
 embedded data assets and bundled libraries work without a new control or prompt.
 Truncated reads remain in Source with the existing truncation notice. CDN assets,
-network APIs, relative workspace resources, storage and dynamic evaluation are
-outside this contract.
+network APIs, relative workspace resources, storage other than `localStorage`
+and dynamic evaluation are outside this contract.
 
 Each revision is prepared once into a trusted HTML envelope. Its CSP precedes
 all artifact bytes, which are attribute-escaped into a sandboxed `srcdoc` child.
@@ -87,14 +87,29 @@ broker credentials or privileged JavaScript channel. XHTML inputs use HTML
 parsing, including external wrappers saved with an `.html` suffix. The older
 restrictive policy remains separate and is not relaxed globally.
 
+The opaque-origin child cannot use the browser's `localStorage`, so embedded
+panes give each document a host-backed one. A shim, placed after any doctype
+so standards mode is kept and before any artifact byte, is seeded with the
+document's saved snapshot and posts each change to the trusted wrapper. The
+wrapper relays only its own child's tagged messages: on web to the app window,
+which accepts them only from the frame it created; natively through one
+JavaScript channel whose only effect is replacing that document's snapshot.
+The host chooses the document key (broker scope plus the file or artifact pane
+identity); the page supplies only data, bounded by a 512 Ki code-unit quota
+that throws `QuotaExceededError` like a browser. Snapshots are kept on the
+device in the settings table, 64 documents per broker scope, least recently
+written first out, and are purged with their broker profile. External browser
+handoffs keep their browser's own behavior.
+
 One platform view per visible pane owns the wrapper. Transcript updates,
 resizing within the same layout, theme changes and focus changes retain the
 visible document; a content revision replaces it. TickerMode, route visibility,
 browser visibility and app background lifecycle destroy inactive documents.
 Selected-file hosts already dispose unselected files; retained session hosts
 supply TickerMode. Crossing compact/wide hosts can recreate the document. Closing,
-switching to Source, switching sessions/brokers or reopening resets unsaved HTML
-state; no arbitrary JavaScript persistence or hidden renderer pool is provided.
+switching to Source, switching sessions/brokers or reopening resets HTML state
+the page did not save in `localStorage`; no arbitrary JavaScript persistence or
+hidden renderer pool is provided.
 Generation guards prevent late native setup or cleanup from changing a successor.
 
 Web removes its owned iframe subtree without removing Flutter's container.

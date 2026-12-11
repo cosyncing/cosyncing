@@ -6,6 +6,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/file_html_hando
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_open_with.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_viewer_pane.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_actions.dart';
@@ -189,6 +190,9 @@ class WorkspaceFilePaneBody extends ConsumerWidget {
     return FileViewerPane(
       key: ValueKey((memoryKey, memory.openGeneration(memoryKey))),
       content: content,
+      documentStorage: ref
+          .watch(htmlDocumentStorageStoreProvider)
+          .forDocument(scope: source, document: pane.key),
       onOpenWith: kIsWeb
           ? null
           : () =>

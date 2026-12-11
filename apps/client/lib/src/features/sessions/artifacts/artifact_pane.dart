@@ -11,6 +11,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/file_media_sour
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_open_with.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_viewer_pane.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_descriptor.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_controller.dart';
@@ -261,12 +262,16 @@ class ArtifactPaneBody extends ConsumerWidget {
       ),
     );
     final memory = ref.read(filePaneViewMemoryProvider);
-    final memoryKey =
-        '${RosterSource.of(ref.watch(activeBrokerProfileProvider))?.storageKey}'
-        '\u0000${pane.key}';
+    final scope = RosterSource.of(
+      ref.watch(activeBrokerProfileProvider),
+    )?.storageKey;
+    final memoryKey = '$scope\u0000${pane.key}';
     return FileViewerPane(
       key: ValueKey(memoryKey),
       content: content,
+      documentStorage: ref
+          .watch(htmlDocumentStorageStoreProvider)
+          .forDocument(scope: scope, document: pane.key),
       onOpenWith: kIsWeb
           ? null
           : () async {

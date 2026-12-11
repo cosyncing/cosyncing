@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as path;
 
 /// Restrictive CSP for broker-independent HTML preview hardening.
@@ -39,19 +40,161 @@ const String sessionArtifactPreviewInteractiveContentSecurityPolicy =
 /// The child has an opaque origin and cannot edit its parent or access storage.
 /// XHTML inputs are intentionally interpreted as HTML, like all srcdoc inputs;
 /// staged wrappers must therefore always be served/opened as text/html.
-String prepareInteractiveHtmlDocument(String html) {
-  final source = const HtmlEscape().convert(html);
-  return '''
+String prepareInteractiveHtmlDocument(String html) =>
+    _wrapper(const HtmlEscape().convert(html));
+
+String _wrapper(String escapedChild, {String relay = ''}) =>
+    '''
 <!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
 content="$sessionArtifactPreviewInteractiveContentSecurityPolicy">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HTML</title></head><body style="margin:0">
+<title>HTML</title>$relay</head><body style="margin:0">
 <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="HTML"
 style="border:0;position:fixed;inset:0;width:100%;height:100%"
-srcdoc="$source"></iframe></body></html>''';
+srcdoc="$escapedChild"></iframe></body></html>''';
+
+/// Tags a storage snapshot on its way from the artifact to the host.
+const String interactiveHtmlStorageMessagePrefix = 'cosyncing-html-storage:';
+
+/// The native JavaScript channel the trusted wrapper relays snapshots through.
+///
+/// Its only effect is replacing the bound document's own storage snapshot.
+const String interactiveHtmlStorageChannel = 'CosyncingHtmlStorage';
+
+/// Per-document `localStorage` quota, in UTF-16 code units of keys plus
+/// values: the unit browsers count it in.
+const int interactiveHtmlStorageQuota = 512 * 1024;
+
+/// Leading comments, processing instructions and the doctype. The storage shim
+/// goes after them: a script before the doctype would force quirks mode.
+final RegExp _prologPattern = RegExp(
+  r'^\uFEFF?(?:\s|<!--[\s\S]*?-->|<\?[^>]*>)*<!doctype\b[^>]*>',
+  caseSensitive: false,
+);
+
+/// One interactive revision for an embedded pane, escaped once and opened with
+/// the document's current storage on every start.
+///
+/// The opaque-origin child cannot use the browser's `localStorage`. A host
+/// shim stands in for it, seeded from the saved snapshot, and posts each
+/// change to the trusted wrapper. The wrapper relays only its own child's
+/// tagged messages, to the app window on web or to
+/// [interactiveHtmlStorageChannel] natively. The host decides which document
+/// a snapshot belongs to; the artifact supplies only the data.
+@immutable
+final class InteractiveHtmlDocument {
+  /// Prepares [source] once per content revision.
+  factory InteractiveHtmlDocument(String source) {
+    const escape = HtmlEscape();
+    final split = _prologPattern.matchAsPrefix(source)?.end ?? 0;
+    return InteractiveHtmlDocument._(
+      source,
+      escape.convert(source.substring(0, split)),
+      escape.convert(source.substring(split)),
+    );
+  }
+
+  const InteractiveHtmlDocument._(this.source, this._prolog, this._body);
+
+  /// The artifact's bytes, as text.
+  final String source;
+  final String _prolog;
+  final String _body;
+
+  /// The wrapper to load, with [storage] as the document's `localStorage`.
+  String wrapper(Map<String, String> storage) {
+    // `<` cannot end the script early; the attribute escape is the outer layer.
+    final seed = jsonEncode(storage).replaceAll('<', r'\u003c');
+    final shim = '<script>$_storageShim($seed)</script>';
+    return _wrapper(
+      '$_prolog${const HtmlEscape().convert(shim)}$_body',
+      relay: _storageRelay,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is InteractiveHtmlDocument && other.source == source;
+
+  @override
+  int get hashCode => source.hashCode;
 }
+
+/// Decodes one relayed snapshot, or null when it is not a valid one.
+Map<String, String>? decodeInteractiveHtmlStorageMessage(String message) {
+  if (!message.startsWith(interactiveHtmlStorageMessagePrefix)) return null;
+  final body = message.substring(interactiveHtmlStorageMessagePrefix.length);
+  // JSON escaping at most sextuples a code unit; reject before decoding.
+  if (body.length > interactiveHtmlStorageQuota * 6 + 1024) return null;
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(body);
+  } on FormatException {
+    return null;
+  }
+  if (decoded is! Map<String, dynamic>) return null;
+  var size = 0;
+  final items = <String, String>{};
+  for (final MapEntry(:key, :value) in decoded.entries) {
+    if (value is! String) return null;
+    size += key.length + value.length;
+    if (size > interactiveHtmlStorageQuota) return null;
+    items[key] = value;
+  }
+  return Map.unmodifiable(items);
+}
+
+// Runs first in the child. Captures what it needs before artifact code can
+// replace globals; an artifact sabotaging its own storage affects nothing else.
+const String _storageShim =
+    '''
+(function(seed){var parentWindow=parent,stringify=JSON.stringify,
+later=queueMicrotask.bind(window),own=Object.prototype.hasOwnProperty,
+items=Object.create(null),size=0,queued=false,
+quota=$interactiveHtmlStorageQuota,prefix="$interactiveHtmlStorageMessagePrefix";
+for(var k in seed)if(own.call(seed,k)){items[k]=String(seed[k]);size+=k.length+items[k].length;}
+function flush(){queued=false;parentWindow.postMessage(prefix+stringify(items),"*");}
+function changed(){if(!queued){queued=true;later(flush);}}
+var api={
+getItem:function(k){k=String(k);return k in items?items[k]:null;},
+setItem:function(k,v){k=String(k);v=String(v);
+var next=size-(k in items?k.length+items[k].length:0)+k.length+v.length;
+if(next>quota)throw new DOMException("The quota has been exceeded.","QuotaExceededError");
+if(items[k]===v)return;items[k]=v;size=next;changed();},
+removeItem:function(k){k=String(k);if(!(k in items))return;
+size-=k.length+items[k].length;delete items[k];changed();},
+clear:function(){if(!size&&!Object.keys(items).length)return;
+items=Object.create(null);size=0;changed();},
+key:function(i){var keys=Object.keys(items);i=Math.floor(Number(i))||0;
+return i>=0&&i<keys.length?keys[i]:null;}};
+var proto=typeof Storage==="function"?Storage.prototype:Object.prototype;
+var storage=new Proxy(Object.create(proto),{
+get:function(t,p){if(p==="length")return Object.keys(items).length;
+if(typeof p==="string"&&own.call(api,p))return api[p];
+if(typeof p==="string"&&p in items)return items[p];return Reflect.get(t,p);},
+set:function(t,p,v){if(typeof p!=="string")return false;api.setItem(p,v);return true;},
+deleteProperty:function(t,p){if(typeof p==="string")api.removeItem(p);return true;},
+has:function(t,p){return (typeof p==="string"&&p in items)||p in t;},
+ownKeys:function(){return Object.keys(items);},
+getOwnPropertyDescriptor:function(t,p){if(typeof p==="string"&&p in items)
+return{value:items[p],writable:true,enumerable:true,configurable:true};}});
+try{Object.defineProperty(window,"localStorage",{configurable:true,
+enumerable:true,get:function(){return storage;}});}catch(e){}
+})''';
+
+// Trusted wrapper, outside the child's reach. Relays only its child's tagged
+// strings; the native channel exists only in embedded WebViews.
+const String _storageRelay =
+    '''
+<script>addEventListener("message",function(e){
+var f=document.querySelector("iframe"),d=e.data;
+if(!f||e.source!==f.contentWindow||typeof d!=="string"||
+d.lastIndexOf("$interactiveHtmlStorageMessagePrefix",0)!==0)return;
+var c=window.$interactiveHtmlStorageChannel;
+if(c&&typeof c.postMessage==="function")c.postMessage(d);
+else if(parent!==window)parent.postMessage(d,"*");});</script>''';
 
 /// Helpers for detecting and hardening cached HTML artifact previews.
 ///
