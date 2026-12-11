@@ -106,3 +106,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: gh release edit "$TAG" --prerelease=false --latest
+  mirror:
+    # Its own job, so a failed copy re-runs alone: promotion itself refuses a released tag.
+    name: mirror the promoted release
+    needs: promote
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-mirror.yml
+    with:
+      tag: ${{ inputs.tag }}

@@ -8,44 +8,117 @@ import 'package:broker_crypto/broker_crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-const stableReleaseManifestUrl =
-    'https://github.com/cosyncing/cosyncing/releases/latest/download/'
-    'release-manifest.json';
-const stableReleaseManifestSignatureUrl = '$stableReleaseManifestUrl.sig';
 const stableReleasePublicKey =
     'MCowBQYDK2VwAyEA212_jMFGHeMA4GFANcquhrjxzNOA37XXpUbYj4lusI8';
 const int _maxManifestBytes = 256 * 1024;
 const int _ed25519SignatureBytes = 64;
 
+/// One place the stable release is published.
+///
+/// Every source serves the same signed bytes, so a source is only a
+/// transport: the manifest signature and the digests it names decide what is
+/// installed, wherever the bytes came from. A source that is down, slow or
+/// wrong costs a fallback, never a bad install.
+final class StableReleaseSource {
+  const StableReleaseSource({
+    required this.manifestUrl,
+    required this.assetBase,
+  });
+
+  /// The latest stable release's manifest; its signature is beside it.
+  final String manifestUrl;
+
+  /// The directory holding every release's assets, ending in `/`.
+  final String assetBase;
+
+  String get signatureUrl => '$manifestUrl.sig';
+
+  /// Where this source keeps asset [name] of release [version].
+  Uri assetUri(String version, String name) =>
+      Uri.parse('${assetBase}broker-v$version/$name');
+}
+
+/// The project's download mirror: a byte-identical copy of each promoted
+/// release, for networks where GitHub's download hosts are slow or blocked.
+const stableReleaseMirror = StableReleaseSource(
+  manifestUrl: 'https://dl.cosyncing.com/latest/release-manifest.json',
+  assetBase: 'https://dl.cosyncing.com/',
+);
+
+/// The GitHub release itself, where every release is published first.
+const stableReleaseGitHub = StableReleaseSource(
+  manifestUrl:
+      'https://github.com/cosyncing/cosyncing/releases/latest/download/'
+      'release-manifest.json',
+  assetBase: 'https://github.com/cosyncing/cosyncing/releases/download/',
+);
+
+/// The order sources are tried in: the mirror first, then GitHub.
+const List<StableReleaseSource> stableReleaseSources = [
+  stableReleaseMirror,
+  stableReleaseGitHub,
+];
+
 typedef StableReleaseManifestFetcher = Future<Map<String, Object?>> Function();
 
-final stableReleaseDioProvider = Provider<Dio>((_) => Dio());
+final stableReleaseSourcesProvider = Provider<List<StableReleaseSource>>(
+  (_) => stableReleaseSources,
+);
+
+final stableReleasePublicKeyProvider = Provider<String>(
+  (_) => stableReleasePublicKey,
+);
+
+// A source that never answers must not hold the next one back for long.
+final stableReleaseDioProvider = Provider<Dio>(
+  (_) => Dio(BaseOptions(connectTimeout: const Duration(seconds: 10))),
+);
 
 final stableReleaseManifestFetcherProvider =
     Provider<StableReleaseManifestFetcher>((ref) {
       return () async {
         final dio = ref.read(stableReleaseDioProvider);
-        final bytes = await _boundedGet(
-          dio,
-          stableReleaseManifestUrl,
-          maxBytes: _maxManifestBytes,
-          accept: 'application/json',
-        );
-        final signature = await _boundedGet(
-          dio,
-          stableReleaseManifestSignatureUrl,
-          maxBytes: _ed25519SignatureBytes,
-          accept: 'application/octet-stream',
-        );
-        if (!await verifyStableReleaseManifestSignature(
-          manifestBytes: bytes,
-          signatureBytes: signature,
-        )) {
-          throw const FormatException('release manifest signature is invalid');
+        final publicKey = ref.read(stableReleasePublicKeyProvider);
+        Object failure = StateError('no stable release source');
+        var trace = StackTrace.current;
+        for (final source in ref.read(stableReleaseSourcesProvider)) {
+          try {
+            return await _fetchVerifiedManifest(dio, source, publicKey);
+          } on Object catch (error, stack) {
+            failure = error;
+            trace = stack;
+          }
         }
-        return decodeStableReleaseManifest(bytes);
+        Error.throwWithStackTrace(failure, trace);
       };
     });
+
+Future<Map<String, Object?>> _fetchVerifiedManifest(
+  Dio dio,
+  StableReleaseSource source,
+  String publicKey,
+) async {
+  final bytes = await _boundedGet(
+    dio,
+    source.manifestUrl,
+    maxBytes: _maxManifestBytes,
+    accept: 'application/json',
+  );
+  final signature = await _boundedGet(
+    dio,
+    source.signatureUrl,
+    maxBytes: _ed25519SignatureBytes,
+    accept: 'application/octet-stream',
+  );
+  if (!await verifyStableReleaseManifestSignature(
+    manifestBytes: bytes,
+    signatureBytes: signature,
+    publicKey: publicKey,
+  )) {
+    throw const FormatException('release manifest signature is invalid');
+  }
+  return decodeStableReleaseManifest(bytes);
+}
 
 Future<List<int>> _boundedGet(
   Dio dio,

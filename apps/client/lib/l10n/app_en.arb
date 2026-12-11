@@ -6700,6 +6700,38 @@
   "updatesServerManual": "Update this server manually; in-app installation is unavailable.",
   "updatesManual": "This release uses Download on this platform.",
   "updatesRestartToFinish": "Restart this app to finish the installed update.",
+  "updatesSwapRefused": "This app could not replace its own folder. On a Mac, allow Cosyncing in System Settings › Privacy & Security › App Management, then update again.",
+  "updatesOtherCopyRunning": "Another copy of Cosyncing from this install is still running, perhaps only in the notification area, so the update cannot replace the app. Quit that copy and choose Continue remaining updates, or force quit it. Force quitting loses anything that copy has not saved.",
+  "updatesForceQuitOtherCopy": "Force quit the other copy",
+  "updatesStandaloneEnroll": "This app was downloaded on its own. It can replace itself with signed releases.",
+  "updatesStandaloneEnrollAction": "Allow in-app updates",
+  "updatesStandaloneProtected": "This app's folder is protected. Move it to a folder you own to update it here, or use Download.",
+  "updatesStandalonePackaged": "A package manager manages this copy. Update it there.",
+  "updatesStandaloneMove": "Move Cosyncing to Applications and open it from there to update it here, or use Download.",
+  "updatesAndroidInstalled": "Updated to {version}.",
+  "@updatesAndroidInstalled": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesAndroidNotInstalled": "The installer closed without installing {version}. Update again to retry.",
+  "@updatesAndroidNotInstalled": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesAndroidInterrupted": "The download of {version} stopped when the app closed. Update again to retry.",
+  "@updatesAndroidInterrupted": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
   "updatesAppVersions": "Cosyncing {from} → {to}",
   "@updatesAppVersions": {
     "placeholders": {

@@ -1,0 +1,142 @@
+name: Mirror Stable Release
+
+# Copies a promoted stable broker release, byte for byte, to the download mirror that clients try
+# before GitHub. The mirror is only a transport: clients verify the same signed manifest and the
+# digests it names, so this job never signs anything and re-publishes only bytes that verify here.
+#
+# Promotion calls it once the release is GitHub's stable latest. Dispatch it by hand to backfill a
+# release or to retry a failed mirror run; a promotion is not repeatable, the mirror is.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact stable broker release tag to mirror
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: Exact stable broker release tag to mirror
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    name: mirror the stable release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release-mirror
+    concurrency:
+      group: release-mirror
+      cancel-in-progress: false
+    env:
+      MIRROR_BASE_URL: https://dl.cosyncing.com
+    steps:
+      - name: Require trusted workflow revision
+        env:
+          # In a called workflow this is the caller's ref: promotion's.
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        shell: bash
+        run: |
+          test "$GITHUB_REPOSITORY" = cosyncing/cosyncing
+          case "$WORKFLOW_REF" in
+            cosyncing/cosyncing/.github/workflows/release-mirror.yml@refs/heads/main) ;;
+            cosyncing/cosyncing/.github/workflows/broker-release-promote.yml@refs/heads/main) ;;
+            *) echo "untrusted workflow ref: $WORKFLOW_REF" >&2; exit 1 ;;
+          esac
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # Policy and the release key come from the workflow, never from the release.
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - run: bun install --frozen-lockfile
+      - name: Require a promoted stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          [[ "$TAG" =~ ^broker-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          RELEASE_COMMIT="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          printf 'MIRROR_VERSION=%s\nMIRROR_COMMIT=%s\n' "${TAG#broker-v}" "$RELEASE_COMMIT" >> "$GITHUB_ENV"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName > "$RUNNER_TEMP/release.json"
+          # A prerelease has not been accepted yet; only promotion makes a release mirrorable.
+          jq -e --arg tag "$TAG" '.isDraft == false and .isPrerelease == false and .tagName == $tag' "$RUNNER_TEMP/release.json"
+      - name: Download and verify the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          mkdir -p output/mirror
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir output/mirror
+          cmp docs/release/release-public-key.txt output/mirror/release-key.pem
+          # The detached signature clients verify before they read the manifest.
+          openssl pkeyutl -verify -pubin -inkey docs/release/release-public-key.txt -rawin \
+            -in output/mirror/release-manifest.json -sigfile output/mirror/release-manifest.json.sig
+          (cd output/mirror && sha256sum --check --strict SHA256SUMS)
+          bun run scripts/broker/release/verify-promotion-assets.ts output/mirror \
+            --version "$MIRROR_VERSION" --commit "$MIRROR_COMMIT"
+      - name: Upload the release, then move the latest pointer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          AWS_DEFAULT_REGION: auto
+          # aws-cli 2.23+ adds optional integrity checksums by default; these keep its uploads the
+          # same as earlier releases'. The read-back step compares every mirrored copy anyway.
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        shell: bash
+        run: |
+          test -n "$AWS_ACCESS_KEY_ID"
+          test -n "$AWS_SECRET_ACCESS_KEY"
+          test -n "$R2_ACCOUNT_ID"
+          test -n "$R2_BUCKET"
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          # Every asset first, under its own release path, which never changes once written.
+          aws s3 cp output/mirror "s3://$R2_BUCKET/$TAG/" --recursive --endpoint-url "$endpoint" \
+            --cache-control 'public, max-age=31536000, immutable' --only-show-errors
+          # The pointer follows GitHub's latest release, so a backfill of an older release never
+          # moves it backwards, and it moves only after everything it points at is in place.
+          latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          if [ "$latest" != "$TAG" ]; then
+            echo "GitHub's latest release is $latest; the mirror's latest pointer is left as it is."
+            exit 0
+          fi
+          for name in release-manifest.json release-manifest.json.sig; do
+            aws s3 cp "output/mirror/$name" "s3://$R2_BUCKET/latest/$name" --endpoint-url "$endpoint" \
+              --cache-control 'public, max-age=300' --only-show-errors
+          done
+          echo 'MIRROR_LATEST=1' >> "$GITHUB_ENV"
+      - name: Read the mirror back through its public address
+        env:
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          # A query string the mirror ignores gives each check its own cache entry, so this reads
+          # what the bucket now holds rather than an earlier copy.
+          readback() {
+            curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/readback" \
+              "$MIRROR_BASE_URL/$1?run=$GITHUB_RUN_ID"
+            cmp "$RUNNER_TEMP/readback" "output/mirror/$2"
+          }
+          readback "$TAG/release-manifest.json" release-manifest.json
+          readback "$TAG/release-manifest.json.sig" release-manifest.json.sig
+          apk="$(jq -r '.androidApp.name // empty' output/mirror/release-manifest.json)"
+          if [ -n "$apk" ]; then readback "$TAG/$apk" "$apk"; fi
+          if [ "${MIRROR_LATEST:-}" = 1 ]; then
+            readback latest/release-manifest.json release-manifest.json
+            readback latest/release-manifest.json.sig release-manifest.json.sig
+          fi
