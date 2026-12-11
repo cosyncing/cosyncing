@@ -86,6 +86,10 @@ records and supervises only the process it owns. A user-managed server on port
   7.4.23, 7.5.16 and 7.8.40.
 - The model list carries each model's context window as Kilo's catalog states
   it. A model whose window Kilo states as 0 has none.
+- A session's model is read from Kilo's session record (`model.id`), in the
+  live list and in a fork's answer. Kilo records `variant: "default"` when a
+  model was chosen without a variant; cosyncing reports that as no variant, so
+  the session's model matches its entry in the model list.
 - Kilo's model catalog lists every provider it knows, 8.6 MB on 7.8.40. It
   loads whole, so the model list and Drive work on current Kilo Code.
 - A document, page, image or other deliverable file that Kilo writes with its

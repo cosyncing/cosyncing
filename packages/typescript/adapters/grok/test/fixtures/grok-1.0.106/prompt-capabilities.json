@@ -1,0 +1,12 @@
+{
+  "_provenance": {
+    "capturedOn": "2026-12-10",
+    "source": "Grok Build 1.0.106 initialize result (agent-gaps lane capture cap-106-rename, frames-rename.jsonl), run as a byte copy in a bwrap sandbox with a scratch HOME and a scripted model. Only agentCapabilities.promptCapabilities is kept.",
+    "agentVersion": "1.0.106"
+  },
+  "promptCapabilities": {
+    "image": true,
+    "audio": false,
+    "embeddedContext": true
+  }
+}

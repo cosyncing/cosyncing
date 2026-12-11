@@ -177,6 +177,35 @@ export function isReasonixDurablePromptEcho(nativeText: string | undefined, sent
   return matchesSentPromptExactly(withoutRoute, sentText);
 }
 
+/**
+ * Whether Reasonix resolves `sentText` before it stores it: a line that starts with `/` after
+ * trimming, as upstream `resolveSlashPrompt` reads it. 1.25.2 stores a custom command as its
+ * rendered body and an MCP prompt as the server's `prompts/get` text, with nothing naming the
+ * typed line (captured 2026-12-11: `/cap-hello Alice Bob` stored as `CAP_CUSTOM hello Alice Bob,
+ * first arg Alice.\nSecond line stays.`, `/mcp__capfx__cap_greet Carol` as the server's two messages
+ * joined by a blank line). No text check can recognise those rows.
+ */
+export function isReasonixSlashLine(sentText: string): boolean {
+  const line = sentText.trim();
+  return line.length > 1 && line.startsWith('/');
+}
+
+/**
+ * Whether a durable human user row, already known to sit at the display index this connection
+ * reserved for the prompt and past its byte fence, is that prompt's echo.
+ *
+ * Text first, as everywhere. A slash line's row may hold the rendered command instead, so for one
+ * the reserved position is the proof: while this connection's `reasonix acp` holds the session,
+ * Reasonix refuses every other runtime (captured 2026-12-11: a second `reasonix acp` got
+ * `session/load: this session is in use by another Reasonix process`, and its prompt never reached
+ * the session), and the index was reserved by this connection before the prompt was sent. A plain
+ * prompt keeps the text check, so a foreign plain write still demotes.
+ */
+export function isReasonixEchoAtReservedRow(nativeText: string | undefined, sentText: string): boolean {
+  if (isReasonixDurablePromptEcho(nativeText, sentText)) return true;
+  return nativeText !== undefined && isReasonixSlashLine(sentText);
+}
+
 class ReasonixPromptCancelledBeforeDelivery extends Error {
   constructor() {
     super('Reasonix prompt cancelled before native delivery.');
@@ -1946,7 +1975,10 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
       // prompt finishes. Do not release the bounded probe or advance Observe's
       // initial cursor until this SAME stable prefix contains the owned echo.
       if (durableUsers.length === 0) return undefined;
-      if (!durableUsers.some((record) => isReasonixDurablePromptEcho(
+      // A slash line may be stored rendered: in a session this connection created, its only human
+      // row is its echo (see `isReasonixEchoAtReservedRow`).
+      const slashFirst = isReasonixSlashLine(pendingFirstPrompt.text) && durableUsers.length === 1;
+      if (!slashFirst && !durableUsers.some((record) => isReasonixDurablePromptEcho(
         typeof record.raw_content === 'string' ? record.raw_content
           : typeof record.content === 'string' ? record.content
             : undefined,
@@ -2094,12 +2126,15 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
       this.rememberSharedCorrelation(display, existing.text, existing, snapshot);
       return;
     }
-    const matchIndex = this.pendingPrompts.findIndex((entry) => isReasonixDurablePromptEcho(text, entry.text)
-      && offset !== undefined
+    const matchIndex = this.pendingPrompts.findIndex((entry) => offset !== undefined
       && offset >= entry.byteFence
       && (entry.materializesCreate && entry.userIndex === undefined
-        ? display?.index !== undefined
-        : entry.userIndex !== undefined && display?.index === entry.userIndex));
+        // A created session's first row has no reserved index; a rendered slash line is claimed by
+        // position only while no row of this connection has been claimed yet.
+        ? display?.index !== undefined && (isReasonixDurablePromptEcho(text, entry.text)
+          || (this.claimedOffsets.size === 0 && isReasonixEchoAtReservedRow(text, entry.text)))
+        : entry.userIndex !== undefined && display?.index === entry.userIndex
+          && isReasonixEchoAtReservedRow(text, entry.text)));
     if (matchIndex < 0) {
       // Deferring here is NOT safe and was tried: a row at the frontier of an
       // in-flight admission is exactly where a competing writer collides, so
@@ -2507,7 +2542,7 @@ export class ReasonixDriveConnection extends ReasonixObserveConnection {
       const userDurable = read.issues.length === 0
         && userDisplay?.index === userIndex
         && user?.role === 'user'
-        && (expectedText === undefined || isReasonixDurablePromptEcho(durableText, expectedText));
+        && (expectedText === undefined || isReasonixEchoAtReservedRow(durableText, expectedText));
       if (!userDurable) continue;
       if (admitted?.assistantIndex === assistantIndex) admittedDurable = true;
       const assistant = read.records[assistantIndex];

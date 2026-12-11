@@ -47,6 +47,7 @@ import {
   KIMI_DIVERGENCE_CONFIRM_POLLS,
   KIMI_DIVERGENCE_MESSAGE,
   KIMI_DIVERGENCE_SUSPECT_LIMIT,
+  KIMI_GOAL_EXISTS_NOTICE,
   KIMI_INTERACTION_RECONCILE_PASS_MAX,
   KIMI_NO_STREAM_REFUSAL,
   KIMI_OPEN_PROVENANCE_REFUSAL,
@@ -1445,10 +1446,10 @@ try {
   // ── 4b. Goal and skills ─────────────────────────────────────────────────────
   //
   // Goal and skill activation don't rewrite history, so they crossed the line
-  // compact/undo never will. Goal SET rides the objective's own kickoff prompt
-  // (`goal_objective` on the prompt body); pause/resume/clear go through the
-  // profile route's `agent_config` dispatch, which starts no turn and appends
-  // no user row. Skills are the server's own catalog, listed as prompt-kind
+  // compact/undo never will. Goal SET creates the goal through the profile
+  // route's `agent_config` dispatch, then sends the objective as its kickoff
+  // prompt; pause/resume/clear go through the same dispatch, which starts no
+  // turn and appends no user row. Skills are the server's own catalog, listed as prompt-kind
   // commands and activated through the `:activate` action suffix.
 
   {
@@ -1476,18 +1477,22 @@ try {
       ]),
       JSON.stringify(await conn.listCommands()));
 
-    // SET: the objective becomes its own kickoff prompt, carrying
-    // `goal_objective` so the server creates the goal AS the turn launches.
+    // SET: a prompt carrying `goal_objective` runs and leaves no goal (captured
+    // on 0.43.1 and 2.9.1), while the profile route's `goal_objective` creates
+    // one at once. So the goal is created there, then the objective goes out as
+    // a plain kickoff prompt, which runs the goal loop.
     promptAnswer = ok({ prompt_id: 'prompt_goal', user_message_id: 'msg_goal', status: 'running', content: [], created_at: 'x' });
+    const setFrom = writes().length;
     const set = await conn.runCommand('goal', 'Ship feature X');
-    check('goal set submits the objective as a prompt carrying goal_objective',
+    const setWrites = writes().slice(setFrom);
+    check('goal set creates the goal through the profile route, then sends the objective as a plain kickoff',
       set?.notice === 'Goal set: Ship feature X'
-        && JSON.stringify(writes().at(-1)?.body) === JSON.stringify({
-          content: [{ type: 'text', text: 'Ship feature X' }],
-          goal_objective: 'Ship feature X',
-        })
-        && writes().at(-1)?.path === `/api/v1/sessions/${CREATED_ID}/prompts`,
-      `${set?.notice} ${JSON.stringify(writes().at(-1)?.body)}`);
+        && setWrites.length === 2
+        && setWrites[0]?.path === `/api/v1/sessions/${CREATED_ID}/profile`
+        && JSON.stringify(setWrites[0]?.body) === JSON.stringify({ agent_config: { goal_objective: 'Ship feature X' } })
+        && setWrites[1]?.path === `/api/v1/sessions/${CREATED_ID}/prompts`
+        && JSON.stringify(setWrites[1]?.body) === JSON.stringify({ content: [{ type: 'text', text: 'Ship feature X' }] }),
+      `${set?.notice} ${JSON.stringify(setWrites)}`);
 
     // STATUS: a bare /goal is a read of the server's snapshot, null when none.
     goalAnswer = ok({ goalId: 'g1', objective: 'Ship feature X', status: 'active', turnsUsed: 2, tokensUsed: 100, wallClockMs: 1000, budget: {} });
@@ -1537,12 +1542,24 @@ try {
       (await conn.runCommand('goal', 'pause'))?.notice === 'No goal is set. Use /goal <objective> to start one.');
     profileAnswer = ok({ id: CREATED_ID });
 
-    // A goal-setting prompt that FAILS still propagates (e.g. 40913
-    // GOAL_ALREADY_EXISTS) — the user must see that the set did not happen.
-    promptAnswer = fail(40_913, null, 'a goal is already active');
-    const duplicate = await threw(() => conn.runCommand('goal', 'Another objective'));
-    check('a refused goal set surfaces the server\'s error',
-      !!duplicate && /already active/.test(duplicate.message), duplicate?.message);
+    // 40913: the session already has a goal (the captured answer). The set did
+    // not happen, the user is told how to replace it, and no kickoff is sent,
+    // because it would run under the goal already set.
+    profileAnswer = fail(40_913, null, 'A goal already exists; use replace to start a new one');
+    const duplicateFrom = writes().length;
+    const duplicate = await conn.runCommand('goal', 'Another objective');
+    check('a goal set on a session that has one says so and sends no kickoff',
+      duplicate?.notice === KIMI_GOAL_EXISTS_NOTICE
+        && writes().slice(duplicateFrom).every((write) => !write.path.endsWith('/prompts')),
+      `${duplicate?.notice} ${JSON.stringify(writes().slice(duplicateFrom))}`);
+    // Any other refusal of the create still propagates.
+    profileAnswer = fail(40_000, null, 'goal create refused');
+    const refused = await threw(() => conn.runCommand('goal', 'Third objective'));
+    check('any other refused goal create surfaces the server\'s error and sends no kickoff',
+      !!refused && /goal create refused/.test(refused.message)
+        && writes().at(-1)?.path === `/api/v1/sessions/${CREATED_ID}/profile`,
+      refused?.message);
+    profileAnswer = ok({ id: CREATED_ID });
     promptAnswer = ok({ prompt_id: 'prompt_ok', user_message_id: 'msg_ok', status: 'running', content: [], created_at: 'x' });
 
     // SKILL ACTIVATION: the colon action suffix on the skill name, args passed

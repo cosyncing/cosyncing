@@ -565,6 +565,11 @@ describe('commands', () => {
       expect((await stream.sendAndAwait({ kind: 'command', name: 'goal', args: 'ship it' })).kind).toBe('ack');
     });
     expect(host.goal).toMatchObject({ objective: 'ship it', status: 'active' });
+    // A second set on a session with a goal is refused by the host and sends no kickoff.
+    const duplicateMark = fake.ledger.mark();
+    expect((await stream.sendAndAwait({ kind: 'command', name: 'goal', args: 'another' })).kind).toBe('ack');
+    expect(host.goal).toMatchObject({ objective: 'ship it', status: 'active' });
+    expect(fake.ledger.requests('session/prompt', duplicateMark)).toEqual([]);
     const mark = fake.ledger.mark();
     for (const [args, expected] of [['pause', 'paused'], ['resume', 'active']] as const) {
       expect((await stream.sendAndAwait({ kind: 'command', name: 'goal', args })).kind).toBe('ack');

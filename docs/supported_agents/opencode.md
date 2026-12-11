@@ -65,9 +65,11 @@ the session that started it. OpenCode's own terminal shows no prompt in a
 subagent's session, and cosyncing opens it in Observe only: it cannot be
 driven, forked or synced to a terminal. Subagent sessions updated in the last
 7 days are listed, at most 32 per parent, and only while their parent is
-listed. With OpenCode 1, a subagent's permission and question requests also
-appear on its parent session, as they do in OpenCode's terminal: the parent
-shows as needing input, and you answer them there.
+listed. A subagent's permission and question requests also appear on its
+parent session, as they do in OpenCode's terminal: the parent shows as needing
+input, and you answer them there. OpenCode 2 asks them in the subagent's own
+session (measured on 2.4.2 and 2.5.1), and the answer goes back to that
+session. Only a direct subagent's requests appear on a parent.
 
 The context meter divides the context in use by the context window OpenCode's
 model catalog states for the session's model (`limit.context`). OpenCode

@@ -58,6 +58,11 @@ try {
     'code', session.id,
   );
   restoredDatabase.close();
+  await connection.getHistory();
+  // Kilo stores `variant: 'default'` for a model chosen without one; its model options carry none.
+  check('a stored model with Kilo\'s implicit variant is reported without one',
+    JSON.stringify(connection.info.currentModel) === JSON.stringify({ providerID: 'vllm-fixture', modelID: 'qwen-fixture' }),
+    JSON.stringify(connection.info.currentModel));
 
   const accepted: AgentMessage[] = [];
   const sink: HistorySnapshotSink = {

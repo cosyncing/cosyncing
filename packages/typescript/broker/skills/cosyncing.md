@@ -27,6 +27,18 @@ cp report.pdf "$COSYNCING_SESSION_OUTBOX/.report.pdf.part" \
   && mv "$COSYNCING_SESSION_OUTBOX/.report.pdf.part" "$COSYNCING_SESSION_OUTBOX/report.pdf"
 ```
 
+On Windows, in PowerShell (`-ErrorAction Stop` keeps a failed copy from being
+renamed):
+
+```powershell
+$outbox = $env:COSYNCING_SESSION_OUTBOX
+Copy-Item -LiteralPath report.pdf -Destination (Join-Path $outbox '.report.pdf.part') -ErrorAction Stop
+Move-Item -LiteralPath (Join-Path $outbox '.report.pdf.part') -Destination (Join-Path $outbox 'report.pdf') -Force -ErrorAction Stop
+```
+
+In Git Bash on Windows, use the `cp` and `mv` lines above unchanged, keeping
+the variable in double quotes: it holds a Windows path.
+
 cosyncing takes the file within a second or two and removes it from that
 directory; the copy in the workspace stays. Links, folders, and files over
 64 MiB are discarded. Never create that directory yourself and never use a path

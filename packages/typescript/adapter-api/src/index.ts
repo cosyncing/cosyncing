@@ -14,6 +14,7 @@ export * from './directory-watch.ts';
 export * from './session-title.ts';
 export * from './title-record-projection.ts';
 export * from './wsl-paths.ts';
+export * from './session-outbox.ts';
 import { decodeSessionInfo, PRODUCT_IDENTITY, type AgentCapabilities, type AttachMode, type DriveAttachReason, type FileChange, type FileOperation, type ModeOption, type ModelOption, type PromptInput, type SessionConnection, type SessionInfo, type Unsubscribe } from '@cosyncing/protocol';
 import type { AgentSetupDiagnosis, SetupDiagnosisContext } from './diagnosis.ts';
 

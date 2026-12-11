@@ -56,12 +56,13 @@ import {
   type AgyFrame,
   type AgyTailReadResult,
 } from './safe-read.ts';
-import { agyCliCatalogForPicker, agyCliVersion, type AgyCliCatalogOptions } from './cli-catalog.ts';
+import { agyCliCatalogForPicker, agyCliVersion, cachedAgyCliCatalog, type AgyCliCatalogOptions } from './cli-catalog.ts';
 import {
   AGY_MODES,
   AGY_TASK_ID_SEGMENT,
   AGY_TASK_LOG_BUDGET_BYTES,
   AGY_TASK_LOG_MAX_BYTES,
+  agyCatalogModelById,
   agyModelOptions,
   agyModesFor,
   agyTaskLogPath,
@@ -229,6 +230,43 @@ export class AgyObserveConnection implements SessionConnection {
     void this.drainTail();
   }
 
+  /**
+   * Whether this connection names the session's model from the model agy recorded on its latest
+   * model call. Observe does: the roster's model is the global settings label, and the transcript
+   * says what this conversation actually ran. A Drive connection does not: its model is the one its
+   * child was launched with or reports, and a transcript row must not move what the next launch
+   * uses.
+   */
+  protected showsRecordedModel(): boolean {
+    return true;
+  }
+
+  /** The model id on the latest `PLANNER_RESPONSE` admitted, not yet shown. */
+  private recordedModel?: string;
+
+  private noteRecordedModel(step: AgyStep): void {
+    if (step.type === 'PLANNER_RESPONSE' && step.model) this.recordedModel = step.model;
+  }
+
+  /**
+   * Name the model agy recorded, when the catalog this adapter already holds lists that id (no
+   * `agy models` call is made for it). An id the catalog does not list changes nothing: no label is
+   * ever derived from an id.
+   */
+  private showRecordedModel(): void {
+    const id = this.recordedModel;
+    this.recordedModel = undefined;
+    if (!id || !this.showsRecordedModel() || this.info.currentModel?.modelID === id) return;
+    const catalog = cachedAgyCliCatalog(this.catalogBinary) ?? readAgyModelCatalog(this.roots, this.trace);
+    const currentModel = agyCatalogModelById(catalog, id);
+    if (!currentModel) {
+      this.trace?.({ op: 'model-join', detail: `recorded model not in catalog: ${id}` });
+      return;
+    }
+    this.info.currentModel = currentModel;
+    this.emit({ type: 'metadata-update', key: 'sessionInfo', value: { currentModel } });
+  }
+
   /** Called for every step admitted on either path, after it is mapped. Drive uses it to notice a
    *  `USER_EXPLICIT` line it did not submit — the foreign-write signal. */
   protected onStepAdmitted(_step: AgyStep, _messages: AgentMessage[], _source: 'replay' | 'tail'): void {
@@ -342,6 +380,7 @@ export class AgyObserveConnection implements SessionConnection {
       const tasks = collectAgyTaskReferences(step);
       this.taskReferences.push(...tasks);
       this.onStepAdmitted(step, mapped, 'replay');
+      this.noteRecordedModel(step);
       out.push(...mapped);
       // The panel is restated where the ledger changed, as the tail does, never moved to the end.
       if (tasks.length > 0) out.push(...this.taskListMessages());
@@ -372,6 +411,7 @@ export class AgyObserveConnection implements SessionConnection {
 
     this.baselineAt(boundary, size, read.identity, agyPrefixDigest(bytes));
     this.primed = true;
+    this.showRecordedModel();
     // A conversation created from the app has no log directory until its first turn, so its
     // watch could not be armed at subscribe: arm it once there is something to watch.
     this.armTail();
@@ -535,6 +575,7 @@ export class AgyObserveConnection implements SessionConnection {
         const tasks = collectAgyTaskReferences(step);
         this.taskReferences.push(...tasks);
         this.onStepAdmitted(step, mapped, 'tail');
+        this.noteRecordedModel(step);
         for (const message of mapped) this.emit(message);
         // A `task-list-state` row is an UPSERT keyed by id, so re-emitting it
         // replaces the panel rather than stacking a second one. Only on a step
@@ -542,6 +583,7 @@ export class AgyObserveConnection implements SessionConnection {
         // the same panel for every ordinary assistant line in the drain.
         if (tasks.length > 0) for (const message of this.taskListMessages()) this.emit(message);
       }
+      this.showRecordedModel();
     } finally {
       this.draining = false;
     }

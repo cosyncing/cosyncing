@@ -41,6 +41,7 @@ import {
   type Stats,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import type { SessionOutboxCapability, SessionOutboxIssuer, SessionOutboxRequest } from '@cosyncing/adapter-api';
 import { atomicWriteJsonOwnerOnly } from '../security/secure-files.ts';
 
 /** The variable an agent process receives the capability directory in. */
@@ -48,23 +49,8 @@ export const SESSION_OUTBOX_ENV = 'COSYNCING_SESSION_OUTBOX';
 /** `<session-cwd>/<this>/<opaque>/`. */
 export const SESSION_OUTBOX_ROOT = join('.cosyncing', 'session-outbox');
 
-/** One per-session capability. The directory never changes for the life of the capability. */
-export interface SessionOutboxCapability {
-  /** Absolute capability directory, the value the agent process receives. */
-  readonly directory: string;
-  /** Start accepting files for `owner`: the exact connection object the hub publishes. Coming back
-   *  from inactive discards whatever was written meanwhile. False when the directory is unusable. */
-  activate(owner: object): boolean;
-  /** Stop accepting for `owner` and remove the directory. A no-op when another owner holds it. */
-  deactivate(owner: object): void;
-  /** Deactivate for good and forget the capability. */
-  dispose(): void;
-}
-
-/** What an adapter is handed: the only way to obtain a capability. */
-export interface SessionOutboxIssuer {
-  issue(request: { tool: string; nativeSessionId: string; cwd: string }): SessionOutboxCapability | undefined;
-}
+/** The capability and issuer shapes are declared once, in `@cosyncing/adapter-api`. */
+export type { SessionOutboxCapability, SessionOutboxIssuer, SessionOutboxRequest } from '@cosyncing/adapter-api';
 
 export type SessionOutboxDeliveryResult = 'delivered' | 'refused' | 'unowned';
 
@@ -198,7 +184,7 @@ export class SessionOutboxDispatcher implements SessionOutboxIssuer {
     this.removeJournaledDirectories();
   }
 
-  issue(request: { tool: string; nativeSessionId: string; cwd: string }): SessionOutboxCapability | undefined {
+  issue(request: SessionOutboxRequest): SessionOutboxCapability | undefined {
     if (this.closed || !request.cwd || !request.nativeSessionId) return undefined;
     if (this.capabilities.size >= MAX_CAPABILITIES && !this.forgetOldestInactive()) {
       this.warn(`refused a capability for ${request.tool}: ${MAX_CAPABILITIES} are already issued`);

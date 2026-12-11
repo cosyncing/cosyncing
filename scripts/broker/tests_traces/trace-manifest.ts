@@ -428,7 +428,7 @@ export const TRACE_MANIFEST: TraceManifestEntry[] = [
       { fn: 'F05', level: 'L0', agents: ['grok'], note: 'tool and command rows retain measured bounded metadata' },
       { fn: 'F06', level: 'L0', agents: ['grok'], note: 'allow-once/reject decisions map to the measured ACP option ids' },
       { fn: 'F07', level: 'L0', agents: ['grok'], note: 'the captured ask_user_question becomes a card; picked, multi-select and typed answers go back as Grok took them, and dismissal or withdrawal settles it' },
-      { fn: 'F12', level: 'L0', agents: ['grok'], note: 'the prompt goes as its text block, then each image inline and each inbox file as a resource link; a path outside the inbox is refused' },
+      { fn: 'F12', level: 'L0', agents: ['grok'], note: 'the prompt goes as its text block, then each image inline and each inbox file as a resource link; a path outside the inbox is refused, and an image to a child that did not advertise image input is refused before delivery' },
       { fn: 'F15', level: 'L0', agents: ['grok'], note: 'each model carries its captured totalContextTokens window, and a model without one carries none' },
       { fn: 'F14', level: 'L0', agents: ['grok'], note: 'history rewrite invalidates correlations and force-closes the writer' },
       { fn: 'F16', level: 'L0', agents: ['grok'], note: 'admission caps, permission bounds, event-id ownership, and foreign-write detection fail read-only' },

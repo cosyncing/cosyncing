@@ -101,7 +101,13 @@ Sessions that a 1.x release from 1.38.8 on keeps in `sessions-v4/`, and the
   research, review, security-review and test; 1.25.2 has no locate). Invoking
   one sends `/<name> <arguments>` through the same writer. 1.25.2 stores a
   skill command as the expanded skill text; the adapter recognizes that as the
-  command it sent.
+  command it sent. It stores a custom command as its rendered body and an MCP
+  prompt as the text the MCP server returned, with nothing naming the line
+  sent; for a line that starts with `/`, the row at the position the adapter
+  reserved for it is taken as its echo. That is safe because Reasonix lets
+  only one process write a session: while the Drive's process holds it, a
+  second `reasonix acp` is refused (measured on 1.25.2). A prompt without the
+  slash still needs its own text back.
 - Sub-agent runs (the explore, locate, research, review and security-review
   commands, and sub-agents the model starts itself) are listed as read-only
   child rows under the session that ran them.
@@ -133,10 +139,12 @@ Sessions that a 1.x release from 1.38.8 on keeps in `sessions-v4/`, and the
   running sub-agent in memory and writes it at the end. Sub-agent rows cannot
   be driven; drive the session that ran them.
 - 1.25.2 offers only the Ask, Auto and Yolo approval modes.
-- On 1.25.2 a custom command or an MCP prompt invoked as a slash command is
-  stored as its expansion, which the adapter cannot match to the line it sent:
-  Drive stops and the session stays readable in Observe mode. Skill commands,
-  which are all the built-in ones, are recognized.
+- On 1.25.2 a program that edits a session's files directly, without taking
+  Reasonix's session lease, is not detected while a slash command's row is
+  awaited: its row at that position would be taken as the command's.
+- An MCP prompt is listed among the commands only when its server finished
+  connecting before the session opened (measured on 1.25.2); it can still be
+  sent as `/mcp__<server>__<prompt>`.
 - Reasonix states a context window for each provider, not for each model, so
   the model picker shows none.
 - Reasonix does not store the task list that `complete_step` advances. After a

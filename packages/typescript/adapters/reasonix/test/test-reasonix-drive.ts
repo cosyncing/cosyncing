@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import type { AgentMessage, HistorySourceIdentity, PromptInput, SessionInfo } from '@cosyncing/adapter-api';
 import {
   isReasonixDurablePromptEcho,
+  isReasonixEchoAtReservedRow,
+  isReasonixSlashLine,
   mapReasonixSessionUpdate,
   reasonixPromptWithFiles,
   ReasonixDriveConnection,
@@ -203,6 +205,10 @@ const surface = JSON.parse(readFileSync(
   adapterRawContents: string[];
   dismissedQuestionTurn: ReasonixTranscriptRecord[];
   askCancelledPromptError?: { code: number; message: string; data?: unknown };
+  renderedCommands?: {
+    rows: Array<{ sent: string; rawContent: string }>;
+    secondRuntimeLoad: { code: number; message: string };
+  };
 }>;
 const capturedRows = (text: string): ReasonixTranscriptRecord[] =>
   text.split('\n').filter(Boolean).map((line) => JSON.parse(line) as ReasonixTranscriptRecord);
@@ -2627,6 +2633,67 @@ try {
       && !isReasonixDurablePromptEcho(surface['v1.25.2'].commandRawContent[0], '/review CAP_LOCATE where is cap-note.txt'),
     JSON.stringify(surface['v1.25.2'].commandRawContent[0]?.slice(0, 80)));
   await commanding.close();
+
+  // 1.25.2 stores a custom command or an MCP prompt sent as a slash line as its rendered text
+  // (captured 2026-12-11), and refuses a second Reasonix runtime on a session one already holds. The
+  // row at the index this connection reserved for the slash prompt is its echo; a plain prompt still
+  // needs its text back.
+  {
+    const rendered = surface['v1.25.2'].renderedCommands!;
+    check('the captured slash renders are not their sent text, the plain line is, and a second runtime was refused',
+      rendered.rows.filter((row) => isReasonixSlashLine(row.sent)).length === 3
+        && rendered.rows.every((row) => isReasonixSlashLine(row.sent) === (row.rawContent !== row.sent))
+        && rendered.rows.filter((row) => isReasonixSlashLine(row.sent))
+          .every((row) => !isReasonixDurablePromptEcho(row.rawContent, row.sent) && isReasonixEchoAtReservedRow(row.rawContent, row.sent))
+        && !isReasonixEchoAtReservedRow('CAP_CUSTOM hello Alice Bob, first arg Alice.\nSecond line stays.', 'CAP plain line')
+        && /in use by another Reasonix process/.test(rendered.secondRuntimeLoad.message),
+      JSON.stringify(rendered.rows));
+    const renderedCase = async (sent: string, rawContent: string, index: number, revision: number) => {
+      const { byteLength } = writeDurableRows(initial, revision);
+      const transport = new FakeTransport();
+      const connection = new TestDriveConnection({ ...session }, { ...info }, transport);
+      const seen: AgentMessage[] = [];
+      connection.subscribe((message) => seen.push(message));
+      await connection.getHistory();
+      const sending = connection.sendPrompt({ text: sent, clientMessageId: `client:${revision}` });
+      sending.catch(() => {});
+      await waitFor(() => transport.prompts.length === 1);
+      const queued = connection.getPending().find((message) => message.type === 'user-message');
+      const record = { role: 'user', content: rawContent, raw_content: rawContent, createdAt: 5 };
+      const line = JSON.stringify(record);
+      const native: AgentMessage[] = [{ type: 'user-message', text: rawContent, key: `reasonix:${id}:message:${index}` }];
+      connection.pushDurableUser(
+        record,
+        { index, offset: byteLength, length: Buffer.byteLength(`${line}\n`), role: 'user', authoredTurn: 1 },
+        native,
+      );
+      const result = {
+        driving: connection.driving,
+        pending: connection.getPending().filter((message) => message.type === 'user-message').length,
+        claimedKey: native[0]?.type === 'user-message' ? native[0].key : undefined,
+        queuedKey: queued?.type === 'user-message' ? queued.key : undefined,
+      };
+      transport.finish();
+      await sending.catch(() => {});
+      await connection.close();
+      return result;
+    };
+    let revision = 940;
+    for (const row of rendered.rows.filter((candidate) => isReasonixSlashLine(candidate.sent))) {
+      const claimed = await renderedCase(row.sent, row.rawContent, 2, revision++);
+      check(`a rendered ${row.sent.split(' ')[0]} row at the reserved index is the prompt's own echo, and Drive stays`,
+        claimed.driving && claimed.pending === 0 && !!claimed.queuedKey && claimed.claimedKey === claimed.queuedKey,
+        JSON.stringify(claimed));
+    }
+    const [firstSlash] = rendered.rows;
+    const elsewhere = await renderedCase(firstSlash!.sent, firstSlash!.rawContent, 3, revision++);
+    check('a rendered row at an index the slash prompt did not reserve is still a foreign write',
+      !elsewhere.driving, JSON.stringify(elsewhere));
+    const plain = await renderedCase('CAP plain line', firstSlash!.rawContent, 2, revision++);
+    check('a plain prompt whose reserved row holds other text is still a foreign write',
+      !plain.driving, JSON.stringify(plain));
+    restoreOriginalInitialRows();
+  }
 
   // A dismissed question ends the turn with the ask tool's row last; the next prompt is still admitted.
   for (const version of ['v2.61.0', 'v1.25.2'] as const) {

@@ -33,7 +33,9 @@
  * ── A failed turn ────────────────────────────────────────────────────────────
  * A failed model call ends the turn `end_turn`, with no `usage`, and the transcript records
  * nothing; the failure exists only as an agent chunk `"\n⚠ agent executor error: …"` (MEASURED,
- * an HTTP 400). See {@link AGY_ACP_TURN_FAILURE_PREFIX}.
+ * HTTP 400, 429, 500 and 503). A model endpoint that closes the connection ends the turn the same
+ * way with a different chunk (see {@link AGY_ACP_NETWORK_FAILURE}). agy retries 429, 503 and a
+ * dropped connection itself, writing one `ERROR_MESSAGE` row per attempt, before it gives up.
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -100,6 +102,15 @@ export const AGY_ACP_PROMPT_TIMEOUT_MS = 2_147_483_647;
  * protocol field, so it must be re-measured on every agy version this Drive is verified on.
  */
 export const AGY_ACP_TURN_FAILURE_PREFIX = '⚠ agent executor error';
+
+/**
+ * The whole agent chunk agy sends instead of a result when it could not reach the model endpoint.
+ *
+ * MEASURED on agy 1.5.27 only (2026-12-11: the Gemini stand-in closed every connection; agy tried
+ * 8 times over about 130 s, then sent this chunk and ended the turn `end_turn` with no `usage`). It
+ * does not carry {@link AGY_ACP_TURN_FAILURE_PREFIX}, so it is matched whole, after trimming.
+ */
+export const AGY_ACP_NETWORK_FAILURE = '⚠ There was a network issue connecting to the server, please try again.';
 
 /** The JSON-RPC code agy answers when no sign-in or API key is available (MEASURED: `session/new`). */
 const AGY_ACP_AUTH_REQUIRED = -32000;
@@ -233,6 +244,11 @@ export class AgyAcpDriveConnection extends AgyObserveConnection {
    * writer's turn and would reuse its step indices on the next prompt (MEASURED), so the
    * connection stops writing at once.
    */
+  /** The model is the child's (its launch or its report), never a transcript row's. */
+  protected override showsRecordedModel(): boolean {
+    return false;
+  }
+
   protected override onStepAdmitted(step: AgyStep, messages: AgentMessage[], source: 'replay' | 'tail'): void {
     if (step.source !== 'USER_EXPLICIT' || step.type !== 'USER_INPUT') return;
     const echo = messages.find((message) => message.type === 'user-message') as { key?: string } | undefined;
@@ -777,6 +793,8 @@ export class AgyAcpDriveConnection extends AgyObserveConnection {
         if (this.inFlight && text.startsWith(AGY_ACP_TURN_FAILURE_PREFIX)) {
           this.turnFailure = boundedText(text.slice(AGY_ACP_TURN_FAILURE_PREFIX.length).replace(/^[:\s]+/, ''))
             || 'agent executor error';
+        } else if (this.inFlight && text === AGY_ACP_NETWORK_FAILURE) {
+          this.turnFailure = AGY_ACP_NETWORK_FAILURE.replace(/^⚠\s*/, '');
         }
         return;
       }

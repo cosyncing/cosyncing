@@ -91,6 +91,11 @@ function pairedFirstTerminal(messages: readonly AgentMessage[], key: string): bo
     && running[0]?.userMessageKey === pairedTerminal?.userMessageKey;
 }
 
+/** Grok 1.0.106's `promptCapabilities` from its `initialize` answer (a 2026-12-10 capture). */
+const CAPTURED_PROMPT_CAPABILITIES = JSON.parse(readFileSync(
+  join(import.meta.dir, 'fixtures', 'grok-1.0.106', 'prompt-capabilities.json'), 'utf8',
+)).promptCapabilities as Record<string, unknown>;
+
 class FakeTransport implements GrokAcpTransport {
   alive = true;
   prompts: Array<{ sessionId: string; prompt: Array<{ type: string; text?: string }> }> = [];
@@ -102,8 +107,11 @@ class FakeTransport implements GrokAcpTransport {
   onPrompt?: (params: { sessionId: string; prompt: Array<{ type: string; text?: string }> }) => Promise<AcpSessionPromptResult>;
   onCancel?: () => void;
   onClose?: () => void;
+  /** What the child said in `initialize`: Grok 1.0.106's own answer unless a test replaces it. */
+  promptCapabilities: Record<string, unknown> = { ...CAPTURED_PROMPT_CAPABILITIES };
 
   initialize(): Promise<void> { return Promise.resolve(); }
+  acceptsImages(): Promise<boolean> { return Promise.resolve(this.promptCapabilities.image === true); }
   async sessionPrompt(params: { sessionId: string; prompt: Array<{ type: string; text?: string }> }): Promise<AcpSessionPromptResult> {
     this.prompts.push(params);
     return this.onPrompt ? this.onPrompt(params) : { stopReason: 'end_turn' };
@@ -2373,6 +2381,64 @@ try {
 } finally {
   await attachConnection?.close();
   attachTree.cleanup();
+}
+
+// A child that did not advertise image input (`promptCapabilities.image` not true) gets no image.
+const noImageTree = buildGrokFixtureTree();
+let noImageConnection: GrokDriveConnection | undefined;
+try {
+  const noImageSession = (await discoverGrokStore({ root: noImageTree.root }))[0]!;
+  const noImageTransport = new FakeTransport();
+  noImageTransport.promptCapabilities = { ...CAPTURED_PROMPT_CAPABILITIES, image: false };
+  noImageConnection = await GrokDriveConnection.fromTransport(noImageSession, driveInfo(noImageSession.id, noImageSession.cwd), noImageTransport);
+  const noImageLive: AgentMessage[] = [];
+  noImageConnection.subscribe((message) => noImageLive.push(message));
+  let refusal = '';
+  try {
+    await noImageConnection.sendPrompt({ text: 'look', images: [{ data: 'aW1hZ2U=', mimeType: 'image/png', name: 'pasted.png' }] });
+  } catch (error) {
+    refusal = error instanceof Error ? error.message : String(error);
+  }
+  check('an image prompt to a child that did not advertise images is refused with the reason, and nothing is sent',
+    /did not advertise image input/.test(refusal)
+      && noImageTransport.prompts.length === 0
+      && noImageConnection.getPending().length === 0
+      && noImageLive.some((message) => message.type === 'history-reset')
+      && noImageConnection.driving,
+    JSON.stringify({ refusal, prompts: noImageTransport.prompts, pending: noImageConnection.getPending() }));
+  const noImageInbox = join(noImageSession.cwd, '.cosyncing', 'inbox');
+  mkdirSync(noImageInbox, { recursive: true });
+  writeFileSync(join(noImageInbox, 'notes.txt'), 'staged notes\n');
+  noImageTransport.onPrompt = () => new Promise<AcpSessionPromptResult>(() => undefined);
+  const fileSend = noImageConnection.sendPrompt({
+    text: 'a file instead',
+    files: [{ name: 'notes.txt', mimeType: 'text/plain', brokerPath: join(noImageInbox, 'notes.txt') }],
+  });
+  fileSend.catch(() => undefined);
+  for (let waited = 0; noImageTransport.prompts.length === 0 && waited < 2_000; waited += 10) await Bun.sleep(10);
+  check('a prompt with only a file still goes to the same child',
+    JSON.stringify(noImageTransport.prompts[0]?.prompt) === JSON.stringify([
+      { type: 'text', text: 'a file instead' },
+      { type: 'resource_link', uri: pathToFileURL(join(noImageInbox, 'notes.txt')).href, name: 'notes.txt', mimeType: 'text/plain' },
+    ]),
+    JSON.stringify(noImageTransport.prompts));
+  const silentTransport = new FakeTransport();
+  (silentTransport as { acceptsImages?: unknown }).acceptsImages = undefined;
+  const silentTree = buildGrokFixtureTree();
+  try {
+    const silentSession = (await discoverGrokStore({ root: silentTree.root }))[0]!;
+    const silent = await GrokDriveConnection.fromTransport(silentSession, driveInfo(silentSession.id, silentSession.cwd), silentTransport);
+    let silentRefused = false;
+    try { await silent.sendPrompt({ text: 'look', images: [{ data: 'aW1hZ2U=', mimeType: 'image/png' }] }); } catch { silentRefused = true; }
+    check('a transport that cannot say whether images are taken sends none',
+      silentRefused && silentTransport.prompts.length === 0 && silent.driving);
+    await silent.close();
+  } finally {
+    silentTree.cleanup();
+  }
+} finally {
+  await noImageConnection?.close();
+  noImageTree.cleanup();
 }
 
 // Grok's `_x.ai/ask_user_question` request (a 2026-12-10 capture of 1.0.106, scrubbed into

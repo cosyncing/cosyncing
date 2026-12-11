@@ -175,6 +175,34 @@ function sameBoundary(left: HistorySourceIdentity, right: HistorySourceIdentity)
     && left.appendPosition === right.appendPosition && left.rewriteToken === right.rewriteToken;
 }
 
+/**
+ * The variant Kilo records for a model when none was chosen: a prompt sent with `{providerID,
+ * modelID}` and no variant is stored as `variant: 'default'` (captured on 7.4.23, 7.5.16 and
+ * 7.8.40). Kilo's model options carry no variant, so this one is reported as none, which is what
+ * lets the app find the model's catalog entry and its context window.
+ */
+export const KILO_IMPLICIT_VARIANT = 'default';
+
+/** A model with Kilo's implicit variant reported as none; any other variant is kept. */
+export function withoutImplicitKiloVariant<T extends { variant?: string } | undefined>(model: T): T {
+  if (!model || model.variant !== KILO_IMPLICIT_VARIANT) return model;
+  const { variant: _implicit, ...rest } = model;
+  return rest as T;
+}
+
+/** A bounded `{providerID, modelID, variant?}` from Kilo's own fields, or undefined. */
+function kiloModelPair(
+  providerID: unknown,
+  modelID: unknown,
+  variant: unknown,
+): NonNullable<SessionInfo['currentModel']> | undefined {
+  if (typeof providerID !== 'string' || typeof modelID !== 'string' || !providerID || !modelID
+    || providerID.length > 512 || modelID.length > 512) return undefined;
+  return typeof variant === 'string' && variant && variant.length <= 512 && variant !== KILO_IMPLICIT_VARIANT
+    ? { providerID, modelID, variant }
+    : { providerID, modelID };
+}
+
 function preserveModelLabel(
   native: SessionInfo['currentModel'],
   fallback: SessionInfo['currentModel'],
@@ -1002,6 +1030,7 @@ class KiloLiveConnection extends OpenCodeLiveConnection {
         displayName: KILO_DISPLAY_NAME,
         permissions: kiloRequestDialect(questions, options.trace),
         serverReport: kiloServerReport,
+        implicitVariant: KILO_IMPLICIT_VARIANT,
       },
     });
     this.questions = questions;
@@ -2174,7 +2203,7 @@ export class KiloAdapter implements AgentBackend {
       : undefined;
     info.tool = this.id;
     info.nativeId ??= info.id;
-    const nativeModel = info.currentModel ?? nativeSelection ?? selection?.model ?? storedModel;
+    const nativeModel = withoutImplicitKiloVariant(info.currentModel ?? nativeSelection ?? selection?.model ?? storedModel);
     const catalogModel = nativeModel ? this.cachedModels.find((candidate) =>
       candidate.providerID === nativeModel.providerID && candidate.modelID === nativeModel.modelID) : undefined;
     const fallbackModel = catalogModel ?? selection?.model ?? storedModel ?? nativeSelection;
@@ -2227,8 +2256,10 @@ export class KiloAdapter implements AgentBackend {
     if (raw.directory != null && raw.directory !== '' && !kiloSessionDirectoryAdmissible(raw.directory)) return undefined;
     if (raw.parentID !== undefined && raw.parentID !== null && raw.parentID !== ''
       && !kiloSessionIdAdmissible(raw.parentID)) return undefined;
+    // Kilo names a session's model `{id, providerID, variant?}` (captured on 7.4.23, 7.5.16 and
+    // 7.8.40), in rows and in a fork's answer; `modelID` is the older spelling.
     const model = raw?.model && typeof raw.model === 'object'
-      ? { providerID: String(raw.model.providerID ?? ''), modelID: String(raw.model.modelID ?? '') }
+      ? kiloModelPair(raw.model.providerID, raw.model.id ?? raw.model.modelID, raw.model.variant)
       : undefined;
     return {
       id,
@@ -2242,7 +2273,7 @@ export class KiloAdapter implements AgentBackend {
         ? 'working'
         : 'idle',
       attachMode: 'live',
-      ...(model?.providerID && model.modelID ? { currentModel: model, model: `${model.providerID}/${model.modelID}` } : {}),
+      ...(model ? { currentModel: model, model: `${model.providerID}/${model.modelID}` } : {}),
       ...(typeof raw.agent === 'string' ? { currentAgent: raw.agent } : {}),
       ...(typeof raw.parentID === 'string' && raw.parentID
         ? { origin: 'subagent' as const, parentThreadId: raw.parentID }

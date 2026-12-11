@@ -25,6 +25,7 @@ const AGENT_LIST_SETTLE_MS = 5_000;
 const agentUpdateFor = (directory: string | undefined, from: string) => directory === undefined || from === '' || from === directory;
 
 const ARCHIVED_LIMIT = 4096;
+const LINEAGE_LIMIT = 4096;
 
 /** One event subscription and activity projection for the complete shared service. */
 export class OpenCodeV2Backend {
@@ -36,6 +37,10 @@ export class OpenCodeV2Backend {
   readonly forms = new Map<string, Native[]>();
   readonly clientKeys = new Map<string, string>();
   readonly connections = new Set<OpenCodeV2Connection>();
+  /** Parent links learned from `session.created` before the session itself was read. Bounded. */
+  private readonly lineage = new Map<string, string>();
+  /** Sessions being read once because a request arrived from them before they were known. */
+  private readonly lookups = new Set<string>();
   readonly watchers = new Set<(info: SessionInfo) => void>();
   private readonly importWatchers = new Map<string, Set<() => void>>();
   private readonly revisions = new Map<string, number>();
@@ -101,7 +106,55 @@ export class OpenCodeV2Backend {
   }
 
   status(id: string): SessionInfo['status'] {
-    return (this.permissions.get(id)?.length || this.forms.get(id)?.length) ? 'needs-input' : this.active.has(id) ? 'working' : 'idle';
+    // A direct subagent's open request waits on the parent: OpenCode 2 asks it in the child's own
+    // session (captured on 2.4.2 and 2.5.1) while the parent sits idle with its subagent running.
+    if (this.hasPending(id) || this.childrenOf(id).some((child) => this.hasPending(child))) return 'needs-input';
+    return this.active.has(id) ? 'working' : 'idle';
+  }
+
+  private hasPending(id: string): boolean {
+    return !!(this.permissions.get(id)?.length || this.forms.get(id)?.length);
+  }
+
+  /** The session that started `id` as its subagent, as the service reported it. */
+  parentOf(id: string): string | undefined {
+    const parent = this.sessions.get(id)?.parentID ?? this.lineage.get(id);
+    return nativeId(parent, 'ses') ? parent : undefined;
+  }
+
+  /** The sessions `id` started as subagents that this backend knows of. */
+  childrenOf(id: string): string[] {
+    const children = new Set<string>();
+    for (const [child, value] of this.sessions) if (value.parentID === id) children.add(child);
+    for (const [child, parent] of this.lineage) if (parent === id) children.add(child);
+    return [...children];
+  }
+
+  /** Learn a parent link without a session read: `session.created` names it before any list does. */
+  private noteLineage(id: string, parentID: unknown): void {
+    if (!nativeId(parentID, 'ses') || parentID === id) return;
+    this.lineage.delete(id);
+    this.lineage.set(id, parentID);
+    while (this.lineage.size > LINEAGE_LIMIT) this.lineage.delete(this.lineage.keys().next().value!);
+  }
+
+  /**
+   * A session's open requests changed: tell its own connections, and its parent's, which show a
+   * direct child's requests as their own. A request from a session not yet known is looked up once,
+   * so a child created while no list ran still reaches its parent.
+   */
+  private pendingChangedFor(id: string): void {
+    for (const connection of this.connections) if (connection.info.id === id) connection.syncPending();
+    const parent = this.parentOf(id);
+    if (parent) {
+      this.changed(parent);
+      for (const connection of this.connections) if (connection.info.id === parent) connection.syncPending();
+    } else if (!this.sessions.has(id) && this.hasPending(id) && !this.lookups.has(id)) {
+      this.lookups.add(id);
+      void this.getSession(id).then((native) => {
+        if (nativeId(native.parentID, 'ses')) this.pendingChangedFor(id);
+      }).catch(() => {}).finally(() => this.lookups.delete(id));
+    }
   }
 
   anyBusy(): boolean { return this.active.size > 0 || [...this.permissions.values(), ...this.forms.values()].some((list) => list.length > 0); }
@@ -269,7 +322,10 @@ export class OpenCodeV2Backend {
       }
     }
     if (nativeId(id, 'ses')) {
-      if (event.type === 'session.created') for (const listener of this.importWatchers.get(id) ?? []) listener();
+      if (event.type === 'session.created') {
+        this.noteLineage(id, data.parentID ?? data.session?.parentID);
+        for (const listener of this.importWatchers.get(id) ?? []) listener();
+      }
       let changed = false;
       let pendingChanged = false;
       if (event.type === 'session.execution.started') { changed = !this.active.has(id); this.active.add(id); }
@@ -326,6 +382,11 @@ export class OpenCodeV2Backend {
       }
       if (pendingChanged) this.pendingRevisions.set(id, (this.pendingRevisions.get(id) ?? 0) + 1);
       if (changed || pendingChanged) this.changed(id);
+      if (pendingChanged) {
+        const parent = this.parentOf(id);
+        if (parent) this.changed(parent);
+        else if (!this.sessions.has(id)) this.pendingChangedFor(id);
+      }
     }
     if (event.type === 'agent.updated') {
       const directory = typeof event.location?.directory === 'string' ? event.location.directory : '';
@@ -372,7 +433,7 @@ export class OpenCodeV2Backend {
     const changed = JSON.stringify(this.permissions.get(id) ?? []) !== JSON.stringify(p) || JSON.stringify(this.forms.get(id) ?? []) !== JSON.stringify(f);
     this.permissions.set(id, p); this.forms.set(id, f);
     if (changed) this.changed(id);
-    for (const connection of this.connections) if (connection.info.id === id) connection.syncPending();
+    this.pendingChangedFor(id);
   }
 
   async discover(options?: SessionDiscoveryOptions): Promise<SessionInfo[]> {

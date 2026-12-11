@@ -99,7 +99,10 @@ cosyncing maps Kimi Code 2.7's protocol onto the behavior described under
   as a downloadable file artifact. Source churn, a write outside that directory,
   and a write that failed surface nothing.
 - The server's slash commands are offered, including `/goal` and its skills as
-  prompt commands.
+  prompt commands. `/goal <objective>` creates the goal on the server, then
+  sends the objective as the prompt that starts work on it; on a session that
+  already has a goal it says so and sends nothing, so clear the goal first.
+  Verified on Kimi Code 0.43.1 and 2.9.1.
 - Subagent runs appear as observe-only child rows under the session that
   spawned them, with live activity while a child is still writing.
 

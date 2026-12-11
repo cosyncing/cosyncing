@@ -342,6 +342,11 @@ export class AgyDriveConnection extends AgyObserveConnection {
    * exonerated forever, and the takeover we exist to notice would go unnoticed.
    * One fact, one code path (reflection §5): the byte-fenced claim is the fact.
    */
+  /** The model is the child's (its launch or its report), never a transcript row's. */
+  protected override showsRecordedModel(): boolean {
+    return false;
+  }
+
   protected override onStepAdmitted(step: AgyStep, messages: AgentMessage[], source: 'replay' | 'tail'): void {
     if (step.source !== 'USER_EXPLICIT' || step.type !== 'USER_INPUT') return;
 

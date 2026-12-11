@@ -219,6 +219,16 @@ export const KIMI_STOP_ALREADY_DONE_NOTICE = 'The turn had already finished.';
 const KIMI_GOAL_NOT_FOUND_CODE = 40_914;
 
 /**
+ * Envelope code the profile route answers a goal create with when the session
+ * already has a goal ("A goal already exists; use replace to start a new one",
+ * captured on 0.43.1 and 2.9.1).
+ */
+const KIMI_GOAL_EXISTS_CODE = 40_913;
+
+export const KIMI_GOAL_EXISTS_NOTICE = 'A goal is already set, so this one was not started. '
+  + 'Use /goal clear first, then set the new goal.';
+
+/**
  * The permission modes this server accepts, verbatim
  * (`promptPermissionModeSchema` — defined at
  * `agent-core-v2/src/app/sessionLegacy/sessionProtocol.ts:29`, re-exported
@@ -984,10 +994,12 @@ export class KimiDriveConnection extends KimiObserveConnection {
    * The goal lifecycle, mirroring codex's argument contract:
    * `/goal <objective>` sets and starts, `pause`/`resume`/`clear` control.
    *
-   * SET rides the prompt body (`goal_objective` on the objective's own kickoff
-   * prompt — what the TUI does as `createGoal` + `sendNormalUserInput`), so it
-   * goes through the full content gate and submission fence. CONTROL goes
-   * through the profile route's `agent_config` dispatch instead of a
+   * SET is what the TUI does as `createGoal` + `sendNormalUserInput`: the goal
+   * is created through the profile route's `agent_config` dispatch, behind the
+   * content gate, and the objective then goes out as an ordinary kickoff prompt
+   * through the full content gate and submission fence. A prompt-body
+   * `goal_objective` is not used: the server runs that prompt and creates no
+   * goal. CONTROL goes through the same profile dispatch instead of a
    * prompt-body `goal_control`: the schema requires a content part, and a
    * pause or clear that enqueued a stray user message and started a turn would
    * be the opposite of braking.
@@ -1038,9 +1050,16 @@ export class KimiDriveConnection extends KimiObserveConnection {
     if (!objective) return { notice: 'Add an objective after /goal set.' };
     const model = input?.model ?? this.pendingModel;
     const permissionMode = await this.applyModeChoice(input?.permissionMode);
+    try {
+      await this.withContentWrite((drive) =>
+        drive.controlGoal(this.info.id, { agent_config: { goal_objective: objective } }));
+    } catch (error) {
+      // The kickoff would run under the goal already set, so none is sent.
+      if (isKimiWriteError(error) && error.code === KIMI_GOAL_EXISTS_CODE) return { notice: KIMI_GOAL_EXISTS_NOTICE };
+      throw error;
+    }
     await this.submitBody({
       content: [{ type: 'text', text: objective }],
-      goal_objective: objective,
       ...(model?.modelID ? { model: model.modelID } : {}),
       ...(model?.reasoningEffort ? { thinking: model.reasoningEffort } : {}),
       ...(permissionMode ? { permission_mode: permissionMode } : {}),

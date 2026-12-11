@@ -15,6 +15,8 @@
  * configured it) has no capability: its shell sees no variable, or one whose directory is gone.
  */
 
+import type { SessionOutboxCapability, SessionOutboxIssuer } from '@cosyncing/adapter-api';
+
 /** The variable every shell command of a configured thread reads its capability from. */
 export const CODEX_SESSION_OUTBOX_ENV = 'COSYNCING_SESSION_OUTBOX';
 
@@ -22,18 +24,9 @@ export const CODEX_SESSION_OUTBOX_ENV = 'COSYNCING_SESSION_OUTBOX';
 export const CODEX_SESSION_OUTBOX_CONFIG_KEY = `shell_environment_policy.set.${CODEX_SESSION_OUTBOX_ENV}`;
 
 /** One capability, as the broker's session-outbox dispatcher issues it. */
-export interface CodexSessionOutboxCapability {
-  readonly directory: string;
-  /** Accept files for `owner`, the connection object the broker publishes. */
-  activate(owner: object): boolean;
-  /** Stop accepting for `owner` and remove the directory; a no-op for any other owner. */
-  deactivate(owner: object): void;
-  dispose(): void;
-}
+export type CodexSessionOutboxCapability = SessionOutboxCapability;
 
-export interface CodexSessionOutboxIssuer {
-  issue(request: { tool: string; nativeSessionId: string; cwd: string }): CodexSessionOutboxCapability | undefined;
-}
+export type CodexSessionOutboxIssuer = SessionOutboxIssuer;
 
 /** A thread `config` carrying the capability, merged over whatever override the call already had. */
 export function withCodexSessionOutbox(

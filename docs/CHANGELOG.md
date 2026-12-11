@@ -11,6 +11,39 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- A subagent's permission and question requests now also appear on its parent
+  session with OpenCode 2, as they already did with OpenCode 1. The parent shows
+  as needing input until you answer them there.
+- The installed cosyncing skill now shows agents on Windows how to send you a
+  file through `COSYNCING_SESSION_OUTBOX` from PowerShell and Git Bash. These
+  recipes have not yet been run on a Windows computer.
+- An Antigravity conversation read back from the CLI's transcript now shows
+  the tokens of each model call, and one opened read-only is named after the
+  model its latest reply recorded, when the CLI's model list includes it.
+
+### Fixed
+
+- On Reasonix 1.25.2, a custom command or an MCP prompt sent from the app no
+  longer stops Drive, as a skill command already did not.
+- On Antigravity CLI 1.5.27, a turn that ends because the CLI could not reach
+  the model ("There was a network issue connecting to the server") now shows
+  as failed, with the CLI's message, instead of as a finished turn.
+- `/goal <objective>` in a Kimi Code session now sets the goal. Before, the
+  objective ran as one prompt and Kimi recorded no goal, so it did not keep
+  working toward it. Setting a goal on a session that already has one now
+  says to clear the current goal first.
+- A Kilo Code session listed by Kilo's server, and a forked copy, now show
+  their model. A model Kilo stored with its `default` variant now matches its
+  entry in the model list, so the picker and the model's context window find
+  it.
+- A large file sent to a DeepSeek Harness 0.2 host over a slow link no longer
+  fails after 30 seconds. An upload now waits by its size, up to 15 minutes.
+- A driven Grok Build session no longer sends an image to a Grok that did not
+  say it takes images. The prompt is refused before it is sent, with that
+  reason, and the session stays driven; files are sent as before.
+
 ## 0.11.0 — 2026-12-11
 
 ### Added

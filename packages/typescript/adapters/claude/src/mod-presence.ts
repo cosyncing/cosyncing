@@ -26,6 +26,8 @@ import type {
   PermissionDecidedBy,
   PermissionReleaseReason,
   SessionControlState,
+  SessionOutboxCapability,
+  SessionOutboxRequest,
 } from '@cosyncing/adapter-api';
 // Types only, so the two files that already import each other do not make a value cycle.
 import type { ModConnectionRequest } from './mod-connection.ts';
@@ -127,19 +129,16 @@ export interface ClaudeModCardNote {
   releaseReason?: PermissionReleaseReason;
 }
 
-/** One exact-session delivery capability, as the broker's session-outbox dispatcher issues it. */
-export interface ClaudeSessionOutboxCapability {
-  /** Absolute directory the driven Claude process receives in {@link CLAUDE_SESSION_OUTBOX_ENV}. */
-  readonly directory: string;
-  /** Accept files for `owner`, the connection object the broker publishes. */
-  activate(owner: object): boolean;
-  /** Forget the capability and remove its directory. */
-  dispose(): void;
-}
+/**
+ * One exact-session delivery capability, as the broker's session-outbox dispatcher issues it: the
+ * shared shape without `deactivate`, which the Claude adapter never calls. Its directory is what the
+ * driven Claude process receives in {@link CLAUDE_SESSION_OUTBOX_ENV}.
+ */
+export type ClaudeSessionOutboxCapability = Omit<SessionOutboxCapability, 'deactivate'>;
 
 /** The broker's issuer of session-outbox capabilities. Absent means delivery is not wired here. */
 export interface ClaudeSessionOutboxIssuer {
-  issue(request: { tool: string; nativeSessionId: string; cwd: string }): ClaudeSessionOutboxCapability | undefined;
+  issue(request: SessionOutboxRequest): ClaudeSessionOutboxCapability | undefined;
 }
 
 /** The variable a driven Claude process, and every Bash command it runs, reads its capability from. */

@@ -48,7 +48,7 @@ import {
   type DshSessionModels,
 } from './drive.ts';
 import { DshAuthSession } from './auth.ts';
-import { transportFailure, type DshGenerationLossPolicy, type DshOutcome } from './envelope.ts';
+import { dshUploadTimeoutMs, transportFailure, type DshGenerationLossPolicy, type DshOutcome } from './envelope.ts';
 import {
   DshEventLink,
   type DshAnswerReceipt,
@@ -523,10 +523,12 @@ export class DshRemoteSessionChannel implements DshSessionChannel {
    * receipt no prompt names is left to the host's own staging lifecycle.
    */
   private async uploadFile(sessionId: string, file: { data: string; name?: string }): Promise<string> {
+    // The body carries the file base64-encoded, so it is the one unary call whose size the 30 s
+    // convention cannot cover over a slow link; its bound scales with what it sends.
     const outcome = await this.link.call<unknown>('fileUploads/upload', DshRemoteArgs.uploadFile(sessionId, {
       data: file.data,
       ...(file.name === undefined ? {} : { name: file.name }),
-    }), { generationLoss: 'non-idempotent-write' });
+    }), { generationLoss: 'non-idempotent-write', timeoutMs: dshUploadTimeoutMs(file.data.length) });
     if (!outcome.ok) throw new DshDriveError('file upload', outcome.failure);
     const receiptId = optionalString(record(outcome.value)?.receiptId);
     if (!receiptId) {
@@ -836,7 +838,7 @@ export class DshRemoteHostLink {
   async call<T>(
     endpoint: DshRemoteEndpoint,
     args: Readonly<Record<string, unknown>>,
-    options?: { signal?: AbortSignal; generationLoss?: DshGenerationLossPolicy },
+    options?: { signal?: AbortSignal; generationLoss?: DshGenerationLossPolicy; timeoutMs?: number },
   ): Promise<DshOutcome<T>> {
     const policy = options?.generationLoss ?? 'epoch-bound';
     const carrier = this.generation;
@@ -890,6 +892,7 @@ export class DshRemoteHostLink {
     }
     const outcome = await this.remote.call<T>(endpoint, args, {
       ...(options?.signal ? { signal: options.signal } : {}),
+      ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       ...(policy === 'epoch-bound' ? {} : { generationLoss: policy }),
     });
     if (policy === 'epoch-bound'
