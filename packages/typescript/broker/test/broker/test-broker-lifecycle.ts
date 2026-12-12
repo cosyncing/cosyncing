@@ -67,6 +67,7 @@ import { createSetupDiagnosisContext } from '../../src/installation/diagnosis-co
 import { runCli } from '../../src/cli/cli.ts';
 import {
   localizeCliStatusValue,
+  translateUpgradeTextToChinese,
   ZH_STATUS_VALUES,
   type CliStatusValue,
 } from '../../src/cli/cli-i18n.ts';
@@ -3321,6 +3322,13 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       renderPostUpgradeChecks(upgraded, cliPaint(true))[0]
         === '\u001b[32mThe broker service was stopped, so it was started: cosyncing 2.0.0 is answering at http://127.0.0.1:7734.\u001b[0m',
       JSON.stringify(renderPostUpgradeChecks(upgraded, cliPaint(true))));
+    // Someone who set up in Chinese reads the same run in Chinese: the summary as a whole, then the broker.
+    const chineseSummary = translateUpgradeTextToChinese(upgraded.summary);
+    check('the same update reads in Chinese, summary and broker line alike',
+      chineseSummary?.startsWith('已将 cosyncing 从 1.0.0 更新到 2.0.0。') === true
+        && JSON.stringify(renderPostUpgradeChecks(upgraded, cliPaint(false), 'zh-Hans'))
+          === JSON.stringify(['broker 服务之前已停止，因此已将其启动：cosyncing 2.0.0 正在 http://127.0.0.1:7734 响应。']),
+      `${upgraded.summary} => ${chineseSummary} / ${JSON.stringify(renderPostUpgradeChecks(upgraded, cliPaint(false), 'zh-Hans'))}`);
   }
   {
     const fixture = upgradeMachine();
@@ -3395,6 +3403,12 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
           === '\u001b[31mThe broker service is stopped and was not started. The owned service cannot be used because its definition is drifted; run cosyncing repair.\u001b[0m'
         && !child.verbs().includes('status'),
       `${upgraded.brokerCheck?.status}/${JSON.stringify(renderPostUpgradeChecks(upgraded, cliPaint(true)))}`);
+    // The refusal is the installed build's own sentence, which this build has no Chinese for: the line stays
+    // whole in English rather than half translated.
+    check('a broker line carrying a sentence this build cannot translate stays wholly English in a Chinese render',
+      renderPostUpgradeChecks(upgraded, cliPaint(false), 'zh-Hans')[0]
+        === 'The broker service is stopped and was not started. The owned service cannot be used because its definition is drifted; run cosyncing repair.',
+      JSON.stringify(renderPostUpgradeChecks(upgraded, cliPaint(false), 'zh-Hans')));
     const silent = installedChild({ ready: false });
     const unanswered = await runUpgrade({ ...upgradeOptions(upgradeMachine()), runBinary: silent.runBinary,
       service: { inspect: async () => ({ active: false }), stop: async () => undefined, start: async () => undefined } });
@@ -3433,6 +3447,14 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
         && lines[2] === '  - The installed Pi bridge is a receipt-proven older packaged version. Run \u001b[33mcosyncing setup\u001b[0m.'
         && lines.length === 3,
       JSON.stringify(lines));
+    const chinese = renderPostUpgradeChecks(upgraded, cliPaint(false), 'zh-Hans');
+    check('the setup notice reads in Chinese, the installed doctor\'s own finding included',
+      JSON.stringify(chinese) === JSON.stringify([
+        'cosyncing 2.0.0 正在运行，并在 http://127.0.0.1:7734 响应。',
+        '建议运行 setup：此次更新后，以下内容已过期。',
+        '  - 已安装的 Pi bridge 是由收据证明归属的旧版发行包副本。请运行 cosyncing setup。',
+      ]),
+      JSON.stringify(chinese));
     const clean = installedChild({ doctor: [unrelated, passing] });
     const quiet = await runUpgrade({ ...upgradeOptions(upgradeMachine()), runBinary: clean.runBinary });
     check('no setup notice when nothing setup installed is out of date, whatever else doctor reports',
@@ -3472,8 +3494,10 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
         && JSON.stringify(bridgeLaunch?.env) === JSON.stringify(childEnv),
       `${JSON.stringify(upgraded.bridges)}/${JSON.stringify(child.verbs())}/${JSON.stringify(steps)}`);
     check('the update says an open terminal keeps the old bridge until it is restarted or reloaded',
-      upgraded.summary.endsWith(' The cosyncing Pi bridge was refreshed to 2.0.0; restart or /reload open Pi terminals to load it.'),
-      upgraded.summary);
+      upgraded.summary.endsWith(' The cosyncing Pi bridge was refreshed to 2.0.0; restart or /reload open Pi terminals to load it.')
+        && translateUpgradeTextToChinese(upgraded.summary)
+          ?.endsWith('cosyncing 的 Pi bridge 已更新到 2.0.0；请重启已打开的 Pi 终端，或在其中运行 /reload 来加载新版本。') === true,
+      `${upgraded.summary} => ${translateUpgradeTextToChinese(upgraded.summary)}`);
     // The fallback is the notice that existed before: a refresh the installed build refuses leaves the bridge
     // stale, and that build's doctor names it under "Setup recommended".
     const stale = { id: 'pi.bridge-asset', status: 'warn', detailCode: 'bridge-owned-stale',

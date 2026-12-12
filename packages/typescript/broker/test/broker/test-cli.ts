@@ -23,6 +23,7 @@ import {
 } from '../helpers/isolated-broker-fixture.ts';
 import { runCli, type BrokerRuntimeHandle, type CliDependencies } from '../../src/cli/cli.ts';
 import {
+  cliMessages,
   persistedCliLanguage,
   renderUninstallPlan,
   renderUninstallResult,
@@ -248,11 +249,10 @@ process.env.COSYNCING_HOME = pureCliHome;
   }
 
   const cliSource = readFileSync(join(ROOT, 'packages/typescript/broker/src/cli/cli.ts'), 'utf8');
-  const upgradeConfirmation = cliSource.match(
-    /confirmAction\(\s*'Download, verify, switch, and health-check the next signed cosyncing release\?',\s*(true|false),\s*\)/,
-  );
+  const upgradeConfirmation = cliSource.match(/confirmAction\(text\.confirm,\s*(true|false)\)/);
   check('interactive signed-release upgrades default their confirmation to Yes',
     upgradeConfirmation?.[1] === 'true'
+      && cliMessages('en').update.confirm === 'Download, verify, switch, and health-check the next signed cosyncing release?'
       && /async function confirmAction\(message: string, initialValue = false\)/.test(cliSource),
     upgradeConfirmation?.[0] ?? '(upgrade confirmation not found)');
 
@@ -599,6 +599,69 @@ process.env.COSYNCING_HOME = pureCliHome;
       && JSON.stringify(plan) === planBefore
       && JSON.stringify(result) === resultBefore,
     `${chinesePlan.trim()} | ${chineseResult}`);
+
+  // The update a person who set up in Chinese watches: every line they read is Chinese, while --json stays
+  // the English document the app parses.
+  {
+    const summary = 'Upgraded cosyncing from 1.0.0 to 2.0.0. Updated the installer-owned desktop client to 2.0.0; '
+      + 'open it again to connect. The cosyncing Claude mod is current.';
+    const transaction: NonNullable<CliDependencies['upgradeTransaction']> = async (options) => {
+      options.progress?.({ step: 'downloading', version: '2.0.0' });
+      options.progress?.({ step: 'restarting', version: '2.0.0' });
+      options.progress?.({ step: 'refreshing-claude-mod' });
+      return {
+        schemaVersion: 1, status: 'complete', exitCode: 0, detailCode: 'upgrade-complete', summary,
+        fromVersion: '1.0.0', toVersion: '2.0.0', recoveredInterruptedUpgrade: false,
+        brokerCheck: { status: 'ready', detailCode: 'broker-check-ready',
+          summary: 'cosyncing 2.0.0 is running and answering at http://127.0.0.1:7734.' },
+        setupCheck: { status: 'recommended', detailCode: 'setup-refresh-recommended', items: [
+          { id: 'pi.bridge', detailCode: 'bridge-owned-stale',
+            summary: 'The installed Pi bridge is a receipt-proven older packaged version.', command: 'cosyncing setup' },
+          // A finding a newer installed build words in a way this build has no Chinese for.
+          { id: 'service.proxy', detailCode: 'service-proxy-stale',
+            summary: 'A sentence a newer installed build wrote.', command: 'cosyncing repair' },
+        ] },
+      };
+    };
+    const human = await callCli(['update', '--yes'], { upgradeTransaction: transaction, colorize: false });
+    check('a human update in a Chinese setup says its steps, summary, broker line and setup notice in Chinese',
+      human.code === 0 && human.stdout === [
+        '正在下载并验证 cosyncing 2.0.0…',
+        '正在将 broker 服务切换到 2.0.0…',
+        '正在更新 cosyncing 的 Claude mod…',
+        '已将 cosyncing 从 1.0.0 更新到 2.0.0。已将安装程序管理的桌面客户端更新到 2.0.0；请重新打开它以连接。cosyncing 的 Claude mod 已是最新版本。',
+        'cosyncing 2.0.0 正在运行，并在 http://127.0.0.1:7734 响应。',
+        '建议运行 setup：此次更新后，以下内容已过期。',
+        '  - 已安装的 Pi bridge 是由收据证明归属的旧版发行包副本。请运行 cosyncing setup。',
+        '  - A sentence a newer installed build wrote. 请运行 cosyncing repair。',
+        '',
+      ].join('\n'),
+      JSON.stringify(human.stdout));
+    const machine = await callCli(['update', '--yes', '--json'], { upgradeTransaction: transaction });
+    const parsed = (() => { try { return JSON.parse(machine.stdout); } catch { return undefined; } })();
+    check('update --json in a Chinese setup stays the English document, with no progress',
+      machine.code === 0 && parsed?.summary === summary
+        && parsed?.brokerCheck?.summary === 'cosyncing 2.0.0 is running and answering at http://127.0.0.1:7734.'
+        && !/[\u4e00-\u9fff]/.test(machine.stdout),
+      machine.stdout);
+    const blocked = (text: string): NonNullable<CliDependencies['upgradeTransaction']> => async () => ({
+      schemaVersion: 1, status: 'blocked', exitCode: 1, detailCode: 'fixture', summary: text,
+      fromVersion: '1.0.0', recoveredInterruptedUpgrade: false });
+    const running = await callCli(['update', '--yes'], { upgradeTransaction: blocked('The desktop client is running from '
+      + 'C:\\Users\\me\\AppData\\Local\\cosyncing\\client; quit it (from its icon in the notification area if its window is '
+      + 'closed) and run cosy update again.') });
+    // A failure embeds its own error detail, which only the English says; translating around it would bury it.
+    const failure = 'Update failed during switching: EIO: i/o error, write Previous release 1.0.0 was restored and is '
+      + 'answering. Details: /fixture/update-failure.json';
+    const failed = await callCli(['update', '--yes'], { upgradeTransaction: blocked(failure) });
+    check('a refusal reads in Chinese with its path intact, and a failure this build cannot translate stays wholly English',
+      running.code === 1
+        && running.stderr === '桌面客户端正在从 C:\\Users\\me\\AppData\\Local\\cosyncing\\client 运行；'
+          + '请退出它（如果窗口已关闭，请从通知区域的图标退出），然后重新运行 cosy update。\n'
+        && failed.code === 1 && failed.stderr === `${failure}\n`
+        && cliMessages('zh-Hans').update.summary('Upgrade was not confirmed.') === '未确认更新。',
+      `${running.stderr} | ${failed.stderr}`);
+  }
 
   writeSetupState({ language: 'unsupported-future-language' }, pureCliHome);
   check('an unknown persisted CLI language falls back to English',

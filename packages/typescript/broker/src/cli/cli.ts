@@ -712,13 +712,16 @@ async function defaultRunUpgrade(options: {
   color: boolean;
   transaction?: CliDependencies['upgradeTransaction'];
 }): Promise<{ exitCode: number }> {
-  const confirmed = options.yes || (options.interactive && await confirmAction(
-    'Download, verify, switch, and health-check the next signed cosyncing release?',
-    true,
-  ));
+  const language = persistedCliLanguage();
+  const text = cliMessages(language).update;
+  // A person reads the summary in setup's language; --json keeps the English one the app parses.
+  const writeResult = <T extends { exitCode: number; summary: string }>(result: T): void =>
+    writeCommandResult(options.json ? result : { ...result, summary: text.summary(result.summary) },
+      options.json, options.stdout, options.stderr);
+  const confirmed = options.yes || (options.interactive && await confirmAction(text.confirm, true));
   if (!confirmed) {
     const result = { schemaVersion: 1, status: 'cancelled', exitCode: 2, detailCode: 'upgrade-confirmation-required', summary: 'Upgrade was not confirmed.' };
-    writeCommandResult(result, options.json, options.stdout, options.stderr);
+    writeResult(result);
     return result;
   }
   const [{ runUpgrade }, lifecycle, postUpgrade] = await Promise.all([
@@ -739,7 +742,7 @@ async function defaultRunUpgrade(options: {
       const result = { schemaVersion: 1, status: 'blocked', exitCode: 2,
         detailCode: error instanceof Error ? error.message : 'update-preparation-unreadable',
         summary: 'The reviewed preparation could not be used. The installed build was not changed.' };
-      writeCommandResult(result, options.json, options.stdout, options.stderr);
+      writeResult(result);
       return result;
     }
   }
@@ -793,25 +796,25 @@ async function defaultRunUpgrade(options: {
     ...(service ? { service } : {}),
     // Only a person at a terminal is asked; --yes and --json keep the blocked result the app parses.
     ...(options.interactive && !options.yes && !options.json
-      ? { desktopClientRunning: runningDesktopClientChooser(cliMessages(persistedCliLanguage()).update) } : {}),
+      ? { desktopClientRunning: runningDesktopClientChooser(text) } : {}),
     // The whole run used to be silent until its last line. JSON output stays one document.
-    ...(options.json ? {} : { progress: (event: Parameters<typeof postUpgrade.upgradeProgressText>[0]) => {
-      options.stdout.write(`${postUpgrade.upgradeProgressText(event)}\n`);
+    ...(options.json ? {} : { progress: (event: Parameters<CliMessages['update']['progress']>[0]) => {
+      options.stdout.write(`${text.progress(event)}\n`);
     } }),
   });
   try { prepared?.recordOutcome(result); }
   catch { /* Preserve the installer result; the broker deadline reconciles an unreadable job. */ }
-  writeCommandResult(result, options.json, options.stdout, options.stderr);
+  writeResult(result);
   if (!options.json) {
     // No installer copy was recorded, so the result says no client changed; a downloaded copy enrolled for
     // in-app updates is the reason, and the operator should not go looking for a broken update.
     if (result.desktopClient?.detailCode === 'desktop-client-unrecorded') {
       const copy = (await import('../updates/standalone-client-copy.ts')).inspectStandaloneClientCopy(process.env);
       if (copy?.current) {
-        options.stdout.write(`${cliMessages(persistedCliLanguage()).update.standaloneCopy(copy.root)}\n`);
+        options.stdout.write(`${text.standaloneCopy(copy.root)}\n`);
       }
     }
-    for (const line of postUpgrade.renderPostUpgradeChecks(result, cliPaint(options.color))) {
+    for (const line of postUpgrade.renderPostUpgradeChecks(result, cliPaint(options.color), language)) {
       options.stdout.write(`${line}\n`);
     }
   }
