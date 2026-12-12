@@ -47,6 +47,15 @@ export interface AgyAcpCapture {
   }>;
   userInputTemplate: Record<string, unknown>;
   models: string[];
+  /** Captured model failures over `agy acp` (2026-12-11), each with every row agy wrote for it. */
+  failureClasses: {
+    http429: AgyAcpCapturedTurn & { seconds: number };
+    http500: AgyAcpCapturedTurn & { seconds: number };
+    http503: AgyAcpCapturedTurn & { seconds: number };
+    connectionDropped: AgyAcpCapturedTurn & { seconds: number };
+    /** The 500 on agy's stream-json input: its `result` event. */
+    streamJsonHttp500Result: Record<string, unknown>;
+  };
 }
 
 export interface AgyAcpCapturedTurn {

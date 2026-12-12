@@ -938,6 +938,8 @@ try {
     const gapsHome = join(root, 'gaps-home');
     const gapsFake = writeFakeGrokBinary(join(root, 'gaps-bin'), gapsHome);
     gapsFake.env.FAKE_GROK_SESSION_NOTICES = '1';
+    gapsFake.env.FAKE_GROK_PROMPT_CAPABILITIES = JSON.stringify(JSON.parse(readFileSync(
+      join(import.meta.dir, 'fixtures', 'grok-1.0.106', 'prompt-capabilities.json'), 'utf8')).promptCapabilities);
     const gapsAdapter = new GrokAdapter({ command: gapsFake.path, env: gapsFake.env, requestTimeoutMs: 2_000 });
     const renames = () => gapsFake.events().filter((event) => event.kind === 'rename');
     const summaryOf = (id: string) => JSON.parse(readFileSync(
@@ -1080,6 +1082,35 @@ try {
         && gapsFake.events().some((event) => event.kind === 'fork' && event.sourceSessionId === gapsCreated.id)
         && fromMessage === 'NativeSessionUnresumableError',
       JSON.stringify({ forked, forkRow, fromMessage }));
+  }
+
+  // A child whose `initialize` does not advertise image input (the fake's synthetic default) is
+  // never sent an image: the prompt is refused before delivery and the session stays driven.
+  {
+    const plainHome = join(root, 'no-image-home');
+    const plainFake = writeFakeGrokBinary(join(root, 'no-image-bin'), plainHome);
+    const plainAdapter = new GrokAdapter({ command: plainFake.path, env: plainFake.env, requestTimeoutMs: 2_000 });
+    const plainCreated = await plainAdapter.createSession({ directory: cwd });
+    const plainDrive = await plainAdapter.attach(plainCreated.id, 'resume') as GrokDriveConnection;
+    const sentBlocks = () => plainFake.events().filter((event) => event.kind === 'prompt-blocks');
+    let refusal = '';
+    try {
+      await plainDrive.sendPrompt({ text: 'an image Grok did not offer to take', images: [{ data: Buffer.from('x').toString('base64'), mimeType: 'image/png' }] });
+    } catch (error) {
+      refusal = error instanceof Error ? error.message : String(error);
+    }
+    check('a child that does not advertise image input is sent no image, and the refusal says why',
+      /did not advertise image input/.test(refusal)
+        && sentBlocks().length === 0
+        && plainDrive.getPending().length === 0
+        && plainDrive.driving,
+      JSON.stringify({ refusal, sent: sentBlocks(), pending: plainDrive.getPending() }));
+    await plainDrive.sendPrompt({ text: 'text still goes' });
+    check('the same connection still sends a prompt without images',
+      sentBlocks().length === 1
+        && JSON.stringify(sentBlocks()[0]?.blocks) === JSON.stringify([{ type: 'text', text: 'text still goes' }]),
+      JSON.stringify(sentBlocks()));
+    await plainDrive.close();
   }
 } finally {
   rmSync(root, { recursive: true, force: true });

@@ -293,7 +293,14 @@ const handle = (frame) => {
   if (frame.method === 'initialize') {
     send({ jsonrpc: '2.0', id: frame.id, result: {
       protocolVersion: 1,
-      agentCapabilities: { loadSession: true, promptCapabilities: { image: false } },
+      // Synthetic default: no image input. FAKE_GROK_PROMPT_CAPABILITIES takes a captured object
+      // (fixtures/grok-1.0.106/prompt-capabilities.json) when a test needs Grok's own answer.
+      agentCapabilities: {
+        loadSession: true,
+        promptCapabilities: process.env.FAKE_GROK_PROMPT_CAPABILITIES
+          ? JSON.parse(process.env.FAKE_GROK_PROMPT_CAPABILITIES)
+          : { image: false },
+      },
       authMethods: process.env.FAKE_GROK_AUTH_METHODS ? JSON.parse(process.env.FAKE_GROK_AUTH_METHODS) : [
         { id: 'cached_token', name: 'cached_token' },
         { id: 'grok.com', name: 'Grok' },

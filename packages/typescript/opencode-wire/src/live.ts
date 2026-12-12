@@ -74,6 +74,11 @@ export interface OpenCodeLiveDialect {
    * pass as the server's. Absent, every user row this connection did not send is another writer's.
    */
   serverReport?(parts: readonly unknown[]): OpenCodeServerReport | undefined;
+  /**
+   * The variant name the server records for a model when none was chosen. A model it reports with
+   * this variant is read as having none, so it matches the catalog entry that has none.
+   */
+  implicitVariant?: string;
 }
 
 /**
@@ -191,7 +196,7 @@ function nativeTime(value: unknown): number | undefined {
   return Number.isFinite(number) && number > 0 ? number : undefined;
 }
 
-function nativeModel(value: any): NonNullable<SessionInfo['currentModel']> | undefined {
+function nativeModel(value: any, implicitVariant?: string): NonNullable<SessionInfo['currentModel']> | undefined {
   const nested = value?.model && typeof value.model === 'object' ? value.model : undefined;
   const providerID = nested?.providerID ?? value?.providerID;
   const modelID = nested?.id ?? nested?.modelID ?? value?.modelID;
@@ -201,7 +206,7 @@ function nativeModel(value: any): NonNullable<SessionInfo['currentModel']> | und
   return {
     providerID,
     modelID,
-    ...(typeof variant === 'string' && variant && variant.length <= 512 ? { variant } : {}),
+    ...(typeof variant === 'string' && variant && variant.length <= 512 && variant !== implicitVariant ? { variant } : {}),
   };
 }
 
@@ -404,7 +409,7 @@ export class OpenCodeLiveConnection implements SessionConnection {
     let latestContext: AgentMessage | undefined;
     for (const row of raw) {
       const info = row?.info ?? {};
-      historyModel = nativeModel(info) ?? historyModel;
+      historyModel = nativeModel(info, this.options.dialect.implicitVariant) ?? historyModel;
       const id = typeof info.id === 'string' ? info.id : undefined;
       if (id) this.roles.set(id, String(info.role ?? ''));
       if (id && info?.role === 'user') {
@@ -813,7 +818,7 @@ export class OpenCodeLiveConnection implements SessionConnection {
     this.eventRevision += 1;
     if (event?.type === 'message.updated') {
       const info = properties.info ?? properties.message ?? properties;
-      this.noteNativeModel(nativeModel(info), 'live');
+      this.noteNativeModel(nativeModel(info, this.options.dialect.implicitVariant), 'live');
       const id = info?.id ? String(info.id) : undefined;
       if (this.options.ownership
         && info?.role === 'user'
@@ -959,7 +964,7 @@ export class OpenCodeLiveConnection implements SessionConnection {
       return;
     }
     if (event?.type === 'session.updated') {
-      this.noteNativeModel(nativeModel(properties.info), 'live');
+      this.noteNativeModel(nativeModel(properties.info, this.options.dialect.implicitVariant), 'live');
       // A chosen agent is what this connection's next prompt runs; until then, the session's own.
       if (this.chosenAgent === undefined) this.noteAgent(properties.info?.agent);
       if (properties.info?.revert !== undefined) {

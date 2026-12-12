@@ -215,7 +215,10 @@ re-enrolling when what actually went wrong is something else.
   file then shows as a card under the message it was sent with, by name and
   size and without a preview, including on a prompt that has no text and while
   the prompt is queued. An upload is good for one prompt in its own session. If
-  any image or upload is refused, the prompt is not sent. The legacy
+  any image or upload is refused, the prompt is not sent. An upload waits for
+  the host by its size, not the 30 s every other request gets: 30 s plus the
+  time the encoded file takes at 128 KiB/s, at most 15 minutes (about 12 minutes
+  for a 64 MiB file). The legacy
   0.1.0-rc.6 contract has no file upload, so there a non-image file is refused
   rather than sent as a prompt that mentions a file the agent never received.
 - A background resident tab does not keep a DSH subscription. Foregrounding it

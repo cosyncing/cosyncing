@@ -36,6 +36,7 @@ import type { AgentMessage, FileInput, SessionInfo } from '@cosyncing/adapter-ap
 import { PRODUCT_IDENTITY, SessionCreateTemporarilyUnavailableError } from '@cosyncing/adapter-api';
 import {
   AGY_ACP_DRIVE_MIN_VERSION,
+  AGY_ACP_NETWORK_FAILURE,
   AGY_ACP_TURN_FAILURE_PREFIX,
   AGY_CANCELED_STATUS,
   AGY_MAX_STEP_TEXT_BYTES,
@@ -1669,6 +1670,59 @@ function capturedTokens(result: Record<string, unknown>): Record<string, number>
       s.errors().some((e) => e.startsWith('Antigravity reported ERROR') && e.includes('Error 400')), JSON.stringify(s.errors()));
     const summary = s.messages.find((m) => m.type === 'run-summary') as { status?: string } | undefined;
     check('[stream-json] its run-summary is error', summary?.status === 'error', JSON.stringify(summary));
+  } finally {
+    s.cleanup();
+  }
+}
+
+// ── 27b. Every captured failure class is a failed turn with agy's reason ────────
+//
+// `failureClasses` (agy 1.5.27, 2026-12-11): the Gemini stand-in answered 429, 500 or 503, or closed
+// the connection. agy retried 429, 503 and the dropped connection itself, writing one ERROR_MESSAGE
+// row per attempt; each class then ended `end_turn` with no usage.
+for (const [name, captured, reason] of [
+  ['HTTP 429', ACP.failureClasses.http429, 'Error 429'],
+  ['HTTP 500', ACP.failureClasses.http500, 'Error 500'],
+  ['HTTP 503', ACP.failureClasses.http503, 'Error 503'],
+  ['a dropped connection', ACP.failureClasses.connectionDropped, 'There was a network issue connecting to the server'],
+] as const) {
+  const start = 3;
+  const attempts = captured.transcript.filter((row) => row.type === 'ERROR_MESSAGE').length;
+  const h = await newAcpDrive({ turns: [capturedTurn(captured, start), capturedTurn(ACP.turn, start + captured.transcript.length)] });
+  try {
+    check(`[acp] ${name}: the captured turn ended end_turn with no usage`,
+      captured.result.stopReason === 'end_turn' && captured.result.usage === undefined);
+    await h.connection.sendPrompt({ text: captured.prompt });
+    await waitFor(() => h.summaries().length === 1);
+    await tailed(h);
+    const failure = h.errors().filter((e) => e.startsWith('Antigravity reported an error'));
+    check(`[acp] ${name}: the turn surfaces once as an error carrying agy's reason`,
+      failure.length === 1 && failure[0]!.includes(reason) && !failure[0]!.includes('⚠'), JSON.stringify(h.errors()));
+    check(`[acp] ${name}: its run-summary is error, with no tokens`,
+      h.summaries()[0]?.status === 'error' && h.of('token-count').length === 0, JSON.stringify(h.summaries()));
+    check(`[acp] ${name}: each attempt agy recorded shows as its own error row (${attempts})`,
+      h.errors().filter((e) => e.startsWith('API error (attempt ')).length === attempts, JSON.stringify(h.errors()));
+    await h.connection.sendPrompt({ text: ACP.turn.prompt });
+    await waitFor(() => h.summaries().length === 2);
+    check(`[acp] ${name}: the next prompt runs normally`, h.summaries()[1]?.status === 'done' && h.connection.driving,
+      JSON.stringify(h.summaries()));
+  } finally {
+    h.cleanup();
+  }
+}
+check('[acp] the dropped-connection chunk is matched whole, not as the executor-error prefix',
+  ACP.failureClasses.connectionDropped.updates.some((u) =>
+    String((u.content as { text?: string } | undefined)?.text).trim() === AGY_ACP_NETWORK_FAILURE)
+    && !AGY_ACP_NETWORK_FAILURE.startsWith(AGY_ACP_TURN_FAILURE_PREFIX));
+{
+  const s = newDrive({ init: INIT_EVENT, defaultTurn: [ACP.failureClasses.streamJsonHttp500Result] });
+  try {
+    await s.connection.sendPrompt({ text: ACP.failureClasses.http500.prompt });
+    await waitFor(() => s.messages.some((m) => m.type === 'run-summary'));
+    const summary = s.messages.find((m) => m.type === 'run-summary') as { status?: string } | undefined;
+    check('[stream-json] the captured 500 result is an error turn with agy\'s reason',
+      s.errors().some((e) => e.startsWith('Antigravity reported ERROR') && e.includes('Error 500')) && summary?.status === 'error',
+      JSON.stringify(s.errors()));
   } finally {
     s.cleanup();
   }

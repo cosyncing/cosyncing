@@ -87,7 +87,12 @@ deliberate nonstandard executable.
   separate durable chunk, and the text chunk is what proves the prompt was the
   app's. The prompt row counts its images; a linked file shows as named context.
   When Grok does not pass an image on (1.0.106 refuses images under 8x8 pixels
-  or under 512 pixels in total), its reason shows as a notice.
+  or under 512 pixels in total), its reason shows as a notice. An image is sent
+  only to a Grok process whose `initialize` answer advertised image input
+  (`promptCapabilities.image: true`, as 1.0.92 and 1.0.106 do); otherwise the
+  prompt is refused before anything is sent, with that reason, and the session
+  stays driven. Files are sent either way. Whether 1.0.13 and 1.0.24 advertise
+  image input was not measured.
 - Questions the model asks with Grok's `ask_user_question` tool arrive as
   `_x.ai/ask_user_question` and show as question cards, including multi-select.
   A picked label, several labels, or typed text is sent back in the shape Grok

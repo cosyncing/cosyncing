@@ -66,6 +66,12 @@ cannot decode would cost them their whole agent list.
   Auto is not available, the app clears the mode and shows a notice.
 - Checkpoint summaries and stripped user-row metadata replay as context
   events instead of raw notices.
+- A replayed or observed conversation shows each model call's input, output
+  and cache-read tokens as the CLI recorded them on its reply (measured on
+  1.5.27). Opened read-only, it is named after the model its latest reply
+  recorded, with the catalog's name for it; a model the catalog does not list
+  leaves the name as it was. A driven session keeps the model its CLI process
+  runs.
 - `cosy doctor` diagnoses the installation.
 
 ## Limits
@@ -80,9 +86,15 @@ cannot decode would cost them their whole agent list.
   also have it, but those versions keep the stream-json Drive because they
   were not verified.
 - Over `agy acp`, a turn the model failed is recognised by the error text the
-  CLI sends in place of a reply; only a rejected model request was verified.
-  The CLI keeps no record of the failure in the conversation, so a replay
-  shows the prompt without it.
+  CLI sends in place of a reply. Verified on 1.5.27 against a stand-in model
+  endpoint: a rejected request (HTTP 400), HTTP 429, 500 and 503, and an
+  endpoint that closes the connection, which the CLI reports as a network
+  issue. The CLI retries 429, 503 and a closed connection by itself, for about
+  two minutes, and records each attempt's error in the conversation; those
+  show as error rows, live and on replay. A 400 or 500 is not retried and not
+  recorded, so a replay shows the prompt without it. Real Gemini endpoints
+  were not used, and other failures may use wording the app does not
+  recognise; such a turn ends without an error row.
 - Over `agy acp`, Auto was verified only where the CLI refuses it. Where the
   CLI offers it, cosyncing relies on the CLI's documented support.
 - The CLI's questions to you (`ask_question`) are not shown as a question

@@ -67,6 +67,13 @@ export interface GrokAcpTransport {
    *  `undefined` when none is: it never starts a child. */
   extensionRequest?(method: string, params: Record<string, unknown>): Promise<unknown> | undefined;
   configure?(selection?: PromptInput['model'], permissionMode?: string): Promise<void>;
+  /**
+   * Whether the running child advertised image input (`promptCapabilities.image: true` in its
+   * `initialize` answer), starting it if none runs. A transport that cannot tell answers false or
+   * omits the method: an image is then refused rather than sent to a child that never offered to
+   * take one.
+   */
+  acceptsImages?(): Promise<boolean>;
   listModels?(): Promise<ModelOption[]>;
   listCommands?(): Promise<SlashCommand[]>;
   close(force?: boolean): Promise<void>;
@@ -181,6 +188,15 @@ class GrokPromptCancelledBeforeDelivery extends Error {
   constructor() {
     super('Grok prompt was cancelled before native delivery.');
     this.name = 'GrokPromptCancelledBeforeDelivery';
+  }
+}
+
+/** An image prompt refused before delivery because the child did not advertise image input. */
+class GrokImagesNotAdvertised extends Error {
+  constructor() {
+    super('Grok Build did not advertise image input when it started, so this prompt was not sent. '
+      + 'Send it without the image.');
+    this.name = 'GrokImagesNotAdvertised';
   }
 }
 
@@ -328,6 +344,8 @@ class LazyGrokAcpTransport implements GrokAcpTransport {
   private generation = 0;
   private models: ModelOption[] = [];
   private commands: SlashCommand[] = [];
+  /** The current child's `promptCapabilities.image`, read from its own `initialize` answer. */
+  private imageInput = false;
   private desiredModel?: string;
   private desiredEffort?: string;
   private desiredMode: string;
@@ -392,6 +410,11 @@ class LazyGrokAcpTransport implements GrokAcpTransport {
     if (this.prompting) throw new Error('Grok cannot relaunch its ACP child during an active turn.');
     await this.stopCurrentClient(false);
     await this.ensureClient();
+  }
+
+  async acceptsImages(): Promise<boolean> {
+    await this.ensureClient();
+    return this.imageInput;
   }
 
   async listModels(): Promise<ModelOption[]> {
@@ -511,6 +534,10 @@ class LazyGrokAcpTransport implements GrokAcpTransport {
           await client.close({ force: true });
           throw new Error('Grok ACP transport changed during startup.');
         }
+        // Measured on 1.0.92 and 1.0.106: `{image: true, audio: false, embeddedContext: true}`.
+        // Anything but an explicit true is no image input.
+        const capabilities = client.initializeResult?.agentCapabilities as { promptCapabilities?: { image?: unknown } } | undefined;
+        this.imageInput = capabilities?.promptCapabilities?.image === true;
         const initializeMeta = client.initializeResult?._meta;
         if (isRecord(initializeMeta)) {
           this.models = parseGrokModelCatalog(initializeMeta.modelState);
@@ -1042,6 +1069,12 @@ export class GrokDriveConnection extends GrokObserveConnection {
         }
         // The model catalog read above awaits: a Stop that landed during it is for this prompt too.
         if (admissionCancelGeneration !== this.cancelGeneration) throw new GrokPromptCancelledBeforeDelivery();
+        // Images go only to a child that said it takes them, read from the child this prompt goes to.
+        if (imageCount > 0) {
+          const acceptsImages = await this.transport.acceptsImages?.() ?? false;
+          if (admissionCancelGeneration !== this.cancelGeneration) throw new GrokPromptCancelledBeforeDelivery();
+          if (!acceptsImages) throw new GrokImagesNotAdvertised();
+        }
         this.activeTurns += 1;
         nativeStarted = true;
         ownedTurn = { pendingKey: key, held: [] };
@@ -1086,6 +1119,14 @@ export class GrokDriveConnection extends GrokObserveConnection {
           this.undeliveredPromptRows.delete(key);
           this.emitHistoryReset();
           return;
+        }
+        // Refused before anything reached Grok: the row goes, the connection stays writable.
+        if (error instanceof GrokImagesNotAdvertised && !this.demoted && !this.closedDrive) {
+          const index = this.pendingPrompts.findIndex((entry) => entry.key === key);
+          if (index >= 0) this.pendingPrompts.splice(index, 1);
+          this.undeliveredPromptRows.delete(key);
+          this.emitHistoryReset();
+          throw error;
         }
         if (!nativeStarted) {
           const index = this.pendingPrompts.findIndex((entry) => entry.key === key);

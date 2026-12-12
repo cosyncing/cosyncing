@@ -18,7 +18,8 @@
    "attachments": "attach + attach-names: each session/prompt sent, the USER_INPUT line agy wrote for it, and its response",
    "permissionTurn": "permission: MARK_CMD please run it, approved",
    "userInputTemplate": "basic: step 2, the USER_INPUT line of the second prompt",
-   "models": "agent-gaps lane, agy 1.5.27 `agy models` stdout (same image, same sandbox)"
+   "models": "agent-gaps lane, agy 1.5.27 `agy models` stdout (same image, same sandbox)",
+   "failureClasses": "adapter-leftovers lane, 2026-12-11, same image and sandbox: the Gemini stand-in answered HTTP 429 (RESOURCE_EXHAUSTED), 500 (INTERNAL) or 503 (UNAVAILABLE), or closed the connection (drop); live/failure-classes-part1 (429, 500, 503) and live/failure-classes-2 (drop, and the stream-json 500 result). seconds is the time agy took to give up (its own retries); transcript is every row agy wrote for the prompt (store-after), the stand-in endpoint replaced by <fixture-model>."
   }
  },
  "version": "1.5.27",
@@ -1186,5 +1187,332 @@
   "gemini-3.6-flash-low\tGemini 3.6 Flash (Low)",
   "gemini-3.1-pro-high\tGemini 3.1 Pro (High)",
   "gemini-3.1-pro-low\tGemini 3.1 Pro (Low)"
- ]
+ ],
+ "failureClasses": {
+  "http429": {
+   "prompt": "MARK_E429 now",
+   "updates": [
+    {
+     "sessionUpdate": "usage_update",
+     "used": 0,
+     "size": 1048576
+    },
+    {
+     "sessionUpdate": "agent_message_chunk",
+     "content": {
+      "type": "text",
+      "text": "\n⚠ agent executor error: generating and executing: Error 429, Message: fixture: quota exhausted, Status: RESOURCE_EXHAUSTED, Details: []\n"
+     }
+    }
+   ],
+   "result": {
+    "stopReason": "end_turn"
+   },
+   "seconds": 132.8,
+   "transcript": [
+    {
+     "step_index": 0,
+     "source": "USER_EXPLICIT",
+     "type": "USER_INPUT",
+     "status": "DONE",
+     "created_at": "2026-12-11T16:11:28Z",
+     "content": "<USER_REQUEST>\nMARK_E429 now\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-12T00:11:28+08:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 3.1 Pro (Low). No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.\n</USER_SETTINGS_CHANGE>"
+    },
+    {
+     "step_index": 1,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 1): Error 429, Message: fixture: quota exhausted, Status: RESOURCE_EXHAUSTED, Details: []",
+     "created_at": "2026-12-11T16:11:29Z"
+    },
+    {
+     "step_index": 2,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 2): Error 429, Message: fixture: quota exhausted, Status: RESOURCE_EXHAUSTED, Details: []",
+     "created_at": "2026-12-11T16:11:33Z"
+    },
+    {
+     "step_index": 3,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 3): Error 429, Message: fixture: quota exhausted, Status: RESOURCE_EXHAUSTED, Details: []",
+     "created_at": "2026-12-11T16:11:38Z"
+    },
+    {
+     "step_index": 4,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 4): Error 429, Message: fixture: quota exhausted, Status: RESOURCE_EXHAUSTED, Details: []",
+     "created_at": "2026-12-11T16:11:53Z"
+    },
+    {
+     "step_index": 5,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 5): Error 429, Message: fixture: quota exhausted, Status: RESOURCE_EXHAUSTED, Details: []",
+     "created_at": "2026-12-11T16:12:13Z"
+    },
+    {
+     "step_index": 6,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 6): Error 429, Message: fixture: quota exhausted, Status: RESOURCE_EXHAUSTED, Details: []",
+     "created_at": "2026-12-11T16:12:37Z"
+    },
+    {
+     "step_index": 7,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 7): Error 429, Message: fixture: quota exhausted, Status: RESOURCE_EXHAUSTED, Details: []",
+     "created_at": "2026-12-11T16:13:00Z"
+    },
+    {
+     "step_index": 8,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 8): Error 429, Message: fixture: quota exhausted, Status: RESOURCE_EXHAUSTED, Details: []",
+     "created_at": "2026-12-11T16:13:18Z"
+    }
+   ]
+  },
+  "http500": {
+   "prompt": "MARK_E500 now",
+   "updates": [
+    {
+     "sessionUpdate": "agent_message_chunk",
+     "content": {
+      "type": "text",
+      "text": "\n⚠ agent executor error: generating and executing: Error 500, Message: fixture: internal error, Status: INTERNAL, Details: []\n"
+     }
+    }
+   ],
+   "result": {
+    "stopReason": "end_turn"
+   },
+   "seconds": 0.1,
+   "transcript": [
+    {
+     "step_index": 10,
+     "source": "USER_EXPLICIT",
+     "type": "USER_INPUT",
+     "status": "DONE",
+     "created_at": "2026-12-11T16:13:41Z",
+     "content": "<USER_REQUEST>\nMARK_E500 now\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-12T00:13:41+08:00.\n</ADDITIONAL_METADATA>"
+    }
+   ]
+  },
+  "http503": {
+   "prompt": "MARK_E503 now",
+   "updates": [
+    {
+     "sessionUpdate": "agent_message_chunk",
+     "content": {
+      "type": "text",
+      "text": "\n⚠ agent executor error: generating and executing: Error 503, Message: fixture: model overloaded, Status: UNAVAILABLE, Details: []\n"
+     }
+    }
+   ],
+   "result": {
+    "stopReason": "end_turn"
+   },
+   "seconds": 140.7,
+   "transcript": [
+    {
+     "step_index": 12,
+     "source": "USER_EXPLICIT",
+     "type": "USER_INPUT",
+     "status": "DONE",
+     "created_at": "2026-12-11T16:13:41Z",
+     "content": "<USER_REQUEST>\nMARK_E503 now\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-12T00:13:41+08:00.\n</ADDITIONAL_METADATA>"
+    },
+    {
+     "step_index": 13,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 1): Error 503, Message: fixture: model overloaded, Status: UNAVAILABLE, Details: []",
+     "created_at": "2026-12-11T16:13:41Z"
+    },
+    {
+     "step_index": 14,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 2): Error 503, Message: fixture: model overloaded, Status: UNAVAILABLE, Details: []",
+     "created_at": "2026-12-11T16:13:45Z"
+    },
+    {
+     "step_index": 15,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 3): Error 503, Message: fixture: model overloaded, Status: UNAVAILABLE, Details: []",
+     "created_at": "2026-12-11T16:13:53Z"
+    },
+    {
+     "step_index": 16,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 4): Error 503, Message: fixture: model overloaded, Status: UNAVAILABLE, Details: []",
+     "created_at": "2026-12-11T16:14:03Z"
+    },
+    {
+     "step_index": 17,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 5): Error 503, Message: fixture: model overloaded, Status: UNAVAILABLE, Details: []",
+     "created_at": "2026-12-11T16:14:27Z"
+    },
+    {
+     "step_index": 18,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 6): Error 503, Message: fixture: model overloaded, Status: UNAVAILABLE, Details: []",
+     "created_at": "2026-12-11T16:14:49Z"
+    },
+    {
+     "step_index": 19,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 7): Error 503, Message: fixture: model overloaded, Status: UNAVAILABLE, Details: []",
+     "created_at": "2026-12-11T16:15:12Z"
+    },
+    {
+     "step_index": 20,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 8): Error 503, Message: fixture: model overloaded, Status: UNAVAILABLE, Details: []",
+     "created_at": "2026-12-11T16:15:32Z"
+    }
+   ]
+  },
+  "connectionDropped": {
+   "prompt": "MARK_EDROP now",
+   "updates": [
+    {
+     "sessionUpdate": "usage_update",
+     "used": 0,
+     "size": 1048576
+    },
+    {
+     "sessionUpdate": "agent_message_chunk",
+     "content": {
+      "type": "text",
+      "text": "\n⚠ There was a network issue connecting to the server, please try again.\n"
+     }
+    }
+   ],
+   "result": {
+    "stopReason": "end_turn"
+   },
+   "seconds": 128.9,
+   "transcript": [
+    {
+     "step_index": 0,
+     "source": "USER_EXPLICIT",
+     "type": "USER_INPUT",
+     "status": "DONE",
+     "created_at": "2026-12-11T16:17:47Z",
+     "content": "<USER_REQUEST>\nMARK_EDROP now\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-12T00:17:47+08:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 3.1 Pro (Low). No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.\n</USER_SETTINGS_CHANGE>"
+    },
+    {
+     "step_index": 1,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 1): doRequest: error sending request: Post \"http://<fixture-model>/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse\": EOF",
+     "created_at": "2026-12-11T16:17:47Z"
+    },
+    {
+     "step_index": 2,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 2): doRequest: error sending request: Post \"http://<fixture-model>/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse\": EOF",
+     "created_at": "2026-12-11T16:17:51Z"
+    },
+    {
+     "step_index": 3,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 3): doRequest: error sending request: Post \"http://<fixture-model>/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse\": EOF",
+     "created_at": "2026-12-11T16:17:59Z"
+    },
+    {
+     "step_index": 4,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 4): doRequest: error sending request: Post \"http://<fixture-model>/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse\": EOF",
+     "created_at": "2026-12-11T16:18:09Z"
+    },
+    {
+     "step_index": 5,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 5): doRequest: error sending request: Post \"http://<fixture-model>/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse\": EOF",
+     "created_at": "2026-12-11T16:18:30Z"
+    },
+    {
+     "step_index": 6,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 6): doRequest: error sending request: Post \"http://<fixture-model>/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse\": EOF",
+     "created_at": "2026-12-11T16:18:49Z"
+    },
+    {
+     "step_index": 7,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 7): doRequest: error sending request: Post \"http://<fixture-model>/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse\": EOF",
+     "created_at": "2026-12-11T16:19:09Z"
+    },
+    {
+     "step_index": 8,
+     "source": "SYSTEM",
+     "type": "ERROR_MESSAGE",
+     "status": "DONE",
+     "error": "API error (attempt 8): doRequest: error sending request: Post \"http://<fixture-model>/v1beta/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse\": EOF",
+     "created_at": "2026-12-11T16:19:33Z"
+    }
+   ]
+  },
+  "streamJsonHttp500Result": {
+   "event": "result",
+   "result": {
+    "conversation_id": "a3cb1865-8ee9-4506-b207-6ba95d16f088",
+    "status": "ERROR",
+    "response": "",
+    "error": "agent executor error: generating and executing: Error 500, Message: fixture: internal error, Status: INTERNAL, Details: []",
+    "duration_seconds": 0,
+    "num_turns": 1,
+    "usage": {
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "thinking_tokens": 0,
+     "cache_read_tokens": 0,
+     "total_tokens": 0
+    },
+    "finished_reason": "error"
+   }
+  }
+ }
 }

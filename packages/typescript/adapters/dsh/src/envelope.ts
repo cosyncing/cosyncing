@@ -168,6 +168,27 @@ export interface DshUnaryCallOptions {
   signal?: AbortSignal;
   /** What a downlink generation ending means for THIS call; see the policy type. */
   generationLoss?: DshGenerationLossPolicy;
+  /**
+   * This call's own bound, replacing the transport's for it alone. For a request whose body is
+   * large enough that the unary convention cannot carry it over a slow link (a file upload); it
+   * must stay finite, and anything else keeps the transport's bound.
+   */
+  timeoutMs?: number;
+}
+
+/** The slowest link an upload's bound allows for: 128 KiB/s, about 1 Mbit/s. */
+export const DSH_UPLOAD_FLOOR_BYTES_PER_SECOND = 128 * 1024;
+/** No upload waits longer than this, whatever its size. */
+export const DSH_UPLOAD_MAX_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * The bound for a request carrying `bodyBytes`: the unary convention plus the time the body takes
+ * at {@link DSH_UPLOAD_FLOOR_BYTES_PER_SECOND}, capped at {@link DSH_UPLOAD_MAX_TIMEOUT_MS}. A
+ * 64 MiB file (about 85 MiB once base64-encoded) gets about 12 minutes.
+ */
+export function dshUploadTimeoutMs(bodyBytes: number): number {
+  const transfer = Math.ceil((Math.max(0, bodyBytes) / DSH_UPLOAD_FLOOR_BYTES_PER_SECOND) * 1_000);
+  return Math.min(DSH_UPLOAD_MAX_TIMEOUT_MS, DSH_UNARY_TIMEOUT_MS + transfer);
 }
 
 /**
@@ -243,7 +264,7 @@ export class DshUnaryTransport {
     const rpcId = this.newRpcId();
     options?.onRpcId?.(rpcId);
     const body = JSON.stringify({ type: 'client-request', rpcId, method, payload });
-    const raw = await this.postJson(route, body, options?.signal, options?.generationLoss);
+    const raw = await this.postJson(route, body, options?.signal, options?.generationLoss, options?.timeoutMs);
     if (!raw.ok) return raw;
 
     let parsed: unknown;
@@ -295,6 +316,7 @@ export class DshUnaryTransport {
     body: string,
     cancel?: AbortSignal,
     generationLoss?: DshGenerationLossPolicy,
+    timeoutMs?: number,
   ): Promise<DshOutcome<string>> {
     const path = this.pathFor(route);
     if (path === null) {
@@ -317,7 +339,7 @@ export class DshUnaryTransport {
     const timer = this.setTimeoutImpl(() => {
       entry.cause ??= 'timeout';
       entry.controller.abort();
-    }, this.timeoutMs);
+    }, timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : this.timeoutMs);
     let status: number;
     let text: string;
     try {

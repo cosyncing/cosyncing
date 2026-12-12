@@ -581,6 +581,14 @@ export function resolveAgyModel(
   return agyCatalogModel(catalog, ids[0]!);
 }
 
+/** The catalog entry for a model id agy recorded, or undefined when the catalog does not list it. */
+export function agyCatalogModelById(
+  catalog: AgyModelCatalog,
+  id: string,
+): { providerID: string; modelID: string; label: string } | undefined {
+  return catalog.byId.has(id) ? agyCatalogModel(catalog, id) : undefined;
+}
+
 function agyCatalogModel(catalog: AgyModelCatalog, id: string): { providerID: string; modelID: string; label: string } {
   // The label comes back out of the catalog entry, not out of `settings.json`:
   // the catalog is the publisher of record, and reading it back keeps this the

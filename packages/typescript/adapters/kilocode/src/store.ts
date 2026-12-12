@@ -618,7 +618,8 @@ function modelOf(session: OpenCodeSqliteSession): KiloStoredSession['currentMode
     || [...modelID].length > KILO_MAX_MODEL_SCALARS
     || (session.model?.variant !== undefined && (typeof session.model.variant !== 'string'
       || [...session.model.variant].length > KILO_MAX_MODEL_SCALARS))) return undefined;
-  return session.model?.variant
+  // `default` is the variant Kilo records when none was chosen; it is reported as none.
+  return session.model?.variant && session.model.variant !== 'default'
     ? { providerID, modelID, variant: session.model.variant }
     : { providerID, modelID };
 }

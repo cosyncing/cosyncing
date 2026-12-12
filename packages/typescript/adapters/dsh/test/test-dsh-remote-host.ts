@@ -28,7 +28,13 @@ import { DshAdapter, type DshAdapterOptions } from '../src/implementation.ts';
 import { dshCredentialScope } from '../src/auth.ts';
 import { DshAssistantStream } from '../src/assistant-stream.ts';
 import type { DshMuxSocketLike } from '../src/mux.ts';
-import type { DshFetch, DshFetchResponse } from '../src/envelope.ts';
+import {
+  DSH_UNARY_TIMEOUT_MS,
+  DSH_UPLOAD_MAX_TIMEOUT_MS,
+  dshUploadTimeoutMs,
+  type DshFetch,
+  type DshFetchResponse,
+} from '../src/envelope.ts';
 import type { DshAuthFetch, DshAuthResponseLike } from '../src/auth.ts';
 import { DSH_SUBAGENT_DRIVE_REASON } from '../src/mapping.ts';
 import { DSH_MAX_FILE_UPLOAD_BYTES } from '../src/drive.ts';
@@ -287,6 +293,8 @@ function harness(options: {
   reconnectDelayMs?: number;
   setTimeout?: (handler: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
+  /** Collects the bound of every unary request the remote client sends, in send order. */
+  remoteTimers?: number[];
 } = {}): Harness {
   const host = options.host ?? new ScriptedHost();
   const cookies: Record<string, DshCookie> = {};
@@ -299,8 +307,13 @@ function harness(options: {
     ...(options.authFetch ? { fetchImpl: options.authFetch } : { fetchImpl: async () => { throw new Error('no exchange scripted'); } }),
   });
   const diagnostics: Array<{ code: string; detail?: string }> = [];
+  const remoteTimers = options.remoteTimers;
   const remote = new DshRemoteClient({ baseUrl: BASE_URL, headers: () => auth.authHeaders(),
-    fetchImpl: options.wrapRemoteFetch ? options.wrapRemoteFetch(host.fetchImpl) : host.fetchImpl });
+    fetchImpl: options.wrapRemoteFetch ? options.wrapRemoteFetch(host.fetchImpl) : host.fetchImpl,
+    ...(remoteTimers ? {
+      setTimeout: (handler: () => void, ms: number) => { remoteTimers.push(ms); return setTimeout(handler, ms); },
+      clearTimeout: (handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    } : {}) });
   const link = new DshRemoteHostLink({
     baseUrl: BASE_URL,
     auth,
@@ -2731,7 +2744,8 @@ for (const scenario of ['interrupted', 'missed-end', 'admitted', 'late-receipt']
     const notes = Buffer.from(run.upload.args.request.data as string, 'base64');
     writeFileSync(join(inbox, 'notes.txt'), notes);
     try {
-      const h = harness();
+      const remoteTimers: number[] = [];
+      const h = harness({ remoteTimers });
       h.host.followSnapshot = { ...SNAPSHOT, cursor: 0, records: [], hasMore: false };
       // The host's workspace is the session's cwd: it replaces the attach-time one, and the broker
       // stages into, and the adapter trusts, only `<that cwd>/.cosyncing/inbox`.
@@ -2743,9 +2757,19 @@ for (const scenario of ['interrupted', 'missed-end', 'admitted', 'late-receipt']
       await connection.getHistory();
       h.host.unaryHandlers.set('fileUploads/upload', () => ({ value: run.upload.envelope.result.value }));
       h.host.unaryHandlers.set('session/prompt', () => ({ value: { accepted: true } }));
+      const callsBeforeSend = h.host.unaryCalls.length;
+      const timersBeforeSend = remoteTimers.length;
       await connection.sendPrompt({ text: 'Read the attached file.', files: [
         { name: 'notes.txt', mimeType: 'text/plain', brokerPath: join(inbox, 'notes.txt'), size: notes.length },
       ] });
+      const sentCalls = h.host.unaryCalls.slice(callsBeforeSend).map((call) => call.endpoint);
+      const sentBounds = remoteTimers.slice(timersBeforeSend);
+      const uploadData = run.upload.args.request.data as string;
+      check(`${version}: the upload waits by its size and the prompt by the unary bound`,
+        sentCalls.length === sentBounds.length
+          && sentBounds[sentCalls.indexOf('fileUploads/upload')] === dshUploadTimeoutMs(uploadData.length)
+          && sentBounds[sentCalls.indexOf('session/prompt')] === DSH_UNARY_TIMEOUT_MS,
+        JSON.stringify({ sentCalls, sentBounds }));
       const upload = h.host.unaryCalls.findIndex((call) => call.endpoint === 'fileUploads/upload');
       const prompt = h.host.unaryCalls.findIndex((call) => call.endpoint === 'session/prompt');
       const request = h.host.unaryCalls[prompt]?.args.request as { content?: unknown } | undefined;
@@ -2802,6 +2826,13 @@ for (const scenario of ['interrupted', 'missed-end', 'admitted', 'late-receipt']
       ] }));
       check(`${version}: an image refusal costs no file upload and no prompt`,
         !h.host.unaryCalls.slice(beforeImages).some((call) => call.endpoint === 'fileUploads/upload' || call.endpoint === 'session/prompt'));
+      const fullBody = Math.ceil(DSH_MAX_FILE_UPLOAD_BYTES / 3) * 4;
+      check(`${version}: an upload's bound is finite: 30 s for nothing, under the cap for the largest file, the cap past it`,
+        dshUploadTimeoutMs(0) === DSH_UNARY_TIMEOUT_MS
+          && dshUploadTimeoutMs(fullBody) > DSH_UNARY_TIMEOUT_MS
+          && dshUploadTimeoutMs(fullBody) < DSH_UPLOAD_MAX_TIMEOUT_MS
+          && dshUploadTimeoutMs(Number.MAX_SAFE_INTEGER) === DSH_UPLOAD_MAX_TIMEOUT_MS,
+        JSON.stringify({ full: dshUploadTimeoutMs(fullBody) }));
       // The host publishes no file limit; the broker's own per-file bound applies,
       // on the staged size, before a byte is read.
       writeFileSync(join(inbox, 'huge.bin'), '');

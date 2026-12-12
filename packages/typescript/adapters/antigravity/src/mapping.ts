@@ -58,6 +58,15 @@ export interface AgyStep {
    * (MEASURED 1.5.27 over `agy acp`: `[{"mime_type":"image/png","uri":"<absolute path>"}]`).
    */
   media?: AgyStepMedia[];
+  /**
+   * What a settled `PLANNER_RESPONSE` row records about its model call (MEASURED 1.5.27: `"model":
+   * "gemini-3.1-pro-low","input_tokens":11,"cache_read_tokens":0,"output_tokens":2`). The figures
+   * are that one call's, not the conversation's.
+   */
+  model?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
 }
 
 /** One `media` entry of a `USER_INPUT` row. */
@@ -118,11 +127,34 @@ export function parseAgyStep(line: string, byteOffset?: number): AgyStep | undef
     ...(typeof row.exit_code === 'number' ? { exit_code: row.exit_code } : {}),
     ...(typeof row.error === 'string' ? { error: row.error } : {}),
     ...(Array.isArray(row.media) ? { media: row.media.filter(isStepMedia).slice(0, AGY_MEDIA_LIMIT) } : {}),
+    ...(typeof row.model === 'string' && row.model.length > 0 && row.model.length <= 256 ? { model: row.model } : {}),
+    ...(tokenCount(row.input_tokens) !== undefined ? { input_tokens: tokenCount(row.input_tokens)! } : {}),
+    ...(tokenCount(row.output_tokens) !== undefined ? { output_tokens: tokenCount(row.output_tokens)! } : {}),
+    ...(tokenCount(row.cache_read_tokens) !== undefined ? { cache_read_tokens: tokenCount(row.cache_read_tokens)! } : {}),
   };
   if (byteOffset !== undefined) {
     Object.defineProperty(step, AGY_LINE_OFFSET, { value: byteOffset, enumerable: false });
   }
   return step;
+}
+
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * The `token-count` reading a settled model-call row records, or undefined when it records none.
+ * One call's input, output and cache-read tokens, as the frame takes them (a per-reading figure).
+ */
+export function agyStepTokenCount(step: AgyStep): Extract<AgentMessage, { type: 'token-count' }> | undefined {
+  if (step.type !== 'PLANNER_RESPONSE' || step.status !== 'DONE') return undefined;
+  if (step.input_tokens === undefined && step.output_tokens === undefined && step.cache_read_tokens === undefined) return undefined;
+  return {
+    type: 'token-count',
+    ...(step.input_tokens !== undefined ? { input: step.input_tokens } : {}),
+    ...(step.output_tokens !== undefined ? { output: step.output_tokens } : {}),
+    ...(step.cache_read_tokens !== undefined ? { cacheRead: step.cache_read_tokens } : {}),
+  };
 }
 
 function isToolCall(value: unknown): value is { name: string; args?: unknown } {
@@ -817,6 +849,10 @@ export function mapAgyStep(step: AgyStep, state: AgyMapState): AgentMessage[] {
     }
     case 'assistant-turn': {
       const out = mapAssistantStep(step, state, key, truncated);
+      // The row's own call figures, where nothing else reports the turn's: a Drive with a live
+      // child (`closesTurns: false`) reports them from the child's result instead.
+      const tokens = state.closesTurns !== false ? agyStepTokenCount(step) : undefined;
+      if (tokens) out.push(tokens);
       const answer = out.find((message) => message.type === 'model-output');
       const turn = state.turn;
       if (turn && answer?.type === 'model-output' && answer.key) turn.assistantMessageKey = answer.key;

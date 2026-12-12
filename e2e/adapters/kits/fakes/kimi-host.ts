@@ -654,6 +654,15 @@ export class FakeKimiHost {
         return this.#envelope(this.#v1Row(session));
       }
       if (typeof body?.agent_config?.plan_mode === 'boolean') session.planMode = body.agent_config.plan_mode;
+      // As captured on 0.43.1 and 2.9.1: `goal_objective` here creates an active goal and starts no
+      // turn; a session that already has one answers 40913.
+      const objective = body?.agent_config?.goal_objective;
+      if (typeof objective === 'string') {
+        if (session.goal) return this.#envelope(null, 40913, 'A goal already exists; use replace to start a new one');
+        session.goal = { objective, status: 'active' };
+        this.record({ kind: 'goal-create', session: session.id, objective });
+        return this.#envelope(this.#v1Row(session));
+      }
       const control = body?.agent_config?.goal_control;
       if (control && session.goal) {
         session.goal = control === 'cancel' ? null : { ...session.goal, status: control === 'pause' ? 'paused' : 'active' };
@@ -710,7 +719,7 @@ export class FakeKimiHost {
     };
     if (typeof body?.thinking === 'string') session.thinking = body.thinking;
     if (typeof body?.permission_mode === 'string') session.permission = body.permission_mode;
-    if (typeof body?.goal_objective === 'string') session.goal = { objective: body.goal_objective, status: 'active' };
+    // A prompt-body `goal_objective` is accepted and creates no goal (captured on 0.43.1 and 2.9.1).
     const echo = this.#echoRow(session, content, text);
     echo.prompt_id = prompt.id;
     session.queue.push(prompt);

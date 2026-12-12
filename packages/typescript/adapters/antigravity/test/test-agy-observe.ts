@@ -33,7 +33,8 @@ import {
   type AgyTrace,
 } from '../src/index.ts';
 import { buildAgyFixtureTree, FIXTURE, jsonl } from './fixtures/tree.ts';
-import { loadAgyAcpCapture } from './fixtures/acp-fake.ts';
+import { loadAgyAcpCapture, writeFakeAgyAcpBinary } from './fixtures/acp-fake.ts';
+import { ensureAgyCliCatalog } from '../src/cli-catalog.ts';
 
 const results: Array<{ name: string; ok: boolean }> = [];
 function check(name: string, ok: boolean, detail = ''): void {
@@ -270,6 +271,65 @@ function duplicates(messages: AgentMessage[]): string[] {
     check('a second replay names the same cards',
       JSON.stringify(again.filter((m) => m.type === 'file-artifact')) === JSON.stringify(cards));
     await connection.close();
+  } finally {
+    tree.cleanup();
+  }
+}
+
+// ── 1d. A model call's own figures and model, as agy 1.5.27 recorded them ────
+//
+// `agy-1.5.27-acp.json` `turn.transcript` and `permissionTurn.transcript`: each settled
+// PLANNER_RESPONSE row names the model and that call's input, cache-read and output tokens.
+{
+  const ACP = await loadAgyAcpCapture();
+  const tree = buildAgyFixtureTree({ withoutSettlement: true });
+  try {
+    const scrub = (row: Record<string, unknown>) => JSON.parse(JSON.stringify(row)
+      .replaceAll('<workspace>', join(tree.dir, 'ws', 'proj')).replaceAll('<home>', tree.dir)) as Record<string, unknown>;
+    writeFileSync(tree.transcriptPath, jsonl(ACP.turn.transcript.map(scrub)));
+    const planner = ACP.turn.transcript.find((row) => row.type === 'PLANNER_RESPONSE')!;
+    // The catalog agy 1.5.27 printed for `agy models`, served by the fake to the catalog probe.
+    const fake = writeFakeAgyAcpBinary(join(tree.dir, 'agy-bin'), { capture: ACP, models: ACP.models });
+    await ensureAgyCliCatalog(fake.path, {});
+    const connection = new AgyObserveConnection({
+      roots: tree.roots, conversationId: CONVERSATION, info: infoFor(CONVERSATION), trace: () => {}, binary: fake.path,
+    });
+    const live: AgentMessage[] = [];
+    connection.subscribe((message) => live.push(message));
+    const history = await connection.getHistory();
+    const tokens = history.filter((message) => message.type === 'token-count');
+    check('a settled model call replays its own input, output and cache-read tokens',
+      JSON.stringify(tokens) === JSON.stringify([{
+        type: 'token-count', input: planner.input_tokens, output: planner.output_tokens, cacheRead: planner.cache_read_tokens,
+      }]),
+      JSON.stringify(tokens));
+    check('the model agy recorded names the session, labelled by the catalog',
+      connection.info.currentModel?.modelID === planner.model
+        && connection.info.currentModel?.label === 'Gemini 3.1 Pro (Low)'
+        && live.some((message) => message.type === 'metadata-update' && message.key === 'sessionInfo'
+          && (message.value as { currentModel?: { modelID?: string } }).currentModel?.modelID === planner.model),
+      JSON.stringify({ info: connection.info.currentModel, live }));
+    const appended = ACP.permissionTurn.transcript.filter((row) => row.type === 'PLANNER_RESPONSE').at(-1)!;
+    const liveBefore = live.length;
+    await afterWrite(connection, tree.transcriptPath, () => appendFileSync(
+      tree.transcriptPath, jsonl([scrub({ ...appended, step_index: 2 })]),
+    ));
+    check('a model call read on the tail reports its tokens live',
+      live.slice(liveBefore).some((message) => message.type === 'token-count'
+        && message.input === appended.input_tokens && message.output === appended.output_tokens),
+      JSON.stringify(live.slice(liveBefore)));
+    await connection.close();
+
+    // Without a catalog that lists the recorded id, the session keeps the model it had.
+    writeFileSync(tree.transcriptPath, jsonl(ACP.turn.transcript.map(scrub)));
+    const unlisted = new AgyObserveConnection({
+      roots: tree.roots, conversationId: CONVERSATION, info: infoFor(CONVERSATION), trace: () => {},
+    });
+    const before = JSON.stringify(unlisted.info.currentModel);
+    await unlisted.getHistory();
+    check('a recorded id the catalog does not list changes nothing and invents no label',
+      JSON.stringify(unlisted.info.currentModel) === before, JSON.stringify(unlisted.info.currentModel));
+    await unlisted.close();
   } finally {
     tree.cleanup();
   }

@@ -905,6 +905,14 @@ try {
         && AGENT_SKILL_SOURCE.includes('delivery is unavailable for this session')
         && AGENT_SKILL_SOURCE.includes('including Codex sessions that cosyncing did not open and Claude Code sessions')
         && AGENT_SKILL_SOURCE.includes('Do not place files in `<cwd>/.cosyncing/outbox/`'));
+    // Every recipe stages under a dot name and renames, so the broker never takes a partial copy.
+    check('packaged skill gives a dot-name-then-rename recipe for POSIX shells, PowerShell and Git Bash',
+      AGENT_SKILL_SOURCE.includes('cp report.pdf "$COSYNCING_SESSION_OUTBOX/.report.pdf.part"')
+        && AGENT_SKILL_SOURCE.includes('mv "$COSYNCING_SESSION_OUTBOX/.report.pdf.part" "$COSYNCING_SESSION_OUTBOX/report.pdf"')
+        && AGENT_SKILL_SOURCE.includes('$outbox = $env:COSYNCING_SESSION_OUTBOX')
+        && AGENT_SKILL_SOURCE.includes("Copy-Item -LiteralPath report.pdf -Destination (Join-Path $outbox '.report.pdf.part') -ErrorAction Stop")
+        && AGENT_SKILL_SOURCE.includes("Move-Item -LiteralPath (Join-Path $outbox '.report.pdf.part') -Destination (Join-Path $outbox 'report.pdf')")
+        && AGENT_SKILL_SOURCE.includes('In Git Bash on Windows'));
     // Scoped to this host on purpose: with no `claude` on PATH the mod is never offered, so nothing may
     // touch Claude's settings. On a host that is offered the mod and consents, Claude's own commands add
     // two settings keys; test:claude-mod-setup covers that side.

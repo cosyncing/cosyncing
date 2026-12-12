@@ -2417,3 +2417,57 @@ opencodeV2Kit.extras!.push(
     },
   },
 );
+
+opencodeV2Kit.extras!.push({
+  // Captured on OpenCode 2.4.2 and 2.5.1: a subagent asks its permission and question in its own
+  // session, with the parent's request lists empty and the parent idle. The parent shows them and
+  // answers them on the subagent's own path, as OpenCode 1 does.
+  title: 'a subagent\'s permission and question show on its parent, which answers them on the subagent\'s path',
+  async run(context) {
+    const fake = context.fake as OpencodeV2Fake;
+    const parent = fake.seedSession({ title: 'Parent' });
+    const child = fake.seedSession({ title: 'Child', childOf: parent });
+    await context.client.waitForSession((row) => row.id === child.id && row.origin === 'subagent');
+    const owner = await context.openDrive({ ...parent, reason: 'takeover' });
+    const watcher = await context.client.attach('opencode', child.id, { readOnly: true });
+    await watcher.waitForKind('history');
+    const auth = `Basic ${Buffer.from(`opencode:${fake.serve.registration().password}`).toString('base64')}`;
+    // The parent's run drives the subagent: here, one prompt straight to the service.
+    const promptChild = (text: string) => fetch(`${fake.serve.url}/api/session/${child.id}/prompt`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: auth },
+      body: JSON.stringify({ id: `msg_${crypto.randomUUID().replaceAll('-', '').slice(0, 26)}`, text }),
+    });
+    try {
+      const mark = fake.ledger.mark();
+      const ownerFrom = owner.frames.length;
+      expect((await promptChild('[[permission]] a subagent step')).status).toBe(200);
+      await context.client.waitForSession((row) => row.id === parent.id && row.status === 'needs-input');
+      const card = await owner.waitForFrame((frame) => frame.kind === 'message' && frame.message.type === 'permission-request', { after: ownerFrom });
+      const requestId = card.message.requestId as string;
+      // The subagent's own reader shows it too, and cannot answer it.
+      const shown = await watcher.waitForMessage((message) => message.type === 'permission-request');
+      expect(shown.requestId).toBe(requestId);
+      expect((await watcher.sendAndAwait({ kind: 'approve', requestId, decision: 'approve' })).kind).toBe('nack');
+      expect((await owner.sendAndAwait({ kind: 'approve', requestId, decision: 'approve' })).kind).toBe('ack');
+      await owner.waitForMessage((message) => message.type === 'permission-resolved' && message.requestId === requestId);
+      expect(fake.ledger.routed('POST', new RegExp(`^/api/session/${child.id}/permission/${requestId}/reply$`), mark).map((entry) => entry.body))
+        .toEqual([{ decision: 'once' }]);
+      expect(fake.ledger.routed('POST', new RegExp(`^/api/session/${parent.id}/permission/`), mark)).toHaveLength(0);
+      await eventually(() => !fake.serve.session(child.id).busy, { what: 'the subagent permission turn to finish' });
+
+      const questionFrom = owner.frames.length;
+      expect((await promptChild('[[question]] ask the parent')).status).toBe(200);
+      const question = await owner.waitForFrame((frame) => frame.kind === 'message' && frame.message.type === 'question-request', { after: questionFrom });
+      const formId = question.message.requestId as string;
+      await context.client.waitForSession((row) => row.id === parent.id && row.status === 'needs-input');
+      expect((await owner.sendAndAwait({ kind: 'answer', requestId: formId, answers: [['Proceed']] })).kind).toBe('ack');
+      await owner.waitForMessage((message) => message.type === 'question-resolved' && message.requestId === formId);
+      expect(fake.ledger.routed('POST', new RegExp(`^/api/session/${child.id}/form/${formId}/reply$`), mark)).toHaveLength(1);
+      await eventually(() => !fake.serve.session(child.id).busy, { what: 'the subagent question turn to finish' });
+      await context.client.waitForSession((row) => row.id === parent.id && row.status !== 'needs-input');
+    } finally {
+      watcher.close();
+      owner.close();
+    }
+  },
+});

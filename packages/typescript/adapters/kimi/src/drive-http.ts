@@ -80,15 +80,13 @@ export interface KimiPromptSubmissionBody {
   /** Free-form string upstream (`promptThinkingSchema` is `z.string().min(1)`), not an enum. */
   thinking?: string;
   permission_mode?: 'manual' | 'yolo' | 'auto';
-  /**
-   * Goal creation/control triggers, applied by the prompt service as the prompt
-   * launches (`promptService.ts`, `pickAgentStatePatch`). `goal_objective` rides
-   * the objective's own kickoff prompt; `goal_control` is accepted on the schema
-   * but this adapter sends control through {@link KimiDriveHttp.controlGoal}
-   * instead, because a pause/cancel must not enqueue a stray user message.
+  /*
+   * The schema also accepts `goal_objective` and `goal_control` here. Neither is
+   * sent: a prompt carrying `goal_objective` runs its turn and leaves no goal
+   * (captured on 0.43.1 and 2.9.1, 2026-12-11), and a pause or cancel must not
+   * enqueue a user message. Goals are created and controlled through
+   * {@link KimiDriveHttp.controlGoal}.
    */
-  goal_objective?: string;
-  goal_control?: 'pause' | 'resume' | 'cancel';
 }
 
 /**
@@ -115,16 +113,21 @@ export interface KimiUploadedFileMeta {
 }
 
 /**
- * Goal pause/resume/cancel through `POST /api/v1/sessions/{sid}/profile` — the
- * `agent_config` half of `updateSessionProfileRequestSchema`, dispatched by
+ * Goal create/pause/resume/cancel through `POST /api/v1/sessions/{sid}/profile` —
+ * the `agent_config` half of `updateSessionProfileRequestSchema`, dispatched by
  * `applySessionAgentConfig` (`routes/sessionAgentConfig.ts:70-84`) straight to
- * the goal service. Unlike a prompt-body `goal_control` this appends NOTHING to
- * the transcript: no user row, no turn — which is exactly what pausing or
+ * the goal service. Unlike the prompt-body fields this appends NOTHING to the
+ * transcript: no user row, no turn — which is exactly what pausing or
  * cancelling a goal must not do.
+ *
+ * `goal_objective` creates an active goal at once with no turns used, and
+ * starts nothing; the objective's kickoff prompt then runs the goal loop. A
+ * session that already has a goal answers `40913` ("A goal already exists").
+ * Captured on 0.43.1 and 2.9.1 (2026-12-11).
  */
-export interface KimiGoalControlBody {
-  agent_config: { goal_control: 'pause' | 'resume' | 'cancel' };
-}
+export type KimiGoalControlBody =
+  | { agent_config: { goal_control: 'pause' | 'resume' | 'cancel' } }
+  | { agent_config: { goal_objective: string } };
 
 /**
  * Plan mode on or off through the same `POST /api/v1/sessions/{sid}/profile`
@@ -477,10 +480,10 @@ export class KimiDriveHttp {
   }
 
   /**
-   * Pause, resume, or cancel the session's goal through the profile route's
-   * `agent_config` dispatch. Shares the path with {@link renameSession} but not
-   * its exemption: a goal control is answered for the session's agent, so it is
-   * reachable only from a drive connection, like the other nine.
+   * Create, pause, resume, or cancel the session's goal through the profile
+   * route's `agent_config` dispatch. Shares the path with {@link renameSession}
+   * but not its exemption: a goal control is answered for the session's agent, so
+   * it is reachable only from a drive connection, like the other nine.
    */
   controlGoal(sessionId: string, body: KimiGoalControlBody): Promise<KimiWriteOutcome> {
     return this.#post(`/api/v1/sessions/${encodeURIComponent(sessionId)}/profile`, body);

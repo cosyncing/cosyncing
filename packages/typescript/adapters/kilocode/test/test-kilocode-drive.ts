@@ -261,8 +261,13 @@ const fakeFetch = (async (input: string | URL | Request, init: RequestInit = {})
       'ses_forked', 'ses_forked', root, 'Created fixture (fork #1)', 'code', 11, 11,
     );
     database.close();
+    // The model as Kilo 7.8.40 answered a fork (captured 2026-12-10): `{id, providerID}`, with the
+    // `default` variant Kilo records for a whole-session copy and none for a copy at a message.
     return json({
       id: 'ses_forked', slug: 'ses_forked', projectID: 'global', directory: root, title: 'Created fixture (fork #1)',
+      model: body?.messageID
+        ? { id: 'fixture', providerID: 'fixture' }
+        : { id: 'fixture', providerID: 'fixture', variant: 'default' },
       version: healthVersion, time: { created: 11, updated: 11 },
     });
   }
@@ -817,10 +822,15 @@ try {
       && forkCalls[0].search === `?directory=${encodeURIComponent(root)}` && forkCalls[0].hasSignal
       && boundaries.has('ses_forked'),
     JSON.stringify({ forked, forkCalls }));
+  check('a fork names its model from Kilo\'s session record, with Kilo\'s implicit variant read as none',
+    same(forked.currentModel, { providerID: 'fixture', modelID: 'fixture' }) && forked.model === 'fixture/fixture',
+    JSON.stringify(forked.currentModel));
   const forkPoint = 'msg_25f2d01bf001lnIa1QYLpowjQp';
-  await adapter.forkSession!(created.id, { messageId: forkPoint });
+  const forkedAt = await adapter.forkSession!(created.id, { messageId: forkPoint });
   check('a fork at a message names that message as Kilo\'s fork point',
-    same(calls.filter((call) => call.url === '/session/ses_created/fork').at(-1)?.body, { messageID: forkPoint }));
+    same(calls.filter((call) => call.url === '/session/ses_created/fork').at(-1)?.body, { messageID: forkPoint })
+      && same(forkedAt.currentModel, { providerID: 'fixture', modelID: 'fixture' }),
+    JSON.stringify(forkedAt.currentModel));
   const strayForkFrom = calls.length;
   await assert.rejects(adapter.forkSession!(created.id, { messageId: 'not a message' }), /own message ids/u);
   await assert.rejects(adapter.forkSession!('ses_lineage_child'), (error: unknown) => isAgentOwnedSessionError(error));
@@ -920,6 +930,21 @@ try {
       && row.currentModel?.providerID === 'native-provider'
       && row.currentModel.modelID === 'native-model'
       && row.currentModel.label === 'Native model'));
+  // Synthetic event (test-made): the same model carrying the `default` variant Kilo records when none
+  // was chosen (captured on session records); the connection reports it without a variant.
+  emit({
+    type: 'message.updated',
+    properties: {
+      info: {
+        id: 'assistant-disk-native-default', sessionID: diskSession.id, role: 'assistant',
+        model: { providerID: 'native-provider', modelID: 'native-model', variant: 'default' },
+      },
+    },
+  });
+  await flush();
+  check('a live model with Kilo\'s implicit variant is reported without one',
+    diskConnection.info.currentModel?.modelID === 'native-model' && diskConnection.info.currentModel.variant === undefined,
+    JSON.stringify(diskConnection.info.currentModel));
   // R3 experiment: does an IN-PLACE growth of an assistant text part — what streaming persistence
   // looks like — read as a rewrite? reconcileDisk remembers every row's JSON encoding
   // unconditionally at beforeMutation (mid-turn) and compares it as an append-only prefix at

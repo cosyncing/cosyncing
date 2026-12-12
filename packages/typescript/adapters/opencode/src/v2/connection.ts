@@ -8,6 +8,9 @@ import { JOB_POLL_MS, V2JobRows } from './jobs.ts';
 import { arrayData, compactAttachments, contentKey, contextUsageOf, finite, formAnswer, formCard, historyRows, isRunInput, messageRows, nativeId, newNativeId, object, OPENCODE_ARCHIVED_REASON, permissionCard, runSummary, sessionPatch, toolMessages, type Native } from './mapping.ts';
 import { MAX_MESSAGE_RESPONSE_BYTES, MESSAGE_READ_BUDGET_MS, V2Error, type V2Event } from './transport.ts';
 
+/** The events that open or settle a permission or form request. */
+const PENDING_EVENTS = new Set(['permission.asked', 'permission.replied', 'form.created', 'form.replied', 'form.cancelled']);
+
 /** A V1 history seat switches source when the shared service imports that same native ID. */
 export function followV2Import(backend: OpenCodeV2Backend, legacy: SessionConnection, observe: boolean): SessionConnection {
   const info = legacy.info;
@@ -242,7 +245,10 @@ class BoundV2Connection implements SessionConnection {
         const binding = this.backend.binding!;
         const jobRead = ++this.jobReads;
         // The job list is an addition: a service that cannot answer it still attaches.
-        const [native, messages, , jobs] = await Promise.all([this.backend.getSession(this.info.id), this.backend.history(this.info.id), this.backend.pending(this.info.id), this.backend.jobs(this.info.id).catch(() => undefined)]);
+        // A running direct subagent's open requests are this session's cards too: read them with its
+        // own. Only running ones: a subagent that is not running asks nothing.
+        const children = this.requestSessions().slice(1).filter((id) => this.backend.active.has(id));
+        const [native, messages, , jobs] = await Promise.all([this.backend.getSession(this.info.id), this.backend.history(this.info.id), Promise.all([this.backend.pending(this.info.id), ...children.map((id) => this.backend.pending(id).catch(() => undefined))]), this.backend.jobs(this.info.id).catch(() => undefined)]);
         if (this.closed) return;
         if (binding !== this.backend.binding) { this.reloadNeeded = true; this.reloadNotice ??= notice; continue; }
         if (binding.identity !== this.binding.identity || binding.auth !== this.binding.auth) throw new V2Error('unavailable');
@@ -300,11 +306,30 @@ class BoundV2Connection implements SessionConnection {
     return { sourceId: `opencode-v2:${this.info.id}`, revision: JSON.stringify([native.time.updated, native.revert]), rewriteToken: JSON.stringify(native.revert ?? null) };
   }
 
+  /**
+   * The sessions whose requests this connection shows: its own and, on a top-level session, those of
+   * its direct subagents. OpenCode 2 asks a subagent's permission and question in the subagent's own
+   * session (captured on 2.4.2 and 2.5.1), and the parent's lists stay empty meanwhile; a subagent's
+   * own connection is read-only. So the parent is where they are answered, as OpenCode 1 does.
+   */
+  private requestSessions(): string[] {
+    if (this.backend.parentOf(this.info.id)) return [this.info.id];
+    return [this.info.id, ...this.backend.childrenOf(this.info.id)];
+  }
+
+  private openPermissions(): Native[] {
+    return this.requestSessions().flatMap((id) => this.backend.permissions.get(id) ?? []);
+  }
+
+  private openForms(): Native[] {
+    return this.requestSessions().flatMap((id) => this.backend.forms.get(id) ?? []);
+  }
+
   syncPending(): void {
     if (!this.ready) return;
     const next = new Map<string, AgentMessage>();
-    for (const permission of this.backend.permissions.get(this.info.id) ?? []) next.set(permission.id, permissionCard(permission));
-    for (const form of this.backend.forms.get(this.info.id) ?? []) next.set(form.id, formCard(form));
+    for (const permission of this.openPermissions()) next.set(permission.id, permissionCard(permission));
+    for (const form of this.openForms()) next.set(form.id, formCard(form));
     for (const [id, before] of this.heldPending) if (!next.has(id)) this.emit(before.type === 'permission-request'
       ? { type: 'permission-resolved', requestId: id, decision: 'external' }
       : { type: 'question-resolved', requestId: id });
@@ -315,15 +340,20 @@ class BoundV2Connection implements SessionConnection {
 
   getPending(): AgentMessage[] {
     return [
-      ...(this.backend.permissions.get(this.info.id) ?? []).map(permissionCard),
-      ...(this.backend.forms.get(this.info.id) ?? []).map(formCard),
+      ...this.openPermissions().map(permissionCard),
+      ...this.openForms().map(formCard),
     ];
   }
 
   onEvent(event: V2Event): void {
     const data = event.data;
     const sessionId = event.type === 'experimental.job.updated' ? data.info?.sessionID : data.sessionID ?? data.form?.sessionID ?? data.session?.id;
-    if (sessionId !== this.info.id) return;
+    if (sessionId !== this.info.id) {
+      // A direct subagent's request opening or settling changes this connection's cards.
+      if (PENDING_EVENTS.has(event.type) && typeof sessionId === 'string'
+        && this.requestSessions().includes(sessionId)) this.syncPending();
+      return;
+    }
     if (!this.ready) {
       this.bufferedBytes += JSON.stringify(event).length;
       if (this.buffered.length >= 512 || this.bufferedBytes > 2 * 1024 * 1024) {
@@ -411,7 +441,7 @@ class BoundV2Connection implements SessionConnection {
       const text = typeof data.status.message === 'string' ? data.status.message : 'Retrying…';
       const detail = [...text.replace(/\p{Cc}/gu, ' ').trim()].slice(0, 240).join('');
       this.emit({ type: 'status', status: 'running', detail });
-    } else if (['permission.asked', 'permission.replied', 'form.created', 'form.replied', 'form.cancelled'].includes(event.type)) this.syncPending();
+    } else if (PENDING_EVENTS.has(event.type)) this.syncPending();
     else if (['session.revert.staged', 'session.revert.cleared', 'session.revert.committed'].includes(event.type)) {
       const notice = event.type === 'session.revert.staged' ? 'Reverted to an earlier message — /redo to restore'
         : event.type === 'session.revert.cleared' ? 'Restored the reverted messages' : undefined;
@@ -469,37 +499,46 @@ class BoundV2Connection implements SessionConnection {
 
   async respondPermission(requestId: string, decision: PermissionDecision): Promise<void> {
     this.assertMutable();
-    const request = this.backend.permissions.get(this.info.id)?.find((item) => item.id === requestId);
+    const request = this.openPermissions().find((item) => item.id === requestId);
     if (!request) throw new ControlRefusedError('This permission is no longer pending.', 'request-not-pending');
     const reply = decision === 'approve' ? 'once' : decision === 'approve-session' || decision === 'approve-rule' ? 'always' : 'reject';
-    await this.reply(this.path(`/permission/${encodeURIComponent(requestId)}/reply`), { decision: reply });
+    // Answered in the session that asked: a subagent's request on the subagent's own path.
+    await this.reply(request.sessionID, this.requestPath(request.sessionID, `/permission/${encodeURIComponent(requestId)}/reply`), { decision: reply });
   }
 
   async answerQuestion(requestId: string, answers: string[][]): Promise<void> {
     this.assertMutable();
-    const form = this.backend.forms.get(this.info.id)?.find((item) => item.id === requestId);
+    const form = this.openForms().find((item) => item.id === requestId);
     if (!form) throw new ControlRefusedError('This form is no longer pending.', 'request-not-pending');
-    await this.reply(this.path(`/form/${encodeURIComponent(requestId)}/reply`), { answer: formAnswer(form, answers) });
+    await this.reply(form.sessionID, this.requestPath(form.sessionID, `/form/${encodeURIComponent(requestId)}/reply`), { answer: formAnswer(form, answers) });
   }
 
   async rejectQuestion(requestId: string): Promise<void> {
     this.assertMutable();
-    const form = this.backend.forms.get(this.info.id)?.find((item) => item.id === requestId);
+    const form = this.openForms().find((item) => item.id === requestId);
     if (!form) throw new ControlRefusedError('This form is no longer pending.', 'request-not-pending');
     if (formCard(form).readOnly) throw new ControlRefusedError('Answer this form in the OpenCode terminal.', 'command-unsupported');
-    await this.reply(this.path(`/form/${encodeURIComponent(requestId)}`), undefined, 'DELETE');
+    await this.reply(form.sessionID, this.requestPath(form.sessionID, `/form/${encodeURIComponent(requestId)}`), undefined, 'DELETE');
   }
 
-  private async reply(path: string, body?: unknown, method = 'POST'): Promise<void> {
+  /** The path of a request in its own session, which must be this one or a direct subagent of it. */
+  private requestPath(sessionId: unknown, suffix: string): string {
+    if (typeof sessionId !== 'string' || !this.requestSessions().includes(sessionId)) {
+      throw new ControlRefusedError('This request is no longer pending.', 'request-not-pending');
+    }
+    return `/api/session/${encodeURIComponent(sessionId)}${suffix}`;
+  }
+
+  private async reply(sessionId: string, path: string, body?: unknown, method = 'POST'): Promise<void> {
     try { await this.backend.write(this.binding, path, body, method); }
     catch (error) {
       if (error instanceof V2Error && (error.reason === 'not-found' || error.reason === 'conflict')) {
-        await this.backend.pending(this.info.id);
+        await this.backend.pending(sessionId);
         throw new ControlRefusedError('This request was already resolved.', 'request-not-pending');
       }
       throw error;
     }
-    await this.backend.pending(this.info.id);
+    await this.backend.pending(sessionId);
   }
 
   private async select(input: CommandInput): Promise<void> {
