@@ -197,6 +197,9 @@ copyFileSync(object, args[args.indexOf('-o') + 1]);
   assert.equal(workflow.jobs.mirror.needs, 'promote');
   assert.equal(workflow.jobs.mirror.uses, './.github/workflows/release-mirror.yml');
   assert.equal(workflow.jobs.mirror.with.tag, '${{ inputs.tag }}');
+  // The called job's R2 credentials are `release-mirror` environment secrets; a reusable workflow
+  // receives them only when the caller passes its secrets on.
+  assert.equal(workflow.jobs.mirror.secrets, 'inherit');
   const mirrorJob = (Bun.YAML.parse(readFileSync(resolve('.github/workflows/release-mirror.yml'), 'utf8')) as any).jobs.mirror;
   assert.equal(mirrorJob.environment, 'release-mirror');
   const mirrorSteps = mirrorJob.steps as any[];
