@@ -22,6 +22,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - An Antigravity conversation read back from the CLI's transcript now shows
   the tokens of each model call, and one opened read-only is named after the
   model its latest reply recorded, when the CLI's model list includes it.
+- On Windows, cosyncing's own downloads now use the system proxy when none of
+  `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` is set: `cosy update`, the update
+  check, updates from the app and the desktop updater. Hosts in the proxy's
+  exception list or in `NO_PROXY` still go direct, and a proxy setup script
+  (PAC) is not followed. The agents the broker starts are not affected.
 
 ### Changed
 
@@ -52,6 +57,16 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - A driven Grok Build session no longer sends an image to a Grok that did not
   say it takes images. The prompt is refused before it is sent, with that
   reason, and the session stays driven; files are sent as before.
+- An update download now stops only after 60 seconds without data, or after
+  15 minutes in all, including updates started from the app. Before, each
+  download had 30 seconds in total, so a large file on a slow link failed
+  however steadily it arrived.
+- A failed update download now names each host it tried and what happened
+  there: no data for 60 seconds, a connection error with its code, an HTTP
+  status, or a copy that did not match the signed release. When an attempt
+  failed on the network, it says how to use a proxy. Before, it printed only
+  that the release was unavailable or failed verification. Detail codes are
+  unchanged.
 
 ## 0.11.0 — 2026-12-11
 

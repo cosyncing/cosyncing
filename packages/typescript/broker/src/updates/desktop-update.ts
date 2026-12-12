@@ -16,6 +16,8 @@ import { isReleaseId, releaseIdFromManifest, releaseKeys, verifySignedManifest,
   type ReleaseManifest } from './release-upgrade.ts';
 import { compareReleaseVersions, isSupportedReleaseUpdater, satisfiesMinimum } from './updater-metadata.ts';
 import { fromReleaseSources } from './release-sources.ts';
+import { downloadReleaseBytes } from './release-download.ts';
+import { systemProxyFetch } from './system-proxy.ts';
 import { trustedDesktopHelper } from './desktop-update-bridge.ts';
 
 import { DESKTOP_UPDATE_HELPER_VERSION } from './desktop-updater-support.ts';
@@ -171,19 +173,12 @@ function prepared(job: DesktopUpdateJob, deps: DesktopUpdateDependencies): Prepa
   return { receipt: job.previous, receiptPath: join(deps.context.home, 'client-receipt'),
     receiptBytes: Buffer.from(job.previousReceipt), legacy: false };
 }
+/** The same stall limit and overall cap as every release download, with this updater's own codes. */
 async function download(deps: DesktopUpdateDependencies, url: string, maximum: number): Promise<Uint8Array> {
-  const response = await (deps.fetch ?? fetch)(url, { signal: AbortSignal.timeout(10 * 60_000) });
-  if (!response.ok || !response.body) throw new Error('desktop-update-download-failed');
-  const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let size = 0;
-  try {
-    while (true) {
-      const next = await reader.read(); if (next.done) break;
-      size += next.value.length;
-      if (size > maximum) throw new Error('desktop-update-download-too-large');
-      chunks.push(next.value);
-    }
-  } finally { await reader.cancel(); }
-  return Buffer.concat(chunks);
+  return downloadReleaseBytes({
+    fetcher: deps.fetch ?? systemProxyFetch, url, maximum, bodyRequired: true,
+    codes: { unavailable: 'desktop-update-download-failed', tooLarge: 'desktop-update-download-too-large' },
+  });
 }
 function executableProcess(deps: DesktopUpdateDependencies, pid: number, executable: string): ProcessIdentity {
   const process = identity(deps, pid);

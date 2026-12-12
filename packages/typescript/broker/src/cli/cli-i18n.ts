@@ -7,6 +7,7 @@ import type {
 } from '../installation/broker-lifecycle.ts';
 import type { DurableServiceStatus } from '../installation/service-manager.ts';
 import type { UpgradeProgressEvent } from '../updates/post-upgrade-check.ts';
+import { RELEASE_DOWNLOAD_PROXY_HINT } from '../updates/release-download.ts';
 import { PRODUCT_IDENTITY } from '@cosyncing/protocol';
 import { readSetupState, setupStateHome } from '../installation/setup-state.ts';
 import {
@@ -651,6 +652,55 @@ const DESKTOP_SKIP_REASONS_ZH: Readonly<Record<string, string>> = Object.freeze(
 
 const zhBridgeNames = (names: string | undefined): string => names === 'Pi and omp' ? 'Pi 和 omp' : names ?? '';
 
+/** `left` then `right`, with the space kept after an ASCII word and dropped after Chinese punctuation. */
+const zhJoin = (left: string, right: string): string => (/[\x21-\x7e]$/.test(left) ? `${left} ${right}` : `${left}${right}`);
+
+/** What a failed download was fetching, as release-upgrade.ts and desktop-client.ts name it. */
+function zhDownloadSubject(subject: string | undefined): string | undefined {
+  if (subject === 'The cosyncing release') return 'cosyncing 发行版';
+  if (subject === 'The paired web client') return '配套的网页客户端';
+  if (subject === 'The desktop client') return '桌面客户端';
+  const bun = /^The Bun (\S+) runtime this release needs$/.exec(subject ?? '');
+  if (bun) return `此发行版所需的 Bun ${bun[1]} 运行时`;
+  const release = /^cosyncing (\S+)$/.exec(subject ?? '');
+  return release ? `cosyncing ${release[1]}` : undefined;
+}
+
+/**
+ * One attempt of a failed download, in the shapes release-download.ts writes: the host, the system proxy
+ * when one was used, and what happened. Hosts, proxy addresses, codes and statuses stay verbatim.
+ */
+function zhDownloadAttempt(text: string): string | undefined {
+  const match = /^([^\s,;]+)(?:, through the system proxy ([^\s,;]+),)? (.+)$/.exec(text);
+  if (!match) return undefined;
+  const [, host, proxy, outcome] = match as unknown as [string, string, string | undefined, string];
+  const who = proxy ? `${host}（通过系统代理 ${proxy}）` : host;
+  let found: RegExpExecArray | null;
+  if ((found = /^stopped sending data for (\d+) seconds?$/.exec(outcome))) return zhJoin(who, `连续 ${found[1]} 秒没有发送数据`);
+  if ((found = /^did not finish the download within (\d+) minutes?$/.exec(outcome))) {
+    return zhJoin(who, `未能在 ${found[1]} 分钟内完成下载`);
+  }
+  if ((found = /^could not be reached(?: \(([A-Za-z][A-Za-z0-9_]*)\))?$/.exec(outcome))) {
+    return `${proxy ? `无法通过系统代理 ${proxy} 连接到 ${host}` : `无法连接到 ${host}`}${found[1] ? `（${found[1]}）` : ''}`;
+  }
+  if ((found = /^answered HTTP (\d{3})$/.exec(outcome))) return zhJoin(who, `返回了 HTTP ${found[1]}`);
+  if (outcome === 'sent more data than the release allows') return zhJoin(who, '发送的数据超出了发行版允许的大小');
+  if (outcome === 'sent a copy whose size does not match the signed release') return zhJoin(who, '发送的副本大小与已签名的发行版不一致');
+  if (outcome === 'sent a copy whose checksum does not match the signed release') {
+    return zhJoin(who, '发送的副本校验和与已签名的发行版不一致');
+  }
+  if ((found = /^did not provide a usable copy \(([a-z0-9-]+)\)$/.exec(outcome))) return zhJoin(who, `没有提供可用的副本（${found[1]}）`);
+  return undefined;
+}
+
+/** "X could not be downloaded: A; B." with every attempt translated, or undefined when one is not. */
+function zhDownloadFailure(subject: string | undefined, attempts: string | undefined): string | undefined {
+  const what = zhDownloadSubject(subject);
+  const parts = (attempts ?? '').split('; ').map(zhDownloadAttempt);
+  if (!what || parts.length === 0 || parts.some((part) => part === undefined)) return undefined;
+  return `${zhJoin(what, '无法下载')}：${parts.join('；')}。`;
+}
+
 /**
  * Every sentence the update transaction and its closing checks write for a person, in the order a summary
  * may use them. Versions and URLs are `\S+`, matched greedily so their own dots stay inside them; a path,
@@ -679,6 +729,14 @@ const UPGRADE_TEXT_ZH: readonly UpgradeTextRule[] = [
   exactRule('This build has no trusted release channel metadata.', '此构建没有可信的发布渠道元数据。'),
   exactRule('The release was unavailable or failed verification; the installed binary was not changed.',
     '发行版不可用或未通过验证；已安装的程序未被更改。'),
+  // A download that failed: each host tried and why, what stayed as it was, and the proxy hint. Hosts hold
+  // dots, so the sentence ends at the first dot followed by a space (or the end).
+  [/^ ?(cosyncing \S+|The cosyncing release|The paired web client|The Bun \S+ runtime this release needs|The desktop client) could not be downloaded: (.+?)\.(?= |$)/,
+    zhDownloadFailure],
+  exactRule('The installed version was not changed.', '已安装的版本未被更改。'),
+  exactRule('Nothing was changed.', '未做任何更改。'),
+  exactRule('The previous client was left unchanged.', '先前的客户端保持不变。'),
+  exactRule(RELEASE_DOWNLOAD_PROXY_HINT, '如果此网络需要代理，请设置 HTTPS_PROXY，或在 Windows 上开启系统代理，然后重新运行 cosy update。'),
   [/^ ?The Bun (\S+) runtime this release needs could not be downloaded, verified or run here; nothing was changed\./,
     (version) => `此发行版所需的 Bun ${version} 运行时无法在本机下载、验证或运行；未做任何更改。`],
   exactRule('The candidate failed its offline self-check; the installed binary was not changed.',

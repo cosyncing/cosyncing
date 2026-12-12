@@ -95,6 +95,7 @@ import {
   type UpgradeServiceController,
 } from '../../src/updates/release-upgrade.ts';
 import { renderPostUpgradeChecks } from '../../src/updates/post-upgrade-check.ts';
+import { RELEASE_DOWNLOAD_PROXY_HINT } from '../../src/updates/release-download.ts';
 import { readUpgradeFailureDiagnostic, upgradeFailureDiagnosticPath } from '../../src/updates/upgrade-diagnostics.ts';
 import { preparedUpgradeInput, stageUpgradeArtifacts } from '../../src/updates/prepared-upgrade.ts';
 import { verifyUpgradeCandidate } from '../../src/updates/release-upgrade.ts';
@@ -4226,13 +4227,16 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       });
       check('a host still on Bun 1.3.8 fetches the compiled pinned runtime and refuses substituted bytes before anything changes',
         refused.status === 'failed' && refused.detailCode === 'release-runtime-size-mismatch'
+          && refused.summary === `The Bun ${PINNED_BUN_RUNTIME_VERSION} runtime this release needs could not be downloaded: `
+            + 'github.com sent a copy whose size does not match the signed release. Nothing was changed.'
+          && translateUpgradeTextToChinese(refused.summary) !== undefined
           && requested.includes(`https://github.com/oven-sh/bun/releases/download/bun-v${PINNED_BUN_RUNTIME_VERSION}/bun-linux-x64.zip`)
           && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1'
           && !existsSync(join(fixture.m.home, 'bin', 'cosyncing-web-2.0.0'))
           && !existsSync(join(fixture.m.home, 'bin', 'cosyncing.staging-2.0.0'))
           && !existsSync(join(fixture.m.home, 'runtime', `bun-${PINNED_BUN_RUNTIME_VERSION}`))
           && fixture.active(),
-        `${refused.detailCode} ${JSON.stringify(requested)}`);
+        `${refused.detailCode} ${refused.summary} ${JSON.stringify(requested)}`);
     }
 
     {
@@ -4265,9 +4269,12 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       check('a web sidecar that fails its signed digest stops the upgrade with nothing switched',
         (refused.detailCode === 'release-web-sidecar-checksum-mismatch'
           || refused.detailCode === 'release-web-sidecar-size-mismatch')
+          && /^The paired web client could not be downloaded: \S+ sent a copy whose (size|checksum) does not match the signed release\. The installed version was not changed\.$/
+            .test(refused.summary)
+          && translateUpgradeTextToChinese(refused.summary) !== undefined
           && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1'
           && !existsSync(join(fixture.m.home, 'bin', 'cosyncing.staging-2.0.0')),
-        `${refused.exitCode}/${refused.detailCode}`);
+        `${refused.exitCode}/${refused.detailCode}/${refused.summary}`);
     }
 
     {
@@ -4314,7 +4321,10 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
     });
     check('upgrade bounds a streamed manifest even without Content-Length',
       oversized.detailCode === 'release-download-too-large'
-        && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1' && fixture.active());
+        && oversized.summary === 'The cosyncing release could not be downloaded: releases.example sent more data than '
+          + 'the release allows. The installed version was not changed.'
+        && translateUpgradeTextToChinese(oversized.summary) !== undefined
+        && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1' && fixture.active(), oversized.summary);
   }
   {
     const fixture = upgradeMachine();
@@ -4322,15 +4332,20 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
     const rejected = await runUpgrade(upgradeOptions(fixture, bad));
     check('upgrade rejects a checksum mismatch before service or binary mutation',
       rejected.detailCode === 'release-artifact-checksum-mismatch'
-        && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1' && fixture.active());
+        && rejected.summary === 'cosyncing 2.0.0 could not be downloaded: releases.example sent a copy whose checksum '
+          + 'does not match the signed release. The installed version was not changed.'
+        && translateUpgradeTextToChinese(rejected.summary) !== undefined
+        && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1' && fixture.active(), rejected.summary);
   }
   {
     const fixture = upgradeMachine();
     const tampered = { ...signedManifest(), version: '2.0.1' } as ReleaseManifest;
     const rejected = await runUpgrade(upgradeOptions(fixture, tampered));
+    // A copy refused for what it says, not for its bytes, keeps the sentence it always had.
     check('upgrade rejects a modified signed manifest before downloading its artifact',
       rejected.detailCode === 'release-manifest-signature-invalid'
-        && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1' && fixture.active());
+        && rejected.summary === 'The release was unavailable or failed verification; the installed binary was not changed.'
+        && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1' && fixture.active(), rejected.summary);
   }
   {
     const fixture = upgradeMachine();
@@ -4338,8 +4353,14 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       ...upgradeOptions(fixture),
       fetch: (async () => new Response('missing', { status: 503 })) as unknown as typeof fetch,
     });
+    // The failure names the host and its answer, and a 5xx earns the proxy hint.
     check('unavailable release leaves the installed binary untouched',
-      unavailable.detailCode === 'release-download-unavailable' && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1');
+      unavailable.detailCode === 'release-download-unavailable'
+        && unavailable.summary === 'The cosyncing release could not be downloaded: releases.example answered HTTP 503. '
+          + `The installed version was not changed. ${RELEASE_DOWNLOAD_PROXY_HINT}`
+        && translateUpgradeTextToChinese(unavailable.summary) === 'cosyncing 发行版无法下载：releases.example 返回了 HTTP 503。'
+          + '已安装的版本未被更改。如果此网络需要代理，请设置 HTTPS_PROXY，或在 Windows 上开启系统代理，然后重新运行 cosy update。'
+        && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1', unavailable.summary);
   }
   {
     const fixture = upgradeMachine();

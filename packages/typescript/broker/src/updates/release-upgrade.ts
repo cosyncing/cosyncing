@@ -17,6 +17,10 @@ import { validDesktopClients, type ReleaseDesktopClients, type DesktopClientOutc
 import { DESKTOP_HELPER_RESOURCE_ID } from './desktop-updater-support.ts';
 import { fromReleaseSources } from './release-sources.ts';
 import {
+  downloadReleaseBytes, failedDownloadAttempts, ReleaseDownloadError, releaseDownloadFailureSummary,
+} from './release-download.ts';
+import { systemProxyFetch } from './system-proxy.ts';
+import {
   parseReleaseUpdaterMetadata,
   compareReleaseVersions,
   type ReleaseUpdaterBlock,
@@ -103,8 +107,6 @@ export const RELEASE_MANIFEST_SCHEMA_VERSION = 1 as const;
 export const UPGRADE_JOURNAL_SCHEMA_VERSION = 1 as const;
 export const MAX_RELEASE_MANIFEST_BYTES = 256 * 1024;
 export const MAX_RELEASE_ARTIFACT_BYTES = 256 * 1024 * 1024;
-/** A pinned Bun archive is ~35 MB, so it gets far longer than the 30 s a manifest or bundle does. */
-const BUN_RUNTIME_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * Ceiling on the delegated Claude mod refresh. Longer than the 15 s a version probe gets: this child
@@ -734,57 +736,28 @@ function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-async function boundedDownload(
-  fetcher: typeof fetch,
-  url: string,
-  maximum: number,
-  timeoutMs = 30_000,
-): Promise<Uint8Array> {
+/**
+ * One release file into memory, under the shared stall limit and overall cap (release-download.ts). A
+ * failure is `release-download-unavailable` or `release-download-too-large`, as it always was, and carries
+ * the host and the reason for the summary.
+ */
+async function boundedDownload(fetcher: typeof fetch, url: string, maximum: number): Promise<Uint8Array> {
   if (!safeHttpsUrl(url)) throw new Error('release-url-invalid');
-  let response: Response;
-  try {
-    response = await fetcher(url, {
+  return downloadReleaseBytes({
+    fetcher,
+    url,
+    maximum,
+    codes: { unavailable: 'release-download-unavailable', tooLarge: 'release-download-too-large' },
+    init: {
       headers: { accept: 'application/json, application/octet-stream' },
       // GitHub release assets, including /releases/latest/download, redirect to an immutable HTTPS
       // asset URL. No credentials are sent, and the manifest signature/artifact hash remain authoritative.
       redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch {
-    throw new Error('release-download-unavailable');
-  }
-  if (!response.ok) throw new Error('release-download-unavailable');
-  if (response.url && !safeHttpsUrl(response.url)) throw new Error('release-url-invalid');
-  const declared = Number(response.headers.get('content-length') ?? 0);
-  if (Number.isFinite(declared) && declared > maximum) throw new Error('release-download-too-large');
-  if (!response.body) return new Uint8Array();
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      total += next.value.byteLength;
-      if (total > maximum) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error('release-download-too-large');
-      }
-      chunks.push(next.value);
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message === 'release-download-too-large') throw error;
-    throw new Error('release-download-unavailable');
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+    },
+    checkResponse: (response) => {
+      if (response.url && !safeHttpsUrl(response.url)) throw new Error('release-url-invalid');
+    },
+  });
 }
 
 /** The single compiled artifact this build may install. Every other target in the manifest is ignored. */
@@ -928,8 +901,12 @@ async function installReleaseWebSidecar(options: {
 }): Promise<void> {
   const bytes = await fromReleaseSources(options.webApp.url, async (source) => {
     const copy = await boundedDownload(options.fetcher, source, MAX_RELEASE_ARTIFACT_BYTES);
-    if (copy.byteLength !== options.webApp.size) throw new Error('release-web-sidecar-size-mismatch');
-    if (sha256(copy) !== options.webApp.sha256) throw new Error('release-web-sidecar-checksum-mismatch');
+    if (copy.byteLength !== options.webApp.size) {
+      throw new ReleaseDownloadError('release-web-sidecar-size-mismatch', source, { kind: 'size' });
+    }
+    if (sha256(copy) !== options.webApp.sha256) {
+      throw new ReleaseDownloadError('release-web-sidecar-checksum-mismatch', source, { kind: 'checksum' });
+    }
     return copy;
   });
   const binDirectory = dirname(resolve(options.applicationPath));
@@ -1082,7 +1059,7 @@ export async function checkReleaseUpdate(
     // serving a release older than this build has not caught up, so the URL asked for answers instead.
     const verified = await fromReleaseSources(manifestUrl, async (source) => {
       const manifestBytes = await boundedDownload(
-        dependencies.fetch ?? fetch,
+        dependencies.fetch ?? systemProxyFetch,
         source,
         MAX_RELEASE_MANIFEST_BYTES,
       );
@@ -2059,7 +2036,7 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
       prepared: desktop,
       context: desktopContext,
       ...(desktop ? { row: manifest.desktopClients?.[desktop.receipt.host] } : {}),
-      download: (url, maximum) => boundedDownload(dependencies.fetch ?? fetch, url, maximum),
+      download: (url, maximum) => boundedDownload(dependencies.fetch ?? systemProxyFetch, url, maximum),
       compareVersions,
     });
   };
@@ -2204,13 +2181,16 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
     let candidate: UpgradeCandidate;
     let artifactBytes: Uint8Array;
     let runtimePlan: BunRuntimeUpgradePlan = { kind: 'satisfied' };
+    // The version a failed download names: the candidate's once its manifest verified, else a pin's.
+    let downloadingVersion = dependencies.pinnedReleaseId === undefined
+      ? undefined : releaseIdVersion(dependencies.pinnedReleaseId);
     try {
       // Mirror first for the official channel and release tags; a copy counts only once its signature
       // verifies. A mirror that has not caught up (older than this build, or not the pinned release) answers
       // nothing, so it can never turn a good run into a refused downgrade or a moved target; the URL asked
       // for still decides, and the pin below is checked against it as before.
       candidate = await fromReleaseSources(manifestUrl, async (source) => {
-        const manifestBytes = await boundedDownload(dependencies.fetch ?? fetch, source, MAX_RELEASE_MANIFEST_BYTES);
+        const manifestBytes = await boundedDownload(dependencies.fetch ?? systemProxyFetch, source, MAX_RELEASE_MANIFEST_BYTES);
         let manifestValue: unknown;
         try { manifestValue = JSON.parse(Buffer.from(manifestBytes).toString('utf8')); }
         catch { throw new Error('release-manifest-malformed'); }
@@ -2265,15 +2245,26 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
       }
       progress({ step: 'downloading', version: candidate.manifest.version });
       const verifiedCandidate = candidate;
+      downloadingVersion = verifiedCandidate.manifest.version;
       artifactBytes = await fromReleaseSources(verifiedCandidate.url, async (source) => {
-        const copy = await boundedDownload(dependencies.fetch ?? fetch, source, MAX_RELEASE_ARTIFACT_BYTES);
-        if (copy.byteLength !== verifiedCandidate.size) throw new Error('release-artifact-size-mismatch');
-        if (sha256(copy) !== verifiedCandidate.sha256) throw new Error('release-artifact-checksum-mismatch');
+        const copy = await boundedDownload(dependencies.fetch ?? systemProxyFetch, source, MAX_RELEASE_ARTIFACT_BYTES);
+        if (copy.byteLength !== verifiedCandidate.size) {
+          throw new ReleaseDownloadError('release-artifact-size-mismatch', source, { kind: 'size' });
+        }
+        if (sha256(copy) !== verifiedCandidate.sha256) {
+          throw new ReleaseDownloadError('release-artifact-checksum-mismatch', source, { kind: 'checksum' });
+        }
         return copy;
       });
     } catch (error) {
       const code = error instanceof Error ? error.message : 'release-verification-failed';
-      return result('failed', 1, code, 'The release was unavailable or failed verification; the installed binary was not changed.', fromVersion, recovered);
+      // A download that failed says where and why. A signature, manifest-format or downgrade failure keeps
+      // its sentence: its code already says what was wrong with what arrived.
+      const attempts = failedDownloadAttempts(error);
+      return result('failed', 1, code, attempts
+        ? releaseDownloadFailureSummary(downloadingVersion ? `cosyncing ${downloadingVersion}` : 'The cosyncing release',
+          attempts, 'The installed version was not changed.')
+        : 'The release was unavailable or failed verification; the installed binary was not changed.', fromVersion, recovered);
     }
 
     const toVersion = candidate.manifest.version;
@@ -2287,14 +2278,17 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
           home: dependencies.home,
           version: runtimePlan.version,
           archives: runtimePlan.archives,
-          download: (url, maximum) => boundedDownload(dependencies.fetch ?? fetch, url, maximum, BUN_RUNTIME_DOWNLOAD_TIMEOUT_MS),
+          download: (url, maximum) => boundedDownload(dependencies.fetch ?? systemProxyFetch, url, maximum),
           ...(dependencies.runtimeProbe ? { probe: dependencies.runtimeProbe } : {}),
           ...(dependencies.runtimeFacts ? { facts: dependencies.runtimeFacts } : {}),
           ...(dependencies.runtimePath ? { currentRuntimePath: dependencies.runtimePath } : {}),
         });
       } catch (error) {
-        return result('failed', 1, error instanceof Error ? error.message : 'release-runtime-install-failed',
-          `The Bun ${runtimePlan.version} runtime this release needs could not be downloaded, verified or run here; `
+        const attempts = failedDownloadAttempts(error);
+        return result('failed', 1, error instanceof Error ? error.message : 'release-runtime-install-failed', attempts
+          ? releaseDownloadFailureSummary(`The Bun ${runtimePlan.version} runtime this release needs`, attempts,
+            'Nothing was changed.')
+          : `The Bun ${runtimePlan.version} runtime this release needs could not be downloaded, verified or run here; `
             + 'nothing was changed.', fromVersion, recovered, toVersion);
       }
     }
@@ -2418,12 +2412,16 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
           applicationPath: targetPath,
           version: toVersion,
           webApp: verifyReleasePairing(candidate.manifest).webApp,
-          fetcher: dependencies.fetch ?? fetch,
+          fetcher: dependencies.fetch ?? systemProxyFetch,
         });
       } catch (error) {
         try { unlinkRegular(stagingPath); } catch { /* report the original pre-switch failure */ }
         abandonRuntime();
-        return result('failed', 1, error instanceof Error ? error.message : 'release-web-sidecar-failed', 'The paired web client failed verification or could not be installed; the installed build was not changed.', fromVersion, recovered, toVersion);
+        const attempts = failedDownloadAttempts(error);
+        return result('failed', 1, error instanceof Error ? error.message : 'release-web-sidecar-failed', attempts
+          ? releaseDownloadFailureSummary('The paired web client', attempts, 'The installed version was not changed.')
+          : 'The paired web client failed verification or could not be installed; the installed build was not changed.',
+        fromVersion, recovered, toVersion);
       }
     }
 
