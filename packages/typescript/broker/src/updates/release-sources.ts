@@ -12,6 +12,7 @@
  * asked for is always the last resort, so anything the mirror does not hold (a candidate that was never
  * promoted, a fixture feed, a manifest URL given on the command line) is fetched exactly as before.
  */
+import { ReleaseSourcesError, releaseDownloadAttempt, type ReleaseDownloadAttempt } from './release-download.ts';
 
 const MIRROR = 'https://dl.cosyncing.com/';
 const RELEASES = '/cosyncing/cosyncing/releases/';
@@ -35,12 +36,19 @@ export function releaseSourceUrls(url: string): string[] {
 /**
  * The first answer `attempt` accepts, trying each source for `url` in order. `attempt` downloads AND
  * verifies, so a copy that is unreachable, oversized or does not match the signed digest moves on to the
- * next source. When every source fails, the last failure is thrown.
+ * next source. When every source fails, a {@link ReleaseSourcesError} is thrown: its message is the last
+ * failure's code, as it always was, and it keeps every source's failure so a summary can name each host
+ * and what happened there.
  */
 export async function fromReleaseSources<T>(url: string, attempt: (source: string) => Promise<T>): Promise<T> {
+  const attempts: ReleaseDownloadAttempt[] = [];
   let failure: unknown = new Error('release-download-unavailable');
   for (const source of releaseSourceUrls(url)) {
-    try { return await attempt(source); } catch (error) { failure = error; }
+    try { return await attempt(source); } catch (error) {
+      failure = error;
+      attempts.push(releaseDownloadAttempt(source, error));
+    }
   }
-  throw failure;
+  if (!(failure instanceof Error)) throw failure;
+  throw new ReleaseSourcesError(attempts, failure);
 }

@@ -27,7 +27,13 @@ import {
   persistedCliLanguage,
   renderUninstallPlan,
   renderUninstallResult,
+  translateUpgradeTextToChinese,
 } from '../../src/cli/cli-i18n.ts';
+import {
+  RELEASE_DOWNLOAD_PROXY_HINT,
+  releaseDownloadFailureSummary,
+  type ReleaseDownloadAttempt,
+} from '../../src/updates/release-download.ts';
 import {
   BUILD_INFO,
   BUILD_INFO_SCHEMA_VERSION,
@@ -661,6 +667,58 @@ process.env.COSYNCING_HOME = pureCliHome;
         && failed.code === 1 && failed.stderr === `${failure}\n`
         && cliMessages('zh-Hans').update.summary('Upgrade was not confirmed.') === '未确认更新。',
       `${running.stderr} | ${failed.stderr}`);
+
+    // A failed download names each host and why. Every shape it can write reads in Chinese, with the hosts,
+    // codes, statuses and proxy addresses left exactly as they are.
+    const attempt = (host: string, reason: ReleaseDownloadAttempt['reason'], extra: Partial<ReleaseDownloadAttempt> = {}) =>
+      ({ host, code: 'release-download-unavailable', ...(reason ? { reason } : {}), ...extra });
+    const stalled = attempt('dl.cosyncing.com', { kind: 'stalled', afterMs: 60_000 });
+    const reset = attempt('github.com', { kind: 'unreachable', code: 'ECONNRESET' });
+    const hintZh = '如果此网络需要代理，请设置 HTTPS_PROXY，或在 Windows 上开启系统代理，然后重新运行 cosy update。';
+    const downloadShapes: Array<[string, string]> = [
+      [releaseDownloadFailureSummary('cosyncing 0.11.0', [stalled, reset], 'The installed version was not changed.'),
+        'cosyncing 0.11.0 无法下载：dl.cosyncing.com 连续 60 秒没有发送数据；无法连接到 github.com（ECONNRESET）。'
+          + `已安装的版本未被更改。${hintZh}`],
+      [releaseDownloadFailureSummary('The cosyncing release', [
+        attempt('dl.cosyncing.com', { kind: 'http', status: 404 }), attempt('github.com', { kind: 'unreachable' }),
+      ], 'The installed version was not changed.'),
+      `cosyncing 发行版无法下载：dl.cosyncing.com 返回了 HTTP 404；无法连接到 github.com。已安装的版本未被更改。${hintZh}`],
+      [releaseDownloadFailureSummary('The paired web client', [
+        attempt('dl.cosyncing.com', { kind: 'size' }, { code: 'release-web-sidecar-size-mismatch' }),
+        attempt('github.com', { kind: 'checksum' }, { code: 'release-web-sidecar-checksum-mismatch' }),
+      ], 'The installed version was not changed.'),
+      '配套的网页客户端无法下载：dl.cosyncing.com 发送的副本大小与已签名的发行版不一致；'
+        + 'github.com 发送的副本校验和与已签名的发行版不一致。已安装的版本未被更改。'],
+      [releaseDownloadFailureSummary('The Bun 1.4.5 runtime this release needs',
+        [attempt('github.com', { kind: 'deadline', afterMs: 15 * 60_000 })], 'Nothing was changed.'),
+      `此发行版所需的 Bun 1.4.5 运行时无法下载：github.com 未能在 15 分钟内完成下载。未做任何更改。${hintZh}`],
+      [releaseDownloadFailureSummary('cosyncing 0.11.0', [
+        attempt('dl.cosyncing.com', undefined, { code: 'release-source-behind' }),
+        attempt('github.com', { kind: 'too-large' }, { code: 'release-download-too-large' }),
+      ], 'The installed version was not changed.'),
+      'cosyncing 0.11.0 无法下载：dl.cosyncing.com 没有提供可用的副本（release-source-behind）；'
+        + 'github.com 发送的数据超出了发行版允许的大小。已安装的版本未被更改。'],
+      [releaseDownloadFailureSummary('cosyncing 0.11.0', [
+        attempt('dl.cosyncing.com', { kind: 'stalled', afterMs: 60_000 }, { systemProxy: '127.0.0.1:10808' }),
+        attempt('github.com', { kind: 'unreachable', code: 'ECONNREFUSED' }, { systemProxy: '127.0.0.1:10808' }),
+      ], 'The installed version was not changed.'),
+      'cosyncing 0.11.0 无法下载：dl.cosyncing.com（通过系统代理 127.0.0.1:10808）连续 60 秒没有发送数据；'
+        + `无法通过系统代理 127.0.0.1:10808 连接到 github.com（ECONNREFUSED）。已安装的版本未被更改。${hintZh}`],
+      [`Upgraded cosyncing from 1.0.0 to 2.0.0. ${releaseDownloadFailureSummary('The desktop client', [stalled, reset],
+        'The previous client was left unchanged. The broker remains current.')}`,
+      '已将 cosyncing 从 1.0.0 更新到 2.0.0。桌面客户端无法下载：dl.cosyncing.com 连续 60 秒没有发送数据；'
+        + `无法连接到 github.com（ECONNRESET）。先前的客户端保持不变。broker 仍为最新版本。${hintZh}`],
+    ];
+    const untranslated = downloadShapes.filter(([english, chinese]) => translateUpgradeTextToChinese(english) !== chinese);
+    check('every download failure shape reads in Chinese with hosts, codes and proxy addresses verbatim',
+      untranslated.length === 0 && downloadShapes[0]![0].endsWith(RELEASE_DOWNLOAD_PROXY_HINT),
+      JSON.stringify(untranslated.map(([english]) => [english, translateUpgradeTextToChinese(english)])));
+    const downloadFailed = await callCli(['update', '--yes'], { upgradeTransaction: async () => ({
+      schemaVersion: 1, status: 'failed', exitCode: 1, detailCode: 'release-download-unavailable',
+      summary: downloadShapes[0]![0], fromVersion: '0.10.1', recoveredInterruptedUpgrade: false }) });
+    check('a failed download prints its hosts and reasons in Chinese for a Chinese setup',
+      downloadFailed.code === 1 && downloadFailed.stderr === `${downloadShapes[0]![1]}\n`,
+      JSON.stringify(downloadFailed));
   }
 
   writeSetupState({ language: 'unsupported-future-language' }, pureCliHome);

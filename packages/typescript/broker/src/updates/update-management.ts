@@ -68,6 +68,8 @@ import {
 } from './update-planner.ts';
 import type { StoredUpdatePlan, UpdateOperationStore, UpdatePrincipalRef } from './update-operation-store.ts';
 import { stageUpgradeArtifacts } from './prepared-upgrade.ts';
+import { systemProxyFetch } from './system-proxy.ts';
+import { downloadReleaseBytes } from './release-download.ts';
 
 /** The authenticated caller, reduced to what the update surface needs. Never a credential. */
 export type UpdateManagementCaller = {
@@ -216,16 +218,18 @@ function contractAdvert(buildInfo: BuildInfo): UpdateContractAdvert | undefined 
   };
 }
 
-/** Bounded fetch. The cap is a refusal, not a warning: an over-long body is never buffered. */
+/**
+ * Bounded fetch, under the same stall limit and overall cap as every other release download. The cap is a
+ * refusal, not a warning: an over-long body is never buffered. Its codes are the ones it always had.
+ */
 async function fetchBounded(dependencies: UpdateManagementDependencies, url: string, maximum: number): Promise<Uint8Array> {
-  const fetchImpl = dependencies.channel.fetch ?? fetch;
-  const response = await fetchImpl(url);
-  if (!response.ok) throw new Error(`release-artifact-unavailable-${response.status}`);
-  const declared = Number(response.headers.get('content-length') ?? '0');
-  if (Number.isFinite(declared) && declared > maximum) throw new Error('release-artifact-too-large');
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > maximum) throw new Error('release-artifact-too-large');
-  return bytes;
+  return downloadReleaseBytes({
+    fetcher: dependencies.channel.fetch ?? systemProxyFetch,
+    url,
+    maximum,
+    codes: { unavailable: 'release-artifact-unavailable', tooLarge: 'release-artifact-too-large' },
+    httpCode: (status) => `release-artifact-unavailable-${status}`,
+  });
 }
 
 /**

@@ -438,6 +438,17 @@ installer-plus-`setup` as the only Windows update path. Nothing is broken when i
 build is restored and the broker keeps serving — but from a 0.5.1 install, update once with the
 installer and `upgrade` works from there.
 
+### When a download fails
+
+A download stops only after 60 seconds without data, or after 15 minutes in
+all. `cosy update` then names each host it tried (the download mirror, then
+GitHub) and what happened there.
+
+On Windows, when none of `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` is set,
+cosyncing's own downloads use the system proxy, except for hosts in its
+exception list or in `NO_PROXY`. A proxy setup script (PAC) is not followed:
+set `HTTPS_PROXY` in the shell that runs `cosy update` instead.
+
 ### When an update rolls back
 
 The updater reports the failed step, the failing broker or web endpoint, and

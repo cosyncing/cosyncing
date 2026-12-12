@@ -11,6 +11,7 @@ import {
 } from '../security/secure-files.ts';
 import { extractDesktopArchive } from './desktop-client-archive.ts';
 import { fromReleaseSources } from './release-sources.ts';
+import { failedDownloadAttempts, ReleaseDownloadError, releaseDownloadFailureSummary } from './release-download.ts';
 import type {
   DesktopClientHost, DesktopClientOutcome, ReleaseDesktopClient,
 } from './desktop-client-types.ts';
@@ -453,7 +454,10 @@ export async function stageDesktopClient(options: {
     // Mirror first, then the manifest's URL; each copy must match the signed size and digest.
     const bytes = await fromReleaseSources(row.url, async (source) => {
       const copy = await options.download(source, 256 * 1024 * 1024);
-      if (copy.length !== row.size || digest(copy) !== row.sha256) throw new Error('desktop-client-digest-mismatch');
+      if (copy.length !== row.size) throw new ReleaseDownloadError('desktop-client-digest-mismatch', source, { kind: 'size' });
+      if (digest(copy) !== row.sha256) {
+        throw new ReleaseDownloadError('desktop-client-digest-mismatch', source, { kind: 'checksum' });
+      }
       return copy;
     });
     const archive = join(stage, 'client.archive');
@@ -550,6 +554,12 @@ export async function reconcileDesktopClient(options: {
       }
     } catch { restored = false; }
     const code = desktopClientErrorCode(error);
+    // A download that failed happened before anything moved, so the clause names the hosts and reasons.
+    const download = restored ? failedDownloadAttempts(error) : undefined;
+    if (download) {
+      return outcome('failed', code, ` ${releaseDownloadFailureSummary('The desktop client', download,
+        'The previous client was left unchanged. The broker remains current.')}`);
+    }
     const reason = error instanceof DesktopClientRunningError ? error.message
       : error instanceof Error && error.message === 'desktop-client-receipt-changed'
         ? 'The desktop client ownership record changed during the update; rerun the signed all-in-one installer to restore it.'

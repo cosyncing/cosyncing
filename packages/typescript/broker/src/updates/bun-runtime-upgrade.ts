@@ -12,6 +12,7 @@ import {
   type BunRuntimeArchive,
   type BunRuntimeProbe,
 } from '../runtime/application-identity.ts';
+import { ReleaseDownloadError } from './release-download.ts';
 import {
   atomicWriteOwnerOnly,
   assertNoSymlinkComponents,
@@ -443,8 +444,11 @@ export async function installBunRuntime(options: {
   for (const archive of orderedBunRuntimeArchives(options.archives, options.facts)) {
     const url = `${BUN_RELEASE_DOWNLOAD_BASE}/bun-v${options.version}/${archive.asset}`;
     const bytes = await options.download(url, archive.size);
-    if (bytes.byteLength !== archive.size) throw new Error('release-runtime-size-mismatch');
-    if (sha256(bytes) !== archive.sha256) throw new Error('release-runtime-checksum-mismatch');
+    // The codes are unchanged; the host and reason travel beside them for the summary.
+    if (bytes.byteLength !== archive.size) throw new ReleaseDownloadError('release-runtime-size-mismatch', url, { kind: 'size' });
+    if (sha256(bytes) !== archive.sha256) {
+      throw new ReleaseDownloadError('release-runtime-checksum-mismatch', url, { kind: 'checksum' });
+    }
     const executable = extractZipEntry(bytes, `${archive.asset.replace(/\.zip$/, '')}/${executableName}`);
     const staging = join(runtimeRoot, `.bun-${options.version}.staging-${process.pid}-${randomBytes(6).toString('hex')}`);
     ensureOwnerOnlyDirectory(staging);
