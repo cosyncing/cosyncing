@@ -23,6 +23,15 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   the tokens of each model call, and one opened read-only is named after the
   model its latest reply recorded, when the CLI's model list includes it.
 
+### Changed
+
+- `cosy update` now speaks the language you chose in setup for everything it
+  prints: its opening question, each step as it starts, the result, and the
+  closing broker and setup notices. Until now only the question about a running
+  desktop client was in Chinese. A result that quotes an error detail it cannot
+  translate is printed in English as a whole. `cosy update --json` is
+  unchanged.
+
 ### Fixed
 
 - On Reasonix 1.25.2, a custom command or an MCP prompt sent from the app no

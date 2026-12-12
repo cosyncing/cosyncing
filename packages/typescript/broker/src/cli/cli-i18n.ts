@@ -6,6 +6,7 @@ import type {
   UninstallPlan,
 } from '../installation/broker-lifecycle.ts';
 import type { DurableServiceStatus } from '../installation/service-manager.ts';
+import type { UpgradeProgressEvent } from '../updates/post-upgrade-check.ts';
 import { PRODUCT_IDENTITY } from '@cosyncing/protocol';
 import { readSetupState, setupStateHome } from '../installation/setup-state.ts';
 import {
@@ -52,8 +53,24 @@ export interface CliMessages {
     confirmPurge: string;
     resultSummary: (result: LifecycleCommandResult, facts: UninstallRenderFacts) => string;
   };
-  /** The question an interactive `cosy update` asks when the recorded desktop client is running. */
+  /**
+   * What a person reads during `cosy update`. `--json` output, detail codes and the result's own English
+   * `summary` never pass through here.
+   */
   update: {
+    /** The question an interactive run asks before it starts. */
+    confirm: string;
+    /** The line printed as each step starts. */
+    progress: (event: UpgradeProgressEvent) => string;
+    /**
+     * A result or broker-check summary the transaction wrote in English: translated whole, or returned as
+     * it came when any sentence in it is unknown here.
+     */
+    summary: (english: string) => string;
+    setupRecommended: string;
+    /** One setup notice item: the installed doctor's own sentence, then the command that fixes it. */
+    setupItem: (summary: string, command: string | undefined, paint: CliPaint) => string;
+    /** The question asked when the recorded desktop client is running. */
     runningClient: (path: string, previous?: 'retry' | 'force-quit') => string;
     retryLabel: string;
     retryHint: string;
@@ -582,6 +599,196 @@ function englishResultSummary(result: LifecycleCommandResult, _facts: UninstallR
   return result.summary || 'Command completed.';
 }
 
+function englishUpgradeProgress(event: UpgradeProgressEvent): string {
+  const version = event.version ? ` ${event.version}` : '';
+  switch (event.step) {
+    case 'downloading': return `Downloading and verifying cosyncing${version}…`;
+    case 'restarting': return `Switching the broker service to${version}…`;
+    case 'verifying': return `Waiting for cosyncing${version} to answer…`;
+    case 'refreshing-claude-mod': return 'Refreshing the cosyncing Claude mod…';
+    case 'refreshing-bridges': return 'Refreshing the cosyncing Pi and omp bridges…';
+    case 'checking-service': return 'Checking the broker service…';
+    case 'starting-service': return 'The broker service is stopped; starting it…';
+    case 'waiting-for-broker': return `Waiting for cosyncing${version} to answer…`;
+    case 'checking-setup': return 'Checking whether setup has anything to refresh…';
+  }
+}
+
+function zhUpgradeProgress(event: UpgradeProgressEvent): string {
+  const version = event.version ? ` ${event.version}` : '';
+  switch (event.step) {
+    case 'downloading': return `正在下载并验证 cosyncing${version}…`;
+    case 'restarting': return event.version ? `正在将 broker 服务切换到 ${event.version}…` : '正在切换 broker 服务…';
+    case 'verifying': return `正在等待 cosyncing${version} 响应…`;
+    case 'refreshing-claude-mod': return '正在更新 cosyncing 的 Claude mod…';
+    case 'refreshing-bridges': return '正在更新 cosyncing 的 Pi 和 omp bridge…';
+    case 'checking-service': return '正在检查 broker 服务…';
+    case 'starting-service': return 'broker 服务已停止；正在启动…';
+    case 'waiting-for-broker': return `正在等待 cosyncing${version} 响应…`;
+    case 'checking-setup': return '正在检查 setup 是否有需要更新的内容…';
+  }
+}
+
+/** One sentence (or run of sentences) of an update summary; a render that answers undefined is no match. */
+type UpgradeTextRule = readonly [RegExp, (...parts: Array<string | undefined>) => string | undefined];
+
+function exactRule(english: string, chinese: string): UpgradeTextRule {
+  return [new RegExp(`^ ?${english.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), () => chinese];
+}
+
+const DESKTOP_SKIP_REASONS_ZH: Readonly<Record<string, string>> = Object.freeze({
+  'its installation is missing': '其安装缺失',
+  'its ownership record is invalid': '其归属记录无效',
+  'its ownership record is unsafe': '其归属记录不安全',
+  'its ownership record changed during the update': '其归属记录在更新期间发生了变化',
+  'its executable differs from its ownership record': '其可执行文件与归属记录不一致',
+  'its installation ownership or permissions could not be verified': '无法验证其安装的归属或权限',
+  'its running state could not be determined': '无法确定它是否正在运行',
+  'the older installation has no readable Flutter version metadata': '旧版安装没有可读取的 Flutter 版本元数据',
+  'the older installation does not identify the cosyncing app': '无法确认旧版安装是 cosyncing 应用',
+  'its installation could not be safely inspected': '无法安全地检查其安装',
+});
+
+const zhBridgeNames = (names: string | undefined): string => names === 'Pi and omp' ? 'Pi 和 omp' : names ?? '';
+
+/**
+ * Every sentence the update transaction and its closing checks write for a person, in the order a summary
+ * may use them. Versions and URLs are `\S+`, matched greedily so their own dots stay inside them; a path,
+ * which may hold spaces, is matched lazily up to the fixed words that follow it.
+ */
+const UPGRADE_TEXT_ZH: readonly UpgradeTextRule[] = [
+  // How the run ended.
+  [/^ ?Upgraded cosyncing from (\S+) to (\S+)\./, (from, to) => `已将 cosyncing 从 ${from} 更新到 ${to}。`],
+  [/^ ?cosyncing (\S+) is already current\./, (version) => `cosyncing ${version} 已是最新版本。`],
+  exactRule('Upgrade was not confirmed.', '未确认更新。'),
+  [/^ ?The desktop client is running from (.+?); quit it \(from its icon in the notification area if its window is closed\) and run cosy update again\./,
+    (path) => `桌面客户端正在从 ${path} 运行；请退出它（如果窗口已关闭，请从通知区域的图标退出），然后重新运行 cosy update。`],
+  exactRule('Run cosyncing setup before upgrading.', '请先运行 cosyncing setup，然后再更新。'),
+  exactRule('Upgrade applies only to an installed packaged build.', '更新只适用于已安装的打包构建。'),
+  exactRule("A client-only update is installed by this machine's own updater, not by the broker upgrade path.",
+    '仅更新客户端时，由本机自己的更新程序安装，而不是通过 broker 的更新流程。'),
+  exactRule('The Bun runtime that must execute cosyncing could not be resolved; run cosyncing doctor.',
+    '无法找到运行 cosyncing 所需的 Bun 运行时；请运行 cosyncing doctor。'),
+  exactRule('The installed binary receipt is missing or unsafe.', '已安装程序的收据缺失或不安全。'),
+  exactRule('The installed binary differs from its ownership receipt; run cosyncing repair.',
+    '已安装的程序与其归属收据不一致；请运行 cosyncing repair。'),
+  exactRule('The installed binary receipt changed during recovery; repair is required.',
+    '恢复期间已安装程序的收据发生了变化；需要运行 repair。'),
+  exactRule('Another installation mutation is active or the lock is unsafe.', '另一个安装变更正在进行，或安装锁不安全。'),
+  exactRule('An interrupted upgrade needs manual recovery; the journal was preserved.', '一次中断的更新需要手动恢复；恢复日志已保留。'),
+  exactRule('This build has no trusted release channel metadata.', '此构建没有可信的发布渠道元数据。'),
+  exactRule('The release was unavailable or failed verification; the installed binary was not changed.',
+    '发行版不可用或未通过验证；已安装的程序未被更改。'),
+  [/^ ?The Bun (\S+) runtime this release needs could not be downloaded, verified or run here; nothing was changed\./,
+    (version) => `此发行版所需的 Bun ${version} 运行时无法在本机下载、验证或运行；未做任何更改。`],
+  exactRule('The candidate failed its offline self-check; the installed binary was not changed.',
+    '新版本未通过离线自检；已安装的程序未被更改。'),
+  [/^ ?The service file "(.+?)" could not be safely updated\. Run cosy setup to reconcile it\./,
+    (file) => `无法安全地更新服务文件“${file}”。请运行 cosy setup 进行修复。`],
+  exactRule('The service environment could not be safely updated. Run cosy setup to reconcile it.',
+    '无法安全地更新服务环境。请运行 cosy setup 进行修复。'),
+  exactRule('The paired web client failed verification or could not be installed; the installed build was not changed.',
+    '配套的网页客户端未通过验证或无法安装；已安装的构建未被更改。'),
+  exactRule('The service state could not be inspected; the installed build was not changed.',
+    '无法检查服务状态；已安装的构建未被更改。'),
+  exactRule('The reviewed update is no longer authorized. The installed build was not changed.',
+    '已审核的更新不再获得授权。已安装的构建未被更改。'),
+  exactRule('The reviewed preparation could not be used. The installed build was not changed.',
+    '无法使用已审核的准备结果。已安装的构建未被更改。'),
+  exactRule('Upgrade was interrupted; the durable journal will restore the previous release on the next run.',
+    '更新被中断；下次运行时，恢复日志会恢复先前的发行版。'),
+  [/^ ?Previous release (\S+) was restored( and is answering)?\./,
+    (version, answering) => `已恢复先前的发行版 ${version}${answering ? '，并且它已有响应' : ''}。`],
+  exactRule('Upgrade rollback is incomplete; preserve the journal and previous binary for recovery.',
+    '更新回滚未完成；请保留恢复日志和先前的程序，以便恢复。'),
+
+  // The desktop client.
+  exactRule('Desktop client: no installer-owned record; no client was changed.', '桌面客户端：没有安装程序的归属记录；未更改任何客户端。'),
+  exactRule('Desktop client: this release has no archive for this host; the recorded client was left unchanged.',
+    '桌面客户端：此发行版没有适用于本机的安装包；已记录的客户端保持不变。'),
+  exactRule('Desktop client: not part of this operation, so nothing here was inspected or replaced.',
+    '桌面客户端：不在本次操作范围内，因此未检查或替换任何内容。'),
+  exactRule('The legacy desktop client is newer than this release; it was left unchanged and no ownership record was written.',
+    '旧版桌面客户端比此发行版更新；它保持不变，也没有写入归属记录。'),
+  exactRule('The legacy desktop client already has this version; it was left unchanged and no ownership record was written.',
+    '旧版桌面客户端已是此版本；它保持不变，也没有写入归属记录。'),
+  exactRule('The installer-owned desktop client is current.', '安装程序管理的桌面客户端已是最新版本。'),
+  [/^ ?Updated the installer-owned desktop client to (\S+); open it again to connect\./,
+    (version) => `已将安装程序管理的桌面客户端更新到 ${version}；请重新打开它以连接。`],
+  exactRule('An inert previous-client directory remains for cleanup.', '一个已停用的旧客户端目录仍待清理。'),
+  exactRule('The desktop client ownership record changed during the update; rerun the signed all-in-one installer to restore it.',
+    '更新期间桌面客户端的归属记录发生了变化；请重新运行已签名的一体化安装程序来恢复它。'),
+  [/^ ?Desktop client update failed \(([a-z0-9-]+)\); the previous client was preserved or restored\./,
+    (code) => `桌面客户端更新失败（${code}）；先前的客户端已保留或已恢复。`],
+  [/^ ?Desktop client restoration needs manual recovery from (.+?)\.(?= The broker remains current\.)/,
+    (path) => `桌面客户端需要从 ${path} 手动恢复。`],
+  exactRule('The previous desktop client was restored, but client-receipt could not be restored; rerun the signed all-in-one installer to restore its ownership record.',
+    '先前的桌面客户端已恢复，但无法恢复 client-receipt；请重新运行已签名的一体化安装程序来恢复其归属记录。'),
+  exactRule('The broker remains current.', 'broker 仍为最新版本。'),
+  [/^ ?Desktop client skipped because (.+?); no client was changed\./,
+    (reason) => reason && DESKTOP_SKIP_REASONS_ZH[reason]
+      ? `已跳过桌面客户端，因为${DESKTOP_SKIP_REASONS_ZH[reason]}；未更改任何客户端。` : undefined],
+  exactRule('Close the client and run cosy update again.', '请关闭客户端，然后重新运行 cosy update。'),
+  exactRule('Rerun the signed all-in-one installer to restore the desktop installation and its ownership record.',
+    '请重新运行已签名的一体化安装程序，以恢复桌面安装及其归属记录。'),
+  exactRule('If you removed it on purpose, delete client-receipt.', '如果是你有意删除的，请删除 client-receipt。'),
+
+  // The Claude mod, the Pi and omp bridges, and the macOS desktop update helper.
+  exactRule('The cosyncing Claude mod could not be reconciled; run cosy doctor, then cosy setup.',
+    '无法同步 cosyncing 的 Claude mod；请运行 cosy doctor，然后运行 cosy setup。'),
+  [/^ ?The cosyncing Claude mod was (installed|refreshed) to (\S+)\./,
+    (how, version) => how === 'installed'
+      ? `已安装 cosyncing 的 Claude mod ${version}。` : `cosyncing 的 Claude mod 已更新到 ${version}。`],
+  exactRule('The cosyncing Claude mod is current.', 'cosyncing 的 Claude mod 已是最新版本。'),
+  exactRule('The cosyncing Claude mod is switched off in Claude and was left alone.', 'cosyncing 的 Claude mod 在 Claude 中已关闭，因此未改动。'),
+  exactRule('The cosyncing Claude mod was left alone.', 'cosyncing 的 Claude mod 未改动。'),
+  exactRule('Run cosy doctor for details.', '详情请运行 cosy doctor。'),
+  [/^ ?The cosyncing (Pi and omp|Pi|omp) bridge(?:s were| was) refreshed to (\S+); restart or \/reload open (?:Pi and omp|Pi|omp) terminals to load (?:them|it)\./,
+    (names, version) => `cosyncing 的 ${zhBridgeNames(names)} bridge 已更新到 ${version}；请重启已打开的 ${zhBridgeNames(names)} 终端，或在其中运行 /reload 来加载新版本。`],
+  exactRule('The macOS desktop update helper could not be refreshed; cosy update still updates the desktop app.',
+    '无法更新 macOS 桌面更新助手；cosy update 仍会更新桌面应用。'),
+
+  // The broker check that closes the run.
+  [/^ ?cosyncing (\S+) is running and answering(?: at (\S+))?\./,
+    (version, url) => url ? `cosyncing ${version} 正在运行，并在 ${url} 响应。` : `cosyncing ${version} 正在运行并有响应。`],
+  exactRule('The broker service state could not be read; run cosyncing status.', '无法读取 broker 服务状态；请运行 cosyncing status。'),
+  [/^ ?The broker service is running, but cosyncing (\S+) did not answer(?: at (\S+))?; run cosyncing logs\./,
+    (version, url) => `broker 服务正在运行，但 cosyncing ${version} 没有${url ? `在 ${url} ` : ''}响应；请运行 cosyncing logs。`],
+  exactRule('The broker service is disabled, so it was left stopped; run cosyncing start to start it.',
+    'broker 服务已被禁用，因此保持停止状态；请运行 cosyncing start 启动它。'),
+  exactRule('The broker service is stopped and was not started.', 'broker 服务已停止，且未被启动。'),
+  exactRule('The broker service is stopped and could not be started; run cosyncing logs.', 'broker 服务已停止，且无法启动；请运行 cosyncing logs。'),
+  [/^ ?The broker service was stopped, so it was started: cosyncing (\S+) is answering(?: at (\S+))?\./,
+    (version, url) => `broker 服务之前已停止，因此已将其启动：cosyncing ${version} ${url ? `正在 ${url} 响应` : '已有响应'}。`],
+  [/^ ?The broker service was started, but cosyncing (\S+) did not answer(?: at (\S+))?; run cosyncing logs\./,
+    (version, url) => `broker 服务已启动，但 cosyncing ${version} 没有${url ? `在 ${url} ` : ''}响应；请运行 cosyncing logs。`],
+];
+
+/**
+ * Translate an update summary sentence by sentence, or answer undefined when any of it is unknown.
+ *
+ * All or nothing, so a line is never half Chinese. Matched against the English rather than rebuilt from the
+ * result's fields because the fields do not say which sentences the English included: the Claude mod's, for
+ * one, is written only when the mod was requested. Text an update embeds from elsewhere -- a failure's own
+ * detail, a schema problem list -- is unknown here and leaves its summary in English, specifics intact.
+ */
+export function translateUpgradeTextToChinese(source: string): string | undefined {
+  let rest = source;
+  let translated = '';
+  while (rest.length > 0) {
+    let next: { length: number; text: string } | undefined;
+    for (const [pattern, render] of UPGRADE_TEXT_ZH) {
+      const found = pattern.exec(rest);
+      const text = found && found[0].length > 0 ? render(...found.slice(1)) : undefined;
+      if (found && text !== undefined) { next = { length: found[0].length, text }; break; }
+    }
+    if (!next) return undefined;
+    translated += next.text;
+    rest = rest.slice(next.length);
+  }
+  return translated || undefined;
+}
+
 const en: CliMessages = {
   doctor: {
     title: (product) => `${product} doctor`,
@@ -658,6 +865,11 @@ const en: CliMessages = {
     resultSummary: englishResultSummary,
   },
   update: {
+    confirm: 'Download, verify, switch, and health-check the next signed cosyncing release?',
+    progress: englishUpgradeProgress,
+    summary: (english) => english,
+    setupRecommended: 'Setup recommended: this update left these out of date.',
+    setupItem: (summary, command, paint) => `${summary}${command ? ` Run ${paint('warn', command)}.` : ''}`,
     runningClient: (path, previous) => previous === 'force-quit'
       ? `The desktop client is still running from ${path} after force quit.`
       : previous === 'retry'
@@ -833,6 +1045,14 @@ const zhHans: CliMessages = {
     resultSummary: zhUninstallResult,
   },
   update: {
+    confirm: '要下载、验证并切换到下一个已签名的 cosyncing 发行版，然后检查其运行状况吗？',
+    progress: zhUpgradeProgress,
+    summary: (english) => translateUpgradeTextToChinese(english) ?? english,
+    setupRecommended: '建议运行 setup：此次更新后，以下内容已过期。',
+    setupItem: (summary, command, paint) => {
+      const translated = translateDoctorTextToChinese(summary);
+      return `${translated ?? `${summary} `}${command ? `请运行 ${paint('warn', command)}。` : ''}`.trimEnd();
+    },
     runningClient: (path, previous) => previous === 'force-quit'
       ? `强制退出后，桌面客户端仍在从 ${path} 运行。`
       : previous === 'retry'

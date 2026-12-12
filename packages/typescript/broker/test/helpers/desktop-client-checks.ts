@@ -21,8 +21,10 @@ import { validateDesktopZip } from '../../src/updates/desktop-client-archive.ts'
 import zipFixtures from './desktop-zip-fixtures.json';
 import legacyIdentityFixtures from './legacy-desktop-identity-fixtures.json';
 import {
-  releaseManifestForTests, releaseManifestSigningPayload, runUpgrade, type UpgradeDependencies,
+  releaseManifestForTests, releaseManifestSigningPayload, runUpgrade as runUpgradeTransaction,
+  type UpgradeCommandResult, type UpgradeDependencies,
 } from '../../src/updates/release-upgrade.ts';
+import { translateUpgradeTextToChinese } from '../../src/cli/cli-i18n.ts';
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
 const hash = (bytes: Uint8Array | string): string => createHash('sha256').update(bytes).digest('hex');
@@ -31,6 +33,13 @@ export async function runDesktopClientChecks(check: Check): Promise<void> {
   const host = desktopClientHost({ home: '' });
   if (!host) return;
   const roots: string[] = [];
+  // Every run below is also read the way a person who set up in Chinese reads it, at the end.
+  const results: UpgradeCommandResult[] = [];
+  const runUpgrade = async (options: UpgradeDependencies): Promise<UpgradeCommandResult> => {
+    const result = await runUpgradeTransaction(options);
+    results.push(result);
+    return result;
+  };
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const keyId = 'desktop-client-fixture';
   const trustedKeys = { [keyId]: publicKey.export({ type: 'spki', format: 'pem' }).toString() };
@@ -484,5 +493,13 @@ export async function runDesktopClientChecks(check: Check): Promise<void> {
       let rejected = false; try { validateDesktopClientTree(app, 'macos-arm64', true); } catch { rejected = true; }
       check('PR6B external bundle links are rejected before chmod or placement', rejected);
     }
+    // A sentence the desktop outcome gained without a Chinese one would leave the whole line in English. A
+    // broker failure embeds its own error detail and stays English by design, so only these outcomes count.
+    const read = results.filter((result) => result.status === 'complete' || result.status === 'already-current'
+      || result.detailCode === 'desktop-client-running');
+    const untranslated = read.map((result) => result.summary)
+      .filter((summary) => translateUpgradeTextToChinese(summary) === undefined);
+    check('every desktop-client outcome these runs report reads in Chinese too',
+      read.length > 0 && untranslated.length === 0, JSON.stringify(untranslated));
   } finally { for (const root of roots) rmSync(root, { recursive: true, force: true }); }
 }

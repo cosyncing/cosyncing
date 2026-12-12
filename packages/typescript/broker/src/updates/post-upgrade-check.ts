@@ -1,4 +1,5 @@
-import type { CliPaint } from '../cli/cli-i18n.ts';
+import { cliMessages, type CliPaint } from '../cli/cli-i18n.ts';
+import type { SetupLanguage } from '../installation/setup-i18n.ts';
 
 /**
  * What `cosy update` confirms once the upgrade itself is over: that the broker service is running and
@@ -212,40 +213,27 @@ export async function checkInstalledBroker(options: CheckOptions): Promise<{
   return { ...(brokerCheck ? { brokerCheck } : {}), setupCheck };
 }
 
-/** The line a human sees as each step starts, so a long update never sits silent. */
-export function upgradeProgressText(event: UpgradeProgressEvent): string {
-  const version = event.version ? ` ${event.version}` : '';
-  switch (event.step) {
-    case 'downloading': return `Downloading and verifying cosyncing${version}…`;
-    case 'restarting': return `Switching the broker service to${version}…`;
-    case 'verifying': return `Waiting for cosyncing${version} to answer…`;
-    case 'refreshing-claude-mod': return 'Refreshing the cosyncing Claude mod…';
-    case 'refreshing-bridges': return 'Refreshing the cosyncing Pi and omp bridges…';
-    case 'checking-service': return 'Checking the broker service…';
-    case 'starting-service': return 'The broker service is stopped; starting it…';
-    case 'waiting-for-broker': return `Waiting for cosyncing${version} to answer…`;
-    case 'checking-setup': return 'Checking whether setup has anything to refresh…';
-  }
-}
-
-/** What `cosy update` prints after its summary: the broker's state in green or red, then any setup notice. */
+/**
+ * What `cosy update` prints after its summary: the broker's state in green or red, then any setup notice,
+ * in the language setup chose. The outcomes themselves stay English for `--json`.
+ */
 export function renderPostUpgradeChecks(
   result: { brokerCheck?: BrokerCheckOutcome; setupCheck?: SetupCheckOutcome },
   paint: CliPaint,
+  language: SetupLanguage = 'en',
 ): string[] {
+  const text = cliMessages(language).update;
   const lines: string[] = [];
   const broker = result.brokerCheck;
   if (broker) {
     const tone = broker.status === 'ready' || broker.status === 'started'
       ? 'pass'
       : broker.status === 'disabled' || broker.status === 'unknown' ? 'warn' : 'fail';
-    lines.push(paint(tone, broker.summary));
+    lines.push(paint(tone, text.summary(broker.summary)));
   }
   if (result.setupCheck?.status === 'recommended') {
-    lines.push(paint('warn', 'Setup recommended: this update left these out of date.'));
-    for (const item of result.setupCheck.items) {
-      lines.push(`  - ${item.summary}${item.command ? ` Run ${paint('warn', item.command)}.` : ''}`);
-    }
+    lines.push(paint('warn', text.setupRecommended));
+    for (const item of result.setupCheck.items) lines.push(`  - ${text.setupItem(item.summary, item.command, paint)}`);
   }
   return lines;
 }
