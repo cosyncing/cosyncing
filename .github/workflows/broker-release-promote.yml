@@ -115,3 +115,6 @@ jobs:
     uses: ./.github/workflows/release-mirror.yml
     with:
       tag: ${{ inputs.tag }}
+    # A called workflow sees no secrets the caller does not hand over, environment secrets
+    # included: without this the R2 credentials of `release-mirror` arrived empty (0.11.0).
+    secrets: inherit
