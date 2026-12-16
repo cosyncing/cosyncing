@@ -152,7 +152,9 @@ test('a background agent resumed with SendMessage stays a running card on a stor
     assert(snapshot);
     const read = await snapshot.reader.read(Array.from({ length: snapshot.count }, (_, i) => i));
     assert(read && !('refusal' in read));
-    assert.equal(card(read.messages)?.status, 'done');
+    const ended = card(read.messages);
+    assert(ended?.type === 'agent-activity');
+    assert.equal(ended.status, 'done');
   } finally {
     await connection.close();
     if (previousHome === undefined) delete process.env.COSYNCING_HOME;
