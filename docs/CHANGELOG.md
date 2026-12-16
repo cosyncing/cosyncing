@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.12.0 — 2026-12-16
+
 ### Added
 
 - A subagent's permission and question requests now also appear on its parent

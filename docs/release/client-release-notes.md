@@ -5,52 +5,44 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-0.11.0 brings new agent features to the app's existing screens, and changes
-how updates are fetched. Update the app, and update the Server with
-`cosy update`. The web client ships with the Server and always matches it.
+0.12.0 changes only the Server. The app is the same as 0.11.0 apart from its
+version number, so updating it is optional. Update the Server with
+`cosy update`; the web client ships with the Server and always matches it.
 
 The broker contract revision stays at 35, the minimum accepted client revision
-stays at 17, and Bun stays at 1.4.3. A 0.10.1 client drives a 0.11.0 Server
-unchanged. Standalone desktop apps still offer **Download**. For desktops
-placed by the all-in-one installer, `cosy update` updates the app too; if the
-app is still running, it now asks whether to retry after you quit it or to
-force quit it.
+stays at 17, and Bun stays at 1.4.3. A 0.11.0 client drives a 0.12.0 Server
+unchanged. For desktops placed by the all-in-one installer, `cosy update`
+updates the app too.
 
-On macOS, the app no longer runs in the App Sandbox. On its first start it
-moves your saved servers, settings, drafts and history out of the sandbox
-container and keeps the container as it was. Paired credentials stay in your
-login keychain; macOS may ask once to allow access to them.
+## What's changed in 0.12.0
 
-## What's changed in 0.11.0
+- Updates no longer fail after 30 seconds on a slow link. A download now stops
+  only after 60 seconds without data, or after 15 minutes in all, including
+  updates started from the app. A failed download names each host it tried and
+  what happened there, and says how to use a proxy when the network failed.
+- On Windows, cosyncing's own downloads use the system proxy when no proxy
+  variable is set: `cosy update`, the update check, updates from the app and
+  the desktop updater.
+- `cosy update` prints everything in the language you chose in setup.
+- A Claude Code subagent that its session resumes with `SendMessage` now shows
+  as running in the session's activity band until that round reports back, and
+  a running background subagent or workflow stays in the band when the turn
+  ends.
+- Agent fixes:
+  - With OpenCode 2, a subagent's permission and question requests appear on
+    its parent session.
+  - `/goal <objective>` in a Kimi Code session sets the goal.
+  - Kilo Code sessions listed by Kilo's server, and their forks, show their
+    model.
+  - A large file sent to a DeepSeek Harness 0.2 host over a slow link no
+    longer fails after 30 seconds.
+  - A driven Grok Build session refuses an image when that Grok does not take
+    images, instead of sending it.
+  - On Reasonix 1.25.2, a custom command or MCP prompt no longer stops Drive.
+  - Antigravity shows each model call's tokens, and a turn that could not
+    reach the model shows as failed.
 
-- Agents can do more from the app:
-  - Kimi Code offers Plan mode.
-  - DeepSeek Harness 0.2 takes any file and can fork a session.
-  - Kilo Code shows its tool calls, offers approval modes, takes files, and
-    can fork, export and hand off to its terminal.
-  - Cline, Grok Build and Reasonix take attachments and show their questions
-    as cards. Reasonix can also switch model in an open session.
-  - Antigravity on agy 1.5.27 and newer takes images and files, asks for
-    approvals in the app and can be stopped.
-- OpenCode subagent sessions are listed under the session that started them.
-  More agents now show a context meter, because the model list carries each
-  model's context window.
-- A Claude Code session you drive from the app or sync through the cosyncing
-  mod, and a Codex thread cosyncing creates or opens, can now send you a file
-  that appears on that session only.
-- A Claude Code message sent during a turn no longer stays marked queued after
-  Claude reads it mid-turn.
-- Updates check the download mirror `dl.cosyncing.com` first and fall back to
-  GitHub, with the same signature and digest checks. The Android Updates
-  screen remembers an update across app restarts and says what happened.
-- An HTML file preview keeps what the page saved in `localStorage` across close
-  and reopen.
-- Home counts a session with a working subagent as Running. On a WSL server,
-  a new session in a `\\wsl.localhost` folder starts in its Linux path.
-- On Android, the status bar matches the app's light or dark theme. On
-  Windows, the title bar follows the theme chosen in the app.
-
-For the full list, see the [0.11.0 changelog](../CHANGELOG.md#0110--2026-12-11).
+For the full list, see the [0.12.0 changelog](../CHANGELOG.md#0120--2026-12-16).
 
 ## Downloads
 
