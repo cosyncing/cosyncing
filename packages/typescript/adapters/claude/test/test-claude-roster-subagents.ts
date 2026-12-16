@@ -31,7 +31,7 @@
  *   bun run packages/typescript/adapters/claude/test/test-claude-roster-subagents.ts   (exit 0 = pass)
  */
 export {};
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -207,6 +207,10 @@ bgSpawn('toolu_fg', { description: 'Foreground helper' }, 'The helper finished: 
 // Finished while the parent was busy: the CLI QUEUED its notification, so it reaches the transcript
 // only as `queue-operation` enqueue/remove plus an `attachment` — never as a `user` line.
 bgSpawn('toolu_bg_queued', { description: 'Queued report' }, 'Async agent launched successfully. agentId: bgqueued (internal ID).', 7);
+// A coordinator that REUSES its agents: after the first report it resumes the same agent with
+// SendMessage, and each round's report names that round's SendMessage, never the launch.
+bgSpawn('toolu_bg_resumed', { description: 'Resumed lane' }, 'Async agent launched successfully. agentId: bgresumed (internal ID).', 8);
+bgSpawn('toolu_bg_round', { description: 'Resumed and reported' }, 'Async agent launched successfully. agentId: bground (internal ID).', 9);
 bgLines.push(
   { type: 'assistant', uuid: 'bgp-stop', timestamp: '2026-08-20T10:00:20.000Z', message: { model: 'claude-haiku-4-5-20251001', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'toolu_taskstop', name: 'TaskStop', input: { task_id: 'bgstopped' } }] } },
   { type: 'user', uuid: 'bgp-stopr', timestamp: '2026-08-20T10:00:21.000Z', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_taskstop', content: 'Stopped.' }] } },
@@ -219,6 +223,20 @@ bgLines.push(
   { type: 'queue-operation', operation: 'enqueue', timestamp: '2026-08-20T10:00:33.000Z', content: queuedNotification('not-bgquiet', 'toolu_bg_quiet') },
   { type: 'assistant', uuid: 'bgp-end', timestamp: '2026-08-20T10:00:40.000Z', message: { model: 'claude-haiku-4-5-20251001', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Launched them; I will report back.' }] } },
 );
+const bgResume = (agent: string, id: string, n: number): unknown[] => [
+  { type: 'assistant', uuid: `bgp-sm${n}`, timestamp: '2026-08-20T10:00:34.000Z', message: { model: 'claude-haiku-4-5-20251001', stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: 'SendMessage', input: { to: agent, message: 'next task' } }] } },
+  { type: 'user', uuid: `bgp-smr${n}`, timestamp: '2026-08-20T10:00:35.000Z', toolUseResult: { success: true, message: `Resuming agent ${agent}`, resumedAgentId: agent, revivedAgentId: agent }, message: { content: [{ type: 'tool_result', tool_use_id: id, content: `{"success":true,"message":"Resuming agent ${agent}"}` }] } },
+];
+// Before the parent's end_turn, which stays its last record.
+bgLines.splice(
+  bgLines.length - 1,
+  0,
+  { type: 'user', uuid: 'bgp-n2', timestamp: '2026-08-20T10:00:33.500Z', origin: { kind: 'task-notification' }, message: { content: queuedNotification('bgresumed', 'toolu_bg_resumed') } },
+  { type: 'user', uuid: 'bgp-n3', timestamp: '2026-08-20T10:00:33.600Z', origin: { kind: 'task-notification' }, message: { content: queuedNotification('bground', 'toolu_bg_round') } },
+  ...bgResume('bgresumed', 'toolu_sm_resumed', 1),
+  ...bgResume('bground', 'toolu_sm_round', 2),
+  { type: 'queue-operation', operation: 'enqueue', timestamp: '2026-08-20T10:00:38.000Z', content: queuedNotification('bground', 'toolu_sm_round') },
+);
 writeFileSync(transcriptOf(bgParentUuid), bgLines.map((line) => JSON.stringify(line)).join('\n') + '\n');
 const bgStringPath = writeSubagent(subDirOf(bgParentUuid), 'agent-bg-string', { description: 'String flag', toolUseId: 'toolu_bg_string' }, 'still going');
 const bgQuietPath = writeOpenToolSubagent(subDirOf(bgParentUuid), 'agent-bg-quiet', { description: 'Quiet benchmark', toolUseId: 'toolu_bg_quiet' });
@@ -227,6 +245,10 @@ const bgNotifiedPath = writeSubagent(subDirOf(bgParentUuid), 'agent-bg-notified'
 const bgStoppedPath = writeOpenToolSubagent(subDirOf(bgParentUuid), 'agent-bg-stopped', { description: 'Stopped by the parent', toolUseId: 'toolu_bg_stopped' });
 const fgPath = writeSubagent(subDirOf(bgParentUuid), 'agent-fg', { description: 'Foreground helper', toolUseId: 'toolu_fg' }, 'helped');
 const bgQueuedPath = writeSubagent(subDirOf(bgParentUuid), 'agent-bg-queued', { description: 'Queued report', toolUseId: 'toolu_bg_queued', requestShape: 'background' }, 'reported');
+// Round one ended on its report; the resume lands in the child as a prompt (the agent id is the file's).
+const bgResumedPath = writeSubagent(subDirOf(bgParentUuid), 'agent-bgresumed', { description: 'Resumed lane', toolUseId: 'toolu_bg_resumed', requestShape: 'background' }, 'round one report');
+appendFileSync(bgResumedPath, JSON.stringify({ type: 'user', uuid: 'agent-bgresumed-u2', timestamp: '2026-08-20T10:00:35.100Z', message: { content: 'The coordinator sent a message while you were working:\nnext task' } }) + '\n');
+const bgRoundPath = writeSubagent(subDirOf(bgParentUuid), 'agent-bground', { description: 'Resumed and reported', toolUseId: 'toolu_bg_round', requestShape: 'background' }, 'round two report');
 // Launched where this parent's tail cannot see it (the launch scrolled out under a long continuation):
 // only the newer CLIs' meta `requestShape` says it is a background agent.
 const bgShapePath = writeSubagent(
@@ -252,7 +274,7 @@ utimesSync(quietWorkingKidPath, quiet, quiet);
 utimesSync(quietSettledKidPath, quiet, quiet);
 utimesSync(openStaleKidPath, abandoned, abandoned);
 utimesSync(coldKidPath, old, old);
-for (const p of [transcriptOf(bgParentUuid), bgStringPath, bgNotifiedPath, bgStoppedPath, fgPath, bgShapePath, bgQueuedPath]) {
+for (const p of [transcriptOf(bgParentUuid), bgStringPath, bgNotifiedPath, bgStoppedPath, fgPath, bgShapePath, bgQueuedPath, bgResumedPath, bgRoundPath]) {
   utimesSync(p, new Date(now), new Date(now));
 }
 utimesSync(bgQuietPath, quiet, quiet);
@@ -591,7 +613,7 @@ check(
 );
 check(
   '  every one of its agents is still a child of that row',
-  [bgStringPath, bgQuietPath, bgSettledPath, bgNotifiedPath, bgStoppedPath, fgPath, bgShapePath, bgQueuedPath].every(
+  [bgStringPath, bgQuietPath, bgSettledPath, bgNotifiedPath, bgStoppedPath, fgPath, bgShapePath, bgQueuedPath, bgResumedPath, bgRoundPath].every(
     (path) => byId.get(enc(path))?.parentThreadId === bgParentRow?.nativeId,
   ),
 );
@@ -604,6 +626,9 @@ check('a background agent the parent stopped is idle however open', bgStatus(bgS
 check('a FOREGROUND agent does not outlive its parent\'s turn', bgStatus(fgPath) === 'idle', `status=${bgStatus(fgPath)}`);
 check('a background agent whose notification was only QUEUED is idle however fresh', bgStatus(bgQueuedPath) === 'idle', `status=${bgStatus(bgQueuedPath)}`);
 check('  while a queued notification that names a running agent under the wrong task id ends nothing', bgStatus(bgQuietPath) === 'working', `status=${bgStatus(bgQuietPath)}`);
+check('a background agent the parent RESUMED after its report reads working again', bgStatus(bgResumedPath) === 'working', `status=${bgStatus(bgResumedPath)}`);
+check('  its resume prompt reopens its tail', claudeSubagentTailState(bgResumedPath) === 'idle', `tail=${claudeSubagentTailState(bgResumedPath)}`);
+check('a resumed agent whose round reported back (queued) is idle however fresh', bgStatus(bgRoundPath) === 'idle', `status=${bgStatus(bgRoundPath)}`);
 const bgQuietConn = await adapter.attach(enc(bgQuietPath), 'observe');
 check('attaching a working background agent agrees with its roster row', bgQuietConn.info.status === 'working', `status=${bgQuietConn.info.status}`);
 await bgQuietConn.close();

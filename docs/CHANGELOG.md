@@ -39,6 +39,16 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- A Claude Code subagent that its session resumes with `SendMessage` now shows
+  as running in the session's activity band, and as Working in the session
+  list, until that round reports back. Before, its first report marked it
+  finished for good, so later rounds read Done while the agent worked. Each
+  round is now its own card, timed from when it was resumed, so clearing one
+  round's result no longer hides the next.
+- A Claude Code background subagent or workflow that is still running stays in
+  the activity band when its session's turn ends. Before, it dropped out until
+  it next wrote to its transcript, which can take minutes during a long tool
+  call.
 - On Reasonix 1.25.2, a custom command or an MCP prompt sent from the app no
   longer stops Drive, as a skill command already did not.
 - On Antigravity CLI 1.5.27, a turn that ends because the CLI could not reach

@@ -2140,6 +2140,8 @@ export class ClaudeObserveConnection implements SessionConnection {
   private readonly notifiedToolUseIds = new Set<string>();
   private readonly backgroundSpawnMs = new Map<string, number>();
   private readonly killedAgentIds = new Set<string>();
+  /** Resumed agents' latest rounds, by agent id (see {@link ClaudeAgentRound}). */
+  private readonly agentRounds = new Map<string, ClaudeAgentRound>();
   private readonly agentIdToToolUseId = new Map<string, string>();
   private readonly stopRequests = new Map<string, string>();
   /** Background shell commands, kept OUT of `backgroundToolUseIds` — see ParentActivityState. */
@@ -2261,6 +2263,12 @@ export class ClaudeObserveConnection implements SessionConnection {
         /* isolate one bad subscriber */
       }
     }
+    if (isTurnEndStatus(m)) this.activity?.resendRunningBackground();
+  }
+
+  /** For a connection that forwards this one's activity cards: its own turn just ended. */
+  resendRunningBackgroundActivity(): void {
+    this.activity?.resendRunningBackground();
   }
 
   getHistory(): Promise<AgentMessage[]> {
@@ -2755,6 +2763,7 @@ export class ClaudeObserveConnection implements SessionConnection {
     this.notifiedToolUseIds.clear();
     this.backgroundSpawnMs.clear();
     this.killedAgentIds.clear();
+    this.agentRounds.clear();
     this.agentIdToToolUseId.clear();
     this.stopRequests.clear();
     this.backgroundCommands.clear();
@@ -2766,6 +2775,7 @@ export class ClaudeObserveConnection implements SessionConnection {
       notifiedToolUseIds: this.notifiedToolUseIds,
       backgroundSpawnMs: this.backgroundSpawnMs,
       killedAgentIds: this.killedAgentIds,
+      agentRounds: this.agentRounds,
       agentIdToToolUseId: this.agentIdToToolUseId,
       stopRequests: this.stopRequests,
       backgroundCommands: this.backgroundCommands,
@@ -3413,6 +3423,8 @@ export class ClaudeResumeConnection implements SessionConnection {
   private readonly notifiedToolUseIds = new Set<string>();
   private readonly backgroundSpawnMs = new Map<string, number>();
   private readonly killedAgentIds = new Set<string>();
+  /** Resumed agents' latest rounds, by agent id (see {@link ClaudeAgentRound}). */
+  private readonly agentRounds = new Map<string, ClaudeAgentRound>();
   private readonly agentIdToToolUseId = new Map<string, string>();
   private readonly stopRequests = new Map<string, string>();
   /** Background shell commands, kept OUT of `backgroundToolUseIds` — see ParentActivityState. */
@@ -3906,6 +3918,11 @@ export class ClaudeResumeConnection implements SessionConnection {
       } catch {
         /* isolate */
       }
+    }
+    if (isTurnEndStatus(m)) {
+      // Cards come from this connection's own watcher, or from the stored observer it forwards.
+      this.activity?.resendRunningBackground();
+      if (this.storedObserver?.activityAttached) this.storedObserver.connection.resendRunningBackgroundActivity();
     }
   }
 
@@ -5158,6 +5175,7 @@ export class ClaudeResumeConnection implements SessionConnection {
     this.notifiedToolUseIds.clear();
     this.backgroundSpawnMs.clear();
     this.killedAgentIds.clear();
+    this.agentRounds.clear();
     this.agentIdToToolUseId.clear();
     this.stopRequests.clear();
     this.backgroundCommands.clear();
@@ -5169,6 +5187,7 @@ export class ClaudeResumeConnection implements SessionConnection {
       notifiedToolUseIds: this.notifiedToolUseIds,
       backgroundSpawnMs: this.backgroundSpawnMs,
       killedAgentIds: this.killedAgentIds,
+      agentRounds: this.agentRounds,
       agentIdToToolUseId: this.agentIdToToolUseId,
       stopRequests: this.stopRequests,
       backgroundCommands: this.backgroundCommands,
@@ -7178,7 +7197,7 @@ function storedParentActivity(store: ClaudeHistoryStore): ParentActivityState {
     backgroundToolUseIds: store.setOf('activityBackground'), notifiedToolUseIds: store.setOf('activityNotified'),
     backgroundSpawnMs: store.map('activitySpawn'), killedAgentIds: store.setOf('activityKilled'),
     agentIdToToolUseId: store.map('activityAgents'), stopRequests: store.map('activityStops'),
-    backgroundCommands: store.map('activityCommands'),
+    backgroundCommands: store.map('activityCommands'), agentRounds: store.map('activityRounds'),
   };
 }
 
@@ -7264,6 +7283,17 @@ type ActivityMsg = Extract<AgentMessage, { type: 'agent-activity' }>;
 export interface ActivityFrame {
   msg: ActivityMsg;
   src: string;
+  /**
+   * Work that outlives the parent turn that started it: a background subagent or resumed round, a
+   * workflow. The client drops RUNNING cards at a turn end, so the watcher sends these again after
+   * one (see {@link ClaudeActivityWatcher.resendRunningBackground}). Broker-side only; never on the wire.
+   */
+  background?: boolean;
+}
+
+/** The status frame that ends a turn: the one on which the client drops running activity cards. */
+function isTurnEndStatus(m: AgentMessage): boolean {
+  return m.type === 'status' && m.status === 'idle';
 }
 
 /** The <uuid>/ activity dir beside a <uuid>.jsonl transcript. */
@@ -7503,7 +7533,7 @@ export type ClaudeSubagentTailState = 'in-tool-call' | 'final-text' | 'idle';
  *  come out the other way, so the set, its add and its delete were bookkeeping for an unreachable
  *  branch. */
 function classifyClaudeSubagentTail(segs: readonly string[]): ClaudeSubagentTailState | undefined {
-  let lastEvent: 'tool_use' | 'final_text' | 'tool_result' | undefined;
+  let lastEvent: 'tool_use' | 'final_text' | 'tool_result' | 'prompt' | undefined;
   for (const seg of segs) {
     const o = parseLineOrNull(seg);
     if (!o) continue;
@@ -7514,7 +7544,13 @@ function classifyClaudeSubagentTail(segs: readonly string[]): ClaudeSubagentTail
         else if (b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) lastEvent = 'final_text';
       }
     } else if (o.type === 'user') {
-      for (const b of content) if (b?.type === 'tool_result' && b.tool_use_id != null) lastEvent = 'tool_result';
+      let result = false;
+      for (const b of content) if (b?.type === 'tool_result' && b.tool_use_id != null) result = true;
+      if (result) lastEvent = 'tool_result';
+      // A prompt after the final text opens a new turn: the parent RESUMED the agent with
+      // `SendMessage`, which lands here as a user text line seconds before the agent's first reply.
+      // Left as `final-text`, the resumed agent read finished until that reply.
+      else if (o.isMeta !== true && claudeUserLineText(o).trim()) lastEvent = 'prompt';
     }
   }
   if (lastEvent === 'tool_use') return 'in-tool-call';
@@ -7585,6 +7621,11 @@ export interface ParentActivityState {
   /** In-flight TaskStop tool_use ids → their task_id, resolved by the matching tool_result. */
   stopRequests?: Map<string, string>;
   /**
+   * agent id → the agent's latest RESUMED round, opened by a `SendMessage` result naming the agent
+   * in `resumedAgentId`. See {@link ClaudeAgentRound}.
+   */
+  agentRounds?: Map<string, ClaudeAgentRound>;
+  /**
    * Background SHELL commands (`Bash` with `run_in_background`), keyed by tool_use_id.
    *
    * Deliberately NOT folded into {@link backgroundToolUseIds}: that set is also read by
@@ -7594,6 +7635,30 @@ export interface ParentActivityState {
    * takeover of such a session.
    */
   backgroundCommands?: Map<string, ClaudeBackgroundCommand>;
+}
+
+/**
+ * One round of an agent the parent RESUMED with `SendMessage` after launching it.
+ *
+ * A coordinator can keep an agent for days: launch it, read its result, resume it with the next
+ * task, and so on. Each round ends with its own task notification, and that notification names
+ * the call that started the round (`<tool-use-id>` = the `SendMessage`), not the launch. The
+ * launch's own completion therefore says nothing about any later round. Without rounds, the
+ * launch's first completion read as "done" for the agent's whole life (2026-12-15: a lane resumed
+ * ten times showed Done in the banner while the roster, reading only the parent's tail, said
+ * Working).
+ *
+ * Only the latest round is kept. While an agent has one, it alone answers the parent's side of
+ * the agent's lifetime; the launch's notified/killed/resolved marks answer only for an agent that
+ * was never resumed.
+ */
+export interface ClaudeAgentRound {
+  /** The `SendMessage` tool_use id that opened the round; its notification ends the round. */
+  toolUseId: string;
+  /** When the resume was acknowledged; the card counts the round's time from here. */
+  startedAtMs?: number;
+  /** Set by the round's own notification, or by a TaskStop of the agent. */
+  ended?: boolean;
 }
 
 /**
@@ -7890,7 +7955,7 @@ export function collectParentActivity(
   backgroundSpawnMs?: Map<string, number>,
   extra?: Pick<
     ParentActivityState,
-    'killedAgentIds' | 'agentIdToToolUseId' | 'stopRequests' | 'backgroundCommands'
+    'killedAgentIds' | 'agentIdToToolUseId' | 'stopRequests' | 'backgroundCommands' | 'agentRounds'
   >,
   live = false,
 ): void {
@@ -7934,7 +7999,7 @@ export function collectParentActivity(
       }
     }
   }
-  collectQueuedAgentNotification(ln, background, notified, extra?.agentIdToToolUseId);
+  collectQueuedAgentNotification(ln, background, notified, extra?.agentIdToToolUseId, extra?.agentRounds);
   if (ln?.type !== 'user') return;
   // A background COMMAND's ack. `toolUseResult.backgroundTaskId` is structured, unlike the prose
   // beside it that names the output file, so it is what the path is bound to. Stream-json uses
@@ -7999,10 +8064,19 @@ export function collectParentActivity(
       // A later block that merely mentions it — a grep over transcripts, a SendMessage reply — must not
       // remap it, or the agent's real notification and TaskStop would no longer find their launch.
       if (ackAgentId && !extra?.agentIdToToolUseId?.has(ackAgentId)) extra?.agentIdToToolUseId?.set(ackAgentId, tuid);
+      // A `SendMessage` that resumed a stopped agent opens a new round of it. The structured result
+      // is the CLI's, never model text, and like the command ack it belongs to the line, so it is read
+      // only when the line carries one result.
+      const resumedAgentId = toolResultBlocks === 1 && b.is_error !== true ? claudeResumedAgentId(structuredResult) : undefined;
+      if (resumedAgentId && extra?.agentRounds) {
+        const startedAtMs = lineMs();
+        extra.agentRounds.set(resumedAgentId, { toolUseId: tuid, ...(startedAtMs !== undefined ? { startedAtMs } : {}) });
+      }
       const stopped = extra?.stopRequests?.get(tuid);
       if (stopped && b.is_error !== true) {
         extra?.killedAgentIds?.add(stopped);
         notified.add(extra?.agentIdToToolUseId?.get(stopped) ?? stopped);
+        endAgentRound(extra?.agentRounds, stopped);
       }
     }
   }
@@ -8024,6 +8098,37 @@ export function collectParentActivity(
   let m: RegExpExecArray | null;
   const text = claudeUserLineText(ln);
   while ((m = re.exec(text))) if (m[1]) notified.add(m[1]);
+  // A round ends only on a notification that names both the agent and the round's own call, so
+  // these are read as whole blocks; a partial one leaves the round to the child's own evidence.
+  if (extra?.agentRounds?.size) {
+    for (const block of text.match(/<task-notification\b[\s\S]*?<\/task-notification>/g) ?? []) {
+      endResumedRound(extra.agentRounds, parseTaskNotification(block));
+    }
+  }
+}
+
+/** The agent a `SendMessage` result says it resumed (`resumedAgentId`; `revivedAgentId` names the same
+ *  agent). A result that only queued a message for a running agent names neither. */
+function claudeResumedAgentId(result: any): string | undefined {
+  if (result?.success !== true) return undefined;
+  const id = typeof result.resumedAgentId === 'string' ? result.resumedAgentId : result.revivedAgentId;
+  return typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id) ? id : undefined;
+}
+
+/** End the agent's open round, if it has one: a TaskStop ends whatever the agent is running. */
+function endAgentRound(rounds: Map<string, ClaudeAgentRound> | undefined, agentId: string): void {
+  const round = rounds?.get(agentId);
+  if (round && !round.ended) rounds!.set(agentId, { ...round, ended: true });
+}
+
+/** End a resumed round on ITS notification: the agent's id and the call that opened the round. A
+ *  notification for an earlier round (or the launch) arriving late does not end the current one.
+ *  Only an id this parent recorded from a real resume result can match, which bounds what an
+ *  unauthenticated queued carrier may do. */
+function endResumedRound(rounds: Map<string, ClaudeAgentRound> | undefined, n: { taskId?: string; toolUseId?: string }): void {
+  if (!rounds || !n.taskId || !n.toolUseId) return;
+  const round = rounds.get(n.taskId);
+  if (round && !round.ended && round.toolUseId === n.toolUseId) rounds.set(n.taskId, { ...round, ended: true });
 }
 
 /**
@@ -8044,11 +8149,16 @@ function collectQueuedAgentNotification(
   background: Set<string>,
   notified: Set<string>,
   agentIdToToolUseId: Map<string, string> | undefined,
+  agentRounds?: Map<string, ClaudeAgentRound>,
 ): void {
   if (ln?.type !== 'queue-operation' && ln?.type !== 'attachment') return;
   const payload = claudeTaskNotificationPayload(ln);
   if (!payload) return;
   const n = parseTaskNotification(payload);
+  // A resumed round's completion names the `SendMessage` that opened it, never the launch, so the
+  // launch-bound check below cannot see it. It is bounded the same way: only a round this parent
+  // opened from a real resume result can be ended.
+  endResumedRound(agentRounds, n);
   if (!n.toolUseId || !n.taskId || !background.has(n.toolUseId)) return;
   if (agentIdToToolUseId?.get(n.taskId) !== n.toolUseId) return;
   notified.add(n.toolUseId);
@@ -8156,9 +8266,23 @@ export function buildActivitySnapshot(activityDir: string, resolved: Set<string>
     // stops mid-flight (no final text, no task-notification), which otherwise reads as "running" for
     // the whole stale window (issues-part1: "I stopped the agent and it still tick-tocks").
     const killed = parent.killedAgentIds?.has(agentId) === true;
-    const done = meta.finished === true || killed || s.tailState === 'final-text' || stale ||
-      (tuid !== undefined && (background ? parent.notifiedToolUseIds.has(tuid) : resolved.has(tuid)));
+    // A RESUMED agent's latest round alone answers the parent's side: the launch's completion, its
+    // result or a TaskStop ended an EARLIER round (see ClaudeAgentRound).
+    const round = parent.agentRounds?.get(agentId);
+    const parentEnded = round
+      ? round.ended === true
+      : killed || (tuid !== undefined && (background ? parent.notifiedToolUseIds.has(tuid) : resolved.has(tuid)));
+    const done = meta.finished === true || s.tailState === 'final-text' || stale || parentEnded;
     const status: ActivityMsg['status'] = done ? 'done' : 'running';
+    // Each round is its own card, timed from its resume rather than from the launch days earlier. The
+    // start is also the card's archive identity, so dismissing one round's result leaves the next.
+    const startedAtMs = round?.startedAtMs !== undefined && (s.startedAtMs === undefined || round.startedAtMs > s.startedAtMs)
+      ? round.startedAtMs
+      : s.startedAtMs;
+    const lastMs = s.startedAtMs != null && s.elapsedMs != null ? s.startedAtMs + s.elapsedMs : undefined;
+    const doneElapsedMs = startedAtMs !== s.startedAtMs && startedAtMs != null && lastMs != null
+      ? Math.max(0, lastMs - startedAtMs)
+      : s.elapsedMs;
     out.push({
       msg: {
         type: 'agent-activity',
@@ -8170,15 +8294,17 @@ export function buildActivitySnapshot(activityDir: string, resolved: Set<string>
         status,
         // A RUNNING agent's true elapsed is wall-clock since start — the file-derived first→last span
         // freezes during a quiet tool call (the "stuck at 4s" bug). Done keeps the exact file span.
-        elapsedMs: status === 'running' && s.startedAtMs != null ? Math.max(0, now - s.startedAtMs) : s.elapsedMs,
-        startedAtMs: s.startedAtMs,
+        elapsedMs: status === 'running' && startedAtMs != null ? Math.max(0, now - startedAtMs) : doneElapsedMs,
+        startedAtMs,
         // `input` carries the latest call's context size (input+cacheRead+cacheWrite) — the figure the
         // Claude TUI's own task row shows ("↓ 17.5k tokens"), so the app can match it (issues-part2).
         tokens: s.tokens != null || s.ctxTokens != null ? { ...(s.tokens != null ? { output: s.tokens } : {}), ...(s.ctxTokens != null ? { input: s.ctxTokens } : {}) } : undefined,
         agentsDone: status === 'done' ? 1 : 0,
         agentsTotal: 1,
       },
-      src: `${jsonlPath}:${stat?.size ?? 0}:${stat?.mtimeMs ?? 0}:${status}`,
+      src: `${jsonlPath}:${stat?.size ?? 0}:${stat?.mtimeMs ?? 0}:${status}:${startedAtMs ?? ''}`,
+      // A resumed round runs outside the parent's turn just as a background launch does.
+      ...(background || round !== undefined ? { background: true } : {}),
     });
   }
 
@@ -8237,6 +8363,7 @@ export function buildActivitySnapshot(activityDir: string, resolved: Set<string>
         })),
       },
       src: `${p}:${stat?.size ?? 0}:${stat?.mtimeMs ?? 0}`,
+      background: true, // a workflow runs outside the turn that launched it
     });
   }
 
@@ -8289,6 +8416,7 @@ export function buildActivitySnapshot(activityDir: string, resolved: Set<string>
       },
       // status is in the dedupe key so a running→done transition re-emits (mirrors the subagent branch).
       src: `${journalPath}:${stat.size}:${stat.mtimeMs}:${status}`,
+      background: true,
     });
   }
 
@@ -8523,6 +8651,9 @@ export class ClaudeActivityWatcher {
    *  is an upsert, so dropping a card from a later snapshot does not take it off a client; these
    *  are the ones that still need an explicit withdrawal if the snapshot stops vouching for them. */
   private readonly runningCommandTitles = new Map<string, string>();
+  /** Keys of the cards the latest sweep found RUNNING background work (see {@link ActivityFrame.background}). */
+  private readonly runningBackground = new Set<string>();
+  private sweeping = false;
 
   constructor(
     private dir: string,
@@ -8576,7 +8707,37 @@ export class ClaudeActivityWatcher {
     this.subW = this.wfW = this.nestedW = undefined;
   }
 
+  /**
+   * Send the running background cards again, right after the parent's turn ended.
+   *
+   * The client drops every running non-command card when a turn ends (its guard against a missed
+   * terminal frame), and this watcher re-emits a card only when its source changes. A background
+   * agent inside a long tool call (a CI wait) therefore stayed off the banner until its next write,
+   * up to the open-turn bound, while the roster called it Working. The connection calls this right
+   * after it emits `status: idle`, so these frames follow the idle frame on the same handler chain.
+   * A foreground agent is not re-sent: the turn end is its end, and the client's drop is its net.
+   */
+  resendRunningBackground(): void {
+    if (this.runningBackground.size === 0 || !this.hasClients()) return;
+    // An idle emitted from inside a sweep (a child's own status refresh) waits for that sweep.
+    if (this.sweeping) {
+      setTimeout(() => this.resendRunningBackground(), 0);
+      return;
+    }
+    for (const key of this.runningBackground) this.seen.delete(key);
+    this.sweep();
+  }
+
   private sweep(): void {
+    this.sweeping = true;
+    try {
+      this.sweepOnce();
+    } finally {
+      this.sweeping = false;
+    }
+  }
+
+  private sweepOnce(): void {
     const now = Date.now();
     let frames: ActivityFrame[];
     try {
@@ -8584,6 +8745,10 @@ export class ClaudeActivityWatcher {
       frames = buildActivitySnapshot(this.dir, this.resolved, now, this.parent);
     } catch {
       return; // transient FS / mid-write error → next sweep recovers
+    }
+    this.runningBackground.clear();
+    for (const f of frames) {
+      if (f.background && f.msg.kind !== 'command' && f.msg.status === 'running') this.runningBackground.add(f.msg.key);
     }
     // Computed over EVERY frame, before the emit loop: a command whose frame was rate-limited or
     // skipped as unchanged is still very much alive, and must not be mistaken for a withdrawal.
@@ -8633,6 +8798,7 @@ export class ClaudeActivityWatcher {
     this.seen.clear();
     this.lastCommandEmitMs.clear();
     this.runningCommandTitles.clear();
+    this.runningBackground.clear();
   }
 }
 
@@ -10656,6 +10822,8 @@ interface ClaudeBackgroundAgentLedger {
   /** The launches the parent has since heard back from: a task notification, or its own TaskStop. */
   readonly ended: ReadonlySet<string>;
   readonly agentIdToToolUseId: ReadonlyMap<string, string>;
+  /** Resumed agents' latest rounds in this tail, by agent id (see {@link ClaudeAgentRound}). */
+  readonly agentRounds: ReadonlyMap<string, ClaudeAgentRound>;
   /** Launch time of the newest background launch the parent has not heard back from. */
   readonly newestPendingSpawnMs?: number;
 }
@@ -10673,7 +10841,10 @@ function claudeBackgroundAgentLedgerOf(rows: readonly any[]): ClaudeBackgroundAg
   const background = new Set<string>();
   const notified = new Set<string>();
   const spawnMs = new Map<string, number>();
-  const extra = { killedAgentIds: new Set<string>(), agentIdToToolUseId: new Map<string, string>(), stopRequests: new Map<string, string>() };
+  const extra = {
+    killedAgentIds: new Set<string>(), agentIdToToolUseId: new Map<string, string>(), stopRequests: new Map<string, string>(),
+    agentRounds: new Map<string, ClaudeAgentRound>(),
+  };
   for (const o of rows) {
     if (o) collectParentActivity(o, resolved, background, notified, spawnMs, extra);
   }
@@ -10683,7 +10854,10 @@ function claudeBackgroundAgentLedgerOf(rows: readonly any[]): ClaudeBackgroundAg
     const ts = spawnMs.get(id);
     if (ts !== undefined && (newest === undefined || ts > newest)) newest = ts;
   }
-  return { background, ended: notified, agentIdToToolUseId: extra.agentIdToToolUseId, ...(newest !== undefined ? { newestPendingSpawnMs: newest } : {}) };
+  return {
+    background, ended: notified, agentIdToToolUseId: extra.agentIdToToolUseId, agentRounds: extra.agentRounds,
+    ...(newest !== undefined ? { newestPendingSpawnMs: newest } : {}),
+  };
 }
 
 function pendingBackgroundSpawnMs(path: string, now: number): number | undefined {
@@ -10700,7 +10874,9 @@ function pendingBackgroundSpawnMs(path: string, now: number): number | undefined
  * async-launch ack), and the child meta's `requestShape`, which newer CLIs write. The meta matters when
  * the launch has scrolled out of the parent's 512 KiB tail under a long continuation; older CLIs omit it,
  * which is why the launch record is still read. A parent notification/Stop or the child's explicit
- * `finished` metadata ends that lifetime and outranks both background signals.
+ * `finished` metadata ends that lifetime and outranks both background signals. A child the parent
+ * RESUMED with `SendMessage` is pending again until that round's own notification
+ * (see {@link ClaudeAgentRound}).
  */
 export function claudeSubagentBackground(
   parentTranscript: string,
@@ -10710,7 +10886,11 @@ export function claudeSubagentBackground(
   if (meta?.finished === true) return 'ended';
   if (!meta) return undefined;
   const ledger = claudeBackgroundAgentLedger(parentTranscript);
-  const id = meta.toolUseId != null ? String(meta.toolUseId) : ledger.agentIdToToolUseId.get(agent?.replace(/^agent-/, '') ?? '');
+  const agentId = agent?.replace(/^agent-/, '') ?? '';
+  // A resumed agent's latest round answers alone: the launch's end in this tail was an earlier round's.
+  const round = agentId ? ledger.agentRounds.get(agentId) : undefined;
+  if (round) return round.ended ? 'ended' : 'pending';
+  const id = meta.toolUseId != null ? String(meta.toolUseId) : ledger.agentIdToToolUseId.get(agentId);
   if (id !== undefined && ledger.ended.has(id)) return 'ended';
   return (id !== undefined && ledger.background.has(id)) || meta.requestShape === 'background' ? 'pending' : undefined;
 }
