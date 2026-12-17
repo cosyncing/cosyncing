@@ -365,6 +365,9 @@ export function createClackSetupPresenter(options: {
       if (plan.claudeModSkip) {
         log.warn(text().claudeModOwnershipSkip(plan.claudeModSkip.status, plan.claudeModSkip.marketplaceDir));
       }
+      if (plan.opencodeShimSkip) {
+        log.warn(text().opencodeShimSkip(plan.opencodeShimSkip.status, plan.opencodeShimSkip.shimPath));
+      }
     },
     async confirmApply(): Promise<SetupPromptResult<boolean>> {
       return cancelled(await confirm({ message: text().applyConfirm, initialValue: true }));
@@ -587,6 +590,9 @@ export function createNonInteractiveSetupPresenter(
       for (const action of plan.mutationSummary) line(`[plan] ${action}`);
       if (plan.claudeModSkip) {
         line(`[claude-mod] skipped:${plan.claudeModSkip.status} dir=${plan.claudeModSkip.marketplaceDir}`);
+      }
+      if (plan.opencodeShimSkip) {
+        line(`[opencode-shim] skipped:${plan.opencodeShimSkip.status} path=${plan.opencodeShimSkip.shimPath}`);
       }
     },
     async confirmApply(): Promise<boolean> { return true; },

@@ -417,6 +417,12 @@ export interface SetupPlan {
    * so. A stated skip rather than a blocker: the mod is never the reason setup does not complete.
    */
   claudeModSkip?: { status: 'unowned' | 'receipt-invalid' | 'unsafe' | 'unreadable'; marketplaceDir: string };
+  /**
+   * The opencode shim script differs from this package with no receipt proving cosyncing wrote it (a user
+   * edit: `modified`), or is a symlink or not this user's file (`unsafe`). This run leaves it and the rc
+   * blocks that source it alone and says so: a stated skip, like the Claude mod's, never a blocker.
+   */
+  opencodeShimSkip?: { status: 'modified' | 'unsafe'; shimPath: string };
   requiresCommit: boolean;
   noOp: boolean;
   actions: SetupPlanAction[];
@@ -1829,6 +1835,7 @@ export function buildSetupPlan(options: {
         { id: 'agent-skill.reconcile', title: 'Remove package-owned cosyncing skills', reversible: true }));
     }
   }
+  let opencodeShimSkip: SetupPlan['opencodeShimSkip'];
   if (options.choices.installOpencodeShim && !options.inspection.opencodeShim.routingSupported) {
     // Refused in WORDS, not by quietly doing nothing.
     //
@@ -1853,12 +1860,10 @@ export function buildSetupPlan(options: {
     const shimOwnedStale = opencodeShimOwnedStale(options.inspection);
     // 'foreign' (symlink/unsafe) and 'drifted'-without-a-receipt (a user edit) are preserved untouched. Only a
     // 'drifted' script the receipt proves WE installed (a previous package version) is a safe in-place upgrade.
+    // Preserving it is a stated skip, not a blocker: it once refused the whole run, so one edited script
+    // held back the bridges, the skill and the service with it.
     if (shim.shimStatus === 'foreign' || (shim.shimStatus === 'drifted' && !shimOwnedStale)) {
-      blockingIssues.push({
-        code: 'opencode-shim-foreign',
-        summary: 'The cosyncing opencode shim script is modified or unsafe and will be preserved.',
-        remediation: `Move or reconcile ${shim.shimPath}, then rerun setup.`,
-      });
+      opencodeShimSkip = { status: shim.shimStatus === 'foreign' ? 'unsafe' : 'modified', shimPath: shim.shimPath };
     } else {
       // Work is pending when R1 is not owned (missing, or an owned-stale previous version to upgrade), or any
       // EXISTING rc file's block is absent, owned-stale (a drifted port/host or older format we re-canonicalize
@@ -2058,6 +2063,7 @@ export function buildSetupPlan(options: {
     claudeModIntent,
     claudeModRefreshing,
     ...(claudeModSkip ? { claudeModSkip } : {}),
+    ...(opencodeShimSkip ? { opencodeShimSkip } : {}),
     requiresCommit,
     noOp: actions.length === 0 && !requiresCommit,
     actions: planActions,

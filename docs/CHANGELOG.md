@@ -11,6 +11,16 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Fixed
+
+- In WSL, a terminal `opencode` routed to a Windows OpenCode server now gives
+  that server the folder in its Windows form, as sessions started from the app
+  already did. The server used to open `/home/me` as `C:\home\me`.
+- Setup no longer refuses to run when the opencode terminal routing script
+  was edited by hand or is not safe to touch. It leaves the script alone, says
+  so, and does the rest of the setup. Moving the script aside and running setup
+  again installs the packaged one.
+
 ## 0.12.0 — 2026-12-16
 
 ### Added

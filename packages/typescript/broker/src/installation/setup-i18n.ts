@@ -152,6 +152,8 @@ export interface SetupMessages {
     status: 'unowned' | 'receipt-invalid' | 'unsafe' | 'unreadable',
     marketplaceDir: string,
   ) => string;
+  /** The opencode shim was edited or is unsafe, so this run leaves it alone. Setup itself goes on. */
+  opencodeShimSkip: (status: 'modified' | 'unsafe', shimPath: string) => string;
   /** A mod step that did not finish, and the commands that finish it. Setup itself still completed. */
   claudeModOutcome: (outcome: Readonly<ClaudeModOutcomeRecord>) => string;
   serviceQuestion: string;
@@ -334,6 +336,12 @@ const en: SetupMessages = {
     return `Claude Code: the cosyncing mod was left alone this run, because ${marketplaceDir} ${why}. `
       + 'The rest of setup is unaffected. To let setup write it again, remove that directory and rerun '
       + '`cosyncing setup --install-claude-mod`.';
+  },
+  opencodeShimSkip: (status, shimPath) => {
+    const why = status === 'unsafe' ? 'is a symlink or is not owned by this user' : 'was changed by hand';
+    return `Terminal routing for opencode: ${shimPath} ${why}, so this run left it, and the shell rc blocks `
+      + 'that load it, alone. The rest of setup is unaffected. To get the packaged shim back, move that file '
+      + 'aside and rerun `cosyncing setup`.';
   },
   claudeModOutcome: (outcome) => {
     const what = outcome.operation === 'install'
@@ -629,6 +637,11 @@ const zhHans: SetupMessages = {
           : '与记录它的 cosyncing 凭证不一致';
     return `Claude Code：本次没有改动 cosyncing mod，因为 ${marketplaceDir} ${why}。安装的其余部分不受影响。`
       + '若要让 setup 重新写入，请删除该目录后运行 `cosyncing setup --install-claude-mod`。';
+  },
+  opencodeShimSkip: (status, shimPath) => {
+    const why = status === 'unsafe' ? '是符号链接或不属于当前用户' : '已被手动修改';
+    return `opencode 终端路由：${shimPath} ${why}，本次没有改动它，也没有改动加载它的 shell rc 配置块。`
+      + '安装的其余部分不受影响。若要恢复安装包自带的 shim，请先移走该文件，再重新运行 `cosyncing setup`。';
   },
   claudeModOutcome: (outcome) => {
     const what = outcome.operation === 'install'

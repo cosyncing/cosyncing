@@ -23,6 +23,12 @@ _cosyncing_opencode_reachable() {
   ( exec 3<>"/dev/tcp/${host}/${port}" ) >/dev/null 2>&1
 }
 
+# True when a serve's GET /path reply (JSON, as $1) reports a Windows home: a drive letter or a `\\` share,
+# the same test the broker's isWindowsAbsolutePath applies. Backslashes arrive JSON-escaped, doubled.
+_cosyncing_opencode_windows_home() {
+  printf '%s' "$1" | grep -Eq '"home"[[:space:]]*:[[:space:]]*"([A-Za-z]:[\\/"]|\\\\\\\\)'
+}
+
 opencode() {
   local port="${COSYNCING_OPENCODE_PORT:-4096}"
   local host="${COSYNCING_OPENCODE_HOST:-127.0.0.1}"
@@ -57,6 +63,22 @@ opencode() {
            return
          fi ;;
     esac
+  fi
+
+  # Inside WSL with mirrored networking, the serve on 127.0.0.1 can be a Windows opencode.exe, which opens
+  # /home/me as C:\home\me. Its GET /path reports a Windows home, and such a serve is given the folder as
+  # `wslpath -w` prints it, as the broker does when it creates a session. The reply also proves the serve is
+  # reachable, so this is still one request; a serve that does not answer /path takes the probe below.
+  if command -v wslpath >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+    local serve_paths="" windows_dir=""
+    if serve_paths=$(curl -fsS -m 1 "${url}/path" 2>/dev/null); then
+      if _cosyncing_opencode_windows_home "$serve_paths" \
+        && windows_dir=$(wslpath -w "$dir" 2>/dev/null) && [ -n "$windows_dir" ]; then
+        dir="$windows_dir"
+      fi
+      command opencode attach "$url" --dir "$dir"
+      return
+    fi
   fi
 
   if _cosyncing_opencode_reachable "$host" "$port"; then

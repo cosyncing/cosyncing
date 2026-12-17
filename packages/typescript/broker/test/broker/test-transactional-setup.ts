@@ -4198,6 +4198,75 @@ try {
 
   }
 
+  // A hand-edited opencode shim is a stated skip, never a blocker. It used to be the blocking issue
+  // `opencode-shim-foreign`, which on a committed install refused every rerun before any question, so one
+  // edited script held back the bridges, the skill and the service with it.
+  {
+    const presenterFor = (installAgentSkill: boolean, output: string[] = []): SetupPresenter =>
+      createNonInteractiveSetupPresenter({ write: (text: string) => { output.push(text); } }, {
+        acceptManagedRuntimeOwnership: true, enableSystemdLingering: false,
+        installAgentSkill, opencodeShim: 'on',
+      });
+    const machine = join(root, 'shim-edited-skip');
+    mkdirSync(machine, { recursive: true });
+    const bashrc = join(machine, '.bashrc');
+    writeFileSync(bashrc, '# the operator\'s own rc\n');
+    const shimPath = join(machine, '.cosyncing', 'shell', 'opencode-shim.sh');
+    const first = await runSetup(setupOptions(machine, presenterFor(true)));
+    check('shim-edited-skip: setup with the shim opted in commits and installs it',
+      first.exitCode === 0 && existsSync(shimPath), first.status);
+    const edited = `${readFileSync(shimPath, 'utf8')}\n# edited by hand\n`;
+    writeFileSync(shimPath, edited);
+    const rcWithBlock = readFileSync(bashrc, 'utf8');
+
+    const rerun = await runSetup(setupOptions(machine, presenterFor(true)));
+    check('shim-edited-skip: a committed rerun is not blocked by the edited shim',
+      rerun.exitCode === 0 && rerun.status === 'already-configured' && !(rerun.issueCodes ?? []).length,
+      `${rerun.status}:${JSON.stringify(rerun.issueCodes)}`);
+
+    const output: string[] = [];
+    const changed = await runSetup(setupOptions(machine, presenterFor(false, output)));
+    const printed = output.join('');
+    check('shim-edited-skip: a run with other work completes and states the skip',
+      changed.exitCode === 0 && changed.status === 'complete'
+        && printed.includes(`[opencode-shim] skipped:modified path=${shimPath}`),
+      `${changed.status}:${JSON.stringify(changed.issueCodes)} ${printed.split('\n').filter((l) => l.includes('opencode')).join(' / ')}`);
+    check('shim-edited-skip: the edited shim and the rc block that loads it are left as they were',
+      readFileSync(shimPath, 'utf8') === edited && readFileSync(bashrc, 'utf8') === rcWithBlock);
+    check('shim-edited-skip: the opt-in stays recorded, so moving the file aside reinstalls the packaged shim',
+      readSetupState(join(machine, '.cosyncing')).opencodeShimRequested === true);
+
+    // The planner: a skip, no reconcile row and no blocker, for an edit and for an unsafe file alike.
+    const inspection = await inspectSetupEnvironment({
+      buildInfo: BUILD_INFO,
+      executablePath: join(machine, 'bin', 'cosyncing'),
+      home: join(machine, '.cosyncing'),
+      context: contextFor(machine),
+    });
+    for (const [shimStatus, status] of [['drifted', 'modified'], ['foreign', 'unsafe']] as const) {
+      const plan = buildSetupPlan({
+        inspection: { ...inspection, opencodeShim: { ...inspection.opencodeShim, shimStatus } },
+        choices: {
+          language: 'en', service: 'foreground', enableLingering: false, quotaWarnings: true,
+          installAgentSkill: true, installOpencodeShim: true,
+        },
+        now,
+      });
+      check(`shim-edited-skip: a ${shimStatus} shim plans a '${status}' skip, no reconcile row, no blocker`,
+        plan.opencodeShimSkip?.status === status && plan.opencodeShimSkip.shimPath === shimPath
+          && !plan.actions.some((action) => action.id === 'opencode-shim.reconcile')
+          && !plan.blockingIssues.some((issue) => issue.code.startsWith('opencode-shim')),
+        JSON.stringify({ skip: plan.opencodeShimSkip, issues: plan.blockingIssues.map((issue) => issue.code) }));
+    }
+    for (const language of ['en', 'zh-Hans'] as const) {
+      const text = setupMessages(language);
+      check(`shim-edited-skip: the ${language} skip notice names the file and says how to undo it`,
+        text.opencodeShimSkip('modified', shimPath).includes(shimPath)
+          && text.opencodeShimSkip('unsafe', shimPath).includes(shimPath)
+          && text.opencodeShimSkip('modified', shimPath).includes('cosyncing setup'));
+    }
+  }
+
   // Bootstrap copy (npm acquisition layout). `npm i -g cosyncing` leaves the compiled binary at
   // <prefix>/lib/node_modules/cosyncing/bin/cosyncing, which can never be the installed binary: npm owns it,
   // and receipting it produced a permanent broker-binary-receipt-invalid blocker. Setup must instead copy the
