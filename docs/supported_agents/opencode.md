@@ -33,6 +33,13 @@ With OpenCode 1, setup may route terminal `opencode` through cosyncing's
 managed shared `serve`. An independently started server remains unowned and
 is not stopped or replaced.
 
+In WSL with mirrored networking, that server can be a Windows `opencode.exe`.
+A routed terminal then gives it the folder in its Windows form, such as
+`\\wsl.localhost\Ubuntu\home\me`, and the agent's commands run on Windows,
+not inside WSL. If you edit the routing script
+(`~/.cosyncing/shell/opencode-shim.sh`), setup leaves it unchanged and says
+so. Move it aside and run setup again to get the packaged script back.
+
 With OpenCode 1, the session list asks the shared server only about folders
 where OpenCode's storage shows a session updated in the last 7 days. A session
 in another folder is listed from that storage, like a session the server does

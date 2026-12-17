@@ -169,14 +169,41 @@ writeFileSync(wrapper, 'source "$COSYNCING_SHIM"\nopencode "$@"\n');
 
 // Reachable serve: the shim probes GET /session with `curl -f` (fails on >=400), so return 200.
 let probes = 0;
-const serve = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => {
+let pathProbes = 0;
+const serve = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (request) => {
   probes += 1;
+  if (new URL(request.url).pathname === '/path') pathProbes += 1;
   return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
 } });
 if (typeof serve.port !== 'number') throw new Error('in-process serve did not bind a port');
 const PORT: number = serve.port;
 const URL_ = `http://127.0.0.1:${PORT}`;
 const DEAD = 1; // reliably closed for a non-root user — the shim's reachability probe fails fast
+
+// WSL with mirrored networking: 127.0.0.1 can be a Windows opencode.exe. Three serves answer GET /path the
+// ways that matter: a Windows home (JSON-escaped, as OpenCode sends it), a Linux home, and no /path at all.
+function pathServe(home: string | undefined): { port: number; stop: () => void } {
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (request) => {
+    if (new URL(request.url).pathname !== '/path') return Response.json([]);
+    return home === undefined ? new Response('not found', { status: 404 }) : Response.json({ home, state: home });
+  } });
+  if (typeof server.port !== 'number') throw new Error('in-process serve did not bind a port');
+  return { port: server.port, stop: () => server.stop(true) };
+}
+const windowsServe = pathServe('C:\\Users\\someone');
+const linuxServe = pathServe('/home/someone');
+const noPathServe = pathServe(undefined);
+
+// A fake `wslpath` ahead of any real one, so the WSL cases run the same on every host. It answers `-w` the
+// way the real one does for a distro path; a second one fails, as wslpath does for a path it cannot map.
+const wslBin = join(tmp, 'wsl-bin');
+const brokenWslBin = join(tmp, 'broken-wsl-bin');
+mkdirSync(wslBin, { recursive: true });
+mkdirSync(brokenWslBin, { recursive: true });
+writeFileSync(join(wslBin, 'wslpath'), '#!/usr/bin/env bash\n[ "$1" = "-w" ] || exit 2\n'
+  + 'printf \'\\\\\\\\wsl.localhost\\\\Test%s\\n\' "$(printf \'%s\' "$2" | tr / \'\\\\\')"\n', { mode: 0o755 });
+writeFileSync(join(brokenWslBin, 'wslpath'), '#!/usr/bin/env bash\nexit 1\n', { mode: 0o755 });
+const windowsForm = (path: string): string => `\\\\wsl.localhost\\Test${path.replace(/\//g, '\\')}`;
 
 async function runShim(shell: string, argv: string[], port: number, extraEnv: Record<string, string> = {}): Promise<{ argv: string[]; stderr: string }> {
   // Async spawn (NOT spawnSync): the reachability probe curls the in-process Bun.serve, so the parent event
@@ -250,6 +277,40 @@ async function runMatrix(shell: string): Promise<void> {
     rmSync(registration);
   }
 
+  // --- WSL: a serve reporting a Windows home is given the folder in Windows form; any other keeps the Linux path ---
+  const wslPath = { PATH: `${wslBin}:${binDir}:${process.env.PATH ?? ''}` };
+  const brokenWslPath = { PATH: `${brokenWslBin}:${binDir}:${process.env.PATH ?? ''}` };
+  const windowsUrl = `http://127.0.0.1:${windowsServe.port}`;
+  const winBare = await runShim(shell, [], windowsServe.port, wslPath);
+  check(P + 'WSL + Windows serve + 0 args -> attach --dir in Windows form',
+    eq(winBare.argv, ['attach', windowsUrl, '--dir', windowsForm(tmp)]), winBare.argv.join(' | '));
+  const winDir = await runShim(shell, [existingDir], windowsServe.port, wslPath);
+  check(P + 'WSL + Windows serve + 1 dir arg -> attach --dir <dir> in Windows form',
+    eq(winDir.argv, ['attach', windowsUrl, '--dir', windowsForm(existingDir)]), winDir.argv.join(' | '));
+  const winFlag = await runShim(shell, ['--help'], windowsServe.port, wslPath);
+  check(P + 'WSL + Windows serve + a flag still passes through untouched', eq(winFlag.argv, ['--help']), winFlag.argv.join(' | '));
+  const winBroken = await runShim(shell, [], windowsServe.port, brokenWslPath);
+  check(P + 'WSL + Windows serve + wslpath failing -> attach with the Linux path',
+    eq(winBroken.argv, ['attach', windowsUrl, '--dir', tmp]), winBroken.argv.join(' | '));
+  const linuxHome = await runShim(shell, [], linuxServe.port, wslPath);
+  check(P + 'WSL + Linux serve -> attach with the Linux path',
+    eq(linuxHome.argv, ['attach', `http://127.0.0.1:${linuxServe.port}`, '--dir', tmp]), linuxHome.argv.join(' | '));
+  const noPath = await runShim(shell, [], noPathServe.port, wslPath);
+  check(P + 'WSL + a serve without /path -> still attaches, with the Linux path',
+    eq(noPath.argv, ['attach', `http://127.0.0.1:${noPathServe.port}`, '--dir', tmp]), noPath.argv.join(' | '));
+  const wslDead = await runShim(shell, [], DEAD, wslPath);
+  check(P + 'WSL + unreachable serve -> passthrough with the warning',
+    wslDead.argv.length === 0 && /unreachable/i.test(wslDead.stderr), wslDead.stderr.trim().slice(0, 120));
+  // Outside WSL the shim never asks /path. Only provable where no real wslpath is on PATH.
+  if (!Bun.which('wslpath')) {
+    const before = pathProbes;
+    const plain = await runShim(shell, [], PORT);
+    check(P + 'without wslpath the shim keeps the /session probe and never asks /path',
+      eq(plain.argv, ['attach', URL_, '--dir', tmp]) && pathProbes === before, `pathProbes=${pathProbes - before}`);
+  } else {
+    check(P + 'no-wslpath /path check skipped (this host has wslpath)', true);
+  }
+
   // --- port override is honored (attach targets the COSYNCING_OPENCODE_PORT the managed rc block pins) ---
   check(P + 'attach target reflects the COSYNCING_OPENCODE_PORT override', bare.argv.includes(URL_), bare.argv.join(' | '));
 
@@ -267,6 +328,9 @@ try {
   check('shim runtime test completed without exception', false, String(err));
 } finally {
   serve.stop(true);
+  windowsServe.stop();
+  linuxServe.stop();
+  noPathServe.stop();
   rmSync(tmp, { recursive: true, force: true });
   const failed = assertions.filter((a) => !a.ok).length;
   console.log(`\n${assertions.length - failed} passed, ${failed} failed`);
