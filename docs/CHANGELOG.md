@@ -20,6 +20,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   was edited by hand or is not safe to touch. It leaves the script alone, says
   so, and does the rest of the setup. Moving the script aside and running setup
   again installs the packaged one.
+- In a Claude Code session started or continued from cosyncing, a skill the
+  agent loads no longer shows its instructions as a message you sent. Claude
+  Code adds the skill's text to the conversation itself; the session now shows
+  only the skill tool call, as it already did when the session was reopened.
 
 ## 0.12.0 — 2026-12-16
 

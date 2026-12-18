@@ -258,6 +258,23 @@ async function main(): Promise<void> {
     await h.conn.close();
   }
 
+  // ── (f) a skill body on stdout is not a prompt ───────────────────────────────────────────────────
+  // Captured on 2.1.347 (`claude -p --output-format stream-json --verbose`, a model `Skill` call): the
+  // CLI writes the SKILL.md body to stdout as a user event stamped `isSynthetic:true` with no `isMeta`
+  // (the transcript stamps the same row `isMeta:true`). It rendered as a bubble the user typed.
+  {
+    const h = newConn();
+    (h.conn as any).handleEvent({ type: 'assistant', parent_tool_use_id: null, uuid: 'skill-call', message: { id: 'msg_skill', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'tool_use', id: 'toolu_skill', name: 'Skill', input: { skill: 'probe-skill' }, caller: { type: 'direct' } }] } });
+    (h.conn as any).handleEvent({ type: 'user', parent_tool_use_id: null, uuid: 'skill-result', timestamp: '2026-12-17T00:19:58.614Z', tool_use_result: { success: true, commandName: 'probe-skill' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_skill', content: 'Launching skill: probe-skill' }] } });
+    (h.conn as any).handleEvent({ type: 'user', parent_tool_use_id: null, uuid: 'skill-body', timestamp: '2026-12-17T00:19:58.613Z', isSynthetic: true, message: { role: 'user', content: [{ type: 'text', text: 'Base directory for this skill: /tmp/probe/.claude/skills/probe-skill\n\n# Probe Skill Body\n\nReply with exactly the word PROBED and nothing else.\n' }] } });
+    check('skill: the synthetic skill body on stdout is not a user-message', h.um().length === 0, JSON.stringify(h.um()));
+    check('skill: the Launching skill tool-result still renders',
+      h.msgs.some((m: any) => m.type === 'tool-result' && /Launching skill: probe-skill/.test(JSON.stringify(m))), JSON.stringify(h.msgs.map((m: any) => m.type)));
+    check('skill: the synthetic body leaves no trace of its text anywhere in the frames',
+      !h.msgs.some((m: any) => JSON.stringify(m).includes('Probe Skill Body')), JSON.stringify(h.msgs));
+    await h.conn.close();
+  }
+
   // ── P1c: a failed (re)launch must reject the send, not swallow it ────────────────────────────────
   {
     const h = newConn(false); // relaunch returns false and installs no child (spawn threw)

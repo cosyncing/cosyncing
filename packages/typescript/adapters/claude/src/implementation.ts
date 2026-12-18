@@ -6151,6 +6151,16 @@ function isPeerWrapper(text: string): boolean {
   return /^\s*<(cross-session-message|agent-message)\b/.test(text);
 }
 
+/**
+ * The CLI says the human did not type this user row: the transcript stamps `isMeta`, stream-json
+ * stdout stamps the same row `isSynthetic` and drops `isMeta` (measured on 2.1.347: the body a
+ * `Skill` call injects arrives on a driven child's stdout as `isSynthetic:true` alone). Without the
+ * stdout spelling, a driven session drew every skill body as a prompt the user typed.
+ */
+function claudeInjectedUserRow(ln: any): boolean {
+  return Boolean(ln?.isMeta) || ln?.isSynthetic === true;
+}
+
 function isClaudePeerWake(ln: any): boolean {
   return ln?.type === 'user' && ln.origin?.kind === 'peer' && ln.turnOrigin === 'peer';
 }
@@ -6223,7 +6233,7 @@ function mapUser(ln: any, callMeta: Map<string, ClaudeCall>, queuedSends?: Claud
   }
 
   if (typeof content === 'string') {
-    if (ln.isMeta || !content.trim()) return [];
+    if (claudeInjectedUserRow(ln) || !content.trim()) return [];
     // Slash-command sidecar lines (previously all wrapper-filtered to NOTHING — the user saw a /compact
     // succeed in the terminal and the app showed zero trace of it):
     //  - <command-name>/compact… → a clean "/compact args" user echo at its true position;
@@ -6313,7 +6323,7 @@ function mapUser(ln: any, callMeta: Map<string, ClaudeCall>, queuedSends?: Claud
   // (once per line; the app dedups by path). This is the agent→user file path the user expects to see.
   if (sawToolResult) out.push(...sendUserFileArtifacts(ln));
   const text = texts.join('\n').trim();
-  if ((text || imageCount) && !ln.isMeta && !isWrapper(text)) {
+  if ((text || imageCount) && !claudeInjectedUserRow(ln) && !isWrapper(text)) {
     // An Esc-interrupt is recorded as a literal user message — render it like the TUI's own
     // "Interrupted by user" marker instead of a fake prompt bubble (issues-part2 interruption display).
     if (isInterruptMarker(text)) {
