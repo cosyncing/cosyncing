@@ -151,6 +151,12 @@ describe('Drive ownership across clients, evictions and restarts', () => {
     first.close();
     await eventually(() => codex.exited(owner1!), { what: 'the clientless owner to be evicted' });
     await client.waitForSession((row) => row.id === session.id && row.sessionOwner?.state === 'none');
+    // A stored session the app did not create is not the broker's to hand out: nobody is offered
+    // its Drive, however long it sits ownerless.
+    const stranger = await client.attach('codex', session.id);
+    expect((await stranger.waitForKind('session')).restoreDrive).toBeUndefined();
+    stranger.close();
+    await stranger.closed;
 
     // The app reopens from its durable Drive preference: one new owner, Driving, prompt-capable.
     const reopened = await client.attach('codex', session.id, { mode: 'resume', reason: 'app-restore' });
@@ -427,6 +433,75 @@ describe('Drive ownership across clients, evictions and restarts', () => {
     // The background work ends while nobody is attached: the owner is evicted as usual.
     claude.endBackgroundWork(watcher);
     await eventually(() => !claude.alive(watcher), { what: 'the owner to be evicted once its background work ended' });
+  });
+
+  test('an app-created session nobody drives is offered to every client, and a terminal handoff withdraws it', async () => {
+    const session = await createClaude('cross-device restore');
+    const creator = await client.attach('claude', session.id, { mode: 'resume', reason: 'create' });
+    await driving(creator);
+
+    // While the creator's owner runs, a second client is offered the join, never a restore.
+    const peek = await client.attach('claude', session.id);
+    const live = await peek.waitForFrame((frame) => frame.kind === 'session' && frame.joinExisting !== undefined, {
+      what: 'a join offer while the owner runs',
+    });
+    expect(live.restoreDrive).toBeUndefined();
+    peek.close();
+    await peek.closed;
+
+    // The creator leaves after its turn; the clientless owner is evicted.
+    expect((await prompt(creator, 'one turn for the restore scenario [fake:turn]')).kind).toBe('ack');
+    await creator.waitForMessage((message) => message.type === 'run-summary' && message.status === 'done');
+    const firstOwner = await claudeLaunchFor('one turn for the restore scenario');
+    creator.close();
+    await creator.closed;
+    await eventually(() => !claude.alive(firstOwner), { what: 'the clientless Claude owner to be evicted' });
+
+    // Another device opens it the way the app does without a local record: a bare attach. The
+    // broker's own app-created record offers it the restore.
+    const other = await client.attach('claude', session.id);
+    const offered = await other.waitForKind('session');
+    expect(offered.info.sessionOwner.state).toBe('none');
+    expect(offered.info.control.drive).toMatchObject({ supported: true, state: 'observing' });
+    expect(offered.authority).toEqual({ canMutate: false, prompt: 'none' });
+    expect(offered.restoreDrive).toEqual({ reason: 'app-restore' });
+
+    // A socket that renounced authority is never offered it.
+    const readOnly = await client.attach('claude', session.id, { readOnly: true });
+    expect((await readOnly.waitForKind('session')).restoreDrive).toBeUndefined();
+    readOnly.close();
+    await readOnly.closed;
+
+    // Taking the offer: the other device drives the session through one new owner.
+    const restored = await client.attach('claude', session.id, { mode: 'resume', reason: 'app-restore' });
+    await driving(restored);
+    expect(restored.ofKind('attach-conflict')).toEqual([]);
+    expect((await prompt(restored, 'from the other device [fake:turn]')).kind).toBe('ack');
+    const secondOwner = await claudeLaunchFor('from the other device');
+    expect(secondOwner.pid).not.toBe(firstOwner.pid);
+
+    // Handing off to the terminal withdraws the record for every device, including the bare
+    // socket still open beside it: no frame it receives from here on offers the Drive just given
+    // away.
+    const before = other.frames.length;
+    expect((await restored.sendAndAwait({ kind: 'handoff' })).kind).toBe('ack');
+    await eventually(() => !claude.alive(secondOwner), { what: 'the handed-off Claude owner to exit' });
+    await other.waitForFrame((frame) => frame.kind === 'session' && frame.info?.sessionOwner?.state === 'none', {
+      after: before,
+      what: 'the bare socket to learn Drive left',
+    });
+    const sinceHandoff = other.frames.slice(before).filter((frame) => frame.kind === 'session');
+    expect(sinceHandoff.every((frame) => frame.restoreDrive === undefined)).toBe(true);
+    other.close();
+    await other.closed;
+    restored.close();
+    await restored.closed;
+
+    const later = await client.attach('claude', session.id);
+    const afterHandoff = await later.waitForKind('session');
+    expect(afterHandoff.info.sessionOwner.state).toBe('none');
+    expect(afterHandoff.restoreDrive).toBeUndefined();
+    later.close();
   });
 
   test('Stop interrupts a Claude turn and keeps its process; a process that ignores the interrupt is ended', async () => {

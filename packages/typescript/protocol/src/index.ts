@@ -2955,6 +2955,18 @@ export interface SessionJoinExistingAction {
   ownerRevision: SessionOwnerRevision;
 }
 
+/**
+ * Foreground action metadata: no Drive owner is running for a session this broker durably records
+ * as app-created, so an authenticated foreground client may reopen Drive itself with
+ * `mode=resume&reason=app-restore` — the attach the creating client's own stored preference
+ * issues. The record lives on the broker, so every paired device sees the same answer; terminal
+ * handoff revokes it. Socket-local and advisory: it grants no authority, and the attach it invites
+ * is arbitrated like any other restore.
+ */
+export interface SessionRestoreDriveAction {
+  reason: 'app-restore';
+}
+
 // ── Sessions ─────────────────────────────────────────────────────────────────
 
 export interface SessionInfo {

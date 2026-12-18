@@ -355,6 +355,37 @@ class SessionJoinExistingAction {
   Map<String, dynamic> toJson() => _$SessionJoinExistingActionToJson(this);
 }
 
+/// Broker offer to reopen Drive for an app-created session nobody is driving.
+///
+/// The broker holds the durable app-created record, so every paired device
+/// receives the same offer and may restore with `mode=resume` plus [reason].
+/// Socket-local and advisory: it grants no authority by itself.
+class SessionRestoreDriveAction {
+  /// Creates restore-drive metadata.
+  const SessionRestoreDriveAction({this.reason = appRestoreReason});
+
+  /// Decodes the offer, or returns `null` for an absent or unrecognized one.
+  ///
+  /// An unknown reason fails closed: restoring means attaching with a specific
+  /// reason, and a client that cannot name it must not guess.
+  static SessionRestoreDriveAction? tryFromJson(Object? json) {
+    if (json is! Map<Object?, Object?>) return null;
+    final reason = json['reason'];
+    return reason == appRestoreReason
+        ? const SessionRestoreDriveAction()
+        : null;
+  }
+
+  /// The only reason this contract defines for the offer.
+  static const String appRestoreReason = 'app-restore';
+
+  /// Drive attach reason the restore must carry.
+  final String reason;
+
+  /// Encodes this action.
+  Map<String, dynamic> toJson() => {'reason': reason};
+}
+
 /// Current model information for a session.
 @JsonSerializable()
 class SessionCurrentModel {

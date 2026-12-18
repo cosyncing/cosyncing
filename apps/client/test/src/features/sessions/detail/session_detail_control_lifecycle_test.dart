@@ -1204,6 +1204,157 @@ void main() {
       },
     );
 
+    group('broker restoreDrive offer', () {
+      const observing = {
+        'drive': {'state': 'observing', 'supported': true},
+        'terminalSync': {
+          'supported': false,
+          'syncAvailable': false,
+          'active': false,
+        },
+      };
+      const driving = {
+        'drive': {'state': 'driving', 'supported': true},
+        'terminalSync': {
+          'supported': false,
+          'syncAvailable': false,
+          'active': false,
+        },
+      };
+      const noAuthority = SessionConnectionAuthority(
+        canMutate: false,
+        prompt: SessionPromptAuthority.none,
+      );
+
+      void offerRestore(int seq) => fakeConnection.emitSessionControl(
+        observing,
+        sessionOwner: SessionOwnerProjection(
+          revision: SessionOwnerRevision(epoch: 'broker-epoch', seq: seq),
+          state: SessionOwnerState.none,
+        ),
+        authority: noAuthority,
+        restoreDrive: const SessionRestoreDriveAction(),
+      );
+
+      test(
+        'a foreground socket with no local record restores Drive once per '
+        'owner revision and writes no local provenance',
+        () async {
+          keepSessionDetailAlive(container, key);
+          final controller = container.read(
+            sessionDetailControllerProvider(key).notifier,
+          );
+          await controller.attach();
+          expect(fakeConnection.reattachModes, isEmpty);
+
+          offerRestore(3);
+          await drainSessionDetailMicrotasks();
+          expect(fakeConnection.reattachModes, ['resume']);
+          expect(fakeConnection.reattachReasons, ['app-restore']);
+
+          // Refused: the broker's Observe fallback frame repeats the offer for
+          // the same owner revision. That must not start a loop against it.
+          offerRestore(3);
+          await drainSessionDetailMicrotasks();
+          expect(fakeConnection.reattachModes, hasLength(1));
+
+          // A new owner generation (another device drove, then left) may be
+          // restored again.
+          offerRestore(5);
+          await drainSessionDetailMicrotasks();
+          expect(fakeConnection.reattachModes, hasLength(2));
+
+          fakeConnection.emitSessionControl(
+            driving,
+            sessionOwner: const SessionOwnerProjection(
+              revision: SessionOwnerRevision(epoch: 'broker-epoch', seq: 6),
+              state: SessionOwnerState.drive,
+            ),
+            authority: const SessionConnectionAuthority(
+              canMutate: true,
+              prompt: SessionPromptAuthority.full,
+            ),
+          );
+          await drainSessionDetailMicrotasks();
+          final drivingState = container.read(
+            sessionDetailControllerProvider(key),
+          );
+          expect(drivingState.restoreDrive, isNull);
+          expect(
+            drivingState.driveRestorePhase,
+            SessionDriveRestorePhase.idle,
+          );
+          expect(
+            SessionControlView.fromSessionDetailState(drivingState).pill,
+            SessionControlPill.driving,
+          );
+          expect(
+            fakeDriveIntentStore.intents,
+            isNot(contains('claude/session-1')),
+            reason:
+                'the broker record authorized the restore; a local copy would '
+                'outlive a later revocation',
+          );
+
+          // An offer riding an older owner revision than the one held is
+          // stale and is dropped, not acted on.
+          offerRestore(5);
+          await drainSessionDetailMicrotasks();
+          expect(
+            container.read(sessionDetailControllerProvider(key)).restoreDrive,
+            isNull,
+          );
+          expect(fakeConnection.reattachModes, hasLength(2));
+        },
+      );
+
+      test(
+        'a background Observe holds the offer until promotion',
+        () async {
+          keepSessionDetailAlive(container, key);
+          final controller = container.read(
+            sessionDetailControllerProvider(key).notifier,
+          );
+          await controller.attach(
+            intent: SessionDetailAttachIntent.backgroundObserve,
+          );
+          offerRestore(3);
+          await drainSessionDetailMicrotasks();
+          expect(
+            fakeConnection.reattachModes,
+            isEmpty,
+            reason: 'background observation never acquires Drive',
+          );
+
+          await controller.attach();
+          expect(fakeConnection.reattachModes, ['resume']);
+          expect(fakeConnection.reattachReasons, ['app-restore']);
+        },
+      );
+
+      test(
+        'a device that explicitly stopped driving ignores the offer and keeps '
+        'Take over',
+        () async {
+          fakeDriveIntentStore.seedDeclined('claude', 'session-1');
+          keepSessionDetailAlive(container, key);
+          final controller = container.read(
+            sessionDetailControllerProvider(key).notifier,
+          );
+          await controller.attach();
+          offerRestore(3);
+          await drainSessionDetailMicrotasks();
+
+          expect(fakeConnection.reattachModes, isEmpty);
+          final state = container.read(sessionDetailControllerProvider(key));
+          expect(state.driveRestorePhase, SessionDriveRestorePhase.idle);
+          final control = SessionControlView.fromSessionDetailState(state);
+          expect(control.pill, SessionControlPill.observing);
+          expect(control.canTakeOver, isTrue);
+        },
+      );
+    });
+
     test(
       'interactive promotion without Drive provenance keeps the Observe socket',
       () async {

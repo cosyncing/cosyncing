@@ -25,6 +25,7 @@ import type {
   SessionJoinExistingAction,
   SessionOwnerProjection,
   SessionOwnerRevision,
+  SessionRestoreDriveAction,
   SlashCommand,
   Unsubscribe,
 } from '@cosyncing/adapter-api';
@@ -100,6 +101,7 @@ export type WireEvent =
       info: SessionInfo;
       authority?: SessionConnectionAuthority;
       joinExisting?: SessionJoinExistingAction;
+      restoreDrive?: SessionRestoreDriveAction;
     }
   | {
       kind: 'history';
@@ -317,6 +319,13 @@ export interface HubAttentionHooks {
   onSessionInfo?: (info: SessionInfo) => void;
   /** The row discovery last published for this exact session (see {@link ManagedConn.adoptLineage}). */
   discoveredSession?: (tool: string, id: string) => SessionInfo | undefined;
+  /** Whether the broker's durable app-created record still authorizes any foreground client to
+   *  reopen Drive for this session ({@link Hub.sessionDetailFrame}'s `restoreDrive`). Absent or
+   *  throwing = never offered. */
+  driveRestoreEligible?: (info: SessionInfo) => boolean;
+  /** A terminal handoff just closed this session's Drive owner, for an adapter that keeps no
+   *  eligibility of its own: revoke the durable record {@link driveRestoreEligible} reads. */
+  onDriveHandedOff?: (info: SessionInfo) => void;
   maxZeroClientLeases?: number;
 }
 
@@ -2665,6 +2674,16 @@ export class Hub {
       && resolution.projection.state === 'drive'
       && resolution.owner?.identity !== managed
       && backend?.capabilities.supportsCrossClientDriveSharing === true;
+    // Nobody drives, and the broker's own record says the app created this session: any of the
+    // owner's foreground clients may reopen Drive the way the creating client's local preference
+    // would. Without this the preference was a fact about ONE device, and every other device read
+    // a session nobody was driving as a terminal-owned Observe until the creator came back.
+    const restorable =
+      allowJoinAction
+      && !readOnly
+      && !authority.canMutate
+      && resolution.projection.state === 'none'
+      && this.driveRestorable(info);
     return {
       kind: 'session',
       info,
@@ -2672,7 +2691,30 @@ export class Hub {
       ...(joinable
         ? { joinExisting: { ownerRevision: { ...resolution.projection.revision } } }
         : {}),
+      ...(restorable ? { restoreDrive: { reason: 'app-restore' } } : {}),
     };
+  }
+
+  /** Whether `info` describes a session a broker-offered `app-restore` may reopen right now.
+   *
+   *  Every clause is a reason the restore would be wrong rather than merely refused: a connection
+   *  that cannot drive, a terminal already sharing the session, a subagent, a handoff mid-flight
+   *  (its fence also covers the owner=none publication inside it), or an adapter whose writer is
+   *  `live` — those reacquire through their own eligibility and the row's attach mode. The durable
+   *  record is asked last, and a throwing hook offers nothing. */
+  private driveRestorable(info: SessionInfo): boolean {
+    const drive = info.control?.drive;
+    if (!drive?.supported || drive.state !== 'observing') return false;
+    if (info.control?.terminalSync?.active === true) return false;
+    if (info.origin === 'subagent') return false;
+    if (this.terminalHandoffs.has(this.key(info.tool, info.id))) return false;
+    const backend = this.registry.get(info.tool);
+    if (!backend || nativeDriveAttachMode(backend.capabilities) !== 'resume') return false;
+    try {
+      return this.attentionHooks.driveRestoreEligible?.(info) === true;
+    } catch {
+      return false;
+    }
   }
 
   /** Atomically reuse the exact shareable Drive owner the client observed. Never calls attach. */
@@ -2785,6 +2827,18 @@ export class Hub {
       // actually closed. A close failure changes nothing and the caller gets a
       // refusal instead of a fabricated owner=none transition.
       await driver.conn.close();
+
+      // The broker's durable restore record goes with the authority, and BEFORE owner=none is
+      // published below: that publication reaches every sibling socket, and a frame built while
+      // the record still stood would offer those clients the Drive this handoff just gave the
+      // terminal. Adapters that own their eligibility revoke it through `releaseDriveEligibility`.
+      if (!backend.releaseDriveEligibility) {
+        try {
+          this.attentionHooks.onDriveHandedOff?.(driver.conn.info);
+        } catch {
+          /* persistence failures are the hook's to log; authority is already gone, so never fail here */
+        }
+      }
 
       // From here authority is GONE, so it is published as gone immediately —
       // synchronously, with no await in between. Anything that throws after this

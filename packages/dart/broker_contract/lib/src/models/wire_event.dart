@@ -134,6 +134,7 @@ class SessionWireEvent extends WireEvent {
     required this.info,
     this.authority,
     this.joinExisting,
+    this.restoreDrive,
   });
 
   factory SessionWireEvent.fromJson(Map<String, dynamic> json) {
@@ -151,6 +152,7 @@ class SessionWireEvent extends WireEvent {
               Map<String, dynamic>.from(joinExisting),
             )
           : null,
+      restoreDrive: SessionRestoreDriveAction.tryFromJson(json['restoreDrive']),
     );
   }
 
@@ -162,12 +164,16 @@ class SessionWireEvent extends WireEvent {
   /// Authenticated action metadata for joining an existing Drive owner.
   final SessionJoinExistingAction? joinExisting;
 
+  /// Broker offer to reopen Drive for an app-created session nobody drives.
+  final SessionRestoreDriveAction? restoreDrive;
+
   @override
   Map<String, dynamic> toJson() => {
     'kind': 'session',
     'info': info.toJson(),
     if (authority != null) 'authority': authority!.toJson(),
     if (joinExisting != null) 'joinExisting': joinExisting!.toJson(),
+    if (restoreDrive != null) 'restoreDrive': restoreDrive!.toJson(),
   };
 }
 
