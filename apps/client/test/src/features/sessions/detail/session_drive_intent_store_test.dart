@@ -166,7 +166,8 @@ void main() {
       expect(await read(), isNull);
     });
 
-    test('clear removes only the selected encoded session key', () async {
+    test('clear leaves a durable opt-out only on the selected encoded '
+        'session key', () async {
       await store.rememberTakeover(
         brokerProfileId: 'local',
         tool: 'claude/glm',
@@ -185,12 +186,46 @@ void main() {
       );
 
       expect(
-        await read(tool: 'claude/glm', sessionId: 'session:1'),
-        isNull,
+        (await read(tool: 'claude/glm', sessionId: 'session:1'))?.kind,
+        SessionDriveProvenanceKind.declined,
       );
       expect(
-        await read(sessionId: 'glm/session:1'),
-        isNotNull,
+        (await read(sessionId: 'glm/session:1'))?.kind,
+        SessionDriveProvenanceKind.terminalTakeover,
+      );
+
+      // The explicit exit authorizes nothing, and it outlives the takeover
+      // lease it replaced: Stop driving keeps holding against the broker's
+      // cross-device restore offer.
+      now = now.add(sessionDriveIntentTtl * 4);
+      expect(
+        (await read(tool: 'claude/glm', sessionId: 'session:1'))?.kind,
+        SessionDriveProvenanceKind.declined,
+      );
+
+      // Reacquiring Drive replaces the opt-out.
+      await store.rememberTakeover(
+        brokerProfileId: 'local',
+        tool: 'claude/glm',
+        sessionId: 'session:1',
+      );
+      expect(
+        (await read(tool: 'claude/glm', sessionId: 'session:1'))?.kind,
+        SessionDriveProvenanceKind.terminalTakeover,
+      );
+      await store.clear(
+        brokerProfileId: 'local',
+        tool: 'claude/glm',
+        sessionId: 'session:1',
+      );
+      await store.rememberAppCreated(
+        brokerProfileId: 'local',
+        tool: 'claude/glm',
+        sessionId: 'session:1',
+      );
+      expect(
+        (await read(tool: 'claude/glm', sessionId: 'session:1'))?.kind,
+        SessionDriveProvenanceKind.appCreated,
       );
     });
 

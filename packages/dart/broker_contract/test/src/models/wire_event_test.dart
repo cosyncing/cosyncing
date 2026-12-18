@@ -112,7 +112,52 @@ void main() {
         expect(restored.info.sessionOwner?.state, SessionOwnerState.drive);
         expect(restored.authority?.prompt, SessionPromptAuthority.none);
         expect(restored.joinExisting?.ownerRevision.seq, 4);
+        expect(restored.restoreDrive, isNull);
       });
+
+      test(
+        'round-trips the restore-drive offer and refuses an unknown reason',
+        () {
+          Map<String, dynamic> frame(Object? restoreDrive) => {
+            'kind': 'session',
+            'info': {
+              'id': 'session-1',
+              'tool': 'claude',
+              'title': 'Test',
+              'status': 'idle',
+              'attachMode': 'observe',
+              'launchSurface': 'app',
+              'sessionOwner': {
+                'revision': {'epoch': 'broker-1', 'seq': 7},
+                'state': 'none',
+              },
+            },
+            'authority': {'canMutate': false, 'prompt': 'none'},
+            'restoreDrive': restoreDrive,
+          };
+
+          final event =
+              WireEvent.fromJson(frame({'reason': 'app-restore'}))
+                  as SessionWireEvent;
+          expect(event.restoreDrive?.reason, 'app-restore');
+          expect(event.joinExisting, isNull);
+          final restored =
+              WireEvent.fromJson(event.toJson()) as SessionWireEvent;
+          expect(restored.restoreDrive?.reason, 'app-restore');
+
+          // A reason this client cannot name is no offer at all.
+          for (final unknown in [
+            {'reason': 'future-restore'},
+            <String, Object?>{},
+            'app-restore',
+          ]) {
+            final refused =
+                WireEvent.fromJson(frame(unknown)) as SessionWireEvent;
+            expect(refused.restoreDrive, isNull, reason: '$unknown');
+            expect(refused.toJson().containsKey('restoreDrive'), isFalse);
+          }
+        },
+      );
     });
 
     group('HistoryWireEvent', () {

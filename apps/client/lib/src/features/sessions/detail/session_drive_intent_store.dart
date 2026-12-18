@@ -49,7 +49,13 @@ enum SessionDriveProvenanceKind {
 
   /// A terminal-created/unknown session the app explicitly took over. Silent
   /// restoration is bounded by the [sessionDriveIntentTtl] sliding lease.
-  terminalTakeover('takeover');
+  terminalTakeover('takeover'),
+
+  /// The user explicitly stopped driving here (Detach, Handoff) or the session
+  /// ended. Durable, and authorizes nothing: it records that THIS device opted
+  /// out, so the broker's cross-device `restoreDrive` offer does not quietly
+  /// re-acquire Drive on it. Any later successful Drive attach replaces it.
+  declined('declined');
 
   const SessionDriveProvenanceKind(this.token);
 
@@ -121,6 +127,10 @@ abstract interface class SessionDriveIntentStore {
 
   /// Clears provenance after an explicit Handoff, Observe choice,
   /// Detach/Stop driving, or session End. Transient failures never call this.
+  ///
+  /// The durable implementation keeps a [SessionDriveProvenanceKind.declined]
+  /// record in its place, so the choice also holds against the broker's
+  /// cross-device restore offer.
   Future<void> clear({
     required String brokerProfileId,
     required String tool,
@@ -156,9 +166,10 @@ class DriftSessionDriveIntentStore implements SessionDriveIntentStore {
       await _delete(key);
       return null;
     }
-    if (provenance.kind == SessionDriveProvenanceKind.appCreated) {
-      // Durable control preference: valid at any later time, even after
-      // restart, until an explicit user exit clears it.
+    if (provenance.kind == SessionDriveProvenanceKind.appCreated ||
+        provenance.kind == SessionDriveProvenanceKind.declined) {
+      // Durable: an app-created preference stays valid until an explicit
+      // user exit, and that exit's opt-out stays until Drive is reacquired.
       return provenance;
     }
     final nowMs = _now().millisecondsSinceEpoch;
@@ -217,7 +228,12 @@ class DriftSessionDriveIntentStore implements SessionDriveIntentStore {
     required String brokerProfileId,
     required String tool,
     required String sessionId,
-  }) => _delete(_key(brokerProfileId, tool, sessionId));
+  }) => _write(
+    brokerProfileId,
+    tool,
+    sessionId,
+    SessionDriveProvenanceKind.declined,
+  );
 
   Future<void> _write(
     String brokerProfileId,

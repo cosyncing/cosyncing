@@ -1690,6 +1690,12 @@ const hub = new Hub(registry, HUB_EVICT_GRACE_MS, artifactStore, {
     const row = latestSessionInfoByKey.get(latestSessionKey(tool, id));
     return row?.tool === tool && row.id === id ? row : undefined;
   },
+  // The app-created record is the broker's, not a device's: it lets every paired client reopen Drive
+  // for a session the app made, and terminal handoff withdraws it for all of them at once.
+  driveRestoreEligible: (info) => sessionMetadata.wasAppCreatedSession(info),
+  onDriveHandedOff: (info) => {
+    safeRecordMetadata('mutate', () => sessionMetadata.revokeAppCreatedSession(info));
+  },
 }, draftStore);
 // R0c.1: the ONE qualified roster-publication boundary. Exact managed-connection frames and adapter
 // watcher snapshots both journal through it, so an inferred snapshot from a scan that is still

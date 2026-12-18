@@ -828,6 +828,7 @@ class FakeSessionDetailConnection
     SessionOwnerProjection? sessionOwner,
     SessionConnectionAuthority? authority,
     SessionJoinExistingAction? joinExisting,
+    SessionRestoreDriveAction? restoreDrive,
   }) {
     emitEvent(
       SessionWireEvent(
@@ -842,6 +843,7 @@ class FakeSessionDetailConnection
         }),
         authority: authority,
         joinExisting: joinExisting,
+        restoreDrive: restoreDrive,
       ),
     );
   }
@@ -1064,6 +1066,13 @@ class InMemoryControllerDriveIntentStore implements SessionDriveIntentStore {
   void seedTakeover(String tool, String sessionId) {
     final key = _key(tool, sessionId);
     intents[key] = SessionDriveProvenanceKind.terminalTakeover;
+    restoreModes[key] = SessionDriveRestoreMode.resume;
+  }
+
+  /// Records the durable opt-out an explicit Detach/Handoff/End leaves.
+  void seedDeclined(String tool, String sessionId) {
+    final key = _key(tool, sessionId);
+    intents[key] = SessionDriveProvenanceKind.declined;
     restoreModes[key] = SessionDriveRestoreMode.resume;
   }
 

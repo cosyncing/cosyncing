@@ -115,6 +115,11 @@ bool _joinMatchesOwner(
 /// has to know it. See [SessionDetailController._rowOffersLiveAttach].
 const _claudeToolId = 'claude';
 
+/// Local bookkeeping value of a pending Drive request made on the broker's
+/// `restoreDrive` offer. It travels as `app-restore` on the wire; the separate
+/// value only keeps its success from writing local provenance.
+const _offeredDriveRestore = 'offered-app-restore';
+
 /// Controller for one live session detail shell.
 ///
 /// Owns the [SessionDetailConnection] lifecycle and exposes only typed
@@ -164,11 +169,16 @@ class SessionDetailController
   Completer<bool>? _attachmentPromptResult;
 
   /// The drive-attach reason of the in-flight/last drive request (`create`,
-  /// `app-restore`, `lease-restore`, `join-existing`, or `takeover`); null when
-  /// no Drive was requested. Settled by the broker's arbitration answer.
+  /// `app-restore`, `lease-restore`, `join-existing`, or `takeover`, or
+  /// [_offeredDriveRestore]); null when no Drive was requested. Settled by the
+  /// broker's arbitration answer.
   String? _requestedDriveReason;
   bool _liveAttachArmed = false;
   String? _lastJoinExistingRevision;
+
+  /// Owner revision whose broker `restoreDrive` offer this socket already
+  /// acted on, so a refused restore is not retried against the same state.
+  String? _lastRestoreDriveRevision;
   Completer<bool>? _takeoverResult;
   Completer<bool>? _handoffResult;
   String? _handoffClientMessageId;
@@ -699,6 +709,7 @@ class SessionDetailController
     _liveAttachArmed = false;
     _establishedAttachIntent = null;
     _lastJoinExistingRevision = null;
+    _lastRestoreDriveRevision = null;
 
     final previousStateSub = _stateSub;
     final previousEventSub = _eventSub;
@@ -798,6 +809,13 @@ class SessionDetailController
       final joinExisting = readOnly ? null : state.joinExisting;
       if (joinExisting != null) {
         await _joinExistingDriver(joinExisting);
+        return;
+      }
+      // Same for an offer to restore Drive that a resident background attach
+      // received while nobody was looking: acting on it is a foreground job.
+      final restoreDrive = readOnly ? null : state.restoreDrive;
+      if (restoreDrive != null) {
+        await _restoreOfferedDrive(restoreDrive);
       }
       return;
     }
@@ -998,6 +1016,105 @@ class SessionDetailController
     }
   }
 
+  /// Reopens Drive on the broker's `restoreDrive` offer: an app-created
+  /// session that nobody is driving.
+  ///
+  /// The app-created record lives on the broker, so this is how a device that
+  /// did not create the session drives it without waiting for the device that
+  /// did. It acts only where this device holds no local record at all: an
+  /// app-created preference or takeover lease already restored through
+  /// [_interactiveAttachRequest], and the `declined` marker an explicit
+  /// Detach, Handoff or End leaves keeps Stop driving meaning stop here. Once
+  /// per owner revision, so a refused restore is not retried against the same
+  /// owner state. Success records no local provenance either, for the same
+  /// reason a join records none: the broker stays the authority.
+  Future<void> _restoreOfferedDrive(SessionRestoreDriveAction action) async {
+    final connection = _connection;
+    final owner = state.sessionInfo?.sessionOwner;
+    final brokerScope = _brokerScopeKey;
+    bool stillEligible() =>
+        !_disposed &&
+        identical(_connection, connection) &&
+        (_attachInFlightIntent ?? _establishedAttachIntent) ==
+            SessionDetailAttachIntent.interactive &&
+        state.connectionStatus == SessionDetailConnectionStatus.connected &&
+        !state.compatibilityReadOnly &&
+        !(state.connectionAuthority?.canMutate ?? false) &&
+        _requestedDriveReason == null;
+    if (connection == null ||
+        owner == null ||
+        brokerScope == null ||
+        action.reason != kDriveAttachReasonAppRestore ||
+        !stillEligible()) {
+      return;
+    }
+    final revisionKey = '${owner.revision.epoch}:${owner.revision.seq}';
+    if (_lastRestoreDriveRevision == revisionKey) return;
+    try {
+      final provenance = await ref
+          .read(sessionDriveIntentStoreProvider)
+          .read(
+            brokerProfileId: brokerScope,
+            tool: arg.tool,
+            sessionId: arg.sessionId,
+          );
+      if (provenance != null) {
+        _lastRestoreDriveRevision = revisionKey;
+        return;
+      }
+    } on Object {
+      // Unreadable storage cannot prove this device never declined, and the
+      // manual Take over stays available, so the offer fails closed.
+      return;
+    }
+    // Rechecked after the lookup, and only then is the revision spent: a
+    // moment of ineligibility (a socket still settling) must not use up the
+    // offer, while a second frame for the same revision finds the pending
+    // request below and stops here.
+    if (!stillEligible() || _lastRestoreDriveRevision == revisionKey) return;
+    _lastRestoreDriveRevision = revisionKey;
+    _requestedDriveReason = _offeredDriveRestore;
+    state = state.copyWith(
+      driveRestorePhase: SessionDriveRestorePhase.restoring,
+      clearDriveRestoreConflict: true,
+      clearError: true,
+    );
+    try {
+      // Retryable mutations were authored under an earlier socket/owner
+      // generation, exactly as before a join.
+      await _retireRetryableOutboxForControlChange();
+      if (_disposed ||
+          !identical(_connection, connection) ||
+          (_attachInFlightIntent ?? _establishedAttachIntent) !=
+              SessionDetailAttachIntent.interactive) {
+        if (_requestedDriveReason == _offeredDriveRestore) {
+          _requestedDriveReason = null;
+          if (!_disposed) {
+            state = state.copyWith(
+              driveRestorePhase: SessionDriveRestorePhase.idle,
+            );
+          }
+        }
+        return;
+      }
+      await connection.reattach(
+        mode: 'resume',
+        reason: kDriveAttachReasonAppRestore,
+      );
+      if (_disposed || !identical(_connection, connection)) return;
+      state = state.copyWith(connectionStatus: connection.state);
+    } on Object catch (error) {
+      if (!identical(_connection, connection)) return;
+      _requestedDriveReason = null;
+      connection.disarmDriveAuthority();
+      state = state.copyWith(
+        connectionStatus: connection.state,
+        driveRestorePhase: SessionDriveRestorePhase.idle,
+        error: LocalizedFailure.from(error, lead: FailureLead.restoreControl),
+      );
+    }
+  }
+
   Future<void> _resetConnectionForProfileSwitch() async {
     // Fields are taken and cleared BEFORE any await for the same reason as in
     // `_listen`: a superseding attach may interleave with a superseded body,
@@ -1010,6 +1127,7 @@ class SessionDetailController
     _connection = null;
     _establishedAttachIntent = null;
     _lastJoinExistingRevision = null;
+    _lastRestoreDriveRevision = null;
     // Cancels are fire-and-forget. Removing a broadcast listener takes effect
     // synchronously; the returned future is only the RETIRED subscription's
     // teardown ceremony, and nothing owned by the retired broker may delay
@@ -1074,7 +1192,7 @@ class SessionDetailController
             mode: 'resume',
             reason: kDriveAttachReasonLeaseRestore,
           ),
-        null => null,
+        SessionDriveProvenanceKind.declined || null => null,
       };
     } on Object {
       // Storage is an optimization, never authority. Fail safe to a bare
@@ -1144,6 +1262,7 @@ class SessionDetailController
     _liveAttachArmed = false;
     _establishedAttachIntent = null;
     _lastJoinExistingRevision = null;
+    _lastRestoreDriveRevision = null;
     await _clearDriveIntentBestEffort();
     final connection = _connection;
     if (connection == null) {
@@ -1389,10 +1508,14 @@ class SessionDetailController
         return;
       }
       final store = ref.read(sessionDriveIntentStoreProvider);
-      if (requestedReason == kDriveAttachReasonJoinExisting) {
+      if (requestedReason == kDriveAttachReasonJoinExisting ||
+          requestedReason == _offeredDriveRestore) {
         // Joining another client's active Drive proves no local creation or
         // takeover provenance. Reconnect remains conditional on that exact
         // broker owner revision instead of creating an unbounded local claim.
+        // A broker-offered restore is the same: the broker's app-created
+        // record authorized it, and a local copy would outlive a later
+        // revocation (terminal handoff from another device).
         return;
       }
       if (requestedReason == kDriveAttachReasonTakeover ||
@@ -1829,6 +1952,14 @@ class SessionDetailController
           : event is SessionWireEvent
           ? null
           : state.joinExisting;
+      // The offer's premise is that nobody drives. An offer riding a frame
+      // whose owner projection lost to a newer held one (or that names an
+      // owner) describes a state this client no longer believes in.
+      final restoreDrive = event is SessionWireEvent
+          ? sessionInfo?.sessionOwner?.state == SessionOwnerState.none
+                ? event.restoreDrive
+                : null
+          : state.restoreDrive;
       final nextControl = SessionControlView.fromSessionDetail(
         info: sessionInfo,
         authority: connectionAuthority,
@@ -2134,6 +2265,8 @@ class SessionDetailController
             event is SessionWireEvent && connectionAuthority == null,
         joinExisting: joinExisting,
         clearJoinExisting: event is SessionWireEvent && joinExisting == null,
+        restoreDrive: restoreDrive,
+        clearRestoreDrive: event is SessionWireEvent && restoreDrive == null,
         interruptPhase: effectiveInterruptPhase,
         optimisticPrompts: optimisticAfterEvent.prompts,
         transcriptClientKeys: optimisticAfterEvent.clientKeys,
@@ -2194,6 +2327,8 @@ class SessionDetailController
         }
         if (joinExisting != null) {
           unawaited(_joinExistingDriver(joinExisting));
+        } else if (restoreDrive != null) {
+          unawaited(_restoreOfferedDrive(restoreDrive));
         }
         if (!previousControl.canPrompt && nextControl.canPrompt) {
           _onDraftMutationAuthorityGained();

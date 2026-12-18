@@ -304,6 +304,7 @@ class SessionDetailState {
     this.sessionInfo,
     this.connectionAuthority,
     this.joinExisting,
+    this.restoreDrive,
     this.agentActions,
     this.error,
     this.renameSessionActionState = const SessionActionState.idle(),
@@ -382,6 +383,12 @@ class SessionDetailState {
 
   /// Revision-conditional existing-Drive action offered to this socket.
   final SessionJoinExistingAction? joinExisting;
+
+  /// Broker offer to reopen Drive for an app-created session nobody drives.
+  ///
+  /// Held like [joinExisting] so a resident background attach that received
+  /// it can act on it when the page is promoted to the foreground.
+  final SessionRestoreDriveAction? restoreDrive;
 
   /// Capability-gated REST actions available for this session's agent.
   final SessionAgentActions? agentActions;
@@ -802,6 +809,7 @@ class SessionDetailState {
     SessionInfo? sessionInfo,
     SessionConnectionAuthority? connectionAuthority,
     SessionJoinExistingAction? joinExisting,
+    SessionRestoreDriveAction? restoreDrive,
     SessionAgentActions? agentActions,
     LocalizedFailure? error,
     SessionActionState? renameSessionActionState,
@@ -830,6 +838,7 @@ class SessionDetailState {
     bool clearSessionInfo = false,
     bool clearConnectionAuthority = false,
     bool clearJoinExisting = false,
+    bool clearRestoreDrive = false,
     bool clearArtifactActionStates = false,
     bool clearStagedAttachments = false,
     bool clearOptimisticPrompts = false,
@@ -854,6 +863,9 @@ class SessionDetailState {
       joinExisting: clearSessionInfo || clearJoinExisting
           ? null
           : joinExisting ?? this.joinExisting,
+      restoreDrive: clearSessionInfo || clearRestoreDrive
+          ? null
+          : restoreDrive ?? this.restoreDrive,
       agentActions: agentActions ?? this.agentActions,
       error: clearError ? null : error ?? this.error,
       renameSessionActionState:

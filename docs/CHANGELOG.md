@@ -32,6 +32,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   (`model_catalog_json` in `config.toml`), the Default group now lists that
   catalog's OpenAI models, so regenerating the catalog after a Codex update
   brings in that release's new models.
+- A session you started from cosyncing on one device now opens in Drive on
+  your other devices too, even after it has sat idle with nobody driving it.
+  It used to read "Observing" on every device except the one that started it,
+  until that device opened the session again. Handing the session to a
+  terminal still stops this on all devices, and Stop driving on a device keeps
+  that device in Observe.
 
 ## 0.12.0 — 2026-12-16
 
