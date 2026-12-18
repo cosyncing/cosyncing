@@ -24,6 +24,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   agent loads no longer shows its instructions as a message you sent. Claude
   Code adds the skill's text to the conversation itself; the session now shows
   only the skill tool call, as it already did when the session was reopened.
+- The Codex model picker now lists models OpenAI has released since Codex last
+  refreshed its model list. When that list is over an hour old or comes from
+  an older Codex release, the picker asks Codex to refresh it, usually adding
+  about a second the first time it opens. You no longer need to start a session
+  first to make new models appear. With a merged base catalog
+  (`model_catalog_json` in `config.toml`), the Default group now lists that
+  catalog's OpenAI models, so regenerating the catalog after a Codex update
+  brings in that release's new models.
 
 ## 0.12.0 — 2026-12-16
 

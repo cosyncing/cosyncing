@@ -210,6 +210,31 @@ export function codexBaseHasCustomModelCatalog(options: CodexProviderLookupOptio
   return !!stringField(parseTomlFile(join(home, BASE_CONFIG))?.model_catalog_json);
 }
 
+/** Codex's own cache lifetime is 5 minutes; the picker accepts an older snapshot so that it starts
+ *  an app-server at most about once an hour on a host where no Codex process keeps it refreshed. */
+export const CODEX_MODEL_CACHE_MAX_AGE_MS = 60 * 60 * 1000;
+
+/**
+ * Whether `models_cache.json` may stand in for asking Codex.
+ *
+ * Codex rewrites the cache whenever one of its app-servers refreshes the remote catalog (on a stale
+ * `model/list`, and every 4.5 minutes while one runs), stamping `fetched_at` and the writing
+ * `client_version`. A cache from an older release, or one no process has refreshed for an hour, may
+ * lack models OpenAI has since shipped. A cache without a readable `fetched_at` is stale, as it is to
+ * Codex. `installedVersion` is compared only when known (standalone installs name it in their path).
+ */
+export function codexOfficialModelCacheIsFresh(
+  options: CodexProviderLookupOptions & { installedVersion?: string; now?: number } = {},
+): boolean {
+  const home = options.codexHome?.trim() || codexHomeDir();
+  const cache = readJsonObject(join(home, MODEL_CACHE));
+  const fetchedAt = Date.parse(stringField(cache?.fetched_at) ?? '');
+  if (!Number.isFinite(fetchedAt)) return false;
+  if ((options.now ?? Date.now()) - fetchedAt > CODEX_MODEL_CACHE_MAX_AGE_MS) return false;
+  const installed = options.installedVersion?.trim();
+  return !installed || stringField(cache?.client_version) === installed;
+}
+
 /**
  * Exact model sources configured on this Codex home.
  *
@@ -226,7 +251,6 @@ export function codexModelCatalogSources(
   const base = parseTomlFile(join(home, BASE_CONFIG)) ?? {};
   const out: CodexModelCatalogSource[] = [];
   const cached = readJsonModels(join(home, MODEL_CACHE));
-  if (cached.length) out.push({ providerID: 'openai', providerLabel: 'Default', models: cached });
 
   const baseCatalog = catalogPathFrom(home, base);
   const profiles: Array<CodexProfileResolution & { profileSpecificCatalog: boolean }> = [];
@@ -247,22 +271,7 @@ export function codexModelCatalogSources(
     });
   }
 
-  const baseProvider = stringField(base.model_provider);
-  // A custom base catalog is commonly a provider-agnostic merged catalog used to make several
-  // profile models visible to Codex. With profiles present and no explicit base provider, stamping
-  // every merged entry as OpenAI recreates the exact cross-provider mislabelling this resolver avoids.
-  if (baseCatalog && (baseProvider || profiles.length === 0)) {
-    const models = readJsonModels(baseCatalog);
-    if (models.length) {
-      const providerID = baseProvider ?? 'openai';
-      out.push({
-        providerID,
-        providerLabel: providerID === 'openai' ? 'Default' : providerID,
-        models,
-      });
-    }
-  }
-
+  const profileSources: CodexModelCatalogSource[] = [];
   for (const profile of profiles) {
     let models = profile.catalogPath ? readJsonModels(profile.catalogPath) : [];
     if (!profile.profileSpecificCatalog && profile.catalogPath === baseCatalog) {
@@ -274,7 +283,7 @@ export function codexModelCatalogSources(
       models = [{ id: profile.configuredModel, model: profile.configuredModel, displayName: profile.configuredModel }];
     }
     if (models.length) {
-      out.push({
+      profileSources.push({
         profile: profile.name,
         providerID: profile.providerID,
         providerLabel: profile.name,
@@ -282,7 +291,44 @@ export function codexModelCatalogSources(
       });
     }
   }
+
+  const baseProvider = stringField(base.model_provider);
+  const baseModels = baseCatalog ? readJsonModels(baseCatalog) : [];
+  let defaultModels = cached;
+  let baseSource: CodexModelCatalogSource | undefined;
+  if (baseModels.length && (baseProvider || profiles.length === 0)) {
+    const providerID = baseProvider ?? 'openai';
+    baseSource = {
+      providerID,
+      providerLabel: providerID === 'openai' ? 'Default' : providerID,
+      models: baseModels,
+    };
+  } else if (baseModels.length) {
+    // A custom base catalog is commonly a provider-agnostic merged catalog used to make several
+    // profile models visible to Codex. With profiles present and no explicit base provider, stamping
+    // every merged entry as OpenAI recreates the exact cross-provider mislabelling this resolver
+    // avoids. Its native entries are still the OpenAI list Codex loads: once such a catalog is in
+    // place Codex stops refreshing `models_cache.json`, so models from later releases reach the picker
+    // only through the regenerated merge. Profile entries are the ones a profile claims, or the ones
+    // the documented merge stamps with their own slug as reviewer.
+    const attributed = new Set(
+      profileSources.flatMap((source) => source.models.map(catalogModelID)).filter((id) => !!id),
+    );
+    const native = baseModels.filter((entry) => {
+      const id = catalogModelID(entry);
+      return !!id && !attributed.has(id) && reviewerOverride(entry) !== id;
+    });
+    defaultModels = [...native, ...cached];
+  }
+  if (defaultModels.length) out.push({ providerID: 'openai', providerLabel: 'Default', models: defaultModels });
+  if (baseSource) out.push(baseSource);
+  out.push(...profileSources);
   return out;
+}
+
+function reviewerOverride(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return stringField((value as Record<string, unknown>).auto_review_model_override);
 }
 
 /** Overlay files only: `config.toml` is 11 chars and cannot end with the 12-char profile suffix. */
@@ -356,16 +402,25 @@ function profileCatalogPathFrom(
   return { path: catalogPathFrom(home, base), profileSpecific: false };
 }
 
-function readJsonModels(path: string): unknown[] {
+function readJsonFile(path: string): any {
   try {
     const stat = statSync(path);
-    if (!stat.isFile() || stat.size > MAX_CATALOG_BYTES) return [];
-    const parsed = JSON.parse(readFileSync(path, 'utf8'));
-    const models = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.models) ? parsed.models : [];
-    return models.slice(0, MAX_CATALOG_MODELS);
+    if (!stat.isFile() || stat.size > MAX_CATALOG_BYTES) return undefined;
+    return JSON.parse(readFileSync(path, 'utf8'));
   } catch {
-    return [];
+    return undefined;
   }
+}
+
+function readJsonObject(path: string): Record<string, unknown> | undefined {
+  const parsed = readJsonFile(path);
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
+}
+
+function readJsonModels(path: string): unknown[] {
+  const parsed = readJsonFile(path);
+  const models: unknown[] = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.models) ? parsed.models : [];
+  return models.slice(0, MAX_CATALOG_MODELS);
 }
 
 function catalogModelID(value: unknown): string | undefined {
