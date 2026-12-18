@@ -4998,8 +4998,10 @@ for await (const chunk of Bun.stdin.stream()) {
 });
 
 // Sanitized gpt-6-astra entry in the exact shape of the installed 0.154.0 catalog
-// ($CODEX_HOME/models_cache.json, fetched 2026-09-14): six-effort ladder, medium default.
+// ($CODEX_HOME/models_cache.json, fetched 2026-09-14): six-effort ladder, medium default. Stamped as
+// just fetched, so the picker reads it rather than asking the fake to refresh it.
 const ASTRA_CATALOG_CACHE = JSON.stringify({
+  fetched_at: new Date().toISOString(),
   models: [
     {
       slug: 'gpt-6-astra',
@@ -5088,6 +5090,168 @@ await test('gpt-6-astra catalog entry survives selection and resume with its exa
         } finally {
           await conn.close().catch(() => {});
         }
+      });
+    },
+  );
+});
+
+const catalogEntry = (slug: string) => ({
+  slug,
+  display_name: slug,
+  supported_reasoning_levels: ['medium'],
+  default_reasoning_level: 'medium',
+});
+
+/** `$CODEX_HOME/models_cache.json` as Codex writes it, `ageMs` after its last refresh. */
+function officialModelCache(ageMs: number, slugs: string[], clientVersion = '0.0.0'): string {
+  return JSON.stringify({
+    fetched_at: new Date(Date.now() - ageMs).toISOString(),
+    client_version: clientVersion,
+    models: slugs.map(catalogEntry),
+  });
+}
+
+// An app-server whose model/list does what Codex's does on a stale cache: fetch, then rewrite the
+// cache on disk. `refuse-model-list` in the fixture dir turns it into a host that cannot refresh.
+const CATALOG_REFRESH_FAKE = `#!/usr/bin/env bun
+const { appendFileSync, existsSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+const enc = new TextDecoder();
+let buf = '';
+const send = (o) => console.log(JSON.stringify(o));
+const mark = (entry) => appendFileSync('__MARKER__', JSON.stringify(entry) + String.fromCharCode(10));
+const entry = (slug) => ({ slug, display_name: slug, supported_reasoning_levels: ['medium'], default_reasoning_level: 'medium' });
+for await (const chunk of Bun.stdin.stream()) {
+  buf += enc.decode(chunk, { stream: true });
+  let nl;
+  while ((nl = buf.indexOf(String.fromCharCode(10))) !== -1) {
+    const raw = buf.slice(0, nl);
+    buf = buf.slice(nl + 1);
+    if (!raw.trim()) continue;
+    const msg = JSON.parse(raw);
+    if (msg.method === 'initialize') {
+      mark({ kind: 'initialize' });
+      send({ id: msg.id, result: {} });
+    } else if (msg.method === 'config/read') send({ id: msg.id, result: { config: { model_provider: 'openai' } } });
+    else if (msg.method === 'thread/loaded/list') send({ id: msg.id, result: { data: [], nextCursor: null } });
+    else if (msg.method === 'thread/resume') {
+      send({ id: msg.id, result: { thread: { name: 'catalog session' }, model: 'gpt-old', modelProvider: 'openai' } });
+    } else if (msg.method === 'model/list') {
+      mark({ kind: 'model/list', params: msg.params });
+      if (existsSync(join('__DIR__', 'refuse-model-list'))) {
+        send({ id: msg.id, error: { code: -32603, message: 'model catalog unavailable' } });
+        continue;
+      }
+      writeFileSync(join(process.env.CODEX_HOME, 'models_cache.json'), JSON.stringify({
+        fetched_at: new Date().toISOString(),
+        client_version: '0.0.0',
+        models: [entry('gpt-new'), entry('gpt-old')],
+      }));
+      send({ id: msg.id, result: { data: [
+        { id: 'gpt-new', model: 'gpt-new', displayName: 'gpt-new' },
+        { id: 'gpt-old', model: 'gpt-old', displayName: 'gpt-old' },
+      ] } });
+    } else if (msg.id != null && msg.method) send({ id: msg.id, result: {} });
+  }
+}
+`;
+
+const modelIDs = (models: Array<{ providerID: string; modelID: string }>): string =>
+  [...new Set(models.map((model) => `${model.providerID}/${model.modelID}`))].sort().join(',');
+
+await test('a stale official model snapshot is refreshed through Codex once, then served from disk', async () => {
+  const stale = () => officialModelCache(2 * 60 * 60 * 1000, ['gpt-old']);
+  return await withCodexHome({ 'config.toml': 'model = "gpt-old"\n', 'models_cache.json': stale() }, async (home) => {
+    return await withFakeCodex(CATALOG_REFRESH_FAKE, async (rollout, dir, marker) => {
+      const listCalls = () => readMarkers(marker).filter((record) => record.kind === 'model/list');
+
+      // Sheet open on a stale snapshot: one native model/list, and Codex rewrites the cache. Create's
+      // revalidation then reads the refreshed file instead of starting a second app-server.
+      const adapter = new CodexAdapter();
+      const opened = await adapter.listModels();
+      const revalidated = await adapter.listModels();
+      const callsAfterCreate = listCalls().length;
+
+      // A host where Codex cannot refresh: the snapshot serves, and the next open inside the retry
+      // window does not start Codex again.
+      writeFileSync(join(home, 'models_cache.json'), stale());
+      writeFileSync(join(dir, 'refuse-model-list'), '');
+      const offline = new CodexAdapter();
+      const refused = await offline.listModels();
+      const reopened = await offline.listModels();
+      const callsAfterRefusal = listCalls().length;
+      rmSync(join(dir, 'refuse-model-list'));
+
+      // An attached OpenAI session asks its own app-server, unscoped, so Codex rewrites the shared
+      // snapshot rather than answering from a cacheless provider-scoped list.
+      writeFileSync(join(home, 'models_cache.json'), stale());
+      writeFileSync(rollout, JSON.stringify({
+        type: 'session_meta',
+        payload: { id: 'fake-thread', cwd: dir, model_provider: 'openai', originator: 'cosyncing' },
+      }) + '\n');
+      const conn = await new CodexAdapter({
+        resolveStoredCurrentModel: (info) => info.nativeId === 'fake-thread'
+          ? { providerID: 'openai', modelID: 'gpt-old' }
+          : undefined,
+      }).attach(Buffer.from(rollout, 'utf8').toString('base64url'), 'resume');
+      try {
+        const callsBeforeLive = listCalls().length;
+        const live = await conn.listModels!();
+        const liveCalls = listCalls().slice(callsBeforeLive);
+        const freshAfterLive = JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8')).models.length === 2;
+        return [
+          modelIDs(opened) === 'openai/gpt-new,openai/gpt-old' &&
+            modelIDs(revalidated) === modelIDs(opened) &&
+            callsAfterCreate === 1 &&
+            modelIDs(refused) === 'openai/gpt-old' &&
+            modelIDs(reopened) === 'openai/gpt-old' &&
+            callsAfterRefusal === 2 &&
+            conn.info.currentModel?.providerID === 'openai' &&
+            liveCalls.length === 1 &&
+            liveCalls[0]?.params?.modelProvider === undefined &&
+            modelIDs(live) === 'openai/gpt-new,openai/gpt-old' &&
+            freshAfterLive,
+          `opened=${modelIDs(opened)} revalidated=${modelIDs(revalidated)} callsAfterCreate=${callsAfterCreate} ` +
+            `refused=${modelIDs(refused)} reopened=${modelIDs(reopened)} callsAfterRefusal=${callsAfterRefusal} ` +
+            `current=${JSON.stringify(conn.info.currentModel)} live=${modelIDs(live)} liveCalls=${JSON.stringify(liveCalls)}`,
+        ];
+      } finally {
+        await conn.close().catch(() => {});
+      }
+    });
+  });
+});
+
+await test('a merged base catalog lists its native models as Default and never starts Codex for freshness', async () => {
+  return await withCodexHome(
+    {
+      'config.toml': 'model = "gpt-old"\nmodel_catalog_json = "merged.json"\n',
+      'vllm-hpc.config.toml': 'model = "qwen-fixture"\nmodel_provider = "vllm-hpc"\n',
+      'model-catalogs/vllm-hpc.json': JSON.stringify({ models: [catalogEntry('qwen-fixture')] }),
+      // The documented merge: native entries copied unchanged (gpt-new came with a later release than
+      // the cache), profile entries stamped with their own slug as reviewer, including one whose
+      // profile no longer exists.
+      'merged.json': JSON.stringify({
+        models: [
+          catalogEntry('gpt-new'),
+          catalogEntry('gpt-old'),
+          { ...catalogEntry('qwen-fixture'), auto_review_model_override: 'qwen-fixture' },
+          { ...catalogEntry('longcat-fixture'), auto_review_model_override: 'longcat-fixture' },
+        ],
+      }),
+      // Codex stops refreshing its own cache once a base catalog is set: this one stays frozen.
+      'models_cache.json': officialModelCache(60 * 24 * 60 * 60 * 1000, ['gpt-old'], '0.162.1'),
+    },
+    async () => {
+      return await withFakeCodex(CATALOG_REFRESH_FAKE, async (_rollout, _dir, marker) => {
+        const models = await new CodexAdapter().listModels();
+        const keys = [...new Set(models.map((model) => `${model.providerID}/${model.modelID}/${model.variant ?? ''}`))].sort();
+        const spawned = readMarkers(marker).filter((record) => record.kind === 'initialize').length;
+        return [
+          spawned === 0 &&
+            JSON.stringify(keys) === JSON.stringify(['openai/gpt-new/', 'openai/gpt-old/', 'vllm-hpc/qwen-fixture/vllm-hpc']),
+          `spawned=${spawned} keys=${JSON.stringify(keys)}`,
+        ];
       });
     },
   );

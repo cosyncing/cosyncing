@@ -134,6 +134,7 @@ export type { CodexRestartOptions } from './daemon-restart.ts';
 import {
   codexBaseHasCustomModelCatalog,
   codexModelCatalogSources,
+  codexOfficialModelCacheIsFresh,
   codexThreadConfigOverride,
   codexDefaultProvider,
   resolveCodexModelProvider,
@@ -298,6 +299,10 @@ export class CodexAdapter implements AgentBackend {
   private daemonListener: { socket: string; key: string; at: number; verdict: CodexRuntimeSocketListener } | undefined;
   /** The listener probe in flight, shared by every failed read that asks while it runs. */
   private daemonListenerProbe: { socket: string; key: string; verdict: Promise<CodexRuntimeSocketListener> } | undefined;
+  /** The stale-snapshot model refresh in flight, shared by every picker that opens while it runs. */
+  private modelCatalogRefresh: Promise<ModelOption[]> | undefined;
+  /** When the last stale-snapshot refresh started; the snapshot serves until the retry window passes. */
+  private modelCatalogRefreshAt = 0;
   /** Bumped each time the daemon answers, so a probe that started before an answer records nothing. */
   private daemonAnswers = 0;
   /** The last loaded-thread or activity read the daemon did not answer, against which socket file. */
@@ -481,10 +486,38 @@ export class CodexAdapter implements AgentBackend {
     // render the sheet and again to revalidate Create. Homes without a complete snapshot retain the
     // native model/list fallback below.
     const configured = codexConfiguredModelOptions(undefined, 'openai');
-    const hasDefaultSnapshot = codexBaseHasCustomModelCatalog()
+    const customBaseCatalog = codexBaseHasCustomModelCatalog();
+    const hasDefaultSnapshot = customBaseCatalog
       || codexModelCatalogSources().some((source) => !source.profile);
-    if (hasDefaultSnapshot && configured.length) return configured;
+    if (!hasDefaultSnapshot || !configured.length) return this.nativeModelOptions();
 
+    // The official snapshot is only as new as the last Codex process that refreshed it. A stale one
+    // is refreshed through model/list, which makes Codex fetch and rewrite it, so Create's
+    // revalidation reads the new file instead of starting a second app-server. A custom base catalog
+    // replaces that fetch entirely (Codex never refreshes the cache there), so asking would cost a
+    // spawn on every open for nothing. A refresh that fails or overruns serves the snapshot, and the
+    // snapshot also serves for a while after any attempt, so an offline host pays once, not per open.
+    if (
+      customBaseCatalog
+      || codexOfficialModelCacheIsFresh({ installedVersion: codexInstalledVersion() })
+      || Date.now() - this.modelCatalogRefreshAt < CODEX_MODEL_REFRESH_RETRY_MS
+    ) {
+      return configured;
+    }
+    if (!this.modelCatalogRefresh) {
+      this.modelCatalogRefreshAt = Date.now();
+      this.modelCatalogRefresh = this.nativeModelOptions(CODEX_STALE_MODEL_REFRESH_DEADLINE_MS)
+        .finally(() => { this.modelCatalogRefresh = undefined; });
+    }
+    try {
+      const refreshed = await this.modelCatalogRefresh;
+      return refreshed.length ? refreshed : configured;
+    } catch {
+      return configured;
+    }
+  }
+
+  private nativeModelOptions(deadlineMs?: number): Promise<ModelOption[]> {
     const cwd = homedir();
     return withCodexAppServerRpc(cwd, async (rpc) => {
       const [config, response] = await Promise.all([
@@ -499,7 +532,7 @@ export class CodexAdapter implements AgentBackend {
       ]);
       const provider = String(config?.config?.model_provider ?? 'openai');
       return codexConfiguredModelOptions(response, provider);
-    });
+    }, { deadlineMs });
   }
 
   async createSession(opts: {
@@ -2981,13 +3014,23 @@ export interface CodexDaemonHealth {
   detail: string;
 }
 
+/** A standalone install names its release in the executable path (`…/releases/<version>-<target>/bin/codex`). */
+function codexReleaseVersionFromPath(path: string): string | undefined {
+  return path.match(/[/\\]releases[/\\](\d+\.\d+\.\d+)(?:-[^/\\]+)?[/\\]bin[/\\]codex(?:\.exe)?$/)?.[1];
+}
+
+/** The installed release without running Codex; `undefined` for installs whose path names none (npm). */
+function codexInstalledVersion(bin: string | null = resolveBin('codex')): string | undefined {
+  if (!bin) return undefined;
+  try { return codexReleaseVersionFromPath(realpathSync(bin)); } catch { return undefined; }
+}
+
 /** Retain independently observed versions and orphan ownership when the control RPC stops answering. */
 export function inspectCodexDaemonHealth(): CodexDaemonHealth {
   const bin = resolveBin('codex');
   if (!bin) return { state: 'absent', detail: 'Codex CLI is not installed.' };
-  const versionFromPath = (path: string) => path.match(/[/\\]releases[/\\](\d+\.\d+\.\d+)(?:-[^/\\]+)?[/\\]bin[/\\]codex(?:\.exe)?$/)?.[1];
-  let installedVersion: string | undefined;
-  try { installedVersion = versionFromPath(realpathSync(bin)); } catch { /* process inspection reports the failure */ }
+  const versionFromPath = codexReleaseVersionFromPath;
+  const installedVersion = codexInstalledVersion(bin);
   const external = process.env.COSYNCING_CODEX_APP_SERVER_SOCK?.trim();
   if (external && resolve(external) !== resolve(DEFAULT_APP_SERVER_CONTROL_SOCK)) {
     return { state: 'unknown', installedVersion, detail: 'An external Codex app server is configured; cosyncing cannot recover its daemon.' };
@@ -3086,7 +3129,13 @@ export async function stopCodexDaemon(timeoutMs = 15_000): Promise<void> {
 }
 
 /** Spawn a short-lived `codex app-server --stdio`, run `fn` with an initialized RPC handle, then kill it. */
-async function withCodexAppServerRpc<T>(cwd: string, fn: (rpc: <R = any>(method: string, params: unknown, timeoutMs?: number) => Promise<R>, write: (obj: unknown) => void) => Promise<T>): Promise<T> {
+/** `deadlineMs` bounds the whole exchange, `initialize` included: at the deadline every pending
+ *  request fails and the process is killed, rather than outliving the caller that gave up on it. */
+async function withCodexAppServerRpc<T>(
+  cwd: string,
+  fn: (rpc: <R = any>(method: string, params: unknown, timeoutMs?: number) => Promise<R>, write: (obj: unknown) => void) => Promise<T>,
+  options: { deadlineMs?: number } = {},
+): Promise<T> {
   const bin = resolveBin('codex');
   if (!bin) throw new Error('Codex CLI is not available on PATH.');
   const proc = spawnCodex(bin, ['app-server', '--stdio'], {
@@ -3098,6 +3147,16 @@ async function withCodexAppServerRpc<T>(cwd: string, fn: (rpc: <R = any>(method:
   });
   const pending = new Map<string, PendingRpc>();
   let reqId = 0;
+  let expired = false;
+  const deadline = options.deadlineMs === undefined ? undefined : setTimeout(() => {
+    expired = true;
+    for (const p of pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error('codex app-server deadline exceeded'));
+    }
+    pending.clear();
+    try { proc.kill(); } catch { /* already closed */ }
+  }, options.deadlineMs);
   const write = (obj: unknown) => {
     proc.stdin.write(JSON.stringify(obj) + '\n');
     try {
@@ -3108,6 +3167,7 @@ async function withCodexAppServerRpc<T>(cwd: string, fn: (rpc: <R = any>(method:
   };
   const rpc = <T = any>(method: string, params: unknown, timeoutMs = 30000): Promise<T> => {
     const id = ++reqId;
+    if (expired) return Promise.reject(new Error('codex app-server deadline exceeded'));
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (pending.delete(String(id))) reject(new Error(`codex ${method} timed out`));
@@ -3152,6 +3212,7 @@ async function withCodexAppServerRpc<T>(cwd: string, fn: (rpc: <R = any>(method:
     write({ method: 'initialized', params: {} });
     return await fn(rpc, write);
   } finally {
+    if (deadline) clearTimeout(deadline);
     for (const p of pending.values()) clearTimeout(p.timer);
     pending.clear();
     try { proc.kill(); } catch { /* already closed */ }
@@ -4602,6 +4663,8 @@ class CodexResumeConnection implements SessionConnection {
   private daemonDisconnected = false;
   private reconnectFlight?: Promise<void>;
   private reqId = 0;
+  /** When this connection last asked Codex to refresh a stale official model snapshot. */
+  private modelCatalogRefreshAt = 0;
   private readonly pendingRpc = new Map<string, PendingRpc>();
   private readonly pendingApprovals = new Map<string, PendingApproval>();
   private readonly pendingQuestions = new Map<string, PendingQuestion>();
@@ -6688,8 +6751,17 @@ class CodexResumeConnection implements SessionConnection {
       source.providerID,
       source.profile,
       source.providerLabel,
-    ));
-    if (configured.length) return configured.slice(0, CODEX_MAX_MODEL_OPTIONS);
+    )).slice(0, CODEX_MAX_MODEL_OPTIONS);
+    // Only Codex's own OpenAI snapshot goes stale; profile and custom base catalogs are the user's
+    // files. This connection already has an app-server, so a stale snapshot costs Codex's fetch, not
+    // a spawn. The attempt window keeps a host that cannot refresh from fetching on every attach.
+    const refreshSnapshot = configured.length > 0
+      && providerID === 'openai'
+      && !profile
+      && !codexBaseHasCustomModelCatalog()
+      && !codexOfficialModelCacheIsFresh({ installedVersion: codexInstalledVersion() })
+      && Date.now() - this.modelCatalogRefreshAt >= CODEX_MODEL_REFRESH_RETRY_MS;
+    if (configured.length && !refreshSnapshot) return configured;
 
     // Scoped to the thread's own provider, so Codex is asked about that provider rather than the
     // default one. Measured on 0.172: a custom gateway still answers with the bundled catalog, so this
@@ -6697,24 +6769,29 @@ class CodexResumeConnection implements SessionConnection {
     // its params schema does not refuse unknown ones). Unscoped when the thread names no provider, and
     // when the provider is defined only in a profile overlay: an app-server that loaded the base
     // config alone does not know that name (the resume injected it for this thread only), so asking
-    // for it would just be refused.
-    const scope = current?.providerID?.trim() && resolveCodexModelProvider(providerID)?.source !== 'profile'
-      ? { modelProvider: providerID }
-      : {};
+    // for it would just be refused. A snapshot refresh is unscoped when OpenAI is the default
+    // provider: Codex serves a named provider from a cacheless manager, so only the unscoped list
+    // rewrites `models_cache.json` for every other picker.
+    const scope = (refreshSnapshot && codexDefaultProvider() === 'openai') || !current?.providerID?.trim()
+      || resolveCodexModelProvider(providerID)?.source === 'profile'
+      ? {}
+      : { modelProvider: providerID };
+    if (refreshSnapshot) this.modelCatalogRefreshAt = Date.now();
     try {
       const response = await this.rpc(
         'model/list',
         { limit: CODEX_MAX_MODEL_OPTIONS, includeHidden: false, ...scope },
-        10000,
+        refreshSnapshot ? CODEX_STALE_MODEL_REFRESH_DEADLINE_MS : 10000,
       );
-      return codexModelOptions(
+      const native = codexModelOptions(
         response,
         providerID,
         profile,
         profile ?? (providerID === 'openai' ? 'Default' : providerID),
       );
+      return native.length ? native : configured;
     } catch {
-      return [];
+      return configured;
     }
   }
 
@@ -8910,6 +8987,12 @@ function imageInputCount(content: unknown): number | undefined {
 }
 
 export const CODEX_MAX_MODEL_OPTIONS = 256;
+/** A stale-snapshot refresh is ~1.3 s at the median (spawn ~0.1 s, Codex's own fetch ~1.1 s); past
+ *  this the picker serves the snapshot instead of waiting. */
+const CODEX_STALE_MODEL_REFRESH_DEADLINE_MS = 5000;
+/** After a refresh attempt the snapshot serves for this long, so a host where Codex cannot refresh
+ *  (offline, signed out) pays for one attempt, not one per picker open. */
+const CODEX_MODEL_REFRESH_RETRY_MS = 5 * 60 * 1000;
 export const CODEX_MAX_REASONING_EFFORTS = 16;
 
 function codexModelOptions(

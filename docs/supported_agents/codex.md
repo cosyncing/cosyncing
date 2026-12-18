@@ -189,24 +189,34 @@ change the reviewer catalog already loaded by that process.
 Get the installed release's complete bundled catalog with
 `codex debug models --bundled`. Build a merged catalog from those entries,
 `~/.codex/models_cache.json` when available, and the profile catalogs you pass
-as arguments. Keep one entry per slug, with cached OpenAI entries taking
-precedence over bundled entries, and preserve their reviewer settings.
-Use distinct third-party slugs so they do not replace native models.
+as arguments. Keep one entry per slug and preserve the native entries' reviewer
+settings. Cached OpenAI entries take precedence over bundled entries only when
+the installed release wrote the cache. Once a merged base catalog is in place,
+Codex stops refreshing that cache, so on later runs the bundled entries are
+newer. Use distinct third-party slugs so they do not replace native models.
 
 For example, after setting the profile overrides in step 3:
 
 ```sh
 codex_config_home="${CODEX_HOME:-$HOME/.codex}"
+codex_version="$(codex --version | awk '{print $NF}')"
 codex debug models --bundled > "$codex_config_home/bundled-models.json"
-python3 - "$codex_config_home/bundled-models.json" "$codex_config_home/merged-models.json" \
+python3 - "$codex_version" "$codex_config_home/bundled-models.json" \
+  "$codex_config_home/merged-models.json" \
   "$codex_config_home/my-profile-models.json" <<'PYTHON'
 import json
 import sys
 from pathlib import Path
 
-bundled, output, *profiles = map(Path, sys.argv[1:])
+version = sys.argv[1]
+bundled, output, *profiles = map(Path, sys.argv[2:])
+cache = bundled.parent / 'models_cache.json'
+cached = json.loads(cache.read_text()) if cache.exists() else {}
+# Later sources win. A cache from an older release must not replace this
+# release's bundled entries; its extra slugs are still kept.
+sources = [bundled, cache] if cached.get('client_version') == version else [cache, bundled]
 models = {}
-for source in (bundled, bundled.parent / 'models_cache.json'):
+for source in sources:
     if source.exists():
         for entry in json.loads(source.read_text())['models']:
             models[entry['slug']] = entry
@@ -220,7 +230,13 @@ for source in profiles:
         if slug in models and models[slug] != entry:
             raise SystemExit(f'Conflicting profile entries for {slug}; use distinct slugs.')
         models[slug] = entry
-output.write_text(json.dumps({'models': list(models.values())}, indent=2) + '\n')
+
+def rank(entry):
+    # Native entries first, in Codex's picker order; profile entries keep theirs.
+    if entry['slug'] in native_slugs:
+        return (0, entry.get('priority', 0))
+    return (1, 0)
+output.write_text(json.dumps({'models': sorted(models.values(), key=rank)}, indent=2) + '\n')
 print(f'Wrote {len(models)} models to {output}')
 PYTHON
 ```
@@ -229,6 +245,12 @@ Add more profile catalog paths to the command when needed. The script writes
 the merged catalog; it keeps native entries with bundled/cached slugs and adds
 own-slug reviewer overrides to the other entries. Keep the overrides in each
 profile catalog too, as in step 3.
+
+Run the script again after each Codex update, then restart the daemon as in
+step 5. With the merged catalog in place, a new OpenAI model reaches the
+Codex picker, and the app's Default model group, only through the regenerated
+catalog. The app lists the catalog's native entries under Default and each
+profile's models under that profile.
 
 Set the generated `merged-models.json` path at the top level of the base
 configuration, **before any `[model_providers.…]` table**. Replace
