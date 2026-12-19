@@ -5,44 +5,34 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-0.12.0 changes only the Server. The app is the same as 0.11.0 apart from its
-version number, so updating it is optional. Update the Server with
-`cosy update`; the web client ships with the Server and always matches it.
+0.12.1 is a bug-fix release. One of its fixes needs the new app as well as the
+new Server: a session you started on one device now opens in Drive on your
+other devices. The others are in the Server. Update the app on each device,
+and update the Server with `cosy update`. The web client ships with the Server
+and always matches it.
 
 The broker contract revision stays at 35, the minimum accepted client revision
-stays at 17, and Bun stays at 1.4.3. A 0.11.0 client drives a 0.12.0 Server
-unchanged. For desktops placed by the all-in-one installer, `cosy update`
-updates the app too.
+stays at 17, and Bun stays at 1.4.3. A 0.12.0 client drives a 0.12.1 Server
+unchanged, but it still shows such a session as Observing. For desktops placed
+by the all-in-one installer, `cosy update` updates the app too.
 
-## What's changed in 0.12.0
+## What's changed in 0.12.1
 
-- Updates no longer fail after 30 seconds on a slow link. A download now stops
-  only after 60 seconds without data, or after 15 minutes in all, including
-  updates started from the app. A failed download names each host it tried and
-  what happened there, and says how to use a proxy when the network failed.
-- On Windows, cosyncing's own downloads use the system proxy when no proxy
-  variable is set: `cosy update`, the update check, updates from the app and
-  the desktop updater.
-- `cosy update` prints everything in the language you chose in setup.
-- A Claude Code subagent that its session resumes with `SendMessage` now shows
-  as running in the session's activity band until that round reports back, and
-  a running background subagent or workflow stays in the band when the turn
-  ends.
-- Agent fixes:
-  - With OpenCode 2, a subagent's permission and question requests appear on
-    its parent session.
-  - `/goal <objective>` in a Kimi Code session sets the goal.
-  - Kilo Code sessions listed by Kilo's server, and their forks, show their
-    model.
-  - A large file sent to a DeepSeek Harness 0.2 host over a slow link no
-    longer fails after 30 seconds.
-  - A driven Grok Build session refuses an image when that Grok does not take
-    images, instead of sending it.
-  - On Reasonix 1.25.2, a custom command or MCP prompt no longer stops Drive.
-  - Antigravity shows each model call's tokens, and a turn that could not
-    reach the model shows as failed.
+- A session you started from cosyncing on one device now opens in Drive on
+  your other devices too, even after it has sat idle with nobody driving it.
+  It used to read "Observing" on every device except the one that started it.
+  Handing the session to a terminal still stops this on all devices, and Stop
+  driving on a device keeps that device in Observe.
+- The Codex model picker lists models OpenAI has released since Codex last
+  refreshed its model list. You no longer need to start a session first to
+  make new models appear.
+- In a Claude Code session started or continued from cosyncing, a skill the
+  agent loads no longer shows its instructions as a message you sent.
+- In WSL, a terminal `opencode` routed to a Windows OpenCode server opens the
+  right folder. Setup no longer refuses to run when that routing script was
+  edited by hand; it leaves the script alone and says so.
 
-For the full list, see the [0.12.0 changelog](../CHANGELOG.md#0120--2026-12-16).
+For the full list, see the [0.12.1 changelog](../CHANGELOG.md#0121--2026-12-19).
 
 ## Downloads
 
