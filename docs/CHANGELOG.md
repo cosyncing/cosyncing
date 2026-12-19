@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.12.1 — 2026-12-19
+
 ### Fixed
 
 - In WSL, a terminal `opencode` routed to a Windows OpenCode server now gives
