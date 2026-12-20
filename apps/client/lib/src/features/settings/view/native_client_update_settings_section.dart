@@ -1,8 +1,5 @@
-import 'dart:async';
-
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
-import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
 import 'package:cosyncing_client/src/platform/update/android_update_operation.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
@@ -158,19 +155,7 @@ class _DesktopUpdateRow extends ConsumerWidget {
               },
               child: Text(l10n.updatesUpdateApp),
             )
-          : TextButton(
-              key: const Key('settings-native-client-update-check'),
-              onPressed: () => unawaited(
-                ref
-                    .read(desktopClientUpdateControllerProvider.notifier)
-                    .check(),
-              ),
-              child: Text(
-                state?.status == DesktopClientUpdateStatus.failed
-                    ? l10n.retry
-                    : l10n.updatesCheckAgain,
-              ),
-            ),
+          : null,
     );
   }
 }
@@ -257,19 +242,7 @@ class _AndroidUpdateRow extends ConsumerWidget {
                     : l10n.updatesUpdateApp,
               ),
             )
-          : TextButton(
-              key: const Key('settings-native-client-update-check'),
-              onPressed: () => unawaited(
-                ref
-                    .read(androidClientUpdateControllerProvider.notifier)
-                    .check(),
-              ),
-              child: Text(
-                status == AndroidClientUpdateStatus.failed
-                    ? l10n.retry
-                    : l10n.updatesCheckAgain,
-              ),
-            ),
+          : null,
     );
   }
 }
@@ -286,13 +259,15 @@ class _UpdateSectionShell extends StatelessWidget {
   final String installedVersion;
   final String statusText;
   final bool checking;
-  final Widget trailing;
+
+  /// The app's own action. Checking is the Updates page's single refresh.
+  final Widget? trailing;
   final double? progress;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final action = checking ? const SizedBox.shrink() : trailing;
+    final action = checking ? null : trailing;
     final details = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -308,9 +283,8 @@ class _UpdateSectionShell extends StatelessWidget {
           ),
       ],
     );
-    return SettingsSection(
+    return KeyedSubtree(
       key: const Key('settings-native-client-update-section'),
-      title: l10n.settingsAndroidAppUpdatesSection,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final compact =
@@ -343,8 +317,10 @@ class _UpdateSectionShell extends StatelessWidget {
                   Expanded(child: details),
                 ],
               ),
-              const SizedBox(height: 12),
-              Align(alignment: AlignmentDirectional.centerEnd, child: action),
+              if (action != null) ...[
+                const SizedBox(height: 12),
+                Align(alignment: AlignmentDirectional.centerEnd, child: action),
+              ],
             ],
           );
         },

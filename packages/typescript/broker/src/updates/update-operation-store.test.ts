@@ -15,8 +15,8 @@ import type { UpdateComponent, UpdateJob, UpdatePlan } from '@cosyncing/protocol
 import { UpdateOperationStore, type StoredUpdatePlan, type UpdatePrincipalRef } from './update-operation-store.ts';
 
 const OWNER = { kind: 'owner' as const, id: 'owner' };
-const PEER = { kind: 'peer' as const, id: 'peer-phone' };
-const OTHER_PEER = { kind: 'peer' as const, id: 'peer-laptop' };
+const PEER = { kind: 'peer' as const, authGeneration: 1, id: 'peer-phone' };
+const OTHER_PEER = { kind: 'peer' as const, authGeneration: 1, id: 'peer-laptop' };
 
 function plan(overrides: Partial<UpdatePlan> = {}): UpdatePlan {
   return {
@@ -171,6 +171,14 @@ test('an idempotency key is scoped to its principal and installation', () => {
   // Same string, different device: the peer never saw the owner's review, so it must
   // not inherit the owner's operation -- and it must not be told a conflict either.
   expect(asPeer.status).toBe('in-progress');
+
+  const paired = store();
+  const job = submitted(paired, 'same-key', PEER);
+  const replacement = { ...PEER, authGeneration: 3 };
+  const lookup = { planId: job.planId, idempotencyKey: 'same-key', principal: replacement,
+    installationId: 'inst-a', installationGeneration: 1 };
+  expect(paired.lookupSubmission(lookup).status).toBe('none');
+  expect(rejection(paired, lookup)).toBe('principal-mismatch');
 });
 
 test('reusing a key for different reviewed content is a conflict, not a silent substitution', () => {
@@ -236,7 +244,7 @@ function ready(store: UpdateOperationStore, jobId: string): string {
   return jobId;
 }
 
-test('a second device with the same update grant can neither commit nor cancel the job', () => {
+test('a second paired device can neither commit nor cancel the job', () => {
   const opened = store();
   const job = ready(opened, submitted(opened, 'key-owned-by-peer', PEER).jobId);
 
@@ -261,8 +269,7 @@ test('a second device with the same update grant can neither commit nor cancel t
 test('the owner credential stops a peer job, and the host settles one whose record is gone', () => {
   const opened = store();
   const job = ready(opened, submitted(opened, 'key-owned-by-peer', PEER).jobId);
-  // The owner owns the grant store and the terminal this service runs from, so an owner who
-  // can read the job can also stop it. That is a different rank from another peer's grant.
+  // The owner may cancel an outstanding device job even after unpairing it.
   expect(opened.cancel(job, OWNER).ok).toBe(true);
 
   const orphan = ready(opened, submitted(opened, 'key-orphan', PEER).jobId);

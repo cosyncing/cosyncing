@@ -28,6 +28,9 @@ enum ConnectionFailureKind {
 
   /// The server took the connection but sent nothing back in time.
   noAnswer,
+
+  /// The server responded, but its local profile could not be saved.
+  saveFailed,
 }
 
 /// Immutable state for the broker connection flow.
@@ -37,6 +40,7 @@ class ConnectionStateModel {
     this.status = ConnectionStatus.idle,
     this.brokerUrl,
     this.machine,
+    this.groupedServer,
     this.failureKind,
     String? technicalDetail,
   }) : technicalDetail = boundedTechnicalDetail(technicalDetail);
@@ -50,6 +54,9 @@ class ConnectionStateModel {
   /// The machine name from a successful health probe.
   final String? machine;
 
+  /// Saved server reused when the entered address is an alternate route.
+  final String? groupedServer;
+
   /// Typed failure used to choose localized primary copy.
   final ConnectionFailureKind? failureKind;
 
@@ -61,6 +68,7 @@ class ConnectionStateModel {
     ConnectionStatus? status,
     Uri? brokerUrl,
     String? machine,
+    String? groupedServer,
     ConnectionFailureKind? failureKind,
     String? technicalDetail,
   }) {
@@ -68,6 +76,7 @@ class ConnectionStateModel {
       status: status ?? this.status,
       brokerUrl: brokerUrl ?? this.brokerUrl,
       machine: machine ?? this.machine,
+      groupedServer: groupedServer ?? this.groupedServer,
       failureKind: failureKind ?? this.failureKind,
       technicalDetail: technicalDetail ?? this.technicalDetail,
     );

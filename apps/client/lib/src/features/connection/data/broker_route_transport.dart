@@ -204,28 +204,31 @@ final class BrokerRouteTransport {
         },
         onError: (error, handler) {
           finish(error.requestOptions);
-          if (usable() &&
-              error.response?.statusCode == 401 &&
-              error.requestOptions.headers.keys.any(
-                (key) => {
-                  'x-cosyncing-token',
-                  'x-cosyncing-peer-token',
-                  'authorization',
-                }.contains(key.toLowerCase()),
-              )) {
+          if (usable() && error.response?.statusCode == 401) {
+            final credentialed = error.requestOptions.headers.keys.any(
+              (key) => {
+                'x-cosyncing-token',
+                'x-cosyncing-peer-token',
+                'authorization',
+              }.contains(key.toLowerCase()),
+            );
             // A scoped owner API can refuse a request while the credential
             // remains valid. Let the gate confirm it through broker health.
             // Peer revocation and authenticated readiness refusals invalidate
             // every route immediately, before any fallback can send secrets.
-            if (error.requestOptions.headers.keys.any(
-                  (key) => key.toLowerCase() == 'x-cosyncing-peer-token',
-                ) ||
-                {
-                  '/api/broker/health',
-                  '/api/connection/check',
-                }.contains(error.requestOptions.uri.path)) {
+            if (credentialed &&
+                (error.requestOptions.headers.keys.any(
+                      (key) => key.toLowerCase() == 'x-cosyncing-peer-token',
+                    ) ||
+                    {
+                      '/api/broker/health',
+                      '/api/connection/check',
+                    }.contains(error.requestOptions.uri.path))) {
               onAuthorizationRefused?.call();
             }
+            // A refused request without a credential means the server now
+            // requires one. The gate's probe asks for it, so the access
+            // prompt is the way to enter a newly required token.
             onUnauthorized?.call();
           }
           handler.next(error);

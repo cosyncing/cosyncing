@@ -12,7 +12,6 @@ import { UPDATE_MANAGEMENT_CONTRACT_VERSION, type UpdateBusyState, type UpdateIn
 import type { BrokerServiceBoundary } from '../runtime/service-boundary.ts';
 import { inspectInstallState } from '../installation/install-state.ts';
 import { handoffBrokerUpdate, type BrokerUpdateChecker, type BrokerUpdateLaunchDecision } from './broker-update.ts';
-import { openUpdateGrantStore, type UpdateGrantStore } from '../security/update-grants.ts';
 import { inspectDesktopClient, type DesktopClientContext } from './desktop-client.ts';
 import {
   defaultManifestUrl,
@@ -29,7 +28,6 @@ import type { BuildInfo } from '../runtime/build-info.ts';
 export interface UpdateManagementHost {
   dependencies: UpdateManagementDependencies;
   store: UpdateOperationStore;
-  grants: UpdateGrantStore;
 }
 
 /** Stable per-home identity for a run with no committed receipt, so authority still binds to something. */
@@ -154,6 +152,7 @@ const UNKNOWN_BUSY: () => UpdateBusyState = () => ({
 });
 
 export function openUpdateManagementHost(options: {
+  isPeerActive: UpdateManagementDependencies['isPeerActive'];
   home: string;
   buildInfo: BuildInfo;
   manifestUrl?: string;
@@ -204,11 +203,6 @@ export function openUpdateManagementHost(options: {
     };
   };
   const store = new UpdateOperationStore(join(options.home, 'updates'));
-  const grants = openUpdateGrantStore({
-    home: options.home,
-    installationId: () => readInstallation().installationId,
-    ...(options.now ? { now: options.now } : {}),
-  });
   // One reader, two places. The inventory reports what the host is doing, and the planner
   // decides whether restarting it has to be acknowledged -- so the same reading has to reach
   // both. A host that never reports its state is indistinguishable from one that proved
@@ -219,8 +213,6 @@ export function openUpdateManagementHost(options: {
     ?? (options.updater === undefined || !options.updater.service.managed
       || !QUALIFIED_BROKER_UPDATE_PROVIDERS.includes(options.updater.service.provider)
       ? undefined : hostHandoff(options.updater, options.home, options.buildInfo));
-  // Grants and reviews use the same live installation identity. The store refuses old
-  // authority and binds newly issued grants to the receipt the host is currently serving.
   const dependencies: UpdateManagementDependencies = {
     installation: () => {
       const { installationId: id, installationGeneration: generation } = readInstallation();
@@ -228,7 +220,7 @@ export function openUpdateManagementHost(options: {
     },
     buildInfo: options.buildInfo,
     store,
-    grants,
+    isPeerActive: options.isPeerActive,
     observe: () => observeComponents(options.home, options.buildInfo, readInstallation().committed),
     busy,
     environment: () => ({ busyState: busy().state }),
@@ -244,7 +236,7 @@ export function openUpdateManagementHost(options: {
     ...(handoff === undefined ? {} : { handoff }),
     ...(options.now === undefined ? {} : { now: options.now }),
   };
-  return { dependencies, store, grants };
+  return { dependencies, store };
 }
 
 /**

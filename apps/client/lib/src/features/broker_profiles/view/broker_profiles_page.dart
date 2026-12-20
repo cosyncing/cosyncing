@@ -256,6 +256,20 @@ class _ProfileRow extends ConsumerWidget {
     final activeAddress = routeStatus?.server.addresses
         .where((address) => address.id == routeStatus.activeRouteId)
         .firstOrNull;
+    final addressCount = routeStatus?.server.addresses.length ?? 0;
+    // The user's name for the address in use, beside the origin it reaches.
+    final activeLabel = activeAddress?.label.trim();
+    final activeOrigin = activeAddress?.origin.origin;
+    final addressText = activeOrigin == null
+        ? profile.displayAddress
+        : activeLabel == null ||
+              activeLabel.isEmpty ||
+              activeLabel == activeOrigin ||
+              activeLabel == activeAddress?.origin.host
+        ? activeOrigin
+        : '$activeLabel · $activeOrigin';
+    final latency =
+        routeStatus?.observations[activeAddress?.id]?.medianMilliseconds;
     final observation = ref
         .watch(savedServerUpdateObservationsProvider)
         .where(
@@ -275,109 +289,196 @@ class _ProfileRow extends ConsumerWidget {
         borderRadius: BorderRadius.circular(tokens.radiusMd),
       ),
     );
-    return Padding(
-      key: Key('broker-profile-row-$id'),
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          StrokeIcon(
-            StrokeGlyph.monitor,
-            color: isActive ? tokens.textPrimary : tokens.textTertiary,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _ProfileAddressLink(
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => BrokerAddressesPage(profile: profile),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    profile.displayName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: tokens.textPrimary,
-                      fontWeight: isActive ? FontWeight.w700 : null,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  if (profile.credentialKey != null)
-                    Text(
-                      brokerCredentialKindForKey(profile.credentialKey!) ==
-                              BrokerCredentialKind.peerToken
-                          ? l10n.routesAccessPeer
-                          : l10n.routesAccessOwner,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  Text(
-                    activeAddress?.label ?? profile.displayAddress,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: tokens.textTertiary,
-                    ),
-                  ),
-                  Text(
-                    observation?.inventory?.broker.running.version ??
-                        l10n.updatesUnknown,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
+    final details = Row(
+      children: [
+        StrokeIcon(
+          StrokeGlyph.monitor,
+          color: isActive ? tokens.textPrimary : tokens.textTertiary,
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: _ProfileAddressLink(
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => BrokerAddressesPage(profile: profile),
               ),
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Text(
+                      profile.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: tokens.textPrimary,
+                        fontWeight: isActive ? FontWeight.w700 : null,
+                      ),
+                    ),
+                    if (profile.credentialKey != null)
+                      Text(
+                        brokerCredentialKindForKey(profile.credentialKey!) ==
+                                BrokerCredentialKind.peerToken
+                            ? l10n.routesAccessPeer
+                            : l10n.routesAccessOwner,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  addressText,
+                  key: Key('broker-profile-address-$id'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: tokens.textTertiary,
+                  ),
+                ),
+                if (addressCount > 1) ...[
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      MetadataChip(
+                        label: '${l10n.routesTitle} · $addressCount',
+                      ),
+                      if (latency != null)
+                        MetadataChip(
+                          label: l10n.routesLatency(
+                            latency < 1 ? '<1' : latency.round().toString(),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                if (observation?.inventory?.broker.running.version
+                    case final version?) ...[
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        l10n.settingsBrokerVersionTitle(version),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.textSecondary,
+                        ),
+                      ),
+                      if (observation!.available)
+                        StatusPill(
+                          key: Key('broker-profile-update-available-$id'),
+                          label: l10n.updatesAvailableBadge,
+                          color: tokens.accent,
+                          dense: true,
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
           ),
-          const SizedBox(width: 8),
-          if (isActive)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.check, size: 16, color: tokens.textSecondary),
-                  const SizedBox(width: 4),
-                  Text(
+        ),
+      ],
+    );
+    final selection = isActive
+        ? Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.check, size: 16, color: tokens.textSecondary),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
                     l10n.brokerProfileActive,
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: tokens.textSecondary,
                     ),
                   ),
-                ],
-              ),
-            )
-          else
-            TextButton(
-              key: Key('broker-profile-activate-$id'),
-              onPressed: onActivate,
-              child: Text(l10n.brokerProfileUse),
+                ),
+              ],
             ),
-          IconButton(
-            key: Key('broker-profile-updates-$id'),
-            style: iconStyle,
-            icon: const Icon(Icons.system_update_alt, size: 18),
-            onPressed: () => context.push(
-              '$updatesRoute?server=${Uri.encodeQueryComponent(profile.id)}',
-            ),
-            tooltip: l10n.updatesTitle,
+          )
+        : TextButton(
+            key: Key('broker-profile-activate-$id'),
+            onPressed: onActivate,
+            child: Text(l10n.brokerProfileUse),
+          );
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          key: Key('broker-profile-updates-$id'),
+          style: iconStyle,
+          icon: const Icon(Icons.system_update_alt, size: 18),
+          onPressed: () => context.push(
+            '$updatesRoute?server=${Uri.encodeQueryComponent(profile.id)}',
           ),
-          IconButton(
-            key: Key('broker-profile-edit-$id'),
-            style: iconStyle,
-            icon: const Icon(Icons.edit_outlined, size: 18),
-            onPressed: onEdit,
-            tooltip: l10n.brokerProfileEditTooltip,
-          ),
-          IconButton(
-            key: Key('broker-profile-delete-$id'),
-            style: iconStyle,
-            icon: const Icon(Icons.delete_outline, size: 18),
-            onPressed: onDelete,
-            tooltip: l10n.brokerProfileDeleteTooltip,
-          ),
-        ],
+          tooltip: l10n.updatesTitle,
+        ),
+        IconButton(
+          key: Key('broker-profile-edit-$id'),
+          style: iconStyle,
+          icon: const Icon(Icons.edit_outlined, size: 18),
+          onPressed: onEdit,
+          tooltip: l10n.brokerProfileEditTooltip,
+        ),
+        IconButton(
+          key: Key('broker-profile-delete-$id'),
+          style: iconStyle,
+          icon: const Icon(Icons.delete_outline, size: 18),
+          onPressed: onDelete,
+          tooltip: l10n.brokerProfileDeleteTooltip,
+        ),
+      ],
+    );
+    return Padding(
+      key: Key('broker-profile-row-$id'),
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Keep the entire row of controls out of the address's width on
+          // phones and at larger text scales.
+          final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          if (constraints.maxWidth < 480 * scale.clamp(1.0, 2.0)) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                details,
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: selection,
+                      ),
+                    ),
+                    actions,
+                  ],
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: details),
+              const SizedBox(width: 8),
+              selection,
+              actions,
+            ],
+          );
+        },
       ),
     );
   }
@@ -415,6 +516,7 @@ class _ProfileAddressLinkState extends State<_ProfileAddressLink> {
     },
     child: Semantics(
       button: true,
+      hint: AppLocalizations.of(context).routesManage,
       onTap: widget.onTap,
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -427,7 +529,20 @@ class _ProfileAddressLinkState extends State<_ProfileAddressLink> {
           borderRadius: BorderRadius.circular(context.tokens.radiusSm),
         ),
         child: SelectionArea(
-          child: SelectableTapRegion(onTap: widget.onTap, child: widget.child),
+          child: SelectableTapRegion(
+            onTap: widget.onTap,
+            child: Row(
+              children: [
+                Expanded(child: widget.child),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.chevron_right,
+                  size: 16,
+                  color: context.tokens.textTertiary,
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     ),

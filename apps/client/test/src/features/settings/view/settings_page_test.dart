@@ -262,13 +262,7 @@ void main() {
         buildSubject(home: const BrokerDevicesSettingsPage()),
       );
 
-      expect(
-        find.text(
-          'Connect to a server first, then add a token for a remote '
-          'server here.',
-        ),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('servers-add')), findsOneWidget);
       expect(
         find.byKey(const Key('settings-broker-token-field')),
         findsNothing,
@@ -622,11 +616,7 @@ void main() {
       },
     );
 
-    // A loopback broker still requires a token once one is provisioned, so it
-    // gets the same credential controls as any other host. Previously this
-    // surface replaced them with a "no token required" hint, which left the
-    // user unable to authenticate against their own local broker.
-    testWidgets('offers token controls when active profile is loopback', (
+    testWidgets('loopback management has no permanent token form', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -643,7 +633,7 @@ void main() {
 
       expect(
         find.byKey(const Key('settings-broker-token-field')),
-        findsOneWidget,
+        findsNothing,
       );
     });
 
@@ -999,6 +989,9 @@ void main() {
       await tester.pumpWidget(
         buildSubject(
           home: const BrokerDevicesSettingsPage(),
+          gateState: const BrokerGateState.unauthorized(
+            credentialIssue: BrokerGateCredentialIssue.missing,
+          ),
           activeProfile: BrokerProfile(
             id: profileId,
             displayName: 'remote',
@@ -1007,18 +1000,20 @@ void main() {
           ),
         ),
       );
-
+      await tester.pumpAndSettle();
       await tester.enterText(
-        find.byKey(const Key('settings-broker-token-field')),
+        find.byKey(const Key('broker-gate-token-field')),
         token,
       );
-      await tester.ensureVisible(find.byKey(const Key('settings-save-token')));
+      await tester.ensureVisible(
+        find.byKey(const Key('broker-gate-save-token')),
+      );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('settings-save-token')));
+      await tester.tap(find.byKey(const Key('broker-gate-save-token')));
       await tester.pumpAndSettle();
 
       expect(await store.readBrokerToken('broker-token:$profileId'), token);
-      expect(find.text('Token saved.'), findsOneWidget);
+      expect(find.text(token), findsNothing);
     });
 
     // N3b central review round 3: a persisted token is durable, so leaving it
@@ -1048,11 +1043,15 @@ void main() {
       await tester.pumpWidget(
         buildSubject(
           home: const BrokerDevicesSettingsPage(),
+          gateState: const BrokerGateState.unauthorized(
+            credentialIssue: BrokerGateCredentialIssue.missing,
+          ),
           activeProfile: profile,
         ),
       );
+      await tester.pumpAndSettle();
       await tester.enterText(
-        find.byKey(const Key('settings-broker-token-field')),
+        find.byKey(const Key('broker-gate-token-field')),
         token,
       );
       expect(
@@ -1062,9 +1061,11 @@ void main() {
       );
 
       hints = 0;
-      await tester.ensureVisible(find.byKey(const Key('settings-save-token')));
+      await tester.ensureVisible(
+        find.byKey(const Key('broker-gate-save-token')),
+      );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('settings-save-token')));
+      await tester.tap(find.byKey(const Key('broker-gate-save-token')));
       await tester.pumpAndSettle();
 
       expect(
@@ -1107,14 +1108,20 @@ void main() {
       await tester.pumpWidget(
         buildSubject(
           home: const BrokerDevicesSettingsPage(),
+          gateState: const BrokerGateState.unauthorized(
+            credentialIssue: BrokerGateCredentialIssue.missing,
+          ),
           activeProfile: profile,
         ),
       );
-      const field = Key('settings-broker-token-field');
-      await tester.enterText(find.byKey(field), 'first-token');
-      await tester.ensureVisible(find.byKey(const Key('settings-save-token')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('settings-save-token')));
+      const field = Key('broker-gate-token-field');
+      await tester.enterText(find.byKey(field), 'first-token');
+      await tester.ensureVisible(
+        find.byKey(const Key('broker-gate-save-token')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('broker-gate-save-token')));
       await tester.pump();
 
       // The user keeps typing while the write is still in flight.
@@ -1163,16 +1170,22 @@ void main() {
       await tester.pumpWidget(
         buildSubject(
           home: const BrokerDevicesSettingsPage(),
+          gateState: const BrokerGateState.unauthorized(
+            credentialIssue: BrokerGateCredentialIssue.missing,
+          ),
           activeProfile: profile,
         ),
       );
+      await tester.pumpAndSettle();
       await tester.enterText(
-        find.byKey(const Key('settings-broker-token-field')),
+        find.byKey(const Key('broker-gate-token-field')),
         'not-actually-saved',
       );
-      await tester.ensureVisible(find.byKey(const Key('settings-save-token')));
+      await tester.ensureVisible(
+        find.byKey(const Key('broker-gate-save-token')),
+      );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('settings-save-token')));
+      await tester.tap(find.byKey(const Key('broker-gate-save-token')));
       await tester.pumpAndSettle();
 
       expect(
@@ -1184,65 +1197,6 @@ void main() {
         await registry.prepare(),
         isFalse,
         reason: 'an unpersisted token still defers the handoff',
-      );
-    });
-
-    testWidgets('outer Servers action removes a stored credential', (
-      tester,
-    ) async {
-      const profileId = 'https://broker.example.com:9443';
-      const token = 'stored-token';
-      const credentialKey = 'broker-token:$profileId';
-      await store.writeBrokerToken(credentialKey, token);
-      await repository.save(
-        BrokerProfile(
-          id: profileId,
-          displayName: 'remote',
-          baseUri: Uri.parse(profileId),
-          createdAt: DateTime(2026),
-          credentialKey: credentialKey,
-        ),
-      );
-
-      await tester.pumpWidget(
-        buildSubject(
-          home: const BrokerDevicesSettingsPage(),
-          activeProfile: BrokerProfile(
-            id: profileId,
-            displayName: 'remote',
-            baseUri: Uri.parse(profileId),
-            createdAt: DateTime(2026),
-            credentialKey: credentialKey,
-          ),
-        ),
-      );
-
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('servers-remove-credential')),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.byKey(const Key('servers-remove-credential')));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('Sign out'),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(await store.readBrokerToken(credentialKey), isNull);
-      expect(
-        find.text('Signed out. Server credentials were removed.'),
-        findsOneWidget,
-      );
-      expect(
-        find.widgetWithText(
-          SelectableText,
-          'Signed out. Server credentials were removed.',
-        ),
-        findsOneWidget,
       );
     });
 
@@ -1264,7 +1218,8 @@ void main() {
         find.byKey(const Key('broker-gate-credential-missing')),
         findsNothing,
       );
-      expect(find.text('Server credentials'), findsOneWidget);
+      expect(find.text('Server credentials'), findsNothing);
+      expect(find.text('Sign out'), findsNothing);
     });
 
     testWidgets('gate reports an offline broker without asking for a token', (
@@ -1303,92 +1258,6 @@ void main() {
       );
       expect(find.byKey(const Key('broker-gate-pair-device')), findsOneWidget);
     });
-
-    testWidgets('sign out is cancellable and retains credentials', (
-      tester,
-    ) async {
-      const profileId = 'https://broker.example.com:9443';
-      const credentialKey = 'broker-token:$profileId';
-      await store.writeBrokerToken(credentialKey, 'stored-token');
-      final profile = BrokerProfile(
-        id: profileId,
-        displayName: 'remote',
-        baseUri: Uri.parse(profileId),
-        createdAt: DateTime(2026),
-        credentialKey: credentialKey,
-      );
-      await repository.save(profile);
-
-      await tester.pumpWidget(
-        buildSubject(
-          home: const BrokerDevicesSettingsPage(),
-          activeProfile: profile,
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('servers-remove-credential')),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('servers-remove-credential')));
-      await tester.pumpAndSettle();
-      expect(find.text('Sign out of this server?'), findsOneWidget);
-
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-
-      // Retention is deliberate: nothing is cleared without confirmation.
-      expect(await store.readBrokerToken(credentialKey), 'stored-token');
-    });
-
-    testWidgets('confirmed sign out clears the stored credential', (
-      tester,
-    ) async {
-      const profileId = 'https://broker.example.com:9443';
-      const credentialKey = 'broker-token:$profileId';
-      await store.writeBrokerToken(credentialKey, 'stored-token');
-      final profile = BrokerProfile(
-        id: profileId,
-        displayName: 'remote',
-        baseUri: Uri.parse(profileId),
-        createdAt: DateTime(2026),
-        credentialKey: credentialKey,
-      );
-      await repository.save(profile);
-
-      await tester.pumpWidget(
-        buildSubject(
-          home: const BrokerDevicesSettingsPage(),
-          activeProfile: profile,
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('servers-remove-credential')),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('servers-remove-credential')));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('Sign out'),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(await store.readBrokerToken(credentialKey), isNull);
-      expect(
-        (await repository.getById(profileId))?.credentialKey,
-        isNull,
-      );
-    });
   });
 }
 
@@ -1399,6 +1268,9 @@ class _StubGateController extends BrokerGateController {
 
   @override
   Future<BrokerGateState> build() async => result;
+
+  @override
+  Future<void> refresh() async {}
 }
 
 final class _MemoryAttentionFeedSettingsStore

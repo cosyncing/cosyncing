@@ -48,7 +48,6 @@ class UpdateServerRow {
     this.check,
     this.error,
     this.lastSeen,
-    this.grants,
     this.history = const [],
   });
   final BrokerProfile profile;
@@ -56,7 +55,6 @@ class UpdateServerRow {
   final BrokerUpdateCheck? check;
   final String? error;
   final DateTime? lastSeen;
-  final BrokerUpdateGrants? grants;
   final List<BrokerUpdateHistoryEntry> history;
   bool get available =>
       error == null &&
@@ -350,15 +348,7 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
           final check = await client.checkUpdates().timeout(
             const Duration(seconds: 25),
           );
-          BrokerUpdateGrants? grants;
           var history = const <BrokerUpdateHistoryEntry>[];
-          try {
-            grants = await client.getUpdateGrants().timeout(
-              const Duration(seconds: 15),
-            );
-          } on BrokerException catch (e) {
-            if (e.statusCode != 403) rethrow;
-          }
           try {
             history = await client.getUpdateHistory().timeout(
               const Duration(seconds: 15),
@@ -372,7 +362,6 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
             inventory: inventory,
             check: check,
             lastSeen: _now(),
-            grants: grants,
             history: history,
           );
         } on Object catch (error) {
@@ -1046,26 +1035,6 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
     await continueOperation();
   }
 
-  Future<void> permission(
-    BrokerProfile profile, {
-    String? peerId,
-    bool revoke = false,
-  }) async {
-    final client = await _client(profile);
-    try {
-      if (peerId == null) {
-        await client.requestUpdatePermission();
-      } else if (revoke) {
-        await client.revokeUpdatePermission(peerId);
-      } else {
-        await client.grantUpdatePermission(peerId);
-      }
-    } finally {
-      client.close();
-    }
-    await refresh();
-  }
-
   Future<void> cancel() async {
     if (_data.operation == null) return;
     _data.operation!['cancelRequested'] = true;
@@ -1145,10 +1114,23 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
   }
 
   String _errorCode(Object error) => error is BrokerException
-      ? error.error?.code ?? 'update-request-failed'
+      ? error.statusCode == 403
+            ? _refusalCode(error)
+            : error.error?.code ?? 'update-request-failed'
       : error is DesktopUpdaterUnavailable
       ? error.detailCode
       : error is StateError
       ? error.message
       : 'update-request-failed';
+
+  /// Which refusal a 403 is. Brokers released before paired-device updates
+  /// answer with this fixed grant message, so it identifies an older server.
+  /// A broker that knows the review but not this pairing names the code.
+  /// Anything else is a credential that may not update this server.
+  static String _refusalCode(BrokerException error) =>
+      error.error?.error == 'broker:update grant required'
+      ? 'update-older-server'
+      : error.error?.code == 'UPDATE_PERMISSION_REQUIRED'
+      ? 'UPDATE_PERMISSION_REQUIRED'
+      : 'update-permission-denied';
 }

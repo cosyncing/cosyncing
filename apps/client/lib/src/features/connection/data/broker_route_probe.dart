@@ -88,6 +88,58 @@ final class BrokerRouteObservation {
   }
 }
 
+/// Reads a signed, short-lived proof without attaching a saved credential.
+/// The result is a proposal until compared with an already trusted identity.
+Future<String> readBrokerRouteIdentity(
+  Dio client,
+  Uri origin,
+  DateTime Function() now,
+  CancelToken cancel, {
+  String? expectedIdentity,
+}) async {
+  final nonce = base64UrlNoPadding(
+    List.generate(32, (_) => Random.secure().nextInt(256)),
+  );
+  final response = await client.post<Map<String, dynamic>>(
+    '$origin/api/connection/identity-proof',
+    data: {'nonce': nonce, 'origin': origin.origin},
+    cancelToken: cancel,
+  );
+  final proof = response.data!;
+  final key = proof['identityPublicKey'] as String;
+  final issued = proof['issuedAt'] as int;
+  final expires = proof['expiresAt'] as int;
+  final instant = now().millisecondsSinceEpoch;
+  if (proof['version'] != 1 ||
+      proof['nonce'] != nonce ||
+      proof['origin'] != origin.origin ||
+      expires <= issued ||
+      expires - issued > 15000 ||
+      issued > instant + 5000 ||
+      expires < instant) {
+    throw const BrokerRouteException('IDENTITY_PROOF_INVALID');
+  }
+  if (expectedIdentity != null && key != expectedIdentity) {
+    throw const BrokerRouteException('SERVER_IDENTITY_CHANGED');
+  }
+  final valid = await PairingCrypto.verifyIdentitySignature(
+    publicKey: key,
+    message: utf8.encode(
+      jsonEncode([
+        'cosyncing/server-routes-v1',
+        nonce,
+        origin.origin,
+        key,
+        issued,
+        expires,
+      ]),
+    ),
+    signature: proof['signature'] as String,
+  );
+  if (!valid) throw const BrokerRouteException('IDENTITY_PROOF_INVALID');
+  return key;
+}
+
 /// One coalesced attempt owns actual cancellation of both HTTP and WS I/O.
 final class BrokerRouteProbe {
   /// Creates one bounded attempt; construction starts no I/O.
@@ -156,46 +208,13 @@ final class BrokerRouteProbe {
       if (reuse) {
         key = cached.identityPublicKey;
       } else {
-        final nonce = base64UrlNoPadding(
-          List.generate(32, (_) => Random.secure().nextInt(256)),
+        key = await readBrokerRouteIdentity(
+          client,
+          context.origin,
+          now,
+          _cancel,
+          expectedIdentity: expectedIdentity,
         );
-        final response = await client.post<Map<String, dynamic>>(
-          '${context.origin}/api/connection/identity-proof',
-          data: {'nonce': nonce, 'origin': context.origin.origin},
-          cancelToken: _cancel,
-        );
-        final proof = response.data!;
-        key = proof['identityPublicKey'] as String;
-        final issued = proof['issuedAt'] as int;
-        final expires = proof['expiresAt'] as int;
-        final instant = now().millisecondsSinceEpoch;
-        if (proof['version'] != 1 ||
-            proof['nonce'] != nonce ||
-            proof['origin'] != context.origin.origin ||
-            expires <= issued ||
-            expires - issued > 15000 ||
-            issued > instant + 5000 ||
-            expires < instant) {
-          throw const BrokerRouteException('IDENTITY_PROOF_INVALID');
-        }
-        if (expectedIdentity != null && key != expectedIdentity) {
-          throw const BrokerRouteException('SERVER_IDENTITY_CHANGED');
-        }
-        final valid = await PairingCrypto.verifyIdentitySignature(
-          publicKey: key,
-          message: utf8.encode(
-            jsonEncode([
-              'cosyncing/server-routes-v1',
-              nonce,
-              context.origin.origin,
-              key,
-              issued,
-              expires,
-            ]),
-          ),
-          signature: proof['signature'] as String,
-        );
-        if (!valid) throw const BrokerRouteException('IDENTITY_PROOF_INVALID');
         if (expectedIdentity == null) throw BrokerRouteTrustRequired(key);
       }
       if (_cancel.isCancelled) {

@@ -184,16 +184,22 @@ class _UnauthorizedCardState extends ConsumerState<_UnauthorizedCard>
   }
 
   Future<void> _saveToken() async {
+    final submitted = _tokenController.text;
     await ref
         .read(brokerCredentialsControllerProvider.notifier)
-        .saveToken(_tokenController.text);
+        .saveToken(submitted);
+    if (!mounted ||
+        ref.read(brokerCredentialsControllerProvider).notice !=
+            BrokerCredentialNotice.tokenSaved ||
+        _tokenController.text != submitted) {
+      return;
+    }
 
     // Tells the platform the credential flow finished so the browser/OS can
     // offer to save it. On web this is best-effort; see the class docs on
     // BrokerConnectionGate and docs/architecture/client-ui.md.
     TextInput.finishAutofillContext();
 
-    if (!mounted) return;
     _tokenController.clear();
     await ref.read(brokerGateControllerProvider.notifier).refresh();
   }

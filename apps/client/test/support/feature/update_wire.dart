@@ -15,7 +15,7 @@ class UpdateDesk {
   final FakeBroker broker;
   final DateTime Function() now;
   final void Function(String)? onEvent;
-  bool allowed = true;
+  bool legacyRefusal = false;
   bool losePreparationResponse = false;
   bool finish = true;
   bool revoked = false;
@@ -35,8 +35,9 @@ class UpdateDesk {
   final plans = <String, Map<String, Object?>>{};
   final applies = <String>[];
   final events = <String>[];
-  final grants = <String>{};
-  final requests = <String>{};
+
+  /// Finished jobs the server reports in its update history.
+  final history = <Map<String, Object?>>[];
   Map<String, Object?> get _running => {
     'version': '1.0.0',
     'buildId': '1111111',
@@ -117,42 +118,15 @@ class UpdateDesk {
       });
     }
     if (path == '/api/broker/updates/history') {
-      return const FakeBrokerResponse(200, {
-        'ok': true,
-        'history': <Object?>[],
-      });
-    }
-    if (path == '/api/broker/update-grants/request') {
-      requests.add('phone');
-      return const FakeBrokerResponse(202, {'ok': true, 'requested': true});
-    }
-    if (path == '/api/broker/update-grants' && request.method == 'GET') {
-      if (request.peerToken != null) {
-        return const FakeBrokerResponse(403, {'error': 'owner required'});
-      }
-      return FakeBrokerResponse(200, {
-        'ok': true,
-        'grants': [
-          for (final peer in grants) {'peerId': peer},
-        ],
-        'requests': [
-          for (final peer in requests) {'peerId': peer},
-        ],
-      });
-    }
-    if (path == '/api/broker/update-grants' && request.method == 'POST') {
-      final peer = (request.body! as Map)['peerId']! as String;
-      grants.add(peer);
-      requests.remove(peer);
-      return const FakeBrokerResponse(201, {'ok': true});
-    }
-    if (path.startsWith('/api/broker/update-grants/') &&
-        request.method == 'DELETE') {
-      grants.remove(Uri.decodeComponent(path.split('/').last));
-      return const FakeBrokerResponse(200, {'ok': true});
+      return FakeBrokerResponse(200, {'ok': true, 'history': history});
     }
     if (!path.startsWith('/api/broker/updates/')) return null;
-    if (request.method == 'POST' && (!allowed || revoked)) {
+    if (request.method == 'POST' && legacyRefusal) {
+      return const FakeBrokerResponse(403, {
+        'error': 'broker:update grant required',
+      });
+    }
+    if (request.method == 'POST' && revoked) {
       return const FakeBrokerResponse(403, {
         'ok': false,
         'code': 'UPDATE_PERMISSION_REQUIRED',

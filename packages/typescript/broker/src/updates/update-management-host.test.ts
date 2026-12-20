@@ -5,13 +5,15 @@
  * itself, which is the right way to test planning rules and also how two host-level bugs
  * survived it: a maintenance reading the host never passed to the planner, and a lifecycle
  * that never reached staged bytes because nothing in that fixture could sign a release. This
- * opens the real host instead -- a committed installation on a real state home, the real grant
- * store, the real component observation off disk, a signed feed that serves real artifact
+ * opens the real host instead -- a committed installation on a real state home, the pairing
+ * registry, the real component observation off disk, a signed feed that serves real artifact
  * bodies -- and asks whether an authorized caller can take a release from available to staged
  * to committed, and what stops them when they should not.
  */
 import { afterAll, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { generateIdentityKeyPair, generateX25519KeyPair } from '@cosyncing/crypto';
+import { TransportPairingRegistry } from '../transport/transport-pairing.ts';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,7 +57,7 @@ const CONTRACT = { revision: 31, minimumClientRevision: 30, surfaceHash: feedSur
 /** The consent a person gives on the review screen for a server restart they can see coming. */
 const REVIEWED_CONSENT = ['server-will-disconnect', 'compatibility-unconfirmed'] as const;
 
-const OWNER: UpdateManagementCaller = { kind: 'remote-owner', id: 'owner', updateGranted: true };
+const OWNER: UpdateManagementCaller = { kind: 'remote-owner', id: 'owner' };
 
 const R1: FeedRelease = {
   name: 'R1',
@@ -80,7 +82,7 @@ interface Host {
   feed: FakeReleaseFeed;
   handoffs: UpdateJob[];
   host: ReturnType<typeof openUpdateManagementHost>;
-  /** Authority read off the grant store, the way the runtime hands a caller to this surface. */
+  pairings: TransportPairingRegistry;
   peer(id: string): UpdateManagementCaller;
   restartAs(version: string, commit: string): void;
   setBusy(state: UpdateBusyState['state']): void;
@@ -113,7 +115,9 @@ function openHost(options: { declareBusy?: boolean; home?: string; setupAt?: str
   let busy: UpdateBusyState['state'] = 'idle';
   let offsetMs = 0;
 
+  const pairings = new TransportPairingRegistry({ home });
   const host = openUpdateManagementHost({
+    isPeerActive: (id, generation) => pairings.isPeerGenerationActive(id, generation, 'drive'),
     home,
     buildInfo,
     manifestUrl: FEED_MANIFEST_URL,
@@ -146,7 +150,17 @@ function openHost(options: { declareBusy?: boolean; home?: string; setupAt?: str
     feed,
     handoffs,
     host,
-    peer: (id) => ({ kind: 'remote-peer', id, updateGranted: host.grants.mayUpdate(id) }),
+    pairings,
+    peer: (id) => {
+      const peerToken = randomBytes(32).toString('base64url');
+      const accepted = pairings.accept(pairings.createOffer().pairingId, {
+        peerId: id, peerToken, identityPublicKey: generateIdentityKeyPair().publicKey,
+        exchangePublicKey: generateX25519KeyPair().publicKey,
+      });
+      const peer = pairings.authenticatePeerToken(accepted.broker.peerToken);
+      if (!peer) throw new Error('test device failed to pair');
+      return { kind: 'remote-peer', id, authGeneration: peer.authGeneration };
+    },
     restartAs: (version, commit) => {
       identity.version = version;
       identity.commit = commit;
@@ -220,7 +234,7 @@ function jobPhase(h: Host, caller: UpdateManagementCaller, jobId: string): Updat
   return read.ok ? read.value.phase : undefined;
 }
 
-async function readyJob(h: Host, caller = OWNER, key = 'k-1') {
+async function readyJob(h: Host, caller: UpdateManagementCaller = OWNER, key = 'k-1') {
   const plan = await createUpdatePlan(h.host.dependencies, caller, {
     releaseId: R1_RELEASE_ID,
     components: ['broker'],
@@ -312,29 +326,34 @@ test('work that started after the review stops the commit before the updater is 
   expect(h.host.store.activeJobFor(['broker'], h.host.dependencies.installation().installationId)).toBeUndefined();
 });
 
-test('a peer commits only what it reviewed, and only while the owner lets it', async () => {
+test('unpairing during a download releases the server for another review', async () => {
   const h = openHost();
-  // Authority comes from the grant store, exactly as the runtime reads it for a peer.
-  const early = h.peer('peer-a');
-  expect(early.updateGranted).toBe(false);
-  const reviewed = await createUpdatePlan(h.host.dependencies, early, {
-    releaseId: R1_RELEASE_ID,
-    components: ['broker'],
-    expected: { version: RUNNING },
+  const phone = h.peer('phone');
+  const { dependencies } = h.host;
+  const reviewed = await createUpdatePlan(dependencies, phone, {
+    releaseId: R1_RELEASE_ID, components: ['broker'], expected: { version: RUNNING },
     acknowledgements: [...REVIEWED_CONSENT],
   });
-  expect(reviewed.ok && reviewed.value.blockers.map((blocker) => blocker.code)).toContain('permission-required');
-  const ungranted = await createUpdateJob(h.host.dependencies, early, { planId: reviewedPlanId(reviewed), idempotencyKey: 'no-grant' });
-  expect(!ungranted.ok && ungranted.code).toBe('UPDATE_PERMISSION_REQUIRED');
+  const channel = dependencies.channel.fetch!;
+  dependencies.channel.fetch = (async (input: RequestInfo | URL) => {
+    const response = await channel(input);
+    if (String(input).endsWith('/cosyncing')) h.pairings.revoke('phone');
+    return response;
+  }) as unknown as typeof fetch;
+  const result = await createUpdateJob(dependencies, phone, { planId: reviewedPlanId(reviewed), idempotencyKey: 'phone' });
+  expect(!result.ok && result.code).toBe('UPDATE_PERMISSION_REQUIRED');
+  expect(updateHistory(dependencies).at(-1)?.detailCodes).toContain('pairing-revoked');
+  expect(h.host.store.activeJobFor(['broker'])).toBeUndefined();
+  expect(h.handoffs).toHaveLength(0);
+});
 
-  h.host.grants.grant({ peerId: 'peer-a', grantedBy: 'owner' });
-  h.host.grants.grant({ peerId: 'peer-b', grantedBy: 'owner' });
+test('a newly paired device can commit its own review without additional approval', async () => {
+  const h = openHost();
   const first = h.peer('peer-a');
   const second = h.peer('peer-b');
   const job = await readyJob(h, first);
 
-  // Two phones, both holding `broker:update`. The grant says which of them may update this
-  // server; it says nothing about who reviewed the work, and one commit was approved once.
+  // Both phones may update the server. Each owns only its own review.
   const stolen = await applyUpdateJob(h.host.dependencies, second, job.jobId, { idempotencyKey: 'not-yours' });
   expect(!stolen.ok && stolen.code).toBe('UPDATE_PERMISSION_REQUIRED');
   const hijacked = cancelUpdateJob(h.host.dependencies, second, job.jobId);
@@ -348,10 +367,6 @@ test('a peer commits only what it reviewed, and only while the owner lets it', a
   // process that asked may not be the one that has to answer for it later.
   expect(h.handoffs.map((row) => row.releaseId)).toEqual([R1_RELEASE_ID]);
   expect(h.handoffs[0]?.runner?.leaseExpiresAt !== undefined).toBe(true);
-
-  // Revocation closes the door on the next attempt, which is all a revoke has ever promised.
-  h.host.grants.revoke('peer-b');
-  expect(h.peer('peer-b').updateGranted).toBe(false);
 });
 
 test('a delegated update that never came back stops holding the server hostage', async () => {
@@ -512,10 +527,9 @@ test('a receipt that stops proving ownership is reported that way by the host al
 
 // The packaged HTTP fixture is still pending. Exercise the real host, channel wait,
 // authorization and launcher together here; only the process launch is replaced.
-test.each(['generation', 'identity', 'grant'] as const)(
+test.each(['generation', 'identity', 'pairing'] as const)(
   'a %s change during the real handoff returns the recovery reason without launching', async (change) => {
     const h = openHost();
-    h.host.grants.grant({ peerId: 'phone', grantedBy: 'owner' });
     const caller = h.peer('phone');
     const job = await readyJob(h, caller);
     let announceCheck!: () => void;
@@ -536,8 +550,8 @@ test.each(['generation', 'identity', 'grant'] as const)(
     });
     const applying = applyUpdateJob(h.host.dependencies, caller, job.jobId, { idempotencyKey: 'apply-1' });
     await checking;
-    if (change === 'grant') {
-      h.host.grants.revoke('phone');
+    if (change === 'pairing') {
+      h.pairings.revoke('phone');
     } else {
       const receipt = inspectInstallState(h.home);
       if (!receipt.committed) throw new Error('fixture installation is not committed');
@@ -550,10 +564,10 @@ test.each(['generation', 'identity', 'grant'] as const)(
     }
     finishCheck({ status: 'update-available', latestVersion: R1_VERSION } as BrokerUpdateSnapshot);
     const result = await applying;
-    expect(!result.ok && result.code).toBe(change === 'grant' ? 'UPDATE_PERMISSION_REQUIRED' : 'UPDATE_PLAN_STALE');
+    expect(!result.ok && result.code).toBe(change === 'pairing' ? 'UPDATE_PERMISSION_REQUIRED' : 'UPDATE_PLAN_STALE');
     expect(launches).toBe(0);
     expect(jobPhase(h, OWNER, job.jobId)).toBe('failed');
     expect(updateHistory(h.host.dependencies).at(-1)?.detailCodes)
-      .toContain(change === 'grant' ? 'grant-revoked' : 'installation-superseded');
+      .toContain(change === 'pairing' ? 'pairing-revoked' : 'installation-superseded');
   },
 );

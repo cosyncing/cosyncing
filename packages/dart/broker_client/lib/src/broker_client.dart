@@ -443,41 +443,6 @@ class BrokerClient {
     return rows.map(BrokerUpdateHistoryEntry.fromJson).toList();
   }
 
-  /// Requests owner permission; this operation cannot grant itself authority.
-  Future<void> requestUpdatePermission() async {
-    await _post<Map<String, dynamic>>(
-      '${_resolver.baseUrl}/api/broker/update-grants/request',
-      receiveTimeout: const Duration(seconds: 20),
-      data: const <String, dynamic>{},
-    );
-  }
-
-  /// Owner-side requests and revocable grants.
-  Future<BrokerUpdateGrants> getUpdateGrants() async =>
-      BrokerUpdateGrants.fromJson(
-        await _get<Map<String, dynamic>>(
-          '${_resolver.baseUrl}/api/broker/update-grants',
-          receiveTimeout: const Duration(seconds: 20),
-        ),
-      );
-
-  /// Grants only the narrow server update permission to the named paired peer.
-  Future<void> grantUpdatePermission(String peerId) async {
-    await _post<Map<String, dynamic>>(
-      '${_resolver.baseUrl}/api/broker/update-grants',
-      receiveTimeout: const Duration(seconds: 20),
-      data: {'peerId': peerId},
-    );
-  }
-
-  /// Revokes a device's update authority, including pending commits.
-  Future<void> revokeUpdatePermission(String peerId) async {
-    await _delete<Map<String, dynamic>>(
-      '${_resolver.baseUrl}/api/broker/update-grants/${Uri.encodeComponent(peerId)}',
-      receiveTimeout: const Duration(seconds: 20),
-    );
-  }
-
   BrokerUpdateJob _updateJobResponse(Map<String, dynamic> json) =>
       BrokerUpdateJob.fromJson(json['job'] as Map<String, dynamic>);
 

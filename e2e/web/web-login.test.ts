@@ -1,7 +1,7 @@
 /**
  * Signing in to a token-protected broker from the built web client.
  *
- * The user opens a session link, is asked for the Server token, saves it, and
+ * The user opens a session link, is asked for the Owner token, saves it, and
  * the session opens. What the browser puts on the wire is part of the feature:
  * the long-lived token travels only in a request header to mint a short-lived
  * WebSocket ticket, and the session socket carries that ticket alone.
@@ -13,7 +13,7 @@ import { fillFlutterTextField, launchBrowser, newScenarioContext, waitForFlutter
 import { startWebBroker } from '../harness/web-scenario.ts';
 import { SecureWebRoute } from '../harness/fakes/web-proxy.ts';
 
-describe('web sign-in with the Server token', () => {
+describe('web sign-in with the Owner token', () => {
   let broker: Broker;
   let browser: Browser;
   let sessionId: string;
@@ -45,10 +45,10 @@ describe('web sign-in with the Server token', () => {
 
       await page.goto(`${broker.url}/cosy/#/sessions/pi/${encodeURIComponent(sessionId)}`);
       await waitForFlutter(page);
-      const field = page.getByRole('textbox', { name: 'Server token' });
+      const field = page.getByRole('textbox', { name: 'Owner token' });
       await field.waitFor();
       // Flutter attaches its input handler a moment after the field exists, so an
-      // early entry can be dropped ("Enter a server token first."). A user types
+      // early entry can be dropped ("Enter the owner token first."). A user types
       // again; so does the test, until the session's transcript is on screen.
       const link = `${broker.url}/cosy/#/sessions/pi/${encodeURIComponent(sessionId)}`;
       await eventually(async () => {
@@ -129,8 +129,8 @@ describe('web sign-in with the Server token', () => {
       });
       await page.goto(`${app.origin}/cosy/#/sessions/pi/${encodeURIComponent(sessionId)}`);
       await waitForFlutter(page);
-      const token = page.getByRole('textbox', { name: 'Server token' });
-      await fillFlutterTextField(page, 'Server token', broker.token!);
+      const token = page.getByRole('textbox', { name: 'Owner token' });
+      await fillFlutterTextField(page, 'Owner token', broker.token!);
       await page.getByRole('button', { name: 'Save token', exact: true }).click();
       await token.waitFor({ state: 'detached' });
       await page.evaluate((id) => { location.hash = `#/sessions/pi/${encodeURIComponent(id)}`; }, sessionId);

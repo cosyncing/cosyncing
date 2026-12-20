@@ -4,7 +4,7 @@
  * What is being pinned here is not arithmetic on versions. It is the three promises the
  * feature is judged on: a review binds an immutable release and nothing later substitutes
  * another one; preparation authenticates before anything is stopped; and a peer commits
- * only with a grant the owner issued and can withdraw. Every case drives the real planner,
+ * only while its original pairing remains active. Every case drives the real planner,
  * the real operation store, and real bytes over a real fetch seam.
  */
 import { expect, test } from 'bun:test';
@@ -24,7 +24,6 @@ import {
   type FakeReleaseFeed,
 } from '../../test/helpers/update-release-feed.ts';
 import type { BuildInfo } from '../runtime/build-info.ts';
-import { openUpdateGrantStore } from '../security/update-grants.ts';
 import {
   applyUpdateJob,
   cancelUpdateJob,
@@ -34,7 +33,6 @@ import {
   readUpdateJob,
   reconcileInterruptedUpdates,
   updateCheck,
-  updateGrantView,
   updateHistory,
   channelObservationFromCheck,
   updateInventory,
@@ -78,10 +76,10 @@ const R2: FeedRelease = {
   updater: feedUpdater({ version: '1.2.0', sourceCommit: 'ccccccc', clientContract: { revision: 31, minimumBrokerRevision: 30 } }),
 };
 
-const OWNER: UpdateManagementCaller = { kind: 'remote-owner', id: 'owner', updateGranted: true };
-const PEER_DENIED: UpdateManagementCaller = { kind: 'remote-peer', id: 'peer-1', updateGranted: false };
-const PEER_GRANTED: UpdateManagementCaller = { kind: 'remote-peer', id: 'peer-1', updateGranted: true };
-const PEER_TWO: UpdateManagementCaller = { kind: 'remote-peer', id: 'peer-2', updateGranted: true };
+const OWNER: UpdateManagementCaller = { kind: 'remote-owner', id: 'owner' };
+const REVOKED_PEER: UpdateManagementCaller = { kind: 'remote-peer', id: 'peer-1', authGeneration: 0 };
+const PEER: UpdateManagementCaller = { kind: 'remote-peer', id: 'peer-1', authGeneration: 1 };
+const PEER_TWO: UpdateManagementCaller = { kind: 'remote-peer', id: 'peer-2', authGeneration: 1 };
 
 function brokerState(): InstalledComponentState {
   return {
@@ -156,7 +154,7 @@ function harness(options: {
       return { ...BUILD, version, commit };
     },
     store: new UpdateOperationStore(join(home, 'updates')),
-    grants: openUpdateGrantStore({ home, installationId }),
+    isPeerActive: (_id, generation) => generation === 1,
     observe: () => ({
       broker: { ...brokerState(), running: { ...brokerState().running, version } },
       client: {
@@ -229,7 +227,7 @@ function harness(options: {
 }
 
 /** Plan and prepare the reference release, returning the job at `ready`. */
-async function prepared(h: Harness, caller = OWNER, idempotencyKey = 'k-1'): Promise<UpdateJob> {
+async function prepared(h: Harness, caller: UpdateManagementCaller = OWNER, idempotencyKey = 'k-1'): Promise<UpdateJob> {
   const releaseId = h.feed.current().version === R1.version ? releaseIdFor(R1.version, R1.sourceCommit) : undefined;
   const plan = await createUpdatePlan(h.dependencies, caller, {
     releaseId: releaseId ?? releaseIdFor(R1.version, R1.sourceCommit),
@@ -414,35 +412,31 @@ test('the same key returns the same job, and a key reused for other work conflic
   expect(!conflicting.ok && conflicting.code === 'UPDATE_IDEMPOTENCY_CONFLICT').toBe(true);
 });
 
-test('a peer commits only with the grant the owner issued, and revocation closes the door', async () => {
+test('standard pairing permits updates and a replacement pairing cannot inherit a job', async () => {
   const h = harness();
-  const denied = await createUpdatePlan(h.dependencies, PEER_DENIED, {
-    releaseId: releaseIdFor(R1.version, R1.sourceCommit),
-    components: ['broker'],
-    expected: { version: RUNNING },
-  });
-  // The plan is still returned: the blocker is the answer the caller has to render.
-  expect(denied.ok && denied.value.blockers.map((blocker) => blocker.code)).toContain('permission-required');
-
-  h.dependencies.grants.grant({ peerId: 'peer-1', grantedBy: 'owner' });
-  expect(h.dependencies.grants.mayUpdate('peer-1')).toBe(true);
-  const granted = await createUpdatePlan(h.dependencies, PEER_GRANTED, {
+  const review = await createUpdatePlan(h.dependencies, PEER, {
     releaseId: releaseIdFor(R1.version, R1.sourceCommit),
     components: ['broker'],
     expected: { version: RUNNING },
     acknowledgements: ['server-will-disconnect', 'compatibility-unconfirmed'],
   });
-  expect(granted.ok && granted.value.blockers.filter((blocker) => blocker.code === 'permission-required')).toHaveLength(0);
+  expect(review.ok && review.value.blockers.filter((blocker) => blocker.code === 'permission-required')).toHaveLength(0);
 
-  const job = await createUpdateJob(h.dependencies, PEER_GRANTED, { planId: granted.ok ? granted.value.planId : '', idempotencyKey: 'peer-1' });
+  const job = await createUpdateJob(h.dependencies, PEER, { planId: review.ok ? review.value.planId : '', idempotencyKey: 'peer-1' });
   expect(job.ok).toBe(true);
   if (!job.ok) return;
   // Another peer cannot read it, even with the same authority.
-  const stranger = readUpdateJob(h.dependencies, { kind: 'remote-peer', id: 'peer-2', updateGranted: true }, job.value.jobId);
+  const stranger = readUpdateJob(h.dependencies, { kind: 'remote-peer', id: 'peer-2', authGeneration: 1 }, job.value.jobId);
   expect(!stranger.ok && stranger.code === 'UPDATE_PERMISSION_REQUIRED').toBe(true);
 
-  expect(h.dependencies.grants.revoke('peer-1').ok).toBe(true);
-  expect(updateGrantView(h.dependencies).grants.at(-1)?.revokedAt !== undefined).toBe(true);
+  const replacement = { kind: 'remote-peer', id: 'peer-1', authGeneration: 3 } as const;
+  h.dependencies.isPeerActive = (_id, generation) => generation === 3;
+  expect(readUpdateJob(h.dependencies, replacement, job.value.jobId).ok).toBe(false);
+  expect(h.dependencies.store.activeJobFor(['broker'])).toBeUndefined();
+  expect(updateHistory(h.dependencies).at(-1)?.detailCodes).toContain('pairing-revoked');
+  expect(cancelUpdateJob(h.dependencies, replacement, job.value.jobId).ok).toBe(false);
+  const takeover = await applyUpdateJob(h.dependencies, replacement, job.value.jobId, { idempotencyKey: 'replacement' });
+  expect(!takeover.ok && takeover.code).toBe('UPDATE_PERMISSION_REQUIRED');
 });
 
 test('a remote caller may not name this host desktop, and busy work has to be acknowledged', async () => {
@@ -496,9 +490,9 @@ test('a review that still needs consent never becomes a job, and the reason name
   expect(h.dependencies.store.activeJobFor(['broker'], 'install-under-test')).toBeUndefined();
 });
 
-test('a blocked plan is refused at submission, and a withdrawn grant is a permission answer', async () => {
+test('a blocked plan is refused at submission, and a revoked pairing is a permission answer', async () => {
   const h = harness();
-  const denied = await createUpdatePlan(h.dependencies, PEER_DENIED, {
+  const denied = await createUpdatePlan(h.dependencies, REVOKED_PEER, {
     releaseId: releaseIdFor(R1.version, R1.sourceCommit),
     components: ['broker'],
     expected: { version: RUNNING },
@@ -506,7 +500,7 @@ test('a blocked plan is refused at submission, and a withdrawn grant is a permis
   });
   expect(denied.ok && denied.value.blockers.map((blocker) => blocker.code)).toContain('permission-required');
   if (!denied.ok) return;
-  const job = await createUpdateJob(h.dependencies, PEER_DENIED, { planId: denied.value.planId, idempotencyKey: 'denied' });
+  const job = await createUpdateJob(h.dependencies, REVOKED_PEER, { planId: denied.value.planId, idempotencyKey: 'denied' });
   expect(!job.ok && job.code === 'UPDATE_PERMISSION_REQUIRED').toBe(true);
   expect(h.dependencies.store.listJobs()).toHaveLength(0);
 
@@ -560,11 +554,9 @@ test('a server that started working between review and submission is refused bef
  */
 test('two reviews minted in one instant stay two reviews', async () => {
   const h = harness();
-  h.dependencies.grants.grant({ peerId: 'peer-1', grantedBy: 'owner' });
-  h.dependencies.grants.grant({ peerId: 'peer-2', grantedBy: 'owner' });
   h.freezeClock();
   const releaseId = releaseIdFor(R1.version, R1.sourceCommit);
-  const first = await createUpdatePlan(h.dependencies, PEER_GRANTED, {
+  const first = await createUpdatePlan(h.dependencies, PEER, {
     releaseId, components: ['broker'], expected: { version: RUNNING },
     acknowledgements: ['server-will-disconnect', 'compatibility-unconfirmed'],
   });
@@ -579,22 +571,20 @@ test('two reviews minted in one instant stay two reviews', async () => {
   // Each record is still the review it was written as, with the consent it was given.
   const mine = h.dependencies.store.readPlan(first.value.planId);
   const theirs = h.dependencies.store.readPlan(second.value.planId);
-  expect(mine.ok && mine.value.principal).toEqual({ kind: 'peer', id: 'peer-1' });
+  expect(mine.ok && mine.value.principal).toEqual({ kind: 'peer', id: 'peer-1', authGeneration: 1 });
   expect(mine.ok && mine.value.acknowledged).toEqual(['server-will-disconnect', 'compatibility-unconfirmed']);
-  expect(theirs.ok && theirs.value.principal).toEqual({ kind: 'peer', id: 'peer-2' });
+  expect(theirs.ok && theirs.value.principal).toEqual({ kind: 'peer', id: 'peer-2', authGeneration: 1 });
   expect(theirs.ok && theirs.value.acknowledged).toEqual(['server-will-disconnect']);
   // And the first one still buys the job it was reviewed for, which is what an overwrite broke.
-  const job = await createUpdateJob(h.dependencies, PEER_GRANTED, { planId: first.value.planId, idempotencyKey: 'peer-1' });
+  const job = await createUpdateJob(h.dependencies, PEER, { planId: first.value.planId, idempotencyKey: 'peer-1' });
   expect(job.ok && job.value.phase).toBe('ready');
 });
 
-test('another granted peer can neither commit nor cancel the job it did not review', async () => {
+test('another paired device can neither commit nor cancel the job it did not review', async () => {
   const h = harness();
-  h.dependencies.grants.grant({ peerId: 'peer-1', grantedBy: 'owner' });
-  h.dependencies.grants.grant({ peerId: 'peer-2', grantedBy: 'owner' });
-  const job = await prepared(h, PEER_GRANTED);
+  const job = await prepared(h, PEER);
 
-  const stranger: UpdateManagementCaller = { kind: 'remote-peer', id: 'peer-2', updateGranted: true };
+  const stranger: UpdateManagementCaller = { kind: 'remote-peer', id: 'peer-2', authGeneration: 1 };
   const applied = await applyUpdateJob(h.dependencies, stranger, job.jobId, { idempotencyKey: 'not-yours' });
   expect(!applied.ok && applied.code === 'UPDATE_PERMISSION_REQUIRED').toBe(true);
   const cancelled = cancelUpdateJob(h.dependencies, stranger, job.jobId);
@@ -603,7 +593,7 @@ test('another granted peer can neither commit nor cancel the job it did not revi
   expect(readUpdateJob(h.dependencies, stranger, job.jobId).ok).toBe(false);
 
   // The peer that asked for it still can, and the phase proves the job was not disturbed.
-  const own = await applyUpdateJob(h.dependencies, PEER_GRANTED, job.jobId, { idempotencyKey: 'mine' });
+  const own = await applyUpdateJob(h.dependencies, PEER, job.jobId, { idempotencyKey: 'mine' });
   expect(own.ok && own.value.phase).toBe('verifying');
   expect(h.handoffs).toHaveLength(1);
 });
@@ -685,23 +675,22 @@ test('a review this host cannot read cannot be committed', async () => {
   expect(updateHistory(h.dependencies).at(-1)?.detailCodes).toContain('plan-unreadable');
 });
 
-test('a grant withdrawn while the commit was being prepared is withdrawn', async () => {
+test('unpairing during preparation stops the commit', async () => {
   const h = harness();
-  h.dependencies.grants.grant({ peerId: 'peer-1', grantedBy: 'owner' });
-  const job = await prepared(h, PEER_GRANTED);
+  const job = await prepared(h, PEER);
   // The revocation lands while the channel is being read, which is after the transport
   // authenticated this request and before anything is replaced. A caller's authority at the
   // moment of the commit is the only one that means anything.
   const read = h.dependencies.channel.fetch!;
   h.dependencies.channel.fetch = (async (input: RequestInfo | URL) => {
     const response = await read(input);
-    h.dependencies.grants.revoke('peer-1');
+    h.dependencies.isPeerActive = () => false;
     return response;
   }) as unknown as typeof fetch;
-  const applied = await applyUpdateJob(h.dependencies, PEER_GRANTED, job.jobId, { idempotencyKey: 'apply-1' });
+  const applied = await applyUpdateJob(h.dependencies, PEER, job.jobId, { idempotencyKey: 'apply-1' });
   expect(!applied.ok && applied.code === 'UPDATE_PERMISSION_REQUIRED').toBe(true);
   expect(h.handoffs).toHaveLength(0);
-  const after = readUpdateJob(h.dependencies, PEER_GRANTED, job.jobId);
+  const after = readUpdateJob(h.dependencies, PEER, job.jobId);
   expect(after.ok && after.value.phase).toBe('failed');
 });
 
@@ -709,24 +698,23 @@ test('a grant withdrawn while the commit was being prepared is withdrawn', async
  * The race the surface used to lose.
  *
  * A handoff does work of its own before it launches anything -- the real one re-reads the release
- * channel -- and a grant withdrawn during that wait is withdrawn by the time the updater actually
+ * channel -- and a pairing revoked during that wait is withdrawn by the time the updater actually
  * starts. So the handoff is given the question rather than an answer, and asks it where the launch
  * happens. Asking twice is refused as well, because an approval collected early and spent late is
  * the same race with one extra step.
  */
-test('an updater that asks when it launches is refused if the grant went while it waited', async () => {
+test('an updater that asks when it launches is refused if the device was unpaired while it waited', async () => {
   const asks: boolean[] = [];
   const h = harness({
     handoff: async (_job, mayLaunch) => {
       await Promise.resolve();
-      h.dependencies.grants.revoke('peer-1');
+      h.dependencies.isPeerActive = () => false;
       asks.push(mayLaunch().allowed, mayLaunch().allowed);
       return { accepted: false, detailCode: 'broker-update-authority-withdrawn' };
     },
   });
-  h.dependencies.grants.grant({ peerId: 'peer-1', grantedBy: 'owner' });
-  const job = await prepared(h, PEER_GRANTED);
-  const applied = await applyUpdateJob(h.dependencies, PEER_GRANTED, job.jobId, { idempotencyKey: 'apply-1' });
+  const job = await prepared(h, PEER);
+  const applied = await applyUpdateJob(h.dependencies, PEER, job.jobId, { idempotencyKey: 'apply-1' });
   expect(!applied.ok && applied.code === 'UPDATE_PERMISSION_REQUIRED').toBe(true);
   expect(asks).toEqual([false, false]);
   const history = updateHistory(h.dependencies).at(-1);
@@ -741,11 +729,10 @@ test('an updater that asks when it launches is refused if the grant went while i
  */
 test('an updater that launches without asking is not believed to have been allowed', async () => {
   const h = harness({ handoff: async () => ({ accepted: true, detailCode: 'handoff-accepted' }) });
-  h.dependencies.grants.grant({ peerId: 'peer-1', grantedBy: 'owner' });
-  const job = await prepared(h, PEER_GRANTED);
-  const applied = await applyUpdateJob(h.dependencies, PEER_GRANTED, job.jobId, { idempotencyKey: 'apply-1' });
+  const job = await prepared(h, PEER);
+  const applied = await applyUpdateJob(h.dependencies, PEER, job.jobId, { idempotencyKey: 'apply-1' });
   expect(!applied.ok && applied.code === 'UPDATE_CAPABILITY_UNSUPPORTED').toBe(true);
-  const after = readUpdateJob(h.dependencies, PEER_GRANTED, job.jobId);
+  const after = readUpdateJob(h.dependencies, PEER, job.jobId);
   // It really did launch, so the record follows the machine rather than the other way round.
   expect(after.ok && after.value.phase).toBe('verifying');
   // Still no history entry, which is what a settled record is for: this one is the machine

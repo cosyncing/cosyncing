@@ -27,8 +27,10 @@ import 'package:cosyncing_client/src/features/sessions/list/open_sessions_store.
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/roster_snapshot_store.dart';
 import 'package:cosyncing_client/src/features/sessions/sessions.dart';
+import 'package:cosyncing_client/src/features/settings/view/broker_devices_settings_page.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
+import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
@@ -43,6 +45,7 @@ import '../support/feature/fake_broker.dart';
 import '../support/feature/roster_driver.dart';
 import '../support/feature/server_routes_wire.dart';
 import '../support/feature/session_driver.dart';
+import '../support/feature/settings_wire.dart';
 import '../support/feature/store_faults.dart';
 
 final AppLocalizations en = lookupAppLocalizations(const Locale('en'));
@@ -1386,6 +1389,200 @@ void main() {
 
   group('first connection', () {
     featureTest(
+      'a first trusted address joins once and later matches need no prompt',
+      (f) async {
+        const owner = 'owner-secret';
+        final local = f.network.add('http://127.0.0.1:7734', ownerToken: owner);
+        final tunnel = f.network.add(
+          'https://desktop.tailnet.ts.net',
+          ownerToken: owner,
+        );
+        final lan = f.network.add('https://studio.test', ownerToken: owner);
+        final other = f.network.add('https://other.test');
+        final identity = await PairingCrypto.generateIdentityKeyPair();
+        RoutesDesk(identity, f.now)
+          ..add(local)
+          ..add(tunnel)
+          ..add(lan);
+        RoutesDesk(
+          await PairingCrypto.generateIdentityKeyPair(),
+          f.now,
+        ).add(other);
+        final saved = await f.storage.seedServer(
+          local,
+          displayName: 'Studio',
+          ownerToken: owner,
+        );
+        final app = await f.launch(initialLocation: connectionRoute);
+        await app.connectTo(tunnel.baseUri.toString());
+        await app.waitFor(find.text(en.routesJoin));
+        expect(tunnel.requests.where((r) => r.ownerToken != null), isEmpty);
+        await app.tap(find.text(en.routesJoin));
+        await app.waitFor(find.text(en.connectionConnectedTitle));
+        expect((await app.savedServers()).single.id, saved.id);
+        expect(find.text(en.connectionGrouped('Studio')), findsOneWidget);
+        final store = app.container.read(brokerRouteStoreProvider);
+        Future<BrokerRouteServer> routes() async =>
+            (await store.read(saved.id, saved.incarnationId!))!;
+        expect((await routes()).addresses, hasLength(2));
+        await app.connectTo(lan.baseUri.toString());
+        await app.waitFor(find.text(en.connectionConnectedTitle));
+        expect((await app.savedServers()).single.id, saved.id);
+        final joined = await routes();
+        expect(joined.identityPublicKey, identity.publicKey);
+        expect(joined.principalId, 'owner');
+        expect(
+          joined.addresses.map((a) => a.origin.origin),
+          unorderedEquals([
+            local.baseUri.origin,
+            tunnel.baseUri.origin,
+            lan.baseUri.origin,
+          ]),
+        );
+        await app.connectTo(other.baseUri.toString());
+        await app.waitFor(find.text(en.connectionConnectedTitle));
+        expect(await app.savedServers(), hasLength(2));
+        expect(other.requests.where((r) => r.ownerToken != null), isEmpty);
+      },
+    );
+
+    featureTest(
+      'an address added while the server connects is kept, measured at once '
+      'and chosen only after a later confirming win',
+      (f) async {
+        const owner = 'owner-secret';
+        final studio = f.network.add(
+          'http://studio.test:7734',
+          ownerToken: owner,
+        )..addSession('s1', 'Route notes');
+        final tunnel = f.network.add('https://tunnel.test', ownerToken: owner)
+          ..addSession('s1', 'Route notes');
+        final identity = await PairingCrypto.generateIdentityKeyPair();
+        final wire = RoutesDesk(identity, f.now)
+          ..add(studio)
+          ..add(tunnel);
+        final saved = await f.storage.seedServer(
+          studio,
+          displayName: 'Studio',
+          ownerToken: owner,
+        );
+        final verified = BrokerRouteServer(
+          profileId: saved.id,
+          incarnation: saved.incarnationId!,
+          legacyOrigin: studio.baseUri,
+          identityPublicKey: identity.publicKey,
+          principalId: 'owner',
+          credentialReference: saved.credentialKey,
+          lastSuccessfulRouteId: 'studio',
+          addresses: [
+            BrokerAddress(
+              id: 'studio',
+              origin: studio.baseUri,
+              label: 'LAN',
+              order: 0,
+              verifiedIdentity: identity.publicKey,
+              legacyTrusted: true,
+            ),
+          ],
+        );
+        await f.storage.database.customStatement(
+          'INSERT OR REPLACE INTO broker_route_servers VALUES (?,?,?)',
+          [saved.id, saved.incarnationId, jsonEncode(verified.toJson())],
+        );
+        final firstCheck = studio.hold('GET', '/api/connection/check');
+        addTearDown(firstCheck.release);
+        final app = await f.launch();
+        final coordinator = app.container.read(brokerRouteCoordinatorProvider);
+        await app.pumpUntil(
+          () => firstCheck.arrivals == 1,
+          reason: 'The saved address starts connecting',
+        );
+        final proof = tunnel.hold('POST', '/api/connection/identity-proof');
+        addTearDown(proof.release);
+        await app.go(connectionRoute);
+        await app.connectTo(tunnel.baseUri.toString());
+        await app.pumpUntil(
+          () => proof.arrivals == 1,
+          reason: 'The new address is being proved',
+        );
+        // The saved address connects while the proof is outstanding. That
+        // commit records it as the working address; its round keeps measuring.
+        final samples = studio.hold('GET', '/api/connection/check');
+        addTearDown(samples.release);
+        firstCheck.release();
+        await app.pumpUntil(() {
+          final status = coordinator.status(saved);
+          return status?.activeRouteId == 'studio' &&
+              status?.phase == BrokerRoutePhase.connected;
+        }, reason: 'The saved address commits during the proof');
+        proof.release();
+        await app.waitFor(find.text(en.connectionGrouped('Studio')));
+        expect(find.text(en.brokerProfileSaveFailed), findsNothing);
+        expect(
+          samples.pending,
+          1,
+          reason: 'The round that began before the address was saved runs on',
+        );
+        expect((await app.savedServers()).single.id, saved.id);
+        final grouped = (await app.container
+            .read(brokerRouteStoreProvider)
+            .read(saved.id, saved.incarnationId!))!;
+        expect(grouped.addresses.map((a) => a.origin.origin), [
+          studio.baseUri.origin,
+          tunnel.baseUri.origin,
+        ]);
+        expect(
+          grouped.addresses.every(
+            (a) => a.verifiedIdentity == identity.publicKey,
+          ),
+          isTrue,
+        );
+        expect(grouped.lastSuccessfulRouteId, 'studio');
+        final added = grouped.addresses.last.id;
+        // The new address is faster by more than 10 ms and 25%.
+        wire.latency[studio.baseUri.origin] = const Duration(milliseconds: 100);
+        wire.latency[tunnel.baseUri.origin] = const Duration(milliseconds: 50);
+        samples.release();
+        await app.pumpUntil(
+          () {
+            final status = coordinator.status(saved)!;
+            return status.observations.containsKey(added) &&
+                status.testing.isEmpty;
+          },
+          reason:
+              'The new address is measured without waiting for the '
+              'background refresh',
+        );
+        final measured = f.now();
+        expect(
+          coordinator.status(saved)!.activeRouteId,
+          'studio',
+          reason: 'One faster round is not enough',
+        );
+        await app.elapse(
+          BrokerRouteCoordinator.confirmationInterval -
+              const Duration(seconds: 5),
+        );
+        expect(
+          coordinator.status(saved)!.activeRouteId,
+          'studio',
+          reason: 'A back-to-back sample cannot confirm the first win',
+        );
+        await app.pumpUntil(
+          () => coordinator.status(saved)!.activeRouteId == added,
+          reason: 'A later confirming win chooses the faster address',
+        );
+        expect(
+          f.now().difference(measured),
+          lessThan(const Duration(seconds: 30)),
+          reason: 'Confirmation does not wait for the background refresh',
+        );
+        expect(find.text(en.brokerProfileSaveFailed), findsNothing);
+        expect(f.tester.takeException(), isNull);
+      },
+    );
+
+    featureTest(
       'a fresh install offers only the way to connect and asks no server for '
       'anything',
       (f) async {
@@ -2145,8 +2342,7 @@ void main() {
     );
 
     featureTest(
-      'Sign out removes the stored token and the server credential reference '
-      'for owner, loopback and paired servers',
+      'Servers keeps local, remote and paired credentials out of management',
       (f) async {
         final studio = f.network.add('http://studio.test:7734');
         final local = f.network.add('http://127.0.0.1:7734');
@@ -2177,21 +2373,18 @@ void main() {
           if (app.activeServer?.id != server) {
             await app.useSavedServer(server);
           }
-          await app.reveal(signOut);
-          expect(find.text(en.settingsSignOutSubtitleHasCredential), findsOne);
-          await app.tap(signOut);
-          await app.tap(find.text(en.settingsSignOutAction).last);
-          await app.waitFor(find.text(en.settingsSignOutSubtitleNoCredential));
-          expect(await f.storage.token(key), isNull, reason: server);
+          expect(signOut, findsNothing);
+          expect(
+            find.byKey(const Key('settings-broker-token-field')),
+            findsNothing,
+          );
+          expect(await f.storage.token(key), isNotNull, reason: server);
           final saved = (await app.savedServers()).firstWhere(
             (s) => s.id == server,
           );
-          expect(saved.credentialKey, isNull, reason: server);
-          expect(app.activeServer?.credentialKey, isNull, reason: server);
+          expect(saved.credentialKey, key, reason: server);
+          expect(app.activeServer?.credentialKey, key, reason: server);
         }
-        // With nothing stored, Sign out says so and cannot be pressed.
-        final row = f.tester.widget<SettingsRow>(signOut);
-        expect(row.onTap, isNull);
       },
     );
   });
@@ -3501,6 +3694,62 @@ void main() {
           isNot(contains('s-old')),
         );
       },
+    );
+  });
+
+  featureTest('phone golden explains the two ways to add a server', (f) async {
+    final studio = f.network.add(
+      'https://desktop.tailnet.ts.net',
+      ownerToken: 'owner',
+    );
+    final local = f.network.add('http://127.0.0.1:7734', ownerToken: 'owner');
+    RuntimeDesk(studio, version: '0.12.1');
+    RuntimeDesk(local, version: '0.12.1');
+    RoutesDesk(await PairingCrypto.generateIdentityKeyPair(), f.now)
+      ..add(studio)
+      ..add(local)
+      ..latency[local.baseUri.origin] = const Duration(milliseconds: 200);
+    final saved = await f.storage.seedServer(
+      studio,
+      displayName: 'Studio',
+      ownerToken: 'owner',
+    );
+    final app = await f.launch(
+      initialLocation: brokerDevicesSettingsRoute,
+      viewport: FeatureViewport.phone,
+      loadFonts: true,
+      overrides: [clientIsWebProvider.overrideWithValue(true)],
+    );
+    await app.tapKey('servers-add');
+    await app.waitFor(find.text(en.connectionPairBody));
+    expect(find.text(en.connectionDirectBody), findsOneWidget);
+    await expectLater(
+      find.byType(BottomSheet),
+      matchesGoldenFile('goldens/add_server_phone.png'),
+    );
+    await app.tapKey('servers-add-direct');
+    await app.connectTo('localhost');
+    await app.waitFor(find.text(en.routesJoin));
+    await app.tap(find.text(en.routesJoin));
+    await app.waitFor(find.text(en.connectionGrouped('Studio')));
+    final coordinator = app.container.read(brokerRouteCoordinatorProvider);
+    await app.pumpUntil(
+      () {
+        final status = coordinator.status(saved);
+        return status != null &&
+            status.phase == BrokerRoutePhase.connected &&
+            status.observations.length == 2 &&
+            status.testing.isEmpty;
+      },
+      reason: 'both addresses are measured before displaying the active one',
+    );
+    await app.go(brokerDevicesSettingsRoute);
+    await app.waitFor(find.text('${en.routesTitle} · 2'));
+    await app.waitFor(find.byKey(const Key('settings-broker-version')));
+    expect(find.byKey(const Key('settings-broker-token-field')), findsNothing);
+    await expectLater(
+      find.byType(BrokerDevicesSettingsPage),
+      matchesGoldenFile('goldens/grouped_server_phone.png'),
     );
   });
 }

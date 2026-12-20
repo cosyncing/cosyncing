@@ -60,7 +60,7 @@ try {
   console.log('PASS  candidate verifier executes the actual bundled JS candidate through explicit Bun and refuses npm identity');
 } finally { rmSync(bundleFixture, { recursive: true, force: true }); }
 
-assert.equal(CANDIDATE_CREDENTIAL_FIELD_LABEL, 'Server token');
+assert.equal(CANDIDATE_CREDENTIAL_FIELD_LABEL, 'Owner token');
 console.log('PASS  publication verifier targets the current server token field');
 
 {

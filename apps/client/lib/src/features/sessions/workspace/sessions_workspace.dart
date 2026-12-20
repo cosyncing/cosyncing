@@ -13,12 +13,12 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_control
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/list/sessions_empty_state.dart';
-import 'package:cosyncing_client/src/features/sessions/workspace/compact_file_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_surface.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_store.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_tabs_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/retained_session_pages.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/side_pane_scope.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_focus.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_frame.dart';
@@ -273,7 +273,6 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final frame = WorkspaceFrameScope.maybeOf(context);
-    final drawerLayout = frame?.drawerLayout ?? false;
     final listState = ref.watch(sessionListControllerProvider);
     final hasActiveBrokerClient = ref
         .watch(brokerClientProvider)
@@ -293,22 +292,14 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
     final overviewVisible = ref.watch(workspaceOverviewVisibleProvider);
     final active = overviewVisible ? null : open.active;
     final buildDetail = widget.detailBuilder ?? _defaultDetail;
-    // Capture before dispatch: nested PopScopes all receive a prevented pop,
-    // even if the detail callback has already cleared its selected file.
-    final fileSelected =
-        active != null &&
-        ref.watch(
-          compactFileSelectedProvider(
-            SessionDetailKey(tool: active.tool, sessionId: active.id),
-          ),
-        );
-
     return PopScope<Object?>(
-      canPop: !drawerLayout || active == null,
+      canPop: active == null,
       onPopInvokedWithResult: (didPop, result) {
-        // An open drawer is the frame's first Back step.
-        if (didPop || (frame?.drawerOpen ?? false) || fileSelected) return;
-        _showOverview();
+        if (didPop || (frame?.drawerOpen ?? false) || active == null) return;
+        backFromSession(
+          ref,
+          SessionDetailKey(tool: active.tool, sessionId: active.id),
+        );
       },
       child: AppCallbackShortcuts(
         bindings: _workspaceShortcuts(open),
@@ -404,6 +395,29 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
         );
         final showFilePane =
             sideAvailable && activeSession != null && hasReachableFilePane;
+        if (activeSession != null) {
+          final pane = fileState.activeFor(activeSession);
+          ref
+              .watch(sessionNavigationProvider(activeSession))
+              .side = !showFilePane || _fileCollapsed || pane == null
+              ? null
+              : (
+                  id: pane,
+                  back: () {
+                    if (mounted) setState(() => _fileCollapsed = true);
+                  },
+                  forward: () {
+                    if (mounted &&
+                        ref
+                                .read(filePanesControllerProvider)
+                                .valueOrNull
+                                ?.activeFor(activeSession) ==
+                            pane) {
+                      setState(() => _fileCollapsed = false);
+                    }
+                  },
+                );
+        }
         return SidePaneScope(
           available: sideAvailable,
           expand: _expandFilePane,

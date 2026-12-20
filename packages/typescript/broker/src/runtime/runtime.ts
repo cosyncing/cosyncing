@@ -208,7 +208,6 @@ import {
   readUpdateJob,
   reconcileInterruptedUpdates,
   updateCheck,
-  updateGrantView,
   updateHistory,
   updateInventory,
   updateManagementStatus,
@@ -246,8 +245,6 @@ import {
 } from '../transport/web-push.ts';
 import {
   authorizeBrokerRoute,
-  brokerRoutePolicy,
-  type RouteAuthorizationPrincipal,
 } from '../security/route-authorization.ts';
 import { completeAuthorizationProvenanceMigration } from '../security/authorization-provenance-migration.ts';
 import {
@@ -766,27 +763,10 @@ function requestAuthorizationDenied(
   path: string,
   method: string,
 ): Response | undefined {
-  const decision = authorizeBrokerRoute(principalForAuthorization(principal, path, method), path, method);
+  const decision = authorizeBrokerRoute(principal, path, method);
   return decision.allowed
     ? undefined
     : json({ ok: false, error: decision.error }, decision.status);
-}
-
-/**
- * Peer update authority, read from the grant store only for the routes that ask for it.
- *
- * The grant lives in an owner-only file and a peer cannot write it, so a request can never
- * approve itself; and the read is gated on the route policy because this function sits on the
- * path of every peer request the broker serves.
- */
-function principalForAuthorization(
-  principal: AuthenticatedPrincipal,
-  path: string,
-  method: string,
-): RouteAuthorizationPrincipal {
-  if (principal.kind !== 'peer') return principal;
-  if (brokerRoutePolicy(path, method)?.kind !== 'update') return principal;
-  return { ...principal, updateGranted: updateManagement.grants.mayUpdate(principal.peerId) };
 }
 
 /**
@@ -799,8 +779,8 @@ function principalForAuthorization(
  */
 function updateManagementCaller(principal: AuthenticatedPrincipal | undefined): UpdateManagementCaller | undefined {
   if (!principal || principal.kind === 'integration') return undefined;
-  if (principal.kind === 'owner') return { kind: 'remote-owner', id: 'owner', updateGranted: true };
-  return { kind: 'remote-peer', id: principal.peerId, updateGranted: updateManagement.grants.mayUpdate(principal.peerId) };
+  if (principal.kind === 'owner') return { kind: 'remote-owner', id: 'owner' };
+  return { kind: 'remote-peer', id: principal.peerId, authGeneration: principal.authGeneration };
 }
 
 /** Typed failure in, honest status and code out. The code is the contract; the status is a shortcut. */
@@ -1455,8 +1435,11 @@ const brokerUpdateChecker = new BrokerUpdateChecker({
   ...(APPLICATION_IDENTITY.runtimePath ? { runtimePath: APPLICATION_IDENTITY.runtimePath } : {}),
   ...(process.env[BUN_RUNTIME_OVERRIDE_VARIABLE]?.trim() ? { runtimeOverridden: true } : {}),
 });
-// The in-app update surface: durable plans and jobs for THIS installation, plus the narrow,
-// revocable per-peer grant that lets one of them be committed from somewhere else. The handoff
+const transportPairings = new TransportPairingRegistry({
+  broker: BROKER_DESCRIPTOR,
+  ttlMs: TRANSPORT_PAIRING_TTL_MS,
+});
+// The in-app update surface stores durable plans and jobs for this installation. The handoff
 // deliberately reuses the same confirmed CLI upgrader the owner-only trigger uses, scoped to the
 // broker, so a phone-driven update and a terminal-driven one are the same engine and cannot drift.
 // What is described here is how this host's upgrader is reached; what it does with a commit --
@@ -1464,6 +1447,7 @@ const brokerUpdateChecker = new BrokerUpdateChecker({
 // is `handoffBrokerUpdate`, which runs under test rather than living in a wiring callback where a
 // revocation could race its own network wait unnoticed.
 const updateManagement = openUpdateManagementHost({
+  isPeerActive: (id, generation) => transportPairings.isPeerGenerationActive(id, generation, 'drive'),
   home: setupStateHome(),
   buildInfo: BUILD_INFO,
   updater: {
@@ -1474,10 +1458,6 @@ const updateManagement = openUpdateManagementHost({
     cacheRoot: artifactCacheRoot(),
     userHome: os.homedir(),
   },
-});
-const transportPairings = new TransportPairingRegistry({
-  broker: BROKER_DESCRIPTOR,
-  ttlMs: TRANSPORT_PAIRING_TTL_MS,
 });
 const serverRoutes = new ServerRoutes(setupStateHome(), [BROKER_URL], transportPairings.routeIdentity());
 function connectionCheck(principal: AuthenticatedPrincipal) {
@@ -8439,7 +8419,7 @@ server = Bun.serve<WsData>({
 
     // --- In-app update management ---------------------------------------------------------
     // Reads are sanitized discovery for anyone who may already watch this machine. Committing
-    // something is a durable job that re-checks the grant, the pinned release, and the reviewed
+    // something is a durable job that re-checks the pairing, the pinned release, and the reviewed
     // effects inside the mutation window. Nothing here accepts a URL, a filesystem path, or a
     // command line: a request names components and an immutable release identity, and the
     // broker resolves everything else from the signed channel it already trusts.
@@ -8451,7 +8431,9 @@ server = Bun.serve<WsData>({
       const cached = await brokerUpdateChecker.inspect({ refresh: url.searchParams.get('refresh') === '1' });
       return json({
         ok: true,
-        inventory: updateInventory(updateManagement.dependencies, channelObservation(cached)),
+        inventory: updateInventory(
+          updateManagement.dependencies, channelObservation(cached),
+        ),
       });
     }
     if (path === '/api/broker/updates/check' && req.method === 'GET') {
@@ -8484,35 +8466,13 @@ server = Bun.serve<WsData>({
       return updateManagementResponse(await createUpdateJob(updateManagement.dependencies, caller, parsed),
         (job) => ({ job }));
     }
+    // Older clients use a successful empty list to show the normal update action.
     if (path === '/api/broker/update-grants' && req.method === 'GET') {
-      return json({ ok: true, ...updateGrantView(updateManagement.dependencies) });
+      return json({ ok: true, grants: [], requests: [] });
     }
-    if (path === '/api/broker/update-grants' && req.method === 'POST') {
-      const body = await req.json().catch(() => undefined) as { peerId?: unknown } | undefined;
-      const peerId = typeof body?.peerId === 'string' ? body.peerId.trim() : '';
-      if (!/^[A-Za-z0-9._:-]{1,128}$/.test(peerId)) {
-        return json({ ok: false, code: 'BAD_PARAM', error: 'peerId is required' }, 400);
-      }
-      const record = updateManagement.grants.grant({ peerId, grantedBy: 'owner' });
-      updateManagement.grants.withdrawRequest(peerId);
-      return json({ ok: true, grant: record }, 201);
-    }
-    if (path === '/api/broker/update-grants/request' && req.method === 'POST') {
-      const caller = updateManagementCaller(principal);
-      if (caller?.kind !== 'remote-peer') {
-        return json({ ok: true, requested: false, message: 'The owner credential already carries update authority.' });
-      }
-      // Recording a wish. Approving it is the owner's, on the owner-only route above.
-      const request = updateManagement.grants.request(caller.id);
-      return json({ ok: true, requested: true, duplicate: request.duplicate }, 202);
-    }
-    const updateGrantRevocation = path.match(/^\/api\/broker\/update-grants\/([^/]+)$/);
-    if (updateGrantRevocation && req.method === 'DELETE') {
-      const peerId = decodeURIComponent(updateGrantRevocation[1]!);
-      const revoked = updateManagement.grants.revoke(peerId);
-      return revoked.ok
-        ? json({ ok: true, revoked: true })
-        : json({ ok: false, code: 'BAD_PARAM', error: revoked.reason ?? 'no active grant for that peer' }, revoked.reason === 'not-found' ? 404 : 400);
+    if ((req.method === 'POST' && (path === '/api/broker/update-grants' || path === '/api/broker/update-grants/request'))
+        || (req.method === 'DELETE' && path.match(/^\/api\/broker\/update-grants\/([^/]+)$/))) {
+      return json({ ok: false, error: 'Updates use device pairing. Manage access in Paired devices.' }, 410);
     }
     const updateJobPath = path.match(/^\/api\/broker\/updates\/jobs\/([^/]+)$/);
     if (updateJobPath && req.method === 'GET') {

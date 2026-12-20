@@ -26,10 +26,12 @@ import 'package:broker_client_flutter/broker_client_flutter.dart';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_identity_store.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_notification_hooks.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
+import 'package:cosyncing_client/src/features/updates/view/updates_page.dart';
 import 'package:cosyncing_client/src/platform/desktop/desktop_keep_running.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
 import 'package:cosyncing_client/src/platform/update/android_update_platform_contract.dart';
@@ -811,7 +813,7 @@ void main() {
         viewport: FeatureViewport.narrowPhoneTall,
         overrides: [clientIsWebProvider.overrideWithValue(true)],
       );
-      await app.waitFor(key('updates-server-${second.id}'));
+      await app.waitFor(find.byType(CheckboxListTile).first);
       await app.pumpUntil(
         () =>
             app.tester
@@ -942,28 +944,49 @@ void main() {
   );
 
   featureTest(
-    'update permission is requested explicitly and revocation '
-    'prevents an install',
+    'a paired device can install without a separate permission request',
     (f) async {
       final studio = f.network.add('http://studio.test:7734');
-      final desk = UpdateDesk(studio, now: f.now)..allowed = false;
+      final desk = UpdateDesk(studio, now: f.now);
       studio.peerTokens.add('phone');
-      final profile = await f.storage.seedServer(studio, peerToken: 'phone');
+      await f.storage.seedServer(studio, peerToken: 'phone');
+      final app = await f.launch(
+        initialLocation: updatesRoute,
+        viewport: FeatureViewport.narrowPhoneTall,
+        overrides: [clientIsWebProvider.overrideWithValue(true)],
+      );
+      await app.waitFor(key('updates-review'));
+      await app.tapKey('updates-review');
+      await app.tapKey('updates-ack-server-will-disconnect');
+      await app.tapKey('updates-apply');
+      await app.pumpUntil(
+        () => desk.applies.isNotEmpty,
+        reason: 'the paired device can apply its reviewed update',
+      );
+      expect(studio.requestsTo('/api/broker/update-grants'), isEmpty);
+      expect(studio.requestsTo('/api/broker/update-grants/request'), isEmpty);
+    },
+  );
+
+  featureTest(
+    'an older server explains how to upgrade and revocation stops a staged '
+    'install',
+    (f) async {
+      final studio = f.network.add('http://studio.test:7734');
+      final desk = UpdateDesk(studio, now: f.now)..legacyRefusal = true;
+      studio.peerTokens.add('phone');
+      await f.storage.seedServer(studio, peerToken: 'phone');
       final app = await f.launch(
         initialLocation: updatesRoute,
         viewport: FeatureViewport.phoneTall,
         overrides: [clientIsWebProvider.overrideWithValue(true)],
       );
-      await app.waitFor(key('updates-request-${profile.id}'));
-      await app.tapKey('updates-request-${profile.id}');
-      expect(desk.requests, contains('phone'));
-      expect(desk.grants, isEmpty);
-      await app.waitForAbsent(find.byType(SnackBar));
+      await app.waitFor(key('updates-review'));
       await app.tapKey('updates-review');
       expect(
         find.descendant(
           of: key('updates-confirmation'),
-          matching: find.text(en.updatesPermission),
+          matching: find.text(en.updatesOlderServer),
         ),
         findsOneWidget,
       );
@@ -974,9 +997,10 @@ void main() {
       expect(desk.preparations, isEmpty);
       expect(desk.applies, isEmpty);
       await app.tap(find.text(en.cancel).last);
-      desk.allowed = true;
+      desk.legacyRefusal = false;
       await app.tapKey('updates-check');
-      await app.tapKey('updates-update-server-${profile.id}');
+      await app.waitForAbsent(key('updates-checking'));
+      await app.tapKey('updates-review');
       await app.tapKey('updates-ack-server-will-disconnect');
       desk.preparationHeld = Completer<void>();
       await app.tapKey('updates-apply');
@@ -1230,7 +1254,8 @@ void main() {
       // The install lands: Android replaces the process, and the new build
       // finds its own versionCode.
       download = Completer<File>();
-      await app.tapKey('settings-native-client-update-check');
+      // The page's single refresh also checks this app.
+      await app.tapKey('updates-check');
       await app.waitFor(key('settings-native-client-update-install'));
       await app.tapKey('settings-native-client-update-install');
       await app.waitFor(key('settings-native-client-update-confirmation'));
@@ -1495,6 +1520,12 @@ void main() {
     expect(packageManaged, findsNothing);
     expect(runtimeUpgrade, findsNothing);
 
+    // The Servers shortcut opens the same reviewed flow for a paired device.
+    desk.principal = 'peer';
+    await reopen();
+    expect(updateButton, findsOneWidget);
+    desk.principal = 'owner';
+
     // A newer release whose Bun this install cannot place itself (a Bun
     // chosen with COSYNCING_BUN_BIN, or no pinned build for the host): `cosy
     // update` would refuse it, so no button, and "Not checked" would hide the
@@ -1611,4 +1642,90 @@ void main() {
     await app.type('lands after release');
     expect(app.composerText, 'lands after release');
   });
+
+  featureTest(
+    'phone golden lists servers with updates first, selects them together '
+    'and dates their history',
+    (f) async {
+      final studio = f.network.add('https://studio.test');
+      final pi = f.network.add('https://devbox.tailnet.ts.net')
+        ..peerTokens.add('phone');
+      final desk = f.network.add('http://127.0.0.1:7734');
+      UpdateDesk(studio, now: f.now);
+      UpdateDesk(pi, now: f.now);
+      UpdateDesk(desk, now: f.now)
+        ..updateAvailable = false
+        ..history.add({
+          'jobId': 'job-old',
+          'releaseId': 'rel-0.9.0+0999999',
+          'result': 'cancelled',
+          'finishedAt': DateTime.utc(2026, 11, 30, 12).toIso8601String(),
+          'detailCodes': <String>[],
+        });
+      // Saved first, listed last: it has nothing to install.
+      final local = await f.storage.seedServer(
+        desk,
+        displayName: 'Local',
+        ownerToken: 'owner',
+        active: false,
+      );
+      final active = await f.storage.seedServer(
+        studio,
+        displayName: 'Studio',
+        ownerToken: 'owner',
+      );
+      final paired = await f.storage.seedServer(
+        pi,
+        displayName: 'Raspberry Pi',
+        peerToken: 'phone',
+        active: false,
+      );
+      final app = await f.launch(
+        initialLocation: updatesRoute,
+        viewport: FeatureViewport.phone,
+        loadFonts: true,
+        overrides: [clientIsWebProvider.overrideWithValue(true)],
+      );
+      await app.waitFor(find.text(en.updatesCurrent));
+      expect(find.byType(CheckboxListTile), findsNWidgets(2));
+      double top(BrokerProfile server) =>
+          app.tester.getTopLeft(key('updates-server-${server.id}')).dy;
+      expect(top(active), lessThan(top(local)));
+      expect(top(paired), lessThan(top(local)));
+      expect(
+        app.tester.getTopLeft(key('updates-review')).dy,
+        lessThan(top(local)),
+        reason: 'the bulk action sits under the servers it updates',
+      );
+      await expectLater(
+        find.byType(UpdatesPage),
+        matchesGoldenFile('goldens/updates_phone.png'),
+      );
+
+      bool selected(BrokerProfile server) => app.tester
+          .widget<CheckboxListTile>(key('updates-server-${server.id}'))
+          .value!;
+      expect([selected(active), selected(paired)], [isTrue, isFalse]);
+      await app.tapKey('updates-select-all');
+      expect([selected(active), selected(paired)], [isTrue, isTrue]);
+      expect(find.text(en.updatesUpdateServers(2)), findsOneWidget);
+      await app.tapKey('updates-select-all');
+      expect([selected(active), selected(paired)], [isFalse, isFalse]);
+      expect(key('updates-review'), findsNothing);
+
+      await app.tap(find.text(en.updatesHistory));
+      final entry = key('updates-history-job-old');
+      expect(
+        find.descendant(of: entry, matching: find.text(en.canceled)),
+        findsOneWidget,
+        reason: 'a cancelled job is not reported as needing attention',
+      );
+      expect(
+        find.descendant(of: entry, matching: find.textContaining('0.9.0 · ')),
+        findsOneWidget,
+        reason: 'history says when each update finished',
+      );
+    },
+    wallStart: DateTime(2026, 12, 1, 10, 30),
+  );
 }

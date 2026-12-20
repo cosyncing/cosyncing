@@ -128,7 +128,7 @@ function request(overrides: Partial<PlanRequest> = {}): PlanRequest {
     planId: () => 'plan-1',
     installationId: 'inst-a',
     installationGeneration: 1,
-    caller: { kind: 'local-owner', updateGranted: true },
+    caller: { kind: 'local-owner' },
     requested: ['broker', 'client'],
     installed: { broker, client },
     release,
@@ -310,15 +310,15 @@ test('a package-manager-owned broker reports guidance instead of offering a comm
 
 test('a remote caller cannot pull the server host desktop into a server update', () => {
   const base = request();
-  const plan = planUpdates({ ...base, caller: { kind: 'remote-peer', updateGranted: true } });
+  const plan = planUpdates({ ...base, caller: { kind: 'remote-peer', pairingActive: true } });
   expect(codes(plan)).toEqual(['desktop-out-of-scope']);
   expect(actionable(plan)).toEqual(['broker']);
   expect(plan.excluded.map((row) => row.component)).toEqual(['client']);
 });
 
-test('a paired device without the update grant is refused authority, not connectivity', () => {
+test('a revoked pairing prevents an update', () => {
   const base = request();
-  const plan = planUpdates({ ...base, requested: ['broker'], caller: { kind: 'remote-peer', updateGranted: false } });
+  const plan = planUpdates({ ...base, requested: ['broker'], caller: { kind: 'remote-peer', pairingActive: false } });
   expect(codes(plan)).toEqual(['permission-required']);
   expect(updatePlanIsExecutable(plan)).toBe(false);
 });
