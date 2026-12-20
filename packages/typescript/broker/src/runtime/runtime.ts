@@ -8471,7 +8471,7 @@ server = Bun.serve<WsData>({
       return json({ ok: true, grants: [], requests: [] });
     }
     if ((req.method === 'POST' && (path === '/api/broker/update-grants' || path === '/api/broker/update-grants/request'))
-        || (req.method === 'DELETE' && /^\/api\/broker\/update-grants\/[^/]+$/.test(path))) {
+        || (req.method === 'DELETE' && path.match(/^\/api\/broker\/update-grants\/([^/]+)$/))) {
       return json({ ok: false, error: 'Updates use device pairing. Manage access in Paired devices.' }, 410);
     }
     const updateJobPath = path.match(/^\/api\/broker\/updates\/jobs\/([^/]+)$/);
