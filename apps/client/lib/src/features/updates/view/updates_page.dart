@@ -735,8 +735,10 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
                   subtitle: Tooltip(
                     message: job.releaseId,
                     child: Text(
-                      '${_releaseVersion(job.releaseId)}'
-                      ' · ${_finishedAt(job.finishedAt)}',
+                      l.updatesHistoryEntry(
+                        _releaseVersion(job.releaseId),
+                        _finishedAt(job.finishedAt),
+                      ),
                     ),
                   ),
                 ),

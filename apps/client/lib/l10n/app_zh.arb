@@ -2844,6 +2844,7 @@
   "updatesFailed": "更新未能完成。已安装的组件和恢复详情已保留。",
   "updatesDetails": "详情",
   "updatesHistory": "更新历史",
+  "updatesHistoryEntry": "{version} · {time}",
   "updatesLastUpdate": "上次更新",
   "updatesAvailableBadge": "有可用更新",
   "updatesCheckFailed": "无法检查更新",

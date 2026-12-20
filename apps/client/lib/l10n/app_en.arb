@@ -6638,6 +6638,18 @@
   "updatesFailed": "The update could not finish. Installed components and recovery details are preserved.",
   "updatesDetails": "Details",
   "updatesHistory": "Update history",
+  "updatesHistoryEntry": "{version} · {time}",
+  "@updatesHistoryEntry": {
+    "description": "One finished update in a server's history: the release version, then when it finished.",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "updatesLastUpdate": "Last update",
   "updatesAvailableBadge": "Update available",
   "updatesCheckFailed": "Could not check for updates",

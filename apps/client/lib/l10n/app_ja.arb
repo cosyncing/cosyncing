@@ -1866,6 +1866,7 @@
   "updatesFailed": "更新を完了できませんでした。インストール済みの構成要素と復旧情報は保持されています。",
   "updatesDetails": "詳細",
   "updatesHistory": "更新履歴",
+  "updatesHistoryEntry": "{version} · {time}",
   "updatesLastUpdate": "前回の更新",
   "updatesAvailableBadge": "更新あり",
   "updatesCheckFailed": "更新を確認できませんでした",

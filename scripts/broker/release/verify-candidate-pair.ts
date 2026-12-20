@@ -37,7 +37,7 @@ export interface CandidatePairArgs {
   allowDirtyWebReview?: boolean;
 }
 
-export const CANDIDATE_CREDENTIAL_FIELD_LABEL = 'Server token';
+export const CANDIDATE_CREDENTIAL_FIELD_LABEL = 'Owner token';
 
 export interface CandidateCredentialInputWitness {
   focusedEditable: boolean;

@@ -1866,6 +1866,7 @@
   "updatesFailed": "No se pudo finalizar la actualización. Se conservan los componentes instalados y los detalles de recuperación.",
   "updatesDetails": "Detalles",
   "updatesHistory": "Historial de actualizaciones",
+  "updatesHistoryEntry": "{version} · {time}",
   "updatesLastUpdate": "Última actualización",
   "updatesAvailableBadge": "Actualización disponible",
   "updatesCheckFailed": "No se pudieron buscar actualizaciones",

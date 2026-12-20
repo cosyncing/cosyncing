@@ -1866,6 +1866,7 @@
   "updatesFailed": "업데이트를 완료하지 못했습니다. 설치된 구성 요소와 복구 정보는 유지됩니다.",
   "updatesDetails": "세부 정보",
   "updatesHistory": "업데이트 기록",
+  "updatesHistoryEntry": "{version} · {time}",
   "updatesLastUpdate": "마지막 업데이트",
   "updatesAvailableBadge": "업데이트 가능",
   "updatesCheckFailed": "업데이트를 확인할 수 없습니다",
