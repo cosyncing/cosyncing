@@ -135,13 +135,13 @@ describe.skipIf(process.platform !== 'linux')('desktop in-app update lifecycle',
       updater: feedUpdater({ version: '2.0.0', sourceCommit: '2222222' }) }] });
     const buildInfo = { version: '1.0.0', commit: '1111111', packaged: true, dirty: false,
       distribution: 'native', target: 'linux-x64', contract } as BuildInfo;
-    const host = openUpdateManagementHost({ home: f.home, buildInfo,
+    const host = openUpdateManagementHost({ home: f.home, buildInfo, isPeerActive: () => false,
       manifestUrl: FEED_MANIFEST_URL, fetch: feed.fetch, trustedKeys: FEED_TRUSTED_KEYS,
       handoff: async (_job, mayLaunch) => {
         const authority = mayLaunch();
         return { accepted: authority.allowed, detailCode: authority.allowed ? 'handoff-accepted' : authority.detailCode };
       } });
-    const caller = { kind: 'remote-owner', id: 'owner', updateGranted: true } as const;
+    const caller = { kind: 'remote-owner', id: 'owner' } as const;
     await updateCheck(host.dependencies);
     const plan = await createUpdatePlan(host.dependencies, caller, { releaseId: 'rel-2.0.0+2222222',
       components: ['broker'], expected: { version: '1.0.0', buildId: '1111111' },

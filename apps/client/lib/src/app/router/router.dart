@@ -10,6 +10,7 @@ import 'package:cosyncing_client/src/design/ui_scale.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/attention/view/attention_page.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/view/broker_profiles_page.dart';
+import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/connection/view/connection_page.dart';
 import 'package:cosyncing_client/src/features/pairing/view/pairing_page.dart';
 import 'package:cosyncing_client/src/features/schedules/view/schedule_manager_page.dart';
@@ -18,11 +19,12 @@ import 'package:cosyncing_client/src/features/sessions/detail/session_detail_sta
 import 'package:cosyncing_client/src/features/sessions/detail/session_file_page.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/list/sessions_branch_screen.dart';
-import 'package:cosyncing_client/src/features/sessions/workspace/compact_file_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_body.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_frame.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_pane_key.dart';
 import 'package:cosyncing_client/src/features/settings/controller/ui_scale_controller.dart';
@@ -41,6 +43,7 @@ import 'package:cosyncing_client/src/features/transfers/view/transfer_manager_pa
 import 'package:cosyncing_client/src/features/updates/view/updates_page.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_period.dart';
 import 'package:cosyncing_client/src/features/usage/view/usage_report_page.dart';
+import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -746,8 +749,7 @@ class _AppCommandShell extends ConsumerWidget {
     // The pinned router selects the root navigator when a shell branch cannot
     // pop. Register the workspace's first Back step on that root route too.
     final path = GoRouterState.of(context).uri.path;
-    final isCompactWorkspace =
-        path == sessionsRoute && MediaQuery.sizeOf(context).width <= 900;
+
     final activeSession = ref
         .watch(openSessionsControllerProvider)
         .valueOrNull
@@ -758,32 +760,184 @@ class _AppCommandShell extends ConsumerWidget {
             tool: activeSession.tool,
             sessionId: activeSession.id,
           );
-    final returnToOverview =
-        isCompactWorkspace &&
+    final inSession =
+        path == sessionsRoute &&
         !ref.watch(workspaceOverviewVisibleProvider) &&
         activeKey != null;
-    final returnFromFile =
-        returnToOverview && ref.watch(compactFileSelectedProvider(activeKey));
     // Back reaches this route from a destination opened over Sessions only
     // once its branch has nothing left to pop: Settings' own pages step back
     // to Settings first. From there it returns to where that destination was
     // opened from, rather than closing the app.
     final leaveDestination = _opensOverSessions(path);
     return PopScope<Object?>(
-      canPop: !returnToOverview && !leaveDestination,
+      canPop: !inSession && !leaveDestination,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        if (returnFromFile) {
-          ref.read(compactFileSelectedProvider(activeKey).notifier).state =
-              false;
-        } else if (returnToOverview) {
-          ref.read(workspaceOverviewVisibleProvider.notifier).state = true;
+        if (inSession) {
+          backFromSession(ref, activeKey);
         } else if (leaveDestination) {
           trail.back();
         }
       },
-      child: _LatchedKeyboardStateGuard(child: menuBar),
+      // Nested navigators may report an empty route stack even though
+      // this root PopScope can handle Back. Preserve that fact for Android
+      // predictive Back when a drawer closes or a branch is replaced.
+      child: NotificationListener<NavigationNotification>(
+        onNotification: (notification) {
+          if (notification.canHandlePop || (!inSession && !leaveDestination)) {
+            return false;
+          }
+          const NavigationNotification(canHandlePop: true).dispatch(context);
+          return true;
+        },
+        child: _LatchedKeyboardStateGuard(
+          // Browsers own their history, and Android already turns a mouse's
+          // Back button into system Back; handling it here too would take
+          // two steps per click there.
+          child:
+              !appShortcutsWebReserved &&
+                  _desktopMouseNavigation.contains(
+                    ref.watch(clientTargetPlatformProvider),
+                  )
+              ? _MouseNavigation(child: menuBar)
+              : menuBar,
+        ),
+      ),
     );
+  }
+}
+
+/// Platforms whose mouse Back and Forward buttons reach the app only as
+/// pointer buttons.
+const Set<TargetPlatform> _desktopMouseNavigation = {
+  TargetPlatform.linux,
+  TargetPlatform.macOS,
+  TargetPlatform.windows,
+};
+
+typedef _MouseLocation = ({
+  Uri uri,
+  RosterSource? source,
+  SessionDetailKey? session,
+  bool overview,
+  Object? layer,
+});
+
+/// Native mouse buttons use the same pop dispatch as system Back. Only
+/// reversible route and workspace transitions enter Forward, never dialogs,
+/// drawer dismissals, submissions or changes to the open tab set.
+class _MouseNavigation extends ConsumerStatefulWidget {
+  const _MouseNavigation({required this.child});
+  final Widget child;
+
+  @override
+  ConsumerState<_MouseNavigation> createState() => _MouseNavigationState();
+}
+
+class _MouseNavigationState extends ConsumerState<_MouseNavigation> {
+  final _forward = <({_MouseLocation from, VoidCallback restore})>[];
+  bool _navigating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
+  }
+
+  @override
+  void dispose() {
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
+    super.dispose();
+  }
+
+  void _pointer(PointerEvent event) {
+    if (!mounted ||
+        _navigating ||
+        event is! PointerDownEvent ||
+        event.kind != PointerDeviceKind.mouse) {
+      return;
+    }
+    if (event.buttons == kBackMouseButton ||
+        event.buttons == kForwardMouseButton) {
+      unawaited(_navigate(forward: event.buttons == kForwardMouseButton));
+    }
+  }
+
+  _MouseLocation _location(GoRouter router) {
+    final active = ref.read(openSessionsControllerProvider).valueOrNull?.active;
+    final session = active == null
+        ? null
+        : SessionDetailKey(tool: active.tool, sessionId: active.id);
+    final overview = ref.read(workspaceOverviewVisibleProvider);
+    return (
+      uri: router.state.uri,
+      source: RosterSource.of(ref.read(activeBrokerProfileProvider)),
+      session: session,
+      overview: overview,
+      layer: session == null || overview
+          ? null
+          : ref.read(sessionNavigationProvider(session)).current?.id,
+    );
+  }
+
+  Future<void> _navigate({required bool forward}) async {
+    _navigating = true;
+    try {
+      final router = GoRouter.of(context);
+      final before = _location(router);
+      if (_forward.isNotEmpty && _forward.last.from != before) _forward.clear();
+      if (forward) {
+        if (_forward.isNotEmpty &&
+            (ModalRoute.of(context)?.isCurrent ?? false)) {
+          _forward.removeLast().restore();
+        }
+        return;
+      }
+      final session = before.session;
+      final layer = session == null
+          ? null
+          : ref.read(sessionNavigationProvider(session)).current;
+      if (!await router.routerDelegate.popRoute() || !mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final after = _location(router);
+      if (before == after ||
+          before.source != after.source ||
+          before.session != after.session) {
+        return;
+      }
+      final VoidCallback restore;
+      if (before.uri != after.uri) {
+        restore = () => router.go(before.uri.toString());
+      } else if (after.overview && !before.overview) {
+        restore = () =>
+            ref.read(workspaceOverviewVisibleProvider.notifier).state = false;
+      } else if (layer != null && before.layer != after.layer) {
+        restore = layer.forward;
+      } else {
+        return;
+      }
+      if (_forward.length == 16) _forward.removeAt(0);
+      _forward.add((from: after, restore: restore));
+    } finally {
+      _navigating = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref
+      ..listen(
+        activeBrokerProfileProvider.select(RosterSource.of),
+        (_, _) => _forward.clear(),
+      )
+      ..listen(
+        openSessionsControllerProvider.select(
+          (open) => open.valueOrNull?.activeKey,
+        ),
+        (_, _) => _forward.clear(),
+      );
+    return widget.child;
   }
 }
 

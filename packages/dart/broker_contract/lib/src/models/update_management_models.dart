@@ -84,6 +84,7 @@ class BrokerUpdateInventory {
   final String installationId;
   final int installationGeneration;
   final int? managementVersion;
+
   final List<UpdateComponentInventory> components;
   final String busy;
   final DateTime checkedAt;
@@ -191,26 +192,6 @@ class BrokerUpdateJob {
     'cancelled',
   }.contains(phase);
   Map<String, dynamic> toJson() => Map.of(_json);
-}
-
-class BrokerUpdateGrant {
-  BrokerUpdateGrant.fromJson(Map<String, dynamic> json)
-    : peerId = json['peerId'] as String,
-      revoked = json['revokedAt'] != null;
-  final String peerId;
-  final bool revoked;
-}
-
-class BrokerUpdateGrants {
-  BrokerUpdateGrants.fromJson(Map<String, dynamic> json)
-    : grants = _objects(
-        json['grants'],
-      ).map(BrokerUpdateGrant.fromJson).toList(),
-      requests = _objects(
-        json['requests'],
-      ).map((row) => row['peerId']! as String).toList();
-  final List<BrokerUpdateGrant> grants;
-  final List<String> requests;
 }
 
 class BrokerUpdateHistoryEntry {

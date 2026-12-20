@@ -78,11 +78,9 @@ export interface PinnedRelease {
 }
 
 /** Where the request came from, which decides what it is allowed to name. */
-export interface PlanCaller {
-  kind: 'local-owner' | 'remote-owner' | 'remote-peer';
-  /** Owner authority implies true; a peer needs the narrow `broker:update` grant. */
-  updateGranted: boolean;
-}
+export type PlanCaller =
+  | { kind: 'local-owner' | 'remote-owner' }
+  | { kind: 'remote-peer'; pairingActive: boolean };
 
 export interface SavedServerObservation {
   installationId: string;
@@ -367,7 +365,7 @@ export function planUpdates(request: PlanRequest): UpdatePlan {
   }
   const requested = request.requested.filter((component) => !(remote && component === 'client'));
 
-  if (!request.caller.updateGranted) {
+  if (request.caller.kind === 'remote-peer' && !request.caller.pairingActive) {
     blockers.push(blocker('permission-required',
       'This device is not allowed to install updates on this server.', 'broker'));
   }

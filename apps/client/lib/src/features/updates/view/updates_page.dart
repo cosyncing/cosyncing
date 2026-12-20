@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/settings/view/native_client_update_settings_section.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/features/updates/controller/updates_controller.dart';
+import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
 import 'package:cosyncing_client/src/platform/update/android_update_operation.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
 import 'package:cosyncing_client/src/platform/update/native_client_update.dart';
@@ -14,7 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// One review surface for this installation and explicitly selected servers.
 class UpdatesPage extends ConsumerStatefulWidget {
-  /// Opens Updates, optionally focused on a saved server without selecting it.
+  /// Opens Updates, optionally focused on a saved server for review.
   const UpdatesPage({this.profileId, super.key});
 
   /// Saved server to bring into view; this never changes the active server.
@@ -69,6 +72,33 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
     }
   }
 
+  /// The page's one refresh: this app's release check and every server.
+  Future<void> _checkAll() async {
+    final platform = ref.read(clientTargetPlatformProvider);
+    if (supportsNativeClientUpdates(
+      platform,
+      isWeb: ref.read(clientIsWebProvider),
+    )) {
+      unawaited(
+        (platform == TargetPlatform.android
+                ? ref
+                      .read(androidClientUpdateControllerProvider.notifier)
+                      .check()
+                : ref
+                      .read(desktopClientUpdateControllerProvider.notifier)
+                      .check())
+            .catchError((Object _) {}),
+      );
+    }
+    await ref.read(updatesControllerProvider.notifier).refresh();
+  }
+
+  Future<void> _retryLoad() async {
+    ref.invalidate(updatesControllerProvider);
+    await ref.read(updatesControllerProvider.future);
+    await ref.read(updatesControllerProvider.notifier).refresh();
+  }
+
   Future<void> _openReview({
     Set<String> servers = const {},
     bool app = false,
@@ -112,6 +142,8 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
                     Text(
                       app
                           ? l.updatesUpdateApp
+                          : includeApp
+                          ? l.updatesUpdateAppAndServers(targets.length)
                           : l.updatesUpdateServers(targets.length),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
@@ -220,11 +252,38 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
     final value = ref.watch(updatesControllerProvider);
     final controller = ref.read(updatesControllerProvider.notifier);
     final active = ref.watch(activeBrokerProfileProvider)?.id;
+    final current = value.valueOrNull;
     return Scaffold(
-      appBar: AppBar(title: Text(l.updatesTitle)),
+      appBar: AppBar(
+        title: Text(l.updatesTitle),
+        actions: [
+          IconButton(
+            key: const Key('updates-check'),
+            tooltip: l.settingsAndroidAppUpdateCheckAction,
+            onPressed: current == null || current.checking || current.working
+                ? null
+                : () => unawaited(_run(_checkAll)),
+            icon: const Icon(Icons.refresh, size: 18),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: value.when(
         loading: () => Center(child: Text(l.settingsAndroidAppUpdateChecking)),
-        error: (_, _) => Center(child: Text(l.updatesNeedsAttention)),
+        error: (_, _) => Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(l.updatesNeedsAttention),
+              const SizedBox(height: 12),
+              TextButton(
+                key: const Key('updates-retry'),
+                onPressed: () => unawaited(_run(_retryLoad)),
+                child: Text(l.retry),
+              ),
+            ],
+          ),
+        ),
         data: (data) {
           if (!data.checking) {
             final available = data.servers
@@ -239,7 +298,8 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
                   data.servers.any((r) => r.check != null))) {
             _initializedSelection = true;
             for (final row in data.servers) {
-              if (row.profile.id == active && row.available) {
+              if (row.profile.id == (widget.profileId ?? active) &&
+                  row.available) {
                 _selected.add(row.profile.id);
               }
             }
@@ -248,47 +308,42 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
             ref.watch(clientTargetPlatformProvider),
             isWeb: ref.watch(clientIsWebProvider),
           );
-          final stackServerActions =
-              MediaQuery.sizeOf(context).width < 600 ||
-              MediaQuery.textScalerOf(context).scale(1) > 1.3;
+          final multiple =
+              data.servers.where((row) => row.available).length > 1;
+          final lastChecked = data.servers
+              .where((row) => row.error == null)
+              .map((row) => row.lastSeen)
+              .whereType<DateTime>()
+              .fold<DateTime?>(
+                null,
+                (latest, at) =>
+                    latest == null || at.isAfter(latest) ? at : latest,
+              );
+          // Servers with an update lead, so the bulk action sits right
+          // under the rows it applies to.
+          final rows = [
+            ...data.servers.where((row) => row.available),
+            ...data.servers.where((row) => !row.available),
+          ];
+          final availableIds = [
+            for (final row in rows)
+              if (row.available) row.profile.id,
+          ];
           final updatesEnabled =
-              !data.working && !data.unfinished && !data.checking;
+              !data.working && !data.checking && !data.unfinished;
           return SettingsPageBody(
             children: [
-              LayoutBuilder(
-                builder: (context, constraints) => Row(
-                  children: [
-                    Expanded(child: Text(l.updatesSubtitle)),
-                    if (constraints.maxWidth < 480)
-                      IconButton(
-                        key: const Key('updates-check'),
-                        tooltip: l.settingsAndroidAppUpdateCheckAction,
-                        onPressed: data.checking || data.working
-                            ? null
-                            : () => unawaited(_run(controller.refresh)),
-                        icon: const Icon(Icons.refresh, size: 18),
-                      )
-                    else
-                      TextButton.icon(
-                        key: const Key('updates-check'),
-                        onPressed: data.checking || data.working
-                            ? null
-                            : () => unawaited(_run(controller.refresh)),
-                        icon: const Icon(Icons.refresh, size: 18),
-                        label: Text(l.settingsAndroidAppUpdateCheckAction),
-                      ),
-                  ],
+              if (data.error != null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  _errorMessage(l, data.error!),
                 ),
-              ),
-              if (data.checking)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    l.settingsAndroidAppUpdateChecking,
-                    key: const Key('updates-checking'),
-                  ),
+                ExpansionTile(
+                  title: Text(l.updatesDetails),
+                  children: [SelectableText(data.error!)],
                 ),
-              const SizedBox(height: 16),
+              ],
+              if (data.unfinished) _operation(l, data, controller),
               if (native) ...[
                 SettingsSection(
                   title: l.updatesThisApp,
@@ -348,300 +403,368 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
               ],
-              SettingsSection(
-                title: l.updatesServers,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (data.servers.isEmpty) Text(l.updatesNoServers),
-                    for (final row in data.servers) ...[
-                      KeyedSubtree(
-                        key: _serverKeys.putIfAbsent(
-                          row.profile.id,
-                          GlobalKey.new,
+              if (native || data.unfinished) const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: SectionHeader(
+                      l.updatesServers,
+                      color: context.tokens.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      padding: EdgeInsets.zero,
+                    ),
+                  ),
+                  if (data.checking)
+                    Flexible(
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          l.settingsAndroidAppUpdateChecking,
+                          key: const Key('updates-checking'),
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
-                        child: row.available
-                            ? CheckboxListTile(
-                                key: Key('updates-server-${row.profile.id}'),
-                                contentPadding: EdgeInsets.zero,
-                                controlAffinity:
-                                    ListTileControlAffinity.leading,
-                                secondary: stackServerActions
-                                    ? null
-                                    : _serverAction(l, row, updatesEnabled),
-                                value: _selected.contains(row.profile.id),
-                                onChanged:
-                                    row.available &&
-                                        !data.working &&
-                                        !data.unfinished
-                                    ? (v) {
-                                        controller.discardReview();
-                                        setState(() {
-                                          if (v!) {
-                                            _selected.add(row.profile.id);
-                                          } else {
-                                            _selected.remove(row.profile.id);
-                                          }
-                                        });
-                                      }
-                                    : null,
-                                title: Text(
-                                  row.profile.id == active
-                                      ? '${row.profile.displayName} · '
-                                            '${l.brokerProfileActive}'
-                                      : row.profile.displayName,
-                                ),
-                                subtitle: Text(
-                                  l.updatesServerDetails(
-                                    row.profile.displayAddress,
-                                    _serverStatus(l, row),
-                                  ),
-                                ),
-                              )
-                            : ListTile(
-                                key: Key('updates-server-${row.profile.id}'),
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                  row.profile.id == active
-                                      ? '${row.profile.displayName} · '
-                                            '${l.brokerProfileActive}'
-                                      : row.profile.displayName,
-                                ),
-                                subtitle: Text(
-                                  l.updatesServerDetails(
-                                    row.profile.displayAddress,
-                                    _serverStatus(l, row),
-                                  ),
-                                ),
-                              ),
                       ),
-                      if (row.error == null &&
-                          row.check?.status == 'update-available' &&
-                          row.check?.available != null &&
-                          !row.available) ...[
-                        Text(l.updatesServerManual),
-                        for (final blocker
-                            in row.inventory!.broker.blockers) ...[
-                          const SizedBox(height: 4),
-                          Text(blocker.detail),
-                          if (blocker.guidance != null) Text(blocker.guidance!),
-                        ],
-                      ],
-                      if (row.lastSeen != null ||
-                          (stackServerActions && row.available))
-                        Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            if (row.lastSeen != null)
-                              Text(
-                                l.updatesLastChecked(
-                                  MaterialLocalizations.of(
-                                    context,
-                                  ).formatMediumDate(row.lastSeen!.toLocal()),
-                                ),
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            if (stackServerActions && row.available)
-                              _serverAction(l, row, updatesEnabled),
-                          ],
-                        ),
-                      if (row.grants == null &&
-                          (row.error == 'permission-required' || row.available))
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton(
-                            key: Key('updates-request-${row.profile.id}'),
-                            onPressed: data.working
-                                ? null
-                                : () => unawaited(
-                                    _run(() async {
-                                      await controller.permission(row.profile);
-                                      if (!context.mounted) return;
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            l.updatesPermissionRequested,
-                                          ),
-                                        ),
-                                      );
-                                    }),
-                                  ),
-                            child: Text(l.updatesRequestPermission),
-                          ),
-                        ),
-                      if (row.grants != null &&
-                          (row.grants!.requests.isNotEmpty ||
-                              row.grants!.grants.isNotEmpty))
-                        ExpansionTile(
-                          tilePadding: EdgeInsets.zero,
-                          title: Text(l.updatesPermissions),
-                          children: [
-                            for (final peer in row.grants!.requests)
-                              ListTile(
-                                title: SelectableText(peer),
-                                trailing: TextButton(
-                                  onPressed: () => unawaited(
-                                    _run(
-                                      () => controller.permission(
-                                        row.profile,
-                                        peerId: peer,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Text(l.updatesGrant),
-                                ),
-                              ),
-                            for (final grant in row.grants!.grants.where(
-                              (g) => !g.revoked,
-                            ))
-                              ListTile(
-                                title: SelectableText(grant.peerId),
-                                trailing: TextButton(
-                                  onPressed: () => unawaited(
-                                    _run(
-                                      () => controller.permission(
-                                        row.profile,
-                                        peerId: grant.peerId,
-                                        revoke: true,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Text(l.updatesRevoke),
-                                ),
-                              ),
-                          ],
-                        ),
-                      if (row.history.isNotEmpty)
-                        ExpansionTile(
-                          tilePadding: EdgeInsets.zero,
-                          title: Text(l.updatesHistory),
-                          children: [
-                            for (final job in row.history)
-                              ListTile(
-                                title: Text(
-                                  job.result == 'complete'
-                                      ? l.updatesSucceeded
-                                      : l.updatesNeedsAttention,
-                                ),
-                                subtitle: Tooltip(
-                                  message: job.releaseId,
-                                  child: Text(
-                                    job.releaseId
-                                        .replaceFirst('rel-', '')
-                                        .split('+')
-                                        .first,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      const SizedBox(height: 16),
-                    ],
-                  ],
-                ),
+                    ),
+                ],
               ),
-              if (data.error != null) ...[
-                const SizedBox(height: 16),
-                Text(
-                  _errorMessage(l, data.error!),
-                ),
-                ExpansionTile(
-                  title: Text(l.updatesDetails),
-                  children: [SelectableText(data.error!)],
-                ),
-              ],
-              if (data.operation != null) ...[
-                const SizedBox(height: 16),
-                SettingsSection(
-                  title: l.updatesHistory,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final step
-                          in (data.operation!['steps']! as List)
-                              .cast<Map<String, dynamic>>())
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(step['label']! as String),
-                          subtitle: Text(
-                            l.updatesProgressVersions(
-                              '${step['from'] ?? l.updatesUnknown}',
-                              '${step['to']}',
-                              _phase(l, step['phase']! as String),
-                            ),
-                          ),
-                        ),
-                      if (!const [
-                        'complete',
-                        'cancelled',
-                      ].contains(data.operation!['phase']))
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            FilledButton.tonal(
-                              key: const Key('updates-continue'),
-                              onPressed: data.working
-                                  ? null
-                                  : () => unawaited(
-                                      _run(controller.continueOperation),
-                                    ),
-                              child: Text(l.updatesContinue),
-                            ),
-                            // Retry is Continue; ending the other copy is
-                            // offered only once the helper found one.
-                            if (data.operation!['detailCode'] ==
-                                'desktop-client-other-instance')
-                              TextButton(
-                                key: const Key('updates-force-quit-other'),
-                                onPressed: data.working
-                                    ? null
-                                    : () => unawaited(
-                                        _run(controller.forceQuitOtherCopies),
-                                      ),
-                                child: Text(l.updatesForceQuitOtherCopy),
-                              ),
-                            TextButton(
-                              key: const Key('updates-cancel'),
-                              onPressed:
-                                  data.operation!['cancelRequested'] == true
-                                  ? null
-                                  : () => unawaited(_run(controller.cancel)),
-                              child: Text(l.cancel),
-                            ),
-                          ],
-                        ),
-                    ],
+              const SizedBox(height: 8),
+              if (data.servers.isEmpty) Text(l.updatesNoServers),
+              for (final (index, row) in rows.indexed) ...[
+                if (index > 0)
+                  Divider(height: 16, color: context.tokens.separator),
+                KeyedSubtree(
+                  key: _serverKeys.putIfAbsent(row.profile.id, GlobalKey.new),
+                  child: _serverRow(
+                    row,
+                    active: row.profile.id == active,
+                    multiple: multiple,
+                    enabled: updatesEnabled,
                   ),
                 ),
+                if (multiple && index == availableIds.length - 1)
+                  _bulkActions(l, availableIds, enabled: updatesEnabled),
               ],
-              const SizedBox(height: 16),
-              if (_selected.isNotEmpty)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton(
-                    key: const Key('updates-review'),
-                    onPressed: data.working || data.unfinished || data.checking
-                        ? null
-                        : () => unawaited(_openReview(servers: _selected)),
-                    child: Text(l.updatesUpdateServers(_selected.length)),
+              if (!data.checking && lastChecked != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    l.updatesLastChecked(
+                      MaterialLocalizations.of(context).formatTimeOfDay(
+                        TimeOfDay.fromDateTime(lastChecked.toLocal()),
+                        alwaysUse24HourFormat:
+                            MediaQuery.alwaysUse24HourFormatOf(context),
+                      ),
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: context.tokens.textSecondary,
+                    ),
                   ),
                 ),
-              if (data.working && data.unfinished) ...[
+              if (data.operation != null && !data.unfinished) ...[
                 const SizedBox(height: 16),
-                const LinearProgressIndicator(),
+                _operation(l, data, controller),
               ],
             ],
           );
         },
       ),
     );
+  }
+
+  Widget _operation(
+    AppLocalizations l,
+    UpdatesState data,
+    UpdatesController controller,
+  ) => SettingsSection(
+    title: data.unfinished ? l.updatesProgress : l.updatesLastUpdate,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (data.working && data.unfinished) const LinearProgressIndicator(),
+        for (final step
+            in (data.operation!['steps']! as List).cast<Map<String, dynamic>>())
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(step['label']! as String),
+            subtitle: Text(
+              l.updatesProgressVersions(
+                '${step['from'] ?? l.updatesUnknown}',
+                '${step['to']}',
+                _phase(l, step['phase']! as String),
+              ),
+            ),
+          ),
+        if (data.unfinished)
+          Wrap(
+            spacing: 8,
+            children: [
+              FilledButton.tonal(
+                key: const Key('updates-continue'),
+                onPressed: data.working
+                    ? null
+                    : () => unawaited(
+                        _run(controller.continueOperation),
+                      ),
+                child: Text(l.updatesContinue),
+              ),
+              // Retry is Continue; ending the other copy is
+              // offered only once the helper found one.
+              if (data.operation!['detailCode'] ==
+                  'desktop-client-other-instance')
+                TextButton(
+                  key: const Key('updates-force-quit-other'),
+                  onPressed: data.working
+                      ? null
+                      : () => unawaited(
+                          _run(controller.forceQuitOtherCopies),
+                        ),
+                  child: Text(l.updatesForceQuitOtherCopy),
+                ),
+              TextButton(
+                key: const Key('updates-cancel'),
+                onPressed: data.operation!['cancelRequested'] == true
+                    ? null
+                    : () => unawaited(_run(controller.cancel)),
+                child: Text(l.cancel),
+              ),
+            ],
+          ),
+      ],
+    ),
+  );
+
+  Widget _bulkActions(
+    AppLocalizations l,
+    List<String> available, {
+    required bool enabled,
+  }) {
+    final all = available.every(_selected.contains);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            TextButton(
+              key: const Key('updates-select-all'),
+              onPressed: !enabled
+                  ? null
+                  : () {
+                      ref
+                          .read(updatesControllerProvider.notifier)
+                          .discardReview();
+                      setState(() {
+                        if (all) {
+                          _selected.clear();
+                        } else {
+                          _selected.addAll(available);
+                        }
+                      });
+                    },
+              child: Text(all ? l.updatesSelectNone : l.updatesSelectAll),
+            ),
+            if (_selected.isNotEmpty)
+              FilledButton(
+                key: const Key('updates-review'),
+                onPressed: enabled
+                    ? () => unawaited(_openReview(servers: _selected))
+                    : null,
+                child: Text(l.updatesUpdateServers(_selected.length)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _serverRow(
+    UpdateServerRow row, {
+    required bool active,
+    required bool multiple,
+    required bool enabled,
+  }) {
+    final l = AppLocalizations.of(context);
+    final tokens = context.tokens;
+    final id = row.profile.id;
+    final server = row.profile;
+    final manual =
+        row.error == null &&
+        row.check?.status == 'update-available' &&
+        row.check?.available != null &&
+        !row.available;
+    final status = _serverStatus(l, row);
+    final current = row.error == null && row.check?.status == 'current';
+    final version = row.inventory?.broker.running.version;
+    final title = Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          server.displayName,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        if (active) MetadataChip(label: l.brokerProfileActive),
+      ],
+    );
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          server.displayAddress,
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: tokens.textSecondary),
+        ),
+        if (row.error != 'not-checked') ...[
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (current && version != null) Text(version),
+              if (current)
+                StatusPill(
+                  label: status,
+                  color: tokens.statusWorking,
+                  dense: true,
+                )
+              else
+                Text(
+                  status,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: row.available ? tokens.accent : tokens.textSecondary,
+                    fontWeight: row.available ? FontWeight.w600 : null,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+    final rowKey = Key('updates-server-$id');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (multiple && row.available)
+          CheckboxListTile(
+            key: rowKey,
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: _selected.contains(id),
+            onChanged: !enabled
+                ? null
+                : (value) {
+                    ref
+                        .read(updatesControllerProvider.notifier)
+                        .discardReview();
+                    setState(() {
+                      if (value!) {
+                        _selected.add(id);
+                      } else {
+                        _selected.remove(id);
+                      }
+                    });
+                  },
+            title: title,
+            subtitle: details,
+          )
+        else
+          SettingsRow(
+            key: rowKey,
+            title: title,
+            subtitle: details,
+            stackTrailing: true,
+            trailing: !row.available
+                ? null
+                : FilledButton(
+                    key: const Key('updates-review'),
+                    onPressed: enabled
+                        ? () => unawaited(_openReview(servers: {id}))
+                        : null,
+                    child: Text(l.updatesUpdateServer),
+                  ),
+          ),
+        if (manual) ...[
+          const SizedBox(height: 4),
+          Text(
+            l.updatesServerManual,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          for (final blocker in row.inventory!.broker.blockers) ...[
+            const SizedBox(height: 4),
+            Text(
+              blocker.detail,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: tokens.textSecondary),
+            ),
+            if (blocker.guidance != null)
+              Text(
+                blocker.guidance!,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: tokens.textSecondary),
+              ),
+          ],
+        ],
+        if (row.history.isNotEmpty)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            dense: true,
+            title: Text(
+              l.updatesHistory,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: tokens.textSecondary),
+            ),
+            children: [
+              for (final job in row.history)
+                ListTile(
+                  key: Key('updates-history-${job.jobId}'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_historyResult(l, job.result)),
+                  subtitle: Tooltip(
+                    message: job.releaseId,
+                    child: Text(
+                      '${_releaseVersion(job.releaseId)}'
+                      ' · ${_finishedAt(job.finishedAt)}',
+                    ),
+                  ),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  String _historyResult(AppLocalizations l, String result) => switch (result) {
+    'complete' => l.updatesSucceeded,
+    'cancelled' => l.canceled,
+    'failed' => l.failed,
+    _ => l.updatesNeedsAttention,
+  };
+
+  /// `rel-1.2.3+build` reads as `1.2.3`; the tooltip keeps the full id.
+  static String _releaseVersion(String releaseId) =>
+      releaseId.replaceFirst('rel-', '').split('+').first;
+
+  String _finishedAt(DateTime at) {
+    final local = at.toLocal();
+    final material = MaterialLocalizations.of(context);
+    final time = material.formatTimeOfDay(
+      TimeOfDay.fromDateTime(local),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return '${material.formatMediumDate(local)} $time';
   }
 
   String _serverStatus(AppLocalizations l, UpdateServerRow row) {
@@ -683,21 +806,11 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
     'update-status-unknown' => l.updatesStatusUnknown,
     'swap-refused' => l.updatesSwapRefused,
     'desktop-client-other-instance' => l.updatesOtherCopyRunning,
-    'UPDATE_PERMISSION_REQUIRED' => l.updatesPermission,
+    'update-older-server' => l.updatesOlderServer,
+    'UPDATE_PERMISSION_REQUIRED' => l.updatesPairingChanged,
+    'permission-required' || 'update-permission-denied' => l.updatesPermission,
     _ => l.updatesReviewChanged,
   };
-
-  Widget _serverAction(
-    AppLocalizations l,
-    UpdateServerRow row,
-    bool enabled,
-  ) => TextButton(
-    key: Key('updates-update-server-${row.profile.id}'),
-    onPressed: enabled
-        ? () => unawaited(_openReview(servers: {row.profile.id}))
-        : null,
-    child: Text(l.updatesUpdateServer),
-  );
 
   String _acknowledgement(AppLocalizations l, String ack) => switch (ack) {
     'app-will-close' => l.updatesAppCloses,

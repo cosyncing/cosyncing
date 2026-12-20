@@ -16,8 +16,7 @@
  *      between review and apply is therefore a typed conflict, never a newer target.
  *   2. A job is durable before it is visible. Nothing here reports progress that is
  *      not already on disk in an owner-only record.
- *   3. Authority is per operation, not per connection. Peer mutations need the narrow
- *      `broker:update` grant, and an unreadable grant store is never a grant.
+ *   3. A peer can commit only while its original pairing remains active.
  */
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,7 +42,6 @@ import {
   type UpdatePlanRequest,
 } from '@cosyncing/protocol';
 import type { BuildInfo } from '../runtime/build-info.ts';
-import type { UpdateGrantStore } from '../security/update-grants.ts';
 import type { BrokerUpdateLaunchDecision } from './broker-update.ts';
 import { randomBytes } from 'node:crypto';
 import {
@@ -62,29 +60,32 @@ import {
   updatePlanIsExecutable,
   type InstalledComponentState,
   type PinnedRelease,
-  type PlanCaller,
   type PlanRequest,
   type SavedServerObservation,
 } from './update-planner.ts';
-import type { StoredUpdatePlan, UpdateOperationStore, UpdatePrincipalRef } from './update-operation-store.ts';
+import {
+  isLegacyPeerPrincipal,
+  sameUpdatePrincipal,
+  type StoredUpdatePlan,
+  type StoredUpdatePrincipalRef,
+  type UpdateOperationStore,
+  type UpdatePrincipalRef,
+} from './update-operation-store.ts';
 import { stageUpgradeArtifacts } from './prepared-upgrade.ts';
 import { systemProxyFetch } from './system-proxy.ts';
 import { downloadReleaseBytes } from './release-download.ts';
 
 /** The authenticated caller, reduced to what the update surface needs. Never a credential. */
-export type UpdateManagementCaller = {
-  kind: PlanCaller['kind'];
-  /** Owner identity or peer id. */
-  id: string;
-  updateGranted: boolean;
-};
+export type UpdateManagementCaller =
+  | { kind: 'local-owner' | 'remote-owner'; id: string }
+  | { kind: 'remote-peer'; id: string; authGeneration: number };
 
 export type UpdateManagementError = { ok: false; code: UpdateErrorCode; detail: string; jobId?: string };
 export type UpdateManagementResult<T> = { ok: true; value: T } | UpdateManagementError;
 
 export function updatePrincipalFor(caller: UpdateManagementCaller): UpdatePrincipalRef {
   return caller.kind === 'remote-peer'
-    ? { kind: 'peer', id: caller.id }
+    ? { kind: 'peer', id: caller.id, authGeneration: caller.authGeneration }
     : { kind: 'owner', id: caller.id };
 }
 
@@ -132,7 +133,7 @@ export interface UpdateManagementDependencies {
   installation(): UpdateInstallationRef;
   buildInfo: BuildInfo;
   store: UpdateOperationStore;
-  grants: UpdateGrantStore;
+  isPeerActive: (id: string, generation: number) => boolean;
   /** What is actually on this host, re-read on demand rather than cached. */
   observe(): { broker: InstalledComponentState; client?: InstalledComponentState };
   /** Running turns, launches, and approvals, so a restart has to be acknowledged. */
@@ -309,7 +310,7 @@ function observationFrom(reading: ChannelReading): ChannelObservation {
 /**
  * Sanitized per-component inventory.
  *
- * Safe to hand a peer that has never been granted anything: versions, ownership,
+ * Safe for read-only peers: versions, ownership,
  * capability, and typed reasons, with no paths, URLs, or command lines.
  */
 export function updateInventory(
@@ -405,28 +406,15 @@ export async function updateCheck(dependencies: UpdateManagementDependencies): P
   };
 }
 
-/**
- * The caller's authority as this host records it at the moment a decision is made.
- *
- * The transport authenticates a request once, and everything between that and a commit waits
- * on the network: a channel read, a staged download, a re-plan. A peer's update grant is a
- * revocable record on disk, so a snapshot taken at the door keeps honouring an authority the
- * owner has since withdrawn. Peers are therefore re-read here, and an unreadable grant store
- * is not a grant. An owner's authority comes from owning this broker, not from a record that
- * can be withdrawn, so it is not re-read.
- */
-function authorityNow(
-  dependencies: UpdateManagementDependencies,
-  caller: UpdateManagementCaller,
-): UpdateManagementCaller {
-  if (caller.kind !== 'remote-peer') return caller;
-  return { ...caller, updateGranted: dependencies.grants.mayUpdate(caller.id) };
+// Recheck after network waits. Re-pairing the same device cannot revive its old jobs.
+function callerActive(dependencies: UpdateManagementDependencies, caller: UpdateManagementCaller): boolean {
+  return caller.kind !== 'remote-peer' || dependencies.isPeerActive(caller.id, caller.authGeneration);
 }
 
 /** The one authority answer a delegated launch is allowed to rely on, and whether it was used. */
 export interface LaunchAuthority {
   /**
-   * Ask at the moment of the launch. Allowed at most once, for a caller who still holds the grant
+   * Ask at the moment of the launch. Allowed at most once, for a caller who is still active
    * on an installation this process is still standing on.
    */
   mayLaunch(): BrokerUpdateLaunchDecision;
@@ -437,20 +425,7 @@ export interface LaunchAuthority {
   readonly refusal: Extract<BrokerUpdateLaunchDecision, { allowed: false }> | undefined;
 }
 
-/**
- * The commit boundary the updater actually stands on.
- *
- * Every authority check before this one is an early no, and cannot be anything else: between
- * "commit accepted" and the transient unit being scheduled, the host's own handoff re-reads the
- * release channel, and a grant withdrawn during that wait is withdrawn. So the answer that
- * matters is the one read at the launch itself, which is why the handoff is handed this rather
- * than a boolean.
- *
- * Two rules keep it from being moved earlier by whoever uses it. It answers for the caller who
- * is committing, read from the grant store and the install receipt as they are at the ask, so an
- * answer taken before a wait is stale by construction. And it answers once: a second ask is a
- * refusal, so holding a yes in reserve and spending it later is not available.
- */
+/** Recheck the installation and pairing once, after the handoff's last network wait. */
 function launchAuthority(
   dependencies: UpdateManagementDependencies,
   caller: UpdateManagementCaller,
@@ -467,8 +442,8 @@ function launchAuthority(
       asked = true;
       if (installationSuperseded(dependencies, job)) {
         refusal = { allowed: false, detailCode: 'installation-superseded' };
-      } else if (!authorityNow(dependencies, caller).updateGranted) {
-        refusal = { allowed: false, detailCode: 'grant-revoked' };
+      } else if (!callerActive(dependencies, caller)) {
+        refusal = { allowed: false, detailCode: 'pairing-revoked' };
       }
       if (refusal) return refusal;
       granted = true;
@@ -517,8 +492,9 @@ function plannerRequest(
       : () => dependencies.newId!.call(dependencies, 'plan'),
     installationId: installation.installationId,
     installationGeneration: installation.installationGeneration,
-    // Re-read at the moment of decision, not carried in from the request: see `authorityNow`.
-    caller: { kind: caller.kind, updateGranted: authorityNow(dependencies, caller).updateGranted },
+    caller: caller.kind === 'remote-peer'
+      ? { kind: caller.kind, pairingActive: callerActive(dependencies, caller) }
+      : { kind: caller.kind },
     requested: review.components,
     installed: dependencies.observe(),
     release: pinnedFrom(candidate, reading.releaseId!, reading.updater),
@@ -574,7 +550,7 @@ function unreadableChannel(reading: ChannelReading): UpdateManagementError | und
  * A plan is a statement about a moment: what was installed, what the channel served, what
  * the caller consented to. Only the pinned release and the consent actually given are
  * trusted from the record, so a server that started working, an ownership answer that
- * stopped being provable, or a withdrawn grant refuses the commit instead of being
+ * stopped being provable, or a revoked pairing refuses the commit instead of being
  * discovered by a restarted server that cannot be talked to.
  *
  * The re-run either happens or is refused. Callers on the way to a commit must not read
@@ -795,6 +771,12 @@ async function prepareArtifacts(
       candidate,
       download: (url, maximum) => fetchBounded(dependencies, url, maximum),
     });
+    if (principal.kind === 'peer' && !dependencies.isPeerActive(principal.id, principal.authGeneration)) {
+      dependencies.store.transition(job.jobId, 'host', 'failed', 'pairing-revoked',
+        [{ component: broker.component, outcome: 'failed', actual: broker.from }]);
+      rmSync(staging, { recursive: true, force: true });
+      return failure('UPDATE_PERMISSION_REQUIRED', 'This device was unpaired during preparation.', job.jobId);
+    }
     const ready = dependencies.store.transition(job.jobId, 'host', 'ready', 'preparation-verified',
       [{ component: broker.component, outcome: 'prepared', stage: 'verifying', actual: broker.from }]);
     if (!ready.ok) return failure('UPDATE_JOB_NOT_FOUND', 'The prepared job could not be recorded.', job.jobId);
@@ -906,7 +888,7 @@ export async function applyUpdateJob(
   // Eligibility and consent are re-checked here, in the window between "commit accepted" and
   // anything being moved, against the host as it is now rather than as it was when the plan
   // was reviewed: work that started since, an ownership answer that stopped being provable,
-  // a grant the owner withdrew, or an effect the user never agreed to all stop the commit
+  // a revoked pairing, or an effect the user never agreed to all stop the commit
   // here. Refusing costs a restart that did not happen; committing without asking costs one
   // that the user cannot undo. A review this host cannot read is refused for the same reason:
   // the consent it documented is the thing being re-checked, and an unreadable record is not
@@ -928,9 +910,9 @@ export async function applyUpdateJob(
   // decides the commit is the one the updater itself is given. It is worth asking here because a
   // caller that has already been revoked should not have its job moved through the phases that
   // an honest refusal would have left alone.
-  if (!authorityNow(dependencies, caller).updateGranted) {
-    dependencies.store.transition(jobId, 'host', 'failed', 'grant-revoked');
-    return failure('UPDATE_PERMISSION_REQUIRED', 'The update grant for this caller was withdrawn before the commit.', job.jobId);
+  if (!callerActive(dependencies, caller)) {
+    dependencies.store.transition(jobId, 'host', 'failed', 'pairing-revoked');
+    return failure('UPDATE_PERMISSION_REQUIRED', 'This device was unpaired before the commit.', job.jobId);
   }
   if (!dependencies.handoff) {
     dependencies.store.transition(jobId, 'host', 'failed', 'update-handoff-unavailable');
@@ -943,13 +925,13 @@ export async function applyUpdateJob(
     // A launcher that turned the commit down because the answer came back no is giving the same
     // answer the surface would have given, and the caller has to be able to tell that apart from
     // a host that cannot do the work at all.
-    return handed.detailCode === 'grant-revoked' || handed.detailCode === 'broker-update-authority-withdrawn'
-      ? failure('UPDATE_PERMISSION_REQUIRED', 'The update grant for this caller was withdrawn before the updater was scheduled.', job.jobId)
+    return handed.detailCode === 'pairing-revoked' || handed.detailCode === 'broker-update-authority-withdrawn'
+      ? failure('UPDATE_PERMISSION_REQUIRED', 'This device was unpaired before the updater was scheduled.', job.jobId)
       : handed.detailCode === 'installation-superseded'
         ? failure('UPDATE_PLAN_STALE', 'This host was set up again while the commit was in flight, so nothing was replaced.', job.jobId)
         : failure('UPDATE_CAPABILITY_UNSUPPORTED', `This host's updater refused the commit (${handed.detailCode}).`, job.jobId);
   }
-  // An accepted answer that never asked, or asked after the grant was gone, describes a launch
+  // An accepted answer that never asked, or asked after revocation, describes a launch
   // this surface did not authorise. It is still a launch: the transient unit is out of this
   // process's hands, and a record saying the update failed would be the less true of the two
   // answers. So the job goes to the delegated phase like any other, under a detail code that
@@ -962,13 +944,10 @@ export async function applyUpdateJob(
         outcome: 'committed' as const,
         stage: 'replacing' as const,
       })));
-    // Two different faults, and a caller has to be able to tell them apart: one is about the
-    // authority it was given, the other is this host failing to use it. Telling a caller that was
-    // still granted that it is not granted sends it to re-ask somebody who never withdrew anything.
     return authority.refusal?.detailCode === 'installation-superseded'
       ? failure('UPDATE_PLAN_STALE', 'This host scheduled the updater after its installation changed.', job.jobId)
       : authority.asked
-        ? failure('UPDATE_PERMISSION_REQUIRED', 'The update grant was already withdrawn when this host scheduled the updater.', job.jobId)
+        ? failure('UPDATE_PERMISSION_REQUIRED', 'This device was already unpaired when this host scheduled the updater.', job.jobId)
         : failure('UPDATE_CAPABILITY_UNSUPPORTED', 'This host scheduled an updater that never asked whether the commit was still authorised.', job.jobId);
   }
   // `verifying` is the delegated state: the commit is in the host updater's hands and the new
@@ -1007,11 +986,28 @@ export function readUpdateJob(
   }
   if (caller.kind === 'remote-peer') {
     const plan = dependencies.store.readPlan(read.value.planId);
-    if (!plan.ok || plan.value.principal.kind !== 'peer' || plan.value.principal.id !== caller.id) {
+    if (!plan.ok || !peerMayReadJob(dependencies, plan.value.principal, caller)) {
       return failure('UPDATE_PERMISSION_REQUIRED', 'This update job belongs to another principal.');
     }
   }
   return { ok: true, value: read.value };
+}
+
+/**
+ * Whether a paired device may read a job's status.
+ *
+ * The one place a legacy peer record is honoured. A device that started an update on an older
+ * build keeps polling the job after this build replaces it, and that record names the device
+ * but not its pairing generation. The same device id may read it while that device is still
+ * paired; it never gains apply, cancel or a new submission from it.
+ */
+function peerMayReadJob(
+  dependencies: UpdateManagementDependencies,
+  recorded: StoredUpdatePrincipalRef,
+  caller: Extract<UpdateManagementCaller, { kind: 'remote-peer' }>,
+): boolean {
+  if (sameUpdatePrincipal(recorded, updatePrincipalFor(caller))) return true;
+  return isLegacyPeerPrincipal(recorded) && recorded.id === caller.id && callerActive(dependencies, caller);
 }
 
 export function cancelUpdateJob(
@@ -1195,13 +1191,24 @@ export function reconcileInterruptedUpdates(
     if (entry.job.applyAcceptedAt === undefined
         && ['accepted', 'preparing', 'ready'].includes(entry.job.phase)) {
       const reviewed = dependencies.store.readPlan(entry.job.planId);
-      if (reviewed.ok && Date.parse(reviewed.value.plan.expiresAt) <= atMs) {
-        const expired = dependencies.store.transition(entry.job.jobId, 'host', 'failed', 'prepared-review-expired',
-          entry.job.components.map((component) => ({ component: component.component,
-            outcome: 'failed' as const, actual: component.actual })));
-        closed = closed || expired.ok;
-        settled.push({ jobId: entry.job.jobId, action: expired.ok ? 'prepared-review-expired' : 'transition-refused' });
-        continue;
+      // An unpaired device cannot finish a review, so the component is released now. A
+      // review recorded before pairing generations can never be committed by this build
+      // either, but nobody unpaired anything: it is a review that has to be made again.
+      if (reviewed.ok) {
+        const { principal, plan } = reviewed.value;
+        const reason = isLegacyPeerPrincipal(principal)
+          ? 'prepared-review-expired'
+          : principal.kind === 'peer' && !dependencies.isPeerActive(principal.id, principal.authGeneration)
+            ? 'pairing-revoked'
+            : Date.parse(plan.expiresAt) <= atMs ? 'prepared-review-expired' : undefined;
+        if (reason) {
+          const failed = dependencies.store.transition(entry.job.jobId, 'host', 'failed', reason,
+            entry.job.components.map((component) => ({ component: component.component,
+              outcome: 'failed' as const, actual: component.actual })));
+          closed = closed || failed.ok;
+          settled.push({ jobId: entry.job.jobId, action: failed.ok ? reason : 'transition-refused' });
+          continue;
+        }
       }
     }
     if (entry.action !== 'finish-committed') {
@@ -1214,22 +1221,6 @@ export function reconcileInterruptedUpdates(
   }
   if (closed) prunePreparation(dependencies);
   return settled;
-}
-
-/** Owner-facing grant view: peer identities and audit states, never credentials. */
-export function updateGrantView(dependencies: UpdateManagementDependencies): {
-  grants: Array<{ peerId: string; grantedAt: string; grantedBy: string; revokedAt?: string }>;
-  requests: Array<{ peerId: string; requestedAt: string }>;
-} {
-  return {
-    grants: dependencies.grants.list().map((record) => ({
-      peerId: record.peerId,
-      grantedAt: record.grantedAt,
-      grantedBy: record.grantedBy,
-      ...(record.revokedAt === undefined ? {} : { revokedAt: record.revokedAt }),
-    })),
-    requests: dependencies.grants.pendingRequests(),
-  };
 }
 
 /**

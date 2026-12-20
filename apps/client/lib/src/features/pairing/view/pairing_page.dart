@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/pairing/controller/pairing_controller.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_hold.dart';
 import 'package:flutter/foundation.dart';
@@ -157,6 +158,7 @@ class _PairingFormState extends ConsumerState<PairingForm>
             border: const OutlineInputBorder(),
             hintText: l10n.pairingBrokerUrlHint,
             helperText: l10n.pairingBrokerUrlHelp,
+            helperMaxLines: 3,
           ),
           keyboardType: TextInputType.url,
           autocorrect: false,
@@ -230,6 +232,13 @@ class _PairingHeader extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
+              ),
+              const SizedBox(height: 8),
+              CopyableCodeLine(
+                key: const Key('pairing-command'),
+                text: 'cosy pair',
+                copyTooltip: l10n.copyCommand,
+                copiedMessage: l10n.copyCommandCopied,
               ),
             ],
           ),

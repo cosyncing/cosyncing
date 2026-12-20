@@ -187,7 +187,7 @@
   "@brokerGateMissingTitle": {
     "description": "Title shown when the broker wants a credential and none is stored on this device."
   },
-  "brokerGateMissingBody": "Your server is running and ready — this device just needs a credential. Paste a server token below, or scan the pairing QR code.",
+  "brokerGateMissingBody": "Pair this device with a QR code or link. If you manage the server, you can also use its owner token.",
   "@brokerGateMissingBody": {
     "description": "Body shown when the broker wants a credential and none is stored on this device. Names both ways in."
   },
@@ -223,11 +223,11 @@
   "@copyCommandCopied": {
     "description": "Confirmation shown after copying a literal command or path."
   },
-  "brokerGatePairDevice": "Scan pairing QR code",
+  "brokerGatePairDevice": "Use QR code or link",
   "@brokerGatePairDevice": {
     "description": "Action that opens the pairing screen when no credential is stored yet."
   },
-  "brokerGatePairDeviceAgain": "Scan a new pairing QR code",
+  "brokerGatePairDeviceAgain": "Pair again",
   "@brokerGatePairDeviceAgain": {
     "description": "Action that opens the pairing screen after a stored credential was refused."
   },
@@ -235,7 +235,7 @@
   "@brokerGateRetry": {
     "description": "Action that re-runs the broker connection check."
   },
-  "brokerGateTokenNotice": "A server token unlocks everything on the server. Pairing is safer: it creates access just for this device, which you can revoke later.",
+  "brokerGateTokenNotice": "The owner token gives full access. A paired device has its own access, which the owner can revoke separately.",
   "@brokerGateTokenNotice": {
     "description": "Note under the token form explaining the tradeoff against pairing."
   },
@@ -243,7 +243,7 @@
   "@brokerGateBrokerFieldLabel": {
     "description": "Label for the read-only broker identity field in the token form."
   },
-  "brokerGateTokenFieldLabel": "Server token",
+  "brokerGateTokenFieldLabel": "Owner token",
   "@brokerGateTokenFieldLabel": {
     "description": "Label for the broker token input field."
   },
@@ -836,15 +836,11 @@
   "@credentialRemoveFailed": {
     "description": "Lead sentence when deleting a stored broker token failed."
   },
-  "credentialSignOutFailed": "Couldn't sign out.",
-  "@credentialSignOutFailed": {
-    "description": "Lead sentence when signing out of a broker failed."
-  },
   "credentialNoActiveProfile": "No server is selected yet. Connect to a server first, then add its token.",
   "@credentialNoActiveProfile": {
     "description": "Shown when a credential action ran with no active broker profile."
   },
-  "credentialTokenEmpty": "Enter a server token first.",
+  "credentialTokenEmpty": "Enter the owner token first.",
   "@credentialTokenEmpty": {
     "description": "Shown when the token field was blank. States the action rather than naming the validation rule."
   },
@@ -859,18 +855,6 @@
   "credentialNoTokenStored": "No token is stored.",
   "@credentialNoTokenStored": {
     "description": "Shown when a clear action ran with no stored token."
-  },
-  "credentialNoProfileActive": "No server profile is active.",
-  "@credentialNoProfileActive": {
-    "description": "Shown when sign-out ran with no active broker profile."
-  },
-  "credentialNoCredentialStored": "No credential is stored for this server.",
-  "@credentialNoCredentialStored": {
-    "description": "Shown when sign-out ran with nothing stored to remove."
-  },
-  "credentialSignedOut": "Signed out. Server credentials were removed.",
-  "@credentialSignedOut": {
-    "description": "Confirmation that sign-out removed the stored credential."
   },
   "settingsCategoryDisplayTitle": "Display",
   "@settingsCategoryDisplayTitle": {
@@ -892,7 +876,7 @@
   "@settingsCategoryBrokerTitle": {
     "description": "Settings hub category, and the title of its page: broker connection and pairing."
   },
-  "settingsCategoryBrokerSubtitle": "Saved servers, connection, health, credentials, and pairing",
+  "settingsCategoryBrokerSubtitle": "Saved servers, addresses, pairing and connection status",
   "@settingsCategoryBrokerSubtitle": {
     "description": "Subtitle of the Servers category row on the Settings hub."
   },
@@ -912,11 +896,11 @@
   "@settingsCategoryGeneralTitle": {
     "description": "Settings hub category, and the title of its page: everything with no other home."
   },
-  "settingsCategoryGeneralSubtitle": "Keyboard shortcuts, scheduled sends, and transfers",
+  "settingsCategoryGeneralSubtitle": "Updates, storage, shortcuts and transfers",
   "@settingsCategoryGeneralSubtitle": {
     "description": "Subtitle of the General category row on the Settings hub."
   },
-  "settingsCategoryGeneralNativeSubtitle": "App updates, keyboard shortcuts, scheduled sends, and transfers",
+  "settingsCategoryGeneralNativeSubtitle": "Updates, storage, shortcuts and transfers",
   "@settingsCategoryGeneralNativeSubtitle": {
     "description": "Subtitle of the General category row on native clients that support update checks."
   },
@@ -1534,10 +1518,6 @@
   "@settingsBackToSessions": {
     "description": "Tooltip on the back button shown when Settings was opened from the wide Sessions workspace."
   },
-  "settingsSectionBrokerCredentials": "Server credentials",
-  "@settingsSectionBrokerCredentials": {
-    "description": "Title of the Broker Credentials section on the Settings root."
-  },
   "settingsSectionAttentionDelivery": "Notification delivery",
   "@settingsSectionAttentionDelivery": {
     "description": "Title of the Attention Delivery section on the Settings root."
@@ -1605,26 +1585,6 @@
   "settingsManagedAgentRuntimesTitle": "Managed agent runtimes",
   "@settingsManagedAgentRuntimesTitle": {
     "description": "Title of the Managed Agent Runtimes section on the Settings root."
-  },
-  "settingsSignOutAction": "Sign out",
-  "@settingsSignOutAction": {
-    "description": "Sign-out action label, used both on the Settings root list tile and the confirm dialog's affirmative button."
-  },
-  "settingsSignOutSubtitleHasCredential": "Remove stored server credentials from this device",
-  "@settingsSignOutSubtitleHasCredential": {
-    "description": "Subtitle of the Sign out row when a credential is currently stored."
-  },
-  "settingsSignOutSubtitleNoCredential": "No server credentials are stored on this device",
-  "@settingsSignOutSubtitleNoCredential": {
-    "description": "Subtitle of the Sign out row when no credential is currently stored."
-  },
-  "settingsSignOutConfirmTitle": "Sign out of this server?",
-  "@settingsSignOutConfirmTitle": {
-    "description": "Title of the confirm dialog before signing out of the active broker."
-  },
-  "settingsSignOutConfirmBody": "Stored server credentials are removed from this device. Sessions and history on the server are unaffected. You will need to pair again, or paste a server token, to reconnect.",
-  "@settingsSignOutConfirmBody": {
-    "description": "Body of the confirm dialog before signing out of the active broker."
   },
   "settingsIdleTerminalsDisconnectTitle": "Idle terminals may disconnect",
   "@settingsIdleTerminalsDisconnectTitle": {
@@ -2289,14 +2249,6 @@
   "settingsAttentionFeedUnknown": "Support will be checked after enabling",
   "@settingsAttentionFeedUnknown": {
     "description": "Per-profile attention feed support state: not yet checked."
-  },
-  "settingsRemoteCredentialDescription": "Save or clear the token used by this remote server profile.",
-  "@settingsRemoteCredentialDescription": {
-    "description": "Explanatory text above the broker token field for an active remote profile."
-  },
-  "settingsSaveTokenAction": "Save",
-  "@settingsSaveTokenAction": {
-    "description": "Label of the save-token button when not busy."
   },
   "settingsDeleteTokenAction": "Delete token",
   "@settingsDeleteTokenAction": {
@@ -4485,10 +4437,10 @@
   },
   "notificationsTitle": "Notifications",
   "connectionTitle": "Connection",
-  "connectionDirectTitle": "Connect directly",
-  "connectionDirectBody": "Enter a server address. If the server requires authentication, continue with its existing token flow.",
-  "connectionPairTitle": "Pair this device",
-  "connectionPairBody": "Paste the one-use pairing link shown by cosyncing pair, or scan its QR code.",
+  "connectionDirectTitle": "Enter a server address",
+  "connectionDirectBody": "Enter the server URL or host name. If asked, paste the owner token.",
+  "connectionPairTitle": "Pair with a QR code or link",
+  "connectionPairBody": "Run cosy pair on the server. Scan the QR code or paste the one-time link. This device can then manage sessions and update the server.",
   "transfersTitle": "Transfers",
   "transferClearFinishedTooltip": "Clear finished transfer records",
   "transferSelectAllVisible": "Select all visible",
@@ -4751,19 +4703,19 @@
   },
   "pairingFieldLabel": "Pairing code or link",
   "pairingFieldHint": "Paste what the server gave you",
-  "pairingBrokerUrlLabel": "Broker URL (optional)",
+  "pairingBrokerUrlLabel": "Server address (optional)",
   "pairingBrokerUrlHint": "https://cosy.example.com",
   "pairingBrokerUrlHelp": "Needed only when the pairing code does not include an address.",
-  "pairingImport": "Import pairing",
-  "pairingImporting": "Importing…",
+  "pairingImport": "Pair device",
+  "pairingImporting": "Pairing…",
   "pairingScanQr": "Scan QR code",
-  "pairingHeaderTitle": "Pair a server",
-  "pairingHeaderBody": "Scan the QR code shown by the server, or paste the pairing code or link it gave you.",
+  "pairingHeaderTitle": "Pair this device",
+  "pairingHeaderBody": "Run cosy pair on the server. Scan the QR code or paste the one-time link. This device can then manage sessions and update the server.",
   "pairingEmptyError": "Paste a pairing code or scan a QR code first.",
   "pairingInvalidError": "This pairing code or link isn't valid. Check it or generate a new one on the server.",
   "pairingQrInvalidError": "This QR code can't be used for pairing. Generate a new one on the server and scan it again.",
-  "pairingBrokerUrlRequiredError": "This pairing code does not include an address. Enter the Broker URL that this device can reach.",
-  "pairingBrokerUrlInvalidError": "That Broker URL is not valid. Enter an HTTP or HTTPS address and try again.",
+  "pairingBrokerUrlRequiredError": "This code has no address. Enter a server address this device can reach.",
+  "pairingBrokerUrlInvalidError": "Enter a valid HTTP or HTTPS server address.",
   "pairingQrOldError": "This QR code is from an older version and can't be used directly. Paste the server address or token instead, or generate a new QR code on the server.",
   "pairingSaveTokenError": "Couldn't save the token. Try again.",
   "pairingSaveProfileError": "Couldn't finish pairing with this server. Try again.",
@@ -6644,6 +6596,8 @@
       }
     }
   },
+  "updatesProgress": "Update progress",
+  "updatesServersSubtitle": "Check and update your saved servers",
   "updatesTitle": "Updates",
   "updatesSubtitle": "Update this app and your saved servers",
   "updatesThisApp": "This app",
@@ -6664,12 +6618,9 @@
   "updatesNoServers": "No saved servers",
   "updatesLegacy": "This server needs a one-time manual update to enable in-app updates.",
   "updatesSetup": "Use the signed all-in-one installer once to enable internal updates for this app. Standalone apps use Download.",
-  "updatesPermission": "Owner permission needed",
-  "updatesRequestPermission": "Request update permission",
-  "updatesPermissionRequested": "Permission requested. The owner must approve it.",
-  "updatesPermissions": "Device update permissions",
-  "updatesGrant": "Allow updates",
-  "updatesRevoke": "Revoke",
+  "updatesPermission": "This device doesn't have permission to update this server.",
+  "updatesOlderServer": "This server version doesn't accept updates from paired devices. Run cosy update on the server once. After that, this device can install updates.",
+  "updatesPairingChanged": "This device's pairing changed after the review. Check for updates and review again.",
   "updatesAppCloses": "The app will close and reopen.",
   "updatesServerDisconnects": "The named server will briefly disconnect.",
   "updatesBusy": "Active or unconfirmed server work may be interrupted.",
@@ -6687,6 +6638,8 @@
   "updatesFailed": "The update could not finish. Installed components and recovery details are preserved.",
   "updatesDetails": "Details",
   "updatesHistory": "Update history",
+  "updatesLastUpdate": "Last update",
+  "updatesAvailableBadge": "Update available",
   "updatesCheckFailed": "Could not check for updates",
   "updatesReviewChanged": "The update plan changed or is no longer eligible. Check and review it again.",
   "updatesLastChecked": "Last checked {time}",
@@ -6959,7 +6912,18 @@
   "routesMode": "Connection mode",
   "routesAutomatic": "Automatic",
   "routesFixed": "Fixed address",
-  "routesAutomaticHelp": "Automatic uses only enabled, verified addresses, each with its saved Direct or proxy setting.",
+  "connectionGrouped": "Using the saved server {name}. You can manage its addresses in Servers.",
+  "@connectionGrouped": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "routesJoinHelp": "Both addresses report the same server identity. Verify it once to use the saved access at both addresses.",
+  "routesKeepSeparate": "Keep separate",
+  "routesJoin": "Use both addresses",
+  "routesAutomaticHelp": "Uses the fastest verified address and switches if it stops responding. Small speed changes are ignored. Each address keeps its proxy settings.",
   "routesTest": "Test connection",
   "routesTestAll": "Test all",
   "routesNotTested": "Not tested",
@@ -7033,7 +6997,7 @@
   "routesConfigureServer": "Advertised addresses and browser origins",
   "routesAdvertised": "Advertised server origins (one per line)",
   "routesTrustedBrowsers": "Approved browser client origins (one per line)",
-  "routesOwnerOnly": "Only the server owner can change these lists. Advertising an address does not create a network tunnel or approve a browser origin.",
+  "routesOwnerOnly": "To group addresses such as localhost and Tailscale, the owner must advertise both here. This does not create a tunnel or authorize a browser origin.",
   "routesMergeTitle": "Merge saved servers",
   "routesMergeReview": "Review duplicate server",
   "routesMergeKeep": "Keep this saved server",
@@ -7149,10 +7113,19 @@
   "updatesUpdateApp": "Update app",
   "updatesUpdateServer": "Update server",
   "updatesUpdateServers": "{count, plural, =1{Update 1 server} other{Update {count} servers}}",
+  "updatesUpdateAppAndServers": "{count, plural, =1{Update this app and 1 server} other{Update this app and {count} servers}}",
+  "@updatesUpdateAppAndServers": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "updatesIncludeApp": "Also update this app",
+  "updatesSelectAll": "Select all",
+  "updatesSelectNone": "Clear selection",
   "updatesInstall": "Install updates",
   "updatesDownload": "Download update",
-  "updatesCheckAgain": "Check again",
   "updatesAndroidInstallerNotice": "The update will download first. Android will then ask you to install it in the system installer.",
   "updatesDownloadNotice": "Download the update and install it manually. This app will not be replaced automatically.",
   "@updatesUpdateServers": {

@@ -226,3 +226,7 @@ bf1b8130069b44b9148eeece35e5423bedac49777ba746615b826b8276574a7b  apps/client/as
 8c863f833b12bc8486671d26e3a58b13b0f9eaff1d6b10398e7c107a9b7ee05a  apps/client/assets/fonts/Lato-Italic.ttf
 6f6940be0835c3ddec9199e5fc42be4cbc61ebcfd58c623fdf719366253f1780  apps/client/assets/fonts/Lato-Regular.ttf
 2dc5d31e2cf1e29f3430eb2dfa1ba9911e08ee401b61dd12f40e0acb047a17a3  apps/client/assets/fonts/Lato-Semibold.ttf
+# Phone goldens for the Servers and Updates feature flows.
+e9727a0c6e95f1b847265d65843fd651c063c41f7724b132963342517ca77e5a  apps/client/test/features/goldens/add_server_phone.png
+feff5ecdf77b37fd68314d0bda518e271408b105c5ab3b6ffea81fd733e9e0c7  apps/client/test/features/goldens/grouped_server_phone.png
+4a1bbbec397b3cf182905001002ebee4855ba23e02d9cf913478cfebfc723cfb  apps/client/test/features/goldens/updates_phone.png

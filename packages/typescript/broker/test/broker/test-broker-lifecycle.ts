@@ -100,7 +100,8 @@ import { readUpgradeFailureDiagnostic, upgradeFailureDiagnosticPath } from '../.
 import { preparedUpgradeInput, stageUpgradeArtifacts } from '../../src/updates/prepared-upgrade.ts';
 import { verifyUpgradeCandidate } from '../../src/updates/release-upgrade.ts';
 import { UpdateOperationStore } from '../../src/updates/update-operation-store.ts';
-import { openUpdateGrantStore } from '../../src/security/update-grants.ts';
+import { generateIdentityKeyPair, generateX25519KeyPair } from '@cosyncing/crypto';
+import { TransportPairingRegistry } from '../../src/transport/transport-pairing.ts';
 import {
   atomicWriteOwnerOnly,
   ensureOwnerOnlyDirectory,
@@ -3791,8 +3792,9 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       return { path, before, plist };
     };
     // The independent runner uses the already authenticated broker AND web
-    // bytes. A revoked grant after staging must stop before service disruption.
-    for (const revokeDuringStaging of [false, true]) {
+    // bytes. A revoked pairing, or one that lost `drive`, after staging must stop
+    // before service disruption; the runner re-reads the pairing store from disk.
+    for (const change of ['none', 'unpaired', 'drive-removed', 'legacy-review'] as const) {
       const fixture = upgradeMachine();
       const options = jsUpgradeOptions(fixture);
       const manifest = jsManifest();
@@ -3801,9 +3803,12 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       install.state.installationId = 'fixture-prepared-install';
       writeInstallState(install.state, fixture.m.home);
       const generation = Math.max(1, Math.floor(Date.parse(install.state.setup.committedAt) / 1000) || 1);
-      const principal = { kind: 'peer' as const, id: 'fixture-phone' };
-      const grants = openUpdateGrantStore({ home: fixture.m.home, installationId: install.state.installationId });
-      grants.grant({ peerId: principal.id, grantedBy: 'owner' });
+      const pairings = new TransportPairingRegistry({ home: fixture.m.home });
+      const principal = { kind: 'peer' as const, id: 'fixture-phone', authGeneration: 1 };
+      pairings.accept(pairings.createOffer().pairingId, {
+        peerId: principal.id, peerToken: Buffer.alloc(32, 7).toString('base64url'),
+        identityPublicKey: generateIdentityKeyPair().publicKey, exchangePublicKey: generateX25519KeyPair().publicKey,
+      });
       const store = new UpdateOperationStore(join(fixture.m.home, 'updates'));
       const plan: import('@cosyncing/protocol').UpdatePlan = {
         schemaVersion: 1, planId: 'plan-prepared', releaseId: 'rel-2.0.0+2222222',
@@ -3825,6 +3830,19 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       store.transition(job.jobId, principal, 'ready', 'prepared');
       store.acceptApply(job.jobId, principal);
       store.transition(job.jobId, principal, 'applying', 'independent-runner');
+      if (change === 'legacy-review') {
+        // The same job as an older broker recorded it: the device, but not which pairing of it.
+        for (const record of [join('plans', `${plan.planId}.json`), join('authority', `${job.jobId}.json`)]) {
+          const path = join(fixture.m.home, 'updates', record);
+          atomicWriteOwnerOnly(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')),
+            principal: { kind: 'peer', id: principal.id } }));
+        }
+        let refusal: unknown;
+        try { preparedUpgradeInput(fixture.m.home, job.jobId); } catch (error) { refusal = error; }
+        check('a prepared peer review recorded before pairing generations needs a new review',
+          refusal instanceof Error && refusal.message === 'update-plan-stale', String(refusal));
+        continue;
+      }
       const prepared = preparedUpgradeInput(fixture.m.home, job.jobId);
       let stops = 0;
       const stop = fixture.service.stop;
@@ -3832,14 +3850,24 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       const upgraded = await runUpgrade({ ...options, ...prepared, components: ['broker'],
         runBinary: async (...args) => {
           const response = await options.runBinary(args[0], args[1]);
-          if (revokeDuringStaging) grants.revoke(principal.id);
+          if (change === 'unpaired') pairings.revoke(principal.id);
+          if (change === 'drive-removed') {
+            // Same pairing and generation, now read-only.
+            const path = join(fixture.m.home, 'transport-peers.json');
+            const stored = JSON.parse(readFileSync(path, 'utf8')) as { peers: Array<{ peerId: string; roles: string[] }> };
+            for (const peer of stored.peers) {
+              if (peer.peerId === principal.id) peer.roles = peer.roles.filter((role) => role !== 'drive');
+            }
+            atomicWriteOwnerOnly(path, JSON.stringify(stored));
+          }
           return response;
         } });
-      check(`prepared broker and web bytes ${revokeDuringStaging ? 'refuse a revoked grant before stopping' : 'install without another channel fetch'}`,
-        revokeDuringStaging
-          ? upgraded.status === 'blocked' && upgraded.detailCode === 'update-grant-revoked'
-            && stops === 0 && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1'
-          : upgraded.status === 'complete' && stops === 1 && readFileSync(fixture.m.binary).equals(jsBundle), upgraded.detailCode);
+      check(`prepared broker and web bytes ${change === 'none' ? 'install without another channel fetch'
+        : `refuse a ${change === 'unpaired' ? 'revoked pairing' : 'pairing without drive'} before stopping`}`,
+        change === 'none'
+          ? upgraded.status === 'complete' && stops === 1 && readFileSync(fixture.m.binary).equals(jsBundle)
+          : upgraded.status === 'blocked' && upgraded.detailCode === 'update-pairing-revoked'
+            && stops === 0 && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1', upgraded.detailCode);
     }
     for (const reported of ['2.0.0', '1.0.0', undefined]) {
       const fixture = upgradeMachine();

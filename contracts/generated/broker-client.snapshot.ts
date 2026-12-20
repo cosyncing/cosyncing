@@ -3655,41 +3655,6 @@ export const UPDATE_ACKNOWLEDGEMENTS = [
 ] as const;
 export type UpdateAcknowledgement = (typeof UPDATE_ACKNOWLEDGEMENTS)[number];
 
-/**
- * The narrow update authority a paired device may hold.
- *
- * Ordinary pairing grants `observe`, `drive` and `files`. None of them means
- * "may replace this machine's installed software", and the existing (unused)
- * `admin` label must not become that by accident. A grant is bound to a peer
- * identity and this broker installation, is revocable, and is re-checked
- * immediately before a disruptive commit.
- */
-export const UPDATE_GRANT_SCOPE = 'broker:update' as const;
-export type UpdateGrantScope = typeof UPDATE_GRANT_SCOPE;
-
-export interface UpdateGrantRecord {
-  scope: UpdateGrantScope;
-  /** Peer the grant is bound to. Owner authority never needs one. */
-  peerId: string;
-  /** Bound to this broker installation so a copy cannot follow the peer elsewhere. */
-  installationId: string;
-  grantedAt: string;
-  /** Auditable initiator; never a credential. */
-  grantedBy: 'owner' | 'local-management';
-  revokedAt?: string;
-}
-
-/** Whether a peer may currently use the grant. Revocation is not a cache entry. */
-export function updateGrantIsActive(
-  grant: UpdateGrantRecord | undefined,
-  at: Date = new Date(),
-): boolean {
-  if (!grant || grant.scope !== UPDATE_GRANT_SCOPE) return false;
-  if (grant.revokedAt === undefined) return true;
-  const revokedAt = Date.parse(grant.revokedAt);
-  return !Number.isFinite(revokedAt) || revokedAt > at.getTime();
-}
-
 /** A build identity as observed, with installed and running kept apart. */
 export interface UpdateBuildIdentity {
   /** Product version, e.g. the release stamp. Absent when the build is unstamped. */

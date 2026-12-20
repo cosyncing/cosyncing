@@ -1,6 +1,8 @@
 // F05 — The Status view of a session: what it says about who controls the
 // session and what the user can do about it, plus the session actions.
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kBackMouseButton, kForwardMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -28,6 +30,59 @@ typedef StatusCase = ({
 });
 
 void main() {
+  featureTest(
+    'Back returns through chat to Overview and mouse Forward restores Files',
+    (f) async {
+      final studio = studioWith(f);
+      await f.storage.seedServer(studio);
+      final app = await f.launch(viewport: FeatureViewport.phone);
+      await app.tapKey('workspace-open-drawer');
+      await app.openFromRoster('s1', cwd: cwd);
+      final chat = find.byKey(const Key('session-detail-tab-panel-chat'));
+      final files = find.byKey(const Key('session-detail-tab-panel-files'));
+      final overview = find.byKey(const Key('workspace-overview'));
+      Future<void> systemBack() async {
+        await app.tester.binding.handlePopRoute();
+        await app.settle();
+      }
+
+      Future<void> mouse(int buttons) async {
+        await app.tester.tapAt(
+          const Offset(20, 200),
+          kind: PointerDeviceKind.mouse,
+          buttons: buttons,
+        );
+        await app.settle();
+      }
+
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-detail-view-item-status');
+      await app.tapKey('workspace-open-drawer');
+      await systemBack();
+      expect(
+        find.byKey(const Key('session-detail-tab-panel-status')),
+        findsOneWidget,
+      );
+      await systemBack();
+      expect(chat, findsOneWidget);
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-detail-view-item-files');
+      expect(files, findsOneWidget);
+      await mouse(kBackMouseButton);
+      expect(chat, findsOneWidget);
+      await mouse(kBackMouseButton);
+      expect(overview, findsOneWidget);
+      await mouse(kForwardMouseButton);
+      expect(chat, findsOneWidget);
+      await mouse(kForwardMouseButton);
+      expect(files, findsOneWidget);
+      await systemBack();
+      expect(chat, findsOneWidget);
+      await systemBack();
+      expect(overview, findsOneWidget);
+    },
+  );
+
   group('what Status says about control', () {
     final cases = <StatusCase>[
       (

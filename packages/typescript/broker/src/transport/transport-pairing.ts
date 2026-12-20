@@ -462,9 +462,10 @@ export class TransportPairingRegistry {
     );
   }
 
-  isPeerGenerationActive(peerId: string, authGeneration: number): boolean {
+  isPeerGenerationActive(peerId: string, authGeneration: number, role?: PeerRole): boolean {
     const peer = this.peers.get(peerId);
-    return !!peer && !peer.revokedAt && peer.authGeneration === authGeneration;
+    return !!peer && !peer.revokedAt && peer.authGeneration === authGeneration
+      && (role === undefined || peer.roles.includes(role));
   }
 
   brokerMaterialForRecipient(brokerPeerId: string): BrokerTransportPeerMaterial | undefined {

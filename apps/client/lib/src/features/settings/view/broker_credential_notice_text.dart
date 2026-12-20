@@ -30,16 +30,11 @@ String? brokerCredentialNoticeText(
   final lead = switch (notice) {
     BrokerCredentialNotice.tokenSaved => l10n.credentialTokenSaved,
     BrokerCredentialNotice.tokenRemoved => l10n.credentialTokenRemoved,
-    BrokerCredentialNotice.signedOut => l10n.credentialSignedOut,
     BrokerCredentialNotice.noTokenStored => l10n.credentialNoTokenStored,
     BrokerCredentialNotice.noActiveProfile => l10n.credentialNoActiveProfile,
-    BrokerCredentialNotice.noProfileActive => l10n.credentialNoProfileActive,
-    BrokerCredentialNotice.noCredentialStored =>
-      l10n.credentialNoCredentialStored,
     BrokerCredentialNotice.tokenEmpty => l10n.credentialTokenEmpty,
     BrokerCredentialNotice.saveFailed => l10n.credentialSaveFailed,
     BrokerCredentialNotice.removeFailed => l10n.credentialRemoveFailed,
-    BrokerCredentialNotice.signOutFailed => l10n.credentialSignOutFailed,
   };
 
   final kind = state.failureKind;

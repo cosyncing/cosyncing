@@ -33,6 +33,52 @@ function plantDelegatedJob(home: string, job: Record<string, unknown>): string {
   return jobId;
 }
 
+/**
+ * Plant a device's review and the job it bought, with the ownership record kept beside them.
+ *
+ * `principal` is written verbatim into both, so a record an older build wrote can be planted
+ * exactly as that build wrote it. The review itself is still open; only its owner is in question.
+ */
+function plantPeerJob(home: string, principal: Record<string, unknown>, job: Record<string, unknown>): string {
+  const jobId = String(job.jobId);
+  atomicWriteJsonOwnerOnly(join(home, 'updates', 'plans', `${String(job.planId)}.json`), {
+    schemaVersion: 1,
+    plan: {
+      schemaVersion: 1, planId: job.planId, releaseId: job.releaseId,
+      installationId: job.installationId, installationGeneration: job.installationGeneration,
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      components: [{ component: 'broker', from: {}, to: { version: '9.9.9' }, order: 0, impacts: [] }],
+      order: ['broker'], requiredAcknowledgements: [], outstandingAcknowledgements: [], blockers: [],
+      excluded: [], compatibility: null, updateManagementVersion: 1,
+    },
+    principal,
+    acknowledged: [],
+    fingerprint: 'planted',
+    createdAt: job.createdAt,
+  });
+  atomicWriteJsonOwnerOnly(join(home, 'updates', 'authority', `${jobId}.json`),
+    { schemaVersion: 1, jobId, principal, createdAt: job.createdAt });
+  return plantDelegatedJob(home, job);
+}
+
+/** A prepared review, not yet committed, the way the store leaves one at `ready`. */
+function readyJob(inventory: any, jobId: string, at: string): Record<string, unknown> {
+  return {
+    schemaVersion: 1,
+    jobId,
+    planId: `plan-for-${jobId}`,
+    releaseId: 'rel-9.9.9+aaaaaaa',
+    installationId: inventory.installationId,
+    installationGeneration: inventory.installationGeneration,
+    phase: 'ready',
+    sequence: 3,
+    createdAt: at,
+    updatedAt: at,
+    components: [{ component: 'broker', outcome: 'prepared', stage: 'verifying', detailCode: 'preparation-verified', actual: {} }],
+    events: [{ at, phase: 'ready', detailCode: 'preparation-verified' }],
+  };
+}
+
 const PLAN_BODY = {
   releaseId: 'rel-9.9.9+aaaaaaa',
   components: ['broker'],
@@ -122,47 +168,25 @@ describe('the update-management surface', () => {
     expect((await owner.get('/api/broker/updates/jobs/job-does-not-exist')).body.code).toBe('UPDATE_JOB_NOT_FOUND');
   });
 
-  test('the owner-only grant store is not reachable with a peer credential', async () => {
-    const device = await pairDevice(owner, { peerId: 'grant-curious' });
+  test('pairing and owner token reach the same channel checks without approval', async () => {
+    const device = await pairDevice(owner, { peerId: 'update-phone' });
     const peer = owner.as({ kind: 'peer', peerToken: device.peerToken });
-    expect((await peer.get('/api/broker/update-grants')).status).toBe(403);
-    expect((await peer.post('/api/broker/update-grants', { peerId: 'grant-curious' })).status).toBe(403);
-    expect((await peer.request('DELETE', '/api/broker/update-grants/grant-curious')).status).toBe(403);
+    const planned = await peer.post('/api/broker/updates/plans', PLAN_BODY);
+    const ownPlan = await owner.post('/api/broker/updates/plans', PLAN_BODY);
+    expect(planned.status).toBe(ownPlan.status);
+    expect(planned.body.code).toBe('UPDATE_CAPABILITY_UNSUPPORTED');
+    expect(ownPlan.body.code).toBe(planned.body.code);
+    expect((await owner.request('DELETE', '/api/transport/peers/update-phone')).status).toBe(200);
+    expect((await peer.post('/api/broker/updates/plans', PLAN_BODY)).status).toBe(401);
   });
 
-  test('a paired device may ask for update authority, and asking grants nothing', async () => {
-    const device = await pairDevice(owner, { peerId: 'wants-updates' });
+  test('retired approval routes expose no records and cannot change access', async () => {
+    const device = await pairDevice(owner, { peerId: 'older-client' });
     const peer = owner.as({ kind: 'peer', peerToken: device.peerToken });
-
-    const refused = await peer.post('/api/broker/updates/plans', PLAN_BODY);
-    expect(refused.status).toBe(403);
-    expect(refused.body.error).toContain('broker:update');
-
-    const requested = await peer.post('/api/broker/update-grants/request', {});
-    expect(requested.status).toBe(202);
-    expect(requested.body.requested).toBe(true);
-    // Still no authority: the request is a note for the owner, not a self-approval.
-    expect((await peer.post('/api/broker/updates/plans', PLAN_BODY)).status).toBe(403);
-
-    const pending = await owner.get('/api/broker/update-grants');
-    expect(pending.status).toBe(200);
-    expect(pending.body.requests.map((row: any) => row.peerId)).toContain('wants-updates');
-
-    const granted = await owner.post('/api/broker/update-grants', { peerId: 'wants-updates' });
-    expect(granted.status).toBe(201);
-    const planned = await peer.post('/api/broker/updates/plans', PLAN_BODY);
-    // Past authorization now; what refuses it is the missing signed channel, which is a
-    // different answer and has to stay a different answer.
-    expect(planned.status).not.toBe(403);
-    expect(planned.body.code).toBe('UPDATE_CAPABILITY_UNSUPPORTED');
-
-    // The owner's own plan is refused for the same reason and reports the same code, so a
-    // client cannot mistake "no channel" for "not allowed here".
-    const ownPlan = await owner.post('/api/broker/updates/plans', PLAN_BODY);
-    expect(ownPlan.body.code).toBe('UPDATE_CAPABILITY_UNSUPPORTED');
-
-    expect((await owner.request('DELETE', '/api/broker/update-grants/wants-updates')).status).toBe(200);
-    expect((await peer.post('/api/broker/updates/plans', PLAN_BODY)).status).toBe(403);
+    expect((await peer.get('/api/broker/update-grants')).body).toEqual({ ok: true, grants: [], requests: [] });
+    expect((await peer.post('/api/broker/update-grants/request', {})).status).toBe(410);
+    expect((await owner.post('/api/broker/update-grants', { peerId: device.peerId })).status).toBe(410);
+    expect((await owner.request('DELETE', '/api/broker/update-grants/older-client')).status).toBe(410);
   });
 
   test('discovery stays readable to the peer that may already watch this machine', async () => {
@@ -247,49 +271,102 @@ describe('the update-management surface', () => {
     expect(entry.detailCodes).toContain('installation-superseded');
   });
 
-  test('the legacy update trigger keeps its owner-only, no-URL contract', async () => {
+  /**
+   * The poll a device keeps up across its own update. A broker from before pairing-based
+   * updates recorded the device that asked but not which pairing of it, and this build is the
+   * one that answers once that update lands. The device still gets its answer, and nothing else.
+   */
+  test('a job an older build recorded for a device stays readable to it, and only readable', async () => {
+    const phone = await pairDevice(owner, { peerId: 'older-build-phone' });
+    const asPhone = owner.as({ kind: 'peer', peerToken: phone.peerToken });
+    const asTablet = owner.as({ kind: 'peer', peerToken: (await pairDevice(owner, { peerId: 'older-build-tablet' })).peerToken });
+    const inventory = (await owner.get('/api/broker/updates')).body.inventory;
+    const home = installed.paths.cosyncingHome;
+    const recordedAs = { kind: 'peer', id: phone.peerId };
+    const stale = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const delegated = plantPeerJob(home, recordedAs, {
+      ...readyJob(inventory, 'job-e2e-older-build-delegated', stale),
+      phase: 'verifying',
+      sequence: 4,
+      applyAcceptedAt: stale,
+      runner: { identity: 'broker-host', leaseExpiresAt: stale },
+      components: [{ component: 'broker', outcome: 'committed', stage: 'replacing', detailCode: 'handoff-accepted', actual: {} }],
+      events: [{ at: stale, phase: 'verifying', detailCode: 'handoff-accepted' }],
+    });
+    const reviewed = plantPeerJob(home, recordedAs, readyJob(inventory, 'job-e2e-older-build-review', stale));
+
+    // Asked before any read has settled either record, so neither refusal is about a finished job.
+    for (const jobId of [delegated, reviewed]) {
+      const applied = await asPhone.post(`/api/broker/updates/jobs/${jobId}/apply`, { idempotencyKey: `apply-${jobId}` });
+      expect([applied.status, applied.body.code]).toEqual([403, 'UPDATE_PERMISSION_REQUIRED']);
+      const cancelled = await asPhone.post(`/api/broker/updates/jobs/${jobId}/cancel`, {});
+      expect([cancelled.status, cancelled.body.code]).toEqual([403, 'UPDATE_PERMISSION_REQUIRED']);
+    }
+
+    const polled = await asPhone.get(`/api/broker/updates/jobs/${delegated}`);
+    expect(polled.status).toBe(200);
+    expect(polled.body.job.phase).toBe('needs_attention');
+    const stranger = await asTablet.get(`/api/broker/updates/jobs/${delegated}`);
+    expect([stranger.status, stranger.body.code]).toEqual([403, 'UPDATE_PERMISSION_REQUIRED']);
+    // A review this build can never commit is released as one to make again: nobody unpaired.
+    const review = await asPhone.get(`/api/broker/updates/jobs/${reviewed}`);
+    expect(review.body.job.phase).toBe('failed');
+    expect(review.body.job.events.at(-1).detailCode).toBe('prepared-review-expired');
+    const after = (await owner.get('/api/broker/updates')).body.inventory;
+    expect(after.components.find((row: any) => row.component === 'broker').activeJobId).toBeUndefined();
+  });
+
+  /**
+   * A review belongs to the pairing that made it. Pairing the same device again is a new
+   * pairing, so it inherits none of the old one's reviews, and unpairing releases the server.
+   */
+  test('a device paired again under the same id cannot take over its earlier review', async () => {
+    const earlier = await pairDevice(owner, { peerId: 'repaired-phone' });
+    const listed = (await owner.get('/api/transport/peers')).body.peers;
+    const generation = listed.find((peer: any) => peer.peerId === earlier.peerId).authGeneration;
+    const inventory = (await owner.get('/api/broker/updates')).body.inventory;
+    const jobId = plantPeerJob(installed.paths.cosyncingHome,
+      { kind: 'peer', id: earlier.peerId, authGeneration: generation },
+      readyJob(inventory, 'job-e2e-repaired-phone', new Date().toISOString()));
+    const asEarlier = owner.as({ kind: 'peer', peerToken: earlier.peerToken });
+    expect((await asEarlier.get(`/api/broker/updates/jobs/${jobId}`)).body.job.phase).toBe('ready');
+
+    expect((await owner.request('DELETE', `/api/transport/peers/${earlier.peerId}`)).status).toBe(200);
+    const again = owner.as({ kind: 'peer', peerToken: (await pairDevice(owner, { peerId: earlier.peerId })).peerToken });
+    const applied = await again.post(`/api/broker/updates/jobs/${jobId}/apply`, { idempotencyKey: 'repaired' });
+    expect([applied.status, applied.body.code]).toEqual([403, 'UPDATE_PERMISSION_REQUIRED']);
+    const cancelled = await again.post(`/api/broker/updates/jobs/${jobId}/cancel`, {});
+    expect([cancelled.status, cancelled.body.code]).toEqual([403, 'UPDATE_PERMISSION_REQUIRED']);
+    expect((await again.get(`/api/broker/updates/jobs/${jobId}`)).status).toBe(403);
+
+    const settled = (await owner.get(`/api/broker/updates/jobs/${jobId}`)).body.job;
+    expect(settled.phase).toBe('failed');
+    expect(settled.events.at(-1).detailCode).toBe('pairing-revoked');
+    const after = (await owner.get('/api/broker/updates')).body.inventory;
+    expect(after.components.find((row: any) => row.component === 'broker').activeJobId).toBeUndefined();
+  });
+
+  test('paired devices can check the version but cannot use the legacy unreviewed trigger', async () => {
     const device = await pairDevice(owner, { peerId: 'legacy-caller' });
     const peer = owner.as({ kind: 'peer', peerToken: device.peerToken });
-    expect((await peer.get('/api/broker/update')).status).toBe(403);
+    expect((await peer.get('/api/broker/update')).status).toBe(200);
     const override = await peer.post('/api/broker/update', { manifestUrl: 'https://releases.attacker.example/manifest.json' });
     expect(override.status).toBe(403);
     const ownerOverride = await owner.post('/api/broker/update', { manifestUrl: 'https://releases.attacker.example/manifest.json' });
     expect(ownerOverride.status).toBe(400);
   });
 
-  test('a live installation change retires old grants and new approvals survive restart', async () => {
-    const first = await pairDevice(owner, { peerId: 'installation-a-phone' });
-    const second = await pairDevice(owner, { peerId: 'installation-b-phone' });
-    const oldPeer = owner.as({ kind: 'peer', peerToken: first.peerToken });
-    const newPeer = owner.as({ kind: 'peer', peerToken: second.peerToken });
-    const granted = await owner.post('/api/broker/update-grants', { peerId: 'installation-a-phone' });
-    expect(granted.status).toBe(201);
-    expect((await oldPeer.post('/api/broker/updates/plans', PLAN_BODY)).status).not.toBe(403);
-    expect((await oldPeer.post('/api/broker/update-grants/request', {})).status).toBe(202);
-
+  test('an existing pairing retains update access across installation changes and restarts', async () => {
+    const device = await pairDevice(owner, { peerId: 'existing-phone' });
+    const peer = owner.as({ kind: 'peer', peerToken: device.peerToken });
     const receipt = inspectInstallState(installed.paths.cosyncingHome);
     if (!receipt.committed) throw new Error('fixture installation is not committed');
     const replacementId = 'replacement-update-installation';
     writeInstallState({ ...receipt.state, installationId: replacementId }, installed.paths.cosyncingHome);
 
-    expect((await oldPeer.post('/api/broker/updates/plans', PLAN_BODY)).status).toBe(403);
-    const current = await owner.get('/api/broker/update-grants');
-    expect(current.status).toBe(200);
-    expect(current.body.grants).toEqual([]);
-    expect(current.body.requests).toEqual([]);
-    // A request in the new installation transfers no authority from the previous one.
-    expect((await newPeer.post('/api/broker/update-grants/request', {})).status).toBe(202);
-    expect((await newPeer.post('/api/broker/updates/plans', PLAN_BODY)).status).toBe(403);
-    const fresh = await owner.post('/api/broker/update-grants', { peerId: 'installation-b-phone' });
-    expect(fresh.status).toBe(201);
-    expect(fresh.body.grant.installationId).toBe(replacementId);
-
     await installed.broker.restart();
-    expect((await oldPeer.post('/api/broker/updates/plans', PLAN_BODY)).status).toBe(403);
-    const allowed = await newPeer.post('/api/broker/updates/plans', PLAN_BODY);
-    expect(allowed.status).not.toBe(403);
-    expect(allowed.body.code).toBe('UPDATE_CAPABILITY_UNSUPPORTED');
-    expect((await owner.request('DELETE', '/api/broker/update-grants/installation-b-phone')).status).toBe(200);
-    expect((await newPeer.post('/api/broker/updates/plans', PLAN_BODY)).status).toBe(403);
+    expect((await peer.get('/api/broker/updates')).body.inventory.installationId).toBe(replacementId);
+    const planned = await peer.post('/api/broker/updates/plans', PLAN_BODY);
+    expect(planned.body.code).toBe('UPDATE_CAPABILITY_UNSUPPORTED');
   });
 });

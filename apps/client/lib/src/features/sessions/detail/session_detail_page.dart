@@ -80,10 +80,10 @@ import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_surfa
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_view_memory.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_store.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/session_viewport_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/side_pane_scope.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_focus.dart';
-import 'package:cosyncing_client/src/features/sessions/workspace/workspace_frame.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_pane_key.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_actions.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_selection.dart';
@@ -2408,8 +2408,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
             (previous?.isBusy ?? false) &&
             !next.isBusy &&
             (next.notice == BrokerCredentialNotice.tokenSaved ||
-                next.notice == BrokerCredentialNotice.tokenRemoved ||
-                next.notice == BrokerCredentialNotice.signedOut);
+                next.notice == BrokerCredentialNotice.tokenRemoved);
         if (!committed) return;
         final background =
             !_isPageForeground &&
@@ -2695,6 +2694,17 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
         (fileState?.activeFor(_key) is FilePaneKey ||
             fileState?.activeFor(_key) is ArtifactPaneKey);
     final isSubView = readingFile || _view != _SessionDetailView.chat;
+    final fromFiles = readingFile && effectiveView == _SessionDetailView.files;
+    // A document opened from Files returns to the list first; every other
+    // tool or document returns to chat.
+    void back() {
+      if (!mounted) return;
+      if (fromFiles) {
+        ref.read(compactFileSelectedProvider(_key).notifier).state = false;
+      } else {
+        _selectView(_SessionDetailView.chat);
+      }
+    }
 
     final reportView = ref.watch(hideSessionToolsProvider(_key));
     final toolPreferences = ref
@@ -2780,19 +2790,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                         : isSubView
                         ? _viewLabel(l10n, _view)
                         : null,
-                    onBack: readingFile
-                        ? () =>
-                              ref
-                                      .read(
-                                        compactFileSelectedProvider(
-                                          _key,
-                                        ).notifier,
-                                      )
-                                      .state =
-                                  false
-                        : isSubView
-                        ? () => _selectView(_SessionDetailView.chat)
-                        : null,
+                    onBack: isSubView ? back : null,
                     onPopRoute: _popRouteCallback(),
                     menu: _SessionViewMenu(
                       view: readingFile
@@ -3047,20 +3045,44 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
         ),
       ),
     );
-    final drawerOpen =
-        WorkspaceFrameScope.maybeOf(context)?.drawerOpen ?? false;
+    if (widget.embedded) {
+      final document = readingFile ? fileState?.activeFor(_key) : null;
+      ref.watch(sessionNavigationProvider(_key)).detail = !isSubView
+          ? null
+          : (
+              id: document ?? effectiveView,
+              back: back,
+              forward: () {
+                if (!mounted) return;
+                if (document != null) {
+                  if (ref
+                              .read(filePanesControllerProvider)
+                              .valueOrNull
+                              ?.activeFor(_key) ==
+                          document &&
+                      !(SidePaneScope.maybeOf(context)?.available ?? false)) {
+                    ref.read(compactFileSelectedProvider(_key).notifier).state =
+                        true;
+                  }
+                } else if (effectiveView != _SessionDetailView.terminal ||
+                    _terminalTabVisible) {
+                  _selectView(effectiveView);
+                }
+              },
+            );
+    }
     return VisibleAttentionSessionScope(
       tool: widget.tool,
       sessionId: widget.sessionId,
-      child: PopScope(
-        canPop: !readingFile,
-        onPopInvokedWithResult: (didPop, result) {
-          if (!didPop && readingFile && !drawerOpen) {
-            ref.read(compactFileSelectedProvider(_key).notifier).state = false;
-          }
-        },
-        child: page,
-      ),
+      child: widget.embedded
+          ? page
+          : PopScope<Object?>(
+              canPop: !isSubView,
+              onPopInvokedWithResult: (didPop, result) {
+                if (!didPop && isSubView) back();
+              },
+              child: page,
+            ),
     );
   }
 

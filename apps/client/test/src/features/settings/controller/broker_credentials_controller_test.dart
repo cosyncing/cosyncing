@@ -121,43 +121,6 @@ void main() {
         );
       },
     );
-
-    test(
-      'held A signOut delete cannot remove re-added B token',
-      () async {
-        final profileA = remoteProfile().copyWith(
-          incarnationId: 'inc-a',
-          credentialKey: 'broker-token:${remoteProfile().id}',
-        );
-        final key = profileA.credentialKey!;
-        await repository.save(profileA);
-        await store.writeBrokerToken(key, 'token-a');
-        container.read(activeBrokerProfileProvider.notifier).state = profileA;
-
-        store.holdNextDelete();
-        final staleSignOut = container
-            .read(brokerCredentialsControllerProvider.notifier)
-            .signOut();
-        await store.deleteStarted.future;
-
-        final replacement = _replaceWithPairedProfile(
-          container: container,
-          profileA: profileA,
-          tokenB: 'token-b-sign-out',
-        );
-
-        store.releaseDelete();
-        await staleSignOut;
-        final profileB = await replacement;
-
-        expect(profileB.incarnationId, isNot(profileA.incarnationId));
-        expect(await store.readBrokerToken(key), isNull);
-        expect(
-          await store.readBrokerToken(profileB.credentialKey!),
-          'token-b-sign-out',
-        );
-      },
-    );
   });
 }
 

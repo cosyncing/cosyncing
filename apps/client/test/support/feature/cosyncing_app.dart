@@ -165,8 +165,8 @@ class FeatureStorage {
 
 /// One scenario's world: a fake network, device storage, and the App.
 class FeatureContext {
-  FeatureContext._(this.tester)
-    : _wallStart = DateTime.now(),
+  FeatureContext._(this.tester, DateTime? wallStart)
+    : _wallStart = wallStart ?? DateTime.now(),
       _fakeStart = tester.binding.clock.now();
 
   /// The widget tester.
@@ -210,17 +210,19 @@ class FeatureContext {
 
   /// Launches the real App at [initialLocation] and settles its first frame.
   ///
+  /// [loadFonts] uses the bundled fonts for visual baselines.
   /// [overrides] are for fault injection around real stores (a failing
   /// write, a held read); they are kept across [restart].
   Future<AppDriver> launch({
     FeatureViewport viewport = FeatureViewport.desktop,
+    bool loadFonts = false,
     String initialLocation = sessionsRoute,
     List<Override> overrides = const [],
   }) async {
     const reviewDirectory = String.fromEnvironment(
       'COSYNCING_REVIEW_SCREENSHOTS',
     );
-    if (reviewDirectory.isNotEmpty) {
+    if (loadFonts || reviewDirectory.isNotEmpty) {
       await tester.runAsync(() async {
         final font = FontLoader('Lato');
         for (final name in ['Regular', 'Semibold', 'Bold', 'Italic']) {
@@ -339,6 +341,7 @@ void featureTest(
   String description,
   Future<void> Function(FeatureContext f) body, {
   TargetPlatform platform = TargetPlatform.linux,
+  DateTime? wallStart,
   bool skip = false,
   bool semantics = false,
 }) {
@@ -347,7 +350,7 @@ void featureTest(
   ) async {
     _resetGlobals();
     debugDefaultTargetPlatformOverride = platform;
-    final context = FeatureContext._(tester);
+    final context = FeatureContext._(tester, wallStart);
     try {
       await body(context);
     } finally {

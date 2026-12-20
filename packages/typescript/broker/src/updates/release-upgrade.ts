@@ -492,7 +492,7 @@ export interface UpgradeDependencies {
    * A pin that does not match the served release is a refusal, never a substitution.
    */
   pinnedReleaseId?: string;
-  /** Re-check the durable job and live narrow grant immediately before service disruption. */
+  /** Re-check the durable job and live pairing immediately before service disruption. */
   authorizeCommit?: () => void;
   service?: UpgradeServiceController;
   /** Told as each long step starts, so a terminal can say what the run is waiting on. */

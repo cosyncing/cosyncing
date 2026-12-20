@@ -14,7 +14,7 @@
  *   - A job belongs to the principal that created it, recorded beside the job rather
  *     than inside it. Reading somebody else's job is fenced one layer up; mutating it
  *     is fenced here, because those are different calls, and a mutation that trusts
- *     its caller is one any peer holding an update grant can make.
+ *     its caller is one any peer with drive access can make.
  *   - Everything lands through owner-only atomic writes under the state root, not
  *     beside the trees an update replaces. A journal inside the thing being swapped
  *     is a journal that gets swapped away.
@@ -45,15 +45,42 @@ import {
 } from '../security/secure-files.ts';
 
 /** Who the operation belongs to. Bound to identity, never to a credential. */
-export interface UpdatePrincipalRef {
-  kind: 'owner' | 'peer';
+export type UpdatePrincipalRef =
+  | { kind: 'owner'; id: string }
+  | { kind: 'peer'; id: string; authGeneration: number };
+
+/**
+ * A peer as brokers before pairing-based updates recorded it: the device, but not which
+ * pairing of it. Only ever parsed from disk; nothing this build writes has this shape.
+ */
+export interface LegacyPeerPrincipalRef {
+  kind: 'peer';
   id: string;
+  authGeneration?: undefined;
+}
+
+/** A principal read back from a plan or authority record, which may predate pairing generations. */
+export type StoredUpdatePrincipalRef = UpdatePrincipalRef | LegacyPeerPrincipalRef;
+
+export function isLegacyPeerPrincipal(principal: StoredUpdatePrincipalRef): principal is LegacyPeerPrincipalRef {
+  return principal.kind === 'peer' && principal.authGeneration === undefined;
+}
+
+/**
+ * Whether a recorded principal is this caller, pairing generation included.
+ *
+ * Strict on purpose: a legacy peer record never matches, so nobody can redeem, apply or cancel
+ * it. Status reads make their own narrower exception in `update-management.ts`.
+ */
+export function sameUpdatePrincipal(recorded: StoredUpdatePrincipalRef, caller: UpdatePrincipalRef): boolean {
+  return recorded.kind === caller.kind && recorded.id === caller.id
+    && (recorded.kind === 'owner' || (caller.kind === 'peer' && recorded.authGeneration === caller.authGeneration));
 }
 
 export interface StoredUpdatePlan {
   schemaVersion: typeof UPDATE_JOB_SCHEMA_VERSION;
   plan: UpdatePlan;
-  principal: UpdatePrincipalRef;
+  principal: StoredUpdatePrincipalRef;
   /**
    * What the review was asked for, which is not the same as what it ended up scheduling.
    *
@@ -137,7 +164,7 @@ interface IdempotencyRecord {
 interface JobAuthorityRecord {
   schemaVersion: typeof UPDATE_JOB_SCHEMA_VERSION;
   jobId: string;
-  principal: UpdatePrincipalRef;
+  principal: StoredUpdatePrincipalRef;
   createdAt: string;
 }
 
@@ -160,6 +187,7 @@ function stableFingerprint(value: unknown): string {
 }
 
 function principalKey(principal: UpdatePrincipalRef): string {
+  if (principal.kind === 'peer') return JSON.stringify([principal.kind, principal.id, principal.authGeneration]);
   return `${principal.kind}:${principal.id}`;
 }
 
@@ -270,7 +298,7 @@ export class UpdateOperationStore {
     const read = this.readPlan(input.planId);
     if (!read.ok) return { ok: false, reason: read.reason === 'unknown-schema' ? 'unknown-schema' : 'not-found' };
     const record = read.value;
-    if (record.principal.kind !== input.principal.kind || record.principal.id !== input.principal.id) {
+    if (!sameUpdatePrincipal(record.principal, input.principal)) {
       return { ok: false, reason: 'principal-mismatch' };
     }
     if (record.plan.installationId !== input.installationId) return { ok: false, reason: 'installation-mismatch' };
@@ -588,11 +616,11 @@ export class UpdateOperationStore {
    *
    *   - the host always may, because it is the only thing that can settle a job whose
    *     caller went away;
-   *   - the owner credential may, because it already owns the grant store, the state
+   *   - the owner credential may, because it already owns the state
    *     directory, and the terminal that could stop this service anyway -- and the job read
    *     path is fenced the same way, so an owner who can see a job can also stop it;
    *   - anybody else has to match the record written when the job was created. A second
-   *     device holding the same update grant is not a second owner: it never saw the
+   *     device with the same access is not a second owner: it never saw the
    *     review, so it gets neither the commit nor the cancellation.
    *
    * A missing or unreadable record belongs to nobody but the two above, not to everybody.
@@ -602,8 +630,7 @@ export class UpdateOperationStore {
     const read = parseRecord<JobAuthorityRecord>(this.authorityPath(jobId));
     if (!read.ok) return false;
     return read.value.jobId === jobId
-      && read.value.principal?.kind === principal.kind
-      && read.value.principal.id === principal.id;
+      && !!read.value.principal && sameUpdatePrincipal(read.value.principal, principal);
   }
 
   private jobFiles(): string[] {

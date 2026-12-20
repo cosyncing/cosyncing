@@ -30,20 +30,11 @@ enum BrokerCredentialNotice {
   /// A stored token was deleted.
   tokenRemoved,
 
-  /// Sign-out removed the stored credential.
-  signedOut,
-
   /// A clear was requested with no token stored.
   noTokenStored,
 
   /// A credential action ran with no active broker profile.
   noActiveProfile,
-
-  /// Sign-out ran with no active broker profile.
-  noProfileActive,
-
-  /// Sign-out ran with nothing stored to remove.
-  noCredentialStored,
 
   /// The submitted token was blank.
   tokenEmpty,
@@ -52,16 +43,12 @@ enum BrokerCredentialNotice {
   saveFailed,
 
   /// Deleting the token failed.
-  removeFailed,
-
-  /// Signing out failed.
-  signOutFailed;
+  removeFailed;
 
   /// Whether this outcome should be presented as an error.
   bool get isFailure =>
       this == saveFailed ||
       this == removeFailed ||
-      this == signOutFailed ||
       this == noActiveProfile ||
       this == tokenEmpty;
 }
@@ -292,42 +279,6 @@ final class BrokerCredentialsController
       state = state.copyWith(
         isBusy: false,
         notice: BrokerCredentialNotice.removeFailed,
-        failureKind: classifyFailure(error),
-        detail: failureDetail(error),
-      );
-    }
-  }
-
-  /// Clears the stored broker credential for the active profile.
-  ///
-  /// This is the user-initiated escape hatch behind the Settings sign-out
-  /// control. Unlike [clearToken] it is unconditional: it also applies to
-  /// loopback profiles and to peer credentials issued by pairing, because the
-  /// user asked to sign out of whatever is currently stored.
-  ///
-  /// Retention is otherwise unchanged by design — credentials persist until
-  /// this is invoked. See `docs/architecture/client-ui.md`.
-  Future<void> signOut() async {
-    final activeProfile = ref.read(activeBrokerProfileProvider);
-    if (activeProfile == null) {
-      state = const BrokerCredentialsState(
-        notice: BrokerCredentialNotice.noProfileActive,
-      );
-      return;
-    }
-
-    state = const BrokerCredentialsState(isBusy: true);
-    try {
-      final removed = await _clearCredentialForActive(activeProfile);
-      state = BrokerCredentialsState(
-        notice: removed
-            ? BrokerCredentialNotice.signedOut
-            : BrokerCredentialNotice.noCredentialStored,
-      );
-    } on Object catch (error) {
-      state = state.copyWith(
-        isBusy: false,
-        notice: BrokerCredentialNotice.signOutFailed,
         failureKind: classifyFailure(error),
         detail: failureDetail(error),
       );

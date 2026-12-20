@@ -77,7 +77,7 @@ export interface BrokerUpdateTriggerResult {
 
 export type BrokerUpdateLaunchDecision =
   | { allowed: true }
-  | { allowed: false; detailCode: 'grant-revoked' | 'installation-superseded' | 'launch-authority-consumed' };
+  | { allowed: false; detailCode: 'pairing-revoked' | 'installation-superseded' | 'launch-authority-consumed' };
 
 export interface BrokerUpdateTriggerDependencies {
   buildInfo: Readonly<BuildInfo>;
@@ -112,7 +112,7 @@ export interface BrokerUpdateTriggerDependencies {
    *
    * Asked after the command exists and before anything is spawned, because everything the caller
    * knew earlier was a fact about an earlier moment: an in-app commit re-reads the release
-   * channel on its way here, and a grant the owner withdrew during that wait is withdrawn now.
+   * channel on its way here, and a device may have been unpaired during that wait.
    * Absent for an owner at a terminal, who has their own authority and nothing to re-ask.
    */
   authorizeLaunch?: () => BrokerUpdateLaunchDecision;
@@ -271,8 +271,8 @@ export async function triggerBrokerUpdate(
       detailCode: authority.detailCode,
       message: authority.detailCode === 'installation-superseded'
         ? 'The installation changed before the updater was scheduled. Review the update again.'
-        : authority.detailCode === 'grant-revoked'
-          ? 'The update grant was withdrawn before the updater was scheduled.'
+        : authority.detailCode === 'pairing-revoked'
+          ? 'This device was unpaired before the updater was scheduled.'
           : 'This launch authorization has already been used.',
     };
   }
@@ -296,11 +296,8 @@ export interface BrokerUpdateHandoffDependencies extends BrokerUpdateTriggerDepe
 /**
  * The handoff a confirmed in-app commit makes, kept as one function so its wait is a tested wait.
  *
- * It is in this shape for one reason: asking for authority and being answered are further apart
- * in time than they look. The channel refresh below is a network call, the grant that let this
- * commit start can be withdrawn during it, and the updater must not be scheduled on the strength
- * of an answer given beforehand. So this function does the observation, then asks the launcher to
- * ask, and the launcher asks at the only moment that means anything.
+ * A device may be unpaired during the channel refresh. The launcher checks
+ * the pairing again immediately before scheduling the updater.
  *
  * `pinnedReleaseId` is the job's own reviewed release. The channel is re-read because a release
  * that has moved on means nobody is asking for this one any more, not because the answer is what

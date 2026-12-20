@@ -11,6 +11,28 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Changed
+
+- Add server explains when to pair with a one-time QR code or link and
+  when to enter an address and owner token. Servers no longer shows a
+  permanent credentials form or Sign out. The app still prompts for access
+  when a server requires it.
+- Entering another verified address for the same server and account reuses
+  the saved server. Automatic mode compares response times and switches
+  when a faster address consistently wins. Servers shows the active address
+  and its latency for these connections.
+- Updates separates this app from saved servers and offers one review for
+  selected updates. One refresh checks the app and every server. Servers
+  with an update come first, with Select all. History shows when each
+  update finished and whether it was cancelled. Existing and new standard
+  pairings can install server updates just like an owner token. There is no
+  separate approval step. To remove a device’s access, revoke its pairing. An
+  older server that refuses a paired update explains the one-time
+  `cosy update` step.
+- Back returns from a file opened in Files to the Files list, closes a
+  session tool, then returns from chat to Overview. A mouse's Back and
+  Forward buttons follow these steps in the desktop app.
+
 ## 0.12.1 — 2026-12-19
 
 ### Fixed

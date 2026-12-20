@@ -111,6 +111,13 @@ final class _ServerRoutes {
   final attempts = <String, Future<BrokerRouteObservation>>{};
   final probes = <String, BrokerRouteProbe>{};
   final fasterRounds = <String, int>{};
+
+  /// Start of the round that gave each candidate its first win.
+  final fasterSince = <String, DateTime>{};
+
+  /// Confirm a new address's first win at the confirmation interval, not at
+  /// the background cadence.
+  bool confirming = false;
   Completer<BrokerRouteTransport>? firstReady;
 
   /// A generation callers already hold was retired, and
@@ -122,6 +129,9 @@ final class _ServerRoutes {
   Future<void>? switching;
   Future<void>? round;
   bool roundIncludesAlternates = false;
+
+  /// Addresses the running [round] measures.
+  Set<String> roundRoutes = const {};
   String? preparingRoute;
   DateTime? lastLatencySwitch;
   DateTime? lastRound;
@@ -187,6 +197,7 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
   /// Marks the selected roster as relevant even when no session tab is open.
   void selected(BrokerProfile? profile) {
     _selectedServer = profile == null ? null : _key(profile);
+    _scheduleRefresh();
   }
 
   bool _relevant(_ServerRoutes state) =>
@@ -217,6 +228,7 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
           throw const BrokerRouteException('CONNECTION_RETIRED');
         }
         _servers[key] = server;
+        _scheduleRefresh();
         return server;
       } finally {
         if (identical(_loading[key], loading)) unawaited(_loading.remove(key));
@@ -424,10 +436,74 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
     return routes;
   }
 
+  /// Public proof for an address entered by the user. This isolated,
+  /// short-lived pool never reads a saved credential or touches a live route.
+  Future<String> identify(Uri origin) => _queue.run(() async {
+    final generation = _networkGeneration;
+    final id = newConnectionId();
+    final transport = BrokerRouteTransport(
+      BrokerRouteContext(
+        profileId: id,
+        incarnation: id,
+        origin: origin,
+        routeId: id,
+        routeGeneration: 1,
+        networkGeneration: generation,
+      ),
+      httpOverride: httpOverride,
+    );
+    final cancel = CancelToken();
+    final timeout = Timer(const Duration(seconds: 4), cancel.cancel);
+    try {
+      final identity = await readBrokerRouteIdentity(
+        transport.probeClient(),
+        origin,
+        now,
+        cancel,
+      );
+      if (_disposed || generation != _networkGeneration) {
+        throw const BrokerRouteException('CONNECTION_RETIRED');
+      }
+      return identity;
+    } finally {
+      timeout.cancel();
+      transport.retire();
+    }
+  });
+
   /// Coalesces an explicit readiness round for the server’s enabled addresses.
+  /// Each round the user asks for counts as a win as soon as it completes.
   Future<void> testAll(BrokerProfile profile) async {
     final state = await _server(profile);
+    await _round(state, explicit: true, paced: false);
+  }
+
+  /// A faster address's confirming win must come from a round started at
+  /// least this long after the round that gave its first win. A transient
+  /// spike on the working address can span back-to-back rounds. Matches the
+  /// open address view's refresh cadence.
+  static const confirmationInterval = Duration(seconds: 15);
+
+  /// After adding an address, measure it at once and confirm a faster path
+  /// [confirmationInterval] later instead of at the background cadence. Keeps
+  /// the two-win rule, its thresholds and the switch cooldown.
+  Future<void> evaluateNewAddress(BrokerProfile profile) async {
+    final state = await _server(profile);
+    final epoch = state.epoch;
+    bool retired() => _disposed || epoch != state.epoch;
+    // A round that started before the address was saved does not measure it,
+    // and joining it would leave the address unmeasured until the next
+    // refresh. Let it finish, then measure every address together.
+    final earlier = state.round;
+    if (earlier != null &&
+        !state.roundRoutes.containsAll(_ordered(state).map((a) => a.id))) {
+      await earlier;
+      if (retired()) return;
+    }
     await _round(state, explicit: true);
+    if (retired() || !state.fasterRounds.containsValue(1)) return;
+    state.confirming = true;
+    _scheduleRefresh();
   }
 
   /// Verifies an address; unsaved edits use isolated temporary transports.
@@ -649,10 +725,13 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
     return attempt;
   }
 
+  /// [paced] rounds count a confirming win only [confirmationInterval] after
+  /// the first; rounds the user asked for count at once.
   Future<void> _round(
     _ServerRoutes state, {
     bool explicit = false,
     bool alternates = true,
+    bool paced = true,
   }) {
     final existing = state.round;
     if (existing != null) {
@@ -660,15 +739,20 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
         final epoch = state.epoch;
         return existing.then<void>((_) async {
           if (epoch != state.epoch || _disposed) return;
-          await _round(state, explicit: explicit);
+          await _round(state, explicit: explicit, paced: paced);
         });
       }
       return existing;
     }
     state.roundIncludesAlternates = alternates;
     late final Future<void> work;
-    work = _runRound(state, explicit: explicit, alternates: alternates)
-        .whenComplete(() {
+    work =
+        _runRound(
+          state,
+          explicit: explicit,
+          alternates: alternates,
+          paced: paced,
+        ).whenComplete(() {
           if (identical(state.round, work)) state.round = null;
         });
     return state.round = work;
@@ -678,7 +762,9 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
     _ServerRoutes state, {
     bool explicit = false,
     bool alternates = true,
+    bool paced = true,
   }) async {
+    state.roundRoutes = const {};
     if (_disposed || state.revoked || (!_foreground && !explicit)) return;
     final epoch = state.epoch;
     // Old brokers have no identity-proof endpoint. Rebind their original
@@ -706,8 +792,9 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
       return;
     }
     final routes = _ordered(state);
+    final started = now();
     state
-      ..lastRound = now()
+      ..lastRound = started
       ..phase =
           state.active == null ||
               state.phase == BrokerRoutePhase.recovering ||
@@ -715,32 +802,8 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
           ? BrokerRoutePhase.recovering
           : BrokerRoutePhase.evaluating;
     final selected = alternates ? routes : routes.take(1);
+    state.roundRoutes = {for (final route in selected) route.id};
     final completed = <String>{};
-    final considered = <String>{};
-    void completedRoute(String id) {
-      if (_disposed || epoch != state.epoch) return;
-      completed.add(id);
-      // A faster route normally completes before the current route. Compare
-      // their completed samples from this round, never a first-sample snapshot
-      // that temporarily replaced the current route's previous median.
-      if (!completed.contains(state.active?.context.routeId)) return;
-      for (final candidate in completed) {
-        if (candidate == state.active?.context.routeId ||
-            !considered.add(candidate)) {
-          continue;
-        }
-        // Mutation draining owns no probe slot and cannot delay recovery.
-        unawaited(
-          _consider(state, candidate).catchError((Object error) {
-            if (epoch == state.epoch && !_disposed) {
-              state.failures[candidate] = error;
-              _changed();
-            }
-          }),
-        );
-      }
-    }
-
     await Future.wait([
       for (final route in selected)
         _test(
@@ -749,11 +812,49 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
           full: state.active == null,
           select: true,
         ).then<void>(
-          (_) => completedRoute(route.id),
+          (_) => completed.add(route.id),
           onError: (Object _, StackTrace _) {},
         ),
     ]);
     if (_disposed || epoch != state.epoch) return;
+    // Readiness still commits immediately in onReady. For latency, rank
+    // complete medians from this round so a head start in the probe queue
+    // cannot make a slower address win a switch.
+    if (alternates && state.server.mode == BrokerRouteMode.automatic) {
+      final current = state.active?.context.routeId;
+      final ranked =
+          completed
+              .where(
+                (id) =>
+                    id != current &&
+                    state.observations[id]?.medianMilliseconds != null,
+              )
+              .toList()
+            ..sort(
+              (a, b) => state.observations[a]!.medianMilliseconds!.compareTo(
+                state.observations[b]!.medianMilliseconds!,
+              ),
+            );
+      final best = completed.contains(current) ? ranked.firstOrNull : null;
+      state.fasterRounds.removeWhere((id, _) => id != best);
+      state.fasterSince.removeWhere((id, _) => id != best);
+      if (best != null) {
+        unawaited(
+          _consider(
+            state,
+            best,
+            sampledAt: started,
+            paced: paced,
+          ).catchError((Object error) {
+            if (epoch == state.epoch && !_disposed) {
+              state.failures[best] = error;
+              _changed();
+            }
+          }),
+        );
+      }
+    }
+    if (!state.fasterRounds.containsValue(1)) state.confirming = false;
     if (state.preparingRoute == null && state.switching == null) {
       // A server's only route stays bound while it is down, so its own check
       // decides the status; alternates are judged by the switch above.
@@ -782,7 +883,12 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> _consider(_ServerRoutes state, String routeId) async {
+  Future<void> _consider(
+    _ServerRoutes state,
+    String routeId, {
+    required DateTime sampledAt,
+    required bool paced,
+  }) async {
     if (state.server.mode == BrokerRouteMode.fixed &&
         routeId != state.server.fixedRouteId) {
       return;
@@ -802,13 +908,24 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
         !current.fresh(now()) ||
         score == null ||
         oldScore == null ||
-        oldScore - score < 20 ||
-        score > oldScore * 0.8) {
+        oldScore - score < 10 ||
+        score > oldScore * 0.75) {
       state.fasterRounds[routeId] = 0;
+      state.fasterSince.remove(routeId);
       return;
     }
-    final rounds = (state.fasterRounds[routeId] ?? 0) + 1;
+    final previous = state.fasterRounds[routeId] ?? 0;
+    final first = state.fasterSince[routeId];
+    if (paced &&
+        previous == 1 &&
+        first != null &&
+        sampledAt.difference(first) < confirmationInterval) {
+      // Too close to the first win to confirm it; keep that win.
+      return;
+    }
+    final rounds = previous + 1;
     state.fasterRounds[routeId] = rounds;
+    if (rounds == 1) state.fasterSince[routeId] = sampledAt;
     if (rounds < 2 ||
         (state.lastLatencySwitch != null &&
             now().difference(state.lastLatencySwitch!) <
@@ -907,7 +1024,10 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
       state.retry?.cancel();
       state.retry = null;
       if (latency) state.lastLatencySwitch = now();
-      state.fasterRounds.clear();
+      state
+        ..fasterRounds.clear()
+        ..fasterSince.clear()
+        ..confirming = false;
       if (old != null && old != next) {
         old.retire(allowPinned: latency);
         // Keep draining media generations until profile retirement so a later
@@ -951,7 +1071,13 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
     }
     // A recently authenticated alternate already passed its WS check. It can
     // recover immediately even if another address occupies a hanging slot.
-    for (final address in _ordered(state)) {
+    final alternates = _ordered(state)
+      ..sort((a, b) {
+        double score(BrokerAddress route) =>
+            state.observations[route.id]?.medianMilliseconds ?? double.infinity;
+        return score(a).compareTo(score(b));
+      });
+    for (final address in alternates) {
       final observation = state.observations[address.id];
       final ready = state.transports[address.id];
       if (ready != null &&
@@ -1053,19 +1179,28 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
     _changed();
   }
 
+  bool _needsRefresh(_ServerRoutes state) =>
+      !state.revoked &&
+      state.server.principalId != null &&
+      (state.visible || (_relevant(state) && _ordered(state).length > 1));
+
+  Duration _cadence(_ServerRoutes state) {
+    final cadence = Duration(seconds: state.visible ? 15 : 60);
+    return state.confirming && cadence > confirmationInterval
+        ? confirmationInterval
+        : cadence;
+  }
+
   void _scheduleRefresh() {
     _refresh?.cancel();
     _refresh = null;
     if (!_foreground || _disposed) return;
     Duration? next;
     for (final state in _servers.values) {
-      if (state.revoked ||
-          state.server.principalId == null ||
-          (!state.visible &&
-              (state.liveSessions == 0 || state.server.addresses.length < 2))) {
+      if (!_needsRefresh(state)) {
         continue;
       }
-      final cadence = Duration(seconds: state.visible ? 15 : 60);
+      final cadence = _cadence(state);
       final age = state.lastRound == null
           ? Duration.zero
           : now().difference(state.lastRound!);
@@ -1077,14 +1212,10 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
     _refresh = Timer(next, () async {
       final rounds = <Future<void>>[];
       for (final state in _servers.values) {
-        if (state.revoked ||
-            state.server.principalId == null ||
-            (!state.visible &&
-                (state.liveSessions == 0 ||
-                    state.server.addresses.length < 2))) {
+        if (!_needsRefresh(state)) {
           continue;
         }
-        final cadence = Duration(seconds: state.visible ? 15 : 60);
+        final cadence = _cadence(state);
         if (state.lastRound == null ||
             now().difference(state.lastRound!) >= cadence) {
           rounds.add(_round(state));
@@ -1124,6 +1255,7 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
       ..profile = profile
       ..revoked = false;
     await _announce(state);
+    _scheduleRefresh();
     _changed();
   }
 
@@ -1149,6 +1281,7 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
         }
       }
     }
+    _scheduleRefresh();
     _changed();
   }
 
@@ -1178,8 +1311,11 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
     if (active != null) state.transports[active.context.routeId] = active;
     state.observations.clear();
     state.attempts.clear();
-    state.fasterRounds.clear();
     state
+      ..fasterRounds.clear()
+      ..fasterSince.clear()
+      ..confirming = false
+      ..roundRoutes = const {}
       ..preparingRoute = null
       ..active = active;
     state.retry?.cancel();

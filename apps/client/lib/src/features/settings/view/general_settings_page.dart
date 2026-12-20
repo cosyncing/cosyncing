@@ -1,5 +1,3 @@
-import 'package:broker_contract/broker_contract.dart'
-    show cosyncingClientVersion;
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/features/settings/controller/debug_views_controller.dart';
@@ -36,12 +34,10 @@ class GeneralSettingsPage extends ConsumerWidget {
               SettingsLinkTile(
                 tileKey: const Key('settings-general-updates'),
                 icon: Icons.system_update_alt,
-                title: ref.watch(clientIsWebProvider)
-                    ? l10n.updatesTitle
-                    : l10n.settingsAndroidAppUpdateTitle(
-                        cosyncingClientVersion,
-                      ),
-                subtitle: l10n.updatesSubtitle,
+                title: l10n.updatesTitle,
+                subtitle: ref.watch(clientIsWebProvider)
+                    ? l10n.updatesServersSubtitle
+                    : l10n.updatesSubtitle,
                 showAttentionDot: ref.watch(
                   nativeClientUpdateAvailableProvider,
                 ),

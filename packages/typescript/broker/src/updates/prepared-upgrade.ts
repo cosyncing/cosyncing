@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { inspectInstallState } from '../installation/install-state.ts';
 import { atomicWriteJsonOwnerOnly, atomicWriteOwnerOnly, ensureOwnerOnlyDirectory,
   inspectOwnerOnlyFile } from '../security/secure-files.ts';
-import { openUpdateGrantStore } from '../security/update-grants.ts';
+import { TransportPairingRegistry } from '../transport/transport-pairing.ts';
 import { BUN_RELEASE_DOWNLOAD_BASE } from '../runtime/application-identity.ts';
 import { bunRuntimeHost } from './bun-runtime-upgrade.ts';
-import { UpdateOperationStore } from './update-operation-store.ts';
+import { isLegacyPeerPrincipal, UpdateOperationStore } from './update-operation-store.ts';
 import { compareReleaseVersions } from './updater-metadata.ts';
 import { releaseIdFromManifest, type UpgradeCandidate, type UpgradeCommandResult } from './release-upgrade.ts';
 
@@ -92,8 +92,13 @@ export function preparedUpgradeInput(home: string, jobId: string): {
         || !Number.isFinite(Date.parse(reviewed.value.plan.expiresAt))
         || Date.parse(reviewed.value.plan.expiresAt) < Date.now()) throw new Error('update-plan-stale');
     const principal = reviewed.value.principal;
-    if (principal.kind === 'peer' && !openUpdateGrantStore({ home, installationId: job.installationId }).mayUpdate(principal.id)) {
-      throw new Error('update-grant-revoked');
+    // A peer review recorded before pairing generations names no pairing to
+    // re-check, so it needs a new review rather than a guess at its device.
+    if (isLegacyPeerPrincipal(principal)) throw new Error('update-plan-stale');
+    // A detached updater must see revocations made since handoff.
+    if (principal.kind === 'peer' && !new TransportPairingRegistry({ home })
+        .isPeerGenerationActive(principal.id, principal.authGeneration, 'drive')) {
+      throw new Error('update-pairing-revoked');
     }
   };
   authorizeCommit();

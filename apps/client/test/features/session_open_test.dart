@@ -488,8 +488,7 @@ void main() {
     );
 
     featureTest(
-      'a token saved in Settings while a session is open on an anonymous '
-      'socket replaces that socket with one that carries the token',
+      'saving a newly required token replaces the anonymous session socket',
       (f) async {
         final studio = studioWith(f);
         await f.storage.seedServer(studio);
@@ -497,12 +496,16 @@ void main() {
         await app.openFromRoster('s1', cwd: cwd);
         expect(studio.socketsFor('s1').single.credential, isNull);
 
-        await app.go(brokerDevicesSettingsRoute);
-        await app.enterText(
-          find.byKey(const Key('settings-broker-token-field')),
-          'fresh-token',
+        studio.ownerToken = 'fresh-token';
+        await app.pumpUntil(
+          () => find
+              .byKey(const Key('broker-gate-credential-missing'))
+              .evaluate()
+              .isNotEmpty,
+          reason: 'the next refused request prompts for access',
+          every: const Duration(seconds: 1),
         );
-        await app.tapKey('settings-save-token');
+        await app.saveGateToken('fresh-token');
         await app.pumpUntil(
           () => studio.socketsFor('s1').length == 2,
           reason: 'the credential save replaces the session socket',

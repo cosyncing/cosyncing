@@ -257,9 +257,16 @@ class ManagedRuntimeController
     _ensureCurrent(admission);
     final productHealth = await context.api.getProductHealth();
     _ensureCurrent(admission);
-    final brokerUpdate = health.ownerOperationsAvailable
-        ? await context.api.getBrokerUpdate(refresh: freshBrokerUpdate)
-        : null;
+    BrokerUpdateResponse? brokerUpdate;
+    try {
+      brokerUpdate = await context.api.getBrokerUpdate(
+        refresh: freshBrokerUpdate,
+      );
+    } on BrokerException catch (error) {
+      // Older versions restrict this status endpoint to the owner. Keep the
+      // rest of the server health page usable when connected by pairing.
+      if (health.ownerOperationsAvailable || error.statusCode != 403) rethrow;
+    }
     _ensureCurrent(admission);
     final scopeKey = context.brokerScopeKey;
     if (scopeKey != null && productHealth.contract != null) {

@@ -18,6 +18,7 @@ import 'package:cosyncing_client/src/features/connection/view/broker_address_edi
 import 'package:cosyncing_client/src/features/connection/view/broker_profile_merge_page.dart';
 import 'package:cosyncing_client/src/features/connection/view/broker_route_configuration_page.dart';
 import 'package:cosyncing_client/src/features/connection/view/proxy_profiles_page.dart';
+import 'package:cosyncing_client/src/features/connection/view/server_identity_key.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
@@ -133,15 +134,13 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
                 const SizedBox(height: 16),
                 SelectableText(address.origin.toString()),
                 const SizedBox(height: 12),
-                SelectableText(
-                  untrusted.publicKey,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+                ServerIdentityKey(untrusted.publicKey),
               ],
             ),
           ),
           actions: [
             TextButton(
+              autofocus: true,
               onPressed: () => Navigator.pop(context, false),
               child: Text(l.cancel),
             ),

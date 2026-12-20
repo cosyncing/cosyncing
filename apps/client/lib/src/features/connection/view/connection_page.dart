@@ -6,6 +6,7 @@ import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components/contextual_details.dart';
 import 'package:cosyncing_client/src/features/connection/model/connection_state.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/connection/view/server_identity_key.dart';
 import 'package:cosyncing_client/src/features/pairing/view/pairing_page.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_frame.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_hold.dart';
@@ -69,11 +70,51 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage>
       }
       final connected = await ref
           .read(connectionControllerProvider.notifier)
-          .connect(_urlController.text);
+          .connect(_urlController.text, approveIdentity: _approveIdentity);
       if (!mounted || !connected) return;
       _committedUrl = _urlController.text;
       webHandoffContentChanged();
     }
+  }
+
+  Future<bool> _approveIdentity(Uri original, Uri proposed, String key) async {
+    if (!mounted) return false;
+    final l = AppLocalizations.of(context);
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(l.routesVerifyTitle),
+            scrollable: true,
+            content: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l.routesJoinHelp),
+                const SizedBox(height: 12),
+                SelectableText(original.origin),
+                SelectableText(proposed.origin),
+                const SizedBox(height: 12),
+                Text(l.routesVerifyBody),
+                const SizedBox(height: 8),
+                ServerIdentityKey(key),
+              ],
+            ),
+            actions: [
+              // Keeping the servers apart is the safe answer to a mistaken
+              // Enter key.
+              TextButton(
+                key: const Key('routes-identity-keep-separate'),
+                autofocus: true,
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(l.routesKeepSeparate),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(l.routesJoin),
+              ),
+            ],
+          ),
+        ) ??
+        false;
   }
 
   void _onReset() {
@@ -406,13 +447,16 @@ class _ConnectionStatusCard extends StatelessWidget {
       ConnectionStateModel(
         status: ConnectionStatus.success,
         :final machine,
+        :final groupedServer,
         :final brokerUrl,
       ) =>
         _StatusRow(
           icon: Icons.check_circle,
           color: tokens.statusWorking,
           title: l10n.connectionConnectedTitle,
-          subtitle: machine != null
+          subtitle: groupedServer != null
+              ? l10n.connectionGrouped(groupedServer)
+              : machine != null
               ? l10n.connectionConnectedMachine(machine)
               : l10n.connectionConnectedAt(brokerUrl?.toString() ?? '—'),
         ),
@@ -428,6 +472,7 @@ class _ConnectionStatusCard extends StatelessWidget {
             ConnectionFailureKind.invalidAddress => l10n.connectionInvalidUrl,
             ConnectionFailureKind.brokerUnhealthy =>
               l10n.connectionBrokerUnhealthy,
+            ConnectionFailureKind.saveFailed => l10n.brokerProfileSaveFailed,
             ConnectionFailureKind.noAnswer => l10n.connectionBrokerNoAnswer,
             ConnectionFailureKind.unreachable ||
             null => l10n.connectionBrokerUnreachable,

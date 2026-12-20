@@ -27,6 +27,11 @@ const _adopted = BrokerContractAdoption(
   'Typed production client path exists.',
 );
 
+const _retiredUpdateRoute = BrokerContractAdoption(
+  BrokerContractAdoptionDisposition.brokerInternal,
+  'Compatibility endpoint for older clients. Updates now use pairing.',
+);
+
 /// Declared Flutter-client disposition for every broker REST route.
 const Map<String, BrokerContractAdoption> brokerRouteAdoption = {
   '/api/connection/identity-proof': _adopted,
@@ -64,9 +69,9 @@ const Map<String, BrokerContractAdoption> brokerRouteAdoption = {
   ),
   '/api/broker/restart-all': _adopted,
   // Typed management APIs are consumed by Settings → Updates.
-  '/api/broker/update-grants': _adopted,
-  '/api/broker/update-grants/request': _adopted,
-  '/api/broker/update-grants/{id}': _adopted,
+  '/api/broker/update-grants': _retiredUpdateRoute,
+  '/api/broker/update-grants/request': _retiredUpdateRoute,
+  '/api/broker/update-grants/{id}': _retiredUpdateRoute,
   '/api/broker/updates': _adopted,
   '/api/broker/updates/check': _adopted,
   '/api/broker/updates/history': _adopted,

@@ -4,9 +4,7 @@
  * `handoffBrokerUpdate` is the whole distance between "the surface said commit" and "there is a
  * transient unit that will replace this broker", and most of that distance is a network call the
  * handoff makes for itself: it re-reads the release channel to be sure the reviewed release is
- * still the one on offer. Authority is revocable, so a wait of that shape is where a grant the
- * owner has already withdrawn used to be forgotten -- every check the surface made was made
- * before the wait, and every check the handoff made was about the release rather than the caller.
+ * still the one on offer. A device can be unpaired during this network wait.
  *
  * These run the real sequence with the channel held open on a promise and a spy where the spawn
  * would be, because the property worth pinning is not what the launcher returns but what it
@@ -90,16 +88,9 @@ test('a channel that moved on is refused, and nothing is scheduled', async () =>
   expect(launches).toHaveLength(0);
 });
 
-/**
- * The race, held open long enough to see.
- *
- * The grant is withdrawn while the channel read is still in flight, which is after every question
- * the surface could have asked and before the unit exists. Asking at the spawn is the only place
- * left where the answer is still about to matter.
- */
-test('a grant withdrawn during the handoff own channel read stops the launch', async () => {
+test('unpairing during the last channel read stops the launch', async () => {
   const launches: string[][] = [];
-  let granted = true;
+  let paired = true;
   let releaseCheck!: () => void;
   const held = new Promise<BrokerUpdateSnapshot>((resolve) => {
     releaseCheck = () => resolve(channel('update-available', '1.1.0'));
@@ -107,12 +98,12 @@ test('a grant withdrawn during the handoff own channel read stops the launch', a
   const handoff = handoffBrokerUpdate(launcher({
     launches,
     checker: () => held,
-    authorizeLaunch: () => granted ? { allowed: true } : { allowed: false, detailCode: 'grant-revoked' },
+    authorizeLaunch: () => paired ? { allowed: true } : { allowed: false, detailCode: 'pairing-revoked' },
   }));
   await Promise.resolve();
-  granted = false;
+  paired = false;
   releaseCheck();
-  expect(await handoff).toEqual({ accepted: false, detailCode: 'grant-revoked' });
+  expect(await handoff).toEqual({ accepted: false, detailCode: 'pairing-revoked' });
   expect(launches).toHaveLength(0);
 });
 

@@ -7,17 +7,20 @@ import 'package:cosyncing_client/src/features/broker_profiles/model/broker_crede
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/url_normalizer.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
+import 'package:cosyncing_client/src/features/connection/controller/address_matching.dart';
 import 'package:cosyncing_client/src/features/connection/data/active_broker_profile_store.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_http_transport.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_route_store.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_route_transport.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_source_migration.dart';
 import 'package:cosyncing_client/src/features/connection/model/broker_health_probe.dart';
+import 'package:cosyncing_client/src/features/connection/model/broker_route_context.dart';
 import 'package:cosyncing_client/src/features/connection/model/broker_routes.dart';
 import 'package:cosyncing_client/src/features/connection/model/connection_state.dart';
 import 'package:cosyncing_client/src/features/connection/model/real_broker_health_probe.dart';
 import 'package:cosyncing_client/src/features/connection/model/same_origin_broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:flutter/foundation.dart' show immutable, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -227,7 +230,10 @@ class ConnectionController extends Notifier<ConnectionStateModel> {
   ///
   /// Transitions: idle/validating/success/failure → validating →
   /// success or failure.
-  Future<bool> connect(String input) async {
+  Future<bool> connect(
+    String input, {
+    ApproveServerIdentity? approveIdentity,
+  }) async {
     final intentGeneration = ++_intentGeneration;
 
     // Normalize the URL first.
@@ -267,44 +273,83 @@ class ConnectionController extends Notifier<ConnectionStateModel> {
 
     if (result.isSuccess) {
       final repository = ref.read(brokerProfileRepositoryProvider);
-      final activated = await ref
-          .read(brokerProfileMutationGateProvider)
-          .runExclusive(() async {
-            if (!_isCurrent(intentGeneration)) return false;
-            final candidates = (await repository.getAll())
-                .where((profile) => profile.baseUri.origin == normalized.origin)
-                .toList();
-            final activeId = ref.read(activeBrokerProfileProvider)?.id;
-            final persistedProfile =
-                candidates.where((p) => p.id == activeId).firstOrNull ??
-                candidates.firstOrNull;
-            final now = DateTime.now();
-            final profile = BrokerProfile(
-              id: persistedProfile?.id ?? newConnectionId(),
-              displayName: persistedProfile?.displayName ?? normalized.host,
-              baseUri: normalized,
-              createdAt: persistedProfile?.createdAt ?? now,
-              incarnationId: persistedProfile?.incarnationId,
-              updatedAt: now,
-              lastUsedAt: now,
-              credentialKey: persistedProfile?.credentialKey,
-              sourceIdentity: persistedProfile?.sourceIdentity,
-            );
-            final saved = await repository.save(profile);
-            if (!_isCurrent(intentGeneration)) return false;
-            ref.invalidate(brokerProfileListProvider);
-            await ref
-                .read(activeBrokerProfileStoreProvider)
-                .setActiveProfileId(saved.id);
-            if (!_isCurrent(intentGeneration)) return false;
-            ref.read(activeBrokerProfileProvider.notifier).state = saved;
-            return true;
-          });
-      if (!activated || !_isCurrent(intentGeneration)) return false;
+      String? groupedServer;
+      try {
+        final matched = await _matchAddress(
+          normalized,
+          intentGeneration,
+          approveIdentity,
+        );
+        if (!_isCurrent(intentGeneration)) return false;
+        final activated = await ref
+            .read(brokerProfileMutationGateProvider)
+            .runExclusive(() async {
+              if (!_isCurrent(intentGeneration)) return false;
+              final all = await repository.getAll();
+              if (!_isCurrent(intentGeneration)) return false;
+              final candidates = all
+                  .where(
+                    (profile) => profile.baseUri.origin == normalized.origin,
+                  )
+                  .toList();
+              final activeId = ref.read(activeBrokerProfileProvider)?.id;
+              var persistedProfile =
+                  candidates.where((p) => p.id == activeId).firstOrNull ??
+                  candidates.firstOrNull;
+              if (persistedProfile == null && matched != null) {
+                persistedProfile = await _useAddress(
+                  matched,
+                  all,
+                  activeId,
+                  intentGeneration,
+                );
+                if (persistedProfile == null || !_isCurrent(intentGeneration)) {
+                  return false;
+                }
+                groupedServer = persistedProfile.displayName;
+              }
+              final now = DateTime.now();
+              final profile = BrokerProfile(
+                id: persistedProfile?.id ?? newConnectionId(),
+                displayName: persistedProfile?.displayName ?? normalized.host,
+                baseUri: persistedProfile?.baseUri ?? normalized,
+                createdAt: persistedProfile?.createdAt ?? now,
+                incarnationId: persistedProfile?.incarnationId,
+                updatedAt: now,
+                lastUsedAt: now,
+                credentialKey: persistedProfile?.credentialKey,
+                sourceIdentity: persistedProfile?.sourceIdentity,
+              );
+              final saved = await repository.save(profile);
+              if (!_isCurrent(intentGeneration)) return false;
+              ref.invalidate(brokerProfileListProvider);
+              await ref
+                  .read(activeBrokerProfileStoreProvider)
+                  .setActiveProfileId(saved.id);
+              if (!_isCurrent(intentGeneration)) return false;
+              ref.read(activeBrokerProfileProvider.notifier).state = saved;
+              if (matched != null &&
+                  saved.id == matched.profile.id &&
+                  matched.routes.mode == BrokerRouteMode.automatic) {
+                final coordinator = ref.read(brokerRouteCoordinatorProvider);
+                final checks = matched.added
+                    ? coordinator.evaluateNewAddress(saved)
+                    : coordinator.testAll(saved);
+                unawaited(checks.catchError((Object _) {}));
+              }
+              return true;
+            });
+        if (!_isCurrent(intentGeneration)) return false;
+        if (!activated) return _saveFailed(normalized);
+      } on Object {
+        if (!_isCurrent(intentGeneration)) return false;
+        return _saveFailed(normalized);
+      }
       state = ConnectionStateModel(
         status: ConnectionStatus.success,
         brokerUrl: normalized,
         machine: result.machine,
+        groupedServer: groupedServer,
       );
       return true;
     } else {
@@ -321,6 +366,118 @@ class ConnectionController extends Notifier<ConnectionStateModel> {
       );
       return false;
     }
+  }
+
+  // Proofs and the review dialog must not block other profile mutations.
+  Future<AddressMatch?> _matchAddress(
+    Uri normalized,
+    int intent,
+    ApproveServerIdentity? approve,
+  ) async {
+    final profiles = await ref.read(brokerProfileRepositoryProvider).getAll();
+    if (!_isCurrent(intent) ||
+        !profiles.any((p) => p.incarnationId != null) ||
+        profiles.any((p) => p.baseUri.origin == normalized.origin)) {
+      return null;
+    }
+    final routes = ref.read(brokerRouteStoreProvider);
+    final servers = await routes.savedServers();
+    if (!_isCurrent(intent)) return null;
+    final active = ref.read(activeBrokerProfileProvider);
+    if (active != null &&
+        active.incarnationId != null &&
+        !servers.containsKey(active.id)) {
+      servers[active.id] = await routes.ensure(active);
+      if (!_isCurrent(intent)) return null;
+    }
+    try {
+      return await matchBrokerAddress(
+        origin: Uri.parse(normalized.origin),
+        profiles: profiles,
+        servers: servers,
+        activeId: active?.id,
+        coordinator: ref.read(brokerRouteCoordinatorProvider),
+        current: () => _isCurrent(intent),
+        approve: approve,
+      );
+    } on Object {
+      // Older servers have no proof endpoint. A failed match permits a
+      // separate profile, never a new address on a trusted one.
+      return null;
+    }
+  }
+
+  // Recheck the proposal inside the profile mutation gate before publishing.
+  // The route coordinator commits outside this gate, and each commit advances
+  // the record's generation. Rebase onto such commits a bounded number of
+  // times; any other change abandons the proposal (see rebaseAddressMatch).
+  Future<BrokerProfile?> _useAddress(
+    AddressMatch match,
+    List<BrokerProfile> profiles,
+    String? activeId,
+    int intent,
+  ) async {
+    final original = match.profile;
+    final profile = profiles.where((p) => p.id == original.id).firstOrNull;
+    if (profile == null ||
+        profile.incarnationId != original.incarnationId ||
+        profile.credentialKey != original.credentialKey ||
+        profile.baseUri != original.baseUri ||
+        profile.sourceIdentity != original.sourceIdentity) {
+      return null;
+    }
+    final routes = ref.read(brokerRouteStoreProvider);
+    final coordinator = ref.read(brokerRouteCoordinatorProvider);
+    var flushed = false;
+    for (var attempt = 1; ; attempt++) {
+      final latest = await routes.read(profile.id, profile.incarnationId!);
+      if (!_isCurrent(intent) || latest == null) return null;
+      final server = rebaseAddressMatch(match, latest);
+      if (server == null) return null;
+      if (!match.added) return profile;
+      try {
+        if (profile.sourceIdentity != null) {
+          await routes.save(server, expectedGeneration: server.generation);
+          await coordinator.labelsChanged(profile);
+          return profile;
+        }
+        if (!flushed && profile.id == activeId) {
+          await ref
+              .read(openSessionsControllerProvider.notifier)
+              .flushDraftsForUpdate();
+        }
+        flushed = true;
+        if (!_isCurrent(intent)) return null;
+        coordinator.retireProfile(profile);
+        final migrated = await BrokerSourceMigration(
+          ref.read(appDatabaseProvider),
+          routes,
+          ref.read(credentialStoreProvider),
+        ).bind(profile, server);
+        if (profile.id == activeId &&
+            ref.read(activeBrokerProfileProvider)?.id == activeId) {
+          ref.read(activeBrokerProfileProvider.notifier).state = migrated;
+        }
+        return migrated;
+      } on BrokerRouteException catch (error) {
+        // A commit landed between the read and the write: read again.
+        if (error.code != 'CONFIGURATION_CHANGED' ||
+            attempt >= _addressPublishAttempts) {
+          rethrow;
+        }
+      }
+    }
+  }
+
+  static const _addressPublishAttempts = 3;
+
+  bool _saveFailed(Uri url) {
+    state = ConnectionStateModel(
+      status: ConnectionStatus.failure,
+      brokerUrl: url,
+      failureKind: ConnectionFailureKind.saveFailed,
+    );
+    return false;
   }
 
   /// Retires any in-flight direct-connect result after a newer server choice.

@@ -154,9 +154,15 @@ A collapsed desktop sidebar keeps a narrow icon rail with Notifications and
 Settings. The overview remains reachable from the session strip. Closing the
 last tab returns to the overview; closing all tabs offers source-scoped Undo.
 These actions only change the working set and never stop or delete sessions.
-Drafts cross the existing durability barrier before a tab closes. Phone and tablet
-system Back closes an open drawer, then returns an active conversation to the
-overview without closing its tab. From Notifications, Settings, or Connection,
+Drafts cross the existing durability barrier before a tab closes. System Back
+dismisses a sheet or drawer first. A document opened from Files returns to the
+Files list. Status, Files, Terminal, Debug and other document previews return
+to chat. An expanded side pane collapses before chat returns to Overview. The
+session tab and draft remain open. On Windows, macOS and Linux, mouse Back
+uses the same navigation path, and Forward restores a view left by mouse Back
+while the server, session and destination still match. Android already turns
+a mouse's Back button into system Back. Browsers own their history.
+From Notifications, Settings, or Connection,
 Back and Close return to the destination each was opened from, stepping out of
 a Settings page to Settings first, and to Sessions when there is no such
 destination, as after a deep link. Only Sessions hands Back to the platform.
@@ -233,11 +239,30 @@ Pairing is the preferred recovery, because a paired peer credential is
 per-device and individually revocable while the shared broker token is a
 master secret that can only be rotated. Raw-token entry remains available as
 a bootstrap path. Credential fields are wrapped in an autofill group so a
-password manager can offer to store the secret; support for this on Flutter
-web is partial and unverified, and it is not the primary path. Settings offers
-an explicit sign-out that clears stored credentials. Retention is otherwise
-indefinite and deliberate — credentials survive restarts until the user clears
-them or the broker revokes them.
+password manager can offer to store the secret. Support for this on Flutter
+web is partial and unverified. The token form appears only when authentication
+is required. Removing a saved server removes its local access. A server owner
+can also revoke a paired device.
+
+### Multiple addresses for one server
+
+For localhost and Tailscale, the owner first lists both origins under
+**Servers → server name → Advertised addresses and browser origins**.
+Advertising an address does not configure a tunnel or grant browser access.
+Use **Add server → Enter a server address** for the second address. The
+client checks an origin-bound proof before sending saved credentials. For
+an address-only connection with no trusted identity yet, keep that server
+selected and compare the identity shown for both addresses before accepting.
+The new address must pass authenticated HTTP and WebSocket checks for the
+same account or paired device. Existing profiles with local data still use
+the reviewed merge action in address settings.
+
+Automatic mode accepts the first ready connection and compares median
+application response times. A challenger needs two wins by at least 10 ms
+and 25%, from rounds at least 15 seconds apart, with a 30-second cooldown
+between speed-based switches. An explicit Test all counts at once. A failed
+connection can use the fastest recently verified alternate immediately.
+Fixed mode and per-address proxies continue to apply.
 
 ## Design system
 
@@ -296,3 +321,24 @@ Updates is reached through General settings. Availability checks show status
 text, while real downloads and installations retain their progress indicators.
 App and server actions name their scope and open a confirmation sheet with
 versions and interruption details. Current servers have plain status rows.
+One refresh in the app bar checks this app and every saved server. Servers
+with an update are listed first. One eligible server has a direct review
+button. Multiple eligible servers share a selection, Select all and a single
+review placed directly under them. An interrupted operation stays above the
+controls and the last completed operation follows the list. Each server's
+history names the release, when it finished and whether it succeeded, failed,
+was cancelled or needs attention.
+
+Standard device pairings and owner tokens can both review and install
+server updates. This includes existing pairings. The broker checks the
+device’s drive role and pairing generation through installer handoff.
+Revoking a pairing stops pending installs. A new pairing with the same
+device ID cannot take over a previous review. Read-only access, installer
+support, signed releases and interruption checks still apply.
+
+An older broker refuses a paired update during review, and Updates says so.
+Run `cosy update` on the server once. After that upgrade the same pairing can
+perform later updates. A device that started an update on an older broker can
+still follow its job after the new build restarts. That review can be read,
+but it cannot be applied or cancelled. Other refusals say that the device has no
+permission, or that its pairing changed after the review.

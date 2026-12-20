@@ -138,6 +138,24 @@ final class BrokerRouteStore {
     return server;
   });
 
+  /// One local snapshot for matching an explicitly entered address. This
+  /// does not load secrets, open transports or probe inactive profiles.
+  Future<Map<String, BrokerRouteServer>> savedServers() async {
+    final rows = await database
+        .customSelect(
+          'SELECT s.payload FROM broker_route_servers s '
+          'JOIN broker_profile_rows p '
+          'ON p.id=s.profile AND p.incarnation_id=s.incarnation',
+        )
+        .get();
+    final servers = rows.map(
+      (row) => BrokerRouteServer.fromJson(
+        jsonDecode(row.read<String>('payload')) as Map<String, dynamic>,
+      ),
+    );
+    return {for (final server in servers) server.profileId: server};
+  }
+
   /// Reads the route state only for the exact saved profile incarnation.
   Future<BrokerRouteServer?> read(String profile, String incarnation) async {
     final row = await database

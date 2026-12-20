@@ -211,8 +211,9 @@ and the candidate has stopped. Standalone apps keep the Download action.
 Existing desktop apps need one manual upgrade to acquire this UI. On macOS,
 run the new signed all-in-one installer once to register the independent user
 helper. The client retains App Sandbox; its helper uses a private capability
-in the client container and remains independent of the selected server. This
-does not grant a paired device permission to update any server.
+in the client container and remains independent of the selected server.
+A standard device pairing also allows server updates through the server’s
+own installer. Revoke the pairing to remove the device’s access.
 
 Each desktop platform must complete native lifecycle acceptance before releases
 advertise internal installation. Building its native adapter alone does not

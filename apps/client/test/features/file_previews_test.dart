@@ -36,6 +36,49 @@ import '../support/session_detail_page_test_harness.dart'
 
 void main() {
   featureTest(
+    'phone Back from a document opened in Files returns to Files, then chat, '
+    'then Overview',
+    (f) async {
+      final broker = f.network.add('http://studio.test:7734')
+        ..addSession('s1', 'File review');
+      await f.storage.seedServer(broker);
+      final app = await f.launch(
+        viewport: FeatureViewport.phone,
+        overrides: [
+          sessionFileBrowserRepositoryProvider.overrideWith(
+            (ref) async => _TextWorkspace(),
+          ),
+        ],
+      );
+      await app.tapKey('workspace-open-drawer');
+      await app.openFromRoster('s1', cwd: '/work/studio');
+      final files = find.byKey(const Key('session-detail-tab-panel-files'));
+      final chat = find.byKey(const Key('session-detail-tab-panel-chat'));
+      final document = find.byKey(const Key('file-viewer-pane'));
+      Future<void> systemBack() async {
+        await app.tester.binding.handlePopRoute();
+        await app.settle();
+      }
+
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-detail-view-item-files');
+      await app.tapKey('session-detail-files-preview-plan.md');
+      await app.pumpUntil(
+        () => document.evaluate().isNotEmpty,
+        reason: 'the document opens from the Files list',
+      );
+      await systemBack();
+      expect(document, findsNothing);
+      expect(files, findsOneWidget, reason: 'Back returns to the list first');
+      await systemBack();
+      expect(files, findsNothing);
+      expect(chat, findsOneWidget);
+      await systemBack();
+      expect(find.byKey(const Key('workspace-overview')), findsOneWidget);
+    },
+  );
+
+  featureTest(
     'phone retains documents across chat and restart; close notices expire '
     'and preserve accessible Undo',
     (f) async {
