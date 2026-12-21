@@ -18,7 +18,7 @@ if test "$probe_status" = 79; then
   # The hosted image has Chrome's libraries but lacks CJK fonts. Install only
   # the small baseline fonts Playwright already uses for this image; the
   # broad Noto core/CJK bundles add about 75 MB on a clean hosted runner.
-  sudo apt-get update
+  bash "$(dirname "$0")/update-ubuntu-index.sh"
   sudo apt-get install -y --no-install-recommends fontconfig fonts-freefont-ttf fonts-wqy-zenhei fonts-noto-color-emoji
   bun run scripts/ci/probe-browser.ts
 else

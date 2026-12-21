@@ -30,7 +30,7 @@ An existing checkout of that exact CPF revision can be selected with
 | --- | --- |
 | `bun run client:build:harmonyos prepare` | Stage the app, resolve the OHOS dependency lock and generate localizations. |
 | `bun run client:build:harmonyos prepare --update-lock` | Refresh `apps/client/ohos/pubspec.lock` after dependency changes. Review and include it with the change. |
-| `bun run client:build:harmonyos check` | Analyze staged Dart sources and exercise credentials, keyboard, sending and updates on the host. Required for non-documentation PRs. |
+| `bun run client:build:harmonyos check` | Analyze staged Dart sources and exercise credentials, keyboard, sending, file transfers and updates on the host. Required for non-documentation PRs. |
 | `bun run client:build:harmonyos project` | Prepare the full project for DevEco Studio and signed device tests. |
 | `bun run client:build:harmonyos hap` | Build an unsigned release HAP for signing and device installation. |
 | `bun run client:build:harmonyos app` | Build an unsigned release APP, inspect its contents and extract its entry HAP. |
@@ -69,6 +69,11 @@ tools for device testing and release.
 The PDFium plugin currently ships an ARM64 library only. An x86-64 emulator
 cannot exercise the complete app. Use an ARM64 phone and tablet for the
 acceptance checklist below.
+
+The client probes `SystemCapability.Request.FileTransferAgent` before using
+background downloads. Without that capability, the resumable foreground path
+still downloads files and lets the user export a cached copy later. Host
+scenarios simulate both responses. Test suspension and recovery on hardware.
 
 ## Remote wake
 

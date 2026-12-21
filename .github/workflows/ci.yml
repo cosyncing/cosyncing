@@ -60,7 +60,7 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
       - name: Install ripgrep
         run: |
-          sudo apt-get update
+          bash scripts/ci/update-ubuntu-index.sh
           sudo apt-get install -y ripgrep
       - run: bun install --frozen-lockfile
       - run: bun run check policy
@@ -165,7 +165,10 @@ jobs:
           cache: true
       - name: Install Linux desktop build dependencies
         if: matrix.target == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev
+        working-directory: .
+        run: |
+          bash scripts/ci/update-ubuntu-index.sh
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev
       # Maven Central rate-limits hosted runners (429 while resolving the build classpath), so
       # the Android build reuses the dependencies main's last green push saved.
       - name: Restore the Gradle dependency cache

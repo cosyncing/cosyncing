@@ -351,6 +351,12 @@ Dir.mktmpdir('cosyncing-browser-bootstrap-') do |fixture|
       calls.count { |call| call.include?('install-deps') } == (expected_dependency_setup ? 1 : 0), calls.inspect)
     record("#{scenario} browser bootstrap installs fonts only for missing coverage",
       calls.count { |call| call.start_with?('apt-get install ') && call.include?('fonts-wqy-zenhei') } == (expected_font_setup ? 1 : 0), calls.inspect)
+    if File.file?('/etc/apt/sources.list.d/ubuntu.sources')
+      record("#{scenario} browser font setup refreshes only the Ubuntu index when needed",
+        calls.grep(/^apt-get update/).length == (expected_font_setup ? 1 : 0) &&
+          calls.grep(/^apt-get update/).all? { |cmd| cmd.include?('ubuntu.sources') && cmd.include?('Dir::Etc::sourceparts=-') },
+        calls.inspect)
+    end
     record("#{scenario} browser bootstrap does not retry other rendering failures",
       calls.count { |call| call.start_with?('run ') } == expected_probes, calls.inspect)
   end
