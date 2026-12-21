@@ -18,6 +18,7 @@ import 'package:cosyncing_client/src/features/sessions/transcript/tool_display_m
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_file_resolution.dart';
 import 'package:cosyncing_client/src/formatting/file_size.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';

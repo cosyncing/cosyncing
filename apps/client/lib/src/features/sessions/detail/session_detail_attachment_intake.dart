@@ -346,6 +346,7 @@ mixin _SessionAttachmentIntakeComposerHost on ConsumerState<_PromptComposer> {
   }
 
   bool get _desktopAttachmentIntakeEnabled =>
+      isHarmonyDevice ||
       Theme.of(context).platform == TargetPlatform.macOS ||
       Theme.of(context).platform == TargetPlatform.windows ||
       Theme.of(context).platform == TargetPlatform.linux;
@@ -430,6 +431,31 @@ mixin _SessionAttachmentIntakeComposerHost on ConsumerState<_PromptComposer> {
       return;
     }
     _enqueuePaste(() => lease.stage(items), lease);
+  }
+
+  Widget _composerMenu(BuildContext context, EditableTextState editor) {
+    if (!isHarmonyDevice || !_ownsAttachmentIntake || _promptHasComposition) {
+      return AdaptiveTextSelectionToolbar.editableText(
+        editableTextState: editor,
+      );
+    }
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: editor.contextMenuAnchors,
+      buttonItems: [
+        ...editor.contextMenuButtonItems.where(
+          (item) => item.type != ContextMenuButtonType.paste,
+        ),
+        ContextMenuButtonItem(
+          type: ContextMenuButtonType.paste,
+          onPressed: () {
+            editor.hideToolbar();
+            if (!_ownsAttachmentIntake || _promptHasComposition) return;
+            final lease = widget.onBeginAttachmentIntake();
+            if (lease != null) _onNativePasteGesture(lease);
+          },
+        ),
+      ],
+    );
   }
 
   void _onNativePasteGesture(_SessionAttachmentIntakeLease lease) {
@@ -689,6 +715,15 @@ mixin _SessionAttachmentIntakeComposerHost on ConsumerState<_PromptComposer> {
           files.length > sessionAttachmentMaxSnapshotFiles ||
           files.any((item) => item is DropItemDirectory || item.fromPromise)) {
         lease.fail();
+        return;
+      }
+      if (isHarmonyDevice) {
+        final snapshot = await readHarmonyAttachments(
+          droppedUris: [for (final file in files) file.path],
+        );
+        if (lease.isCurrent && snapshot is SessionAttachmentClipboardFiles) {
+          await lease.stage(snapshot.items);
+        }
         return;
       }
       final items = <SessionAttachmentIntakeItem>[];

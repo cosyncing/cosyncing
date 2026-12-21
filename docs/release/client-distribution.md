@@ -1,7 +1,7 @@
 # Client distribution
 
 Client releases are separate from the npm broker package and signed JavaScript
-broker releases. A `client-vX.Y.Z` tag stages five client artifacts from the
+broker releases. A `client-vX.Y.Z` tag stages five GitHub downloads from the
 reviewed tag:
 
 - a project-key-signed Android APK;
@@ -18,6 +18,26 @@ and no `sudo`.
 iOS distribution is deferred. TestFlight and App Store distribution require an
 active Apple Developer Program membership; simulator compilation remains part
 of public CI.
+
+## HarmonyOS NEXT
+
+The same client tag also builds a separate unsigned ARM64 AppGallery bundle
+from the tagged client sources. The protected `client-release-candidate`
+environment needs a current `DEVECO_COMMAND_LINE_TOOLS_URL` for Huawei's Linux
+x64 Command Line Tools 26.0.0 archive. Refresh it before tagging if the
+download URL expires. Release jobs reject the PR-only SDK mirror and build
+from source without reusing PR artifacts.
+The workflow requires the package and its Flutter, SQLite and PDFium libraries
+before staging the GitHub candidate. A missing SDK or failed package blocks
+the whole tag build. Manual rehearsals exercise the isolated Flutter client
+without access to the protected SDK.
+
+The `client-store-<run>-<attempt>-harmonyos` artifact is retained for 30 days.
+The release owner must separately sign the matching build, verify upgrade
+and data continuity on devices, then submit it in AppGallery Connect. Record
+the store version and approval against the client tag. GitHub promotion
+does not deliver an AppGallery update. See the [device acceptance
+checklist](../development/harmonyos.md#device-acceptance).
 
 ## The desktop clients also ship inside the broker release
 
@@ -41,7 +61,7 @@ and PowerShell installers ignore it; Android clients use it as their stable
 update channel and hand it to Android's system installer after explicit user
 action.
 
-Native clients check the signed stable manifest at startup and again after a
+Android and desktop clients check the signed stable manifest at startup and again after a
 sufficiently long background interval, without requiring a broker connection.
 They authenticate the exact manifest bytes with the release key pinned in the
 application and in `docs/release/release-public-key.txt`. Linux, macOS, and
@@ -50,7 +70,7 @@ in the browser. A desktop app replaces itself only through the in-app update
 below, on a host a release supports, after the user confirms; it never does so
 silently.
 
-Native clients read that manifest, Android downloads its APK, and an in-app
+Android and desktop clients read that manifest, Android downloads its APK, and an in-app
 desktop update downloads its archive from the download mirror
 `https://dl.cosyncing.com` first and from the GitHub release second. The broker
 uses the same order for the official release URLs: `cosy update`, the server
@@ -139,7 +159,7 @@ isolated jobs, including all three Flutter test shards and native Android JVM
 scenarios. A contract gate combines their reports and validates exact coverage,
 clean source, commands and toolchain identity for that commit.
 
-All four platform builds run alongside verification and produce workflow
+All five platform builds run alongside verification and produce workflow
 artifacts after source validation. Android signing keeps its protected environment
 and approval. No build job can write GitHub releases. Draft creation and asset
 attachment wait for verification and every required build to succeed.

@@ -1,10 +1,10 @@
 name: desktop_drop
 description: >-
-  Vendored desktop/web-only fork of desktop_drop. Android is deliberately not
+  Vendored desktop and web fork with a HarmonyOS host channel. Android is deliberately not
   declared: the upstream Android plugin installs a root-activity drag listener
   that consumes every drag event, and this app renders no Android drop target.
   See README.md for provenance and the update procedure.
-version: 0.7.1+cosyncing.5
+version: 0.7.1+cosyncing.6
 homepage: https://github.com/MixinNetwork/flutter-plugins/tree/main/packages/desktop_drop
 
 environment:

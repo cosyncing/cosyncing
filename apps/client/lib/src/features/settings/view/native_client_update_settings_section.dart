@@ -1,5 +1,7 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/app_update.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
 import 'package:cosyncing_client/src/platform/update/android_update_operation.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
@@ -92,6 +94,42 @@ class NativeClientUpdateSettingsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final platform = ref.watch(clientTargetPlatformProvider);
+    if (isHarmonyPlatform(platform)) {
+      final status = ref.watch(harmonyUpdateAvailableProvider);
+      final l = AppLocalizations.of(context);
+      return _UpdateSectionShell(
+        installedVersion: ref.watch(desktopClientVersionProvider),
+        checking: status.isLoading,
+        statusText: status.when(
+          data: (available) => available
+              ? l.updatesAvailableBadge
+              : l.settingsAndroidAppUpdateCurrent,
+          error: (_, _) => l.settingsAndroidAppUpdateCheckFailed,
+          loading: () => l.settingsAndroidAppUpdateChecking,
+        ),
+        trailing: (status.valueOrNull ?? false)
+            ? FilledButton.tonal(
+                key: const Key('settings-native-client-update-download'),
+                onPressed: () async {
+                  try {
+                    await showHarmonyUpdate();
+                    if (context.mounted) {
+                      ref.invalidate(harmonyUpdateAvailableProvider);
+                    }
+                  } on Object {
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(l.settingsAndroidAppUpdateInstallFailed),
+                      ),
+                    );
+                  }
+                },
+                child: Text(l.updatesUpdateApp),
+              )
+            : null,
+      );
+    }
     if (platform == TargetPlatform.android) {
       return _AndroidUpdateRow(
         update: ref.watch(androidClientUpdateControllerProvider),

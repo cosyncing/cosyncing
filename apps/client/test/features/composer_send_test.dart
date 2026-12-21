@@ -12,6 +12,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/features/connection/model/broker_routes.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/speech/speech_input_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -57,6 +58,8 @@ void main() {
     for (final scenario in [
       (platform: TargetPlatform.android, viewport: FeatureViewport.phone),
       (platform: TargetPlatform.iOS, viewport: FeatureViewport.narrowPhone),
+      for (final platform in TargetPlatform.values.where(isHarmonyPlatform))
+        (platform: platform, viewport: FeatureViewport.phone),
       // Desktop outside-tap handling also unfocuses on pointer-down, as
       // mobile web does. Native mobile touch deliberately does not.
       (platform: TargetPlatform.linux, viewport: FeatureViewport.phone),
@@ -402,26 +405,35 @@ void main() {
   });
 
   group('the send keys', () {
-    featureTest('Ctrl+Enter sends on Linux and plain Enter only adds a line', (
-      f,
-    ) async {
-      final (app, _, desk) = await openComposer(f);
-      expect(
-        app.tester.widget<IconButton>(sendButton).tooltip,
-        'Send prompt (Ctrl+Enter)',
-      );
-      await app.type('first line');
-      await app.chord(LogicalKeyboardKey.enter);
-      expect(desk.prompts, isEmpty);
-      expect(app.composerText, 'first line');
+    for (final platform in [
+      TargetPlatform.linux,
+      ...TargetPlatform.values.where(isHarmonyPlatform),
+    ]) {
+      featureTest(
+        platform == TargetPlatform.linux
+            ? 'Ctrl+Enter sends on Linux and plain Enter only adds a line'
+            : 'HarmonyOS supports Ctrl+Enter on a wide keyboard layout',
+        platform: platform,
+        (f) async {
+          final (app, _, desk) = await openComposer(f);
+          expect(
+            app.tester.widget<IconButton>(sendButton).tooltip,
+            'Send prompt (Ctrl+Enter)',
+          );
+          await app.type('first line');
+          await app.chord(LogicalKeyboardKey.enter);
+          expect(desk.prompts, isEmpty);
+          expect(app.composerText, 'first line');
 
-      await app.chord(
-        LogicalKeyboardKey.enter,
-        modifiers: [LogicalKeyboardKey.controlLeft],
+          await app.chord(
+            LogicalKeyboardKey.enter,
+            modifiers: [LogicalKeyboardKey.controlLeft],
+          );
+          expect(desk.promptTexts, ['first line']);
+          expect(app.composerText, isEmpty);
+        },
       );
-      expect(desk.promptTexts, ['first line']);
-      expect(app.composerText, isEmpty);
-    });
+    }
 
     featureTest(
       'Command+Enter is the macOS send chord and Control+Enter is not',

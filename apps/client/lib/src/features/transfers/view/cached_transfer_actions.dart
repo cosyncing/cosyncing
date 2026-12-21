@@ -7,7 +7,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifac
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer_worker.dart';
 import 'package:cosyncing_client/src/features/storage/data/managed_file_access.dart';
-import 'package:flutter/foundation.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
@@ -15,7 +15,7 @@ import 'package:share_plus/share_plus.dart';
 /// Native share boundary. File-backed XFiles keep large files out of memory.
 typedef CachedFileShare = Future<void> Function(SessionArtifactCachedFile file);
 
-/// Injectable Android share sheet.
+/// Injectable native share sheet.
 final cachedFileShareProvider = Provider<CachedFileShare>(
   (ref) => (file) async {
     await SharePlus.instance.share(
@@ -33,7 +33,7 @@ final cachedFileShareProvider = Provider<CachedFileShare>(
   },
 );
 
-/// Shared Save/Share controls for every Android surface with a cached copy.
+/// Shared Save/Share controls for mobile surfaces with a cached copy.
 class CachedTransferActions extends ConsumerStatefulWidget {
   /// Creates controls with the enclosing surface's stable key scheme.
   CachedTransferActions({
@@ -145,9 +145,7 @@ class _CachedTransferActionsState extends ConsumerState<CachedTransferActions> {
 
   @override
   Widget build(BuildContext context) {
-    if (kIsWeb ||
-        defaultTargetPlatform != TargetPlatform.android ||
-        !widget.transfer.hasSettledCachedCopy) {
+    if (!usesDocumentExport || !widget.transfer.hasSettledCachedCopy) {
       return const SizedBox.shrink();
     }
     final l10n = AppLocalizations.of(context);
@@ -199,7 +197,7 @@ class TransferLocalFileActions extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
       ),
     );
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (usesDocumentExport) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -226,13 +224,11 @@ extension TransferPresentation on SessionArtifactTransfer {
     SessionArtifactTransferStatus.queued => l10n.transferStatusQueued,
     SessionArtifactTransferStatus.running => l10n.transferStatusRunning,
     SessionArtifactTransferStatus.cached =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+      usesDocumentExport
           ? l10n.transferStatusDownloaded
           : l10n.transferStatusCached,
     SessionArtifactTransferStatus.completed =>
-      !kIsWeb &&
-              defaultTargetPlatform == TargetPlatform.android &&
-              exportedToContentUri
+      usesDocumentExport && exportedToContentUri
           ? l10n.transferStatusSaved
           : l10n.transferStatusComplete,
     SessionArtifactTransferStatus.canceled => l10n.transferStatusCanceled,

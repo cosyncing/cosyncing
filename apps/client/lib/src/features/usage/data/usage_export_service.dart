@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -186,7 +187,8 @@ final Provider<UsageExportSink> usageExportSinkProvider =
 /// Whether this platform hands the files to a share sheet rather than writing
 /// them to a chosen folder.
 bool usageExportSharesOn(TargetPlatform platform) =>
-    !kIsWeb && platform == TargetPlatform.android;
+    !kIsWeb &&
+    (platform == TargetPlatform.android || isHarmonyPlatform(platform));
 
 /// Whether this platform can produce an export at all.
 ///

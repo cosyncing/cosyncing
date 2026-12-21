@@ -128,9 +128,11 @@ class SessionArtifactTransfer {
   /// Actual destination name, independent of status messages and source name.
   final String? exportedFileName;
 
-  /// Android document destinations cannot be passed to filesystem actions.
-  bool get exportedToContentUri =>
-      Uri.tryParse(exportedPath ?? '')?.scheme == 'content';
+  /// Native document destinations cannot be passed to filesystem actions.
+  bool get exportedToContentUri => const {
+    'content',
+    'file',
+  }.contains(Uri.tryParse(exportedPath ?? '')?.scheme);
 
   /// Filesystem copy for Copy path, Open with, Reveal and Preview.
   String? get localFilePath {

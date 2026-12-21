@@ -4,6 +4,9 @@ Use Flutter 3.44.9 from `.fvmrc`, Dart supplied by that SDK, and Bun 1.4.5 from
 `package.json`. No sibling checkout, private service, or locally preinstalled
 agent CLI is required for deterministic gates.
 
+The [HarmonyOS NEXT build](harmonyos.md) uses an isolated Flutter OHOS
+toolchain and dependency lock. Keep the standard Flutter SDK for other clients.
+
 During implementation, select the affected feature or suite. For the final
 implementation candidate, run the complete check once:
 

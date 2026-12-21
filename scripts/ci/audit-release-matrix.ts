@@ -101,9 +101,9 @@ try {
   requireThat(object(client.env, 'client environment').FLUTTER_VERSION === object(broker.env, 'broker environment').FLUTTER_VERSION,
     'client and broker Flutter settings must agree before tagging');
   const handoff = object(clientJobs['stage-verified'], 'verified client handoff');
-  sameSet(handoff.needs as string[], ['gate','linux','macos','windows','android','android-rehearsal'], 'verified handoff dependencies');
-  const handoffCondition = "${{ !cancelled() && needs.gate.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && ((github.event_name == 'push' && needs.android.result == 'success') || (github.event_name == 'workflow_dispatch' && needs.android-rehearsal.result == 'success')) }}";
-  requireThat(String(handoff.if).replace(/\s/g, '') === handoffCondition.replace(/\s/g, ''), 'verified handoff must require the gate and the matching Android build');
+  sameSet(handoff.needs as string[], ['gate','linux','macos','windows','android','android-rehearsal','harmonyos','harmonyos-rehearsal'], 'verified handoff dependencies');
+  const handoffCondition = "${{ !cancelled() && needs.gate.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && ((github.event_name == 'push' && needs.android.result == 'success' && needs.harmonyos.result == 'success') || (github.event_name == 'workflow_dispatch' && needs.android-rehearsal.result == 'success' && needs.harmonyos-rehearsal.result == 'success')) }}";
+  requireThat(sameCondition(handoff.if, handoffCondition), 'verified handoff must require the gate and matching mobile jobs');
   requireThat(object(handoff.permissions, 'handoff permissions').contents === 'read', 'verified handoff must be read-only');
   retained(handoff, 'complete', 30);
   for (const [id, dependency] of publicationDependencies) {
@@ -112,12 +112,37 @@ try {
     requireThat(sameCondition(publication.if, publicationCondition(dependency)),
       'client publication must tolerate optional skips while requiring successful inputs and tag push');
   }
-  for (const target of ['linux','macos','windows','android','android-rehearsal']) {
+  for (const target of ['linux','macos','windows','android','android-rehearsal','harmonyos']) {
     const build = object(clientJobs[target], 'client build');
     requireThat(build.needs === 'source' && object(build.permissions, 'build permissions').contents === 'read', 'builds must be read-only and follow source validation');
     retained(build, target === 'android-rehearsal' ? 'android' : target, target.startsWith('android') ? 1 : 30);
   }
   const androidRehearsal = object(clientJobs['android-rehearsal'], 'Android rehearsal');
+  const harmony = object(clientJobs.harmonyos, 'HarmonyOS store build');
+  requireThat(harmony.if === pushOnly && harmony.environment === 'client-release-candidate'
+    && !JSON.stringify(harmony).includes('--review')
+    && steps(harmony).some(step => step.run === 'bash scripts/client/install-deveco.sh'
+      && object(step.env, 'protected DevEco URL').DEVECO_COMMAND_LINE_TOOLS_URL === '${{ secrets.DEVECO_COMMAND_LINE_TOOLS_URL }}')
+    && steps(harmony).some(step => String(step.run).includes('bun run client:build:harmonyos app')),
+    'HarmonyOS store inputs require a protected tag build');
+  const ci = readWorkflow(resolve(ROOT, '.github/workflows/ci.yml'));
+  const review = object(object(ci.jobs, 'CI jobs').harmonyos, 'HarmonyOS review');
+  requireThat(!review.environment && !JSON.stringify(review).includes('secrets.')
+    && review['runs-on'] === 'ubuntu-24.04'
+    && JSON.stringify(review.permissions) === '{"contents":"read"}'
+    && steps(review).some(step => String(step.uses).startsWith('actions/checkout@')
+      && object(step.with, 'review checkout')['persist-credentials'] === false)
+    && steps(review).some(step => step.run === 'bun run client:build:harmonyos check'),
+    'HarmonyOS PR verification must use the shared client on a read-only hosted runner');
+  for (const command of ['bash scripts/client/install-deveco.sh --review', 'bun run client:build:harmonyos app']) {
+    requireThat(steps(review).some(step => step.run === command && step.if === "github.event_name == 'pull_request'"
+      && !step['continue-on-error']), 'Require the unsigned HarmonyOS build on pull requests');
+  }
+  const harmonyRehearsal = object(clientJobs['harmonyos-rehearsal'], 'HarmonyOS rehearsal');
+  requireThat(harmonyRehearsal.needs === 'source' && harmonyRehearsal.if === dispatchOnly
+    && object(harmonyRehearsal.permissions, 'HarmonyOS rehearsal permissions').contents === 'read'
+    && !harmonyRehearsal.environment && !JSON.stringify(harmonyRehearsal).includes('secrets.'),
+    'HarmonyOS rehearsal must be read-only and use no release secrets');
   requireThat(androidRehearsal.if === dispatchOnly && !androidRehearsal.environment
     && !JSON.stringify(androidRehearsal).includes('secrets.'), 'Android rehearsal must use no protected environment or release secrets');
   const candidate = object(brokerJobs.candidate, 'broker candidate');

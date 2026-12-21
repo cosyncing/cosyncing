@@ -1,6 +1,8 @@
 // Small aggregation seam used across navigation surfaces.
 // ignore_for_file: public_member_api_docs
 
+import 'package:cosyncing_client/src/platform/harmonyos/app_update.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
@@ -12,7 +14,8 @@ bool supportsNativeClientUpdates(
   required bool isWeb,
 }) {
   if (isWeb) return false;
-  return platform == TargetPlatform.android ||
+  return isHarmonyPlatform(platform) ||
+      platform == TargetPlatform.android ||
       isDesktopClientPlatform(platform, isWeb: false);
 }
 
@@ -20,6 +23,9 @@ bool supportsNativeClientUpdates(
 final nativeClientUpdateAvailableProvider = Provider<bool>((ref) {
   if (ref.watch(clientIsWebProvider)) return false;
   final platform = ref.watch(clientTargetPlatformProvider);
+  if (isHarmonyPlatform(platform)) {
+    return ref.watch(harmonyUpdateAvailableProvider).valueOrNull ?? false;
+  }
   if (platform == TargetPlatform.android) {
     final state = ref.watch(androidClientUpdateControllerProvider).valueOrNull;
     return state?.candidate != null &&

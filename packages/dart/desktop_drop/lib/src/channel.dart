@@ -100,8 +100,8 @@ class DesktopDrop {
   Future<void> _handleMethodChannel(MethodCall call) async {
     switch (call.method) {
       case "entered":
-        final position = (call.arguments as List).cast<double>();
-        _offset = Offset(position[0], position[1]);
+        final position = (call.arguments as List).cast<num>();
+        _offset = Offset(position[0].toDouble(), position[1].toDouble());
         _notifyEvent(DropEnterEvent(location: _offset!));
         break;
       case "updated":
@@ -111,8 +111,8 @@ class DesktopDrop {
           _notifyEvent(DropEnterEvent(location: _offset!));
           return;
         }
-        final position = (call.arguments as List).cast<double>();
-        _offset = Offset(position[0], position[1]);
+        final position = (call.arguments as List).cast<num>();
+        _offset = Offset(position[0].toDouble(), position[1].toDouble());
         _notifyEvent(DropUpdateEvent(location: _offset!));
         break;
       case "exited":

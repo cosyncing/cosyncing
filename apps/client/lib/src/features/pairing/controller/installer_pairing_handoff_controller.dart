@@ -5,6 +5,7 @@ import 'package:cosyncing_client/src/features/pairing/controller/pairing_control
 import 'package:cosyncing_client/src/features/pairing/data/installer_pairing_handoff.dart';
 import 'package:cosyncing_client/src/features/pairing/data/installer_pairing_inbox.dart';
 import 'package:cosyncing_client/src/features/pairing/data/secure_storage_preflight.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/credential_backend.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// What became of the installer's pairing handoff on this launch.
@@ -53,7 +54,10 @@ final installerPairingClockProvider = Provider<DateTime Function()>(
 
 /// Secure-storage readiness check performed before one-use redemption.
 final installerPairingStoragePreflightProvider =
-    Provider<SecureStoragePreflight>((ref) => verifySecureStorage);
+    Provider<SecureStoragePreflight>((ref) {
+      final backend = ref.watch(deviceCredentialBackendProvider);
+      return () => verifySecureStorage(backend: backend);
+    });
 
 /// Safe readiness probe run before the one-use acceptance request.
 final installerPairingBrokerPreflightProvider =

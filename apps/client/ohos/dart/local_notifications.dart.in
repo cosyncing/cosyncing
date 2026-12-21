@@ -1,0 +1,92 @@
+import 'package:broker_client_flutter/broker_client_flutter.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+/// Selected by the client's existing notification factory in the CPF build.
+FlutterLocalNotificationBackend? createWebNotificationBackend() =>
+    isHarmonyDevice ? _HarmonyNotifications() : null;
+
+final class _HarmonyNotifications implements FlutterLocalNotificationBackend {
+  final _plugin = FlutterLocalNotificationsPlugin();
+
+  OhosFlutterLocalNotificationsPlugin get _native => _plugin
+      .resolvePlatformSpecificImplementation<
+        OhosFlutterLocalNotificationsPlugin
+      >()!;
+
+  @override
+  Future<void> initialize({FlutterLocalNotificationTapHandler? onTap}) async {
+    final initialized = await _plugin.initialize(
+      settings: const InitializationSettings(
+        ohos: OhosInitializationSettings('app_icon'),
+      ),
+      onDidReceiveNotificationResponse: (event) => onTap?.call(event.payload),
+    );
+    if (initialized != true) throw StateError('Notification setup failed.');
+  }
+
+  @override
+  Future<String?> getLaunchPayload() async {
+    final launch = await _plugin.getNotificationAppLaunchDetails();
+    return (launch?.didNotificationLaunchApp ?? false)
+        ? launch?.notificationResponse?.payload
+        : null;
+  }
+
+  @override
+  Future<NotificationPermissionStatus> permissionStatus() async {
+    final enabled = await _native.areNotificationsEnabled();
+    return (enabled ?? false)
+        ? NotificationPermissionStatus.granted
+        : const NotificationPermissionStatus(
+            NotificationPermissionState.notGranted,
+          );
+  }
+
+  @override
+  Future<NotificationPermissionStatus> requestPermission() async {
+    await _native.requestNotificationsPermission();
+    return permissionStatus();
+  }
+
+  @override
+  bool get systemManagesChannels => false;
+
+  @override
+  Future<void> configureChannels({
+    required List<BrokerNotificationChannelGroup> groups,
+    required List<BrokerNotificationChannel> channels,
+    required Set<String> obsoleteChannelIds,
+  }) async {}
+
+  @override
+  Future<Map<String, NotificationChannelState>> channelStates() async =>
+      const {};
+
+  @override
+  Future<void> show({
+    required int id,
+    required String title,
+    required String body,
+    required String? payload,
+    required BrokerNotificationRequest request,
+  }) => _native.show(
+    id: id,
+    title: title,
+    body: body,
+    payload: payload,
+    notificationDetails: OhosNotificationDetails(
+      OhosNotificationSlotType.SERVICE_INFORMATION,
+      groupKey: request.threadKey,
+      playSound: request.playSound,
+      silent: !request.playSound,
+      enableVibration: request.playSound,
+    ),
+  );
+
+  @override
+  Future<void> clear(int id) => _plugin.cancel(id: id);
+
+  @override
+  Future<void> clearAll() => _plugin.cancelAll();
+}

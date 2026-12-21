@@ -37,6 +37,8 @@ import 'package:cosyncing_client/src/features/settings/controller/ui_scale_contr
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:cosyncing_client/src/platform/android/android_background_connection.dart';
 import 'package:cosyncing_client/src/platform/desktop/desktop_keep_running.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/app_update.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/startup/browser_close_protection.dart';
 import 'package:cosyncing_client/src/platform/startup/startup_shell.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
@@ -135,11 +137,10 @@ class _AppState extends ConsumerState<App> {
   Widget build(BuildContext context) {
     // The native engine may have completed downloads while this process was
     // gone. Reconcile on mobile startup, before the user starts another task.
-    if (!ref.watch(clientIsWebProvider) &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS)) {
+    if (!ref.watch(clientIsWebProvider) && isHandheld(defaultTargetPlatform)) {
       ref.listen(sessionArtifactTransferWorkerProvider, (_, _) {});
     }
+    if (isHarmonyDevice) ref.watch(harmonyUpdateAvailableProvider);
     ref
       ..watch(activeBrokerProfileHydrationProvider)
       // Redeems the all-in-one installer's one-shot pairing offer, if this is

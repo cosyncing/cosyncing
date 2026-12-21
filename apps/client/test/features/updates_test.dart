@@ -33,6 +33,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_state.d
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
 import 'package:cosyncing_client/src/features/updates/view/updates_page.dart';
 import 'package:cosyncing_client/src/platform/desktop/desktop_keep_running.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
 import 'package:cosyncing_client/src/platform/update/android_update_platform_contract.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
@@ -252,6 +253,52 @@ class _UpdateWindow extends DesktopWindowChannel {
 
 void main() {
   Finder key(String k) => find.byKey(Key(k));
+  for (final platform in TargetPlatform.values.where(isHarmonyPlatform)) {
+    featureTest(
+      'HarmonyOS offers an AppGallery update only on explicit action and '
+      'refreshes the saved server independently',
+      platform: platform,
+      (f) async {
+        var available = true;
+        var opened = 0;
+        final messenger = f.tester.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(harmonyServices, (call) async {
+            if (call.method == 'checkAppUpdate') return available;
+            if (call.method == 'showAppUpdate') {
+              opened++;
+              available = false;
+            }
+            return null;
+          });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(harmonyServices, null),
+        );
+        final studio = f.network.add('http://studio.test:7734');
+        final desk = UpdateDesk(studio, now: f.now)..updateAvailable = false;
+        final profile = await f.storage.seedServer(studio, ownerToken: 'owner');
+        final app = await f.launch(
+          initialLocation: updatesRoute,
+          viewport: FeatureViewport.phone,
+        );
+        await app.waitFor(key('settings-native-client-update-download'));
+        expect(opened, 0);
+        expect(app.container.read(nativeClientUpdateAvailableProvider), isTrue);
+        await app.tapKey('settings-native-client-update-download');
+        await app.waitForAbsent(key('settings-native-client-update-download'));
+        expect(opened, 1);
+        expect(
+          app.container.read(nativeClientUpdateAvailableProvider),
+          isFalse,
+        );
+        available = true;
+        await app.tapKey('updates-check');
+        await app.waitFor(key('settings-native-client-update-download'));
+        await app.waitFor(key('updates-server-${profile.id}'));
+        expect(opened, 1);
+        expect(desk.applies, isEmpty);
+      },
+    );
+  }
   featureTest(
     'Updates checks with text, keeps current servers readable and lives '
     'under General',

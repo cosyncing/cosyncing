@@ -168,14 +168,67 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  harmonyos:
+    needs: source
+    if: ${{ github.event_name == 'push' }}
+    name: build HarmonyOS AppGallery input
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: client-release-candidate
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Huawei Command Line Tools on the hosted runner
+        env:
+          DEVECO_COMMAND_LINE_TOOLS_URL: ${{ secrets.DEVECO_COMMAND_LINE_TOOLS_URL }}
+        run: bash scripts/client/install-deveco.sh
+      - name: Build and inspect the unsigned ARM64 bundle
+        run: bun run client:build:harmonyos app
+      # Store submission has a separate signing boundary. An unsigned .app
+      # cannot be included in the public GitHub download set.
+      - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
+        with:
+          name: client-store-${{ github.run_id }}-${{ github.run_attempt }}-harmonyos
+          path: output/harmonyos/dist/*.app
+          if-no-files-found: error
+          retention-days: 30
+
+  harmonyos-rehearsal:
+    needs: source
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    name: check HarmonyOS client without protected SDK access
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun run client:build:harmonyos check
+
   stage-verified:
-    needs: [gate, linux, macos, windows, android, android-rehearsal]
+    needs: [gate, linux, macos, windows, android, android-rehearsal, harmonyos, harmonyos-rehearsal]
     if: >-
       ${{ !cancelled() && needs.gate.result == 'success'
           && needs.linux.result == 'success' && needs.macos.result == 'success'
           && needs.windows.result == 'success'
-          && ((github.event_name == 'push' && needs.android.result == 'success')
-              || (github.event_name == 'workflow_dispatch' && needs.android-rehearsal.result == 'success')) }}
+          && ((github.event_name == 'push' && needs.android.result == 'success' && needs.harmonyos.result == 'success')
+              || (github.event_name == 'workflow_dispatch' && needs.android-rehearsal.result == 'success'
+                  && needs.harmonyos-rehearsal.result == 'success')) }}
     name: retain verified client staging inputs
     runs-on: ubuntu-24.04
     timeout-minutes: 10

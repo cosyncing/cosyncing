@@ -13,6 +13,7 @@ import 'package:cosyncing_client/src/features/settings/controller/locale_control
 import 'package:cosyncing_client/src/features/storage/data/device_file_registry.dart';
 import 'package:cosyncing_client/src/features/storage/data/managed_file_access.dart';
 import 'package:cosyncing_client/src/features/storage/data/managed_memory_files.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -565,10 +566,10 @@ final class FileSelectorArtifactExportTarget implements ArtifactExportTarget {
   }
 }
 
-/// Android Storage Access Framework save picker and streamed native copy.
-final class AndroidArtifactExportTarget implements ArtifactExportTarget {
+/// Native document picker and file copy on Android and HarmonyOS.
+final class NativeDocumentExportTarget implements ArtifactExportTarget {
   /// Creates the app-owned platform boundary.
-  AndroidArtifactExportTarget();
+  NativeDocumentExportTarget();
 
   static const _channel = MethodChannel('com.cosyncing.client/file_export');
   static int _requestSequence = 0;
@@ -730,9 +731,7 @@ final sessionArtifactFileServiceProvider = Provider<SessionArtifactFileService>(
       downloadBackend: downloadBackend,
       onCompleted: ref.watch(deviceFileRegistryProvider).register,
       cacheDirectoryProvider: const TemporaryArtifactCacheDirectoryProvider(),
-      exportTarget: defaultTargetPlatform == TargetPlatform.android
-          ? AndroidArtifactExportTarget()
-          : null,
+      exportTarget: usesDocumentExport ? NativeDocumentExportTarget() : null,
       saveTargetProvider: FileSelectorArtifactSaveTargetProvider(
         typeLabel: artifactSaveTypeLabel(
           appLocale: ref.watch(localeControllerProvider).valueOrNull,
@@ -1621,7 +1620,7 @@ final class DefaultSessionArtifactFileService
             // The whole-file writer may reuse this name once the abandoned
             // partial is gone. Release before starting it, not on return.
             release();
-            return fetchWhole(resolvedMime);
+            return await fetchWhole(resolvedMime);
           }
           if (range == null ||
               range.total == null ||

@@ -11,6 +11,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- Initial HarmonyOS NEXT phone and tablet support in the shared Flutter
+  client. The port is under development. Signed device validation and
+  AppGallery distribution are pending.
+
 ### Changed
 
 - Add server explains when to pair with a one-time QR code or link and
