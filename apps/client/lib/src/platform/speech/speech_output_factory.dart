@@ -16,8 +16,8 @@ import 'package:flutter/foundation.dart';
 /// running on a Linux host is not disabled (web TTS works through the browser,
 /// not the host OS).
 ///
-/// **Native whitelist:** when [isWeb] is `false`, only Android, iOS, HarmonyOS, macOS,
-/// and Windows are supported. Linux, Fuchsia, and any other target return
+/// Android, iOS, HarmonyOS, macOS and Windows support native speech output.
+/// Linux, Fuchsia and any other native target return
 /// [UnavailableSpeechOutput] without calling [createSupportedAdapter].
 ///
 /// If [createSupportedAdapter] throws synchronously, the result degrades to

@@ -163,24 +163,21 @@ class DesktopDrop {
         final text = (call.arguments as List<dynamic>)[0] as String;
         final offset = ((call.arguments as List<dynamic>)[1] as List<dynamic>)
             .cast<double>();
-        final paths = const LineSplitter()
-            .convert(text)
-            .map((e) {
-              try {
-                final uri = Uri.tryParse(e);
-                if (uri == null) {
-                  return '';
-                }
-                if (uri.scheme == 'file') {
-                  return uri.toFilePath();
-                }
-                return e;
-              } catch (error, stacktrace) {
-                debugPrint('failed to parse linux path: $error $stacktrace');
-              }
+        final paths = const LineSplitter().convert(text).map((e) {
+          try {
+            final uri = Uri.tryParse(e);
+            if (uri == null) {
               return '';
-            })
-            .where((e) => e.isNotEmpty);
+            }
+            if (uri.scheme == 'file') {
+              return uri.toFilePath();
+            }
+            return e;
+          } catch (error, stacktrace) {
+            debugPrint('failed to parse linux path: $error $stacktrace');
+          }
+          return '';
+        }).where((e) => e.isNotEmpty);
         _notifyEvent(
           DropDoneEvent(
             location: Offset(offset[0], offset[1]),

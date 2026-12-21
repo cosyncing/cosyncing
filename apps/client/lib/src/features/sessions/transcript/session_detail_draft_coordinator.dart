@@ -1300,7 +1300,7 @@ extension SessionDetailDrafts on SessionDetailController {
         // dropped, so a settled send never holds the composer hostage, but its
         // text is not offered back as something merely forgotten.
         if (outbox.attemptCount > 0) {
-          return _saveLocalDraft(
+          return await _saveLocalDraft(
             row.copyWith(
               localRevision: row.localRevision + 1,
               clearSubmitted: true,

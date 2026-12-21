@@ -372,13 +372,11 @@ class BrokerProfileManagerController {
 
   Future<void> _deleteProfileLocked(BrokerProfile existing) async {
     final profileId = existing.id;
-    String? credentialKey;
+    final credentialKey = existing.credentialKey;
     String? previousToken;
     BrokerProfile? clearedActiveProfile;
     var stage = _ProfileDeletionStage.profileLookup;
     try {
-      credentialKey = existing.credentialKey;
-
       await ref.read(appDatabaseProvider).transaction(() async {
         // The transaction is also the ABA admission boundary. A delete that
         // captured incarnation A before A was removed must retire here instead

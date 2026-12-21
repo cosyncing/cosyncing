@@ -28,7 +28,7 @@ final class _HarmonyNotifications implements FlutterLocalNotificationBackend {
   @override
   Future<String?> getLaunchPayload() async {
     final launch = await _plugin.getNotificationAppLaunchDetails();
-    return launch?.didNotificationLaunchApp == true
+    return (launch?.didNotificationLaunchApp ?? false)
         ? launch?.notificationResponse?.payload
         : null;
   }
@@ -36,7 +36,7 @@ final class _HarmonyNotifications implements FlutterLocalNotificationBackend {
   @override
   Future<NotificationPermissionStatus> permissionStatus() async {
     final enabled = await _native.areNotificationsEnabled();
-    return enabled == true
+    return (enabled ?? false)
         ? NotificationPermissionStatus.granted
         : const NotificationPermissionStatus(
             NotificationPermissionState.notGranted,

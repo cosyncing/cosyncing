@@ -1620,7 +1620,7 @@ final class DefaultSessionArtifactFileService
             // The whole-file writer may reuse this name once the abandoned
             // partial is gone. Release before starting it, not on return.
             release();
-            return fetchWhole(resolvedMime);
+            return await fetchWhole(resolvedMime);
           }
           if (range == null ||
               range.total == null ||

@@ -210,9 +210,9 @@ SpeechInput createSpeechToTextSpeechInput({
 /// `defaultTargetPlatform`, and a secure-context check. When `kIsWeb` is true,
 /// the adapter is created regardless of host platform (so Chromium on Linux is
 /// not disabled), but only if the web origin is secure (HTTPS or trusted
-/// loopback). When false, only Android, iOS, HarmonyOS, macOS, and Windows are supported
-/// (strict native whitelist); Linux, Fuchsia, and other targets, or any
-/// construction failure, return an [UnavailableSpeechInput].
+/// loopback). Native speech input supports Android, iOS, HarmonyOS, macOS
+/// and Windows. Other platforms and construction failures return an
+/// [UnavailableSpeechInput].
 ///
 /// On-device recognition is offered on Android, iOS, HarmonyOS, and macOS
 /// (conservatively); web and Windows do not advertise it unless source proves

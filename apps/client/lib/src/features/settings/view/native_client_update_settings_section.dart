@@ -107,7 +107,7 @@ class NativeClientUpdateSettingsSection extends ConsumerWidget {
           error: (_, _) => l.settingsAndroidAppUpdateCheckFailed,
           loading: () => l.settingsAndroidAppUpdateChecking,
         ),
-        trailing: status.valueOrNull == true
+        trailing: (status.valueOrNull ?? false)
             ? FilledButton.tonal(
                 key: const Key('settings-native-client-update-download'),
                 onPressed: () async {

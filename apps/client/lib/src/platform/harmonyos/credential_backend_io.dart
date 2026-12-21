@@ -44,7 +44,9 @@ final class HarmonyCredentialBackend implements SecureBrokerCredentialBackend {
   final Future<SecretKey> Function({required bool create}) loadKey;
 
   final _cipher = AesGcm.with256bits();
-  static final _aad = utf8.encode('com.cosyncing.client/credentials/v1');
+  static final Uint8List _aad = utf8.encode(
+    'com.cosyncing.client/credentials/v1',
+  );
   Future<void> _pending = Future<void>.value();
 
   Future<T> _run<T>(Future<T> Function() action) {
@@ -60,7 +62,7 @@ final class HarmonyCredentialBackend implements SecureBrokerCredentialBackend {
   }) async {
     final root = await directory();
     final file = File('${root.path}/credentials.v1');
-    final exists = await file.exists();
+    final exists = file.existsSync();
     if (!exists && value == null) return null;
     final key = await loadKey(create: !exists);
     final records = <String, String>{};

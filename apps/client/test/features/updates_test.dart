@@ -261,15 +261,15 @@ void main() {
       (f) async {
         var available = true;
         var opened = 0;
-        final messenger = f.tester.binding.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(harmonyServices, (call) async {
-          if (call.method == 'checkAppUpdate') return available;
-          if (call.method == 'showAppUpdate') {
-            opened++;
-            available = false;
-          }
-          return null;
-        });
+        final messenger = f.tester.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(harmonyServices, (call) async {
+            if (call.method == 'checkAppUpdate') return available;
+            if (call.method == 'showAppUpdate') {
+              opened++;
+              available = false;
+            }
+            return null;
+          });
         addTearDown(
           () => messenger.setMockMethodCallHandler(harmonyServices, null),
         );

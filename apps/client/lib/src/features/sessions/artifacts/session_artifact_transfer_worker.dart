@@ -1665,9 +1665,9 @@ class SessionArtifactTransferWorker {
         current?.status != SessionArtifactTransferStatus.running) {
       return _canceledSaveResult(transferId);
     }
+    final cached = downloaded.cachedFile!;
     SessionArtifactTransfer? snapshot;
     try {
-      final cached = downloaded.cachedFile!;
       final persisted = transferController.markCachedWithPersistence(
         transferId,
         cached,
@@ -1675,14 +1675,6 @@ class SessionArtifactTransferWorker {
       );
       snapshot = transferController.transferById(transferId);
       await persisted;
-      if (token.isCanceled) return _canceledSaveResult(transferId);
-      return _saveCachedTransfer(
-        transferId,
-        token: token,
-        requested: snapshot,
-        automatic: true,
-        downloaded: cached,
-      );
     } on Object catch (error) {
       if (token.isCanceled ||
           transferController.transferById(transferId)?.attemptCount !=
@@ -1716,6 +1708,14 @@ class SessionArtifactTransferWorker {
         detail: failure.detail,
       );
     }
+    if (token.isCanceled) return _canceledSaveResult(transferId);
+    return _saveCachedTransfer(
+      transferId,
+      token: token,
+      requested: snapshot,
+      automatic: true,
+      downloaded: cached,
+    );
   });
 
   /// Caches an HTML artifact for preview.
