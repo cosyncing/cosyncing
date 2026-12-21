@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:broker_client/broker_client.dart';
 import 'package:broker_contract/broker_contract.dart';
@@ -866,6 +867,52 @@ class FakeBrokerClient extends BrokerClient {
   }) async {
     fsReadPaths.add(path);
     return fsReadResult;
+  }
+
+  /// Whole files the bounded `fs/download` route serves, by path.
+  final Map<String, String> fsDownloadBodies = {};
+
+  /// Every bounded download asked of the route, in order.
+  final List<({String path, int maxBytes, int? rangeStart, int? rangeEnd})>
+  fsDownloadRequests = [];
+
+  @override
+  Future<ArtifactDownload> downloadSessionFileBounded(
+    String tool,
+    String id, {
+    required String path,
+    required int maxBytes,
+    int? rangeStart,
+    int? rangeEnd,
+    String? ifRange,
+  }) async {
+    fsDownloadRequests.add((
+      path: path,
+      maxBytes: maxBytes,
+      rangeStart: rangeStart,
+      rangeEnd: rangeEnd,
+    ));
+    final body = fsDownloadBodies[path];
+    if (body == null) {
+      throw const BrokerException(
+        message: 'File download failed',
+        statusCode: 404,
+        error: BrokerError(error: 'Not found', code: 'NOT_FOUND'),
+      );
+    }
+    // The broker's Range answer: the requested slice, and the whole size.
+    final bytes = utf8.encode(body);
+    final start = rangeStart ?? 0;
+    final last = bytes.length - 1;
+    final end = rangeEnd == null || rangeEnd > last ? last : rangeEnd;
+    return ArtifactDownload(
+      bytes: bytes.sublist(start, end + 1),
+      contentType: 'text/html',
+      statusCode: rangeStart == null ? 200 : 206,
+      contentRange: rangeStart == null
+          ? null
+          : 'bytes $start-$end/${bytes.length}',
+    );
   }
 
   @override

@@ -5150,6 +5150,10 @@
   "@fileViewerHtmlSourceOnly": {
     "description": "Why an HTML file has no Rendered face on Linux and Windows. The limit is that the available WebView opens a detached OS window, which cannot be composited into a pane."
   },
+  "fileViewerMoreActions": "More file actions",
+  "@fileViewerMoreActions": {
+    "description": "Tooltip of the file viewer header menu that holds Copy, Download and Open with when the header is too narrow for them."
+  },
   "fileViewerOpenInBrowser": "Open in browser",
   "@fileViewerOpenInBrowser": {
     "description": "The labelled hand-off out of the source-only limit."

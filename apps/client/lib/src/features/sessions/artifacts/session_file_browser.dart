@@ -6,7 +6,10 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/broker_media_source.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/file_html_renderer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_media_source.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers_builtin.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/file_reference.dart';
@@ -37,6 +40,87 @@ abstract interface class SessionFileBrowserRepository {
   });
 }
 
+/// Largest HTML document read whole so that it can run.
+///
+/// A truncated HTML prefix never executes and is never handed to a browser,
+/// and `/fs/read` stops at the broker's preview cap. Pages carrying their
+/// screenshots inline routinely exceed that cap, so within this bound an HTML
+/// document is read once, completely, through the session-scoped download
+/// route — the same gate and auth as browsing, bounded while bytes arrive.
+const int completeHtmlDocumentMaxBytes = 8 * 1024 * 1024;
+
+/// Optional complete-read capability; browse-only repositories stay usable.
+// A separate capability keeps text-only fakes and repositories valid.
+// ignore: one_member_abstracts
+abstract interface class SessionFileCompleteReadRepository {
+  /// Reads all of [path] when it fits [maxBytes].
+  ///
+  /// Null when the file does not fit or the response cannot prove that it
+  /// carried the whole file; the caller then keeps its bounded preview.
+  Future<FsReadResult?> readCompleteFile(
+    SessionDetailKey sessionKey, {
+    required String path,
+    required int maxBytes,
+  });
+}
+
+/// Whether [path] (or, without a known extension, [mimeType]) opens in the
+/// HTML renderer — resolved exactly as the viewer resolves it.
+bool isHtmlDocumentFile(String path, String? mimeType) =>
+    resolveFileRenderer(
+      builtInFileRenderers(),
+      path: path,
+      fallbackId: plainFileRendererId,
+      mimeType: mimeType,
+    ).id ==
+    htmlFileRendererId;
+
+/// The bounded preview read every file surface uses.
+///
+/// One upgrade over [SessionFileBrowserRepository.readFile]: a truncated HTML
+/// document that fits [completeHtmlDocumentMaxBytes] is read whole, so the
+/// viewer can render it and hand it to a browser. Any failure of that second
+/// read keeps the bounded preview, which is still a correct, honest answer.
+Future<FsReadResult> readSessionFilePreview(
+  SessionFileBrowserRepository repository,
+  SessionDetailKey session, {
+  required String path,
+}) async {
+  final read = await repository.readFile(session, path: path);
+  if (!read.truncated ||
+      read.size > completeHtmlDocumentMaxBytes ||
+      repository is! SessionFileCompleteReadRepository ||
+      !isHtmlDocumentFile(read.path, read.mimeType)) {
+    return read;
+  }
+  try {
+    final complete = await (repository as SessionFileCompleteReadRepository)
+        .readCompleteFile(
+          session,
+          path: read.path,
+          maxBytes: completeHtmlDocumentMaxBytes,
+        );
+    if (complete == null || complete.truncated) return read;
+    return FsReadResult(
+      path: read.path,
+      size: complete.size,
+      limit: complete.limit,
+      truncated: false,
+      encoding: complete.encoding,
+      data: complete.data,
+      mimeType: read.mimeType ?? complete.mimeType,
+    );
+  } on Exception {
+    return read;
+  }
+}
+
+/// The whole-file size a `206` response states, from `bytes a-b/total`.
+int? _contentRangeTotal(String? header) {
+  final total = header?.split('/').last.trim();
+  return total == null ? null : int.tryParse(total);
+}
+
 /// Optional filename search capability of a workspace repository.
 // A separate capability keeps browse-only repositories usable.
 // ignore: one_member_abstracts
@@ -65,11 +149,48 @@ class BrokerSessionFileBrowserRepository
     implements
         SessionFileBrowserRepository,
         SessionFileSearchRepository,
-        SessionMediaPreviewRepository {
+        SessionMediaPreviewRepository,
+        SessionFileCompleteReadRepository {
   /// Creates a broker-backed repository.
   const BrokerSessionFileBrowserRepository(this._client);
 
   final BrokerClient _client;
+
+  @override
+  Future<FsReadResult?> readCompleteFile(
+    SessionDetailKey sessionKey, {
+    required String path,
+    required int maxBytes,
+  }) async {
+    final download = await _client.downloadSessionFileBounded(
+      sessionKey.tool,
+      sessionKey.sessionId,
+      path: path,
+      maxBytes: maxBytes,
+      rangeStart: 0,
+      rangeEnd: maxBytes - 1,
+    );
+    final bytes = download.bytes;
+    // Completeness has to be stated by the response, not inferred from a
+    // short body: a 206 names the whole size, and a 200 is the whole file.
+    final total = switch (download.statusCode) {
+      206 => _contentRangeTotal(download.contentRange),
+      200 => bytes.length,
+      _ => null,
+    };
+    if (total == null || total != bytes.length || total > maxBytes) {
+      return null;
+    }
+    return FsReadResult(
+      path: path,
+      size: total,
+      limit: maxBytes,
+      truncated: false,
+      encoding: 'utf8',
+      data: utf8.decode(bytes, allowMalformed: true),
+      mimeType: download.contentType,
+    );
+  }
 
   @override
   FileMediaPreview mediaPreview(
@@ -646,7 +767,11 @@ class SessionFileBrowserController
 
     final FsReadResult read;
     try {
-      read = await repository.readFile(arg.session, path: resolvedPath);
+      read = await readSessionFilePreview(
+        repository,
+        arg.session,
+        path: resolvedPath,
+      );
     } on BrokerException catch (e) {
       state = _stateForBrokerException(path: state.currentPath, exception: e);
       return null;
@@ -774,7 +899,11 @@ class SessionFileBrowserController
         );
         return media;
       }
-      final read = await repository.readFile(arg.session, path: entry.path);
+      final read = await readSessionFilePreview(
+        repository,
+        arg.session,
+        path: entry.path,
+      );
       if (!isPreviewableRead(read)) {
         state = state.copyWith(
           phase: SessionFileBrowserPhase.ready,

@@ -1742,6 +1742,7 @@
   "fileViewerNoFilesTitle": "没有打开的文件",
   "fileViewerNoFilesBody": "从转录或“文件”页打开一个文件。",
   "fileViewerHtmlSourceOnly": "当前平台无法内嵌浏览器视图，暂不支持渲染预览，显示源码。",
+  "fileViewerMoreActions": "更多文件操作",
   "fileViewerOpenInBrowser": "在浏览器中打开",
   "fileViewerOpenInBrowserHint": "在 cosyncing 之外，用你的默认浏览器打开本地副本。",
   "fileViewerOpenInBrowserFailed": "无法在浏览器中打开该文件。",

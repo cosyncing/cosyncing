@@ -50,6 +50,7 @@ void main() {
     'retry loses cached copy',
     'write fails after cancel',
     'manual write fails after cancel',
+    'viewer header',
   ]) {
     featureTest('Android workspace download: $scenario', (f) async {
       final directory = Directory.systemTemp.createTempSync(
@@ -111,7 +112,16 @@ void main() {
       await app.openFromRoster('s1', cwd: '/work/studio');
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-detail-view-item-files');
-      await app.tapKey('session-detail-files-download-审阅意见.md');
+      if (scenario == 'viewer header') {
+        // The open document's own Download starts the same transfer as the
+        // list row; beside the phone's Source/Rendered toggle it is folded
+        // into the header menu with Copy and Open with.
+        await app.tapKey('session-detail-files-preview-审阅意见.md');
+        await app.tapKey('file-viewer-more');
+        await app.tapKey('file-viewer-menu-download');
+      } else {
+        await app.tapKey('session-detail-files-download-审阅意见.md');
+      }
       final engine = native.launches.single;
       expect(engine.enqueued, hasLength(1));
       final id = engine.enqueued.single.taskId;
@@ -1096,7 +1106,15 @@ class _DownloadWorkspace implements SessionFileBrowserRepository {
     SessionDetailKey key, {
     required String path,
     int maxBytes = sessionFilePreviewDefaultMaxBytes,
-  }) async => throw UnimplementedError();
+  }) async => FsReadResult(
+    path: path,
+    size: 16,
+    limit: maxBytes,
+    truncated: false,
+    encoding: 'utf8',
+    data: '# 审阅意见\n\n通过',
+    mimeType: 'text/markdown',
+  );
 }
 
 class _DelayedCacheRepository implements SessionArtifactTransferRepository {

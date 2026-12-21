@@ -32,6 +32,26 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Back returns from a file opened in Files to the Files list, closes a
   session tool, then returns from chat to Overview. A mouse's Back and
   Forward buttons follow these steps in the desktop app.
+- Source view wraps long lines by default. A file opened at a specific
+  line starts unwrapped so that line lands exactly. Wrap switches either
+  way.
+- Every open file has a Download button on every platform, including files
+  too large to preview. On a phone, Copy, Download, and Open with share one
+  menu next to Source/Rendered.
+- HTML files up to 8 MiB now render in full, even when larger than the
+  1 MiB preview limit. Pages with inline screenshots render in the app or
+  open in your browser where in-app rendering is unavailable, instead of
+  showing only truncated source.
+
+### Fixed
+
+- Agent replies that link files as `[label](</absolute/path#section>)`,
+  with an optional title, now show clickable file links. Image references
+  `![alt](path)` link to the image instead of showing a stray `!`.
+- Text files with extremely long lines no longer make the file viewer
+  lag. A line longer than 1,000 characters continues on the next rows under
+  one line number. Large Markdown documents render progressively as you
+  scroll.
 
 ## 0.12.1 — 2026-12-19
 

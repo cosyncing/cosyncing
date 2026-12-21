@@ -3,6 +3,7 @@
 // ignore_for_file: lines_longer_than_80_chars
 
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -262,6 +263,89 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets(
+      'an angle-bracket path in a reply opens, and a large page reads whole',
+      (tester) async {
+        // The reported reply: CommonMark `<…>` destinations with a fragment,
+        // and an image. The page is past the 1 MiB preview cap, as a page
+        // carrying its screenshots inline is.
+        final html = '<!doctype html><p>${'x' * 64}</p>';
+        final brokerClient = _client()
+          ..fsListingsByPath[''] = _directory('')
+          ..fsListingsByPath['/repo/out/index.html'] = _file('out/index.html')
+          ..fsListingsByPath['out/index.html'] = _file('out/index.html')
+          ..fsReadResult = FsReadResult(
+            path: 'out/index.html',
+            size: html.length,
+            limit: 16,
+            truncated: true,
+            encoding: 'utf8',
+            data: html.substring(0, 16),
+            mimeType: 'text/html',
+          )
+          ..fsDownloadBodies['out/index.html'] = html;
+
+        await tester.pumpWidget(
+          buildSessionDetailTestPage(
+            events: const [
+              MessageWireEvent(
+                seq: 1,
+                message: AgentMessage(
+                  type: AgentMessageType.modelOutput,
+                  raw: {
+                    'type': 'model-output',
+                    'text':
+                        '[Try the icon picker](</repo/out/index.html#icons>)\n\n'
+                        '![Server icon picker](</repo/out/phone-icons.png>)',
+                  },
+                ),
+              ),
+            ],
+            brokerClient: brokerClient,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(
+            const ValueKey(
+              'transcript-file-mention-Server icon picker (/repo/out/phone-icons.png)',
+            ),
+          ),
+          findsOneWidget,
+          reason: 'an image is a link to its file, with no stray `!`',
+        );
+        await tester.tap(
+          find.byKey(
+            const ValueKey(
+              'transcript-file-mention-Try the icon picker (/repo/out/index.html#icons)',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // The path went to the host without its brackets or heading fragment.
+        expect(brokerClient.fsListedPaths, contains('/repo/out/index.html'));
+        expect(brokerClient.fsReadPaths, ['out/index.html']);
+        expect(brokerClient.fsDownloadRequests, [
+          (
+            path: 'out/index.html',
+            maxBytes: completeHtmlDocumentMaxBytes,
+            rangeStart: 0,
+            rangeEnd: completeHtmlDocumentMaxBytes - 1,
+          ),
+        ]);
+        expect(find.byKey(const Key('file-viewer-pane')), findsOneWidget);
+        // Read whole, so nothing is withheld — and where the pane cannot run
+        // a page itself, the browser hand-off is offered for it.
+        expect(find.byKey(const Key('file-viewer-truncated')), findsNothing);
+        expect(
+          find.byKey(const Key('file-viewer-open-in-browser')),
+          findsOneWidget,
+        );
+      },
+    );
 
     testWidgets(
       'a closed gate keeps every mention plain and explains itself once',

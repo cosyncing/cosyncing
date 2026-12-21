@@ -389,6 +389,7 @@ void main() {
     'stale error',
     'failure',
     'truncated',
+    'incomplete',
   ]) {
     featureTest(
       'HTML owns only the visible native document ($outcome)',
@@ -402,7 +403,11 @@ void main() {
         final broker = f.network.add('http://studio.test:7734')
           ..addSession('s1', 'HTML review')
           ..addSession('s2', 'Other work');
-        final files = _HtmlWorkspace()..truncated = outcome == 'truncated';
+        // A page past the preview cap renders from one complete read; when
+        // that read cannot prove it has the whole file, Source stays.
+        final files = _HtmlWorkspace()
+          ..truncated = outcome == 'truncated' || outcome == 'incomplete'
+          ..completeAvailable = outcome != 'incomplete';
         await f.storage.seedServer(broker);
         final app = await f.launch(
           overrides: [
@@ -418,8 +423,9 @@ void main() {
         if (outcome == 'late setup') platform.pending = Completer<void>();
         platform.fail = outcome == 'failure';
         await app.tapKey('session-detail-files-preview-report.html');
-        if (outcome == 'truncated') {
+        if (outcome == 'incomplete') {
           await app.waitFor(find.byKey(const Key('file-viewer-truncated')));
+          expect(files.completeReads, [completeHtmlDocumentMaxBytes]);
           expect(platform.controllers, isEmpty);
           expect(
             find.byKey(const Key('file-viewer-mode-rendered')),
@@ -477,6 +483,17 @@ void main() {
           reason: 'HTML opens in Rendered',
         );
         expect(first.documentLoads, 1);
+        if (outcome == 'truncated') {
+          expect(files.completeReads, [completeHtmlDocumentMaxBytes]);
+          expect(
+            first.page,
+            contains('textContent=42'),
+            reason: 'the document runs from its complete bytes',
+          );
+          expect(find.byKey(const Key('file-viewer-truncated')), findsNothing);
+          await app.tapKey('file-viewer-close');
+          return;
+        }
         if (outcome == 'stale error') {
           first.delegate!.failed!(
             const html.WebResourceError(
@@ -1307,9 +1324,32 @@ class _HtmlWidget extends html.PlatformWebViewWidget {
   Widget build(BuildContext context) => const SizedBox.expand();
 }
 
-class _HtmlWorkspace extends _TextWorkspace {
+class _HtmlWorkspace extends _TextWorkspace
+    implements SessionFileCompleteReadRepository {
   bool truncated = false;
+  bool completeAvailable = true;
+  final completeReads = <int>[];
   String text = '<button onclick="this.textContent=42">Run</button>';
+
+  @override
+  Future<FsReadResult?> readCompleteFile(
+    SessionDetailKey sessionKey, {
+    required String path,
+    required int maxBytes,
+  }) async {
+    completeReads.add(maxBytes);
+    if (!completeAvailable) return null;
+    return FsReadResult(
+      path: path,
+      size: text.length,
+      limit: maxBytes,
+      truncated: false,
+      encoding: 'utf8',
+      data: text,
+      mimeType: 'text/html',
+    );
+  }
+
   @override
   Future<FsDirectoryResult> listPath(
     SessionDetailKey sessionKey, {
@@ -1338,11 +1378,12 @@ class _HtmlWorkspace extends _TextWorkspace {
     int maxBytes = sessionFilePreviewDefaultMaxBytes,
   }) async => FsReadResult(
     path: path,
-    size: 60,
+    // A truncated read is the preview cap's prefix of a larger page.
+    size: truncated ? 1837322 : 60,
     limit: maxBytes,
     truncated: truncated,
     encoding: 'utf8',
-    data: text,
+    data: truncated ? text.substring(0, 20) : text,
     mimeType: 'text/html',
   );
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
@@ -40,6 +42,8 @@ Widget _host(
   Locale locale = const Locale('en'),
   VoidCallback? onClose,
   VoidCallback? onRetry,
+  Future<void> Function()? onDownload,
+  Future<bool> Function()? onOpenWith,
   double width = 700,
 }) {
   final spec = themeSpecById(kDefaultThemeId);
@@ -63,6 +67,8 @@ Widget _host(
           toolColor: spec.light.toolCodex,
           onClose: onClose,
           onRetry: onRetry,
+          onDownload: onDownload,
+          onOpenWith: onOpenWith,
         ),
       ),
     ),
@@ -154,6 +160,9 @@ void main() {
         _host(FileViewerSource(preview: _preview(text: 'short\n$wide'))),
       );
       await tester.pump();
+      // These pin the unwrapped layout, which is one tap from the default.
+      await tester.tap(find.byKey(const Key('file-viewer-wrap')));
+      await tester.pump();
 
       final pane = tester.getRect(find.byKey(const Key('file-viewer-pane')));
       final gutterBefore = tester.getTopLeft(
@@ -193,6 +202,149 @@ void main() {
         pane.right - tester.getRect(find.text(wide)).right,
         closeTo(16.0, 1.0),
       );
+    });
+
+    testWidgets('a line too long for one row continues below, numbered once', (
+      tester,
+    ) async {
+      // One 2,500-unit line between two short ones: five rows, three numbers.
+      final a = 'a' * fileSourceRowCodeUnits;
+      final b = 'b' * fileSourceRowCodeUnits;
+      final c = 'c' * 500;
+      await tester.pumpWidget(
+        _host(
+          FileViewerSource(
+            preview: _preview(text: 'short\n$a$b$c\nend', anchorLine: 3),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      for (final row in [a, b, c]) {
+        expect(find.text(row), findsOneWidget);
+      }
+      for (final number in ['1', '2', '3']) {
+        expect(find.text(number), findsOneWidget, reason: 'line $number');
+      }
+      expect(find.text('4'), findsNothing, reason: 'rows are not lines');
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('file-viewer-anchor-number')))
+            .data,
+        '3',
+        reason: 'the anchor still names its source line',
+      );
+
+      // The scroll extent is one row wide, not one line: no layout holds the
+      // whole line however long it is.
+      final painter = TextPainter(
+        text: TextSpan(
+          text: '0',
+          style: fileSourceCodeStyle(
+            tester.element(find.byType(FileViewerPane)),
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      addTearDown(painter.dispose);
+      expect(
+        tester
+            .widget<SizedBox>(find.byKey(const Key('file-viewer-content')))
+            .width,
+        closeTo(fileSourceRowCodeUnits * painter.width + 16, 0.01),
+      );
+
+      await tester.tap(find.byKey(const Key('file-viewer-wrap')));
+      await tester.pump();
+      // Wrapped, each row wraps on its own; the later ones are simply not
+      // built until they scroll in, which is the point.
+      expect(find.text(a), findsOneWidget);
+      expect(find.text('2'), findsOneWidget, reason: 'numbered once wrapped');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Download is in the header, and folds beside the toggle on a '
+        'phone', (tester) async {
+      var downloads = 0;
+      var pending = Completer<void>();
+      Future<void> download() {
+        downloads++;
+        return pending.future;
+      }
+
+      await tester.pumpWidget(
+        _host(
+          FileViewerSource(preview: _preview()),
+          onDownload: download,
+          onOpenWith: () async => true,
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('file-viewer-download')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('file-viewer-download')));
+      await tester.pump();
+      expect(downloads, 1, reason: 'a start in flight is not queued twice');
+      pending.complete();
+      await tester.pump();
+
+      // Bytes the pane will not preview still download.
+      await tester.pumpWidget(
+        _host(
+          const FileViewerUnsupported(
+            path: 'build/app.zip',
+            displayName: 'app.zip',
+            typeLabel: 'application/zip',
+            size: 2048,
+          ),
+          onDownload: download,
+        ),
+      );
+      await tester.pump();
+      pending = Completer<void>()..complete();
+      await tester.tap(find.byKey(const Key('file-viewer-download')));
+      await tester.pump();
+      expect(downloads, 2);
+
+      // Nothing to fetch while reading, or once the file has gone.
+      for (final content in const [
+        FileViewerReading(path: 'a.md', displayName: 'a.md'),
+        FileViewerGone(path: 'a.md', displayName: 'a.md'),
+      ]) {
+        await tester.pumpWidget(_host(content, onDownload: download));
+        await tester.pump();
+        expect(find.byKey(const Key('file-viewer-download')), findsNothing);
+      }
+
+      // A phone-width markdown header: the toggle plus three actions would
+      // crowd out the name, so Copy, Download and Open with share one menu.
+      await tester.pumpWidget(
+        _host(
+          FileViewerSource(preview: _markdown(text: '# Notes')),
+          onDownload: download,
+          onOpenWith: () async => true,
+          onClose: () {},
+          width: 360,
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'no header overflow');
+      expect(find.byKey(const Key('file-viewer-download')), findsNothing);
+      expect(
+        find.byKey(const Key('file-viewer-mode-rendered')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('file-viewer-more')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('file-viewer-menu-copy')), findsOneWidget);
+      expect(
+        find.byKey(const Key('file-viewer-menu-open-with')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('file-viewer-menu-download')));
+      await tester.pumpAndSettle();
+      expect(downloads, 3);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('the anchor is carried by the gutter, with no row wash', (
@@ -241,6 +393,9 @@ void main() {
         _host(FileViewerSource(preview: _preview(text: '$short\n$longest'))),
       );
       await tester.pump();
+      // These pin the unwrapped layout, which is one tap from the default.
+      await tester.tap(find.byKey(const Key('file-viewer-wrap')));
+      await tester.pump();
 
       final style = fileSourceCodeStyle(
         tester.element(find.byType(FileViewerPane)),
@@ -278,6 +433,9 @@ void main() {
       await tester.pumpWidget(
         _host(FileViewerSource(preview: _preview(text: cjk))),
       );
+      await tester.pump();
+      // These pin the unwrapped layout, which is one tap from the default.
+      await tester.tap(find.byKey(const Key('file-viewer-wrap')));
       await tester.pump();
 
       final painter = TextPainter(
@@ -351,22 +509,48 @@ void main() {
       expect(copied, isNot(contains('2')));
     });
 
-    testWidgets('wrap is offered on source and drops the pinned gutter', (
+    testWidgets('source opens wrapped, and unwrapping pins the gutter', (
       tester,
     ) async {
       await tester.pumpWidget(
         _host(FileViewerSource(preview: _preview(text: 'a' * 300))),
       );
       await tester.pump();
-      expect(find.byKey(const Key('file-viewer-gutter')), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('file-viewer-wrap')));
-      await tester.pump();
-
       // Wrapped text has no horizontal axis, so there is nothing to pin a
       // separate gutter column against; the numbers ride beside their block.
       expect(find.byKey(const Key('file-viewer-gutter')), findsNothing);
       expect(find.byKey(const Key('file-viewer-lines')), findsOneWidget);
+      expect(
+        tester
+            .widget<IconButton>(find.byKey(const Key('file-viewer-wrap')))
+            .isSelected,
+        isTrue,
+      );
+
+      await tester.tap(find.byKey(const Key('file-viewer-wrap')));
+      await tester.pump();
+      expect(find.byKey(const Key('file-viewer-gutter')), findsOneWidget);
+
+      // A navigation to a line opens unwrapped: its reveal is exact only on
+      // uniform rows.
+      await tester.pumpWidget(
+        _host(
+          FileViewerSource(
+            preview: SessionFilePreview(
+              path: 'lib/b.dart',
+              displayName: 'b.dart',
+              mimeType: 'text/x-dart',
+              size: 40,
+              limit: 1024 * 1024,
+              truncated: false,
+              text: 'a' * 300,
+              anchorLine: 1,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('file-viewer-gutter')), findsOneWidget);
     });
 
     testWidgets('a truncated read says so above the body', (tester) async {

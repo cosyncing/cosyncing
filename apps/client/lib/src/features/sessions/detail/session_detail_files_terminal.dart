@@ -243,6 +243,14 @@ class _FilesPanelState extends ConsumerState<_FilesPanel> {
                 widget.sessionKey,
                 preview.path,
               ),
+        onDownload: () => downloadWorkspaceFile(
+          context,
+          ref,
+          widget.sessionKey,
+          path: preview.path,
+          fileName: preview.displayName,
+          size: preview.size > 0 ? preview.size : null,
+        ),
         sessionLabel: widget.sessionLabel,
         toolColor: context.tokens.toolColor(widget.sessionKey.tool),
         onClose: () => ref

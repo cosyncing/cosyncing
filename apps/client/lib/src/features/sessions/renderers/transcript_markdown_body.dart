@@ -47,7 +47,8 @@ class _MarkdownBody extends StatefulWidget {
   State<_MarkdownBody> createState() => _MarkdownBodyState();
 }
 
-class _MarkdownBodyState extends State<_MarkdownBody> {
+class _MarkdownBodyState extends State<_MarkdownBody>
+    with _MarkdownBlockBuilder<_MarkdownBody> {
   ThemeData? _theme;
   bool _fileScopePresent = false;
   String? _source;
@@ -165,7 +166,11 @@ class _MarkdownBodyState extends State<_MarkdownBody> {
           (theme.colorScheme == previous.colorScheme &&
               theme.textTheme.bodyMedium == previous.textTheme.bodyMedium &&
               theme.textTheme.titleSmall == previous.textTheme.titleSmall));
+}
 
+/// The block and inline builders every markdown surface shares, so the
+/// transcript's body and the file viewer's document cannot drift apart.
+mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
   double _spacingBefore(MarkdownBlock block) {
     return switch (block) {
       MarkdownHeading() => 12,
@@ -422,6 +427,172 @@ class _MarkdownBodyState extends State<_MarkdownBody> {
     }
     return style;
   }
+}
+
+/// Above this many code units a document builds its blocks lazily.
+///
+/// Below it, the file viewer keeps the eager body it has always used — same
+/// widgets, same centred column. Above it, building every block up front is
+/// what froze the pane: each block becomes a list item, built only when it
+/// scrolls into view.
+const int _lazyDocumentCodeUnits = 32 * 1024;
+
+/// Longest piece of one oversized paragraph laid out as a single `Text`.
+const int _paragraphPieceCodeUnits = 2000;
+
+/// One list item of a lazily built document.
+typedef _DocumentItem = ({MarkdownBlock block, double spacing, int codeIndex});
+
+/// A whole markdown document as a scrolling list whose blocks build lazily.
+class _MarkdownDocument extends StatefulWidget {
+  const _MarkdownDocument({
+    required this.source,
+    required this.maxWidth,
+    required this.padding,
+    this.controller,
+    this.listKey,
+  });
+
+  final String source;
+  final double maxWidth;
+  final EdgeInsets padding;
+  final ScrollController? controller;
+  final Key? listKey;
+
+  @override
+  State<_MarkdownDocument> createState() => _MarkdownDocumentState();
+}
+
+class _MarkdownDocumentState extends State<_MarkdownDocument>
+    with _MarkdownBlockBuilder<_MarkdownDocument> {
+  String? _source;
+  List<_DocumentItem> _items = const [];
+
+  @override
+  Widget build(BuildContext context) {
+    final source = widget.source;
+    // Parsed once per text, not per build: a header tap must not re-parse a
+    // megabyte of markdown.
+    if (!identical(source, _source) && source != _source) {
+      _items = _documentItems(parseTranscriptMarkdown(source));
+      _source = source;
+    }
+    final theme = Theme.of(context);
+    final baseStyle = theme.textTheme.bodyMedium ?? const TextStyle();
+    return ListView.builder(
+      key: widget.listKey,
+      controller: widget.controller,
+      padding: widget.padding,
+      itemCount: _items.length,
+      itemBuilder: (context, index) {
+        final item = _items[index];
+        final block = item.block;
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: widget.maxWidth),
+            child: Padding(
+              padding: EdgeInsets.only(top: item.spacing),
+              child: SizedBox(
+                width: double.infinity,
+                child: block is MarkdownCodeBlock
+                    ? _MonospaceDetailSection(
+                        sourceId: '${item.codeIndex}',
+                        keyPrefix: _MarkdownBody.codeBlockKeyPrefix,
+                        text: block.code,
+                        codeLanguage: block.language,
+                        cacheHighlight: block.closed,
+                      )
+                    : _buildBlock(context, theme, baseStyle, block),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// One item per block, with an oversized paragraph cut into pieces.
+  ///
+  /// Only a paragraph past the inline scan limit is cut. Such a paragraph is
+  /// already one unstyled run (the parser skips inline markup above that
+  /// length), so cutting it changes where it wraps and nothing else.
+  List<_DocumentItem> _documentItems(List<MarkdownBlock> blocks) {
+    final items = <_DocumentItem>[];
+    var codeIndex = 0;
+    for (var i = 0; i < blocks.length; i++) {
+      final block = blocks[i];
+      final spacing = i == 0 ? 0.0 : _spacingBefore(block);
+      if (block is MarkdownParagraph &&
+          block.spans.fold<int>(0, (sum, span) => sum + span.text.length) >
+              transcriptMarkdownInlineScanLimit) {
+        var first = true;
+        for (final piece in _paragraphPieces(block.spans)) {
+          items.add((
+            block: MarkdownParagraph(piece),
+            spacing: first ? spacing : 0,
+            codeIndex: codeIndex,
+          ));
+          first = false;
+        }
+        continue;
+      }
+      items.add((block: block, spacing: spacing, codeIndex: codeIndex));
+      if (block is MarkdownCodeBlock) codeIndex++;
+    }
+    return items;
+  }
+
+  /// Cuts [spans] into pieces of at most [_paragraphPieceCodeUnits], at the
+  /// last whitespace in a piece's final fifth when there is one.
+  static Iterable<List<MarkdownInline>> _paragraphPieces(
+    List<MarkdownInline> spans,
+  ) sync* {
+    var piece = <MarkdownInline>[];
+    var room = _paragraphPieceCodeUnits;
+    for (final span in spans) {
+      var text = span.text;
+      while (text.isNotEmpty) {
+        if (room == 0) {
+          yield piece;
+          piece = <MarkdownInline>[];
+          room = _paragraphPieceCodeUnits;
+        }
+        if (text.length <= room) {
+          piece.add(_withText(span, text));
+          room -= text.length;
+          break;
+        }
+        var cut = room;
+        final floor = room - _paragraphPieceCodeUnits ~/ 5;
+        for (var j = room; j > floor && j > 0; j--) {
+          final unit = text.codeUnitAt(j - 1);
+          if (unit == 0x20 || unit == 0x09 || unit == 0x0A) {
+            cut = j;
+            break;
+          }
+        }
+        final last = text.codeUnitAt(cut - 1);
+        if (cut > 1 && last >= 0xD800 && last <= 0xDBFF) cut--;
+        piece.add(_withText(span, text.substring(0, cut)));
+        yield piece;
+        piece = <MarkdownInline>[];
+        room = _paragraphPieceCodeUnits;
+        text = text.substring(cut);
+      }
+    }
+    if (piece.isNotEmpty) yield piece;
+  }
+
+  static MarkdownInline _withText(MarkdownInline span, String text) =>
+      MarkdownInline(
+        text,
+        bold: span.bold,
+        italic: span.italic,
+        code: span.code,
+        strikethrough: span.strikethrough,
+        href: span.href,
+      );
 }
 
 /// A tappable http(s) link rendered inline via a [WidgetSpan].

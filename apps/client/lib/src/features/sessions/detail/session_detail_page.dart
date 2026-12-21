@@ -1395,42 +1395,14 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   Future<void> _previewArtifact(SessionArtifactDescriptor descriptor) =>
       openSessionArtifact(context, ref, _key, descriptor);
 
-  Future<void> _downloadSessionFile(FsDirEntry entry) async {
-    final result = await ref
-        .read(sessionArtifactTransferWorkerProvider)
-        .downloadSessionFile(
-          sessionKey: _key,
-          path: entry.path,
-          fileName: entry.name,
-          byteLength: entry.size,
-          hasActiveBrokerClient: ref
-              .read(brokerClientProvider)
-              .maybeWhen(data: (client) => client != null, orElse: () => false),
-        );
-    if (!mounted) {
-      return;
-    }
-    if (!result.succeeded ||
-        result.outcome == SessionArtifactTransferWorkerOutcome.cached ||
-        result.outcome ==
-            SessionArtifactTransferWorkerOutcome.enqueuedInBackground) {
-      // Surface both foreground failures and the background-started notice so
-      // the user knows a native download continues in the transfer manager.
-      final l10n = AppLocalizations.of(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.outcome ==
-                    SessionArtifactTransferWorkerOutcome.enqueuedInBackground
-                ? l10n.sessionFileDownloadStartedInBackground
-                : result.outcome == SessionArtifactTransferWorkerOutcome.cached
-                ? result.message
-                : l10n.sessionFileDownloadFailed,
-          ),
-        ),
-      );
-    }
-  }
+  Future<void> _downloadSessionFile(FsDirEntry entry) => downloadWorkspaceFile(
+    context,
+    ref,
+    _key,
+    path: entry.path,
+    fileName: entry.name,
+    size: entry.size,
+  );
 
   /// This session's file browser on the broker that is active RIGHT NOW.
   ///
