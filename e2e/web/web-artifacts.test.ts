@@ -208,7 +208,8 @@ describe('delivered files in the web client', () => {
       await page.evaluate(() => window.dispatchEvent(new Event('blur')));
       const sent = await f.a.client().post('/pi/bridge/send-file', { id: f.ownerId, path: join(f.workspace, 'report.txt') });
       expect(sent.status).toBe(200);
-      await page.getByRole('button', { name: 'Download', exact: true }).first().waitFor();
+      // The open viewer has its own Download; wait for the delivered file's.
+      await transcriptDownload(page).waitFor();
       expect(await frame.evaluate<number>('window.identity')).toBe(identity);
       expect(await child().locator('output').innerText()).toBe('1');
       await page.getByRole('button', { name: 'Source', exact: true }).click();

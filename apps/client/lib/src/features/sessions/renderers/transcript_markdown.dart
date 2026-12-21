@@ -1291,6 +1291,9 @@ const int _maxInlineDepth = 8;
 /// Inline styling is skipped above this length to bound worst-case scanning.
 const int _maxInlineScanLength = 20000;
 
+/// Paragraphs longer than this arrive as one unstyled run.
+const int transcriptMarkdownInlineScanLimit = _maxInlineScanLength;
+
 void _parseInlineInto(
   List<MarkdownInline> out,
   String source,
@@ -1353,15 +1356,21 @@ void _parseInlineInto(
       continue;
     }
 
-    // Link: [text](href)
-    if (char == '[') {
-      final link = _matchLink(source, i);
+    // Link: [text](href), or an image ![alt](src) — which a transcript
+    // renders as a link to its source, labelled by its alt text, rather than
+    // leaving a stray `!` in front of a generic link.
+    final image = char == '!' && source.startsWith('[', i + 1);
+    if (char == '[' || image) {
+      final link = _matchLink(source, image ? i + 1 : i);
       if (link != null) {
         flush();
+        final label = image && link.text.trim().isEmpty
+            ? _destinationName(link.href)
+            : link.text;
         final labelRuns = <MarkdownInline>[];
         _parseInlineInto(
           labelRuns,
-          link.text,
+          label,
           style.copyWith(href: link.href),
           depth: depth + 1,
         );
@@ -1508,6 +1517,14 @@ class _LinkMatch {
 }
 
 /// Matches `[text](href)` at [start], allowing balanced brackets in the label.
+///
+/// The destination takes either CommonMark form. `<…>` is literal up to the
+/// first unescaped `>` and may hold spaces and parentheses — the form agents
+/// use for absolute paths. A bare destination keeps this parser's lenient
+/// balanced-parenthesis scan, so `[a](my notes.md)` stays a link. Either may
+/// be followed by a quoted title, which is never part of the path; a
+/// parenthesised title is recognised only after an angle destination, where
+/// it cannot be confused with a filename such as `notes (draft).md`.
 _LinkMatch? _matchLink(String source, int start) {
   var depth = 0;
   var i = start;
@@ -1534,6 +1551,24 @@ _LinkMatch? _matchLink(String source, int start) {
       source[labelEnd + 1] != '(') {
     return null;
   }
+  final label = source.substring(start + 1, labelEnd);
+
+  final open = _skipLinkSpaces(source, labelEnd + 2);
+  if (open < source.length && source[open] == '<') {
+    final close = _angleDestinationEnd(source, open + 1);
+    if (close == -1) return null;
+    final href = _unescapeDestination(source.substring(open + 1, close));
+    var j = _skipLinkSpaces(source, close + 1);
+    if (j < source.length && const {'"', "'", '('}.contains(source[j])) {
+      final titleEnd = _linkTitleEnd(source, j);
+      if (titleEnd == -1) return null;
+      j = _skipLinkSpaces(source, titleEnd + 1);
+    }
+    if (j >= source.length || source[j] != ')' || href.trim().isEmpty) {
+      return null;
+    }
+    return _LinkMatch(label, href, j + 1);
+  }
 
   var parens = 0;
   var j = labelEnd + 1;
@@ -1557,12 +1592,94 @@ _LinkMatch? _matchLink(String source, int start) {
     return null;
   }
 
-  final label = source.substring(start + 1, labelEnd);
-  final href = source.substring(labelEnd + 2, hrefEnd);
+  var href = source.substring(labelEnd + 2, hrefEnd);
+  final title = _trailingLinkTitle.firstMatch(href);
+  if (title != null) href = href.substring(0, title.start);
   if (href.trim().isEmpty) {
     return null;
   }
-  return _LinkMatch(label, href, hrefEnd + 1);
+  return _LinkMatch(label, href.trim(), hrefEnd + 1);
+}
+
+/// A quoted title ending a bare destination: `(path "Title")`.
+final RegExp _trailingLinkTitle = RegExp(
+  r"""[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')[ \t]*$""",
+);
+
+int _skipLinkSpaces(String source, int from) {
+  var i = from;
+  while (i < source.length && (source[i] == ' ' || source[i] == '\t')) {
+    i++;
+  }
+  return i;
+}
+
+/// Index of the `>` closing an angle destination that opened before [from],
+/// or -1. CommonMark forbids a newline or an unescaped `<` inside one.
+int _angleDestinationEnd(String source, int from) {
+  var i = from;
+  while (i < source.length) {
+    final char = source[i];
+    if (char == r'\' && i + 1 < source.length) {
+      i += 2;
+      continue;
+    }
+    if (char == '>') return i;
+    if (char == '<' || char == '\n') return -1;
+    i++;
+  }
+  return -1;
+}
+
+/// Index of the delimiter closing the link title that opens at [open], or -1.
+int _linkTitleEnd(String source, int open) {
+  final closer = source[open] == '(' ? ')' : source[open];
+  var i = open + 1;
+  while (i < source.length) {
+    final char = source[i];
+    if (char == r'\' && i + 1 < source.length) {
+      i += 2;
+      continue;
+    }
+    if (char == closer) return i;
+    if (char == '\n') return -1;
+    i++;
+  }
+  return -1;
+}
+
+/// Applies CommonMark backslash escapes, which only escape ASCII punctuation.
+/// A Windows path's `\U` in `C:\Users` is therefore left exactly as written.
+String _unescapeDestination(String raw) {
+  if (!raw.contains(r'\')) return raw;
+  final out = StringBuffer();
+  var i = 0;
+  while (i < raw.length) {
+    if (raw[i] == r'\' &&
+        i + 1 < raw.length &&
+        _isAsciiPunctuation(raw[i + 1])) {
+      out.write(raw[i + 1]);
+      i += 2;
+      continue;
+    }
+    out.write(raw[i]);
+    i++;
+  }
+  return out.toString();
+}
+
+/// The last path segment of a link destination, for an image with no alt.
+String _destinationName(String href) {
+  var name = href.trim();
+  final cut = name.indexOf(RegExp('[?#]'));
+  if (cut > 0) name = name.substring(0, cut);
+  name = name.replaceAll(r'\', '/');
+  while (name.length > 1 && name.endsWith('/')) {
+    name = name.substring(0, name.length - 1);
+  }
+  final slash = name.lastIndexOf('/');
+  final last = slash < 0 ? name : name.substring(slash + 1);
+  return last.isEmpty ? href.trim() : last;
 }
 
 void _emit(List<MarkdownInline> out, String text, _InlineStyle style) {

@@ -81,7 +81,11 @@ filePaneReadProvider = FutureProvider.autoDispose
       if (media != null) return FileViewerSource(preview: media);
       final FsReadResult read;
       try {
-        read = await repository.readFile(pane.session, path: pane.path);
+        read = await readSessionFilePreview(
+          repository,
+          pane.session,
+          path: pane.path,
+        );
       } on BrokerException catch (e) {
         // Keyed on the broker's error code, not the status: NOT_FOUND on a
         // nested path is this file having moved or been deleted since the tab
@@ -197,6 +201,18 @@ class WorkspaceFilePaneBody extends ConsumerWidget {
           ? null
           : () =>
                 openWorkspaceFileWithApp(context, ref, pane.session, pane.path),
+      onDownload: switch (content) {
+        FileViewerSource(preview: SessionFilePreview(:final size)) ||
+        FileViewerUnsupported(:final size) => () => downloadWorkspaceFile(
+          context,
+          ref,
+          pane.session,
+          path: pane.path,
+          // A media tab opens before its size is known; 0 is not "empty".
+          size: size > 0 ? size : null,
+        ),
+        _ => null,
+      },
       initialView:
           memory.read(memoryKey) ??
           (switch (ref

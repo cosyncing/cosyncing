@@ -293,6 +293,62 @@ void main() {
       expect(spans.last.href, '/path');
     });
 
+    test('reads angle destinations, drops titles, and links images', () {
+      // The reported reply, verbatim apart from the home directory.
+      final reply = parseTranscriptMarkdownInline(
+        [
+          '[Try the icon picker](</work/out/multi-server/index.html#icons>) · ',
+          '[Desktop preview](</work/out/multi-server/server-icons.png>)',
+          '![Server icon picker](</work/out/multi-server/phone-icons.png>)',
+        ].join(),
+      );
+      expect(
+        reply.map((span) => span.href).whereType<String>().toSet(),
+        {
+          '/work/out/multi-server/index.html#icons',
+          '/work/out/multi-server/server-icons.png',
+          '/work/out/multi-server/phone-icons.png',
+        },
+      );
+      expect(
+        _plain(reply),
+        [
+          'Try the icon picker (/work/out/multi-server/index.html#icons) · ',
+          'Desktop preview (/work/out/multi-server/server-icons.png)',
+          'Server icon picker (/work/out/multi-server/phone-icons.png)',
+        ].join(),
+      );
+
+      const cases = <String, String>{
+        '[a](<my dir/notes (draft).md>)': 'my dir/notes (draft).md',
+        '[a](<my spaced.md> "Title")': 'my spaced.md',
+        '[a](</t.md> (paren title))': '/t.md',
+        r'[a](<C:\work\report\_1.txt>)': r'C:\work\report_1.txt',
+        '[a](plan.md "Plan")': 'plan.md',
+        "[a](plan.md 'Plan')": 'plan.md',
+        '[a](notes (draft).md)': 'notes (draft).md',
+      };
+      for (final MapEntry(key: source, value: href) in cases.entries) {
+        final link = parseTranscriptMarkdownInline(
+          source,
+        ).firstWhere((span) => span.href != null);
+        expect(link.href, href, reason: source);
+      }
+
+      final untitled = parseTranscriptMarkdownInline('![](</a/b/shot.png#x>)');
+      expect(_plain(untitled), 'shot.png (/a/b/shot.png#x)');
+      final web = parseTranscriptMarkdownInline('![b](https://x.io/b.svg)');
+      expect(_plain(web), 'b');
+      expect(web.single.href, 'https://x.io/b.svg');
+      for (final literal in ['[a](<x\ny>)', '[a](<x<y>)', '!not [an] image']) {
+        expect(
+          parseTranscriptMarkdownInline(literal).every((s) => s.href == null),
+          isTrue,
+          reason: literal,
+        );
+      }
+    });
+
     test('shows non-HTTP targets verbatim once in authored position', () {
       const targets = [
         '/absolute/path.dart',

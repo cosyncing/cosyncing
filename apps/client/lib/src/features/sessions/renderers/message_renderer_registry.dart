@@ -163,6 +163,44 @@ TranscriptRenderWorkCounter? debugTranscriptRenderWork;
 Widget buildTranscriptMarkdownBody(String source) =>
     _MarkdownBody(source: source);
 
+/// Renders a whole markdown document as its own scrolling list.
+///
+/// The same blocks as [buildTranscriptMarkdownBody], in a list keyed
+/// [listKey] that scrolls with [controller], centred at [maxWidth]. A
+/// document under 32K code units builds exactly as it always has; a larger
+/// one builds each block only as it scrolls into view, so a megabyte of
+/// markdown no longer lays out in one frame.
+Widget buildTranscriptMarkdownDocument(
+  String source, {
+  required double maxWidth,
+  required EdgeInsets padding,
+  ScrollController? controller,
+  Key? listKey,
+}) {
+  if (source.length <= _lazyDocumentCodeUnits) {
+    return ListView(
+      key: listKey,
+      controller: controller,
+      padding: padding,
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: _MarkdownBody(source: source),
+          ),
+        ),
+      ],
+    );
+  }
+  return _MarkdownDocument(
+    source: source,
+    maxWidth: maxWidth,
+    padding: padding,
+    controller: controller,
+    listKey: listKey,
+  );
+}
+
 /// Supplies the device-global D9 policy to type-driven message renderers.
 class ToolDisplayModeScope extends InheritedWidget {
   /// Creates a scope for one transcript subtree.

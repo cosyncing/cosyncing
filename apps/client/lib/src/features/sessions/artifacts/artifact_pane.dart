@@ -139,7 +139,12 @@ artifactPaneReadProvider = FutureProvider.autoDispose
           size: artifact.size ?? 0,
         );
       }
-      if ((artifact.size ?? 0) > artifactPaneByteLimit) {
+      // A page only runs from its complete bytes, so an HTML document gets
+      // the larger whole-document bound rather than the text preview cap.
+      final limit = isHtmlDocumentFile(pane.name, artifact.mime)
+          ? completeHtmlDocumentMaxBytes
+          : artifactPaneByteLimit;
+      if ((artifact.size ?? 0) > limit) {
         throw _PreviewFailure.tooLarge;
       }
       final List<int> bytes;
@@ -147,7 +152,7 @@ artifactPaneReadProvider = FutureProvider.autoDispose
       if (artifact.url!.startsWith('data:')) {
         // Bound the encoded form before decoding; inline payloads obey the
         // memory ceiling as HTTP previews (percent encoding uses at most 3x).
-        if (artifact.url!.length > artifactPaneByteLimit * 3 + 1024) {
+        if (artifact.url!.length > limit * 3 + 1024) {
           throw _PreviewFailure.tooLarge;
         }
         final data = UriData.parse(artifact.url!);
@@ -158,12 +163,12 @@ artifactPaneReadProvider = FutureProvider.autoDispose
         if (client == null) throw _PreviewFailure.unavailable;
         final fetched = await client.fetchArtifactUrlBounded(
           artifact.url!,
-          maxBytes: artifactPaneByteLimit,
+          maxBytes: limit,
         );
         bytes = fetched.bytes;
         mime ??= fetched.contentType;
       }
-      if (bytes.length > artifactPaneByteLimit) throw _PreviewFailure.tooLarge;
+      if (bytes.length > limit) throw _PreviewFailure.tooLarge;
       if (bytes.contains(0)) throw _PreviewFailure.binary;
       final String text;
       try {
@@ -177,7 +182,7 @@ artifactPaneReadProvider = FutureProvider.autoDispose
           displayName: pane.name,
           mimeType: mime,
           size: bytes.length,
-          limit: artifactPaneByteLimit,
+          limit: limit,
           truncated: false,
           text: text,
         ),
@@ -275,24 +280,20 @@ class ArtifactPaneBody extends ConsumerWidget {
       onOpenWith: kIsWeb
           ? null
           : () async {
-              var descriptor = ref.read(_openedArtifactsProvider)[pane.key];
-              if (descriptor == null) {
-                final source = RosterSource.of(
-                  ref.read(activeBrokerProfileProvider),
-                );
-                for (final candidate
-                    in ref
-                        .read(sessionDetailControllerProvider(pane.session))
-                        .forActiveSource(source)
-                        .fileArtifactDescriptors) {
-                  if (candidate.actionStateKey == pane.artifactId) {
-                    descriptor = candidate;
-                    break;
-                  }
-                }
-              }
+              final descriptor = _artifactDescriptor(ref, pane);
               return descriptor != null &&
                   await openArtifactWithApp(context, ref, descriptor);
+            },
+      // Including a file too large or too binary to preview: that is when
+      // downloading it is the only way left to read it.
+      onDownload: _artifactDescriptor(ref, pane) == null
+          ? null
+          : () async {
+              final descriptor = _artifactDescriptor(ref, pane);
+              if (descriptor == null) return;
+              await ref
+                  .read(sessionDetailControllerProvider(pane.session).notifier)
+                  .downloadArtifact(descriptor);
             },
       sessionLabel: workspaceSessionLabel(
         session: pane.session,
@@ -334,6 +335,25 @@ class ArtifactPaneBody extends ConsumerWidget {
           : null,
     );
   }
+}
+
+/// The descriptor behind [pane]: the one it was opened with, else the live
+/// transcript's, on the broker that is active now.
+SessionArtifactDescriptor? _artifactDescriptor(
+  WidgetRef ref,
+  ArtifactPaneKey pane,
+) {
+  final opened = ref.read(_openedArtifactsProvider)[pane.key];
+  if (opened != null) return opened;
+  final source = RosterSource.of(ref.read(activeBrokerProfileProvider));
+  for (final candidate
+      in ref
+          .read(sessionDetailControllerProvider(pane.session))
+          .forActiveSource(source)
+          .fileArtifactDescriptors) {
+    if (candidate.actionStateKey == pane.artifactId) return candidate;
+  }
+  return null;
 }
 
 Uint8List _decodeInlineMedia(String value) =>

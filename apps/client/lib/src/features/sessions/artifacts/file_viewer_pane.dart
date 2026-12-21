@@ -119,6 +119,7 @@ class FileViewerPane extends StatefulWidget {
     this.onViewChanged,
     this.onOpenExternally,
     this.onOpenWith,
+    this.onDownload,
     this.documentStorage,
     super.key,
   });
@@ -178,6 +179,15 @@ class FileViewerPane extends StatefulWidget {
   /// Downloads on demand and asks the OS to choose a file handler.
   final Future<bool> Function()? onOpenWith;
 
+  /// Saves the whole file through the host's transfer path.
+  ///
+  /// Every platform, and every file the host can fetch — text, media and
+  /// bytes the pane will not preview alike. Hidden while reading and once a
+  /// file is gone. The host owns progress and outcome copy, exactly as the
+  /// Files list's own download does; the pane only keeps a second tap from
+  /// queueing a duplicate while one is starting.
+  final Future<void> Function()? onDownload;
+
   /// Durable `localStorage` for an interactive rendering of this document.
   ///
   /// Supplied by the host, which knows the document's identity; null keeps a
@@ -198,6 +208,15 @@ class FileViewerPane extends StatefulWidget {
 /// still names the session it belongs to.
 const double _ownerLabelMinWidth = 560;
 
+/// Below this header width, a file with a Source/Rendered toggle folds Copy,
+/// Download and Open with into one menu.
+///
+/// The toggle is about 136dp and each phone-sized action button 44dp, so on
+/// a 360–430dp phone the inline row (toggle, wrap, three actions, close and
+/// insets) would leave the file name under 40dp, or overflow outright. Wider
+/// headers keep every action one tap away.
+const double _inlineActionsMinWidth = 480;
+
 class _FileViewerPaneState extends State<FileViewerPane> {
   /// The one vertical controller. Anchor reveal, restore-on-reopen and any
   /// scroll-to-line all drive this object, which is what the dialog's
@@ -213,8 +232,15 @@ class _FileViewerPaneState extends State<FileViewerPane> {
   /// the column alignment that is the entire point of having a gutter.
   final ScrollController _horizontal = ScrollController();
 
-  bool _wrap = false;
+  /// Source wraps by default; explicit line navigation opens unwrapped.
+  ///
+  /// The reveal places a line by its row index times one fixed row height,
+  /// which is exact only while rows do not wrap. A jump to line 4,120 that
+  /// lands a screen early reads as a wrong link, so a navigation that carries
+  /// a line starts unwrapped and the toggle is one tap away.
+  late bool _wrap = !_navigatesToLine(widget.content);
   bool _opening = false;
+  bool _downloading = false;
   bool _revealScheduled = false;
   FileViewMode _mode = FileViewMode.source;
   bool _explicitMode = false;
@@ -262,13 +288,14 @@ class _FileViewerPaneState extends State<FileViewerPane> {
       _preparedKey = null;
       _explicitMode = false;
       _restoredOffset = false;
+      if (_navigatesToLine(widget.content)) _wrap = false;
       _scheduleAnchorReveal();
       _scheduleOffsetRestore();
     }
     if (oldWidget.content.path != widget.content.path) {
       _anchorHandled = false;
       _displayAnchor = null;
-      _wrap = false;
+      _wrap = !_navigatesToLine(widget.content);
       _explicitMode = false;
       _modeOffsets.clear();
       _restoredOffset = false;
@@ -281,11 +308,18 @@ class _FileViewerPaneState extends State<FileViewerPane> {
       if ((widget.content as FileViewerSource).preview.anchorLine != null) {
         _anchorHandled = false;
         _preparedKey = null;
+        if (_navigatesToLine(widget.content)) _wrap = false;
       }
       _scheduleAnchorReveal();
       _scheduleOffsetRestore();
     }
   }
+
+  /// Whether [content] asks to land on a line the preview actually holds.
+  static bool _navigatesToLine(FileViewerContent content) =>
+      content is FileViewerSource &&
+      content.preview.anchorLine != null &&
+      !content.preview.anchorBeyondPreview;
 
   @override
   void dispose() {
@@ -373,7 +407,12 @@ class _FileViewerPaneState extends State<FileViewerPane> {
       if (!_vertical.hasClients) return;
       final extent = fileSourceLineExtent(context);
       final viewport = _vertical.position.viewportDimension;
-      final target = (anchor - 1) * extent - (viewport - extent) / 2;
+      // A line too long for one row pushes every later line down by its
+      // continuation rows, so the target is the anchor's first row.
+      final row = anchor <= _lines.length
+          ? FileSourceRows.of(_lines).firstRowOf(anchor - 1)
+          : anchor - 1;
+      final target = row * extent - (viewport - extent) / 2;
       _vertical.jumpTo(
         target.clamp(
           _vertical.position.minScrollExtent,
@@ -547,30 +586,18 @@ class _FileViewerPaneState extends State<FileViewerPane> {
                         tokens: tokens,
                         onPressed: () => setState(() => _wrap = !_wrap),
                       ),
-                    if (preview != null && preview.media == null)
-                      _HeaderButton(
-                        iconKey: const Key('file-viewer-copy'),
-                        icon: Icons.content_copy,
-                        tooltip: l10n.transcriptCodeCopy,
-                        tokens: tokens,
-                        onPressed: () =>
-                            unawaited(_copy(context, preview.text)),
-                      ),
-                    if (widget.onOpenWith != null)
-                      _HeaderButton(
-                        iconKey: const Key('file-viewer-open-with'),
-                        touchTarget: true,
-                        icon: _opening
-                            ? Icons.hourglass_top
-                            : Icons.open_in_new,
-                        tooltip: _opening
-                            ? l10n.fileMediaLoading
-                            : l10n.fileOpenWith,
-                        tokens: tokens,
-                        onPressed: () {
-                          if (!_opening) unawaited(_openWith());
-                        },
-                      ),
+                    ..._fileActions(
+                      context,
+                      tokens,
+                      l10n,
+                      content,
+                      // Folded only beside the mode toggle: that is the one
+                      // header that cannot fit three more buttons on a phone.
+                      fold:
+                          width < _inlineActionsMinWidth &&
+                          descriptor != null &&
+                          descriptor.modes.length > 1,
+                    ),
                     if (widget.onClose case final close?)
                       _HeaderButton(
                         iconKey: const Key('file-viewer-close'),
@@ -625,6 +652,105 @@ class _FileViewerPaneState extends State<FileViewerPane> {
         ],
       ),
     );
+  }
+
+  /// Copy, Download and Open with: inline, or one menu when [fold] is set and
+  /// at least two of them apply.
+  List<Widget> _fileActions(
+    BuildContext context,
+    AppTokens tokens,
+    AppLocalizations l10n,
+    FileViewerContent content, {
+    required bool fold,
+  }) {
+    final preview = content is FileViewerSource ? content.preview : null;
+    final copy = preview != null && preview.media == null;
+    // The host decides which states can download (a delivered file too
+    // large to preview still downloads); a read in flight or a file that has
+    // gone never offers it.
+    final download =
+        widget.onDownload != null &&
+        content is! FileViewerReading &&
+        content is! FileViewerGone;
+    final openWith = widget.onOpenWith != null;
+    final actions = [
+      if (copy)
+        (
+          key: 'copy',
+          icon: Icons.content_copy,
+          label: l10n.transcriptCodeCopy,
+          busy: false,
+          run: () => unawaited(_copy(context, preview.text)),
+        ),
+      if (download)
+        (
+          key: 'download',
+          icon: Icons.download_outlined,
+          label: _downloading ? l10n.sessionArtifactDownloading : l10n.download,
+          busy: _downloading,
+          run: () {
+            if (!_downloading) unawaited(_download());
+          },
+        ),
+      if (openWith)
+        (
+          key: 'open-with',
+          icon: Icons.open_in_new,
+          label: _opening ? l10n.fileMediaLoading : l10n.fileOpenWith,
+          busy: _opening,
+          run: () {
+            if (!_opening) unawaited(_openWith());
+          },
+        ),
+    ];
+    if (!fold || actions.length < 2) {
+      return [
+        for (final action in actions)
+          _HeaderButton(
+            iconKey: Key('file-viewer-${action.key}'),
+            // Copy predates touch sizing and stays compact; the two actions
+            // that leave the app are the ones a thumb has to hit on a phone.
+            touchTarget: action.key != 'copy',
+            icon: action.busy ? Icons.hourglass_top : action.icon,
+            tooltip: action.label,
+            tokens: tokens,
+            onPressed: action.run,
+          ),
+      ];
+    }
+    return [
+      PopupMenuButton<VoidCallback>(
+        key: const Key('file-viewer-more'),
+        tooltip: l10n.fileViewerMoreActions,
+        icon: Icon(Icons.more_horiz, size: 16, color: tokens.textSecondary),
+        style: IconButton.styleFrom(
+          padding: EdgeInsets.zero,
+          minimumSize: const Size.square(40),
+          maximumSize: const Size.square(40),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        // The callback runs after the menu route has popped, from this
+        // pane's own state, so it never acts through a disposed menu context.
+        onSelected: (run) => run(),
+        itemBuilder: (context) => [
+          for (final action in actions)
+            PopupMenuItem<VoidCallback>(
+              key: Key('file-viewer-menu-${action.key}'),
+              value: action.run,
+              enabled: !action.busy,
+              child: ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  action.busy ? Icons.hourglass_top : action.icon,
+                  size: 18,
+                ),
+                title: Text(action.label),
+              ),
+            ),
+        ],
+      ),
+    ];
   }
 
   /// Host notices, always above the renderer and never renderer-drawn.
@@ -708,6 +834,15 @@ class _FileViewerPaneState extends State<FileViewerPane> {
         content: Text(l10n.fileViewerOpenInBrowserFailed),
       ),
     );
+  }
+
+  Future<void> _download() async {
+    setState(() => _downloading = true);
+    try {
+      await widget.onDownload!.call();
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
   }
 
   Future<void> _openWith() async {

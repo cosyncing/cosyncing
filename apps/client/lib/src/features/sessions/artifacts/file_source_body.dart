@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
@@ -28,6 +29,126 @@ double fileSourceLineExtent(BuildContext context) {
 /// Width of the absolute line-number gutter.
 const double fileSourceGutterWidth = 48;
 
+/// The longest run of one source line laid out as a single row.
+///
+/// A `Text` shapes its whole run on every layout, and an unwrapped row is as
+/// wide as its text. A page carrying its screenshots inline arrived as one
+/// 876,379-character line: a single paragraph about six million pixels wide
+/// unwrapped, or eleven thousand visual lines wrapped, re-shaped on every
+/// layout. Above this length a line continues on the rows below it — the
+/// gutter numbers only its first row — so no layout holds more than this,
+/// whatever the file. Ordinary source never reaches it and lays out exactly
+/// as before. VS Code stops rendering a line at ten times this; a row here
+/// stays scrollable and selectable instead of being cut.
+const int fileSourceRowCodeUnits = 1000;
+
+/// How a file's lines map onto display rows.
+///
+/// Built once per lines list and kept beside it, so the rebuilds a header
+/// tap or a scroll-driven `setState` cause do not re-scan a 2 MB file. When
+/// no line exceeds [fileSourceRowCodeUnits] — nearly every file — rows are
+/// lines and nothing is allocated.
+final class FileSourceRows {
+  FileSourceRows._(this._lines, this._rowLine, this._rowStart, this._lineRow);
+
+  /// The rows for [lines], memoised on the list itself.
+  factory FileSourceRows.of(List<String> lines) =>
+      _cache[lines] ??= FileSourceRows._build(lines);
+
+  factory FileSourceRows._build(List<String> lines) {
+    var rows = 0;
+    for (final line in lines) {
+      rows += _rowCount(line);
+    }
+    if (rows == lines.length) {
+      return FileSourceRows._(lines, null, null, null);
+    }
+    final rowLine = Int32List(rows);
+    final rowStart = Int32List(rows);
+    final lineRow = Int32List(lines.length);
+    var row = 0;
+    for (var i = 0; i < lines.length; i++) {
+      lineRow[i] = row;
+      final line = lines[i];
+      var start = 0;
+      do {
+        rowLine[row] = i;
+        rowStart[row] = start;
+        row++;
+        start = _rowEnd(line, start);
+      } while (start < line.length);
+    }
+    return FileSourceRows._(lines, rowLine, rowStart, lineRow);
+  }
+
+  static final Expando<FileSourceRows> _cache = Expando('fileSourceRows');
+
+  final List<String> _lines;
+  final Int32List? _rowLine;
+  final Int32List? _rowStart;
+  final Int32List? _lineRow;
+
+  /// Width memo, valid for [_widthKey].
+  Object? _widthKey;
+  double _width = 0;
+
+  /// Span memo for the line whose rows are being built.
+  ({Object? key, List<InlineSpan>? spans}) _spanMemo = (key: null, spans: null);
+
+  /// Number of display rows.
+  int get length => _rowLine?.length ?? _lines.length;
+
+  /// Whether every line is exactly one row.
+  bool get isIdentity => _rowLine == null;
+
+  /// 0-based source line that [row] belongs to.
+  int lineOf(int row) => _rowLine?[row] ?? row;
+
+  /// Code-unit offset in its line where [row] starts.
+  int startOf(int row) => _rowStart?[row] ?? 0;
+
+  /// Code-unit offset in its line where [row] ends.
+  int endOf(int row) {
+    final rowLine = _rowLine;
+    if (rowLine == null) return _lines[row].length;
+    final next = row + 1;
+    return next < rowLine.length && rowLine[next] == rowLine[row]
+        ? _rowStart![next]
+        : _lines[rowLine[row]].length;
+  }
+
+  /// First display row of 0-based source [line].
+  int firstRowOf(int line) => _lineRow?[line] ?? line;
+
+  /// The text [row] shows. The line itself when it is a single row.
+  String textOf(int row) {
+    final line = _lines[lineOf(row)];
+    final start = startOf(row);
+    final end = endOf(row);
+    return start == 0 && end == line.length ? line : line.substring(start, end);
+  }
+
+  static int _rowCount(String line) {
+    if (line.length <= fileSourceRowCodeUnits) return 1;
+    var rows = 0;
+    var start = 0;
+    do {
+      rows++;
+      start = _rowEnd(line, start);
+    } while (start < line.length);
+    return rows;
+  }
+
+  /// Ends a row on a code-point boundary: never between a surrogate pair.
+  static int _rowEnd(String line, int start) {
+    var end = start + fileSourceRowCodeUnits;
+    if (end >= line.length) return line.length;
+    final unit = line.codeUnitAt(end - 1);
+    if (unit >= 0xD800 && unit <= 0xDBFF) end--;
+    return end;
+  }
+}
+
 /// Width of the widest of [lines] as they will actually paint.
 ///
 /// The character-count estimate — `length × advance` — is exact for ASCII in a
@@ -48,7 +169,7 @@ const double fileSourceGutterWidth = 48;
 /// from the estimate it replaced. Passing the measurement in lets the rule —
 /// and which lines reach it — be tested on any font.
 double fileSourceContentWidth({
-  required List<String> lines,
+  required Iterable<String> lines,
   required double advance,
   required double Function(String line) measure,
 }) {
@@ -117,11 +238,11 @@ class FileSourceBody extends StatelessWidget {
   /// Styles one line, or null for plain text throughout.
   final FileSourceSpanBuilder? spanBuilder;
 
-  Widget _line(BuildContext context, int index, TextStyle style, bool wrap) {
-    final spans = spanBuilder?.call(index, style);
+  Widget _row(FileSourceRows rows, int row, TextStyle style, bool wrap) {
+    final spans = _rowSpans(rows, row, style);
     if (spans == null) {
       return Text(
-        lines[index],
+        rows.textOf(row),
         style: style,
         softWrap: wrap,
         maxLines: wrap ? null : 1,
@@ -134,11 +255,71 @@ class FileSourceBody extends StatelessWidget {
     );
   }
 
+  /// The styled runs of [row]: its line's runs, cut to the row's range.
+  ///
+  /// A long line's rows are built one after another as they scroll in, so
+  /// the line's runs are kept for the next row rather than re-lexed per row.
+  List<InlineSpan>? _rowSpans(FileSourceRows rows, int row, TextStyle style) {
+    final builder = spanBuilder;
+    if (builder == null) return null;
+    final line = rows.lineOf(row);
+    if (rows.isIdentity) return builder(line, style);
+    final key = (builder, line, style);
+    if (rows._spanMemo.key != key) {
+      rows._spanMemo = (key: key, spans: builder(line, style));
+    }
+    final spans = rows._spanMemo.spans;
+    if (spans == null) return null;
+    final start = rows.startOf(row);
+    final end = rows.endOf(row);
+    if (start == 0 && end == lines[line].length) return spans;
+    final out = <InlineSpan>[];
+    var offset = 0;
+    for (final span in spans) {
+      // Only plain runs can be cut; anything else renders the row unstyled
+      // rather than guessing at its length.
+      if (span is! TextSpan || span.children != null) return null;
+      final text = span.text ?? '';
+      final from = offset;
+      offset += text.length;
+      if (offset <= start || from >= end) continue;
+      out.add(
+        TextSpan(
+          text: text.substring(
+            math.max(start, from) - from,
+            math.min(end, offset) - from,
+          ),
+          style: span.style,
+        ),
+      );
+    }
+    return out;
+  }
+
+  Widget _gutter(
+    FileSourceRows rows,
+    int row,
+    int? anchor,
+    TextStyle style,
+    double extent,
+  ) {
+    final line = rows.lineOf(row);
+    return FileSourceGutterCell(
+      number: line + 1,
+      continuation: rows.startOf(row) > 0,
+      anchored: line + 1 == anchor,
+      tokens: tokens,
+      style: style,
+      height: extent,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final style = fileSourceCodeStyle(context);
     final extent = fileSourceLineExtent(context);
     final anchor = anchorLine;
+    final rows = FileSourceRows.of(lines);
 
     // Wrapped mode has no horizontal axis to pin a gutter against, and rows
     // stop being uniform, so it is a different layout rather than a flag on
@@ -149,7 +330,7 @@ class FileSourceBody extends StatelessWidget {
           key: const Key('file-viewer-lines'),
           controller: surface.vertical,
           padding: const EdgeInsets.only(top: 8, bottom: 16),
-          itemCount: lines.length,
+          itemCount: rows.length,
           itemBuilder: (context, index) => Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -160,18 +341,12 @@ class FileSourceBody extends StatelessWidget {
               // between them, and the pane's rule is that a drag copies
               // source and not chrome.
               SelectionContainer.disabled(
-                child: FileSourceGutterCell(
-                  number: index + 1,
-                  anchored: index + 1 == anchor,
-                  tokens: tokens,
-                  style: style,
-                  height: extent,
-                ),
+                child: _gutter(rows, index, anchor, style, extent),
               ),
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.only(right: 16),
-                  child: _line(context, index, style, true),
+                  child: _row(rows, index, style, true),
                 ),
               ),
             ],
@@ -180,7 +355,7 @@ class FileSourceBody extends StatelessWidget {
       );
     }
 
-    final contentWidth = _contentWidth(context, style) + 16;
+    final contentWidth = _contentWidth(context, style, rows) + 16;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -196,14 +371,9 @@ class FileSourceBody extends StatelessWidget {
             physics: const NeverScrollableScrollPhysics(),
             itemExtent: extent,
             padding: const EdgeInsets.only(top: 8, bottom: 16),
-            itemCount: lines.length,
-            itemBuilder: (context, index) => FileSourceGutterCell(
-              number: index + 1,
-              anchored: index + 1 == anchor,
-              tokens: tokens,
-              style: style,
-              height: extent,
-            ),
+            itemCount: rows.length,
+            itemBuilder: (context, index) =>
+                _gutter(rows, index, anchor, style, extent),
           ),
         ),
         Expanded(
@@ -221,10 +391,10 @@ class FileSourceBody extends StatelessWidget {
                     controller: surface.vertical,
                     itemExtent: extent,
                     padding: const EdgeInsets.only(top: 8, bottom: 16),
-                    itemCount: lines.length,
+                    itemCount: rows.length,
                     itemBuilder: (context, index) => Align(
                       alignment: Alignment.centerLeft,
-                      child: _line(context, index, style, false),
+                      child: _row(rows, index, style, false),
                     ),
                   ),
                 ),
@@ -236,14 +406,24 @@ class FileSourceBody extends StatelessWidget {
     );
   }
 
-  double _contentWidth(BuildContext context, TextStyle style) {
+  double _contentWidth(
+    BuildContext context,
+    TextStyle style,
+    FileSourceRows rows,
+  ) {
+    final direction = Directionality.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final key = (style, scaler, direction);
+    if (rows._widthKey == key) return rows._width;
     final painter = TextPainter(
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: direction,
+      textScaler: scaler,
       maxLines: 1,
     );
     final width = fileSourceContentWidth(
-      lines: lines,
+      lines: rows.isIdentity
+          ? lines
+          : [for (var row = 0; row < rows.length; row++) rows.textOf(row)],
       advance: _monospaceAdvance(context, style),
       measure: (line) {
         painter
@@ -253,6 +433,9 @@ class FileSourceBody extends StatelessWidget {
       },
     );
     painter.dispose();
+    rows
+      .._widthKey = key
+      .._width = width;
     return width;
   }
 
@@ -282,11 +465,16 @@ class FileSourceGutterCell extends StatelessWidget {
     required this.tokens,
     required this.style,
     required this.height,
+    this.continuation = false,
     super.key,
   });
 
   /// 1-based absolute line number.
   final int number;
+
+  /// A later row of a line too long for one: no number, so the gutter keeps
+  /// counting source lines, and the anchor edge continues unkeyed.
+  final bool continuation;
 
   /// Whether this line is the one the mention carried.
   final bool anchored;
@@ -313,8 +501,10 @@ class FileSourceGutterCell extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerRight,
                 child: Text(
-                  '$number',
-                  key: anchored ? const Key('file-viewer-anchor-number') : null,
+                  continuation ? '' : '$number',
+                  key: anchored && !continuation
+                      ? const Key('file-viewer-anchor-number')
+                      : null,
                   maxLines: 1,
                   style: style.copyWith(
                     color: anchored ? tokens.accent : tokens.textTertiary,
@@ -325,7 +515,9 @@ class FileSourceGutterCell extends StatelessWidget {
             ),
           ),
           Container(
-            key: anchored ? const Key('file-viewer-anchor-edge') : null,
+            key: anchored && !continuation
+                ? const Key('file-viewer-anchor-edge')
+                : null,
             width: 2,
             color: anchored ? tokens.accent : Colors.transparent,
           ),

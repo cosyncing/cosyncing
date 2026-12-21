@@ -109,22 +109,16 @@ Widget _buildMarkdown(BuildContext context, FileRenderRequest request) {
     TextFileContent(:final text) => text,
     BinaryFileContent() => '',
   };
+  // 72ch measure: the transcript's blocks at file scale, not a new set. A
+  // second markdown implementation would drift from the transcript's within a
+  // release.
   return SelectionArea(
-    child: ListView(
-      key: const Key('file-viewer-rendered'),
+    child: buildTranscriptMarkdownDocument(
+      text,
+      listKey: const Key('file-viewer-rendered'),
       controller: request.surface.vertical,
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-      children: [
-        // 72ch measure: the transcript's blocks at file scale, not a new set.
-        // A second markdown implementation would drift from the transcript's
-        // within a release.
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: buildTranscriptMarkdownBody(text),
-          ),
-        ),
-      ],
+      maxWidth: 640,
     ),
   );
 }
