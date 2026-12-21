@@ -1383,8 +1383,14 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
           )
         : const Icon(Icons.arrow_upward, size: 16);
 
+    // Keep the compact touch label short. The hardware chord still works
+    // at any width, including split view on a tablet.
+    final showSendShortcut =
+        (_sendUsesMeta || _sendUsesControl) &&
+        (!isHarmonyPlatform(platform) ||
+            WindowSizeClass.of(context) != WindowSizeClass.compact);
     final sendButton = IconButton(
-      tooltip: _sendUsesMeta || _sendUsesControl
+      tooltip: showSendShortcut
           ? l10n.sessionComposerSendShortcut(
               _sendUsesMeta ? '⌘Enter' : 'Ctrl+Enter',
             )
