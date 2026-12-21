@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/data/server_reads.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/schedules/platform/device_time_zone.dart';
@@ -9,6 +10,14 @@ import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
 import 'package:cosyncing_client/src/features/usage/model/multi_server_usage.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_period.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+Future<String?> _deviceZone(DeviceTimeZoneResolver resolve) async {
+  try {
+    return await resolve().timeout(const Duration(seconds: 3));
+  } on Object {
+    return null;
+  }
+}
 
 /// The named time zone and today's readings from a single refresh.
 typedef ServerUsageSnapshot = ({MultiServerUsage usage, String? zone});
@@ -28,9 +37,7 @@ serverUsageProvider = StreamProvider.autoDispose
       final now = clock();
       final window = resolveUsageWindow(UsagePeriod.today, now);
       final resolveZone = ref.watch(deviceTimeZoneResolverProvider);
-      final zone = resolveZone()
-          .timeout(const Duration(seconds: 3), onTimeout: () => null)
-          .onError<Object>((_, _) => null);
+      final zone = _deviceZone(resolveZone);
       final reads = readServers<UsageReportResponse>(
         ref,
         profiles,

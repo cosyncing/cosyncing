@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
@@ -183,13 +184,14 @@ class _OverviewServerUsageState extends ConsumerState<OverviewServerUsage> {
 }
 
 // Age the captions without making extra report requests.
-final _minute = StreamProvider.autoDispose<int>(
-  (ref) => Stream.periodic(const Duration(minutes: 1), (tick) => tick),
-);
+final AutoDisposeProvider<DateTime> _minute = Provider.autoDispose((ref) {
+  final timer = Timer(const Duration(minutes: 1), ref.invalidateSelf);
+  ref.onDispose(timer.cancel);
+  return ref.watch(usageNowProvider)();
+});
 
 String _status(WidgetRef ref, AppLocalizations l, ServerUsageRow row) {
-  ref.watch(_minute);
-  final now = ref.watch(usageNowProvider)().millisecondsSinceEpoch;
+  final now = ref.watch(_minute).millisecondsSinceEpoch;
   final age = Duration(milliseconds: now - (row.cachedAt ?? now)).inMinutes;
   return switch (row.status) {
     UsageParticipation.included =>
@@ -682,8 +684,10 @@ class _TokenChartState extends State<_TokenChart> {
                     ),
                     Expanded(
                       child: Text(
-                        '${time(selected)} · ${count(sums[selected])} '
-                        '${l.usageTokensLabel}',
+                        l.serverHourTokens(
+                          time(selected),
+                          count(sums[selected]),
+                        ),
                         textAlign: TextAlign.center,
                         style: theme.labelLarge,
                       ),
@@ -706,8 +710,10 @@ class _TokenChartState extends State<_TokenChart> {
                   children: [
                     for (var i = 0; i < rows.length; i++)
                       Text(
-                        '${rows[i].profile.displayName} · '
-                        '${count(series[i][selected])}',
+                        [
+                          rows[i].profile.displayName,
+                          count(series[i][selected]),
+                        ].join(' · '),
                         style: style,
                       ),
                   ],

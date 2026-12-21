@@ -1,6 +1,6 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
-import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/data/server_reads.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_period.dart';
 

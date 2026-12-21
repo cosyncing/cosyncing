@@ -2152,6 +2152,7 @@
   "serverUsageExpired": "Vigencia sin confirmar",
   "serverUsageWindow": "Fecha o zona horaria distinta",
   "serverUsageDuplicate": "Ya incluido en otro perfil",
+  "serverHourTokens": "{hour} · {count} tokens",
   "serverUsageHours": "Tokens por hora",
   "serverPreviousHour": "Hora anterior",
   "serverNextHour": "Hora siguiente",

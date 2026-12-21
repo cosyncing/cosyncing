@@ -1,9 +1,9 @@
-import 'package:broker_client/broker_client.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/broker_profile_local_data_purge.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/broker_profile_mutation_gate.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/broker_profile_repository.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/credential_store.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/data/server_reads.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/url_normalizer.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
@@ -84,45 +84,18 @@ class BrokerProfileManagerController {
     final intent = ++_switchIntent;
     final origin = RosterSource.of(ref.read(activeBrokerProfileProvider));
     final destination = RosterSource.ofProfile(target);
-    final factory = ref.read(brokerClientFactoryProvider);
     bool current() =>
         intent == _switchIntent &&
         (stillWanted?.call() ?? true) &&
         RosterSource.of(ref.read(activeBrokerProfileProvider)) == origin;
     if (origin == destination) return current();
-    BrokerClient? owned;
-    var finished = false;
-    Future<bool> verify() async {
-      final saved = await _repository.getById(target.id);
-      if (finished ||
-          !current() ||
-          saved == null ||
-          RosterSource.ofProfile(saved) != destination ||
-          saved.credentialKey != target.credentialKey) {
-        return false;
-      }
-      final client = await factory(saved);
-      if (finished) {
-        client.abortReadsAndClose();
-        return false;
-      }
-      owned = client;
-      if (!current()) return false;
-      final response = (await client.listSessionsConditional(
-        window: '7d',
-      )).response;
-      return response != null &&
-          (session == null ||
-              response.sessions.any(
-                (row) =>
-                    row.tool == session.tool &&
-                    row.id == session.id &&
-                    !(row.appHidden ?? false),
-              ));
-    }
-
     try {
-      final verified = await verify().timeout(const Duration(seconds: 12));
+      final verified = await verifyServerTarget(
+        ref,
+        target,
+        current: current,
+        session: session,
+      );
       if (!verified || !current()) return false;
       await _select(
         target.id,
@@ -136,9 +109,6 @@ class BrokerProfileManagerController {
           RosterSource.of(ref.read(activeBrokerProfileProvider)) == destination;
     } on Object {
       return false;
-    } finally {
-      finished = true;
-      owned?.abortReadsAndClose();
     }
   }
 

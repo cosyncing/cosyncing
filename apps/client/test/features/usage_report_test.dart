@@ -15,6 +15,7 @@ import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/schedules/platform/device_time_zone.dart';
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
 import 'package:cosyncing_client/src/features/settings/controller/theme_controller.dart';
+import 'package:cosyncing_client/src/features/usage/data/server_usage_provider.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_export_service.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
 import 'package:cosyncing_client/src/features/usage/view/usage_agent_logo.dart';
@@ -185,7 +186,16 @@ void main() {
       );
       Finder coverage(int count) =>
           find.textContaining(en.serverReporting(count, 2));
-      await app.waitFor(coverage(2));
+      try {
+        await app.waitFor(coverage(2));
+      } on Object catch (error) {
+        final reading = app.container.read(serverUsageProvider(true));
+        fail(
+          '$error. Expected two complete reports. '
+          'Studio ${first.windows}, Lab ${second.windows}. '
+          'Report error: ${reading.error}. On screen: ${app.visibleText}',
+        );
+      }
       expect(find.text('309'), findsOneWidget);
       expect(find.textContaining('09:00 · 309'), findsOneWidget);
       await app.tap(find.byTooltip(en.serverNextHour));

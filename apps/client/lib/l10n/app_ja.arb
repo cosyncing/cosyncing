@@ -2152,6 +2152,7 @@
   "serverUsageExpired": "鮮度を確認できません",
   "serverUsageWindow": "日付またはタイムゾーンが異なります",
   "serverUsageDuplicate": "別のプロファイルで集計済み",
+  "serverHourTokens": "{hour} · {count} トークン",
   "serverUsageHours": "時間別トークン数",
   "serverPreviousHour": "前の時間",
   "serverNextHour": "次の時間",

@@ -3131,6 +3131,7 @@
   "serverUsageExpired": "无法确认数据时效",
   "serverUsageWindow": "日期或时区不匹配",
   "serverUsageDuplicate": "已通过其他配置计入",
+  "serverHourTokens": "{hour} · {count} 个令牌",
   "serverUsageHours": "每小时令牌数",
   "serverPreviousHour": "上一小时",
   "serverNextHour": "下一小时",

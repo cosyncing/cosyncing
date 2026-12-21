@@ -7233,6 +7233,18 @@
   "@serverUsageDuplicate": {
     "description": "Multi-server workspace. Counted under another profile"
   },
+  "serverHourTokens": "{hour} · {count} tokens",
+  "@serverHourTokens": {
+    "description": "Time and total tokens in the selected hour across contributing servers.",
+    "placeholders": {
+      "hour": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
   "serverUsageHours": "Hourly tokens",
   "@serverUsageHours": {
     "description": "Multi-server workspace. Hourly tokens"

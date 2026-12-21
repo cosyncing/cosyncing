@@ -5,6 +5,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/controller/broker_profile_manager_controller.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/data/server_reads.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
@@ -29,29 +30,30 @@ final allServerRosterSelectedProvider = StateProvider<bool>((_) => false);
 final _query = StateProvider<String>((_) => '');
 final _filter = StateProvider<SessionStatus?>((_) => null);
 
-final _useLiveRoster = Provider.autoDispose<bool>(
+final AutoDisposeProvider<bool> _useLiveRoster = Provider.autoDispose<bool>(
   (ref) =>
       ref.watch(sessionRosterWindowProvider).valueOrNull ==
       SessionRosterQueryWindow.last7Days,
 );
 
-final _recent = StreamProvider.autoDispose<ServerReads<ListSessionsResponse>>((
-  ref,
-) {
-  if (!watchServerReadVisibility(ref)) return const Stream.empty();
-  final active = RosterSource.of(ref.watch(activeBrokerProfileProvider));
-  final live = ref.watch(_useLiveRoster);
-  final profiles = ref
-      .watch(savedServersProvider)
-      .where((p) => !live || RosterSource.ofProfile(p) != active)
-      .toList();
-  return readServers<ListSessionsResponse>(
-    ref,
-    profiles,
-    (client) async =>
-        (await client.listSessionsConditional(window: '7d')).response,
-  );
-});
+final AutoDisposeStreamProvider<ServerReads<ListSessionsResponse>> _recent =
+    StreamProvider.autoDispose<ServerReads<ListSessionsResponse>>((
+      ref,
+    ) {
+      if (!watchServerReadVisibility(ref)) return const Stream.empty();
+      final active = RosterSource.of(ref.watch(activeBrokerProfileProvider));
+      final live = ref.watch(_useLiveRoster);
+      final profiles = ref
+          .watch(savedServersProvider)
+          .where((p) => !live || RosterSource.ofProfile(p) != active)
+          .toList();
+      return readServers<ListSessionsResponse>(
+        ref,
+        profiles,
+        (client) async =>
+            (await client.listSessionsConditional(window: '7d')).response,
+      );
+    });
 
 /// A read-only seven-day roster. Only opening a row activates its source.
 class AllServerRoster extends ConsumerStatefulWidget {
@@ -278,7 +280,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                           child: Text(
-                            '$needs',
+                            needs.toString(),
                             semanticsLabel:
                                 '${l.sessionRosterStatusNeedsInput} $needs',
                             style: theme.labelMedium?.copyWith(

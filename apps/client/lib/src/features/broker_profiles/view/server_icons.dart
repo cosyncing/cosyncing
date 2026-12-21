@@ -7,7 +7,7 @@ import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-const _icons = [
+const List<StrokeGlyph> _icons = [
   StrokeGlyph.laptop,
   StrokeGlyph.monitor,
   StrokeGlyph.server,
@@ -31,17 +31,22 @@ String _key(BrokerProfile profile) =>
     'workspace.serverIcon.v1:${Uri.encodeComponent(profile.id)}@'
     '${Uri.encodeComponent(profile.incarnationId ?? '')}';
 
-final _iconProvider = StreamProvider.autoDispose.family<StrokeGlyph, String>(
-  (ref, key) {
-    final db = ref.watch(appDatabaseProvider);
-    final query = db.select(db.appSettingRows)..where((t) => t.key.equals(key));
-    return query.watchSingleOrNull().map(
-      (row) =>
-          _icons.where((g) => g.name == row?.value).firstOrNull ??
-          StrokeGlyph.monitor,
+final AutoDisposeStreamProviderFamily<StrokeGlyph, String> _iconProvider =
+    StreamProvider.autoDispose.family<StrokeGlyph, String>(
+      (ref, key) {
+        if (!ref.exists(appDatabaseProvider)) {
+          return Stream.value(StrokeGlyph.monitor);
+        }
+        final db = ref.watch(appDatabaseProvider);
+        final query = db.select(db.appSettingRows)
+          ..where((t) => t.key.equals(key));
+        return query.watchSingleOrNull().map(
+          (row) =>
+              _icons.where((g) => g.name == row?.value).firstOrNull ??
+              StrokeGlyph.monitor,
+        );
+      },
     );
-  },
-);
 
 /// A saved server's local mark. Always pair it with the server name.
 class ServerIcon extends ConsumerWidget {
@@ -60,7 +65,7 @@ class ServerIcon extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final server = profile;
-    final icon = server == null
+    final icon = server == null || server.incarnationId == null
         ? null
         : ref.watch(_iconProvider(_key(server))).valueOrNull;
     return StrokeIcon(icon ?? StrokeGlyph.monitor, size: size, color: color);

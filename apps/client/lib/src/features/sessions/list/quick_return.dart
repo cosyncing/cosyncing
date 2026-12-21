@@ -25,6 +25,7 @@ final quickReturnProvider =
 /// Manages a single foreground return slot independently of durable tab state.
 class QuickReturnController extends Notifier<QuickReturn?>
     with WidgetsBindingObserver {
+  ProviderSubscription<AsyncValue<List<BrokerProfile>>>? _profiles;
   Timer? _timer;
   BrokerClient? _client;
   SessionRosterSnapshot? _snapshot;
@@ -45,18 +46,6 @@ class QuickReturnController extends Notifier<QuickReturn?>
       final profile = state?.profile;
       if (profile != null &&
           source == BrokerUnauthorizedSource.ofProfile(profile)) {
-        clear();
-      }
-    });
-    ref.listen(brokerProfileListProvider, (_, next) {
-      final profile = state?.profile;
-      if (profile == null || next.isLoading) return;
-      if (next.hasError ||
-          !next.requireValue.any(
-            (p) =>
-                RosterSource.ofProfile(p) == RosterSource.ofProfile(profile) &&
-                p.credentialKey == profile.credentialKey,
-          )) {
         clear();
       }
     });
@@ -82,6 +71,8 @@ class QuickReturnController extends Notifier<QuickReturn?>
 
   void _retire() {
     _generation++;
+    _profiles?.close();
+    _profiles = null;
     _timer?.cancel();
     _timer = null;
     _client?.abortReadsAndClose();
@@ -117,6 +108,9 @@ class QuickReturnController extends Notifier<QuickReturn?>
     if (previous == null ||
         next == null ||
         previous.id == next.id ||
+        previous.incarnationId == null ||
+        next.incarnationId == null ||
+        !ref.exists(brokerProfileListProvider) ||
         lifecycle != null && lifecycle != AppLifecycleState.resumed ||
         roster.source != RosterSource.ofProfile(previous)) {
       state = null;
@@ -136,6 +130,18 @@ class QuickReturnController extends Notifier<QuickReturn?>
     _returning = returning ? RosterSource.of(next) : null;
     _window = window;
     state = (profile: previous, until: now + lifetime);
+    _profiles = ref.listen(brokerProfileListProvider, (_, next) {
+      final profile = state?.profile;
+      if (profile == null || next.isLoading) return;
+      if (next.hasError ||
+          !next.requireValue.any(
+            (p) =>
+                RosterSource.ofProfile(p) == RosterSource.ofProfile(profile) &&
+                p.credentialKey == profile.credentialKey,
+          )) {
+        clear();
+      }
+    });
     _timer = Timer(lifetime, clear);
     if (roster.cachedRoster == null &&
         roster.rosterComplete &&

@@ -2152,6 +2152,7 @@
   "serverUsageExpired": "최신 여부 미확인",
   "serverUsageWindow": "날짜 또는 시간대 불일치",
   "serverUsageDuplicate": "다른 프로필에서 집계됨",
+  "serverHourTokens": "{hour} · {count}개 토큰",
   "serverUsageHours": "시간별 토큰",
   "serverPreviousHour": "이전 시간",
   "serverNextHour": "다음 시간",

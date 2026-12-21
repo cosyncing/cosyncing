@@ -5,6 +5,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/errors/localized_user_facing_error.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/schedules/controller/schedule_controller.dart';
@@ -552,6 +553,9 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
     // Only an in-flight scheduled create keeps this sheet and button busy.
     final submitting = _submittingSchedule;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final destination = ref.watch(savedServersProvider).length > 1
+        ? ref.watch(activeBrokerProfileProvider)
+        : null;
     return SafeArea(
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + bottomInset),
@@ -563,7 +567,7 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
               l10n.newSessionTitle,
               style: Theme.of(context).textTheme.titleLarge,
             ),
-            if (ref.watch(activeBrokerProfileProvider) case final destination?)
+            if (destination != null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Row(
