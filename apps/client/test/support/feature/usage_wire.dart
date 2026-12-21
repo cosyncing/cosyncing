@@ -42,6 +42,9 @@ class UsageDesk {
   Map<String, Object?> Function(UsageWindow window) serve = (_) =>
       usageSample();
 
+  /// Report generation time supplied by the broker for freshness checks.
+  int? cachedAt;
+
   /// Answer every read with this broker failure (Tokdash down).
   FakeBrokerResponse? failure;
 
@@ -55,6 +58,10 @@ class UsageDesk {
     );
     windows.add(window);
     return failure ??
-        FakeBrokerResponse(200, {'ok': true, 'data': serve(window)});
+        FakeBrokerResponse(200, {
+          'ok': true,
+          'cachedAt': ?cachedAt,
+          'data': serve(window),
+        });
   }
 }

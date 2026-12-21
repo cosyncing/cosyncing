@@ -107,7 +107,13 @@ class SessionViewportRegistry
   Map<SessionViewportKey, SessionViewportRecord> build() => const {};
 
   /// Reconciles admission to [keys], retiring removed tabs immediately.
-  void synchronize(Set<SessionViewportKey> keys) {
+  ///
+  /// On quick return only, copy semantic anchors for still-open exact keys
+  /// under fresh membership generations. Late captures stay fenced out.
+  void synchronize(
+    Set<SessionViewportKey> keys, {
+    Map<SessionViewportKey, SessionViewportRecord> restore = const {},
+  }) {
     final removed = _membershipGenerations.keys
         .where((key) => !keys.contains(key))
         .toList(growable: false);
@@ -120,11 +126,23 @@ class SessionViewportRegistry
         () => ++_nextMembershipGeneration,
       );
     }
-    if (removed.isEmpty) return;
-    state = Map.unmodifiable({
+    if (removed.isEmpty && restore.isEmpty) return;
+    final records = {
       for (final entry in state.entries)
         if (keys.contains(entry.key)) entry.key: entry.value,
-    });
+    };
+    for (final entry in restore.entries) {
+      final generation = _membershipGenerations[entry.key];
+      if (generation == null || records.containsKey(entry.key)) continue;
+      final record = entry.value;
+      records[entry.key] = SessionViewportRecord(
+        followTail: record.followTail,
+        anchorMessageKey: record.anchorMessageKey,
+        anchorViewportTop: record.anchorViewportTop,
+        membershipGeneration: generation,
+      );
+    }
+    state = Map.unmodifiable(records);
   }
 
   /// Retires every source, membership generation, and viewport record.

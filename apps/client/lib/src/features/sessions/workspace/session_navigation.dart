@@ -4,6 +4,25 @@ import 'package:cosyncing_client/src/features/sessions/list/open_sessions_contro
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+/// The wide sidebar persists across routes. Keep a pending shortcut bound
+/// to the route and explicit tab selection that started it.
+bool Function() captureWorkspaceNavigation(
+  BuildContext context,
+  WidgetRef ref,
+) {
+  final router = GoRouter.maybeOf(context)?.routerDelegate;
+  final route = router?.currentConfiguration;
+  final modal = ModalRoute.of(context);
+  final tabs = ref.read(openSessionsControllerProvider.notifier);
+  final revision = tabs.navigationRevision;
+  return () =>
+      context.mounted &&
+      identical(router?.currentConfiguration, route) &&
+      (modal?.isCurrent ?? true) &&
+      tabs.navigationRevision == revision;
+}
 
 /// One visible layer of a retained session. Its owner knows how to restore
 /// the layer without reopening a tab, reloading a document or losing a draft.
@@ -39,6 +58,6 @@ void backFromSession(WidgetRef ref, SessionDetailKey session) {
   if (layer != null) {
     layer.back();
   } else {
-    ref.read(workspaceOverviewVisibleProvider.notifier).state = true;
+    ref.read(openSessionsControllerProvider.notifier).showOverview();
   }
 }

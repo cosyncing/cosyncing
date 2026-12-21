@@ -10,6 +10,21 @@ import {
 
 type Identity = { version: string; fingerprint: string; checkedAt: number };
 
+// Tokdash runs on this host and sometimes reports a short name (e.g. AWST).
+// Only expand a name the host itself uses at scan time. Never map a short
+// name to a region globally, or silently supply a missing upstream zone.
+function localReportZone(label: string | null, at: number): string | null {
+  if (!label || !/^[A-Z]{2,6}$/.test(label) || label === 'UTC') return label;
+  // ICU uses local short names in the regional English locales and GMT
+  // offsets in others. An offset alone does not establish a civil day.
+  for (const locale of ['en-US', 'en-GB', 'en-AU', 'en-NZ', 'en-CA', 'en-IN']) {
+    const formatter = new Intl.DateTimeFormat(locale, { timeZoneName: 'short' });
+    const short = formatter.formatToParts(at).find((part) => part.type === 'timeZoneName');
+    if (short?.value === label) return formatter.resolvedOptions().timeZone;
+  }
+  return label;
+}
+
 /** Failed identity reads are coalesced only while in flight, never memoized afterwards. */
 export class TokdashReportService {
   readonly #baseUrl: string;
@@ -85,6 +100,9 @@ export class TokdashReportService {
       const report = await fetchTokdashReport(this.#baseUrl, window, {
         fetch: this.#fetch, refresh: storable,
       });
+      if (window.from === window.to && window.to === brokerLocalToday(new Date(this.#now()))) {
+        return { ...report, timezone: localReportZone(report.timezone, this.#now()) };
+      }
       if (before) {
         // Compare rather than restamp. A changed or unavailable identity leaves this result
         // memory-only. Bracketing is conservative; upstream provides no transactional identity.

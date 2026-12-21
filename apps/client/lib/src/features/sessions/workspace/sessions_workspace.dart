@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/shortcuts/app_shortcuts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_page.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
@@ -460,6 +462,40 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
                             ),
                             promptTargetKey: promptTargetKey,
                           ),
+                          if (active != null &&
+                              ref.watch(savedServersProvider).length > 1)
+                            if (ref.watch(activeBrokerProfileProvider)
+                                case final destination?)
+                              Padding(
+                                key: const Key('workspace-session-destination'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 4,
+                                ),
+                                child: Row(
+                                  children: [
+                                    ServerIcon(
+                                      destination,
+                                      size: 16,
+                                      color: tokens.textSecondary,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        destination.displayName,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelMedium
+                                            ?.copyWith(
+                                              color: tokens.textSecondary,
+                                            ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                           Expanded(
                             child: Stack(
                               fit: StackFit.expand,
@@ -473,7 +509,11 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
                                   builder: buildDetail,
                                 ),
                                 if (active == null)
-                                  hasActiveBrokerClient
+                                  hasActiveBrokerClient ||
+                                          ref
+                                                  .watch(savedServersProvider)
+                                                  .length >
+                                              1
                                       ? WorkspaceOverview(onOpen: _openSession)
                                       : const SessionsEmptyState(
                                           hasActiveBrokerClient: false,
@@ -526,7 +566,7 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
   }
 
   void _showOverview() {
-    ref.read(workspaceOverviewVisibleProvider.notifier).state = true;
+    ref.read(openSessionsControllerProvider.notifier).showOverview();
   }
 
   void _openSession(SessionRef session) {

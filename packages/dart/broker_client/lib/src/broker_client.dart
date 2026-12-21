@@ -1478,6 +1478,13 @@ class BrokerClient {
     }
   }
 
+  /// Aborts in-flight requests on a disposable, read-only client.
+  /// Shared clients can have pending writes and should use [close] instead.
+  void abortReadsAndClose() {
+    cancelSessionRosterDeltaWait();
+    _dio.close(force: true);
+  }
+
   /// Closes the Dio client.
   void close() {
     cancelSessionRosterDeltaWait();

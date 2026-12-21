@@ -279,6 +279,22 @@ describe('quota', () => {
 });
 
 describe('the usage report', () => {
+  test('a local daily reading names the host zone when Tokdash uses its short name', async () => {
+    const day = localDay(0);
+    const formatter = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' });
+    const short = formatter.formatToParts().find((part) => part.type === 'timeZoneName')!.value;
+    tokdash.answer('insights', { json: insightsFixture({ timezone: short }) });
+    try {
+      const reading = await report(owner, { from: day, to: day });
+      // Some locales format the short name as a numeric offset, which is not an identity.
+      const expected = /^[A-Z]{2,6}$/.test(short) ? formatter.resolvedOptions().timeZone : short;
+      expect(reading.data.timezone).toBe(expected);
+      expect(reading.cachedAt).toBeGreaterThan(0);
+    } finally {
+      tokdash.reset();
+    }
+  });
+
   test('one window costs one read of each scan and the version, and never a session fan-out', async () => {
     const window = openWindow();
     const since = tokdash.requests.length;

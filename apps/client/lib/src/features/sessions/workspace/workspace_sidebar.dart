@@ -5,6 +5,8 @@ import 'package:cosyncing_client/src/app/nav_badge_label.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/components/cosyncing_brand_mark.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
@@ -19,6 +21,8 @@ import 'package:cosyncing_client/src/features/sessions/roster/roster_freshness_s
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_reveal_request.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_window_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/all_server_roster.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/server_scope_selector.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_overview.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_server_switcher.dart';
 import 'package:flutter/material.dart';
@@ -169,92 +173,126 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final listState = ref.watch(sessionListControllerProvider);
-    return Material(
-      color: tokens.sidebar,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              height: WorkspaceSidebar.headerHeight,
-              child: Row(
-                children: [
-                  const SizedBox(width: 4),
-                  if (widget.width >= WorkspaceSidebar.compactWidth) ...[
-                    const CosyncingBrandMark(),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: Text(
-                      'cosyncing',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.8,
-                        color: tokens.textPrimary,
-                      ),
-                    ),
-                  ),
-                  // R0b: the same slot, in the same top-right position, that
-                  // Compact renders — so a rotation or resize never moves it
-                  // and never leaves two indicators describing one transition.
-                  RosterFreshnessSlot(
-                    presentation: RosterFreshnessPresentation.fromListState(
-                      listState,
-                    ),
-                    onRefresh: widget.onRefresh,
-                  ),
-                  _SidebarIconButton(
-                    key: const Key('workspace-roster-collapse'),
-                    tooltip: l10n.workspaceHideSidebar,
-                    glyph: StrokeGlyph.panel,
-                    onPressed: widget.onCollapse,
-                  ),
+    final multiple = ref.watch(savedServersProvider).length > 1;
+    final all = multiple && ref.watch(allServerRosterSelectedProvider);
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: WorkspaceSidebar.headerHeight,
+            child: Row(
+              children: [
+                const SizedBox(width: 4),
+                if (widget.width >= WorkspaceSidebar.compactWidth) ...[
+                  const CosyncingBrandMark(),
+                  const SizedBox(width: 8),
                 ],
-              ),
+                Expanded(
+                  child: Text(
+                    'cosyncing',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.8,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
+                ),
+                // R0b: the same slot, in the same top-right position, that
+                // Compact renders — so a rotation or resize never moves it
+                // and never leaves two indicators describing one transition.
+                RosterFreshnessSlot(
+                  presentation: RosterFreshnessPresentation.fromListState(
+                    listState,
+                  ),
+                  onRefresh: widget.onRefresh,
+                ),
+                _SidebarIconButton(
+                  key: const Key('workspace-roster-collapse'),
+                  tooltip: l10n.workspaceHideSidebar,
+                  glyph: StrokeGlyph.panel,
+                  onPressed: widget.onCollapse,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          _SidebarNavRow(
+            key: const Key('sessions-workspace-global-new'),
+            glyph: StrokeGlyph.compose,
+            label: l10n.newSessionTitle,
+            emphasized: true,
+            onTap: widget.canCreateSession ? widget.onNewSession : null,
+          ),
+          const SizedBox(height: 4),
+          _SidebarNavRow(
+            key: const Key('sessions-workspace-overview'),
+            glyph: StrokeGlyph.overview,
+            label: l10n.workspaceOverview,
+            selected: widget.destination == WorkspaceDestination.overview,
+            onTap: widget.onOverview,
+          ),
+          const SizedBox(height: 4),
+          _SidebarNavRow(
+            key: const Key('sessions-workspace-attention'),
+            glyph: StrokeGlyph.bell,
+            label: l10n.notificationsTitle,
+            selected: widget.destination == WorkspaceDestination.notifications,
+            trailing: widget.unreadCount > 0
+                ? navBadgeLabel(widget.unreadCount)
+                : null,
+            onTap: widget.onNotifications,
+          ),
+          const SizedBox(height: 16),
+          if (multiple) ...[
+            ServerScopeSelector(
+              all: all,
+              onChanged: (value) =>
+                  ref.read(allServerRosterSelectedProvider.notifier).state =
+                      value,
             ),
             const SizedBox(height: 8),
-            _SidebarNavRow(
-              key: const Key('sessions-workspace-global-new'),
-              glyph: StrokeGlyph.compose,
-              label: l10n.newSessionTitle,
-              emphasized: true,
-              onTap: widget.canCreateSession ? widget.onNewSession : null,
-            ),
-            const SizedBox(height: 4),
-            _SidebarNavRow(
-              key: const Key('sessions-workspace-overview'),
-              glyph: StrokeGlyph.overview,
-              label: l10n.workspaceOverview,
-              selected: widget.destination == WorkspaceDestination.overview,
-              onTap: widget.onOverview,
-            ),
-            const SizedBox(height: 4),
-            _SidebarNavRow(
-              key: const Key('sessions-workspace-attention'),
-              glyph: StrokeGlyph.bell,
-              label: l10n.notificationsTitle,
-              selected:
-                  widget.destination == WorkspaceDestination.notifications,
-              trailing: widget.unreadCount > 0
-                  ? navBadgeLabel(widget.unreadCount)
-                  : null,
-              onTap: widget.onNotifications,
-            ),
-            const SizedBox(height: 16),
-            Expanded(child: _rosterFor(listState)),
-            _SidebarFooter(
-              settingsAttention: widget.settingsAttention,
-              selected: widget.destination == WorkspaceDestination.settings,
-              onAddServer: widget.onAddServer,
-              onManageServers: widget.onManageServers,
-              onSettings: widget.onSettings,
-            ),
           ],
-        ),
+          Expanded(
+            child: all
+                ? AllServerRoster(
+                    searchFocusNode: widget.searchFocusNode,
+                    onOpenSession: _openSession,
+                    onRefresh: _refresh,
+                  )
+                : _rosterFor(listState),
+          ),
+          if (multiple) const WorkspaceQuickReturn(),
+          _SidebarFooter(
+            settingsAttention: widget.settingsAttention,
+            selected: widget.destination == WorkspaceDestination.settings,
+            onAddServer: widget.onAddServer,
+            onManageServers: widget.onManageServers,
+            onSettings: widget.onSettings,
+          ),
+        ],
       ),
+    );
+    return Material(
+      color: tokens.sidebar,
+      child: !multiple
+          ? content
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                // Short drawers need space for roster search
+                // and rows between the scope selector and the return shortcut.
+                final minimum =
+                    480 + MediaQuery.textScalerOf(context).scale(64);
+                if (constraints.maxHeight >= minimum) return content;
+                return SingleChildScrollView(
+                  primary: false,
+                  child: SizedBox(height: minimum, child: content),
+                );
+              },
+            ),
     );
   }
 }
@@ -523,8 +561,8 @@ class _SidebarFooter extends ConsumerWidget {
                       child: LayoutBuilder(
                         builder: (context, row) => Row(
                           children: [
-                            StrokeIcon(
-                              StrokeGlyph.monitor,
+                            ServerIcon(
+                              profile,
                               color: tokens.textPrimary,
                             ),
                             const SizedBox(width: 12),

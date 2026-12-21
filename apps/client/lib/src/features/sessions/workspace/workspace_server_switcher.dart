@@ -6,11 +6,16 @@ import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/controller/broker_profile_manager_controller.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/controller/broker_route_coordinator.dart';
 import 'package:cosyncing_client/src/features/connection/model/broker_routes.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/connection/view/broker_addresses_page.dart';
+import 'package:cosyncing_client/src/features/sessions/list/quick_return.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
+import 'package:cosyncing_client/src/platform/clock/app_clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -134,6 +139,15 @@ class WorkspaceServerSwitcher extends ConsumerWidget {
               onSelect: (profile) =>
                   unawaited(_activate(context, ref, profile)),
             ),
+            action(
+              key: const Key('workspace-server-icons'),
+              glyph: StrokeGlyph.raspberry,
+              label: l10n.serverIcons,
+              onPressed: () => showServerIcons(
+                context,
+                ref.read(activeBrokerProfileProvider),
+              ),
+            ),
             if (ref.watch(activeBrokerProfileProvider) case final profile?)
               action(
                 key: const Key('workspace-server-addresses'),
@@ -186,6 +200,7 @@ class _ServerOptions extends ConsumerWidget {
         ref.watch(brokerProfileListProvider).valueOrNull ??
         const <BrokerProfile>[];
     final activeId = ref.watch(activeBrokerProfileProvider)?.id;
+    final previous = ref.watch(quickReturnProvider);
     final secondary = theme.textTheme.labelSmall?.copyWith(
       color: tokens.textTertiary,
     );
@@ -197,8 +212,8 @@ class _ServerOptions extends ConsumerWidget {
           : profile.displayAddress;
       return MenuItemButton(
         key: Key('workspace-server-option-${profile.id}'),
-        leadingIcon: StrokeIcon(
-          StrokeGlyph.monitor,
+        leadingIcon: ServerIcon(
+          profile,
           color: active ? tokens.textPrimary : tokens.textSecondary,
         ),
         trailingIcon: SizedBox.square(
@@ -229,6 +244,10 @@ class _ServerOptions extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
                 style: secondary,
               ),
+              if (previous != null &&
+                  RosterSource.ofProfile(profile) ==
+                      RosterSource.ofProfile(previous.profile))
+                _RemainingTime(slot: previous),
               WorkspaceRouteSubtitle(profile: profile),
             ],
           ),
@@ -289,6 +308,97 @@ class WorkspaceRouteSubtitle extends ConsumerWidget {
       style: Theme.of(context).textTheme.labelSmall?.copyWith(
         color: context.tokens.textTertiary,
       ),
+    );
+  }
+}
+
+/// A one-tap return. Closing a phone drawer leaves the deadline running.
+class WorkspaceQuickReturn extends ConsumerStatefulWidget {
+  /// Creates the previous-server shortcut.
+  const WorkspaceQuickReturn({super.key});
+
+  @override
+  ConsumerState<WorkspaceQuickReturn> createState() =>
+      _WorkspaceQuickReturnState();
+}
+
+class _WorkspaceQuickReturnState extends ConsumerState<WorkspaceQuickReturn> {
+  bool _pending = false;
+
+  Future<void> _return(QuickReturn slot) async {
+    final wanted = captureWorkspaceNavigation(context, ref);
+    setState(() => _pending = true);
+    final switched = await ref
+        .read(brokerProfileManagerControllerProvider)
+        .switchToAvailable(
+          slot.profile,
+          stillWanted: () =>
+              wanted() &&
+              ref.read(quickReturnProvider) == slot &&
+              ref.read(appMonotonicClockProvider)() < slot.until,
+        );
+    if (mounted && !switched && ref.read(quickReturnProvider) == slot) {
+      await ref.read(quickReturnProvider.notifier).recheck();
+    }
+    if (!mounted) return;
+    setState(() => _pending = false);
+    if (!wanted()) return;
+    if (switched) {
+      final scaffold = Scaffold.maybeOf(context);
+      if (scaffold != null && scaffold.isDrawerOpen) scaffold.closeDrawer();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context).brokerProfileActivateFailed,
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final slot = ref.watch(quickReturnProvider);
+    if (slot == null) return const SizedBox.shrink();
+    final l = AppLocalizations.of(context);
+    return TextButton.icon(
+      key: const Key('workspace-quick-return'),
+      style: TextButton.styleFrom(alignment: Alignment.centerLeft),
+      onPressed: _pending ? null : () => _return(slot),
+      icon: ServerIcon(slot.profile, size: 16),
+      label: Text(
+        _pending
+            ? l.connectionConnecting
+            : l.serverReturnTo(slot.profile.displayName),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+}
+
+class _RemainingTime extends ConsumerWidget {
+  const _RemainingTime({required this.slot});
+  final QuickReturn slot;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final clock = ref.watch(appMonotonicClockProvider);
+    return StreamBuilder<int>(
+      stream: Stream.periodic(const Duration(seconds: 1), (i) => i),
+      builder: (context, _) {
+        final seconds = ((slot.until - clock()).inMilliseconds / 1000).ceil();
+        if (seconds <= 0) return const SizedBox.shrink();
+        final time =
+            '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+        return Text(
+          AppLocalizations.of(context).serverReturnRemaining(time),
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall?.copyWith(color: context.tokens.accentInk),
+        );
+      },
     );
   }
 }

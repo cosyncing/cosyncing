@@ -12,6 +12,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/features/schedules/platform/device_time_zone.dart';
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
 import 'package:cosyncing_client/src/features/settings/controller/theme_controller.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_export_service.dart';
@@ -129,6 +130,123 @@ void main() {
       'MaterialIcons',
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });
+
+  featureTest(
+    'Overview totals use complete live reports for one local day and '
+    'inspection leaves the current workspace alone',
+    (f) async {
+      final studio = f.network.add('http://studio.test:7734');
+      final lab = f.network.add('http://lab.test:7734');
+      await f.storage.seedServer(studio, displayName: 'Studio');
+      final other = await f.storage.seedServer(
+        lab,
+        displayName: 'Lab',
+        active: false,
+      );
+      final now = DateTime(2026, 9, 2, 9);
+      final first = UsageDesk(studio)..cachedAt = now.millisecondsSinceEpoch;
+      final second = UsageDesk(lab)..cachedAt = now.millisecondsSinceEpoch;
+      var partial = false;
+      var zone = 'Australia/Perth';
+      var labTokens = 205;
+      Map<String, Object?> reading(
+        UsageWindow window,
+        int tokens,
+        String zone,
+      ) {
+        final data = usageSample()
+          ..['timezone'] = zone
+          ..['hourly'] = {
+            'buckets': [
+              for (var hour = 0; hour < 24; hour++)
+                {'hour': hour, 'tokens': hour == 9 ? tokens : 0},
+            ],
+          };
+        part(data, 'range')
+          ..['from'] = window.from
+          ..['to'] = window.to
+          ..['days'] = 1;
+        part(data, 'totals')['tokens'] = tokens;
+        return data;
+      }
+
+      first.serve = (window) => reading(window, 104, 'Australia/Perth');
+      second.serve = (window) =>
+          reading(window, labTokens, zone)
+            ..['sourceErrors'] = [if (partial) 'codex'];
+      final app = await f.launch(
+        viewport: FeatureViewport.desktopTall,
+        overrides: [
+          usageNowProvider.overrideWithValue(() => now),
+          deviceTimeZoneResolverProvider.overrideWithValue(
+            () async => 'Australia/Perth',
+          ),
+        ],
+      );
+      Finder coverage(int count) =>
+          find.textContaining(en.serverReporting(count, 2));
+      await app.waitFor(coverage(2));
+      expect(find.text('309'), findsOneWidget);
+      expect(find.textContaining('09:00 · 309'), findsOneWidget);
+      await app.tap(find.byTooltip(en.serverNextHour));
+      expect(find.textContaining('10:00 · 0'), findsOneWidget);
+      expect(first.windows.last, (from: '2026-09-02', to: '2026-09-02'));
+      expect(second.windows.last, first.windows.last);
+      await app.tapKey('server-usage-${other.id}');
+      expect(find.text(en.usageByAgent), findsOneWidget);
+      expect(find.text(en.serverSwitchTo('Lab')), findsOneWidget);
+      expect(app.activeServer?.baseUri, studio.baseUri);
+      await app.tap(find.text(en.close));
+
+      partial = true;
+      final delayed = lab.hold('GET', '/api/tokdash/report');
+      Finder inDetails(String value) => find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(value),
+      );
+      try {
+        await app.tapKey('server-usage-refresh');
+        await app.waitFor(coverage(1));
+        await app.tapKey('server-usage-${other.id}');
+        expect(inDetails(en.workspaceLoading), findsOneWidget);
+      } finally {
+        delayed.release();
+      }
+      await app.waitFor(inDetails(en.serverPartial));
+      expect(inDetails('205'), findsOneWidget);
+      await app.tap(find.text(en.close));
+      expect(coverage(1), findsOneWidget);
+      expect(find.text('309'), findsNothing);
+
+      partial = false;
+      zone = 'Europe/London';
+      await app.tapKey('server-usage-refresh');
+      await app.waitFor(find.textContaining(en.serverUsageWindow));
+      expect(coverage(1), findsOneWidget);
+      zone = 'Australia/Perth';
+      second.cachedAt = now
+          .subtract(const Duration(minutes: 5))
+          .millisecondsSinceEpoch;
+      await app.tapKey('server-usage-refresh');
+      await app.waitFor(find.text(en.serverUsageExpired));
+      expect(coverage(1), findsOneWidget);
+
+      second.cachedAt = now.millisecondsSinceEpoch;
+      labTokens = 0;
+      await app.tapKey('server-usage-refresh');
+      await app.waitFor(coverage(2));
+      expect(find.text('104'), findsWidgets);
+      lab.reachable = false;
+      await app.tapKey('server-usage-refresh');
+      await app.waitFor(find.text(en.serverUnreachable));
+      expect(coverage(1), findsOneWidget);
+      final before = second.windows.length;
+      await app.tapKey('usage-scope-current');
+      await app.waitFor(find.textContaining(en.serverReporting(1, 1)));
+      expect(second.windows, hasLength(before));
+      expect(app.activeServer?.baseUri, studio.baseUri);
+    },
+  );
 
   featureTest('a usage report is read, stepped through and varied', (f) async {
     final studio = f.network.add('http://studio.test:7734');

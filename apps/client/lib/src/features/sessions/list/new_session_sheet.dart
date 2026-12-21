@@ -5,6 +5,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/errors/localized_user_facing_error.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/schedules/controller/schedule_controller.dart';
 import 'package:cosyncing_client/src/features/schedules/model/schedule_timing.dart';
@@ -562,6 +563,24 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
               l10n.newSessionTitle,
               style: Theme.of(context).textTheme.titleLarge,
             ),
+            if (ref.watch(activeBrokerProfileProvider) case final destination?)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(
+                  children: [
+                    ServerIcon(destination, size: 16),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        destination.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (widget.initialDirectory.trim().isNotEmpty) ...[
               const SizedBox(height: 8),
               SelectableText(

@@ -346,7 +346,7 @@ class _WorkspaceFrameState extends ConsumerState<WorkspaceFrame>
 
   void _showOverview() {
     _closeDrawer();
-    ref.read(workspaceOverviewVisibleProvider.notifier).state = true;
+    ref.read(openSessionsControllerProvider.notifier).showOverview();
     _goSessions();
   }
 

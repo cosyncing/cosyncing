@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/features/broker_profiles/controller/broker_
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_credential.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/connection/view/broker_addresses_page.dart';
@@ -291,11 +292,17 @@ class _ProfileRow extends ConsumerWidget {
     );
     final details = Row(
       children: [
-        StrokeIcon(
-          StrokeGlyph.monitor,
-          color: isActive ? tokens.textPrimary : tokens.textTertiary,
+        IconButton(
+          key: Key('server-icons-${profile.id}'),
+          tooltip: l10n.serverIcons,
+          style: iconStyle,
+          onPressed: () => showServerIcons(context, profile),
+          icon: ServerIcon(
+            profile,
+            color: isActive ? tokens.textPrimary : tokens.textTertiary,
+          ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 4),
         Expanded(
           child: _ProfileAddressLink(
             onTap: () => Navigator.of(context).push<void>(

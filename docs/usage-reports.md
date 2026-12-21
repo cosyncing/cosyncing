@@ -4,6 +4,49 @@ Usage reports summarize the local history read by Tokdash. They include tools
 that are not managed by cosyncing; project attribution may cover fewer sources
 than the period totals. Project names are available only to the broker owner.
 
+## Compare servers in Overview
+
+With two or more saved servers, **All live servers** shows today’s tokens,
+agent time, cost and messages. **This server** narrows the comparison.
+Open a server row for exact values and a breakdown by agent. Only the
+separate switch button changes your workspace. Quota, running sessions,
+requests for input and unread completions stay with the named server.
+
+The reporting count includes a server with measured zero usage. An
+unreachable server, an incomplete reading, an unsupported runtime or a
+report at least five minutes old contributes nothing to the totals. A dash
+means the value is unknown. A partial report can still show its subtotal.
+When any contributing report lacks agent time, the combined time is hidden.
+Agent time adds up across concurrent work.
+
+The date and time zone must match today on this device. A broker can
+expand a short time-zone name when it matches the local Tokdash host.
+Older servers may send an ambiguous abbreviation. Inspect those reports
+separately. The hourly chart requires all 24 buckets from each contributor.
+Tap a bar or use the arrow buttons to inspect an hour.
+
+Multiple verified access profiles for the same machine count once, using
+the first eligible reading in saved order. Distinct servers with mirrored
+logs can still double-count work. Refresh requests fresh readings from the
+servers, which may answer from their usage caches.
+
+## Find a session on another server
+
+The sidebar starts on **This server**. Select **All servers** to search
+the last seven days by server, project or session and filter by status.
+Each server starts with two recent sessions. Expand the list to see more.
+Other servers are read on demand. Refresh to check for changes. Opening
+a remote session checks the server and session before switching.
+
+**Return to** keeps one previous server available for up to five minutes
+while the app is in the foreground. This retains a bounded roster and may
+listen for roster changes. It ends on another switch, suspension, memory
+pressure or loss of access. Tabs and drafts remain saved separately.
+
+Open **Server icons** in the switcher or tap an icon in **Settings → Servers**
+to change the local icon, even when a server is offline. **Use default**
+resets just that server. Removing a server clears its icon.
+
 ## What cost means
 
 Cost is the API list-price equivalent calculated by Tokdash from its usage
