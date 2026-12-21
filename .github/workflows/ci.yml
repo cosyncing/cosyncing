@@ -204,7 +204,9 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -213,6 +215,27 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun run client:build:harmonyos check
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        if: github.event_name == 'pull_request'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up the review-only HarmonyOS SDK
+        if: github.event_name == 'pull_request'
+        run: bash scripts/client/install-deveco.sh --review
+      - name: Compile and inspect the unsigned ARM64 client
+        if: github.event_name == 'pull_request'
+        run: bun run client:build:harmonyos app
+      - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: harmonyos-review-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            output/harmonyos/dist/*.app
+            output/harmonyos/dist/*.hap
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
   apple:
     name: ${{ matrix.target }} build

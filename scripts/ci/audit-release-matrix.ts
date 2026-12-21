@@ -120,8 +120,24 @@ try {
   const androidRehearsal = object(clientJobs['android-rehearsal'], 'Android rehearsal');
   const harmony = object(clientJobs.harmonyos, 'HarmonyOS store build');
   requireThat(harmony.if === pushOnly && harmony.environment === 'client-release-candidate'
+    && !JSON.stringify(harmony).includes('--review')
+    && steps(harmony).some(step => step.run === 'bash scripts/client/install-deveco.sh'
+      && object(step.env, 'protected DevEco URL').DEVECO_COMMAND_LINE_TOOLS_URL === '${{ secrets.DEVECO_COMMAND_LINE_TOOLS_URL }}')
     && steps(harmony).some(step => String(step.run).includes('bun run client:build:harmonyos app')),
     'HarmonyOS store inputs require a protected tag build');
+  const ci = readWorkflow(resolve(ROOT, '.github/workflows/ci.yml'));
+  const review = object(object(ci.jobs, 'CI jobs').harmonyos, 'HarmonyOS review');
+  requireThat(!review.environment && !JSON.stringify(review).includes('secrets.')
+    && review['runs-on'] === 'ubuntu-24.04'
+    && JSON.stringify(review.permissions) === '{"contents":"read"}'
+    && steps(review).some(step => String(step.uses).startsWith('actions/checkout@')
+      && object(step.with, 'review checkout')['persist-credentials'] === false)
+    && steps(review).some(step => step.run === 'bun run client:build:harmonyos check'),
+    'HarmonyOS PR verification must use the shared client on a read-only hosted runner');
+  for (const command of ['bash scripts/client/install-deveco.sh --review', 'bun run client:build:harmonyos app']) {
+    requireThat(steps(review).some(step => step.run === command && step.if === "github.event_name == 'pull_request'"
+      && !step['continue-on-error']), 'Require the unsigned HarmonyOS build on pull requests');
+  }
   const harmonyRehearsal = object(clientJobs['harmonyos-rehearsal'], 'HarmonyOS rehearsal');
   requireThat(harmonyRehearsal.needs === 'source' && harmonyRehearsal.if === dispatchOnly
     && object(harmonyRehearsal.permissions, 'HarmonyOS rehearsal permissions').contents === 'read'

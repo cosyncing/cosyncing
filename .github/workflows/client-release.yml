@@ -193,14 +193,7 @@ jobs:
           DEVECO_COMMAND_LINE_TOOLS_URL: ${{ secrets.DEVECO_COMMAND_LINE_TOOLS_URL }}
         run: bash scripts/client/install-deveco.sh
       - name: Build and inspect the unsigned ARM64 bundle
-        run: |
-          set -euo pipefail
-          bun run client:build:harmonyos app
-          unzip -p output/harmonyos/dist/*.app '*.hap' > "$RUNNER_TEMP/entry.hap"
-          unzip -Z1 "$RUNNER_TEMP/entry.hap" > "$RUNNER_TEMP/entry-files"
-          for lib in app flutter sqlite3 pdfium; do
-            grep -Fx "libs/arm64-v8a/lib$lib.so" "$RUNNER_TEMP/entry-files"
-          done
+        run: bun run client:build:harmonyos app
       # Store submission has a separate signing boundary. An unsigned .app
       # cannot be included in the public GitHub download set.
       - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4

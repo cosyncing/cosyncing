@@ -3,8 +3,9 @@
 The ARM64 phone and tablet target uses the same `apps/client/lib` entry,
 Riverpod state, localizations, broker protocol and Drift migrations as the
 other Flutter clients. It has a native Stage application in `apps/client/ohos`.
-The initial compatibility target is HarmonyOS 5.0.5, API 17. Treat it as
-provisional until verified on a signed build.
+The [pinned Flutter OHOS release](https://gitcode.com/CPF-Flutter/flutter_flutter/tree/0a858529a99121a450dc6f8b221c57f84f300bb8/release-notes)
+requires HarmonyOS 26.0.0 for compilation and runtime. Use that version or
+later for device testing. Signed device acceptance is still pending.
 
 ## Working on a feature
 
@@ -32,11 +33,11 @@ An existing checkout of that exact CPF revision can be selected with
 | `bun run client:build:harmonyos check` | Analyze staged Dart sources and exercise credentials, keyboard, sending and updates on the host. Required for non-documentation PRs. |
 | `bun run client:build:harmonyos project` | Prepare the full project for DevEco Studio and signed device tests. |
 | `bun run client:build:harmonyos hap` | Build an unsigned release HAP for signing and device installation. |
-| `bun run client:build:harmonyos app` | Build an unsigned release APP for the store signing process. |
+| `bun run client:build:harmonyos app` | Build an unsigned release APP, inspect its contents and extract its entry HAP. |
 
 The last three commands require [Huawei's tools](https://developer.huawei.com/consumer/cn/download/command-line-tools-for-hmos).
-Use a current SDK with the Push Kit token update API available at compile
-time. Set `DEVECO_SDK_HOME` to the SDK root containing `default/openharmony`.
+Use Command Line Tools 26.0.0, JDK 21 and Python 3 for package inspection.
+Set `DEVECO_SDK_HOME` to the SDK root containing `default/openharmony`.
 Put Node, ohpm, hvigorw and hdc on PATH and configure the repositories per
 [Huawei's command line instructions](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/ide-hmos-command-line-building-app/).
 The script prints the staged client directory under `output/harmonyos`.
@@ -51,6 +52,23 @@ Unsigned outputs are in `output/harmonyos/dist`. See [client distribution](../re
 AppGallery handles updates. The app checks at launch, on resume after 15
 minutes and on manual refresh. Only the user's update action opens the
 system dialog.
+
+## Pull request verification
+
+Each non-documentation PR runs the host checks and compiles the full shared
+client with the native entry module on a fresh GitHub-hosted Linux runner.
+The review job uses a [community copy of Command Line Tools 26.0.0.851](https://gitcode.com/rustzhang/harmonyos-sdk/tree/73941bbcbc9783fca65761de79dad738987dff12)
+at a fixed Git revision. It has read-only repository access, no signing
+inputs and no shared SDK cache. The build checks the bundle ID and version,
+ArkTS bytecode, and the ARM64 binaries for the client, Flutter, SQLite and
+PDFium. The unsigned APP and its entry HAP are retained as a
+`harmonyos-review-unsigned` artifact for three days for inspection only.
+Never sign or distribute these review artifacts. Build again with Huawei's
+tools for device testing and release.
+
+The PDFium plugin currently ships an ARM64 library only. An x86-64 emulator
+cannot exercise the complete app. Use an ARM64 phone and tablet for the
+acceptance checklist below.
 
 ## Remote wake
 

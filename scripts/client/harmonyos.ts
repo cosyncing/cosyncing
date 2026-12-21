@@ -60,8 +60,8 @@ checkout(sdk, "CPF-Flutter/flutter_flutter", sdkRevision, sdkTag);
 const stage = mkdtempSync(join(output, "stage-"));
 const client = join(stage, "apps/client");
 mkdirSync(client, { recursive: true });
-// An OHOS project makes even pub get invoke Hvigor. Secret-free PR jobs
-// compile the Dart application with CPF without requiring the proprietary SDK.
+// An OHOS project makes even pub get invoke Hvigor. Run the host checks
+// independently of the native SDK and its package repositories.
 for (const part of ["lib", "assets", "test", "integration_test", "l10n.yaml", "analysis_options.yaml",
   ...(nativeBuild ? ["ohos"] : []), "../../packages/dart", "../../contracts/generated/usage-report.sample.json"]) {
   cpSync(join("apps/client", part), join(client, part), {
@@ -157,6 +157,11 @@ if (mode === "check") {
   const dist = join(output, "dist");
   mkdirSync(dist, { recursive: true });
   const name = `cosyncing-${version[1]}-${versionCode}-harmonyos-arm64-unsigned.${mode}`;
-  copyFileSync(join(artifacts, files[0]), join(dist, name));
+  const packagePath = join(artifacts, files[0]);
+  run(["python3", "scripts/client/inspect-harmonyos.py", packagePath, version[1], String(versionCode)]);
+  copyFileSync(packagePath, join(dist, name));
+  if (mode === "app") {
+    copyFileSync(packagePath.replace(/\.app$/, ".hap"), join(dist, name.replace(/\.app$/, ".hap")));
+  }
   console.log("Created", join(dist, name));
 }

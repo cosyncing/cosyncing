@@ -24,7 +24,9 @@ of public CI.
 The same client tag also builds a separate unsigned ARM64 AppGallery bundle
 from the tagged client sources. The protected `client-release-candidate`
 environment needs a current `DEVECO_COMMAND_LINE_TOOLS_URL` for Huawei's Linux
-x64 CLI archive. Refresh it before tagging if the download URL expires.
+x64 Command Line Tools 26.0.0 archive. Refresh it before tagging if the
+download URL expires. Release jobs reject the PR-only SDK mirror and build
+from source without reusing PR artifacts.
 The workflow requires the package and its Flutter, SQLite and PDFium libraries
 before staging the GitHub candidate. A missing SDK or failed package blocks
 the whole tag build. Manual rehearsals exercise the isolated Flutter client

@@ -363,7 +363,7 @@ Dir.mktmpdir('cosyncing-release-matrix-') do |fixture|
   %w[valid missing-suite missing-shard overlap wrong-part wrong-name unguarded-signing unguarded-draft
      implicit-draft-status implicit-publish-status unchecked-draft-input unchecked-publish-input
      unguarded-publish publication-on-dispatch wrong-publication-dependency
-     missing-gate missing-harmonyos unguarded-harmonyos short-staging long-early-apk rehearsal-secrets write-rehearsal bun-literal missing-dispatch
+     missing-gate missing-harmonyos unguarded-harmonyos review-sdk-on-tag short-staging long-early-apk rehearsal-secrets write-rehearsal bun-literal missing-dispatch
      broker-cache broker-unguarded-signing flutter-drift].each do |scenario|
     workflow = Marshal.load(Marshal.dump(original))
     jobs = workflow.fetch('jobs')
@@ -389,6 +389,9 @@ Dir.mktmpdir('cosyncing-release-matrix-') do |fixture|
     when 'missing-gate' then jobs.fetch('stage-verified').fetch('needs').delete('gate')
     when 'missing-harmonyos' then jobs.fetch('stage-verified').fetch('needs').delete('harmonyos')
     when 'unguarded-harmonyos' then jobs.fetch('harmonyos').delete('if')
+    when 'review-sdk-on-tag'
+      installer = jobs.fetch('harmonyos').fetch('steps').find { |step| step['run'] == 'bash scripts/client/install-deveco.sh' }
+      installer['run'] += ' --review'
     when 'short-staging'
       jobs.fetch('stage-verified').fetch('steps').find { |step| step['uses'].to_s.start_with?('actions/upload-artifact@') }.fetch('with')['retention-days'] = 1
     when 'long-early-apk'
