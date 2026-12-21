@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:background_downloader/background_downloader.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/harmony_downloads.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_background_download.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -29,9 +31,7 @@ final class BackgroundDownloaderSessionFileDownloader
     if (kIsWeb) {
       return false;
     }
-    // Only iOS (URLSession background sessions) and Android (WorkManager)
-    // actually keep downloading while backgrounded. Everywhere else the caller
-    // falls through to the foreground resumable path unchanged.
+    // This plugin handles iOS and Android. HarmonyOS has its own request agent.
     return defaultTargetPlatform == TargetPlatform.iOS ||
         defaultTargetPlatform == TargetPlatform.android;
   }
@@ -173,6 +173,11 @@ final class BackgroundDownloaderSessionFileDownloader
 /// worker skips the coordinator and keeps the foreground resumable path.
 final sessionFileBackgroundDownloaderProvider =
     Provider<SessionFileBackgroundDownloader?>((ref) {
+      if (isHarmonyDevice) {
+        final downloads = HarmonyDownloads();
+        ref.onDispose(downloads.dispose);
+        return downloads;
+      }
       final engine = BackgroundDownloaderSessionFileDownloader();
       return engine.isSupported ? engine : null;
     });

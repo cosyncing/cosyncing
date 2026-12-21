@@ -23,6 +23,7 @@ import 'package:cosyncing_client/src/features/sessions/roster/session_roster_rev
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_window_controller.dart';
 import 'package:cosyncing_client/src/features/settings/controller/session_visibility_controller.dart';
 import 'package:cosyncing_client/src/platform/clock/app_clock.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -1363,10 +1364,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final group = widget.group;
-    final touch = switch (theme.platform) {
-      TargetPlatform.android || TargetPlatform.iOS => true,
-      _ => false,
-    };
+    final touch = isHandheld(theme.platform);
     final showNew = widget.onNew != null && !touch && (_hovered || _focused);
     final compact = WindowSizeClass.of(context) == WindowSizeClass.compact;
     final radius = BorderRadius.circular(tokens.radiusMd);

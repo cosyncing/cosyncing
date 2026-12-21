@@ -18,6 +18,7 @@ import 'package:cosyncing_client/src/features/sessions/detail/session_detail_sta
 import 'package:cosyncing_client/src/features/sessions/detail/session_notification_hooks.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -270,7 +271,7 @@ class SessionArtifactSaveQueue {
     Completer<void>? done;
     var started = false;
     try {
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      if (usesDocumentExport) {
         final previous = _tail;
         done = Completer<void>();
         _tail = done.future;
@@ -485,8 +486,7 @@ class SessionArtifactTransferWorker {
           attemptedCache = cached;
           final receipt = await fileService.exportCachedArtifact(
             cached,
-            suggestedName:
-                !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+            suggestedName: usesDocumentExport
                 ? _originalExportName(current)
                 : null,
             cancellationToken: token,
@@ -519,8 +519,7 @@ class SessionArtifactTransferWorker {
               cachedFile: cached,
             );
           }
-          final savedName =
-              !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          final savedName = usesDocumentExport
               ? receipt.displayName
               : cached.fileName;
           final message = 'Saved $savedName';

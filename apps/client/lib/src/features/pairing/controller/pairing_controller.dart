@@ -16,11 +16,14 @@ import 'package:cosyncing_client/src/features/connection/data/broker_route_store
 import 'package:cosyncing_client/src/features/connection/model/broker_routes.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/pairing/data/secure_storage_preflight.dart';
 import 'package:cosyncing_client/src/features/pairing/data/transport_pairing_accept_service.dart';
 import 'package:cosyncing_client/src/features/pairing/data/transport_pairing_store.dart';
 import 'package:cosyncing_client/src/features/pairing/model/pairing_payload.dart';
 import 'package:cosyncing_client/src/features/pairing/model/transport_qr_payload.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/credential_backend.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Runtime state for pairing payload import actions.
@@ -319,6 +322,12 @@ class PairingController extends Notifier<PairingControllerState> {
     state = PairingControllerState(isBusy: true);
 
     try {
+      // Check device storage before consuming a one-use pairing offer.
+      if (isHarmonyDevice) {
+        await verifySecureStorage(
+          backend: ref.read(deviceCredentialBackendProvider),
+        );
+      }
       final identity = await crypto.PairingCrypto.generateIdentityKeyPair();
       final exchange = await crypto.PairingCrypto.generateExchangeKeyPair();
       final localPeerId = _newPeerId();

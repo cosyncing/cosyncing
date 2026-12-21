@@ -1,3 +1,4 @@
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/speech/speech_capabilities.dart';
 import 'package:cosyncing_client/src/platform/speech/speech_input.dart';
 import 'package:cosyncing_client/src/platform/speech/speech_input_state.dart';
@@ -19,7 +20,7 @@ import 'package:flutter/foundation.dart';
 /// ([isSecureContext] must be `true`); an insecure origin returns
 /// [UnavailableSpeechInput] without constructing the adapter.
 ///
-/// **Native whitelist:** when [isWeb] is `false`, only Android, iOS, macOS,
+/// **Native whitelist:** when [isWeb] is `false`, only Android, iOS, HarmonyOS, macOS,
 /// and Windows are supported. Linux, Fuchsia, and any other target return
 /// [UnavailableSpeechInput] without calling [createSupportedAdapter].
 /// (Windows ASR is beta and documented as such; it is included in the
@@ -53,10 +54,8 @@ SpeechInput createSpeechInputForPlatform({
     }
   }
 
-  // Native: only Android, iOS, macOS, and Windows are supported by
-  // speech_to_text. Linux, Fuchsia, and other targets degrade honestly.
-  if (platform == TargetPlatform.android ||
-      platform == TargetPlatform.iOS ||
+  // The HarmonyOS build supplies its own speech_to_text implementation.
+  if (isHandheld(platform) ||
       platform == TargetPlatform.macOS ||
       platform == TargetPlatform.windows) {
     try {

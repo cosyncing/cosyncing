@@ -33,6 +33,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifac
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer_worker.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
+import 'package:cosyncing_client/src/features/sessions/attachments/harmony_attachment_input.dart';
 import 'package:cosyncing_client/src/features/sessions/attachments/session_attachment_clipboard.dart';
 import 'package:cosyncing_client/src/features/sessions/attachments/session_attachment_intake.dart';
 import 'package:cosyncing_client/src/features/sessions/attachments/session_attachment_picker.dart';
@@ -102,6 +103,7 @@ import 'package:cosyncing_client/src/features/voice/view/read_aloud_action.dart'
 import 'package:cosyncing_client/src/features/voice/view/voice_input_panel.dart';
 import 'package:cosyncing_client/src/formatting/file_size.dart';
 import 'package:cosyncing_client/src/platform/clock/app_clock.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/speech/speech_input_state.dart';
 import 'package:cosyncing_client/src/platform/speech/speech_output_state.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_hold.dart';

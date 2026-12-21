@@ -22,6 +22,8 @@
 //     await app.tapKey('…');                        // product verbs
 //     expect(studio.requestsTo('/api/sessions'), isNotEmpty);
 //   });
+import 'package:broker_client_flutter/broker_client_flutter.dart'
+    show FlutterSecureStorageBrokerCredentialBackend;
 import 'package:cosyncing_client/src/app/app.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/app/shortcuts/app_shortcuts.dart';
@@ -40,6 +42,8 @@ import 'package:cosyncing_client/src/features/storage/data/device_storage_provid
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:cosyncing_client/src/platform/clock/app_clock.dart';
 import 'package:cosyncing_client/src/platform/connection/broker_network_changes.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/credential_backend.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/update/stable_release_manifest.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
 import 'package:dio/dio.dart';
@@ -244,6 +248,12 @@ class FeatureContext {
     final container = _container = ProviderContainer(
       overrides: [
         appDatabaseProvider.overrideWithValue(storage.database),
+        // The host exercises the OHOS Flutter platform with this fixture's
+        // credential store. The device smoke test exercises Asset Store.
+        if (isHarmonyDevice)
+          deviceCredentialBackendProvider.overrideWithValue(
+            FlutterSecureStorageBrokerCredentialBackend(),
+          ),
         brokerHttpTransportProvider.overrideWithValue(network.transport),
         sessionSocketAdapterFactoryProvider.overrideWithValue(
           network.socketFactory,

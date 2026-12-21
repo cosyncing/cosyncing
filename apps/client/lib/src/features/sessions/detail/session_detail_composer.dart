@@ -1264,6 +1264,7 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
   bool get _sendUsesControl {
     final platform = Theme.of(context).platform;
     return kIsWeb ||
+        isHarmonyPlatform(platform) ||
         platform == TargetPlatform.windows ||
         platform == TargetPlatform.linux;
   }
@@ -1347,10 +1348,7 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final platform = theme.platform;
-    final touch =
-        platform == TargetPlatform.android ||
-        platform == TargetPlatform.iOS ||
-        platform == TargetPlatform.fuchsia;
+    final touch = isHandheld(platform) || platform == TargetPlatform.fuchsia;
 
     final canAttach =
         widget.controlsEnabled &&
@@ -1620,6 +1618,7 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
                           onKeyEvent: _onComposerKey,
                           child: TextField(
                             key: const Key('session-detail-prompt-input'),
+                            contextMenuBuilder: _composerMenu,
                             groupId: widget.focusNode,
                             controller: widget.controller,
                             focusNode: widget.focusNode,

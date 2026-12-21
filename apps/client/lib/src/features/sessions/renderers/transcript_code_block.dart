@@ -56,10 +56,7 @@ class _MonospaceDetailSection extends StatelessWidget {
       );
     }
     final platform = theme.platform;
-    final headerExtent =
-        platform == TargetPlatform.android || platform == TargetPlatform.iOS
-        ? 40.0
-        : 32.0;
+    final headerExtent = isHandheld(platform) ? 40.0 : 32.0;
     final baseStyle = theme.textTheme.bodySmall?.copyWith(
       color: tokens.textPrimary,
       fontFamily: 'monospace',

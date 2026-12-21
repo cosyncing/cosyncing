@@ -222,7 +222,7 @@ def workflow_contract_errors(source, heavy_jobs)
 end
 
 workflow_cases = {
-  '.github/workflows/ci.yml' => %w[policy suite linux-android apple windows windows-broker],
+  '.github/workflows/ci.yml' => %w[policy suite linux-android harmonyos apple windows windows-broker],
   '.github/workflows/broker-release-gate.yml' => %w[native-package broker-web-pair]
 }
 workflow_cases.each do |path, heavy_jobs|
@@ -363,7 +363,7 @@ Dir.mktmpdir('cosyncing-release-matrix-') do |fixture|
   %w[valid missing-suite missing-shard overlap wrong-part wrong-name unguarded-signing unguarded-draft
      implicit-draft-status implicit-publish-status unchecked-draft-input unchecked-publish-input
      unguarded-publish publication-on-dispatch wrong-publication-dependency
-     missing-gate short-staging long-early-apk rehearsal-secrets write-rehearsal bun-literal missing-dispatch
+     missing-gate missing-harmonyos unguarded-harmonyos short-staging long-early-apk rehearsal-secrets write-rehearsal bun-literal missing-dispatch
      broker-cache broker-unguarded-signing flutter-drift].each do |scenario|
     workflow = Marshal.load(Marshal.dump(original))
     jobs = workflow.fetch('jobs')
@@ -387,6 +387,8 @@ Dir.mktmpdir('cosyncing-release-matrix-') do |fixture|
       jobs.fetch('publish-candidate')['if'] = "${{ !cancelled() && needs.prepare-draft.result == 'success' }}"
     when 'wrong-publication-dependency' then jobs.fetch('publish-candidate')['needs'] = 'source'
     when 'missing-gate' then jobs.fetch('stage-verified').fetch('needs').delete('gate')
+    when 'missing-harmonyos' then jobs.fetch('stage-verified').fetch('needs').delete('harmonyos')
+    when 'unguarded-harmonyos' then jobs.fetch('harmonyos').delete('if')
     when 'short-staging'
       jobs.fetch('stage-verified').fetch('steps').find { |step| step['uses'].to_s.start_with?('actions/upload-artifact@') }.fetch('with')['retention-days'] = 1
     when 'long-early-apk'

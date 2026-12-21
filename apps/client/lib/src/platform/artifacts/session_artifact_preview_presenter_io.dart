@@ -10,6 +10,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifac
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
 import 'package:cosyncing_client/src/features/storage/data/device_file_registry.dart';
 import 'package:cosyncing_client/src/features/storage/data/managed_file_access.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path;
@@ -54,7 +55,10 @@ Future<SessionArtifactPreviewPresentationResult> showSessionArtifactPreview(
         uriLauncher: launcher,
       );
     }
-    if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+    if (isHarmonyDevice ||
+        Platform.isAndroid ||
+        Platform.isIOS ||
+        Platform.isMacOS) {
       final text = await _readCompleteHtml(File(artifact.cachedFilePath));
       if (!context.mounted) {
         return const SessionArtifactPreviewPresentationResult.unsupported();

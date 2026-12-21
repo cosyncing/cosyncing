@@ -904,12 +904,8 @@ class _DiffViewState extends State<_DiffView> {
     AppLocalizations l10n,
   ) {
     // 40dp tap target on touch platforms; a compact 28dp control on desktop.
-    final touch = switch (theme.platform) {
-      TargetPlatform.android ||
-      TargetPlatform.iOS ||
-      TargetPlatform.fuchsia => true,
-      _ => false,
-    };
+    final touch =
+        isHandheld(theme.platform) || theme.platform == TargetPlatform.fuchsia;
     final side = touch ? 40.0 : 28.0;
     return Container(
       color: tokens.surface2,

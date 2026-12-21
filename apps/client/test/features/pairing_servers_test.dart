@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' show PointerDeviceKind, SemanticsAction;
 
 // F01 — Pairing, the connection gate, and saved servers.
@@ -12,6 +13,7 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:broker_crypto/broker_crypto.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/data/secure_credential_store.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
 import 'package:cosyncing_client/src/features/connection/controller/broker_route_coordinator.dart';
@@ -22,6 +24,7 @@ import 'package:cosyncing_client/src/features/connection/model/broker_routes.dar
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/pairing/controller/installer_pairing_handoff_controller.dart';
+import 'package:cosyncing_client/src/features/pairing/data/secure_storage_preflight.dart';
 import 'package:cosyncing_client/src/features/pairing/data/transport_pairing_store.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_store.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
@@ -30,8 +33,11 @@ import 'package:cosyncing_client/src/features/sessions/sessions.dart';
 import 'package:cosyncing_client/src/features/settings/view/broker_devices_settings_page.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/credential_backend_io.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
+import 'package:cryptography/cryptography.dart'
+    show SecretBoxAuthenticationError, SecretKey;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
@@ -54,6 +60,60 @@ final AppLocalizations zh = lookupAppLocalizations(const Locale('zh'));
 const _addressField = Key('connection-server-address-field');
 
 void main() {
+  test('HarmonyOS pairing, tokens and proxies survive restart and fail closed '
+      'when the device key or ciphertext changes', () async {
+    final directory = await Directory.systemTemp.createTemp('cosyncing-vault-');
+    addTearDown(() => directory.delete(recursive: true));
+    var key = SecretKey(List<int>.filled(32, 7));
+    var creations = 0;
+    HarmonyCredentialBackend restart() => HarmonyCredentialBackend(
+      directory: () async => directory,
+      loadKey: ({required bool create}) async {
+        if (create) creations++;
+        return key;
+      },
+    );
+    final backend = restart();
+    await verifySecureStorage(backend: backend);
+    final token = 'secret-token-' * 512;
+    final pairing = jsonEncode({'privateKey': '配对' * 1024});
+    await Future.wait([
+      SecureCredentialStore(backend: backend).writeBrokerToken('one', token),
+      backend.write('transport:one', pairing),
+      backend.write('proxy:one', 'proxy-password'),
+    ]);
+    final restored = restart();
+    expect(
+      await SecureCredentialStore(backend: restored).readBrokerToken('one'),
+      token,
+    );
+    expect(await restored.read('transport:one'), pairing);
+    await restored.delete('proxy:one');
+    expect(await restart().read('proxy:one'), isNull);
+    final file = directory.listSync().whereType<File>().single;
+    final bytes = await file.readAsBytes();
+    expect(
+      utf8.decode(bytes, allowMalformed: true),
+      isNot(contains('secret-token')),
+    );
+    final original = key;
+    key = SecretKey(List<int>.filled(32, 9));
+    await expectLater(
+      restored.write('proxy:two', 'other'),
+      throwsA(isA<SecretBoxAuthenticationError>()),
+    );
+    expect(await file.readAsBytes(), orderedEquals(bytes));
+    key = original;
+    expect(await restored.read('transport:one'), pairing);
+    bytes[bytes.length ~/ 2] ^= 1;
+    await file.writeAsBytes(bytes);
+    await expectLater(
+      restart().read('transport:one'),
+      throwsA(isA<SecretBoxAuthenticationError>()),
+    );
+    expect(creations, 1);
+  });
+
   featureTest(
     'proxy profiles recover secret publication, retain required bindings and '
     'block a removed profile without Direct fallback',

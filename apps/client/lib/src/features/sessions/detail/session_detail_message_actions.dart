@@ -819,9 +819,7 @@ class _QuestionNumber extends StatelessWidget {
 
 double _transcriptActionTargetExtent(BuildContext context) {
   final platform = Theme.of(context).platform;
-  return platform == TargetPlatform.android || platform == TargetPlatform.iOS
-      ? 40
-      : 32;
+  return isHandheld(platform) ? 40 : 32;
 }
 
 ButtonStyle _transcriptActionButtonStyle(BuildContext context) {

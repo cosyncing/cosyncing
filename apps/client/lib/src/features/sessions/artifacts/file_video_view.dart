@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_media_source.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -29,11 +30,8 @@ class _VideoViewState extends State<_VideoView> with WidgetsBindingObserver {
       widget.source.uri != null || widget.source.bytes != null;
   bool get _embedded =>
       kIsWeb ||
-      const {
-        TargetPlatform.android,
-        TargetPlatform.iOS,
-        TargetPlatform.macOS,
-      }.contains(defaultTargetPlatform);
+      isHandheld(defaultTargetPlatform) ||
+      defaultTargetPlatform == TargetPlatform.macOS;
   @override
   void initState() {
     super.initState();

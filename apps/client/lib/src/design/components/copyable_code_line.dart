@@ -1,4 +1,5 @@
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -59,10 +60,7 @@ class CopyableCodeLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final theme = Theme.of(context);
-    final targetSize = switch (theme.platform) {
-      TargetPlatform.android || TargetPlatform.iOS => 40.0,
-      _ => 32.0,
-    };
+    final targetSize = isHandheld(theme.platform) ? 40.0 : 32.0;
 
     return Container(
       width: double.infinity,

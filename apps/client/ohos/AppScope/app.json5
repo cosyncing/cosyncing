@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "com.cosyncing.client",
+    "vendor": "cosyncing",
+    "versionCode": 1000041,
+    "versionName": "0.12.1",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name"
+  }
+}

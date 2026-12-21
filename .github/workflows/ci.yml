@@ -199,6 +199,21 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
+  harmonyos:
+    name: HarmonyOS client with Flutter OHOS
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun run client:build:harmonyos check
+
   apple:
     name: ${{ matrix.target }} build
     needs: changes
@@ -301,7 +316,7 @@ jobs:
   required:
     name: CI required
     if: ${{ always() }}
-    needs: [changes, policy, suite, linux-android, apple, windows, windows-broker]
+    needs: [changes, policy, suite, linux-android, harmonyos, apple, windows, windows-broker]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -31,6 +31,7 @@
     "client:build:web": "bun run scripts/client/build-web.ts",
     "client:build:desktop": "bun run scripts/client/build-desktop.ts",
     "client:build:android": "bun run scripts/client/build-android.ts",
+    "client:build:harmonyos": "bun run scripts/client/harmonyos.ts",
     "client:check": "bun run scripts/client/check.ts",
     "test:desktop-build-command": "bun run scripts/client/tests/test-desktop-build-command.ts",
     "test:client-release-policy": "bun run scripts/client/tests/test-client-release-policy.ts",

@@ -7,12 +7,13 @@ import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profi
 import 'package:cosyncing_client/src/features/connection/model/broker_route_context.dart';
 import 'package:cosyncing_client/src/features/connection/model/broker_routes.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/credential_backend.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Device-local secure namespace, independent of broker and pairing secrets.
 final proxyCredentialBackendProvider = Provider<SecureBrokerCredentialBackend>(
-  (ref) => FlutterSecureStorageBrokerCredentialBackend(),
+  (ref) => ref.watch(deviceCredentialBackendProvider),
 );
 
 /// Checks all recovery journals in one database round trip. Empty journals do

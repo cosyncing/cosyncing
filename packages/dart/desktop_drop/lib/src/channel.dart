@@ -100,8 +100,8 @@ class DesktopDrop {
   Future<void> _handleMethodChannel(MethodCall call) async {
     switch (call.method) {
       case "entered":
-        final position = (call.arguments as List).cast<double>();
-        _offset = Offset(position[0], position[1]);
+        final position = (call.arguments as List).cast<num>();
+        _offset = Offset(position[0].toDouble(), position[1].toDouble());
         _notifyEvent(DropEnterEvent(location: _offset!));
         break;
       case "updated":
@@ -111,8 +111,8 @@ class DesktopDrop {
           _notifyEvent(DropEnterEvent(location: _offset!));
           return;
         }
-        final position = (call.arguments as List).cast<double>();
-        _offset = Offset(position[0], position[1]);
+        final position = (call.arguments as List).cast<num>();
+        _offset = Offset(position[0].toDouble(), position[1].toDouble());
         _notifyEvent(DropUpdateEvent(location: _offset!));
         break;
       case "exited":
@@ -163,21 +163,24 @@ class DesktopDrop {
         final text = (call.arguments as List<dynamic>)[0] as String;
         final offset = ((call.arguments as List<dynamic>)[1] as List<dynamic>)
             .cast<double>();
-        final paths = const LineSplitter().convert(text).map((e) {
-          try {
-            final uri = Uri.tryParse(e);
-            if (uri == null) {
+        final paths = const LineSplitter()
+            .convert(text)
+            .map((e) {
+              try {
+                final uri = Uri.tryParse(e);
+                if (uri == null) {
+                  return '';
+                }
+                if (uri.scheme == 'file') {
+                  return uri.toFilePath();
+                }
+                return e;
+              } catch (error, stacktrace) {
+                debugPrint('failed to parse linux path: $error $stacktrace');
+              }
               return '';
-            }
-            if (uri.scheme == 'file') {
-              return uri.toFilePath();
-            }
-            return e;
-          } catch (error, stacktrace) {
-            debugPrint('failed to parse linux path: $error $stacktrace');
-          }
-          return '';
-        }).where((e) => e.isNotEmpty);
+            })
+            .where((e) => e.isNotEmpty);
         _notifyEvent(
           DropDoneEvent(
             location: Offset(offset[0], offset[1]),
