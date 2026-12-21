@@ -338,7 +338,10 @@ final class _SeededSessionViewportRegistry extends SessionViewportRegistry {
       candidate == key ? _generation : null;
 
   @override
-  void synchronize(Set<SessionViewportKey> keys) {}
+  void synchronize(
+    Set<SessionViewportKey> keys, {
+    Map<SessionViewportKey, SessionViewportRecord> restore = const {},
+  }) {}
 
   @override
   void capture({

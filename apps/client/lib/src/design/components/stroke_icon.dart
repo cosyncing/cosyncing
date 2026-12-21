@@ -40,6 +40,51 @@ enum StrokeGlyph {
   /// Server/machine.
   monitor,
 
+  /// Laptop server icon.
+  laptop,
+
+  /// Rack server icon.
+  server,
+
+  /// Cloud server icon.
+  cloud,
+
+  /// Home server icon.
+  home,
+
+  /// Office server icon.
+  office,
+
+  /// Globe server icon.
+  globe,
+
+  /// Raspberry server icon.
+  raspberry,
+
+  /// Terminal server icon.
+  terminal,
+
+  /// Chip server icon.
+  chip,
+
+  /// Rocket server icon.
+  rocket,
+
+  /// Star server icon.
+  star,
+
+  /// Tower server icon.
+  tower,
+
+  /// GPU server icon.
+  gpu,
+
+  /// Router server icon.
+  router,
+
+  /// Pi board server icon.
+  board,
+
   /// Settings.
   settings,
 
@@ -146,6 +191,51 @@ const Map<StrokeGlyph, List<String>> _outlines = {
   StrokeGlyph.chevronDown: ['m7 10 5 5 5-5'],
   StrokeGlyph.chat: [
     'M21 15a3 3 0 0 1-3 3H8l-5 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3z',
+  ],
+  StrokeGlyph.laptop: [
+    'M4 16V6q0-2 2-2h12q2 0 2 2v10 M2 16h20l-1 3q-.3 1-2 1H5q-1.7 0-2-1Z',
+  ],
+  StrokeGlyph.server: [
+    'M5 3h14q2 0 2 2v4q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Z M5 13h14q2 0 2 2v4q0 2-2 2H5q-2 0-2-2v-4q0-2 2-2Z M7 7h.5M7 17h.5M14 7h3M14 17h3',
+  ],
+  StrokeGlyph.cloud: [
+    'M6 19a4.5 4.5 0 0 1-.7-8.9 6.7 6.7 0 0 1 13.2-.8A4.9 4.9 0 0 1 17 19Z',
+  ],
+  StrokeGlyph.home: [
+    'M2 11l10-9 10 9M4.5 9v10q0 2 2 2H10v-7h4v7h3.5q2 0 2-2V9',
+  ],
+  StrokeGlyph.office: [
+    'M3 21h18M5 21V5q0-2 2-2h10q2 0 2 2v16M9 7h1m4 0h1M9 11h1m4 0h1M10 21v-6h4v6',
+  ],
+  StrokeGlyph.globe: [
+    'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20Z',
+  ],
+  StrokeGlyph.raspberry: [
+    'M12 7Q6 7 5 2q6 0 7 5 1-5 7-5-1 5-7 5Z M12 7Q5 6 5 11q-3 3 1 6 0 3 3.5 3 2.5 4 5 0Q18 20 18 17q4-3 1-6 0-5-7-4Z M5 11q2-1 4 1 3-4 6 0 2-2 4-1 M6 17q1-2 3-1 3 3 6 0 2-1 3 1 M9 12q-1.5 2 0 4 M15 12q1.5 2 0 4',
+  ],
+  StrokeGlyph.terminal: [
+    'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2 M7 9l3 3-3 3M13 15h4',
+  ],
+  StrokeGlyph.chip: [
+    'M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2Z M9 9h6v6H9Z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
+  ],
+  StrokeGlyph.rocket: [
+    'M7 12c3-6 7-10 15-10 0 8-4 12-10 15ZM10 7H6l-4 5h5m5 5v5l5-4v-4M7 17q-3-1-4 4 5-1 4-4ZM17 8.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0',
+  ],
+  StrokeGlyph.star: [
+    'M12 2l3.1 6.4 7 1-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-1Z',
+  ],
+  StrokeGlyph.tower: [
+    'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2Z M9 6h6M9 9h1 M15 15.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  ],
+  StrokeGlyph.gpu: [
+    'M1.5 4H4v16 M4 6h16q2 0 2 2v7q0 2-2 2H4 M8 17v3h8v-3 M11.5 11.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M19.5 11.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+  ],
+  StrokeGlyph.router: [
+    'M4 14h16q2 0 2 2v3q0 2-2 2H4q-2 0-2-2v-3q0-2 2-2Z M5 14V8m14 6V8 M6 17.5h.2m3 0h.2M15 17.5h3 M7 5q5-4 10 0M9.5 8q2.5-2 5 0 M12 11h.01',
+  ],
+  StrokeGlyph.board: [
+    'M19 7V6q0-2-2-2H4Q2 4 2 6v12q0 2 2 2h13q2 0 2-2v-1 M16 7h6v10h-6ZM16 12h6M6 11h6v5H6ZM6 7.5h.2m3 0h.2m3 0h.2',
   ],
   StrokeGlyph.monitor: ['R3 3 18 13 2', 'M8 21h8m-4-5v5'],
   StrokeGlyph.settings: [
@@ -308,12 +398,12 @@ class _StrokeIconPainter extends CustomPainter {
 }
 
 /// Parses the SVG path-data subset the glyph outlines use: move, line,
-/// horizontal/vertical line, cubic, elliptical arc and close, absolute or
-/// relative, including implicit repeats.
+/// horizontal/vertical line, cubic, quadratic, elliptical arc and close,
+/// absolute or relative, including implicit repeats.
 @visibleForTesting
 Path parseStrokePath(String data) {
   final tokens = RegExp(
-    r'[MmLlHhVvAaCcZz]|-?(?:\d+\.?\d*|\.\d+)',
+    r'[MmLlHhVvAaCcQqZz]|-?(?:\d+\.?\d*|\.\d+)',
   ).allMatches(data).map((match) => match.group(0)!).toList();
   final path = Path();
   var index = 0;
@@ -365,6 +455,12 @@ Path parseStrokePath(String data) {
         if (relative) ny += y;
         path.lineTo(x, ny);
         y = ny;
+      case 'Q':
+        final cx = next() + (relative ? x : 0);
+        final cy = next() + (relative ? y : 0);
+        x = next() + (relative ? x : 0);
+        y = next() + (relative ? y : 0);
+        path.quadraticBezierTo(cx, cy, x, y);
       case 'C':
         final v = [for (var i = 0; i < 6; i++) next()];
         if (relative) {

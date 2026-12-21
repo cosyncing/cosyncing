@@ -12,6 +12,7 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:broker_crypto/broker_crypto.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
 import 'package:cosyncing_client/src/features/connection/controller/broker_route_coordinator.dart';
@@ -3355,6 +3356,140 @@ void main() {
         await app.tap(option(labUrl));
         expect(find.text(en.brokerProfileActivateFailed), findsOneWidget);
         expect(app.activeServer?.baseUri.toString(), studioUrl);
+      },
+    );
+
+    featureTest(
+      'a removed previous server is retired even with a cached profile list',
+      (f) async {
+        final studio = f.network.add(studioUrl)..addSession('one', 'Notes');
+        final lab = f.network.add(labUrl);
+        final saved = await f.storage.seedServer(studio, displayName: 'Studio');
+        await f.storage.seedServer(lab, displayName: 'Lab', active: false);
+        final app = await f.launch(viewport: FeatureViewport.desktopTall);
+        await app.waitFor(find.byKey(const Key('roster-scope-all')));
+        await app.tapKey('workspace-server-row');
+        await app.tapKey('workspace-server-option-$labUrl');
+        final back = find.byKey(const Key('workspace-quick-return'));
+        await app.waitFor(back);
+        await f.storage.profiles.delete(
+          id: saved.id,
+          incarnationId: saved.incarnationId,
+        );
+        await app.tap(back);
+        await app.waitForAbsent(back);
+        expect(app.activeServer?.id, labUrl);
+        expect(app.openTabKeys, isEmpty);
+      },
+    );
+
+    featureTest(
+      'new navigation cancels a pending cross-server session jump',
+      (f) async {
+        final studio = f.network.add(studioUrl);
+        final lab = f.network.add(labUrl)..addSession('target', 'Lab notes');
+        await f.storage.seedServer(studio, displayName: 'Studio');
+        await f.storage.seedServer(lab, displayName: 'Lab', active: false);
+        final app = await f.launch(viewport: FeatureViewport.desktopTall);
+        await app.waitFor(find.byKey(const Key('roster-scope-all')));
+        await app.tapKey('roster-scope-all');
+        await app.waitFor(find.text('Lab notes'));
+        final held = lab.hold('GET', '/api/sessions');
+        addTearDown(held.release);
+        await app.tap(find.text('Lab notes'));
+        await app.pumpUntil(() => held.arrivals > 0, reason: 'verifying Lab');
+        await app.go(settingsRoute);
+        final location = app.location;
+        held.release();
+        await app.settle();
+        expect(app.location, location);
+        expect(app.activeServer?.id, studioUrl);
+        expect(app.openTabKeys, isEmpty);
+        expect(find.text(en.brokerProfileActivateFailed), findsNothing);
+      },
+    );
+
+    featureTest(
+      'a saved icon survives a restart and an all-server jump opens the '
+      'right copy of a shared session id with a time-limited return',
+      (f) async {
+        final studio = f.network.add(studioUrl)
+          ..addSession('same', 'Studio notes');
+        final lab = f.network.add(labUrl)..addSession('same', 'Lab notes');
+        await f.storage.seedServer(studio, displayName: 'Studio');
+        await f.storage.seedServer(lab, displayName: 'Lab', active: false);
+        var app = await f.launch(viewport: FeatureViewport.desktopTall);
+        await app.waitFor(find.byKey(const Key('roster-scope-all')));
+        await app.tapKey('workspace-server-row');
+        await app.tapKey('workspace-server-icons');
+        await app.tapKey('server-icon-profile-$labUrl');
+        await app.tapKey('server-icon-raspberry');
+        final berry = find.byWidgetPredicate(
+          (widget) =>
+              widget is StrokeIcon && widget.glyph == StrokeGlyph.raspberry,
+        );
+        await app.waitFor(
+          find.descendant(
+            of: find.byKey(const Key('server-icon-profile-$labUrl')),
+            matching: berry,
+          ),
+        );
+        expect(app.activeServer?.id, studioUrl);
+        app = await f.restart();
+        await app.tapKey('roster-scope-all');
+        await app.waitFor(
+          find.descendant(
+            of: find.byKey(const Key('server-group-$labUrl')),
+            matching: berry,
+          ),
+        );
+        await app.enterText(
+          find.byKey(const Key('server-roster-search')),
+          'lab not',
+        );
+        await app.waitFor(find.text('Lab notes'));
+        expect(find.text('Studio notes'), findsNothing);
+        expect(app.activeServer?.id, studioUrl);
+        // The snapshot is not permission to switch or open the same id here.
+        lab.reachable = false;
+        await app.tap(find.text('Lab notes'));
+        await app.waitFor(find.text(en.brokerProfileActivateFailed));
+        expect(app.activeServer?.id, studioUrl);
+        expect(app.openTabKeys, isEmpty);
+        lab.reachable = true;
+        await app.tap(
+          find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.text(en.retry),
+          ),
+        );
+        await app.pumpUntil(
+          () =>
+              app.activeServer?.id == labUrl &&
+              app.openTabKeys.contains('codex/same'),
+          reason: 'Lab tab opened on Lab',
+        );
+        await app.waitFor(
+          find.descendant(
+            of: find.byKey(const Key('workspace-session-destination')),
+            matching: berry,
+          ),
+        );
+        expect(find.text(en.serverReturnTo('Studio')), findsOneWidget);
+        await app.tapKey('workspace-quick-return');
+        await app.pumpUntil(
+          () => app.activeServer?.id == studioUrl && app.openTabKeys.isEmpty,
+          reason: 'Studio did not receive a Lab tab',
+        );
+        expect(find.text(en.serverReturnTo('Lab')), findsOneWidget);
+        expect(find.text(en.serverReturnTo('Studio')), findsNothing);
+        await app.tapKey('roster-scope-current');
+        f.tester.view.physicalSize = const Size(1100, 360);
+        await app.settle();
+        await app.reveal(find.byKey(const Key('workspace-quick-return')));
+        await app.tester.pump(const Duration(minutes: 5));
+        expect(find.byKey(const Key('workspace-quick-return')), findsNothing);
+        expect(app.activeServer?.id, studioUrl);
       },
     );
 

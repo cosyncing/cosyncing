@@ -3,6 +3,7 @@ import 'package:cosyncing_client/src/features/broker_profiles/data/broker_profil
 import 'package:cosyncing_client/src/features/broker_profiles/data/broker_profile_mutation_gate.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/broker_profile_repository.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/credential_store.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/data/server_reads.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/url_normalizer.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
@@ -47,7 +48,7 @@ class BrokerProfileManagerException implements Exception {
   String toString() => message;
 }
 
-/// Handles profile selection, edits, and deletion without broker probing.
+/// Handles profile selection, edits, deletion and checked workspace jumps.
 ///
 /// Keeps all side effects in the provider layer:
 /// - `activeBrokerProfileProvider` updates active profile in-memory state.
@@ -69,6 +70,48 @@ class BrokerProfileManagerController {
   BrokerProfileMutationGate get _mutationGate =>
       ref.read(brokerProfileMutationGateProvider);
 
+  int _switchIntent = 0;
+
+  /// A shortcut from a read-only surface must still refer to the same server
+  /// and session. Verify before leaving the current workspace, then recheck
+  /// identity inside the serialized selection. Ordinary manual selection can
+  /// still open an offline server.
+  Future<bool> switchToAvailable(
+    BrokerProfile target, {
+    ({String tool, String id})? session,
+    bool Function()? stillWanted,
+  }) async {
+    final intent = ++_switchIntent;
+    final origin = RosterSource.of(ref.read(activeBrokerProfileProvider));
+    final destination = RosterSource.ofProfile(target);
+    bool current() =>
+        intent == _switchIntent &&
+        (stillWanted?.call() ?? true) &&
+        RosterSource.of(ref.read(activeBrokerProfileProvider)) == origin;
+    if (origin == destination) return current();
+    try {
+      final verified = await verifyServerTarget(
+        ref,
+        target,
+        current: current,
+        session: session,
+      );
+      if (!verified || !current()) return false;
+      await _select(
+        target.id,
+        expectedProfile: target,
+        admit: (saved) =>
+            current() &&
+            RosterSource.ofProfile(saved) == destination &&
+            saved.credentialKey == target.credentialKey,
+      );
+      return intent == _switchIntent &&
+          RosterSource.of(ref.read(activeBrokerProfileProvider)) == destination;
+    } on Object {
+      return false;
+    }
+  }
+
   /// Sets [profileId] as active without probing broker connectivity.
   ///
   /// Throws [BrokerProfileManagerException] if the profile id cannot be
@@ -76,6 +119,15 @@ class BrokerProfileManagerController {
   Future<void> setActiveProfile(
     String profileId, {
     BrokerProfile? expectedProfile,
+  }) async {
+    _switchIntent++;
+    await _select(profileId, expectedProfile: expectedProfile);
+  }
+
+  Future<void> _select(
+    String profileId, {
+    BrokerProfile? expectedProfile,
+    bool Function(BrokerProfile)? admit,
   }) async {
     // Selecting a saved server is a newer user intent than any direct-connect
     // health probe still in flight on the retained Connection screen.
@@ -90,6 +142,7 @@ class BrokerProfileManagerController {
           'device. Pick another server, or add it again.',
         );
       }
+      if (admit != null && !admit(profile)) return;
       await ref
           .read(activeBrokerProfileStoreProvider)
           .setActiveProfileId(profile.id);

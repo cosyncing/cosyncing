@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/features/sessions/detail/session_detail_ret
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_notification_hooks.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/list/quick_return.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/session_viewport_registry.dart';
@@ -51,6 +52,11 @@ class _OpenSessionSyncSupervisorState
   final Set<SessionDetailKey> _watchedRetirements = {};
   final Queue<_AttachAdmission> _attachQueue = Queue<_AttachAdmission>();
   RosterSource? _source;
+
+  // A return keeps only message anchors. All detail leases and membership
+  // generations still retire as soon as the source changes.
+  Map<SessionViewportKey, SessionViewportRecord> _previousAnchors = const {};
+  Map<SessionViewportKey, SessionViewportRecord> _returnAnchors = const {};
   Set<SessionDetailKey> _visibleKeys = const {};
   int _runningAttaches = 0;
   int _admissionEpoch = 0;
@@ -102,6 +108,11 @@ class _OpenSessionSyncSupervisorState
           _adoptSource(next);
         },
       )
+      ..listen(quickReturnProvider, (_, next) {
+        if (next != null) return;
+        _previousAnchors = const {};
+        _returnAnchors = const {};
+      })
       ..watch(openSessionsControllerProvider)
       ..watch(visibleAttentionSessionsProvider);
     _scheduleReconcile();
@@ -229,7 +240,14 @@ class _OpenSessionSyncSupervisorState
     };
     ref
         .read(sessionViewportRegistryProvider.notifier)
-        .synchronize(viewportKeys);
+        .synchronize(
+          viewportKeys,
+          restore: ref.read(quickReturnProvider.notifier).returning == source
+              ? _returnAnchors
+              : const {},
+        );
+    _returnAnchors = const {};
+    if (ref.read(quickReturnProvider) == null) _previousAnchors = const {};
 
     if (_isBackgroundLifecycle(lifecycle)) {
       _enterLifecycleSuspension();
@@ -258,6 +276,10 @@ class _OpenSessionSyncSupervisorState
   /// not one post-frame callback later.
   void _adoptSource(RosterSource? source) {
     if (_source == source) return;
+    _returnAnchors = _previousAnchors;
+    _previousAnchors = _source == null || source == null
+        ? const {}
+        : ref.read(sessionViewportRegistryProvider);
     _source = source;
     _latestOpen = null;
     if (!_sourceRetirementPending &&

@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// Resolves the device's current IANA time-zone identifier.
 typedef DeviceTimeZoneResolver = Future<String?> Function();
 
-/// Injectable resolver used only for repeating schedules.
+/// Device zone for repeating schedules and today's usage comparison.
 final deviceTimeZoneResolverProvider = Provider<DeviceTimeZoneResolver>((ref) {
   return readDeviceIanaTimeZone;
 });

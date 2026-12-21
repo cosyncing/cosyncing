@@ -8,6 +8,7 @@ import 'package:cosyncing_client/src/features/connection/provider/connection_pro
 import 'package:cosyncing_client/src/features/sessions/detail/session_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/list/broker_client_session_list_repository.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/list/quick_return.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_repository.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_visibility_metadata.dart';
@@ -135,7 +136,21 @@ class SessionListController extends Notifier<SessionListState> {
         final previousSource = RosterSource.of(previous);
         final nextSource = RosterSource.of(next);
         if (previousSource == nextSource) return;
+        final retained = previous == null
+            ? null
+            : ref
+                  .read(quickReturnProvider.notifier)
+                  .switchSource(
+                    previous: previous,
+                    next: next,
+                    roster: state,
+                    window: _queryWindow.queryValue,
+                  );
         _handleSourceChanged(nextSource);
+        if (retained != null) {
+          _snapshotReadSource = nextSource;
+          _snapshotRead = Future.value(retained);
+        }
         if (_started && previousSource != null && nextSource != null) {
           _loadSwitchedSource(nextSource);
         }

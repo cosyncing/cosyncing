@@ -81,6 +81,18 @@ final class ClosedSessionTabs {
 /// persists asynchronously. Closing a tab removes it from the working set,
 /// never from the broker.
 class OpenSessionsController extends AsyncNotifier<OpenSessionsState> {
+  int _navigationRevision = 0;
+
+  /// Changing tabs during a pending cross-server jump cancels that jump.
+  /// Restoring a saved working set is not a new navigation request.
+  int get navigationRevision => _navigationRevision;
+
+  /// Selects Overview without closing any tabs.
+  void showOverview() {
+    _navigationRevision++;
+    ref.read(workspaceOverviewVisibleProvider.notifier).state = true;
+  }
+
   /// Opens asked for before this controller had a broker source.
   ///
   /// A cold start resolves the URL before the active profile is loaded, so a
@@ -304,6 +316,7 @@ class OpenSessionsController extends AsyncNotifier<OpenSessionsState> {
   /// whatever status the caller actually has — so replacing it is what makes an
   /// unknown status expressible.
   void open(SessionRef entry) {
+    _navigationRevision++;
     ref.read(workspaceOverviewVisibleProvider.notifier).state = false;
     if (_sourceKey == null) {
       _deferredOpens
@@ -342,6 +355,7 @@ class OpenSessionsController extends AsyncNotifier<OpenSessionsState> {
 
   /// Activates an already-open session by [key]; a no-op if it is not open.
   void activate(String key) {
+    _navigationRevision++;
     ref.read(workspaceOverviewVisibleProvider.notifier).state = false;
     final current = _current;
     if (current.activeKey == key) {
@@ -374,6 +388,7 @@ class OpenSessionsController extends AsyncNotifier<OpenSessionsState> {
   /// session with nothing staged never awaits at all, so the tab still leaves
   /// the strip synchronously in that case.
   Future<void> close(String key) {
+    _navigationRevision++;
     final barrier = _draftDurabilityBarrier(key);
     if (barrier == null) {
       _closeNow(key);
@@ -451,6 +466,7 @@ class OpenSessionsController extends AsyncNotifier<OpenSessionsState> {
 
   /// Closes a fixed set, with the same draft/source fences as Close all.
   Future<ClosedSessionTabs?> closeSelected(Iterable<String> keys) async {
+    _navigationRevision++;
     if (state.isLoading || state.hasError) return null;
     final requested = keys.toSet();
     final original = _current;

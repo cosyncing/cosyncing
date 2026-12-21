@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/features/broker_profiles/controller/broker_
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_credential.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/connection/view/broker_addresses_page.dart';
@@ -221,6 +222,7 @@ class _ProfileListSection extends StatelessWidget {
       _ProfileRow(
         profile: profile,
         isActive: profile.id == activeProfileId,
+        multiple: profiles.length > 1,
         onActivate: () => onActivate(profile),
         onEdit: () => onEdit(profile),
         onDelete: () => onDelete(profile),
@@ -233,6 +235,7 @@ class _ProfileRow extends ConsumerWidget {
   const _ProfileRow({
     required this.profile,
     required this.isActive,
+    required this.multiple,
     required this.onActivate,
     required this.onEdit,
     required this.onDelete,
@@ -240,6 +243,7 @@ class _ProfileRow extends ConsumerWidget {
 
   final BrokerProfile profile;
   final bool isActive;
+  final bool multiple;
   final VoidCallback onActivate;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -289,13 +293,27 @@ class _ProfileRow extends ConsumerWidget {
         borderRadius: BorderRadius.circular(tokens.radiusMd),
       ),
     );
+    final icon = ServerIcon(
+      profile,
+      color: isActive ? tokens.textPrimary : tokens.textTertiary,
+    );
     final details = Row(
       children: [
-        StrokeIcon(
-          StrokeGlyph.monitor,
-          color: isActive ? tokens.textPrimary : tokens.textTertiary,
-        ),
-        const SizedBox(width: 12),
+        if (multiple) ...[
+          IconButton(
+            key: Key('server-icons-${profile.id}'),
+            tooltip: l10n.serverIcons,
+            style: iconStyle,
+            onPressed: () => showServerIcons(context, profile),
+            icon: icon,
+          ),
+          const SizedBox(width: 4),
+        ] else ...[
+          // Keep the address width on single-server phones. The same
+          // picker is available from the name field in Edit.
+          icon,
+          const SizedBox(width: 12),
+        ],
         Expanded(
           child: _ProfileAddressLink(
             onTap: () => Navigator.of(context).push<void>(
@@ -712,6 +730,11 @@ class _EditProfileDialogState extends ConsumerState<_EditProfileDialog> {
                 key: const Key('broker-profile-edit-display-name-field'),
                 decoration: InputDecoration(
                   labelText: l10n.brokerProfileDisplayName,
+                  prefixIcon: IconButton(
+                    tooltip: l10n.serverIcons,
+                    onPressed: () => showServerIcons(context, widget.profile),
+                    icon: ServerIcon(widget.profile),
+                  ),
                   border: const OutlineInputBorder(),
                 ),
                 textInputAction: TextInputAction.next,

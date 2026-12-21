@@ -7175,5 +7175,151 @@
   "sessionHistoryPromptLimit": "The search limit was reached. Continue looking for an earlier user message?",
   "sessionHistoryPromptFailed": "Could not load the previous user message.",
   "sessionHistoryPromptContinue": "Continue",
-  "sessionHistoryPromptRetry": "Retry"
+  "sessionHistoryPromptRetry": "Retry",
+  "serverIcons": "Server icons",
+  "@serverIcons": {
+    "description": "Multi-server workspace. Server icons"
+  },
+  "serverIconDefault": "Use default",
+  "@serverIconDefault": {
+    "description": "Multi-server workspace. Use default"
+  },
+  "serverScopeCurrent": "This server",
+  "@serverScopeCurrent": {
+    "description": "Multi-server workspace. This server"
+  },
+  "serverScopeLive": "All live servers",
+  "@serverScopeLive": {
+    "description": "Multi-server workspace. All live servers"
+  },
+  "serverScopeAll": "All servers",
+  "@serverScopeAll": {
+    "description": "Multi-server workspace. All servers"
+  },
+  "serverSessionsOn": "Sessions on {name}",
+  "@serverSessionsOn": {
+    "description": "Multi-server workspace. Sessions on {name}",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "serverReporting": "{count} of {total} reporting",
+  "@serverReporting": {
+    "description": "Multi-server workspace. {count} of {total} reporting",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "serverUsageOverlap": "Unverified servers may share usage records.",
+  "@serverUsageOverlap": {
+    "description": "Multi-server workspace. Unverified servers may share usage records."
+  },
+  "serverUsageExpired": "Freshness unverified",
+  "@serverUsageExpired": {
+    "description": "Multi-server workspace. Freshness unverified"
+  },
+  "serverUsageWindow": "Day or time zone mismatch",
+  "@serverUsageWindow": {
+    "description": "Multi-server workspace. Day or time zone mismatch"
+  },
+  "serverUsageDuplicate": "Counted under another profile",
+  "@serverUsageDuplicate": {
+    "description": "Multi-server workspace. Counted under another profile"
+  },
+  "serverHourTokens": "{hour} · {count} tokens",
+  "@serverHourTokens": {
+    "description": "Time and total tokens in the selected hour across contributing servers.",
+    "placeholders": {
+      "hour": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "serverUsageHours": "Hourly tokens",
+  "@serverUsageHours": {
+    "description": "Multi-server workspace. Hourly tokens"
+  },
+  "serverPreviousHour": "Previous hour",
+  "@serverPreviousHour": {
+    "description": "Multi-server workspace. Previous hour"
+  },
+  "serverNextHour": "Next hour",
+  "@serverNextHour": {
+    "description": "Multi-server workspace. Next hour"
+  },
+  "serverUnreachable": "Unreachable",
+  "@serverUnreachable": {
+    "description": "Multi-server workspace. Unreachable"
+  },
+  "serverPartial": "Partial",
+  "@serverPartial": {
+    "description": "Multi-server workspace. Partial"
+  },
+  "serverSwitchTo": "Switch to {name}",
+  "@serverSwitchTo": {
+    "description": "Multi-server workspace. Switch to {name}",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "serverReturnTo": "Return to {name}",
+  "@serverReturnTo": {
+    "description": "Multi-server workspace. Return to {name}",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "serverReturnRemaining": "Quick return · {time}",
+  "@serverReturnRemaining": {
+    "description": "Multi-server workspace. Quick return · {time}",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "serverRosterStale": "Out of date · Refresh",
+  "@serverRosterStale": {
+    "description": "Multi-server workspace. Out of date · Refresh"
+  },
+  "serverRosterSearch": "Server, project or session",
+  "@serverRosterSearch": {
+    "description": "Multi-server workspace. Server, project or session"
+  },
+  "serverShowMore": "Show {count} more",
+  "@serverShowMore": {
+    "description": "Multi-server workspace. Show {count} more",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "serverShowLess": "Show less",
+  "@serverShowLess": {
+    "description": "Multi-server workspace. Show less"
+  },
+  "serverIconLabel": "{icon, select, laptop{Laptop} monitor{Desktop} server{Server} cloud{Cloud} home{Home} office{Office} globe{Globe} raspberry{Raspberry} terminal{Terminal} chip{Chip} rocket{Rocket} star{Star} tower{Tower} gpu{GPU} router{Router} board{Pi board} other{Desktop}}",
+  "@serverIconLabel": {
+    "description": "Accessible label for a local server icon choice.",
+    "placeholders": {
+      "icon": {
+        "type": "String"
+      }
+    }
+  }
 }

@@ -48,6 +48,7 @@ final class BrokerProfileLocalDataPurge {
   /// Settings-table key prefixes followed directly by the RAW broker scope
   /// key (nothing after it).
   static const _rawScopeKvPrefixes = [
+    'workspace.serverIcon.v1:',
     'broker_identity:',
     'broker_hello:',
     'open_file_panes_v1:',

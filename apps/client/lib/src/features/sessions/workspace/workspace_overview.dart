@@ -5,6 +5,9 @@ import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_inbox_controller.dart';
 import 'package:cosyncing_client/src/features/attention/model/attention_inbox.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/view/add_server_sheet.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
@@ -15,6 +18,9 @@ import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_status_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/overview_quota.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/overview_server_usage.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/overview_usage_figures.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/workspace_server_switcher.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_format.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_period.dart';
@@ -238,12 +244,38 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
     final showCompletions = _filter == _OverviewFilter.completions;
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final theme = Theme.of(context);
-    final machine = _QuietLink(
+    final multiple = ref.watch(savedServersProvider).length > 1;
+    Widget machineButton(VoidCallback onTap) => TextButton(
       key: const Key('workspace-overview-machine'),
-      glyph: StrokeGlyph.monitor,
-      label: profile?.displayName ?? l10n.workspaceNoMachine,
-      onTap: () => context.go(brokerDevicesSettingsRoute),
+      onPressed: onTap,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ServerIcon(profile, size: 16),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              profile?.displayName ?? l10n.workspaceNoMachine,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (multiple) ...[
+            const SizedBox(width: 4),
+            const StrokeIcon(StrokeGlyph.chevronDown, size: 16),
+          ],
+        ],
+      ),
     );
+    void manage() => context.go(brokerDevicesSettingsRoute);
+    final machine = multiple
+        ? WorkspaceServerSwitcher(
+            activeSubtitle: null,
+            onAddServer: () => showAddServerChoices(context),
+            onManageServers: manage,
+            builder: (_, toggle) => machineButton(toggle),
+          )
+        : machineButton(manage);
     final filterLabels = {
       _OverviewFilter.working: l10n.workspaceRunning,
       _OverviewFilter.input: l10n.workspaceWaiting,
@@ -312,6 +344,16 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                 ],
               ),
               const SizedBox(height: 40),
+              if (multiple) ...[
+                const OverviewServerUsage(),
+                const SizedBox(height: 32),
+                _Heading(
+                  l10n.serverSessionsOn(
+                    profile?.displayName ?? l10n.workspaceNoMachine,
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               // The counts' hover fill reaches past the column so their text
               // stays aligned with the heading above.
               LayoutBuilder(
@@ -394,8 +436,10 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
               if (response?.complete == false)
                 _Note(text: l10n.workspacePartialRoster),
               const SizedBox(height: 32),
-              const _TodayUsage(),
-              const SizedBox(height: 32),
+              if (!multiple) ...[
+                const _TodayUsage(),
+                const SizedBox(height: 32),
+              ],
               const OverviewQuota(),
               const SizedBox(height: 36),
               Row(
@@ -864,48 +908,26 @@ class _TodayUsage extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 24),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final columns = constraints.maxWidth < 720 ? 2 : 4;
-            final width = (constraints.maxWidth - (columns - 1) * 16) / columns;
-            final metrics = [
-              (l10n.workspaceTimeShort, runtimeValue),
-              (l10n.usageTokensLabel, tokenValue),
-              (
-                l10n.workspaceCostUsd,
-                available
-                    ? formatUsageCost(
-                        report.totals.cost,
-                        locale: locale,
-                        compact: true,
-                      )
-                    : '—',
-              ),
-              (
-                l10n.usageStatMessages,
-                available
-                    ? formatCompactCount(report.totals.requests, locale: locale)
-                    : '—',
-              ),
-            ];
-            return Wrap(
-              spacing: 16,
-              runSpacing: 20,
-              children: [
-                for (final metric in metrics)
-                  SizedBox(
-                    width: width,
-                    child: _Figure(
-                      label: metric.$1,
-                      value: metric.$2,
-                      note: '',
-                      fontSize: columns == 2 ? 28 : 32,
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
+        OverviewUsageFigures([
+          (l10n.workspaceTimeShort, runtimeValue),
+          (l10n.usageTokensLabel, tokenValue),
+          (
+            l10n.workspaceCostUsd,
+            available
+                ? formatUsageCost(
+                    report.totals.cost,
+                    locale: locale,
+                    compact: true,
+                  )
+                : '—',
+          ),
+          (
+            l10n.usageStatMessages,
+            available
+                ? formatCompactCount(report.totals.requests, locale: locale)
+                : '—',
+          ),
+        ]),
         if (!available)
           _Note(
             text: reading.isLoading
@@ -923,51 +945,6 @@ class _TodayUsage extends ConsumerWidget {
       ],
     );
   }
-}
-
-class _Figure extends StatelessWidget {
-  const _Figure({
-    required this.label,
-    required this.value,
-    required this.note,
-    this.fontSize = 32,
-  });
-  final String label;
-  final String value;
-  final String note;
-  final double fontSize;
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        label,
-        style: Theme.of(
-          context,
-        ).textTheme.labelMedium?.copyWith(color: context.tokens.textSecondary),
-      ),
-      const SizedBox(height: 8),
-      Text(
-        value,
-        style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-          fontSize: fontSize,
-          fontWeight: FontWeight.w400,
-          letterSpacing: -1,
-          height: 1.25,
-          color: context.tokens.textPrimary,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
-      if (note.isNotEmpty) const SizedBox(height: 8),
-      if (note.isNotEmpty)
-        Text(
-          note,
-          style: Theme.of(
-            context,
-          ).textTheme.labelSmall?.copyWith(color: context.tokens.textTertiary),
-        ),
-    ],
-  );
 }
 
 class _Note extends StatelessWidget {
