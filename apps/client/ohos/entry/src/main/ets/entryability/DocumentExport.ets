@@ -26,7 +26,11 @@ export class DocumentExport implements MethodCallHandler {
     }
     const source = call.argument('sourcePath') as string;
     const name = call.argument('suggestedName') as string;
-    if (this.active !== undefined || !source.startsWith(this.context.cacheDir + '/') ||
+    if (this.active !== undefined) {
+      result.error('busy', 'A document picker is already open', null);
+      return;
+    }
+    if (!source.startsWith(this.context.cacheDir + '/') ||
       source.includes('/../') || !name || name.includes('/') || name.includes('\\')) {
       result.error('invalid_export', 'Cannot export this file', null);
       return;

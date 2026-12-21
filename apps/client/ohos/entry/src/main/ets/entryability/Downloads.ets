@@ -3,6 +3,11 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import request from '@ohos.request';
 import { MethodCall, MethodCallHandler, MethodChannel, MethodResult } from '@ohos/flutter_ohos';
 
+interface DownloadExtras {
+  cosyncingId: string;
+  stagingName: string;
+}
+
 function status(state: request.agent.State): string {
   switch (state) {
     case request.agent.State.INITIALIZED:
@@ -95,7 +100,7 @@ export class Downloads implements MethodCallHandler {
     });
     const dir = this.context.cacheDir + '/cosyncing_client_artifacts';
     if (!await fs.access(dir)) await fs.mkdir(dir, true);
-    const extras: Record<string, string> = { cosyncingId: id, stagingName: name };
+    const extras: DownloadExtras = { cosyncingId: id, stagingName: name };
     const task = await request.agent.create(this.context, {
       action: request.agent.Action.DOWNLOAD,
       mode: request.agent.Mode.BACKGROUND,
@@ -112,20 +117,20 @@ export class Downloads implements MethodCallHandler {
     try {
       this.attach(id, file, task);
       await task.start();
-    } catch (error) {
+    } catch {
       this.detach(id);
       this.ids.delete(id);
       await request.agent.remove(task.tid);
-      throw error;
+      throw new Error('Cannot start the download');
     }
   }
 
   private async read(tid: string): Promise<Map<string, Object> | null> {
     const info = await request.agent.show(tid);
-    const extras = info.extras as Record<string, string>;
-    if (!extras || !extras['cosyncingId']) return null;
-    const id = extras['cosyncingId'];
-    const file = this.path(extras['stagingName']);
+    const extras = info.extras as DownloadExtras;
+    if (!extras || !extras.cosyncingId) return null;
+    const id = extras.cosyncingId;
+    const file = this.path(extras.stagingName);
     this.ids.set(id, tid);
     const current = status(info.progress.state);
     if (current === 'complete' || current === 'canceled' || current === 'failed') {
@@ -141,6 +146,10 @@ export class Downloads implements MethodCallHandler {
 
   async onMethodCall(call: MethodCall, result: MethodResult): Promise<void> {
     try {
+      if (call.method === 'isAvailable') {
+        result.success(canIUse('SystemCapability.Request.FileTransferAgent'));
+        return;
+      }
       if (call.method === 'enqueue') {
         await this.enqueue(call);
         result.success(true);

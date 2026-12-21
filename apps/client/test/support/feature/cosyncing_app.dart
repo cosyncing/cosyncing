@@ -294,9 +294,10 @@ class FeatureContext {
         ),
         brokerNetworkChangesProvider.overrideWithValue(const Stream.empty()),
         localStorageFileBackendProvider.overrideWithValue(StorageFiles()),
-        // Widget tests have no OS process; scenarios that exercise native
-        // downloads install a process-shaped single-subscription fake instead.
-        sessionFileBackgroundDownloaderProvider.overrideWithValue(null),
+        // The HarmonyOS capability probe handles a missing native channel.
+        // Other targets use a fake process for native transfer scenarios.
+        if (!isHarmonyDevice)
+          sessionFileBackgroundDownloaderProvider.overrideWithValue(null),
         ...overrides,
       ],
     );

@@ -8,6 +8,17 @@ final class HarmonyDownloads implements SessionFileBackgroundDownloader {
   static const _channel = MethodChannel('com.cosyncing.client/downloads');
   final _events = StreamController<BackgroundDownloadRecord>.broadcast();
 
+  /// Some HarmonyOS devices lack the system file transfer agent.
+  static Future<bool> isAvailable() async {
+    try {
+      return await _channel.invokeMethod<bool>('isAvailable') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   @override
   bool get isSupported => true;
 

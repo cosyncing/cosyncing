@@ -167,6 +167,10 @@ final class BackgroundDownloaderSessionFileDownloader
       expectedFileSize > 0 ? expectedFileSize : null;
 }
 
+final _harmonyTransfersAvailable = FutureProvider<bool>(
+  (ref) => HarmonyDownloads.isAvailable(),
+);
+
 /// App provider for the native background download engine.
 ///
 /// Returns `null` on platforms that do not truly background downloads so the
@@ -174,6 +178,10 @@ final class BackgroundDownloaderSessionFileDownloader
 final sessionFileBackgroundDownloaderProvider =
     Provider<SessionFileBackgroundDownloader?>((ref) {
       if (isHarmonyDevice) {
+        // Keep the resumable foreground path until the device confirms support.
+        if (ref.watch(_harmonyTransfersAvailable).asData?.value != true) {
+          return null;
+        }
         final downloads = HarmonyDownloads();
         ref.onDispose(downloads.dispose);
         return downloads;

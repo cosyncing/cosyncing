@@ -15,6 +15,7 @@ import 'package:cosyncing_client/src/features/sessions/detail/session_detail_sta
 import 'package:cosyncing_client/src/features/storage/data/local_storage_file_backend.dart';
 import 'package:cosyncing_client/src/features/storage/data/managed_file_access.dart';
 import 'package:cosyncing_client/src/features/transfers/view/cached_transfer_actions.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -969,8 +970,20 @@ void main() {
     );
   }
 
+  for (final platform in [
+    TargetPlatform.android,
+    ...TargetPlatform.values.where(isHarmonyPlatform),
+  ]) {
+    _foregroundDownload(platform);
+  }
+}
+
+void _foregroundDownload(TargetPlatform platform) {
+  final harmony = isHarmonyPlatform(platform);
   featureTest(
-    'Android foreground workspace download explains deferred saving',
+    harmony
+        ? 'HarmonyOS without a file transfer agent downloads in the foreground and saves later'
+        : 'Android foreground workspace download explains deferred saving',
     (f) async {
       final directory = Directory.systemTemp.createTempSync(
         'foreground-workspace-',
@@ -982,8 +995,21 @@ void main() {
         directory.deleteSync(recursive: true);
       });
       final save = FakeAndroidSaveAs()
-        ..error = PlatformException(code: 'no_activity')
+        ..error = PlatformException(code: harmony ? 'busy' : 'no_activity')
         ..install();
+      if (harmony) {
+        const channel = MethodChannel('com.cosyncing.client/downloads');
+        final messenger = f.tester.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(channel, (call) async {
+            expect(call.method, 'isAvailable');
+            return false;
+          });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        save.response = <String, dynamic>{
+          'uri': 'file://docs/Download/report.md',
+          'displayName': 'report.md',
+        };
+      }
       final broker = f.network.add('http://studio.test:7734')
         ..addSession('s1', 'File download');
       broker.files['/api/sessions/codex/s1/fs/download'] =
@@ -996,7 +1022,6 @@ void main() {
       final app = await f.launch(
         viewport: FeatureViewport.phone,
         overrides: [
-          sessionFileBackgroundDownloaderProvider.overrideWithValue(null),
           sessionFileBrowserRepositoryProvider.overrideWith(
             (ref) async => _DownloadWorkspace(),
           ),
@@ -1039,8 +1064,14 @@ void main() {
             _row(app, transfer.id)?.status ==
             SessionArtifactTransferStatus.completed,
       );
+      if (harmony) {
+        expect(
+          _row(app, transfer.id)?.exportedPath,
+          'file://docs/Download/report.md',
+        );
+      }
     },
-    platform: TargetPlatform.android,
+    platform: platform,
   );
 }
 

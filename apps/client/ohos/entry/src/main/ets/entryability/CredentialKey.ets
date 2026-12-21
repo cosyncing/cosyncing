@@ -24,7 +24,7 @@ export async function credentialKey(candidate: Object | null | undefined): Promi
     return await readKey();
   } catch (error) {
     if ((error as BusinessError).code !== 24000002) {
-      throw error;
+      throw new Error('Cannot read the credential key');
     }
   }
   // Existing vaults never supply a candidate. Losing the device key must
@@ -41,7 +41,7 @@ export async function credentialKey(candidate: Object | null | undefined): Promi
     await asset.add(attributes);
   } catch (error) {
     if ((error as BusinessError).code !== 24000003) {
-      throw error;
+      throw new Error('Cannot store the credential key');
     }
   }
   return readKey();
