@@ -11,7 +11,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TokdashReportCache, tokdashRecapUrl } from '../../src/installation/tokdash-report.ts';
+import { fetchTokdashReport, TokdashReportCache, tokdashRecapUrl } from '../../src/installation/tokdash-report.ts';
 import { TokdashReportService } from '../../src/installation/tokdash-report-service.ts';
 import {
   TOKDASH_REPORT_STORE_MAX_AGE_MS,
@@ -39,6 +39,33 @@ test('only an owner gets the configured Tokdash recap destination', () => {
   for (const raw of [undefined, 'file:///tmp/x', 'http://remote', 'https://a:b@host', base + '?token=x', base + '#secret']) {
     expect(tokdashRecapUrl(raw, true)).toBeUndefined();
   }
+});
+
+test('a cached Tokdash answer still confirms the bounds of its day', async () => {
+  const local = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
+  const window = { from: '2026-09-20', to: '2026-09-20' };
+  const day = {
+    start: new Date(2026, 8, 20).getTime(),
+    end: new Date(2026, 8, 21).getTime(),
+  };
+  const read = async (ageSeconds: number, statedAge?: number) => {
+    const upstream = (async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === '/api/version') return Response.json(versionFixture());
+      if (pathname === '/api/usage') return Response.json(usageFixture());
+      if (pathname === '/api/active-time') return Response.json(activeTimeFixture());
+      return Response.json(insightsFixture({
+        timestamp: local(Date.now() - ageSeconds * 1000),
+        ...(statedAge === undefined ? {} : { response_cache: { status: 'hit', age_seconds: statedAge } }),
+      }));
+    }) as typeof fetch;
+    return (await fetchTokdashReport('http://127.0.0.1:9876', window, { fetch: upstream })).day;
+  };
+  expect(await read(0)).toEqual(day);
+  expect(await read(400, 400)).toEqual(day);
+  // Another zone's wall clock is not explained by the stated age.
+  expect(await read(3600, 400)).toBeUndefined();
+  expect(await read(400)).toBeUndefined();
 });
 
 /** A service over a scripted Tokdash, a store file of its own, and a clock the test moves. */

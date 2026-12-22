@@ -8,7 +8,7 @@ class ServerScopeSelector extends StatelessWidget {
   const ServerScopeSelector({
     required this.all,
     required this.onChanged,
-    this.usage = false,
+    this.compact = false,
     super.key,
   });
 
@@ -18,15 +18,82 @@ class ServerScopeSelector extends StatelessWidget {
   /// Switch just this section to the requested scope.
   final ValueChanged<bool> onChanged;
 
-  /// Usage is limited to reporting servers.
-  final bool usage;
+  /// Overview's page header form, only as wide as its labels.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final l = AppLocalizations.of(context);
     final radius = BorderRadius.circular(tokens.radiusMd);
-    final scope = usage ? 'usage' : 'roster';
+    final scope = compact ? 'usage' : 'roster';
+    if (compact) {
+      final touch = switch (Theme.of(context).platform) {
+        TargetPlatform.android ||
+        TargetPlatform.iOS ||
+        TargetPlatform.fuchsia => true,
+        _ => false,
+      };
+      // The track is slimmer than the touch target around it.
+      final inset = EdgeInsets.symmetric(vertical: touch ? 4 : 0);
+      return Material(
+        type: MaterialType.transparency,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Padding(
+                padding: inset,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: tokens.surface2,
+                    borderRadius: radius,
+                  ),
+                ),
+              ),
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final value in [false, true])
+                  Semantics(
+                    selected: all == value,
+                    button: true,
+                    child: InkWell(
+                      key: Key('$scope-scope-${value ? 'all' : 'current'}'),
+                      borderRadius: radius,
+                      onTap: () => onChanged(value),
+                      child: Padding(
+                        padding: inset,
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: value == all ? tokens.accentSurface : null,
+                            borderRadius: radius,
+                          ),
+                          child: Center(
+                            widthFactor: 1,
+                            heightFactor: 1,
+                            child: Text(
+                              value ? l.serverScopeAll : l.serverScopeCurrent,
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(
+                                    color: value == all
+                                        ? tokens.textPrimary
+                                        : tokens.textSecondary,
+                                  ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
     return Material(
       color: tokens.surface2,
       borderRadius: radius,
@@ -56,11 +123,7 @@ class ServerScopeSelector extends StatelessWidget {
                         vertical: 4,
                       ),
                       child: Text(
-                        !value
-                            ? l.serverScopeCurrent
-                            : usage
-                            ? l.serverScopeLive
-                            : l.serverScopeAll,
+                        value ? l.serverScopeAll : l.serverScopeCurrent,
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(
                               color: value == all

@@ -7185,10 +7185,6 @@
   "@serverScopeCurrent": {
     "description": "Multi-server workspace. This server"
   },
-  "serverScopeLive": "All live servers",
-  "@serverScopeLive": {
-    "description": "Multi-server workspace. All live servers"
-  },
   "serverScopeAll": "All servers",
   "@serverScopeAll": {
     "description": "Multi-server workspace. All servers"
@@ -7222,9 +7218,9 @@
   "@serverUsageExpired": {
     "description": "Multi-server workspace. Freshness unverified"
   },
-  "serverUsageWindow": "Day or time zone mismatch",
+  "serverUsageWindow": "Different day",
   "@serverUsageWindow": {
-    "description": "Multi-server workspace. Day or time zone mismatch"
+    "description": "Status of a server whose usage report covers another date."
   },
   "serverUsageDuplicate": "Counted under another profile",
   "@serverUsageDuplicate": {
@@ -7264,7 +7260,7 @@
   },
   "serverRosterNoneReachable": "No saved server can be reached right now.",
   "@serverRosterNoneReachable": {
-    "description": "All-servers roster when every server is left out because none answered."
+    "description": "All servers, in the roster and in Overview, when every server is left out because none answered."
   },
   "serverNameAndIcon": "Name and icon",
   "@serverNameAndIcon": {
