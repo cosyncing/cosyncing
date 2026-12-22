@@ -10,6 +10,7 @@
  *
  *   claude --version                  `<version> (Claude Code)` (or `versionOutput`)
  *   claude agents --json              the `agents` array from the config (live status overlay)
+ *   claude -p --no-session-persistence …  the model list: one `initialize` request, no session
  *   claude -p --resume <uuid> …       the Drive child: stream-json in, stream-json out
  *   claude -p --session-id <uuid> …   the first Drive turn of a session the broker created
  *
@@ -79,6 +80,25 @@ export const CLAUDE_FAKE_MODELS: Record<string, string> = {
   haiku: 'claude-haiku-4-5',
   fable: 'claude-fable-5',
 };
+
+/** The concrete older model the CLI lists beside its aliases. */
+export const CLAUDE_FAKE_OLDER_MODEL = 'claude-opus-4-7';
+
+/** `models` of the CLI's `initialize` answer, in the shape 2.1.354 gives it. */
+function fakeModelList(): Json[] {
+  const entry = (value: string, resolvedModel: string): Json => ({
+    value,
+    resolvedModel,
+    displayName: value,
+    description: 'fixture',
+    ...(resolvedModel.includes('haiku') ? {} : { supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] }),
+  });
+  return [
+    entry('default', CLAUDE_FAKE_MODELS.opus!),
+    entry(CLAUDE_FAKE_OLDER_MODEL, CLAUDE_FAKE_OLDER_MODEL),
+    ...Object.entries(CLAUDE_FAKE_MODELS).map(([alias, id]) => entry(alias, id)),
+  ];
+}
 
 export const CLAUDE_FAKE_VERSION = '2.1.295';
 
@@ -230,6 +250,19 @@ function runFakeClaude(): void {
   if (argv[0] === 'agents') {
     record({ kind: 'agents', argv, autoUpdateDisabled });
     process.stdout.write(`${JSON.stringify(config.agents ?? [])}\n`);
+    process.exit(0);
+  }
+  if (argv.includes('--no-session-persistence')) {
+    record({
+      kind: 'model-list',
+      argv,
+      autoUpdateDisabled,
+      credentials: process.env.ANTHROPIC_API_KEY !== undefined || process.env.ANTHROPIC_AUTH_TOKEN !== undefined,
+    });
+    const request = JSON.parse(readFileSync(0, 'utf8')) as Json;
+    if (request.request?.subtype === 'initialize') {
+      process.stdout.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response: { models: fakeModelList() } } })}\n`);
+    }
     process.exit(0);
   }
   const resumeId = argValue('--resume');
