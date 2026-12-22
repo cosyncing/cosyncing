@@ -279,17 +279,32 @@ describe('quota', () => {
 });
 
 describe('the usage report', () => {
-  test('a local daily reading names the host zone when Tokdash uses its short name', async () => {
+  test('a local daily reading states its zone and day whatever label Tokdash uses', async () => {
+    // Tokdash writes local wall time without an offset.
+    const wallTime = (at: number): string =>
+      new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, -1);
     const day = localDay(0);
-    const formatter = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' });
-    const short = formatter.formatToParts().find((part) => part.type === 'timeZoneName')!.value;
-    tokdash.answer('insights', { json: insightsFixture({ timezone: short }) });
+    const [year, month, date] = day.split('-').map(Number) as [number, number, number];
     try {
+      tokdash.answer('insights', {
+        json: insightsFixture({ timezone: 'China Standard Time', timestamp: wallTime(Date.now()) }),
+      });
       const reading = await report(owner, { from: day, to: day });
-      // Some locales format the short name as a numeric offset, which is not an identity.
-      const expected = /^[A-Z]{2,6}$/.test(short) ? formatter.resolvedOptions().timeZone : short;
-      expect(reading.data.timezone).toBe(expected);
+      expect(reading.data.timezone).toBe(new Intl.DateTimeFormat().resolvedOptions().timeZone);
+      expect(reading.data.day).toEqual({
+        start: new Date(year, month - 1, date).getTime(),
+        end: new Date(year, month - 1, date + 1).getTime(),
+      });
       expect(reading.cachedAt).toBeGreaterThan(0);
+      expect(reading.servedAt).toBeGreaterThanOrEqual(reading.cachedAt);
+
+      // A Tokdash keeping another zone's time says nothing about this host's day.
+      tokdash.answer('insights', {
+        json: insightsFixture({ timezone: 'China Standard Time', timestamp: wallTime(Date.now() + 3 * 3_600_000) }),
+      });
+      const elsewhere = await report(owner, { from: utcDay(1), to: utcDay(1) });
+      expect(elsewhere.data.timezone).toBe('China Standard Time');
+      expect(elsewhere.data.day).toBeUndefined();
     } finally {
       tokdash.reset();
     }

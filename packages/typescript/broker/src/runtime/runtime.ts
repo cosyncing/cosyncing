@@ -8274,6 +8274,8 @@ server = Bun.serve<WsData>({
           ok: true,
           baseUrl: TOKDASH_URL,
           cachedAt: entry.cachedAt,
+          // Lets a device whose clock differs work out the reading's age.
+          servedAt: Date.now(),
           servedFromCache,
           data: owned ? entry.report : withoutProjectNames(entry.report),
         });

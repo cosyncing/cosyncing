@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync, rmdirSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { OwnershipConflictError, HostProcessProvider, captureWindowsProcessSnapshotAsync, type WindowsProcessSnapshot } from '@cosyncing/adapter-api';
+import { OwnershipConflictError, HostProcessProvider, captureWindowsProcessSnapshotAsync, captureWindowsProcessSnapshotNative, type WindowsProcessSnapshot } from '@cosyncing/adapter-api';
 
 const processes = new HostProcessProvider();
 let windowsCache: { at: number; value: WindowsProcessSnapshot | null } | undefined;
@@ -10,9 +10,12 @@ async function windowsSnapshot(fresh = false): Promise<WindowsProcessSnapshot | 
   // A negative ownership proof must start after the record was read. An older in-flight
   // snapshot can predate a new terminal, even when its eventual response is recent.
   if (fresh && windowsInflight) await windowsInflight;
-  if (!windowsInflight) windowsInflight = captureWindowsProcessSnapshotAsync().then((value) => {
-    windowsCache = { at: Date.now(), value }; return value;
-  }).finally(() => { windowsInflight = undefined; });
+  // Native first: milliseconds and no process, taken now. The asynchronous PowerShell read only where
+  // the FFI layer is unavailable.
+  if (!windowsInflight) windowsInflight = Promise.resolve(captureWindowsProcessSnapshotNative())
+    .then((native) => native ?? captureWindowsProcessSnapshotAsync())
+    .then((value) => { windowsCache = { at: Date.now(), value }; return value; })
+    .finally(() => { windowsInflight = undefined; });
   return windowsInflight;
 }
 

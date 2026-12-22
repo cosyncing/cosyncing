@@ -881,6 +881,8 @@ class UsageReport {
     required this.topModelsByCost,
     required this.sourceErrors,
     this.timezone,
+    this.dayStart,
+    this.dayEnd,
     this.comparison,
     this.activeTime,
     this.hourly,
@@ -923,6 +925,8 @@ class UsageReport {
       ).map(UsageReportModel.fromJson).toList(growable: false),
       sourceErrors: _stringList(json['sourceErrors']),
       timezone: _optionalString(json['timezone']),
+      dayStart: section<int?>('day', (day) => _optionalInt(day['start'])),
+      dayEnd: section<int?>('day', (day) => _optionalInt(day['end'])),
       comparison: section('comparison', UsageReportComparison.fromJson),
       activeTime: section('activeTime', UsageReportActiveTime.fromJson),
       hourly: section('hourly', UsageReportHourly.fromJson),
@@ -965,6 +969,15 @@ class UsageReport {
   /// The broker host's zone label. The hourly and weekday buckets are cut in
   /// it.
   final String? timezone;
+
+  /// When a one-day window starts on the broker host, in epoch milliseconds.
+  ///
+  /// Null for longer windows, for older brokers, and when the broker could not
+  /// confirm the zone its figures were cut in.
+  final int? dayStart;
+
+  /// When that day ends, in epoch milliseconds.
+  final int? dayEnd;
 
   /// Period totals.
   final UsageReportTotals totals;
@@ -1044,6 +1057,7 @@ class UsageReportResponse {
     this.ok,
     this.baseUrl,
     this.cachedAt,
+    this.servedAt,
     this.servedFromCache,
     this.data,
     this.error,
@@ -1056,6 +1070,7 @@ class UsageReportResponse {
       ok: json['ok'] as bool?,
       baseUrl: _optionalString(json['baseUrl']),
       cachedAt: _optionalInt(json['cachedAt']),
+      servedAt: _optionalInt(json['servedAt']),
       servedFromCache: json['servedFromCache'] as bool?,
       data: data is Map<String, dynamic> ? UsageReport.fromJson(data) : null,
       error: _optionalString(json['error']),
@@ -1070,6 +1085,9 @@ class UsageReportResponse {
 
   /// When the broker built this window, in epoch milliseconds.
   final int? cachedAt;
+
+  /// When the broker sent this answer, on the same clock as [cachedAt].
+  final int? servedAt;
 
   /// Whether the broker answered from its window cache.
   final bool? servedFromCache;

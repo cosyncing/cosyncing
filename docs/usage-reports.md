@@ -14,15 +14,17 @@ requests for input and unread completions stay with the named server.
 
 The reporting count includes a server with measured zero usage. An
 unreachable server, an incomplete reading, an unsupported runtime or a
-report at least five minutes old contributes nothing to the totals. A dash
+report at least six minutes old contributes nothing to the totals. A dash
 means the value is unknown. A partial report can still show its subtotal.
 When any contributing report lacks agent time, the combined time is hidden.
 Agent time adds up across concurrent work.
 
-The date and time zone must match today on this device. A broker can
-expand a short time-zone name when it matches the local Tokdash host.
-Older servers may send an ambiguous abbreviation. Inspect those reports
-separately. The hourly chart requires all 24 buckets from each contributor.
+When comparing servers, each report must cover the same day as this
+device. A broker sends the start and end of its day when Tokdash runs in
+the same time zone. Older servers send only a zone name, which may be
+ambiguous. Inspect those reports separately. **This server** uses that
+server's own day. During a refresh, the last readings stay until each
+server answers. The hourly chart requires all 24 buckets from each contributor.
 Tap a bar or use the arrow buttons to inspect an hour.
 
 Multiple verified access profiles for the same machine count once, using
