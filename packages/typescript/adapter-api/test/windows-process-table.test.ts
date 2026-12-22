@@ -333,17 +333,28 @@ describe.skipIf(process.platform !== 'win32')('the real table and snapshot on Wi
       expect(compared).toBeGreaterThan(0);
       expect(compared).toBeGreaterThanOrEqual(after.processes.filter((entry) => entry.start).length / 2);
 
-      // Listeners as port, pid and family, of pids every read lists. One the native reads hold before
-      // and after the PowerShell query was up through it, so PowerShell lists it; one PowerShell lists
-      // was up during it, so a native read around it holds it.
+      // This process's own two listeners, each in its family, in both native reads.
+      const own = (snapshot: WindowsProcessSnapshot) => new Set(snapshot.listeners
+        .filter((entry) => entry.pid === process.pid)
+        .map((entry) => `${entry.port}/${entry.address.includes(':') ? 'ipv6' : 'ipv4'}`));
+      for (const snapshot of [before, after]) {
+        expect([...own(snapshot)]).toEqual(expect.arrayContaining([`${v4.port}/ipv4`, `${v6.port}/ipv6`]));
+      }
+
+      // Listeners as port and pid -- what every caller asks -- of pids every read lists. One the native reads
+      // hold before and after the PowerShell query was up through it, so PowerShell lists it; one PowerShell
+      // lists was up during it, so a native read around it holds it. Not by family: `Get-NetTCPConnection`
+      // reports a System (pid 4) listener on every IPv4 and IPv6 address only as `::`, where the kernel's
+      // table, as `netstat` prints it, also holds its `0.0.0.0` row (445, and http.sys's 80/5985/47001 on a
+      // hosted runner).
       const listed = new Set(after.processes.map((entry) => entry.pid).filter((pid) => earlier.has(pid) && reported.has(pid)));
       const rows = (snapshot: WindowsProcessSnapshot) => new Set(snapshot.listeners
         .filter((entry) => listed.has(entry.pid))
-        .map((entry) => `${entry.port}/${entry.pid}/${entry.address.includes(':') ? 'ipv6' : 'ipv4'}`));
+        .map((entry) => `${entry.port}/${entry.pid}`));
       const [beforeRows, reportedRows, afterRows] = [rows(before), rows(powershell), rows(after)];
       const stood = [...beforeRows].filter((row) => afterRows.has(row));
-      expect(stood).toContain(`${v4.port}/${process.pid}/ipv4`);
-      expect(stood).toContain(`${v6.port}/${process.pid}/ipv6`);
+      expect(stood).toContain(`${v4.port}/${process.pid}`);
+      expect(stood).toContain(`${v6.port}/${process.pid}`);
       expect(stood.filter((row) => !reportedRows.has(row))).toEqual([]);
       expect([...reportedRows].filter((row) => !beforeRows.has(row) && !afterRows.has(row))).toEqual([]);
     } finally {
