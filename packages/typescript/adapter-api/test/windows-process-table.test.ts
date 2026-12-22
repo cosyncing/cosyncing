@@ -1,20 +1,28 @@
 /**
- * The Windows process table read through the FFI layer instead of a PowerShell `Win32_Process` query.
+ * The Windows process snapshot read through the FFI layer instead of a PowerShell `Win32_Process` and
+ * `Get-NetTCPConnection` query.
  *
- * Everywhere: the pure pieces (a `FILETIME` as the snapshot's start string, the pid-reuse rule, one
- * `PROCESSENTRY32W`) and the snapshot built from a table. On Windows also the real table: this
- * process and a child it starts, ancestry through the shared provider's rules, and the table against
- * the PowerShell snapshot it replaces, process by process.
+ * Everywhere: the pure pieces (a `FILETIME` as the snapshot's start string, in full and in the
+ * microsecond form stored identities hold, the pid-reuse rule, one `PROCESSENTRY32W`, one listener
+ * table) and the snapshots built from a table. On Windows also the real table and snapshot: this
+ * process, a child and listeners it starts, ancestry and listener attribution through the shared
+ * provider's default, and the snapshot against the PowerShell one it replaces, process by process and
+ * listener by listener.
  */
 import { describe, expect, test } from 'bun:test';
+import { realpathSync } from 'node:fs';
 import {
   captureWindowsProcessSnapshotAsync,
+  captureWindowsProcessSnapshotNative,
   captureWindowsProcessTable,
   HostProcessProvider,
   readProcessEntry32W,
+  readTcpListenerTable,
   windowsFfi,
   windowsFileTimeIso,
+  windowsFileTimeIsoMicroseconds,
   windowsProcessStart,
+  type WindowsProcessSnapshot,
   type WindowsProcessTableEntry,
 } from '../src/index.ts';
 
@@ -46,6 +54,22 @@ describe('the start string', () => {
     expect(windowsProcessStart(listedAt + 1n, listedAt)).toBe('');
     expect(windowsProcessStart(0n, listedAt)).toBe('');
   });
+
+  test('for a stored identity is truncated to the microsecond, as WMI writes CreationDate, and never rounded', () => {
+    expect(windowsFileTimeIsoMicroseconds(fileTime('2026-10-15T10:00:00.000Z', 1_234_567n))).toBe('2026-10-15T10:00:00.1234560Z');
+    expect(windowsFileTimeIsoMicroseconds(fileTime('2026-12-19T01:16:24.000Z', 240_219n))).toBe('2026-12-19T01:16:24.0240210Z');
+    expect(windowsFileTimeIsoMicroseconds(fileTime('2026-10-15T10:00:00.000Z', 9n))).toBe('2026-10-15T10:00:00.0000000Z');
+    // The last tick of a second stays in that second.
+    expect(windowsFileTimeIsoMicroseconds(fileTime('2026-10-15T10:00:00.999Z', 9_999n))).toBe('2026-10-15T10:00:00.9999990Z');
+    expect(windowsFileTimeIsoMicroseconds(fileTime('2026-10-15T10:00:00.000Z', 1_234_560n)))
+      .toBe(windowsFileTimeIso(fileTime('2026-10-15T10:00:00.000Z', 1_234_560n)));
+    expect(windowsFileTimeIsoMicroseconds(EPOCH - 1n)).toBe('');
+    // The pid-reuse rule still reads the kernel's ticks: one tick after the list is withheld, although
+    // it falls in the same microsecond.
+    const listedAt = fileTime('2026-10-15T10:00:00.000Z', 1_234_560n);
+    expect(windowsProcessStart(listedAt, listedAt, windowsFileTimeIsoMicroseconds)).toBe('2026-10-15T10:00:00.1234560Z');
+    expect(windowsProcessStart(listedAt + 1n, listedAt, windowsFileTimeIsoMicroseconds)).toBe('');
+  });
 });
 
 describe('one PROCESSENTRY32W', () => {
@@ -72,13 +96,80 @@ describe('one PROCESSENTRY32W', () => {
   });
 });
 
+describe('one TCP listener table', () => {
+  type Row = (view: DataView, bytes: Uint8Array, at: number) => void;
+  // A table as GetExtendedTcpTable fills it, in a larger buffer, with junk in every byte it leaves
+  // undefined: the remote half, the upper half of each port DWORD, and the space after the last row.
+  const tableOf = (rowSize: number, rows: Row[]) => {
+    const bytes = new Uint8Array(4 + (rows.length + 2) * rowSize).fill(0xa5);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(0, rows.length, true);
+    rows.forEach((write, index) => write(view, bytes, 4 + index * rowSize));
+    return bytes;
+  };
+  // MIB_TCPROW_OWNER_PID: state, local address at 4, local port at 8 (network order), pid at 20.
+  const ipv4 = (address: number[], port: number, pid: number): Row => (view, bytes, at) => {
+    view.setUint32(at, 2, true);
+    bytes.set(address, at + 4);
+    view.setUint16(at + 8, port, false);
+    view.setUint32(at + 20, pid, true);
+  };
+  // MIB_TCP6ROW_OWNER_PID: local address, scope id at 16 (junk here), local port at 20, state at 48,
+  // pid at 52.
+  const ipv6 = (groups: number[], port: number, pid: number): Row => (view, _bytes, at) => {
+    groups.forEach((group, index) => view.setUint16(at + index * 2, group, false));
+    view.setUint16(at + 20, port, false);
+    view.setUint32(at + 48, 2, true);
+    view.setUint32(at + 52, pid, true);
+  };
+
+  test('reads each port in network byte order, its owning pid and its address, leaving out unowned rows', () => {
+    expect(readTcpListenerTable(tableOf(24, [
+      ipv4([127, 0, 0, 1], 7734, 4242),
+      ipv4([0, 0, 0, 0], 135, 1100),
+      ipv4([0, 0, 0, 0], 445, 0),
+      ipv4([10, 0, 0, 5], 0, 77),
+      ipv4([192, 168, 1, 20], 50_443, 8),
+    ]), 'ipv4')).toEqual([
+      { port: 7734, pid: 4242, address: '127.0.0.1' },
+      { port: 135, pid: 1100, address: '0.0.0.0' },
+      { port: 50_443, pid: 8, address: '192.168.1.20' },
+    ]);
+    expect(readTcpListenerTable(tableOf(56, [
+      ipv6([0, 0, 0, 0, 0, 0, 0, 0], 135, 1100),
+      ipv6([0, 0, 0, 0, 0, 0, 0, 1], 7734, 4242),
+      ipv6([0xfe80, 0, 0, 0, 0, 0, 0, 1], 5353, 2000),
+      // Two equally long zero runs: the first is the one compressed.
+      ipv6([0x2001, 0xdb8, 0, 0, 1, 0, 0, 1], 443, 3000),
+      // A single zero group is written out.
+      ipv6([0x2001, 0xdb8, 0, 1, 1, 1, 1, 1], 50_443, 3001),
+      ipv6([0, 0, 0, 0, 0, 0, 0, 1], 0, 9),
+      ipv6([0, 0, 0, 0, 0, 0, 0, 1], 80, 0),
+    ]), 'ipv6')).toEqual([
+      { port: 135, pid: 1100, address: '::' },
+      { port: 7734, pid: 4242, address: '::1' },
+      { port: 5353, pid: 2000, address: 'fe80::1' },
+      { port: 443, pid: 3000, address: '2001:db8::1:0:0:1' },
+      { port: 50_443, pid: 3001, address: '2001:db8:0:1:1:1:1:1' },
+    ]);
+    expect(readTcpListenerTable(tableOf(56, []), 'ipv6')).toEqual([]);
+  });
+
+  test('refuses a table that claims more rows than its bytes hold', () => {
+    expect(() => readTcpListenerTable(new Uint8Array(3), 'ipv4')).toThrow();
+    const short = tableOf(24, [ipv4([127, 0, 0, 1], 7734, 4242)]).subarray(0, 4 + 24);
+    new DataView(short.buffer).setUint32(0, 2, true);
+    expect(() => readTcpListenerTable(short, 'ipv4')).toThrow();
+  });
+});
+
 describe('the snapshot built from the table', () => {
   const table: WindowsProcessTableEntry[] = [
-    { pid: 600, parentPid: 4, name: 'explorer.exe', start: '2026-10-15T10:00:00.0000000Z' },
-    { pid: 700, parentPid: 600, name: 'bun.exe', start: '2026-10-15T10:00:01.0000000Z' },
-    { pid: 710, parentPid: 700, name: 'codex.exe', start: '2026-10-15T10:00:02.0000000Z' },
+    { pid: 600, parentPid: 4, name: 'explorer.exe', start: '2026-10-15T10:00:00.0000000Z', executable: 'C:\\Windows\\explorer.exe' },
+    { pid: 700, parentPid: 600, name: 'bun.exe', start: '2026-10-15T10:00:01.0000000Z', executable: 'C:\\Users\\dev\\.bun\\bin\\bun.exe' },
+    { pid: 710, parentPid: 700, name: 'codex.exe', start: '2026-10-15T10:00:02.0000000Z', executable: 'C:\\Users\\dev\\codex.exe' },
     // A pid the list named, reused before its start was read.
-    { pid: 720, parentPid: 700, name: 'codex.exe', start: '' },
+    { pid: 720, parentPid: 700, name: 'codex.exe', start: '', executable: null },
   ];
 
   test('carries processes for ancestry, and claims neither listeners nor executables', () => {
@@ -105,7 +196,53 @@ describe('the snapshot built from the table', () => {
   });
 });
 
-describe.skipIf(process.platform !== 'win32')('the real table on Windows', () => {
+describe('the full native snapshot', () => {
+  const rows: WindowsProcessTableEntry[] = [
+    { pid: 700, parentPid: 600, name: 'bun.exe', start: '2026-10-15T10:00:01.0000010Z', executable: 'C:\\Users\\dev\\.bun\\bin\\bun.exe' },
+    { pid: 710, parentPid: 700, name: 'opencode.exe', start: '2026-10-15T10:00:02.1234560Z', executable: 'C:\\Users\\dev\\opencode.exe' },
+    // Another user's process: listed, but its start and image withheld.
+    { pid: 720, parentPid: 4, name: 'svchost.exe', start: '', executable: null },
+  ];
+  const listeners = [
+    { port: 4096, pid: 710, address: '127.0.0.1' },
+    { port: 4096, pid: 710, address: '::1' },
+    { port: 135, pid: 720, address: '::' },
+  ];
+
+  test('asks for stored-identity starts, keeps executables and listeners, and gives the provider whole identities', () => {
+    const asked: Array<string | undefined> = [];
+    const snapshot = captureWindowsProcessSnapshotNative({
+      processTable: (precision) => { asked.push(precision); return rows; },
+      tcpListeners: () => listeners,
+    });
+    expect(asked).toEqual(['microsecond']);
+    expect(snapshot).toEqual({ processesOk: true, listenersOk: true, processes: rows, listeners });
+    const provider = new HostProcessProvider({ platform: 'win32', runWindowsSnapshot: () => snapshot });
+    expect(provider.liveProcess(710)).toEqual({
+      state: 'running',
+      identity: { pid: 710, start: '2026-10-15T10:00:02.1234560Z', boot: '', comm: 'opencode.exe', executable: 'C:\\Users\\dev\\opencode.exe' },
+    });
+    expect(provider.liveProcess(720)).toEqual({ state: 'unknown' });
+    expect(provider.descendsFrom(710, 700)).toBe('yes');
+    expect(provider.listener(4096)).toEqual({ state: 'identified', pid: 710 });
+    expect(provider.listener(135)).toEqual({ state: 'identified', pid: 720 });
+    expect(provider.listener(8080)).toEqual({ state: 'absent' });
+  });
+
+  test('reports a half it cannot read on its own, and is null only without the FFI layer', () => {
+    const failed = (): never => { throw new Error('the ipv6 listener table could not be read (Windows error 87)'); };
+    const noListeners = captureWindowsProcessSnapshotNative({ processTable: () => rows, tcpListeners: failed });
+    expect(noListeners).toEqual({ processesOk: true, listenersOk: false, processes: rows, listeners: [] });
+    const provider = new HostProcessProvider({ platform: 'win32', runWindowsSnapshot: () => noListeners });
+    expect(provider.listener(4096)).toEqual({ state: 'unknown' });
+    expect(provider.liveProcess(710).state).toBe('running');
+    expect(captureWindowsProcessSnapshotNative({ processTable: failed, tcpListeners: () => listeners }))
+      .toEqual({ processesOk: false, listenersOk: true, processes: [], listeners });
+    if (process.platform !== 'win32') expect(captureWindowsProcessSnapshotNative()).toBeNull();
+  });
+});
+
+describe.skipIf(process.platform !== 'win32')('the real table and snapshot on Windows', () => {
   test('lists this process and a child it starts, each with its start, parent first', async () => {
     const child = Bun.spawn([process.execPath, '-e', 'setInterval(() => {}, 1000)'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
     try {
@@ -131,25 +268,82 @@ describe.skipIf(process.platform !== 'win32')('the real table on Windows', () =>
     }
   });
 
-  test('agrees with the PowerShell snapshot it replaces on every process alive across both', async () => {
-    // A process whose start reads the same before and after the PowerShell query lived through it,
-    // so PowerShell saw that same process under that pid.
-    const before = new Map(windowsFfi()!.processTable().map((entry) => [entry.pid, entry]));
-    const powershell = await captureWindowsProcessSnapshotAsync(30_000);
-    const after = windowsFfi()!.processTable();
-    expect(powershell?.processesOk).toBe(true);
-    const reported = new Map(powershell!.processes.map((entry) => [entry.pid, entry]));
-    let compared = 0;
-    for (const entry of after) {
-      const earlier = before.get(entry.pid);
-      const theirs = reported.get(entry.pid);
-      if (!entry.start || !earlier || earlier.start !== entry.start || !theirs) continue;
-      compared += 1;
-      // WMI truncates CreationDate to the microsecond; the kernel's tick is finer.
-      expect({ pid: entry.pid, parentPid: entry.parentPid, name: entry.name.toLowerCase(), start: `${entry.start.slice(0, 26)}0Z` })
-        .toEqual({ pid: theirs.pid, parentPid: theirs.parentPid, name: theirs.name.toLowerCase(), start: theirs.start });
+  test('the full snapshot holds this process with its executable and the listeners it opens, and is the provider default', () => {
+    const v4 = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+    const v6 = Bun.listen({ hostname: '::1', port: 0, socket: { data() {} } });
+    try {
+      const snapshot = captureWindowsProcessSnapshotNative();
+      expect(snapshot).toMatchObject({ processesOk: true, listenersOk: true });
+      const self = snapshot!.processes.find((entry) => entry.pid === process.pid);
+      expect(self?.start).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}0Z$/);
+      expect(typeof self?.executable).toBe('string');
+      expect(realpathSync.native(self!.executable!).toLowerCase()).toBe(realpathSync.native(process.execPath).toLowerCase());
+      expect(snapshot!.listeners).toContainEqual({ port: v4.port, pid: process.pid, address: '127.0.0.1' });
+      expect(snapshot!.listeners).toContainEqual({ port: v6.port, pid: process.pid, address: '::1' });
+
+      // No snapshot handed in: what every broker provider reads.
+      const provider = new HostProcessProvider({ platform: 'win32' });
+      expect(provider.liveProcess(process.pid)).toEqual({
+        state: 'running',
+        identity: { pid: process.pid, start: self!.start, boot: '', comm: self!.name, executable: self!.executable! },
+      });
+      expect(provider.listener(v4.port)).toEqual({ state: 'identified', pid: process.pid });
+      expect(provider.listener(v6.port)).toEqual({ state: 'identified', pid: process.pid });
+    } finally {
+      v4.stop(true);
+      v6.stop(true);
     }
-    expect(compared).toBeGreaterThan(0);
-    expect(compared).toBeGreaterThanOrEqual(after.filter((entry) => entry.start).length / 2);
+  });
+
+  test('agrees with the PowerShell snapshot it replaces on every process and listener alive across both', async () => {
+    // One listener of this process's own per family, up through all three reads.
+    const v4 = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+    const v6 = Bun.listen({ hostname: '::1', port: 0, socket: { data() {} } });
+    try {
+      const before = captureWindowsProcessSnapshotNative()!;
+      const powershell = (await captureWindowsProcessSnapshotAsync(30_000))!;
+      const after = captureWindowsProcessSnapshotNative()!;
+      for (const snapshot of [before, powershell, after]) {
+        expect(snapshot).toMatchObject({ processesOk: true, listenersOk: true });
+      }
+
+      // A process whose start reads the same before and after the PowerShell query lived through it,
+      // so PowerShell saw that same process under that pid. A start the native read withholds (a
+      // process this user may not open) claims nothing, so there is nothing to compare.
+      const earlier = new Map(before.processes.map((entry) => [entry.pid, entry]));
+      const reported = new Map(powershell.processes.map((entry) => [entry.pid, entry]));
+      let compared = 0;
+      for (const entry of after.processes) {
+        const theirs = reported.get(entry.pid);
+        if (!entry.start || earlier.get(entry.pid)?.start !== entry.start || !theirs?.start) continue;
+        compared += 1;
+        // The exact string, not merely the same microsecond: stored identities compare it as one.
+        expect({ pid: entry.pid, parentPid: entry.parentPid, name: entry.name, start: entry.start })
+          .toEqual({ pid: theirs.pid, parentPid: theirs.parentPid, name: theirs.name, start: theirs.start });
+        if (theirs.executable) {
+          expect({ pid: entry.pid, executable: entry.executable?.toLowerCase() })
+            .toEqual({ pid: theirs.pid, executable: theirs.executable.toLowerCase() });
+        }
+      }
+      expect(compared).toBeGreaterThan(0);
+      expect(compared).toBeGreaterThanOrEqual(after.processes.filter((entry) => entry.start).length / 2);
+
+      // Listeners as port, pid and family, of pids every read lists. One the native reads hold before
+      // and after the PowerShell query was up through it, so PowerShell lists it; one PowerShell lists
+      // was up during it, so a native read around it holds it.
+      const listed = new Set(after.processes.map((entry) => entry.pid).filter((pid) => earlier.has(pid) && reported.has(pid)));
+      const rows = (snapshot: WindowsProcessSnapshot) => new Set(snapshot.listeners
+        .filter((entry) => listed.has(entry.pid))
+        .map((entry) => `${entry.port}/${entry.pid}/${entry.address.includes(':') ? 'ipv6' : 'ipv4'}`));
+      const [beforeRows, reportedRows, afterRows] = [rows(before), rows(powershell), rows(after)];
+      const stood = [...beforeRows].filter((row) => afterRows.has(row));
+      expect(stood).toContain(`${v4.port}/${process.pid}/ipv4`);
+      expect(stood).toContain(`${v6.port}/${process.pid}/ipv6`);
+      expect(stood.filter((row) => !reportedRows.has(row))).toEqual([]);
+      expect([...reportedRows].filter((row) => !beforeRows.has(row) && !afterRows.has(row))).toEqual([]);
+    } finally {
+      v4.stop(true);
+      v6.stop(true);
+    }
   }, 60_000);
 });

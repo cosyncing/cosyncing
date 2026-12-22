@@ -97,6 +97,38 @@ const PROCESS_TABLE_MAX = 65_536;
 /** A `FILETIME` (100 ns ticks since 1601-01-01 UTC) at the Unix epoch. */
 const FILETIME_UNIX_EPOCH = 116_444_736_000_000_000n;
 const FILETIME_TICKS_PER_SECOND = 10_000_000n;
+/** A process image path is at most 32,767 UTF-16 units. */
+const IMAGE_PATH_MAX_UNITS = 32_768;
+
+/** `GetExtendedTcpTable` address families. */
+const AF_INET = 2;
+const AF_INET6 = 23;
+/** `TCP_TABLE_OWNER_PID_LISTENER`: listening sockets only, each with its owning pid. */
+const TCP_TABLE_OWNER_PID_LISTENER = 3;
+/** `ERROR_INSUFFICIENT_BUFFER`: the table is larger than the buffer; the size it needs came back. */
+const ERROR_INSUFFICIENT_BUFFER = 122;
+/**
+ * `MIB_TCPROW_OWNER_PID`: `dwState`, `dwLocalAddr` at 4, `dwLocalPort` at 8, `dwRemoteAddr`,
+ * `dwRemotePort`, `dwOwningPid` at 20. Each table opens with a DWORD `dwNumEntries`, rows from 4.
+ */
+const TCP_ROW_SIZE = 24;
+const TCP_ROW_ADDRESS = 4;
+const TCP_ROW_PORT = 8;
+const TCP_ROW_PID = 20;
+/**
+ * `MIB_TCP6ROW_OWNER_PID`: `ucLocalAddr[16]`, `dwLocalScopeId`, `dwLocalPort` at 20,
+ * `ucRemoteAddr[16]`, `dwRemoteScopeId`, `dwRemotePort`, `dwState`, `dwOwningPid` at 52.
+ */
+const TCP6_ROW_SIZE = 56;
+const TCP6_ROW_PORT = 20;
+const TCP6_ROW_PID = 52;
+const TCP_TABLE_HEADER = 4;
+/** First buffer: hundreds of listeners, which is more than a workstation holds. */
+const TCP_TABLE_INITIAL_BYTES = 16 * 1024;
+/** Room added to a reported size, since the table can grow between the call that sized it and the next. */
+const TCP_TABLE_SLACK_BYTES = 64 * TCP6_ROW_SIZE;
+const TCP_TABLE_ATTEMPTS = 4;
+const TCP_TABLE_MAX_BYTES = 16 * 1024 * 1024;
 
 /**
  * A `FILETIME` as UTC in the round-trip form .NET's `ToString('o')` writes
@@ -117,15 +149,35 @@ export function windowsFileTimeIso(ticks: bigint): string {
 }
 
 /**
+ * A `FILETIME` truncated to the microsecond, in `windowsFileTimeIso`'s form: exactly the string the
+ * PowerShell snapshot writes for a process start (`ToString('o')` of WMI's `CreationDate`).
+ *
+ * Stored ownership records (`managed-host-owner-*.json`, `opencode-serve-owner.json`, presence
+ * records) hold starts in that form, and identity compares them as strings. WMI truncates the kernel's
+ * creation time to the microsecond and never rounds (measured on a Windows host: 255 of 255
+ * processes), so the last digit is always 0. A start with all seven kernel digits would differ from
+ * every recorded one, and an upgrade would orphan every host the broker owns.
+ */
+export function windowsFileTimeIsoMicroseconds(ticks: bigint): string {
+  return windowsFileTimeIso(ticks - (ticks % 10n));
+}
+
+/**
  * The start a process-table row may claim: its creation time, unless that is unknown (0) or LATER than
  * the moment the list was taken. A pid is free for reuse the instant its process is gone, and the
  * creation time is read after the list, so a process created after the list cannot be the one the
  * list named under that pid. Claiming its start would splice two processes into one identity. One
  * created before the list was taken was alive the whole time, so it holds the pid the list saw.
+ *
+ * The comparison is on the kernel's ticks; `format` only shapes the start that passes it.
  */
-export function windowsProcessStart(created: bigint, listedAt: bigint): string {
+export function windowsProcessStart(
+  created: bigint,
+  listedAt: bigint,
+  format: (ticks: bigint) => string = windowsFileTimeIso,
+): string {
   if (created <= 0n || created > listedAt) return '';
-  return windowsFileTimeIso(created);
+  return format(created);
 }
 
 /** One `PROCESSENTRY32W`: pid, parent pid, and the image name (`szExeFile`, read up to its NUL). */
@@ -143,6 +195,65 @@ export function readProcessEntry32W(entry: Uint8Array): { pid: number; parentPid
   };
 }
 
+/** One listening TCP socket: its port, the pid that owns it, and its local address as text. */
+export interface WindowsTcpListener {
+  port: number;
+  pid: number;
+  /** Dotted IPv4, or compressed IPv6 without its scope id. Callers read only the port and pid. */
+  address: string;
+}
+
+/** IPv6 text in the compressed form (RFC 5952): lowercase, no leading zeros, the longest zero run as `::`. */
+function ipv6Text(bytes: Uint8Array): string {
+  const groups: number[] = [];
+  for (let index = 0; index < 16; index += 2) groups.push((bytes[index]! << 8) | bytes[index + 1]!);
+  // A single zero group is written out; the first of two equally long runs is the one compressed.
+  let runStart = -1;
+  let runLength = 1;
+  for (let index = 0; index < 8;) {
+    if (groups[index] !== 0) { index += 1; continue; }
+    let end = index;
+    while (end < 8 && groups[end] === 0) end += 1;
+    if (end - index > runLength) { runStart = index; runLength = end - index; }
+    index = end;
+  }
+  const hex = (part: number[]) => part.map((group) => group.toString(16)).join(':');
+  return runStart < 0
+    ? hex(groups)
+    : `${hex(groups.slice(0, runStart))}::${hex(groups.slice(runStart + runLength))}`;
+}
+
+/**
+ * The rows of one `GetExtendedTcpTable(TCP_TABLE_OWNER_PID_LISTENER)` answer: `MIB_TCPTABLE_OWNER_PID`
+ * for 'ipv4', `MIB_TCP6TABLE_OWNER_PID` for 'ipv6'. Rows without an owning pid or a port are left out,
+ * as the PowerShell snapshot leaves them out.
+ *
+ * A port is the low 16 bits of its DWORD, in network byte order; Windows documents the upper 16 bits
+ * as possibly uninitialized, so they are never read. Throws when the table claims more rows than the
+ * bytes hold.
+ */
+export function readTcpListenerTable(table: Uint8Array, family: 'ipv4' | 'ipv6'): WindowsTcpListener[] {
+  if (table.byteLength < TCP_TABLE_HEADER) throw new Error('a TCP table starts with its 4-byte row count');
+  const view = new DataView(table.buffer, table.byteOffset, table.byteLength);
+  const count = view.getUint32(0, true);
+  const size = family === 'ipv4' ? TCP_ROW_SIZE : TCP6_ROW_SIZE;
+  if (TCP_TABLE_HEADER + count * size > table.byteLength) {
+    throw new Error('the TCP table claims more rows than it holds');
+  }
+  const listeners: WindowsTcpListener[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const row = TCP_TABLE_HEADER + index * size;
+    const port = view.getUint16(row + (family === 'ipv4' ? TCP_ROW_PORT : TCP6_ROW_PORT), false);
+    const pid = view.getUint32(row + (family === 'ipv4' ? TCP_ROW_PID : TCP6_ROW_PID), true);
+    if (port === 0 || pid === 0) continue;
+    const address = family === 'ipv4'
+      ? Array.from(table.subarray(row + TCP_ROW_ADDRESS, row + TCP_ROW_ADDRESS + 4)).join('.')
+      : ipv6Text(table.subarray(row, row + 16));
+    listeners.push({ port, pid, address });
+  }
+  return listeners;
+}
+
 /** One row of the host process table. */
 export interface WindowsProcessTableEntry {
   pid: number;
@@ -150,8 +261,13 @@ export interface WindowsProcessTableEntry {
   parentPid: number;
   /** The image name, as Windows lists it (`codex.exe`). */
   name: string;
-  /** `windowsFileTimeIso` of its creation time; '' when the process would not say (see `processTable`). */
+  /** Its creation time in the requested precision; '' when the process would not say (see `processTable`). */
   start: string;
+  /**
+   * The Win32 path of its image, read from the same handle as its start. Null wherever the start is
+   * withheld, and where that handle would not name its image.
+   */
+  executable: string | null;
 }
 
 export interface WindowsAceSnapshot {
@@ -215,12 +331,21 @@ export interface WindowsFfi {
   terminateProcessIfImage(pid: number, accept: (image: string) => boolean): 'terminated' | 'exited' | 'declined';
   /**
    * Every process on the host (pid 0, the idle process, excepted), read-only and without a process
-   * spawned: a Toolhelp snapshot for pid, parent pid and image name, then `GetProcessTimes` for each
-   * start. A start is '' where the process will not open for `PROCESS_QUERY_LIMITED_INFORMATION`
-   * (another user's, or a protected service's) and where its pid was reused after the list was taken.
-   * Throws when the list cannot be read to its end.
+   * spawned: a Toolhelp snapshot for pid, parent pid and image name, then `GetProcessTimes` and
+   * `QueryFullProcessImageNameW` on one handle for each start and executable. A start is '' (and the
+   * executable null) where the process will not open for `PROCESS_QUERY_LIMITED_INFORMATION` (another
+   * user's, or a protected service's) and where its pid was reused after the list was taken. Throws
+   * when the list cannot be read to its end.
+   *
+   * Starts keep the kernel's full 100 ns by default ('tick', `windowsFileTimeIso`); 'microsecond'
+   * gives the stored-identity form (`windowsFileTimeIsoMicroseconds`).
    */
-  processTable(): WindowsProcessTableEntry[];
+  processTable(precision?: 'tick' | 'microsecond'): WindowsProcessTableEntry[];
+  /**
+   * Every listening TCP socket, IPv4 then IPv6, from `GetExtendedTcpTable` with no process spawned.
+   * Throws when either table cannot be read.
+   */
+  tcpListeners(): WindowsTcpListener[];
 }
 
 type Pointer = number;
@@ -286,6 +411,13 @@ function load(): WindowsFfi {
     TerminateProcess: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.bool },
   }).symbols;
   let processList: ReturnType<typeof openProcessList> | undefined;
+  // The listener table, from its own library and on first use, like the entries above. `bOrder` is a
+  // Win32 BOOL (4 bytes), so it travels as an i32.
+  const openTcpTable = () => dlopen('iphlpapi.dll', {
+    GetExtendedTcpTable: {
+      args: [FFIType.ptr, FFIType.ptr, FFIType.i32, FFIType.u32, FFIType.u32, FFIType.u32], returns: FFIType.u32 },
+  }).symbols.GetExtendedTcpTable;
+  let tcpTable: ReturnType<typeof openTcpTable> | undefined;
   const advapi32 = dlopen('advapi32.dll', {
     OpenProcessToken: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr], returns: FFIType.bool },
     GetTokenInformation: {
@@ -642,8 +774,9 @@ function load(): WindowsFfi {
       } finally { kernel32.symbols.CloseHandle(handle as never); }
     },
 
-    processTable: (): WindowsProcessTableEntry[] => {
+    processTable: (precision: 'tick' | 'microsecond' = 'tick'): WindowsProcessTableEntry[] => {
       const api = (processList ??= openProcessList());
+      const format = precision === 'microsecond' ? windowsFileTimeIsoMicroseconds : windowsFileTimeIso;
       // Taken BEFORE the list, so a start read afterwards can be checked against it (see
       // `windowsProcessStart`). A process created between this and the list loses only its start.
       const clock = new BigUint64Array(1);
@@ -674,25 +807,73 @@ function load(): WindowsFfi {
       }
       // FILETIME creation, exit, kernel and user times; only the first is read.
       const times = new BigUint64Array(4);
-      const startOf = (pid: number): string => {
+      const image = new Uint16Array(IMAGE_PATH_MAX_UNITS);
+      const imageLength = new Uint32Array(1);
+      const withheld = { start: '', executable: null };
+      const identityOf = (pid: number): { start: string; executable: string | null } => {
         const handle = kernel32.symbols.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (!handle) return '';
+        if (!handle) return withheld;
         try {
           times.fill(0n);
           const base = ptr(times);
           if (!api.GetProcessTimes(
             handle as never, base as never, (base + 8) as never, (base + 16) as never, (base + 24) as never,
           )) {
-            return '';
+            return withheld;
           }
-          return windowsProcessStart(times[0]!, listedAt);
+          const start = windowsProcessStart(times[0]!, listedAt, format);
+          // The image is read only for a process the start proves is the one the list named: a reused
+          // pid's image belongs to somebody else. Same handle, so it is the same process as the start.
+          if (!start) return withheld;
+          // Flag zero: a Win32 path, as WMI's ExecutablePath. The length is in characters, both ways.
+          imageLength[0] = image.length;
+          if (!api.QueryFullProcessImageNameW(handle as never, 0, ptr(image) as never, ptr(imageLength) as never)) {
+            return { start, executable: null };
+          }
+          const length = imageLength[0]!;
+          return {
+            start,
+            executable: length > 0 && length < image.length
+              ? Buffer.from(image.buffer, image.byteOffset, length * 2).toString('utf16le')
+              : null,
+          };
         } finally {
           kernel32.symbols.CloseHandle(handle as never);
         }
       };
       return listed
         .filter((entry) => entry.pid > 0)
-        .map((entry) => ({ ...entry, start: startOf(entry.pid) }));
+        .map((entry) => ({ ...entry, ...identityOf(entry.pid) }));
+    },
+
+    tcpListeners: (): WindowsTcpListener[] => {
+      const query = (tcpTable ??= openTcpTable());
+      const listeners: WindowsTcpListener[] = [];
+      for (const [family, addressFamily] of [['ipv4', AF_INET], ['ipv6', AF_INET6]] as const) {
+        let table = new Uint8Array(TCP_TABLE_INITIAL_BYTES);
+        const size = new Uint32Array(1);
+        for (let attempt = 1; ; attempt += 1) {
+          size[0] = table.byteLength;
+          const status = query(
+            ptr(table) as never, ptr(size) as never, 0, addressFamily, TCP_TABLE_OWNER_PID_LISTENER, 0,
+          );
+          if (status === 0) {
+            listeners.push(...readTcpListenerTable(table, family));
+            break;
+          }
+          if (status !== ERROR_INSUFFICIENT_BUFFER) {
+            throw new Error(`the ${family} listener table could not be read (Windows error ${status})`);
+          }
+          // Sockets open between the call that sized the table and the one that fills it, so the
+          // reported size is taken with room to spare, a bounded number of times.
+          const needed = Math.max(size[0]!, table.byteLength) + TCP_TABLE_SLACK_BYTES;
+          if (attempt >= TCP_TABLE_ATTEMPTS || needed > TCP_TABLE_MAX_BYTES) {
+            throw new Error(`the ${family} listener table kept growing while it was read`);
+          }
+          table = new Uint8Array(needed);
+        }
+      }
+      return listeners;
     },
 
     createDirectory: (path: string, sddl: string): void => {
