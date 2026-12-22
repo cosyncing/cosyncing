@@ -10,9 +10,10 @@ import {
 
 type Identity = { version: string; fingerprint: string; checkedAt: number };
 
-// Tokdash runs on this host and sometimes reports a short name (e.g. AWST).
-// Only expand a name the host itself uses at scan time. Never map a short
-// name to a region globally, or silently supply a missing upstream zone.
+// Fallback for a Tokdash whose clock could not be compared with this host's.
+// It sometimes reports a short name (e.g. AWST). Only expand a name the host
+// itself uses at scan time. Never map a short name to a region globally, or
+// silently supply a missing upstream zone.
 function localReportZone(label: string | null, at: number): string | null {
   if (!label || !/^[A-Z]{2,6}$/.test(label) || label === 'UTC') return label;
   // ICU uses local short names in the regional English locales and GMT
@@ -101,7 +102,10 @@ export class TokdashReportService {
         fetch: this.#fetch, refresh: storable,
       });
       if (window.from === window.to && window.to === brokerLocalToday(new Date(this.#now()))) {
-        return { ...report, timezone: localReportZone(report.timezone, this.#now()) };
+        const timezone = report.day && report.timezone
+          ? new Intl.DateTimeFormat().resolvedOptions().timeZone
+          : localReportZone(report.timezone, this.#now());
+        return { ...report, timezone };
       }
       if (before) {
         // Compare rather than restamp. A changed or unavailable identity leaves this result

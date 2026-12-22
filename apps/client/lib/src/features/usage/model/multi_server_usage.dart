@@ -9,8 +9,13 @@ String? _canonicalZone(String? zone) => switch (zone) {
   _ => zone,
 };
 
-/// The broker may serve a reading from its five-minute window cache.
-const serverReportLifetime = Duration(minutes: 5);
+/// How often to ask again. The broker caches a window for this long.
+const serverReportRefresh = Duration(minutes: 5);
+
+/// How long a reading counts. The extra minute lets a replacement arrive, and
+/// covers a small clock difference with a broker that does not say when it
+/// answered.
+const serverReportLifetime = Duration(minutes: 6);
 
 /// Reason displayed beside the server's reading.
 enum UsageParticipation {
@@ -61,12 +66,15 @@ typedef ServerUsageTotals = ({
 /// One comparison for a single civil day, in stable server order.
 final class MultiServerUsage {
   /// Classifies each source before adding unrounded readings.
+  ///
+  /// Days must match across servers only when readings are [combined].
   factory MultiServerUsage({
     required List<BrokerProfile> profiles,
     required ServerReads<UsageReportResponse> reads,
     required UsageWindow window,
     required String? zone,
     required DateTime now,
+    bool combined = true,
   }) {
     final rows = <ServerUsageRow>[];
     final counted = <String>{};
@@ -106,9 +114,7 @@ final class MultiServerUsage {
       } else if (!report.range.recognized ||
           report.range.from != window.from ||
           report.range.to != window.to ||
-          zone == null ||
-          zone.isEmpty ||
-          _canonicalZone(report.timezone) != _canonicalZone(zone)) {
+          (combined && !_sameDay(report, window, zone))) {
         status = UsageParticipation.differentDay;
       } else if (age == null ||
           age >= serverReportLifetime ||
@@ -145,6 +151,22 @@ final class MultiServerUsage {
   }
 
   const MultiServerUsage._(this.rows, this.serverCount, this.totals);
+
+  /// Whether the report covers the same day as this device. Instants settle
+  /// it. The zone name is a fallback for older brokers.
+  static bool _sameDay(UsageReport report, UsageWindow window, String? zone) {
+    final start = report.dayStart;
+    final end = report.dayEnd;
+    if (start != null && end != null) {
+      final day = DateTime.parse(window.from);
+      return start == day.millisecondsSinceEpoch &&
+          end ==
+              DateTime(day.year, day.month, day.day + 1).millisecondsSinceEpoch;
+    }
+    return zone != null &&
+        zone.isNotEmpty &&
+        _canonicalZone(report.timezone) == _canonicalZone(zone);
+  }
 
   /// All saved access contexts, including excluded reports.
   final List<ServerUsageRow> rows;
