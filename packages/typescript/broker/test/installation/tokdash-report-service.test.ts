@@ -11,7 +11,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TokdashReportCache } from '../../src/installation/tokdash-report.ts';
+import { TokdashReportCache, tokdashRecapUrl } from '../../src/installation/tokdash-report.ts';
 import { TokdashReportService } from '../../src/installation/tokdash-report-service.ts';
 import {
   TOKDASH_REPORT_STORE_MAX_AGE_MS,
@@ -30,6 +30,16 @@ let files = 0;
 
 const AUGUST = { from: '2026-08-01', to: '2026-08-31' };
 const JULY = { from: '2026-07-01', to: '2026-07-31' };
+
+test('only an owner gets the configured Tokdash recap destination', () => {
+  const base = 'https://workstation.example/tokdash/';
+  expect(tokdashRecapUrl(base, true)).toBe(base + '?recap=2026&source=local');
+  expect(tokdashRecapUrl(base, false)).toBeUndefined();
+  expect(tokdashRecapUrl('http://127.0.0.1:55424', true)).toBe('http://127.0.0.1:55424/?recap=2026&source=local');
+  for (const raw of [undefined, 'file:///tmp/x', 'http://remote', 'https://a:b@host', base + '?token=x', base + '#secret']) {
+    expect(tokdashRecapUrl(raw, true)).toBeUndefined();
+  }
+});
 
 /** A service over a scripted Tokdash, a store file of its own, and a clock the test moves. */
 function fixture(options: { identityTtlMs?: number } = {}) {

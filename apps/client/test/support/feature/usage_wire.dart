@@ -48,6 +48,9 @@ class UsageDesk {
   /// The broker's own clock when it answers. Older brokers omit it.
   int? servedAt;
 
+  /// Optional owner-only link sent in the envelope, outside the cached data.
+  String? recapUrl;
+
   /// Answer every read with this broker failure (Tokdash down).
   FakeBrokerResponse? failure;
 
@@ -65,6 +68,7 @@ class UsageDesk {
           'ok': true,
           'cachedAt': ?cachedAt,
           'servedAt': ?servedAt,
+          'recapUrl': ?recapUrl,
           'data': serve(window),
         });
   }

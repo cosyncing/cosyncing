@@ -4,6 +4,22 @@ Usage reports summarize the local history read by Tokdash. They include tools
 that are not managed by cosyncing; project attribution may cover fewer sources
 than the period totals. Project names are available only to the broker owner.
 
+## Open your Tokdash recap
+
+Set `COSYNCING_TOKDASH_WEB_URL` in the broker environment to the browser
+address of that machine's Tokdash dashboard, for example
+`https://workstation.example/tokdash/`. Restart the broker and open
+**Settings → Usage overview → Tokdash · 2026 Recap** as the owner. For
+desktop testing on the same host you can use `http://127.0.0.1:55424/`.
+On a phone use an HTTPS address reachable from the phone.
+
+The button opens the serving machine’s 2026 recap over its dashboard in
+your browser. Sign in to Tokdash there if prompted. Use a Tokdash build
+with recap support. Older builds open the dashboard only. Leave the
+variable unset to hide the button. The broker keeps reading reports over
+the existing loopback connection. No sign-in tokens or usage data are
+added to the URL.
+
 ## Compare servers in Overview
 
 With two or more saved servers, **All live servers** shows today’s tokens,

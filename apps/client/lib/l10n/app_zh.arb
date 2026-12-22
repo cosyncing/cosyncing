@@ -2555,6 +2555,7 @@
   "usageEnhancementDay": "日",
   "usageEnhancementCurrent": "当前时段",
   "usageEnhancementNoReading": "本时段无读数",
+  "usageTokdashRecap": "Tokdash · 2026 年度回顾",
   "usageEnhancementActivity": "活动",
   "usageEnhancementDetailUnavailable": "— 表示此数据源未提供该明细。",
   "@settingsEnhancementFontSize": {
