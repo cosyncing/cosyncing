@@ -243,7 +243,7 @@ class _IconPickerState extends ConsumerState<_IconPicker> {
                                           child: Icon(
                                             Icons.check,
                                             size: 14,
-                                            color: tokens.accentInk,
+                                            color: tokens.accent,
                                           ),
                                         ),
                                     ],

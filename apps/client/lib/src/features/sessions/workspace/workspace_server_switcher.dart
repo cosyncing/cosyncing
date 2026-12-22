@@ -396,7 +396,7 @@ class _RemainingTime extends ConsumerWidget {
           AppLocalizations.of(context).serverReturnRemaining(time),
           style: Theme.of(
             context,
-          ).textTheme.labelSmall?.copyWith(color: context.tokens.accentInk),
+          ).textTheme.labelSmall?.copyWith(color: context.tokens.accent),
         );
       },
     );

@@ -30,6 +30,7 @@ openWithFiles(
   FakeAttachmentClipboard? clipboard,
   TargetPlatform? platformNote,
   void Function(ComposerDesk desk)? setup,
+  FakeBroker? otherServer,
 }) async {
   final picker = FakeAttachmentPicker();
   final studio = f.network.add('http://studio.test:7734')
@@ -38,6 +39,9 @@ openWithFiles(
   final desk = ComposerDesk(studio);
   setup?.call(desk);
   await f.storage.seedServer(studio);
+  if (otherServer != null) {
+    await f.storage.seedServer(otherServer, active: false);
+  }
   final app = await f.launch(
     overrides: [
       picker.providerOverride,
@@ -263,6 +267,98 @@ void main() {
         expect(replay['files'], first['files']);
         expect(chip('notes.txt'), findsNothing);
         expect(app.bubbles('with a file'), 1);
+      },
+    );
+  });
+
+  group('leaving the session', () {
+    featureTest(
+      'files not yet sent are still there after closing and reopening the '
+      'session, are sent once, and do not come back',
+      (f) async {
+        final (app, _, desk, picker) = await openWithFiles(f);
+        picker.next = [textFile('notes.txt', 'hello')];
+        await app.pressAttach();
+        await app.type('look at this');
+
+        Future<void> reopen() async {
+          await app.tapKey('open-session-tab-close-codex/s1');
+          expect(app.openTabKeys, isEmpty);
+          await app.openFromRoster('s1', cwd: '/work/studio');
+          await app.settle();
+        }
+
+        await reopen();
+        expect(chip('notes.txt'), findsOneWidget);
+        expect(app.composerText, 'look at this');
+
+        // A file added now must not take over the restored one's identity.
+        picker.next = [textFile('more.txt', 'again')];
+        await app.pressAttach();
+        await app.tapKey('session-detail-attachment-remove-attachment-2');
+        expect(chip('more.txt'), findsNothing);
+        expect(chip('notes.txt'), findsOneWidget);
+
+        await app.pressSend();
+        await app.settle();
+        final files = desk.prompts.single['files'] as List;
+        expect((files.single as Map)['name'], 'notes.txt');
+        expect(chip('notes.txt'), findsNothing);
+
+        await reopen();
+        expect(chip('notes.txt'), findsNothing);
+      },
+    );
+
+    featureTest(
+      'files wait for their own server while another one is in use',
+      (f) async {
+        final lab = f.network.add('http://lab.test:7734')
+          ..addSession('s1', 'Same id elsewhere');
+        final (app, studio, _, picker) = await openWithFiles(
+          f,
+          otherServer: lab,
+        );
+        picker.next = [textFile('notes.txt', 'hello')];
+        await app.pressAttach();
+
+        await app.switchServer('http://lab.test:7734');
+        await app.openFromRoster('s1', cwd: '/work/${lab.machine}');
+        expect(chip('notes.txt'), findsNothing);
+
+        await app.switchServer('http://studio.test:7734');
+        await app.openFromRoster('s1', cwd: '/work/${studio.machine}');
+        await app.waitFor(chip('notes.txt'));
+      },
+    );
+
+    featureTest(
+      'files of a prompt still unanswered when its session closes come back '
+      'marked undelivered, and the prompt is not sent again by itself',
+      (f) async {
+        final (app, _, desk, picker) = await openWithFiles(
+          f,
+          setup: (desk) => desk.answer = PromptAnswer.hold,
+        );
+        picker.next = [textFile('notes.txt', 'hello')];
+        await app.pressAttach();
+        await app.send('with a file');
+
+        // Reopening takes the session's controls again. A waiting prompt is
+        // never carried across that.
+        await app.tapKey('open-session-tab-close-codex/s1');
+        desk.answer = PromptAnswer.accept;
+        await app.openFromRoster('s1', cwd: '/work/studio');
+        await app.waitFor(chip('notes.txt'));
+        await app.waitFor(
+          find.textContaining('Not delivered'),
+        );
+        await app.elapse(const Duration(seconds: 5));
+        expect(desk.prompts, hasLength(1));
+        expect(
+          find.textContaining('Ready to send'),
+          findsNothing,
+        );
       },
     );
   });

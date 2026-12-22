@@ -3262,11 +3262,25 @@ void main() {
             ),
             inUse ? findsOneWidget : findsNothing,
           );
-          expect(
-            AppDriver.savedServer(id, 'activate'),
-            inUse ? findsNothing : findsOneWidget,
-          );
+          // The list only names servers; every action is on a server's page.
+          for (final part in ['activate', 'edit', 'updates', 'delete']) {
+            expect(AppDriver.savedServer(id, part), findsNothing);
+          }
         }
+        await app.openSavedServer(labUrl);
+        expect(AppDriver.savedServer(labUrl, 'activate'), findsOneWidget);
+        await app.openSavedServer(studioUrl);
+        expect(AppDriver.savedServer(studioUrl, 'activate'), findsNothing);
+        expect(find.text(en.brokerProfileActive), findsOneWidget);
+
+        // Name and icon are edited together; the address is not among them.
+        await app.tap(AppDriver.savedServer(studioUrl, 'edit'));
+        expect(find.byTooltip(en.serverIcons), findsOneWidget);
+        expect(
+          find.byKey(const Key('broker-profile-edit-base-uri-field')),
+          findsNothing,
+        );
+        await app.tapKey('broker-profile-edit-cancel');
 
         await f.quit();
         final profiles = FaultyProfileRepository(f.storage.profiles);
@@ -3410,6 +3424,75 @@ void main() {
     );
 
     featureTest(
+      'All servers leaves out a server it cannot read and filters by status, '
+      'agent and activity like one server does',
+      (f) async {
+        final studio = f.network.add(studioUrl)
+          ..addSession('s1', 'Studio notes');
+        final lab = f.network.add(labUrl)
+          ..addSession('l1', 'Lab notes', tool: 'claude')
+          ..addSession(
+            'l2',
+            'Lab archive',
+            updatedAt: f.now().subtract(const Duration(days: 20)),
+          );
+        final attic = f.network.add('http://attic.test:7734')
+          ..reachable = false;
+        await f.storage.seedServer(studio, displayName: 'Studio');
+        await f.storage.seedServer(lab, displayName: 'Lab', active: false);
+        await f.storage.seedServer(attic, displayName: 'Attic', active: false);
+        final app = await f.launch(viewport: FeatureViewport.desktopTall);
+        await app.waitFor(find.byKey(const Key('roster-scope-all')));
+        await app.tapKey('roster-scope-all');
+        await app.waitFor(find.text('Lab notes'));
+        await app.waitForAbsent(find.byKey(const Key('server-roster-loading')));
+        expect(find.text('Studio notes'), findsOneWidget);
+        expect(find.text('Lab archive'), findsNothing);
+        expect(find.byKey(Key('server-group-${attic.baseUri}')), findsNothing);
+        expect(find.text('Attic'), findsNothing);
+
+        // A server still finding its sessions turns until a later read of it
+        // is whole.
+        final finding = find.byKey(const Key('server-roster-finding'));
+        expect(finding, findsNothing);
+        lab.rosterComplete = false;
+        await app.tapKey('server-roster-refresh');
+        await app.waitFor(finding);
+        expect(find.text('Lab notes'), findsOneWidget);
+        lab.rosterComplete = true;
+        await app.elapse(const Duration(seconds: 6));
+        await app.waitForAbsent(finding);
+        expect(find.text('Lab notes'), findsOneWidget);
+
+        Future<void> filter(String field, String label) async {
+          await app.tapKey('session-roster-filter-button');
+          await app.choose(
+            find.byKey(Key('session-roster-filter-$field')),
+            label,
+          );
+          await app.tap(find.widgetWithText(FilledButton, en.done));
+        }
+
+        await filter('agent', en.sessionRosterAgentClaude);
+        expect(find.text('Lab notes'), findsOneWidget);
+        expect(find.text('Studio notes'), findsNothing);
+        await filter('agent', en.sessionRosterAllAgents);
+        expect(find.text('Studio notes'), findsOneWidget);
+
+        // The window is asked of every server, and an older session opens.
+        await filter('activity', en.sessionRosterActivityLast30Days);
+        await app.waitFor(find.text('Lab archive'));
+        await app.tap(find.text('Lab archive'));
+        await app.pumpUntil(
+          () =>
+              app.activeServer?.id == labUrl &&
+              app.openTabKeys.contains('codex/l2'),
+          reason: 'a session older than seven days still opens on Lab',
+        );
+      },
+    );
+
+    featureTest(
       'a saved icon survives a restart and an all-server jump opens the '
       'right copy of a shared session id with a time-limited return',
       (f) async {
@@ -3468,12 +3551,6 @@ void main() {
               app.activeServer?.id == labUrl &&
               app.openTabKeys.contains('codex/same'),
           reason: 'Lab tab opened on Lab',
-        );
-        await app.waitFor(
-          find.descendant(
-            of: find.byKey(const Key('workspace-session-destination')),
-            matching: berry,
-          ),
         );
         expect(find.text(en.serverReturnTo('Studio')), findsOneWidget);
         await app.tapKey('workspace-quick-return');
@@ -3737,6 +3814,7 @@ void main() {
         );
         await app.waitFor(projectOf(studio));
         await app.go(brokerProfilesRoute);
+        await app.openSavedServer(studioUrl);
         final before = await _rowsNaming(f.storage, 'studio.test');
 
         Future<void> failedDelete(StoreFault fault, String step) async {
@@ -3747,7 +3825,7 @@ void main() {
             findsOneWidget,
             reason: step,
           );
-          expect(AppDriver.savedServer(studioUrl), findsOneWidget);
+          expect(await app.savedServers(), hasLength(1), reason: step);
           expect(await f.storage.token(key), 'studio-owner', reason: step);
           expect(
             await _rowsNaming(f.storage, 'studio.test'),
@@ -3863,6 +3941,9 @@ void main() {
       matchesGoldenFile('goldens/add_server_phone.png'),
     );
     await app.tapKey('servers-add-direct');
+    // Pairing was the other choice, so it is not offered again here.
+    expect(find.byKey(const Key('connection-direct-method')), findsOneWidget);
+    expect(find.byKey(const Key('connection-pair-method')), findsNothing);
     await app.connectTo('localhost');
     await app.waitFor(find.text(en.routesJoin));
     await app.tap(find.text(en.routesJoin));
@@ -3879,7 +3960,12 @@ void main() {
       reason: 'both addresses are measured before displaying the active one',
     );
     await app.go(brokerDevicesSettingsRoute);
-    await app.waitFor(find.text('${en.routesTitle} · 2'));
+    await app.waitFor(
+      find.descendant(
+        of: AppDriver.savedServer(saved.id),
+        matching: find.textContaining(' ms'),
+      ),
+    );
     await app.waitFor(find.byKey(const Key('settings-broker-version')));
     expect(find.byKey(const Key('settings-broker-token-field')), findsNothing);
     await expectLater(

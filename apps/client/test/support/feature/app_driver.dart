@@ -307,40 +307,59 @@ class AppDriver {
 
   // --- saved servers --------------------------------------------------------
 
-  /// Finds a control on the Saved servers page for server [id].
+  /// Finds a part of saved server [id].
   ///
-  /// [part] is `row`, `activate`, `edit` or `delete`; the page keys rows by a
-  /// slug of the server id.
+  /// `row` is its line on the Servers page, which opens the server. `page` is
+  /// that server's own page, which holds `activate`, `edit`, `change-address`,
+  /// `updates` and `delete`.
   static Finder savedServer(String id, [String part = 'row']) =>
       find.byKey(Key('broker-profile-$part-${_slug(id)}'));
 
-  /// Presses Use on saved server [id] (Saved servers page open).
-  Future<void> useSavedServer(String id) => tap(savedServer(id, 'activate'));
+  /// Opens saved server [id] from the Servers page, leaving another server's
+  /// page first. Does nothing when its page is already open.
+  Future<void> openSavedServer(String id) async {
+    if (savedServer(id, 'page').evaluate().isNotEmpty) return;
+    if (savedServer(id).evaluate().isEmpty) await tap(find.byType(BackButton));
+    await tap(savedServer(id));
+    await waitFor(savedServer(id, 'page'));
+  }
 
-  /// Edits saved server [id] (Saved servers page open) and presses Save.
+  /// Presses Use on saved server [id]'s page, which returns to the list.
+  Future<void> useSavedServer(String id) async {
+    await openSavedServer(id);
+    await tap(savedServer(id, 'activate'));
+  }
+
+  /// Edits the [name] or the never-verified [address] of saved server [id] and
+  /// presses Save.
   Future<void> editSavedServer(
     String id, {
     String? name,
     String? address,
   }) async {
-    await tap(savedServer(id, 'edit'));
     if (name != null) {
+      await openSavedServer(id);
+      await tap(savedServer(id, 'edit'));
       await enterText(
         find.byKey(const Key('broker-profile-edit-display-name-field')),
         name,
       );
+      await tapKey('broker-profile-edit-save');
     }
     if (address != null) {
+      await openSavedServer(id);
+      await tap(savedServer(id, 'change-address'));
       await enterText(
         find.byKey(const Key('broker-profile-edit-base-uri-field')),
         address,
       );
+      await tapKey('broker-profile-edit-save');
     }
-    await tapKey('broker-profile-edit-save');
   }
 
-  /// Deletes saved server [id] (Saved servers page open), confirming.
+  /// Deletes saved server [id] from its page, confirming.
   Future<void> deleteSavedServer(String id) async {
+    await openSavedServer(id);
     await tap(savedServer(id, 'delete'));
     await tapKey('broker-profile-delete-confirm');
   }

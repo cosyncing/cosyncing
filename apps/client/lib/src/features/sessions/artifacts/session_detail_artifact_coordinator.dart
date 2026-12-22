@@ -32,6 +32,69 @@ extension _SessionDetailArtifactActions on SessionDetailController {
     return _admitAttachmentsCoordinated(selected);
   }
 
+  /// Takes back the files left in this session's composer on [scope].
+  ///
+  /// The controller that staged them may be gone: closing the tab or changing
+  /// servers retires it, while the draft text comes back from storage.
+  void _adoptStagedAttachments(String scope) {
+    if (_stagedAttachmentScope == scope) return;
+    final draft = ref
+        .read(sessionStagedAttachmentDraftsProvider)
+        .read(scope, arg);
+    if (!(_attachmentPromptResult?.isCompleted ?? true)) {
+      _attachmentPromptResult?.complete(false);
+    }
+    _attachmentPromptResult = null;
+    // A prompt still waiting for its receipt keeps its files, so the replay
+    // can carry them and the receipt can clear them.
+    _attachmentPromptClientMessageId = draft?.clientMessageId;
+    _stagedAttachmentScope = scope;
+    if (draft == null) return;
+    for (final item in draft.attachments) {
+      final number = int.tryParse(item.localId.split('-').last) ?? 0;
+      if (number > _attachmentCounter) _attachmentCounter = number;
+    }
+    state = state.copyWith(
+      stagedAttachments: [
+        for (final item in draft.attachments)
+          // Files of an unanswered prompt are not unsent: until its receipt
+          // clears them, sending is a retry the user decides on.
+          if (draft.clientMessageId != null)
+            item.copyWith(phase: SessionAttachmentUploadPhase.error)
+          // The upload ended with the controller that was running it.
+          else if (item.phase == SessionAttachmentUploadPhase.uploading)
+            item.copyWith(phase: SessionAttachmentUploadPhase.selected)
+          else
+            item,
+      ],
+    );
+  }
+
+  /// Stops speaking for a broker before its state is replaced, so the empty
+  /// state that follows is not mistaken for the user removing the files.
+  void _releaseStagedAttachments() {
+    _stagedAttachmentScope = null;
+    _rememberedAttachments = (attachments: const [], clientMessageId: null);
+  }
+
+  void _rememberStagedAttachments(
+    SessionStagedAttachmentDrafts drafts,
+    SessionDetailState next,
+  ) {
+    final scope = _stagedAttachmentScope;
+    if (scope == null) return;
+    final remembered = _rememberedAttachments;
+    if (remembered.clientMessageId == _attachmentPromptClientMessageId &&
+        listEquals(remembered.attachments, next.stagedAttachments)) {
+      return;
+    }
+    _rememberedAttachments = (
+      attachments: next.stagedAttachments,
+      clientMessageId: _attachmentPromptClientMessageId,
+    );
+    drafts.save(scope, arg, _rememberedAttachments);
+  }
+
   Future<bool> _admitAttachmentsCoordinated(
     List<SessionAttachment> selected,
   ) async {

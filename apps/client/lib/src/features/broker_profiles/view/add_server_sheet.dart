@@ -72,7 +72,7 @@ Future<void> showAddServerChoices(BuildContext context) async {
   );
   if (!context.mounted || choice == null) return;
   await context.push(
-    choice == _AddServerChoice.direct ? connectionRoute : pairingRoute,
+    choice == _AddServerChoice.direct ? connectionAddressRoute : pairingRoute,
   );
 }
 

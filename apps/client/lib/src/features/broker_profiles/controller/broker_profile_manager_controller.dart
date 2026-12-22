@@ -10,6 +10,7 @@ import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_pr
 import 'package:cosyncing_client/src/features/connection/data/active_broker_profile_store.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/attachments/session_staged_attachment_drafts.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_store.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/roster_snapshot_store.dart';
@@ -79,6 +80,7 @@ class BrokerProfileManagerController {
   Future<bool> switchToAvailable(
     BrokerProfile target, {
     ({String tool, String id})? session,
+    String window = '7d',
     bool Function()? stillWanted,
   }) async {
     final intent = ++_switchIntent;
@@ -95,6 +97,7 @@ class BrokerProfileManagerController {
         target,
         current: current,
         session: session,
+        window: window,
       );
       if (!verified || !current()) return false;
       await _select(
@@ -464,6 +467,9 @@ class BrokerProfileManagerController {
         // the profile row within a run; a re-added profile must not consume
         // them.
         ref.read(createdSessionAttachIntentsProvider).forgetProfile(profileId);
+        ref
+            .read(sessionStagedAttachmentDraftsProvider)
+            .forgetProfile(profileId);
 
         // 2. The credential store cannot be rolled back by Drift. Snapshot it
         // inside the serialized boundary and compensate it if the transaction

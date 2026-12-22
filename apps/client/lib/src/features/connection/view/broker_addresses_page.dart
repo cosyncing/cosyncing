@@ -4,8 +4,12 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/components/contextual_details.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/controller/broker_profile_manager_controller.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/model/broker_credential.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/view/server_management.dart';
 import 'package:cosyncing_client/src/features/connection/controller/broker_route_coordinator.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_route_probe.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_route_store.dart';
@@ -22,15 +26,17 @@ import 'package:cosyncing_client/src/features/connection/view/server_identity_ke
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
+import 'package:cosyncing_client/src/features/updates/view/updates_page.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:drift/drift.dart' show Variable;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Addresses of one saved server/access binding, independent of selection.
+/// Everything about one saved server: its name and icon, whether it is in use,
+/// its addresses, its updates, and removing it. Opening it never selects it.
 class BrokerAddressesPage extends ConsumerStatefulWidget {
-  /// Manages addresses for one saved logical server/access binding.
+  /// Opens one saved logical server/access binding.
   const BrokerAddressesPage({required this.profile, super.key});
 
   /// Saved server/access binding named by this screen and its confirmations.
@@ -60,6 +66,90 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
   void dispose() {
     unawaited(_coordinator.visible(_profile, visible: false));
     super.dispose();
+  }
+
+  /// The saved copy of this server, so a rename shows without reopening.
+  BrokerProfile get _saved =>
+      ref
+          .read(brokerProfileListProvider)
+          .valueOrNull
+          ?.where(
+            (p) =>
+                p.id == _profile.id &&
+                p.incarnationId == _profile.incarnationId,
+          )
+          .firstOrNull ??
+      _profile;
+
+  void _say(String message, {bool failed = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: failed ? Theme.of(context).colorScheme.error : null,
+      ),
+    );
+  }
+
+  Future<void> _use() async {
+    final l = AppLocalizations.of(context);
+    final profile = _saved;
+    try {
+      await ref
+          .read(brokerProfileManagerControllerProvider)
+          .setActiveProfile(profile.id, expectedProfile: profile);
+    } on BrokerProfileManagerException {
+      if (mounted) _say(l.brokerProfileActivateFailed, failed: true);
+      return;
+    }
+    if (!mounted) return;
+    _say(l.brokerProfileActivated(profile.displayName));
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _rename() async {
+    final l = AppLocalizations.of(context);
+    final saved = await showDialog<BrokerProfile>(
+      context: context,
+      builder: (_) => ServerEditDialog(profile: _saved),
+    );
+    if (saved == null || !mounted) return;
+    setState(() => _profile = saved);
+    _say(l.brokerProfileUpdated);
+  }
+
+  Future<void> _changeAddress() async {
+    final l = AppLocalizations.of(context);
+    final saved = await showDialog<BrokerProfile>(
+      context: context,
+      builder: (_) => ServerEditDialog(profile: _saved, address: true),
+    );
+    if (!mounted) return;
+    if (saved == null) {
+      // A refused edit may already have retired this server's routes.
+      await _load();
+      return;
+    }
+    _say(l.brokerProfileUpdated);
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _delete() async {
+    final l = AppLocalizations.of(context);
+    final profile = _saved;
+    if (!await confirmServerDelete(context, profile) || !mounted) return;
+    try {
+      await ref
+          .read(brokerProfileManagerControllerProvider)
+          .deleteProfile(profile.id, expectedProfile: profile);
+    } on BrokerProfileManagerException {
+      if (!mounted) return;
+      _say(l.brokerProfileDeleteFailed, failed: true);
+      await _load();
+      return;
+    }
+    if (!mounted) return;
+    _say(l.brokerProfileDeleted(profile.displayName));
+    Navigator.of(context).pop();
   }
 
   Future<void> _load() async {
@@ -405,10 +495,64 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
     final state = _coordinator.status(_profile);
     final l = AppLocalizations.of(context);
     final t = context.tokens;
+    ref.watch(brokerProfileListProvider);
+    final profile = _saved;
+    final id = savedServerSlug(profile.id);
+    final inUse = ref.watch(activeBrokerProfileProvider)?.id == profile.id;
+    final credential = profile.credentialKey;
+    final observation = savedServerObservation(ref, profile);
+    final version = observation?.inventory?.broker.running.version;
+    final chevron = Icon(Icons.chevron_right, size: 16, color: t.textTertiary);
     return Scaffold(
-      appBar: AppBar(title: Text(_profile.displayName)),
+      key: Key('broker-profile-page-$id'),
+      appBar: AppBar(
+        title: Text(profile.displayName),
+        actions: [
+          if (inUse)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Center(
+                child: StatusPill(
+                  label: l.brokerProfileActive,
+                  color: t.statusWorking,
+                ),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: FilledButton.tonal(
+                key: Key('broker-profile-activate-$id'),
+                onPressed: () => unawaited(_use()),
+                child: Text(l.brokerProfileUse),
+              ),
+            ),
+        ],
+      ),
       body: SettingsPageBody(
         children: [
+          SettingsRow(
+            key: Key('broker-profile-edit-$id'),
+            leading: ServerIcon(profile, size: 20, color: t.textSecondary),
+            title: Text(l.serverNameAndIcon),
+            subtitle: credential == null
+                ? null
+                : Text(
+                    brokerCredentialKindForKey(credential) ==
+                            BrokerCredentialKind.peerToken
+                        ? l.routesAccessPeer
+                        : l.routesAccessOwner,
+                  ),
+            trailing: chevron,
+            onTap: () => unawaited(_rename()),
+          ),
+          const SizedBox(height: 16),
+          SectionHeader(
+            l.routesTitle,
+            color: t.textPrimary,
+            fontWeight: FontWeight.w700,
+            padding: const EdgeInsets.only(bottom: 4),
+          ),
           if (_error != null)
             ContextualDetails(
               label: l.routesFailed,
@@ -418,9 +562,9 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
                 style: TextStyle(color: t.statusError),
               ),
             ),
-          if (state == null)
-            const LinearProgressIndicator()
-          else ...[
+          if (state == null) ...[
+            if (_error == null) const LinearProgressIndicator(),
+          ] else ...[
             SettingsRow(
               title: Text(l.routesMode),
               subtitle: Text(l.routesAutomaticHelp),
@@ -487,6 +631,7 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
                 ),
               ],
             ),
+            const SizedBox(height: 8),
             for (final duplicate in _duplicates)
               SettingsRow(
                 title: Text(l.routesMergeReview),
@@ -505,12 +650,12 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
                     await _load();
                   }
                 },
-                trailing: const Icon(Icons.chevron_right),
+                trailing: chevron,
               ),
             if (_recoveredCount > 0)
               SettingsRow(
                 title: Text(l.routesRecoveredTitle),
-                trailing: const Icon(Icons.chevron_right),
+                trailing: chevron,
                 onTap: () => Navigator.of(context).push<void>(
                   MaterialPageRoute(
                     builder: (_) =>
@@ -534,7 +679,7 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
                 );
                 if (mounted) await _load();
               },
-              trailing: const Icon(Icons.chevron_right),
+              trailing: chevron,
             ),
             SettingsRow(
               title: Text(l.routesConfigureServer),
@@ -545,9 +690,50 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
                       BrokerRouteConfigurationPage(profile: _profile),
                 ),
               ),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: chevron,
             ),
           ],
+          // Several addresses need a verified server. Until then its one
+          // address is replaced here.
+          if (profile.sourceIdentity == null)
+            SettingsRow(
+              key: Key('broker-profile-change-address-$id'),
+              title: Text(l.serverChangeAddress),
+              subtitle: Text(l.serverChangeAddressHelp),
+              trailing: chevron,
+              onTap: () => unawaited(_changeAddress()),
+            ),
+          const SizedBox(height: 16),
+          SettingsRow(
+            key: Key('broker-profile-updates-$id'),
+            title: Text(l.updatesTitle),
+            subtitle: version == null
+                ? null
+                : Text(l.settingsBrokerVersionTitle(version)),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (observation?.available ?? false) ...[
+                  StatusPill(label: l.updatesAvailableBadge, color: t.accent),
+                  const SizedBox(width: 8),
+                ],
+                chevron,
+              ],
+            ),
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => UpdatesPage(profileId: profile.id),
+              ),
+            ),
+          ),
+          SettingsRow(
+            key: Key('broker-profile-delete-$id'),
+            title: Text(
+              l.brokerProfileDeleteTooltip,
+              style: TextStyle(color: t.statusError),
+            ),
+            onTap: () => unawaited(_delete()),
+          ),
         ],
       ),
     );

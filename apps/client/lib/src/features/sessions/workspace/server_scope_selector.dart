@@ -64,7 +64,7 @@ class ServerScopeSelector extends StatelessWidget {
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(
                               color: value == all
-                                  ? tokens.accentInk
+                                  ? tokens.textPrimary
                                   : tokens.textSecondary,
                             ),
                         textAlign: TextAlign.center,

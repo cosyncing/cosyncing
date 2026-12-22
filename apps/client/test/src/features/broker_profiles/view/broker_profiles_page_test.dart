@@ -106,14 +106,18 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.tap(
-          find.descendant(
-            of: find.ancestor(
-              of: find.text('Local'),
-              matching: _profileRow,
-            ),
-            matching: find.byIcon(Icons.delete_outline),
-          ),
+          find.ancestor(of: find.text('Local'), matching: _profileRow),
         );
+        await tester.pumpAndSettle();
+        final delete = find.byWidgetPredicate(
+          (widget) =>
+              widget.key is ValueKey<String> &&
+              (widget.key! as ValueKey<String>).value.startsWith(
+                'broker-profile-delete-',
+              ),
+        );
+        await tester.ensureVisible(delete);
+        await tester.tap(delete);
         await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('broker-profile-delete-confirm')),

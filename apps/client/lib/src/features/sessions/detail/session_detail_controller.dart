@@ -14,6 +14,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifac
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer_worker.dart';
 import 'package:cosyncing_client/src/features/sessions/attachments/session_attachment_picker.dart';
+import 'package:cosyncing_client/src/features/sessions/attachments/session_staged_attachment_drafts.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_control_view.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_bootstrap_state.dart';
@@ -167,6 +168,13 @@ class SessionDetailController
   var _replayingOutbox = false;
   String? _attachmentPromptClientMessageId;
   Completer<bool>? _attachmentPromptResult;
+
+  /// Broker whose staged files this controller holds; null until adopted.
+  String? _stagedAttachmentScope;
+  StagedAttachmentDraft _rememberedAttachments = (
+    attachments: const [],
+    clientMessageId: null,
+  );
 
   /// The drive-attach reason of the in-flight/last drive request (`create`,
   /// `app-restore`, `lease-restore`, `join-existing`, or `takeover`, or
@@ -401,6 +409,8 @@ class SessionDetailController
 
   @override
   SessionDetailState build(SessionDetailKey arg) {
+    final stagedDrafts = ref.read(sessionStagedAttachmentDraftsProvider);
+    listenSelf((_, next) => _rememberStagedAttachments(stagedDrafts, next));
     ref.listen(brokerRouteRevisionProvider, (previous, next) {
       final profile = ref.read(activeBrokerProfileProvider);
       if (profile == null ||
@@ -427,6 +437,11 @@ class SessionDetailController
     ref.onDispose(() {
       _cancelPromptNavigation();
       _disposed = true;
+      // Late work of this controller (a send whose result ends below) can read
+      // the provider once more, and Riverpod then rebuilds this same notifier
+      // with an empty state. That state must not erase the files kept for the
+      // next controller.
+      _releaseStagedAttachments();
       _releaseRouteInterest?.call();
       _releaseRouteInterest = null;
       _cacheWriteFence.release(_pendingTranscriptAdmission);
@@ -1627,7 +1642,32 @@ class SessionDetailController
       // A retired send is a permanent failure for exactly this row; without
       // this it would wait forever for an echo that can no longer arrive.
       _removeOptimisticPrompt(message.clientMessageId);
+      if (_attachmentPromptClientMessageId == message.clientMessageId) {
+        // No receipt can settle these files any more, and the prompt may have
+        // run: say so instead of showing them as ready to send.
+        _markAttachmentPromptUndelivered();
+        state = state.copyWith(
+          error: const LocalizedFailure.notice(FailureLead.attachmentDelivery),
+        );
+      }
     }
+  }
+
+  /// Ends the outstanding file prompt as failed, keeping its files marked.
+  void _markAttachmentPromptUndelivered({bool referenceExpired = false}) {
+    final result = _attachmentPromptResult;
+    _attachmentPromptClientMessageId = null;
+    _attachmentPromptResult = null;
+    state = state.copyWith(
+      stagedAttachments: [
+        for (final attachment in state.stagedAttachments)
+          attachment.copyWith(
+            phase: SessionAttachmentUploadPhase.error,
+            clearUpload: referenceExpired && !attachment.isInline,
+          ),
+      ],
+    );
+    if (result != null && !result.isCompleted) result.complete(false);
   }
 
   void _enqueueTranscriptPersistence(WireEvent event) {
@@ -2714,21 +2754,7 @@ class SessionDetailController
           final referenceExpired =
               code == 'STAGED_ATTACHMENT_EXPIRED' ||
               code == 'STAGED_ATTACHMENT_NOT_FOUND';
-          state = state.copyWith(
-            stagedAttachments: state.stagedAttachments
-                .map(
-                  (attachment) => attachment.copyWith(
-                    phase: SessionAttachmentUploadPhase.error,
-                    clearUpload: referenceExpired && !attachment.isInline,
-                  ),
-                )
-                .toList(growable: false),
-          );
-          if (!(_attachmentPromptResult?.isCompleted ?? true)) {
-            _attachmentPromptResult?.complete(false);
-          }
-          _attachmentPromptClientMessageId = null;
-          _attachmentPromptResult = null;
+          _markAttachmentPromptUndelivered(referenceExpired: referenceExpired);
         }
         _scheduleLocalMaintenance();
         state = state.copyWith(
