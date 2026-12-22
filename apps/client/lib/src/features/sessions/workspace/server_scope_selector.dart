@@ -55,33 +55,40 @@ class ServerScopeSelector extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (final value in [false, true])
-                  Semantics(
-                    selected: all == value,
-                    button: true,
-                    child: InkWell(
-                      key: Key('$scope-scope-${value ? 'all' : 'current'}'),
-                      borderRadius: radius,
-                      onTap: () => onChanged(value),
-                      child: Padding(
-                        padding: inset,
-                        child: Container(
-                          constraints: const BoxConstraints(minHeight: 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          decoration: BoxDecoration(
-                            color: value == all ? tokens.accentSurface : null,
-                            borderRadius: radius,
-                          ),
-                          child: Center(
-                            widthFactor: 1,
-                            heightFactor: 1,
-                            child: Text(
-                              value ? l.serverScopeAll : l.serverScopeCurrent,
-                              style: Theme.of(context).textTheme.labelMedium
-                                  ?.copyWith(
-                                    color: value == all
-                                        ? tokens.textPrimary
-                                        : tokens.textSecondary,
-                                  ),
+                  // Large text wraps instead of leaving a narrow phone.
+                  Flexible(
+                    child: Semantics(
+                      selected: all == value,
+                      button: true,
+                      child: InkWell(
+                        key: Key('$scope-scope-${value ? 'all' : 'current'}'),
+                        borderRadius: radius,
+                        onTap: () => onChanged(value),
+                        child: Padding(
+                          padding: inset,
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 32),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: value == all ? tokens.accentSurface : null,
+                              borderRadius: radius,
+                            ),
+                            child: Center(
+                              widthFactor: 1,
+                              heightFactor: 1,
+                              child: Text(
+                                value ? l.serverScopeAll : l.serverScopeCurrent,
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.labelMedium
+                                    ?.copyWith(
+                                      color: value == all
+                                          ? tokens.textPrimary
+                                          : tokens.textSecondary,
+                                    ),
+                              ),
                             ),
                           ),
                         ),

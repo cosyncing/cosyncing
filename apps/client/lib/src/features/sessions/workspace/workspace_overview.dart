@@ -354,7 +354,13 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                           constraints: const BoxConstraints(maxWidth: 240),
                           child: machine,
                         ),
-                        if (multiple) ...[const SizedBox(height: 8), scope],
+                        if (multiple) ...[
+                          const SizedBox(height: 8),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 320),
+                            child: scope,
+                          ),
+                        ],
                       ],
                     ),
                   ],
