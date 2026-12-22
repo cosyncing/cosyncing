@@ -11,8 +11,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.13.0 — 2026-12-22
+
 ### Changed
 
+- The Claude Code model picker shows each model's version, such as Opus 5.6, and
+  lists the older models your Claude Code still offers. New models appear once
+  Claude Code offers them, without a cosyncing update.
 - Overview compares today’s usage across saved servers. Open a row for
   exact figures and an agent breakdown. Coverage shows which reports count.
   Session activity and quota still belong to the selected server.
@@ -21,7 +26,6 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   up to five minutes while the app stays in the foreground.
 - Choose one of 16 icons for each server in the switcher or Settings → Servers.
   Choices stay on this device.
-
 - Add server explains when to pair with a one-time QR code or link and
   when to enter an address and owner token. Servers no longer shows a
   permanent credentials form or Sign out. The app still prompts for access

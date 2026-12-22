@@ -129,6 +129,7 @@ import {
   UNKNOWN_TRANSCRIPT_TYPE_EVENT,
 } from '@cosyncing/adapter-api';
 import { ClaudeModConnection } from './mod-connection.ts';
+import { claudeModelCatalog, type ClaudeCatalogModel } from './model-catalog.ts';
 import { CLAUDE_NO_AUTOUPDATE_ENV, diagnoseClaudeSetup } from './diagnostics.ts';
 import { JsonlHistorySource } from './history-source.ts';
 import { ClaudeHistoryStore, type ClaudeHistoryState, acquireClaudeHistoryStore, historyRecords, historyGuards } from './history-store.ts';
@@ -1459,10 +1460,10 @@ export class ClaudeAdapter implements AgentBackend {
     return !!store && resolveBin(store.bin) !== null;
   }
 
-  /** Curated alias catalog; Claude Code has no complete zero-turn model-list command. */
+  /** The models Claude Code offers this account ({@link claudeLiveModelOptions}). */
   async listModels(): Promise<ModelOption[]> {
     const store = defaultStore();
-    return store ? claudeModelOptions(store) : [];
+    return store ? claudeLiveModelOptions(store) : [];
   }
 
   /** Create a brand-new Claude session WITHOUT a prompt or any model turn (zero cost): allocate a fresh
@@ -2249,7 +2250,7 @@ export class ClaudeObserveConnection implements SessionConnection {
   // the UI gates actionability on control). Surfacing the catalogs lets the bar render + preselect the
   // session's current model/effort even before you Drive.
   async listModels(): Promise<ModelOption[]> {
-    return claudeModelOptions(storeForPath(this.path));
+    return claudeLiveModelOptions(storeForPath(this.path));
   }
   async listModes(): Promise<ModeOption[]> {
     return CLAUDE_PERMISSION_MODES;
@@ -2854,7 +2855,7 @@ export class ClaudeLiveConnection implements SessionConnection {
   // Model/effort selectors stay ACTIONABLE in sync: the terminal owns the launch flags, but `/model` and
   // `/effort` are real mid-session slash commands we inject over the channel (see applyModelEffortSwitch).
   async listModels(): Promise<ModelOption[]> {
-    return claudeModelOptions(this.store);
+    return claudeLiveModelOptions(this.store);
   }
   // Permission mode is NOT actionable in True-Sync, so expose NO mode options. Claude changes the permission
   // mode only via Shift+Tab in its own TUI or the `--permission-mode` launch flag — neither is reachable over
@@ -3158,22 +3159,15 @@ function effortsWithDefaultNote(efforts: Effort[], defaultEffort: string | undef
   return efforts.map((e) => (e.effort === defaultEffort ? { ...e, description: CLAUDE_DEFAULT_EFFORT_NOTE } : e));
 }
 
-/** Curated, user-selectable Claude alias catalog. There is no complete zero-turn list command. Concrete ids
- *  below are matching keys for account gating only; they are not presented as verified alias resolutions.
- *  A model this list lacks still renders as the exact live current value from transcript/init.
- *
- *  Each entry follows the CURRENT Claude Code's model registry (read from the 2.1.330 build; 2.1.331 is
- *  the same): `opus`, `sonnet`, `haiku` and `fable` resolve to Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable
- *  5.2, every one declares `effort`, `max_effort` and `xhigh_effort` (so ultracode too, which needs
- *  xhigh), and every one's registry `default_effort` is `medium`. An account-level server override can
- *  still change a default. The picker has no cheap CLI version to key on, so an older Claude, where an
- *  alias still named a 4.x model (Opus 4.8 defaulting to high, Sonnet 4.6 with no xhigh, Haiku 4.5 with
- *  no effort control), is shown today's ladder and default; {@link modelSupportsEffort} still clamps a
- *  session whose model is one of those concrete ids. */
+/** The aliases offered when Claude Code has not answered with its own list ({@link claudeLiveModelOptions}).
+ *  `fullId` is a matching key for account gating, not a claim about what an alias runs, so these labels
+ *  carry no version. As of 2.1.354 every alias takes the full ladder with ultracode and defaults to
+ *  `medium`. An older Claude, where an alias still named a 4.x model, is shown the same ladder;
+ *  {@link modelSupportsEffort} still clamps a session whose model is one of those concrete ids. */
 type CatalogEntry = { alias: string; fullId: string; label: string; efforts: Effort[]; defaultEffort?: string };
 const CURATED_CLAUDE_CATALOG: CatalogEntry[] = [
-  { alias: 'opus', fullId: 'claude-opus-5-5', label: 'Opus', efforts: EFFORTS_FULL_ULTRA, defaultEffort: 'medium' },
-  { alias: 'sonnet', fullId: 'claude-sonnet-5-5', label: 'Sonnet', efforts: EFFORTS_FULL_ULTRA, defaultEffort: 'medium' },
+  { alias: 'opus', fullId: 'claude-opus-5-6', label: 'Opus', efforts: EFFORTS_FULL_ULTRA, defaultEffort: 'medium' },
+  { alias: 'sonnet', fullId: 'claude-sonnet-5-6', label: 'Sonnet', efforts: EFFORTS_FULL_ULTRA, defaultEffort: 'medium' },
   { alias: 'haiku', fullId: 'claude-haiku-5-5', label: 'Haiku', efforts: EFFORTS_FULL_ULTRA, defaultEffort: 'medium' },
   { alias: 'fable', fullId: 'claude-fable-5-2', label: 'Fable', efforts: EFFORTS_FULL_ULTRA, defaultEffort: 'medium' },
 ];
@@ -3302,8 +3296,8 @@ function readModelGating(store: ClaudeStore): Set<string> {
   return out;
 }
 
-/** Model options for the picker. Claude Code has no complete zero-turn inventory command, so the official
- *  store exposes a bounded curated alias list ({@link CURATED_CLAUDE_CATALOG}). GrowthBook data can remove a
+/** Model options for a wrapper store, and for the official store when Claude Code has not answered with its
+ *  own list: a bounded curated alias list ({@link CURATED_CLAUDE_CATALOG}). GrowthBook data can remove a
  *  blocked alias, but never adds entries or turns an alias into a purported concrete model id. Each alias
  *  carries only the reasoning-effort levels supported by runtime information already used by the adapter
  *  (every current alias: the full ladder plus ultracode), so the app can infer the effort picker per model.
@@ -3336,6 +3330,70 @@ export function claudeModelOptions(store: ClaudeStore): ModelOption[] {
   // options (show the locked current model). Warn so it's visible in logs.
   if (out.length === 0) console.warn('[claude] all models are gated out for this account — the model picker is empty');
   return out;
+}
+
+/** The effort each model runs at when none is chosen. The model list does not state it; read from Claude
+ *  Code 2.1.354's applied settings after a switch to each model. A model missing here preselects nothing. */
+const CLAUDE_DEFAULT_EFFORTS: ReadonlyMap<string, string> = new Map([
+  ['claude-opus-5-6', 'medium'], ['claude-opus-5-5', 'medium'], ['claude-opus-5', 'high'],
+  ['claude-opus-4-8', 'high'], ['claude-opus-4-7', 'xhigh'], ['claude-opus-4-6', 'high'],
+  ['claude-sonnet-5-6', 'medium'], ['claude-sonnet-5-5', 'medium'], ['claude-sonnet-5', 'high'], ['claude-sonnet-4-6', 'high'],
+  ['claude-haiku-5-5', 'medium'],
+  ['claude-fable-5-2', 'medium'], ['claude-fable-5-1', 'high'], ['claude-fable-5', 'high'],
+]);
+
+/** A listed model's label: family and version of the id it runs, or Claude's own name for a family this
+ *  adapter does not know. A `[1m]` spelling is a separate choice, so its label says so. */
+function claudeCatalogLabel(model: ClaudeCatalogModel): string {
+  const id = model.resolvedModel ?? model.value;
+  const base = id.replace(/\[1m\]$/i, '');
+  const next = /^claude-([a-z]+)-(\d{1,3})(?:-(\d{1,3}))?(?:-\d{8})?$/i.exec(base);
+  const label = claudeModelLabel(base)
+    ?? (next ? `${next[1]![0]!.toUpperCase()}${next[1]!.slice(1)} ${next[2]}${next[3] ? `.${next[3]}` : ''}` : undefined)
+    ?? model.displayName
+    ?? model.value;
+  return /\[1m\]$/i.test(id) || /\[1m\]$/i.test(model.value) ? `${label} (1M context)` : label;
+}
+
+/** The picker entries for Claude Code's own list: the aliases first, each labelled with the version it runs
+ *  today, then the older models by their concrete ids. The alias stays the selection, so it follows Claude
+ *  to the next version, while a concrete id keeps its version. */
+export function claudeCatalogOptions(models: readonly ClaudeCatalogModel[], blocked: ReadonlySet<string> = new Set()): ModelOption[] {
+  const concrete = (model: ClaudeCatalogModel): boolean => /^claude-/i.test(model.value);
+  // `default` only repeats another entry. A blocked alias in `blocked` may stand for an older version of
+  // its family, so only the concrete id a model runs decides.
+  const offered = models.filter((model) => model.value !== 'default' && !blocked.has((model.resolvedModel ?? model.value).toLowerCase()));
+  const aliases = offered.filter((model) => !concrete(model));
+  const current = new Set(aliases.map((model) => model.resolvedModel).filter(Boolean));
+  const older = offered.filter((model) => concrete(model) && !current.has(model.resolvedModel ?? model.value));
+  return [...aliases, ...older].slice(0, CLAUDE_MAX_MODEL_OPTIONS).map((model) => {
+    const efforts: Effort[] = model.efforts.map((effort) => EFFORTS_FULL.find((known) => known.effort === effort)
+      ?? { effort, label: `${effort[0]!.toUpperCase()}${effort.slice(1)}` });
+    // Claude lists no ultracode level: it is xhigh plus a session setting, open to every xhigh model.
+    if (model.efforts.includes('xhigh')) efforts.push(E_ULTRACODE);
+    const id = (model.resolvedModel ?? model.value).toLowerCase().replace(/\[1m\]$/, '').replace(/-\d{8}$/, '');
+    const known = CLAUDE_DEFAULT_EFFORTS.get(id);
+    const defaultEffort = known && model.efforts.includes(known) ? known : undefined;
+    return {
+      providerID: 'anthropic',
+      modelID: model.value,
+      label: claudeCatalogLabel(model),
+      ...(efforts.length ? { reasoningEfforts: effortsWithDefaultNote(efforts, defaultEffort) } : {}),
+      ...(defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}),
+    };
+  });
+}
+
+/** The picker's models: Claude Code's own list for the official store, so a new model appears once the
+ *  installed Claude offers it. Falls back to {@link claudeModelOptions} when Claude gave no list. */
+export async function claudeLiveModelOptions(store: ClaudeStore): Promise<ModelOption[]> {
+  if (!store.isDefault) return claudeModelOptions(store);
+  const bin = resolveBin(DEFAULT_BIN);
+  const models = bin
+    ? await claudeModelCatalog({ bin, configDir: store.configDir, env: { ...resumeEnv(store), [CLAUDE_NO_AUTOUPDATE_ENV]: '1' } })
+    : undefined;
+  const options = models ? claudeCatalogOptions(models, readModelGating(store)) : [];
+  return options.length ? options : claudeModelOptions(store);
 }
 
 /** Disk command scan for the OBSERVE palette: built-ins + user `<configDir>/commands` + project
@@ -5062,7 +5120,7 @@ export class ClaudeResumeConnection implements SessionConnection {
   }
 
   async listModels(): Promise<ModelOption[]> {
-    return claudeModelOptions(this.store);
+    return claudeLiveModelOptions(this.store);
   }
   async listModes(): Promise<ModeOption[]> {
     return CLAUDE_PERMISSION_MODES;

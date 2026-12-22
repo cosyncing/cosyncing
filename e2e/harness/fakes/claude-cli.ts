@@ -2,7 +2,8 @@
  * A fake `claude` CLI for sessions the app creates and drives: every launch's argv, and every
  * stream-json line the broker writes to its stdin, land in a ledger beside the executable, so a test
  * sees exactly which model and effort a turn was started with and what prompt reached the agent.
- * An unmarked prompt gets no answer (its turn never finishes); `--version` answers and exits.
+ * An unmarked prompt gets no answer (its turn never finishes); `--version` answers and exits. The model
+ * list query gets no answer, so the broker offers its fixed aliases, and it is not counted as a launch.
  *
  * A marker in a prompt scripts the turn the way Claude Code 2.1.310 answers it on stream-json:
  *   [fake:turn]        the turn completes
@@ -188,7 +189,7 @@ export function installFakeClaudeCli(directory: string): FakeClaudeCli {
           launch.stdin.push(entry.value ?? entry.raw);
         }
       }
-      return [...byPid.values()].filter((launch) => !launch.argv.includes('--version'));
+      return [...byPid.values()].filter((launch) => !launch.argv.includes('--version') && !launch.argv.includes('--no-session-persistence'));
     },
     option(launch, name) {
       const index = launch.argv.indexOf(name);

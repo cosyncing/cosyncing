@@ -5,34 +5,38 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-0.12.1 is a bug-fix release. One of its fixes needs the new app as well as the
-new Server: a session you started on one device now opens in Drive on your
-other devices. The others are in the Server. Update the app on each device,
-and update the Server with `cosy update`. The web client ships with the Server
-and always matches it.
+0.13.0 changes both the app and the Server. Update the app on each device, and
+update the Server with `cosy update`. The web client ships with the Server and
+always matches it. For desktops placed by the all-in-one installer,
+`cosy update` updates the app too.
 
 The broker contract revision stays at 35, the minimum accepted client revision
-stays at 17, and Bun stays at 1.4.3. A 0.12.0 client drives a 0.12.1 Server
-unchanged, but it still shows such a session as Observing. For desktops placed
-by the all-in-one installer, `cosy update` updates the app too.
+stays at 17, and Bun stays at 1.4.3, so a 0.12 app and a 0.13.0 Server work
+together. A paired device can install Server updates once that Server runs
+0.13.0; an older Server explains the one-time `cosy update` step.
 
-## What's changed in 0.12.1
+## What's changed in 0.13.0
 
-- A session you started from cosyncing on one device now opens in Drive on
-  your other devices too, even after it has sat idle with nobody driving it.
-  It used to read "Observing" on every device except the one that started it.
-  Handing the session to a terminal still stops this on all devices, and Stop
-  driving on a device keeps that device in Observe.
-- The Codex model picker lists models OpenAI has released since Codex last
-  refreshed its model list. You no longer need to start a session first to
-  make new models appear.
-- In a Claude Code session started or continued from cosyncing, a skill the
-  agent loads no longer shows its instructions as a message you sent.
-- In WSL, a terminal `opencode` routed to a Windows OpenCode server opens the
-  right folder. Setup no longer refuses to run when that routing script was
-  edited by hand; it leaves the script alone and says so.
+- **Several servers in one app.** Overview compares today's usage across your
+  saved servers, and the sidebar can group recent sessions by server. Give each
+  server one of 16 icons.
+- **Simpler server setup and updates.** Add server guides you between a
+  one-time QR code or link and an address with an owner token. Updates lists
+  this app and every saved server, and installs the ones you select after one
+  review.
+- **Claude Code models.** The picker shows each model's version, such as
+  Opus 5.6, and lists the older models your Claude Code still offers. New
+  models appear once Claude Code offers them.
+- **Files.** Every open file has a Download button, long source lines wrap, and
+  HTML files up to 8 MiB render in full. File links that agents write in
+  angle brackets or with a section anchor are now clickable.
+- **Back** follows the way you came: from a file to the Files list, then to the
+  chat, then to Overview.
+- **Windows Servers** no longer pause for seconds while listing processes, and
+  `cosy update` waits for a Server that is slow to start instead of rolling
+  back a healthy update.
 
-For the full list, see the [0.12.1 changelog](../CHANGELOG.md#0121--2026-12-19).
+For the full list, see the [0.13.0 changelog](../CHANGELOG.md#0130--2026-12-22).
 
 ## Downloads
 
