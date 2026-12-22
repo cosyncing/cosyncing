@@ -320,9 +320,14 @@ describe.skipIf(process.platform !== 'win32')('the real table and snapshot on Wi
         // The exact string, not merely the same microsecond: stored identities compare it as one.
         expect({ pid: entry.pid, parentPid: entry.parentPid, name: entry.name, start: entry.start })
           .toEqual({ pid: theirs.pid, parentPid: theirs.parentPid, name: theirs.name, start: theirs.start });
+        // WMI reports the path as the process was launched, so a process started through a `\\?\` path
+        // (wmiadap.exe on a hosted runner) keeps that prefix there; the image name query gives the plain
+        // Win32 path of the same file. No ownership proof compares executables, so the spelling is
+        // compared without the prefix and without case.
         if (theirs.executable) {
-          expect({ pid: entry.pid, executable: entry.executable?.toLowerCase() })
-            .toEqual({ pid: theirs.pid, executable: theirs.executable.toLowerCase() });
+          const plain = (path: string | null | undefined) => path?.replace(/^\\\\\?\\/, '').toLowerCase();
+          expect({ pid: entry.pid, executable: plain(entry.executable) })
+            .toEqual({ pid: theirs.pid, executable: plain(theirs.executable) });
         }
       }
       expect(compared).toBeGreaterThan(0);
