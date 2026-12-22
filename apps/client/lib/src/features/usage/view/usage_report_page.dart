@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// Settings → Usage overview: what this machine actually did.
 ///
@@ -334,6 +335,28 @@ class _UsageReportBodyState extends State<_UsageReportBody> {
           locale: locale,
           now: now,
         ),
+        if (response?.recapLink case final link?)
+          TextButton.icon(
+            icon: const Icon(Icons.open_in_new),
+            label: Text(l10n.usageTokdashRecap),
+            onPressed: () async {
+              try {
+                if (await launchUrl(
+                  link,
+                  mode: LaunchMode.externalApplication,
+                )) {
+                  return;
+                }
+              } on Exception {
+                // Some platforms have no registered browser.
+              }
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l10n.usageUnavailable)),
+                );
+              }
+            },
+          ),
         const SizedBox(height: 16),
         if (report.isPartial) ...[
           InlineNotice(

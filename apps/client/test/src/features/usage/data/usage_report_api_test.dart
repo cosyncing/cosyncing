@@ -171,6 +171,22 @@ void main() {
     },
   );
 
+  test(
+    'recap links are optional and distinct from the broker loopback URL',
+    () {
+      const target = 'https://example.org/tokdash/?recap=2026&source=local';
+      Uri? parse(String? value) => UsageReportResponse.fromJson({
+        'baseUrl': 'http://127.0.0.1:55423',
+        'recapUrl': value,
+      }).recapLink;
+      expect(parse(target), Uri.parse(target));
+      expect(parse(null), isNull);
+      expect(parse('$target&token=x'), isNull);
+      expect(parse(target.replaceFirst('https:', 'file:')), isNull);
+      expect(parse(target.replaceFirst('https:', 'http:')), isNull);
+    },
+  );
+
   test('a served report decodes through to its figures', () async {
     final api = _FakeUsageReportApi();
     final container = containerWith(api);

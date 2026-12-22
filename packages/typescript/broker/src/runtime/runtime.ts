@@ -271,6 +271,7 @@ import {
   checkTokdashReportWindow,
   fetchTokdashVersion,
   isTokdashReportDate,
+  tokdashRecapUrl,
   withoutProjectNames,
   TokdashReportCache,
 } from '../installation/tokdash-report.ts';
@@ -8273,6 +8274,7 @@ server = Bun.serve<WsData>({
         return json({
           ok: true,
           baseUrl: TOKDASH_URL,
+          recapUrl: tokdashRecapUrl(process.env.COSYNCING_TOKDASH_WEB_URL, owned),
           cachedAt: entry.cachedAt,
           // Lets a device whose clock differs work out the reading's age.
           servedAt: Date.now(),

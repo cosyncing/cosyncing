@@ -6287,6 +6287,7 @@
   "usageEnhancementDay": "Day",
   "usageEnhancementCurrent": "Current period",
   "usageEnhancementNoReading": "No reading in this period",
+  "usageTokdashRecap": "Tokdash · 2026 Recap",
   "usageEnhancementActivity": "Activity",
   "usageEnhancementDetailUnavailable": "— indicates a breakdown this source does not provide.",
   "@settingsEnhancementFontSize": {

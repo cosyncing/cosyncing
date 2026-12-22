@@ -284,7 +284,8 @@ void main() {
   featureTest('a usage report is read, stepped through and varied', (f) async {
     final studio = f.network.add('http://studio.test:7734');
     await f.storage.seedServer(studio);
-    final desk = UsageDesk(studio);
+    final desk = UsageDesk(studio)
+      ..recapUrl = 'https://studio.test/tokdash/?recap=2026&source=local';
     final app = await f.launch(
       viewport: FeatureViewport.desktopTall,
       initialLocation: '$usageReportRoute?period=year',
@@ -309,16 +310,19 @@ void main() {
       findsOneWidget,
     );
     expect(desk.windows.single, (from: '2026-01-01', to: '2026-09-02'));
+    expect(find.text(en.usageTokdashRecap), findsOneWidget);
 
     // A missing/unknown period uses the current day,
     // and the sections below the fold arrive after the page.
     await app.go(generalSettingsRoute);
+    desk.recapUrl = null;
     desk.windows.clear();
     app.router.go('$usageReportRoute?period=fortnight');
     for (var frame = 0; frame < 40 && hero.evaluate().isEmpty; frame++) {
       await app.tester.pump(const Duration(milliseconds: 20));
     }
     expect(hero, findsOneWidget);
+    expect(find.text(en.usageTokdashRecap), findsNothing);
     expect(key('usage-report-agents'), findsNothing);
     expect(key('usage-report-share'), findsNothing);
     await app.settle();

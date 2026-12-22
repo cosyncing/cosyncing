@@ -1056,6 +1056,7 @@ class UsageReportResponse {
   const UsageReportResponse({
     this.ok,
     this.baseUrl,
+    this.recapUrl,
     this.cachedAt,
     this.servedAt,
     this.servedFromCache,
@@ -1069,6 +1070,7 @@ class UsageReportResponse {
     return UsageReportResponse(
       ok: json['ok'] as bool?,
       baseUrl: _optionalString(json['baseUrl']),
+      recapUrl: _optionalString(json['recapUrl']),
       cachedAt: _optionalInt(json['cachedAt']),
       servedAt: _optionalInt(json['servedAt']),
       servedFromCache: json['servedFromCache'] as bool?,
@@ -1082,6 +1084,25 @@ class UsageReportResponse {
 
   /// Normalized Tokdash base URL. Diagnostic only — never rendered.
   final String? baseUrl;
+
+  /// Optional browser destination configured for the owner of this broker.
+  final String? recapUrl;
+
+  /// Accept only a Tokdash recap link without credentials or extra parameters.
+  Uri? get recapLink {
+    final uri = Uri.tryParse(recapUrl ?? '');
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment ||
+        uri.query != 'recap=2026&source=local') {
+      return null;
+    }
+    final local = const ['127.0.0.1', 'localhost', '::1'].contains(uri.host);
+    return uri.scheme == 'https' || (local && uri.scheme == 'http')
+        ? uri
+        : null;
+  }
 
   /// When the broker built this window, in epoch milliseconds.
   final int? cachedAt;

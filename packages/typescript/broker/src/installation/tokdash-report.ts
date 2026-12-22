@@ -514,6 +514,21 @@ export async function fetchTokdashVersion(
   }
 }
 
+/** Optional owner-facing browser link. The broker never fetches this address. */
+export function tokdashRecapUrl(base: string | undefined, owned: boolean): string | undefined {
+  if (!owned || !base) return;
+  try {
+    const url = new URL(base);
+    const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return;
+    if (url.username || url.password || url.search || url.hash) return;
+    url.search = '?recap=2026&source=local';
+    return url.href;
+  } catch {
+    return;
+  }
+}
+
 /** The runtime block for one read. */
 export function tokdashReportRuntime(version: string | null): TokdashReportRuntime {
   return {
