@@ -606,6 +606,7 @@ function englishUpgradeProgress(event: UpgradeProgressEvent): string {
     case 'downloading': return `Downloading and verifying cosyncing${version}…`;
     case 'restarting': return `Switching the broker service to${version}…`;
     case 'verifying': return `Waiting for cosyncing${version} to answer…`;
+    case 'still-starting': return `cosyncing${version} is listening and still starting (${event.elapsedSeconds ?? 0} s)…`;
     case 'refreshing-claude-mod': return 'Refreshing the cosyncing Claude mod…';
     case 'refreshing-bridges': return 'Refreshing the cosyncing Pi and omp bridges…';
     case 'checking-service': return 'Checking the broker service…';
@@ -621,6 +622,7 @@ function zhUpgradeProgress(event: UpgradeProgressEvent): string {
     case 'downloading': return `正在下载并验证 cosyncing${version}…`;
     case 'restarting': return event.version ? `正在将 broker 服务切换到 ${event.version}…` : '正在切换 broker 服务…';
     case 'verifying': return `正在等待 cosyncing${version} 响应…`;
+    case 'still-starting': return `cosyncing${version} 已在监听端口，仍在启动（${event.elapsedSeconds ?? 0} 秒）…`;
     case 'refreshing-claude-mod': return '正在更新 cosyncing 的 Claude mod…';
     case 'refreshing-bridges': return '正在更新 cosyncing 的 Pi 和 omp bridge…';
     case 'checking-service': return '正在检查 broker 服务…';
@@ -759,6 +761,14 @@ const UPGRADE_TEXT_ZH: readonly UpgradeTextRule[] = [
     (version, answering) => `已恢复先前的发行版 ${version}${answering ? '，并且它已有响应' : ''}。`],
   exactRule('Upgrade rollback is incomplete; preserve the journal and previous binary for recovery.',
     '更新回滚未完成；请保留恢复日志和先前的程序，以便恢复。'),
+  // Which way the wait for a just-started broker ran out (installation/broker-readiness.ts). A failure
+  // summary embeds them after its own error detail and stays English as a whole; these cover the sentences.
+  [/^ ?cosyncing (\S+) did not open port (\d+) within (\d+) s\./,
+    (version, port, seconds) => `cosyncing ${version} 未在 ${seconds} 秒内打开端口 ${port}。`],
+  [/^ ?cosyncing (\S+) opened port (\d+) but did not answer (\/\S+) within (\d+) s\./,
+    (version, port, endpoint, seconds) => `cosyncing ${version} 已打开端口 ${port}，但未在 ${seconds} 秒内响应 ${endpoint}。`],
+  [/^ ?cosyncing (\S+) stopped listening on port (\d+) after (\d+) s\./,
+    (version, port, seconds) => `cosyncing ${version} 在 ${seconds} 秒后停止监听端口 ${port}。`],
 
   // The desktop client.
   exactRule('Desktop client: no installer-owned record; no client was changed.', '桌面客户端：没有安装程序的归属记录；未更改任何客户端。'),

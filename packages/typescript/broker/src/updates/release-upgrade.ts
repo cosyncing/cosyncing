@@ -81,6 +81,13 @@ import {
   upgradeFailureDetail, type UpgradeFailureDiagnostic, type UpgradeHealthCheck, type UpgradePhase,
 } from './upgrade-diagnostics.ts';
 import {
+  awaitBrokerReadiness,
+  brokerReadinessFailureClause,
+  type BrokerPortProbe,
+  type BrokerReadinessSample,
+} from '../installation/broker-readiness.ts';
+import {
+  SERVICE_TRANSITION_TIMEOUT_MS,
   settleWithDeadline,
   type DurableServiceVersionActivation,
   type DurableServiceVersionBuild,
@@ -499,9 +506,20 @@ export interface UpgradeDependencies {
   progress?: (event: UpgradeProgressEvent) => void;
   verifyBrokerVersion?: (config: BrokerConfig, expectedVersion: string) => Promise<boolean | UpgradeHealthCheck>;
   verifyWebVersion?: (config: BrokerConfig, expectedVersion: string) => Promise<boolean | UpgradeHealthCheck>;
+  /** A secondary bound on the number of health probes; absent, the readiness budgets alone bound the wait. */
   healthAttempts?: number;
-  /** One startup budget, including broker/web requests and backoff. */
+  /**
+   * The starting budget: how long a just-started broker has to open its port, and how long an answer that is
+   * not yet the expected one is retried. Requests and backoff included. Defaults to 30 s.
+   */
   healthTimeoutMs?: number;
+  /**
+   * The readiness cap: how long, from the start of the wait, a broker whose port accepts connections but
+   * whose `/api/health` has not answered is waited for. Defaults to 120 s.
+   */
+  healthReadinessCapMs?: number;
+  /** Whether the broker's port accepts a TCP connection. Defaults to one bounded loopback connect. */
+  probeBrokerPort?: BrokerPortProbe;
   /** Monotonic clock seam for bounded startup and recovery scenarios. */
   healthClock?: () => number;
   sleep?: (milliseconds: number) => Promise<void>;
@@ -1576,62 +1594,94 @@ async function defaultVerifyVersion(options: {
   }
 }
 
-/** Candidate acceptance and rollback both require the expected broker to answer. */
+/** Ceiling on one `/api/health` or `/cosy/version.json` request while a broker starts. */
+const UPGRADE_HEALTH_PROBE_TIMEOUT_MS = 2_000;
+
+/**
+ * Candidate acceptance, rollback and recovery all require the expected broker to answer.
+ *
+ * The wait is the shared readiness rule ({@link awaitBrokerReadiness}). The port has the starting budget
+ * (30 s, as durable-service transitions do) to open: Windows Scheduled Tasks can legitimately need more than
+ * three seconds to start. A broker whose port accepts connections but whose `/api/health` has not answered is
+ * loading, not dead, and is waited for up to the readiness cap; on a slow Windows host that took 40-45 s, and
+ * a flat 30 s rolled the healthy candidate back and then failed every recovery the same way. Each request is
+ * capped by the remaining time so a wedged endpoint cannot extend either budget.
+ *
+ * An answer that is not the expected one -- a wrong version, a foreign identity, an HTTP error -- is not a
+ * broker that is still loading. It is retried within the starting budget only, exactly as before, and a web
+ * answer that cannot heal with startup time ends the wait at once.
+ */
 async function verifyUpgradeHealth(options: {
   home: string; config: BrokerConfig; version: string; web?: boolean;
   dependencies: Pick<UpgradeDependencies, 'verifyBrokerVersion' | 'verifyWebVersion' | 'healthAttempts'
-    | 'healthTimeoutMs' | 'healthClock' | 'sleep'>;
+    | 'healthTimeoutMs' | 'healthReadinessCapMs' | 'probeBrokerPort' | 'healthClock' | 'sleep'>;
   phase?: (phase: UpgradePhase) => void;
+  /** Told while the broker is listening but still starting. */
+  progress?: (event: UpgradeProgressEvent) => void;
 }): Promise<void> {
-  let last: UpgradeHealthCheck | undefined;
-  // An immediately refused connection used to consume thirty attempts in three
-  // seconds, while a slow HTTP response could consume over a minute. Windows
-  // Scheduled Tasks can legitimately need more than three seconds to start.
-  // Use the same 30s startup budget as durable-service transitions, and cap each
-  // request by the remaining time so a wedged endpoint cannot extend that budget.
-  const timeoutMs = Math.max(1, options.dependencies.healthTimeoutMs ?? 30_000);
-  const clock = options.dependencies.healthClock ?? (() => performance.now());
-  const deadline = clock() + timeoutMs;
-  const attempts = Math.max(1, options.dependencies.healthAttempts ?? Math.ceil(timeoutMs / 100) + 1);
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    for (const web of options.web ? [false, true] : [false]) {
-      const remaining = deadline - clock();
-      if (remaining <= 0 && last) {
-        if (last.ok) {
-          options.phase?.(web ? 'verifying-web' : 'verifying-broker');
-          throw new UpgradeHealthError({ ok: false, endpoint: web ? '/cosy/version.json' : '/api/health',
-            expectedVersion: options.version, detail: `Startup verification exceeded ${timeoutMs} ms before the ${web ? 'web client' : 'broker'} could be checked.` });
-        }
-        throw new UpgradeHealthError({ ...last, detail: `${last.detail} Startup verification exceeded ${timeoutMs} ms.` });
+  const startingMs = Math.max(1, options.dependencies.healthTimeoutMs ?? SERVICE_TRANSITION_TIMEOUT_MS);
+  const check = async (web: boolean, timeoutMs: number): Promise<UpgradeHealthCheck> => {
+    options.phase?.(web ? 'verifying-web' : 'verifying-broker');
+    const probe = web ? options.dependencies.verifyWebVersion : options.dependencies.verifyBrokerVersion;
+    const answer = probe ? await probe(options.config, options.version)
+      : await defaultVerifyVersion({ home: options.home, config: options.config, expectedVersion: options.version, web,
+        timeoutMs });
+    return typeof answer === 'boolean' ? {
+      ok: answer, endpoint: web ? '/cosy/version.json' : '/api/health', expectedVersion: options.version,
+      detail: `${web ? 'Web client' : 'Broker'} did ${answer ? '' : 'not '}confirm version ${options.version}.`,
+    } : answer;
+  };
+  const outcome = await awaitBrokerReadiness<UpgradeHealthCheck>({
+    url: options.config.broker.internalUrl,
+    startingMs,
+    ...(options.dependencies.healthReadinessCapMs !== undefined
+      ? { capMs: options.dependencies.healthReadinessCapMs } : {}),
+    probeTimeoutMs: UPGRADE_HEALTH_PROBE_TIMEOUT_MS,
+    delayMs: 100,
+    ...(options.dependencies.healthAttempts !== undefined ? { attempts: options.dependencies.healthAttempts } : {}),
+    ...(options.dependencies.probeBrokerPort ? { probePort: options.dependencies.probeBrokerPort } : {}),
+    ...(options.dependencies.healthClock ? { clock: options.dependencies.healthClock } : {}),
+    ...(options.dependencies.sleep ? { sleep: options.dependencies.sleep } : {}),
+    onStillStarting: (elapsedMs) => options.progress?.({
+      step: 'still-starting', version: options.version, elapsedSeconds: Math.round(elapsedMs / 1_000),
+    }),
+    probe: async ({ timeoutMs, remainingMs }): Promise<BrokerReadinessSample<UpgradeHealthCheck>> => {
+      const broker = await check(false, timeoutMs);
+      // Only the broker's own request going unanswered can be a broker that is still loading.
+      if (!broker.ok) return { kind: broker.retryable === true ? 'unanswered' : 'answered', value: broker };
+      if (!options.web) return { kind: 'ready', value: broker };
+      const left = remainingMs();
+      if (left <= 0) {
+        options.phase?.('verifying-web');
+        return { kind: 'decisive', value: { ok: false, endpoint: '/cosy/version.json', expectedVersion: options.version,
+          detail: `Startup verification exceeded ${startingMs} ms before the web client could be checked.` } };
       }
-      options.phase?.(web ? 'verifying-web' : 'verifying-broker');
-      const probe = web ? options.dependencies.verifyWebVersion : options.dependencies.verifyBrokerVersion;
-      const answer = probe ? await probe(options.config, options.version)
-        : await defaultVerifyVersion({ home: options.home, config: options.config, expectedVersion: options.version, web,
-          timeoutMs: Math.max(1, Math.min(2_000, Math.ceil(remaining))) });
-      last = typeof answer === 'boolean' ? {
-        ok: answer, endpoint: web ? '/cosy/version.json' : '/api/health', expectedVersion: options.version,
-        detail: `${web ? 'Web client' : 'Broker'} did ${answer ? '' : 'not '}confirm version ${options.version}.`,
-      } : answer;
-      if (clock() >= deadline) throw new UpgradeHealthError({ ...last, ok: false,
-        detail: `${last.detail} Startup verification exceeded ${timeoutMs} ms.` });
-      if (!last.ok) {
-        // Once this broker version answers, its paired web files are already
-        // fixed on disk. A wrong version/document or a 4xx cannot heal with
-        // startup time. Preserve that decisive cause instead of replacing it
-        // with a later broker probe's timeout while retrying the same files.
-        if (web && last.retryable !== true && last.statusCode !== undefined
-            && (last.statusCode >= 200 && last.statusCode < 300
-              || last.statusCode >= 400 && last.statusCode < 500)) throw new UpgradeHealthError(last);
-        break;
+      const web = await check(true, Math.max(1, Math.min(UPGRADE_HEALTH_PROBE_TIMEOUT_MS, Math.ceil(left))));
+      if (web.ok) return { kind: 'ready', value: web };
+      // Once this broker version answers, its paired web files are already fixed on disk. A wrong
+      // version/document or a 4xx cannot heal with startup time. Preserve that decisive cause instead of
+      // replacing it with a later broker probe's timeout while retrying the same files. Anything else about
+      // the web files is retried within the starting budget: the broker that serves them has answered.
+      if (web.retryable !== true && web.statusCode !== undefined
+          && (web.statusCode >= 200 && web.statusCode < 300 || web.statusCode >= 400 && web.statusCode < 500)) {
+        return { kind: 'decisive', value: web };
       }
-    }
-    if (last?.ok) return;
-    const remaining = deadline - clock();
-    if (remaining <= 0) throw new UpgradeHealthError({ ...last!, detail: `${last!.detail} Startup verification exceeded ${timeoutMs} ms.` });
-    if (attempt + 1 < attempts) await (options.dependencies.sleep ?? Bun.sleep)(Math.min(100, remaining));
+      return { kind: 'answered', value: web };
+    },
+  });
+  const last = outcome.value;
+  switch (outcome.status) {
+    case 'ready': return;
+    case 'decisive':
+    case 'attempts-exhausted':
+      throw new UpgradeHealthError(last);
+    case 'not-ready':
+      throw new UpgradeHealthError({ ...last, ok: false, detail: `${last.detail} Startup verification exceeded ${startingMs} ms.` });
+    default:
+      // Which way the wait ran out, named for the release it was waiting on.
+      throw new UpgradeHealthError({ ...last, ok: false,
+        detail: `${last.detail} cosyncing ${options.version} ${brokerReadinessFailureClause(outcome, last.endpoint)}.` });
   }
-  throw new UpgradeHealthError(last!);
 }
 
 function withUpgradeFailure(options: {
@@ -2083,7 +2133,7 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
   const verifyRestored = async (version: string): Promise<void> => {
     const config = inspectBrokerConfig(dependencies.home);
     if (config.status !== 'ok') throw new Error('upgrade-health-config-invalid');
-    await verifyUpgradeHealth({ home: dependencies.home, config: config.config, version, dependencies });
+    await verifyUpgradeHealth({ home: dependencies.home, config: config.config, version, dependencies, progress });
   };
   try {
     try { if (reconcilesDesktop && !desktopProblem) assertDesktopClientUnchanged(desktop, desktopContext); }
@@ -2514,7 +2564,7 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
         if (config.status !== 'ok') throw new Error('upgrade-health-config-invalid');
         progress({ step: 'verifying', version: toVersion });
         await verifyUpgradeHealth({ home: dependencies.home, config: config.config, version: toVersion,
-          web: !!candidate.manifest.webApp && webPlan.checkServedVersion, dependencies,
+          web: !!candidate.manifest.webApp && webPlan.checkServedVersion, dependencies, progress,
           phase: (next) => { phase = next; } });
       }
       phase = 'committing';

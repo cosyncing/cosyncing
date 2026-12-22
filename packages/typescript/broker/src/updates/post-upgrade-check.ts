@@ -22,6 +22,8 @@ export type UpgradeProgressStep =
   | 'downloading'
   | 'restarting'
   | 'verifying'
+  /** Repeated while a broker's port accepts connections but its health check has not answered yet. */
+  | 'still-starting'
   | 'refreshing-claude-mod'
   | 'refreshing-bridges'
   | 'checking-service'
@@ -33,6 +35,8 @@ export interface UpgradeProgressEvent {
   step: UpgradeProgressStep;
   /** The release the step is about, where it is about one. */
   version?: string;
+  /** `still-starting` only: whole seconds since the wait for the broker began. */
+  elapsedSeconds?: number;
 }
 
 export interface BrokerCheckOutcome {
@@ -86,8 +90,11 @@ const SETUP_REFRESH_DETAIL_CODES: ReadonlySet<string> = new Set([
 
 const DOCTOR_TIMEOUT_MS = 60_000;
 const START_TIMEOUT_MS = 60_000;
-/** `status --readiness` waits up to 30s for the broker's own identity; this bounds the child around it. */
-const READINESS_TIMEOUT_MS = 45_000;
+/**
+ * `status --readiness` waits up to 30 s for the broker's port to open and, once it is listening, up to the
+ * 120 s readiness cap for the broker's own identity; this bounds the child around that.
+ */
+const READINESS_TIMEOUT_MS = 135_000;
 
 interface CheckOptions {
   /** The installed binary, behind the runtime that executes it when it is a JavaScript bundle. */

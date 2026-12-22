@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { windowsFfi, type WindowsProcessTableEntry } from './windows-ffi.ts';
+import { windowsFfi, type WindowsFfi, type WindowsProcessTableEntry } from './windows-ffi.ts';
 
 const WINDOWS_SNAPSHOT_TTL_MS = 250;
 /** Budget for a probe that READS something (an ACL, a process table). Exported so a claim can hold
@@ -235,7 +235,9 @@ export async function captureWindowsProcessSnapshotAsync(timeoutMs = PROBE_TIMEO
  * median 21 ms against 2.07 s on a Windows 11 host with 567 processes, and no child process at all.
  * Enough for ancestry (pid, parent pid, start, image name). Listeners are not read (`listenersOk` is
  * false), and `executable` is null, which `liveProcess` already treats as a partial identity that
- * proves nothing.
+ * proves nothing. It stays null although the table now reads it: these starts keep the kernel's full
+ * 100 ns, which is not the form stored identities hold, so this snapshot must never yield one. The
+ * full snapshot is `captureWindowsProcessSnapshotNative`.
  *
  * Null when the table cannot be read: not Windows, no FFI, or a list that did not reach its end.
  */
@@ -257,6 +259,53 @@ export function captureWindowsProcessTable(
     })),
     listeners: [],
   };
+}
+
+/**
+ * The full snapshot -- processes with starts and executables, and TCP listeners -- read through the
+ * Windows API rather than a PowerShell process. Each PowerShell spawn blocked the event loop: 1.9 s on
+ * a fast host, 4.2 s on a slow one (`Get-NetTCPConnection` alone 3.7 s), with every provider taking
+ * its own. This costs milliseconds.
+ *
+ * Same shape and rules as `captureWindowsProcessSnapshot`: starts in the microsecond form WMI's
+ * `CreationDate` gives (`windowsFileTimeIsoMicroseconds`), so identities recorded from either one
+ * compare equal; a start or executable the process will not give is withheld; and each half reports
+ * its own failure (`processesOk`, `listenersOk`). One difference: WMI can report a start for a
+ * process this user may not open, and here that start is withheld. That only ever withholds an
+ * identity, never claims a wrong one.
+ *
+ * Null only when the FFI layer is unavailable: not Windows, or the library would not load.
+ */
+export function captureWindowsProcessSnapshotNative(
+  native: Pick<WindowsFfi, 'processTable' | 'tcpListeners'> | undefined = windowsFfi(),
+): WindowsProcessSnapshot | null {
+  if (!native) return null;
+  let processesOk = true;
+  let processes: WindowsProcessEntry[] = [];
+  try {
+    processes = native.processTable('microsecond').map(({ pid, parentPid, start, name, executable }) => ({
+      pid, parentPid, start, name, executable,
+    }));
+  } catch {
+    processesOk = false;
+  }
+  let listenersOk = true;
+  let listeners: WindowsListenerEntry[] = [];
+  try {
+    listeners = native.tcpListeners().map(({ port, pid, address }) => ({ port, pid, address }));
+  } catch {
+    listenersOk = false;
+  }
+  return { processesOk, listenersOk, processes, listeners };
+}
+
+/**
+ * The snapshot the broker reads: native, and the PowerShell one only where the FFI layer is
+ * unavailable. A native half that fails stays failed, as a PowerShell half that fails does; it is
+ * not retried through a process that blocks for seconds.
+ */
+export function captureWindowsProcessSnapshotPreferNative(): WindowsProcessSnapshot | null {
+  return captureWindowsProcessSnapshotNative() ?? captureWindowsProcessSnapshot();
 }
 
 export interface HostProcessProviderOptions {
@@ -311,7 +360,7 @@ export class HostProcessProvider {
 
   constructor(options: HostProcessProviderOptions = {}) {
     this.platform = options.platform ?? process.platform;
-    this.runWindowsSnapshot = options.runWindowsSnapshot ?? captureWindowsProcessSnapshot;
+    this.runWindowsSnapshot = options.runWindowsSnapshot ?? captureWindowsProcessSnapshotPreferNative;
     this.readLinuxStat = options.readLinuxStat ?? ((pid) => {
       try { return readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch (error) {
         return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? null : undefined;
@@ -346,11 +395,12 @@ export class HostProcessProvider {
     if (!fresh && this.windowsCache && at - this.windowsCache.at <= this.windowsSnapshotTtlMs) {
       return this.windowsCache.value;
     }
-    // One retry. Taking this snapshot means spawning PowerShell, which loses to a busy host often
-    // enough to matter, and an unanswered snapshot is indistinguishable from "this machine will not
-    // say" — which makes a broker preserve a serve it could have proven, and abandon a reclaim it
-    // was entitled to make. Observed exactly that on a loaded host. A genuinely unavailable snapshot
-    // still reports unknown; it just is not decided by one lost race.
+    // One retry. An unanswered snapshot is indistinguishable from "this machine will not say" — which
+    // makes a broker preserve a serve it could have proven, and abandon a reclaim it was entitled to
+    // make. Observed exactly that on a loaded host, when this was a PowerShell spawn. The native read
+    // takes milliseconds, so the retry is cheap; a half can still fail transiently (a list cut short,
+    // a listener table that kept growing). A genuinely unavailable snapshot still reports unknown; it
+    // just is not decided by one lost race.
     let value = this.runWindowsSnapshot();
     if (!value || !value.processesOk || !value.listenersOk) {
       const retried = this.runWindowsSnapshot();

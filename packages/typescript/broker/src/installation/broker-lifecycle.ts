@@ -135,6 +135,7 @@ import {
   type TokdashCommandRunner,
 } from './tokdash-provision.ts';
 import { sanitizeManagedRuntimeOutput } from '../runtime/managed-runtime-state.ts';
+import { awaitBrokerReadiness, type BrokerReadinessSample } from './broker-readiness.ts';
 import {
   awaitServiceState,
   createServiceCommandRunner,
@@ -753,33 +754,50 @@ type EndpointIdentity
   /** Answered as this product, but did not accept the credential sent with the request. */
   | 'unauthenticated';
 
+/**
+ * Who answered, and whether anything answered at all. `unreachable` covers both a request nothing answered
+ * (refused, reset, timed out) and one answered with an HTTP error or an unreadable body; only the first can
+ * be a broker that is still loading, so the readiness wait needs them apart.
+ */
+async function sampleEndpointIdentity(
+  context: SetupDiagnosisContext,
+  url: string | undefined,
+  machine: string | undefined,
+  headers?: Readonly<Record<string, string>>,
+  timeoutMs?: number,
+): Promise<{ identity: EndpointIdentity; answered: boolean }> {
+  if (!url || !machine) return { identity: 'unconfigured', answered: false };
+  const response = await context.fetchJson(new URL('/api/health', url).toString(), headers, timeoutMs);
+  if (response.status !== 'ok') return { identity: 'unreachable', answered: response.status !== 'unreachable' };
+  const body = response.json && typeof response.json === 'object' && !Array.isArray(response.json)
+    ? response.json as Record<string, unknown>
+    : {};
+  if (body.ok !== true || body.product !== PRODUCT_IDENTITY.productName) return { identity: 'identity-mismatch', answered: true };
+  // A MISSING label is "it did not know us". A label that is present and different is an answer about
+  // identity, and that one is the foreign service.
+  if (body.machine === undefined || body.machine === null) return { identity: 'unauthenticated', answered: true };
+  return { identity: body.machine === machine ? 'ready' : 'identity-mismatch', answered: true };
+}
+
 async function endpointIdentity(
   context: SetupDiagnosisContext,
   url: string | undefined,
   machine: string | undefined,
   headers?: Readonly<Record<string, string>>,
 ): Promise<EndpointIdentity> {
-  if (!url || !machine) return 'unconfigured';
-  const response = await context.fetchJson(new URL('/api/health', url).toString(), headers);
-  if (response.status !== 'ok') return 'unreachable';
-  const body = response.json && typeof response.json === 'object' && !Array.isArray(response.json)
-    ? response.json as Record<string, unknown>
-    : {};
-  if (body.ok !== true || body.product !== PRODUCT_IDENTITY.productName) return 'identity-mismatch';
-  // A MISSING label is "it did not know us". A label that is present and different is an answer about
-  // identity, and that one is the foreign service.
-  if (body.machine === undefined || body.machine === null) return 'unauthenticated';
-  return body.machine === machine ? 'ready' : 'identity-mismatch';
+  return (await sampleEndpointIdentity(context, url, machine, headers)).identity;
 }
 
 /**
  * `endpointIdentity`, retried while a just-restarted broker is still coming up.
  *
- * Same shape and same bound as {@link awaitServiceState}, for the same reason: a process that has been
- * execed has not bound its port yet, so the first probe after a start reports `unreachable` for a broker
- * that is about to be perfectly healthy. Single-shot sampling there is what let a normally-booting service
- * fail repair's verification and take a rollback with it. `unconfigured` short-circuits — no URL or machine
- * label is a state no amount of waiting changes.
+ * The wait is the shared readiness rule ({@link awaitBrokerReadiness}), for the same reason
+ * {@link awaitServiceState} waits: a process that has been execed has not bound its port yet, so the first
+ * probe after a start reports `unreachable` for a broker that is about to be perfectly healthy. Single-shot
+ * sampling there is what let a normally-booting service fail repair's verification and take a rollback with
+ * it. The port has `timeoutMs` (30 s) to open; a broker that is listening but still loading is waited for up
+ * to the readiness cap. `unconfigured` short-circuits — no URL or machine label is a state no amount of
+ * waiting changes.
  *
  * A service that answers AS SOMETHING ELSE is treated two ways, by caller. Waiting is right for a broker
  * mid-restart that has not finished binding, and wrong for an installer deciding whether to hand over a
@@ -789,7 +807,7 @@ async function endpointIdentity(
  * `unauthenticated` is NOT covered by that switch. A service that names another product has told us what it
  * is and will say the same thing again; a broker that has not accepted our credential may be one that was
  * restarted with a freshly written token a moment ago, which is a state the same restart window that makes
- * `unreachable` worth waiting out produces. It is waited out, within the same deadline, and reported under
+ * `unreachable` worth waiting out produces. It is waited out, within the starting budget, and reported under
  * its own code if the window does not clear.
  */
 async function awaitEndpointIdentity(options: {
@@ -797,25 +815,38 @@ async function awaitEndpointIdentity(options: {
   url: string | undefined;
   machine: string | undefined;
   headers?: Readonly<Record<string, string>>;
+  /** A secondary bound on the number of probes; absent, the readiness budgets alone bound the wait. */
   attempts?: number;
   delayMs?: number;
+  /** How long the port has to open. */
   timeoutMs?: number;
   retryIdentityMismatch?: boolean;
+  /** Monotonic clock and pause, so a suite can drive a slow start without waiting it out. */
+  clock?: () => number;
+  sleep?: (milliseconds: number) => Promise<void>;
 }): Promise<EndpointIdentity> {
-  const attempts = Math.max(1, options.attempts ?? 30);
-  const delayMs = Math.max(1, options.delayMs ?? 250);
-  const deadline = Date.now() + Math.max(1, options.timeoutMs ?? SERVICE_TRANSITION_TIMEOUT_MS);
-  let identity = await endpointIdentity(options.context, options.url, options.machine, options.headers);
-  for (let index = 1; index < attempts && identity !== 'ready'; index += 1) {
-    if (identity === 'unconfigured'
-      || (identity === 'identity-mismatch' && options.retryIdentityMismatch === false)
-      || Date.now() >= deadline) {
-      return identity;
-    }
-    await Bun.sleep(delayMs);
-    identity = await endpointIdentity(options.context, options.url, options.machine, options.headers);
-  }
-  return identity;
+  const { context, url, machine, headers } = options;
+  if (!url || !machine) return 'unconfigured';
+  const outcome = await awaitBrokerReadiness<EndpointIdentity>({
+    url,
+    startingMs: options.timeoutMs ?? SERVICE_TRANSITION_TIMEOUT_MS,
+    // The diagnosis fetch's own default deadline, which this probe always had.
+    probeTimeoutMs: 3_000,
+    delayMs: options.delayMs ?? 250,
+    ...(options.attempts !== undefined ? { attempts: options.attempts } : {}),
+    probePort: (host, port, timeoutMs) => context.probeTcp(host, port, timeoutMs),
+    ...(options.clock ? { clock: options.clock } : {}),
+    ...(options.sleep ? { sleep: options.sleep } : {}),
+    probe: async ({ timeoutMs }): Promise<BrokerReadinessSample<EndpointIdentity>> => {
+      const { identity, answered } = await sampleEndpointIdentity(context, url, machine, headers, timeoutMs);
+      if (identity === 'ready') return { kind: 'ready', value: identity };
+      if (identity === 'unconfigured' || (identity === 'identity-mismatch' && options.retryIdentityMismatch === false)) {
+        return { kind: 'decisive', value: identity };
+      }
+      return { kind: answered ? 'answered' : 'unanswered', value: identity };
+    },
+  });
+  return outcome.value;
 }
 
 /**
@@ -1052,6 +1083,9 @@ export async function collectLifecycleStatus(options: LifecycleBaseOptions): Pro
  * sessions: the trivial `/api/health` route still takes 6-8s about once a minute while discovery runs, and
  * the first sweep after a service start measured 22.6s. Those are windows in which a single-shot probe
  * reports a healthy broker as not ready.
+ *
+ * This is the time the port has to open. A broker that is listening but still loading is waited for up to
+ * the shared readiness cap instead, as every wait on a just-started broker is.
  */
 const READINESS_DEADLINE_MS = 30_000;
 const READINESS_PROBE_DELAY_MS = 1_000;
@@ -1082,7 +1116,13 @@ export interface BrokerReadinessReport {
  * where a wrong "not ready" is not recoverable without a human.
  */
 export async function collectBrokerReadiness(
-  options: LifecycleBaseOptions & { timeoutMs?: number; delayMs?: number },
+  options: LifecycleBaseOptions & {
+    timeoutMs?: number;
+    delayMs?: number;
+    /** Monotonic clock and pause, so a suite can drive a slow start without waiting it out. */
+    clock?: () => number;
+    sleep?: (milliseconds: number) => Promise<void>;
+  },
 ): Promise<BrokerReadinessReport> {
   const home = options.home ?? setupStateHome();
   const context = options.context ?? createSetupDiagnosisContext();
@@ -1107,12 +1147,13 @@ export async function collectBrokerReadiness(
       url: config.broker.internalUrl,
       machine: config.broker.machineLabel,
       headers: { [PRODUCT_IDENTITY.tokenHeader]: readBrokerToken(tokenInspection.path) },
-      attempts: Math.ceil(deadlineMs / delayMs) + 1,
       delayMs,
       timeoutMs: deadlineMs,
       // Something answering as another product is a verdict on the first sample. Waiting 30s on it would
       // cost the operator half a minute to be told what was already known.
       retryIdentityMismatch: false,
+      ...(options.clock ? { clock: options.clock } : {}),
+      ...(options.sleep ? { sleep: options.sleep } : {}),
     })
     : undefined;
   if (verdict !== undefined && verdict !== 'ready') detailCodes.push(`internal-endpoint-${verdict}`);

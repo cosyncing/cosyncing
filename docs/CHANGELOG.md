@@ -61,6 +61,15 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   lag. A line longer than 1,000 characters continues on the next rows under
   one line number. Large Markdown documents render progressively as you
   scroll.
+- On Windows the server lists processes and listening ports through the
+  Windows API instead of starting PowerShell. Each check used to block the
+  server for 2–5 seconds. On a slower PC the server took over 40 seconds to
+  answer after starting, and `cosy update` rolled back a healthy update.
+- `cosy update`, its rollback and recovery, and setup now wait for a server
+  that has opened its port but is still starting. They wait up to 120 seconds
+  instead of failing at 30, and show "is listening and still starting".
+  A failure now says whether the server never opened its port, opened it
+  but did not answer, or stopped listening.
 
 ## 0.12.1 — 2026-12-19
 
