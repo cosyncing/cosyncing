@@ -19,8 +19,8 @@ Future<String?> _deviceZone(DeviceTimeZoneResolver resolve) async {
   }
 }
 
-/// The named time zone and today's readings. [pending] while servers have yet
-/// to answer the latest refresh.
+/// The named time zone and today's readings. It is pending while servers
+/// have yet to answer the latest refresh.
 typedef ServerUsageSnapshot = ({
   MultiServerUsage usage,
   String? zone,
@@ -45,7 +45,7 @@ UsageReportResponse _onDeviceClock(UsageReportResponse response, DateTime at) {
 }
 
 class _HeldReads {
-  UsageWindow? window;
+  String? day;
   ServerReads<UsageReportResponse> reads = const {};
 }
 
@@ -72,11 +72,11 @@ serverUsageProvider = StreamProvider.autoDispose
       final clock = ref.watch(usageNowProvider);
       final now = clock();
       final window = resolveUsageWindow(UsagePeriod.today, now);
-      final previous = held.window == window
+      final previous = held.day == window.from
           ? held.reads
           : const <RosterSource, ServerRead<UsageReportResponse>>{};
       held
-        ..window = window
+        ..day = window.from
         ..reads = previous;
       final resolveZone = ref.watch(deviceTimeZoneResolverProvider);
       final zone = _deviceZone(resolveZone);

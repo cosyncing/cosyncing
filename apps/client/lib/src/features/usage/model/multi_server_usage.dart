@@ -12,8 +12,9 @@ String? _canonicalZone(String? zone) => switch (zone) {
 /// How often to ask again. The broker caches a window for this long.
 const serverReportRefresh = Duration(minutes: 5);
 
-/// How long a reading counts. The extra minute lets a replacement arrive, and covers a small clock
-/// difference with a broker that does not say when it answered.
+/// How long a reading counts. The extra minute lets a replacement arrive, and
+/// covers a small clock difference with a broker that does not say when it
+/// answered.
 const serverReportLifetime = Duration(minutes: 6);
 
 /// Reason displayed beside the server's reading.
