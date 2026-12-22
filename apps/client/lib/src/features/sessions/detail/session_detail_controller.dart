@@ -437,6 +437,11 @@ class SessionDetailController
     ref.onDispose(() {
       _cancelPromptNavigation();
       _disposed = true;
+      // Late work of this controller (a send whose result ends below) can read
+      // the provider once more, and Riverpod then rebuilds this same notifier
+      // with an empty state. That state must not erase the files kept for the
+      // next controller.
+      _releaseStagedAttachments();
       _releaseRouteInterest?.call();
       _releaseRouteInterest = null;
       _cacheWriteFence.release(_pendingTranscriptAdmission);
