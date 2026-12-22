@@ -36,6 +36,7 @@ import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
 import { eventually, fixturePath, type FixturePaths, type Frame, type SessionStream } from '../../harness/index.ts';
 import {
   appendRows,
+  CLAUDE_FAKE_OLDER_MODEL,
   CLAUDE_FAKE_VERSION,
   claudeAssistantRow,
   claudeQueueOperation,
@@ -104,7 +105,7 @@ export const claudeProfile: ConformanceProfile = {
     },
   },
   catalog: {
-    models: ['anthropic/opus', 'anthropic/sonnet', 'anthropic/haiku', 'anthropic/fable'],
+    models: ['anthropic/opus', 'anthropic/sonnet', 'anthropic/haiku', 'anthropic/fable', `anthropic/${CLAUDE_FAKE_OLDER_MODEL}`],
     modes: ['default', 'acceptEdits', 'auto', 'plan', 'dontAsk', 'bypassPermissions'],
     commands: ['review', 'compact'],
     stopCommand: 'stop',
@@ -637,6 +638,43 @@ const claudeExtras: ConformanceExtra[] = [
         // The child runs against the isolated store, never the developer's own.
         expect((spawn as any).env.CLAUDE_CONFIG_DIR).toBe(fake.storeRoot);
       }
+    },
+  },
+  {
+    title: 'the picker shows the versions Claude lists, and an older model drives by its own id',
+    async run(context) {
+      const fake = context.fake as ClaudeFake;
+      const catalog = await context.client.get('/api/agents/claude/models');
+      expect(catalog.status).toBe(200);
+      expect(catalog.body.models.map((model: any) => [model.modelID, model.label])).toEqual([
+        ['opus', 'Opus 4.8'], ['sonnet', 'Sonnet 4.6'], ['haiku', 'Haiku 4.5'], ['fable', 'Fable 5'],
+        [CLAUDE_FAKE_OLDER_MODEL, 'Opus 4.7'],
+      ]);
+      const older = catalog.body.models.at(-1);
+      expect(older.defaultReasoningEffort).toBe('xhigh');
+      expect(older.reasoningEfforts.map((effort: any) => effort.effort)).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultracode']);
+      expect(catalog.body.models.find((model: any) => model.modelID === 'haiku').reasoningEfforts).toBeUndefined();
+
+      // The list is held: another read asks Claude nothing.
+      const read = fake.ledger.mark();
+      expect((await context.client.get('/api/agents/claude/models')).body.models).toEqual(catalog.body.models);
+      expect(fake.ledger.since(read).filter((entry) => entry.kind === 'model-list')).toEqual([]);
+      // A query runs no hook and no update, and carries no API credential.
+      const queries = fake.ledger.since(0).filter((entry) => entry.kind === 'model-list');
+      expect(queries.length).toBeGreaterThan(0);
+      for (const query of queries) {
+        expect(query.argv).toContain('{"disableAllHooks":true}');
+        expect(query).toMatchObject({ autoUpdateDisabled: '1', credentials: false });
+      }
+
+      const session = await context.drivableSession('older model');
+      const stream = await context.openDrive(session);
+      const mark = fake.ledger.mark();
+      expect((await context.prompt(stream, 'on the older model', { model: { providerID: 'anthropic', modelID: CLAUDE_FAKE_OLDER_MODEL } })).kind).toBe('ack');
+      await context.client.waitForSession((row: any) => row.id === session.id && row.currentModel?.modelID === CLAUDE_FAKE_OLDER_MODEL);
+      const spawn = fake.ledger.since(mark).find((entry) => entry.kind === 'spawn');
+      expect(spawn!.argv![spawn!.argv!.indexOf('--model') + 1]).toBe(CLAUDE_FAKE_OLDER_MODEL);
+      stream.close();
     },
   },
   {

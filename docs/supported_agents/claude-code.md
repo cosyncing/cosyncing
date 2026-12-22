@@ -41,11 +41,14 @@ and `plugins/installed_plugins.json`), and setup installs no legacy hook.
 
 ## Models, effort, and the context meter
 
-The model picker offers Claude's `opus`, `sonnet`, `haiku`, and `fable`
-aliases with the effort levels Claude Code 2.1.330 lists for them: low through
-max, plus ultracode, with medium preselected. An older Claude Code, where an
-alias still named a 4.x model, is shown the same list. When a session runs a
-specific older model, cosyncing drops an effort that model does not accept:
+The model picker shows the models your installed Claude Code offers, each with
+its version and effort levels. The current models come first (`opus`, `sonnet`,
+`haiku`, `fable`) and follow Claude to newer versions. Older models are listed
+below them and stay on the version you pick. cosyncing asks Claude Code for the
+list without running a turn, so a new model appears once your Claude Code
+offers it, and an `availableModels` setting is respected. If Claude Code gives
+no list, the picker offers the four aliases without versions. When a session
+runs a specific older model, cosyncing drops an effort that model does not accept:
 Sonnet 4.6 and Opus 4.6 have no extra high or ultracode, and Haiku 4.5 has no
 effort setting.
 

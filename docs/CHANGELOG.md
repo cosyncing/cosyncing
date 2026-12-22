@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- The Claude Code model picker shows each model's version, such as Opus 5.6, and
+  lists the older models your Claude Code still offers. New models appear once
+  Claude Code offers them, without a cosyncing update.
 - Overview compares today’s usage across saved servers. Open a row for
   exact figures and an agent breakdown. Coverage shows which reports count.
   Session activity and quota still belong to the selected server.
