@@ -28,8 +28,8 @@ together. A paired device can install Server updates once that Server runs
   Opus 5.6, and lists the older models your Claude Code still offers. New
   models appear once Claude Code offers them.
 - **Files.** Every open file has a Download button, long source lines wrap, and
-  HTML files up to 8 MiB render in full. File links that agents write with
-  spaces or section anchors now open.
+  HTML files up to 8 MiB render in full. File links that agents write in
+  angle brackets or with a section anchor are now clickable.
 - **Back** follows the way you came: from a file to the Files list, then to the
   chat, then to Overview.
 - **Windows Servers** no longer pause for seconds while listing processes, and
