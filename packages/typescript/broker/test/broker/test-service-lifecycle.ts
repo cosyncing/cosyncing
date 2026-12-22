@@ -2382,6 +2382,28 @@ try {
           .some((candidate) => candidate.id === 'state.last-setup-failure'),
       `${recovered.status}`);
   }
+  // A broker service that is listening but still loading is alive. Setup waits for it up to the 120 s
+  // readiness cap, as an update does, instead of rolling back an install that is about to answer. The fixture's
+  // port accepts as soon as the unit is active; the clock moves only when the wait pauses.
+  {
+    const machine = join(root, 'slow-health');
+    const provider = new FakeServiceProvider(machine);
+    provider.healthOk = false;
+    let elapsed = 0;
+    const slow = await runSetup({
+      ...setupOptions({ root: machine, provider, presenter: new ServicePresenter({ service: 'systemd' }) }),
+      serviceHealthAttempts: undefined,
+      serviceHealthClock: () => elapsed,
+      serviceHealthSleep: async (milliseconds) => {
+        elapsed += milliseconds;
+        if (elapsed >= 45_000) provider.healthOk = true;
+      },
+    });
+    check('setup waits past 30 s for a broker service that is listening and answers late',
+      slow.status === 'complete' && !slow.failure && elapsed === 45_000
+        && provider.active === 'active' && inspectInstallState(join(machine, '.cosyncing')).committed,
+      `${slow.status} elapsed=${elapsed} ${slow.failure?.detail ?? ''}`);
+  }
 
   // Accepted lingering is receipted only when cosyncing changed it.
   {

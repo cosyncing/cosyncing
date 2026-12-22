@@ -590,6 +590,9 @@ export interface SetupDependencies {
   /** @deprecated Use durableServiceProviderFactory. */
   systemdProviderFactory?: (options: DurableServiceProviderOptions) => DurableServiceProvider;
   serviceHealthAttempts?: number;
+  /** Monotonic clock and pause for the post-commit readiness wait, so a suite can drive a slow start. */
+  serviceHealthClock?: () => number;
+  serviceHealthSleep?: (milliseconds: number) => Promise<void>;
 }
 
 function hash(value: unknown): string {
@@ -3050,6 +3053,8 @@ export async function runSetup(dependencies: SetupDependencies): Promise<SetupCo
             // BuildInfo goes in because no single field identifies an artifact — see `buildFingerprint`.
             expectedBuild: dependencies.buildInfo,
             attempts: dependencies.serviceHealthAttempts,
+            ...(dependencies.serviceHealthClock ? { clock: dependencies.serviceHealthClock } : {}),
+            ...(dependencies.serviceHealthSleep ? { sleep: dependencies.serviceHealthSleep } : {}),
           });
           if (!serviceReady.ok) return serviceReady;
           return true;

@@ -1,5 +1,5 @@
 /** Same-user desktop updater. No HTTP route can invoke or select its client scope. */
-import { captureWindowsProcessSnapshot } from '@cosyncing/adapter-api';
+import { captureWindowsProcessSnapshotPreferNative } from '@cosyncing/adapter-api';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync } from 'node:fs';
@@ -68,7 +68,8 @@ export interface DesktopUpdateDependencies {
 export function desktopProcessIdentity(pid: number): ProcessIdentity | undefined {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('desktop-update-process-invalid');
   if (process.platform === 'win32') {
-    const snapshot = captureWindowsProcessSnapshot();
+    // Native (milliseconds, no process); PowerShell only where the FFI layer is unavailable.
+    const snapshot = captureWindowsProcessSnapshotPreferNative();
     if (!snapshot?.processesOk) throw new Error('desktop-client-process-unknown');
     const row = snapshot.processes.find((entry) => entry.pid === pid);
     if (!row) return undefined;
