@@ -1637,7 +1637,32 @@ class SessionDetailController
       // A retired send is a permanent failure for exactly this row; without
       // this it would wait forever for an echo that can no longer arrive.
       _removeOptimisticPrompt(message.clientMessageId);
+      if (_attachmentPromptClientMessageId == message.clientMessageId) {
+        // No receipt can settle these files any more, and the prompt may have
+        // run: say so instead of showing them as ready to send.
+        _markAttachmentPromptUndelivered();
+        state = state.copyWith(
+          error: const LocalizedFailure.notice(FailureLead.attachmentDelivery),
+        );
+      }
     }
+  }
+
+  /// Ends the outstanding file prompt as failed, keeping its files marked.
+  void _markAttachmentPromptUndelivered({bool referenceExpired = false}) {
+    final result = _attachmentPromptResult;
+    _attachmentPromptClientMessageId = null;
+    _attachmentPromptResult = null;
+    state = state.copyWith(
+      stagedAttachments: [
+        for (final attachment in state.stagedAttachments)
+          attachment.copyWith(
+            phase: SessionAttachmentUploadPhase.error,
+            clearUpload: referenceExpired && !attachment.isInline,
+          ),
+      ],
+    );
+    if (result != null && !result.isCompleted) result.complete(false);
   }
 
   void _enqueueTranscriptPersistence(WireEvent event) {
@@ -2724,21 +2749,7 @@ class SessionDetailController
           final referenceExpired =
               code == 'STAGED_ATTACHMENT_EXPIRED' ||
               code == 'STAGED_ATTACHMENT_NOT_FOUND';
-          state = state.copyWith(
-            stagedAttachments: state.stagedAttachments
-                .map(
-                  (attachment) => attachment.copyWith(
-                    phase: SessionAttachmentUploadPhase.error,
-                    clearUpload: referenceExpired && !attachment.isInline,
-                  ),
-                )
-                .toList(growable: false),
-          );
-          if (!(_attachmentPromptResult?.isCompleted ?? true)) {
-            _attachmentPromptResult?.complete(false);
-          }
-          _attachmentPromptClientMessageId = null;
-          _attachmentPromptResult = null;
+          _markAttachmentPromptUndelivered(referenceExpired: referenceExpired);
         }
         _scheduleLocalMaintenance();
         state = state.copyWith(

@@ -57,10 +57,15 @@ extension _SessionDetailArtifactActions on SessionDetailController {
     state = state.copyWith(
       stagedAttachments: [
         for (final item in draft.attachments)
+          // Files of an unanswered prompt are not unsent: until its receipt
+          // clears them, sending is a retry the user decides on.
+          if (draft.clientMessageId != null)
+            item.copyWith(phase: SessionAttachmentUploadPhase.error)
           // The upload ended with the controller that was running it.
-          item.phase == SessionAttachmentUploadPhase.uploading
-              ? item.copyWith(phase: SessionAttachmentUploadPhase.selected)
-              : item,
+          else if (item.phase == SessionAttachmentUploadPhase.uploading)
+            item.copyWith(phase: SessionAttachmentUploadPhase.selected)
+          else
+            item,
       ],
     );
   }

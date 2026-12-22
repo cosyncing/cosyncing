@@ -140,7 +140,7 @@ describe('web sign-in with the Owner token', () => {
       await fillFlutterTextField(page, 'Send a prompt', 'Keep this draft across HTTPS routes');
       await eventually(() => drafts.has('Keep this draft across HTTPS routes'), { what: 'the original draft publication' });
       await page.evaluate(() => { location.hash = '#/settings/broker-profiles'; });
-      await page.getByRole('button', { name: /^This server Owner access/ }).click();
+      await page.getByRole('button', { name: /^This server https:/ }).click();
       await page.getByRole('button', { name: 'Test all', exact: true }).click();
       await page.getByRole('button', { name: 'Approve destination', exact: true }).click();
       await page.getByRole('group', { name: / In use / }).waitFor();

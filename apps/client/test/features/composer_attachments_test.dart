@@ -333,8 +333,8 @@ void main() {
     );
 
     featureTest(
-      'a file prompt still unanswered when its session closes is asked again '
-      'with the same id and files, and never offered as unsent',
+      'files of a prompt still unanswered when its session closes come back '
+      'marked undelivered, and the prompt is not sent again by itself',
       (f) async {
         final (app, _, desk, picker) = await openWithFiles(
           f,
@@ -343,20 +343,22 @@ void main() {
         picker.next = [textFile('notes.txt', 'hello')];
         await app.pressAttach();
         await app.send('with a file');
-        final first = desk.prompts.single;
 
+        // Reopening takes the session's controls again. A waiting prompt is
+        // never carried across that.
         await app.tapKey('open-session-tab-close-codex/s1');
         desk.answer = PromptAnswer.accept;
         await app.openFromRoster('s1', cwd: '/work/studio');
-        await app.pumpUntil(
-          () => desk.prompts.length == 2,
-          reason: 'the prompt to be replayed',
-          every: const Duration(seconds: 1),
+        await app.waitFor(chip('notes.txt'));
+        await app.waitFor(
+          find.textContaining('Not delivered'),
         );
-        await app.settle();
-        expect(desk.prompts.last['clientMessageId'], first['clientMessageId']);
-        expect(desk.prompts.last['files'], first['files']);
-        expect(chip('notes.txt'), findsNothing);
+        await app.elapse(const Duration(seconds: 5));
+        expect(desk.prompts, hasLength(1));
+        expect(
+          find.textContaining('Ready to send'),
+          findsNothing,
+        );
       },
     );
   });
