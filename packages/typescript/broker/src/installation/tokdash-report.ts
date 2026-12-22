@@ -228,6 +228,11 @@ export interface TokdashReport {
   runtime: TokdashReportRuntime;
   /** Tokdash's local zone label. The hourly/weekday buckets are cut in it. */
   timezone: string | null;
+  /**
+   * When a one-day window starts and ends, epoch ms. Present only when Tokdash's clock was seen to
+   * agree with this host's, so a reader can compare days without interpreting `timezone`.
+   */
+  day?: { start: number; end: number };
   totals: TokdashReportTotals;
   comparison: TokdashReportComparison | null;
   activeTime: TokdashReportActiveTime | null;
@@ -782,6 +787,32 @@ function insightsRefusal(error: unknown): TokdashReportInsightsRefusal {
   return status === 404 || status === 400 ? 'unsupported' : 'unavailable';
 }
 
+/** Zones differ by at least 15 minutes, so this absorbs a slow answer without confusing two zones. */
+const TOKDASH_LOCAL_CLOCK_TOLERANCE_MS = 5 * 60_000;
+
+/**
+ * The bounds of a one-day window, when Tokdash cuts its days in this host's zone.
+ *
+ * Its zone label cannot establish that: Python reports `CST` for several zones and a display name
+ * such as `China Standard Time` on Windows. Its `timestamp` is local wall time without an offset,
+ * which reads back as the present moment only in the zone that wrote it.
+ */
+function localDay(
+  timestamp: unknown,
+  window: TokdashReportWindow,
+): { start: number; end: number } | null {
+  if (window.from !== window.to || typeof timestamp !== 'string') return null;
+  const wall = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?$/.exec(timestamp)?.[1];
+  if (wall === undefined) return null;
+  const drift = Math.abs(new Date(wall).getTime() - Date.now());
+  if (!(drift <= TOKDASH_LOCAL_CLOCK_TOLERANCE_MS)) return null;
+  const [year, month, date] = window.from.split('-').map(Number) as [number, number, number];
+  return {
+    start: new Date(year, month - 1, date).getTime(),
+    end: new Date(year, month - 1, date + 1).getTime(),
+  };
+}
+
 /**
  * Read one window and project it into the report DTO.
  *
@@ -834,6 +865,7 @@ export async function fetchTokdashReport(
 
   // The insights body carries the authoritative range for the scan; usage's echo is the fallback.
   const range = parseRange(insights?.range ?? usageBody.range, window);
+  const day = localDay(insights?.timestamp, window);
   const totals = parseTotals(usageBody);
   const codingApps = isRecord(usageBody.coding_apps) ? usageBody.coding_apps : {};
   for (const raw of Object.values(codingApps)) {
@@ -851,6 +883,7 @@ export async function fetchTokdashReport(
       versionSettled.status === 'fulfilled' ? versionSettled.value : null,
     ),
     timezone: insights === null ? null : optionalString(insights.timezone),
+    ...(day === null ? {} : { day }),
     totals,
     comparison: parseComparison(usageBody.comparison),
     activeTime: parseActiveTime(activeBody),

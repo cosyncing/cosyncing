@@ -45,6 +45,9 @@ class UsageDesk {
   /// Report generation time supplied by the broker for freshness checks.
   int? cachedAt;
 
+  /// The broker's own clock when it answers. Older brokers omit it.
+  int? servedAt;
+
   /// Answer every read with this broker failure (Tokdash down).
   FakeBrokerResponse? failure;
 
@@ -61,6 +64,7 @@ class UsageDesk {
         FakeBrokerResponse(200, {
           'ok': true,
           'cachedAt': ?cachedAt,
+          'servedAt': ?servedAt,
           'data': serve(window),
         });
   }

@@ -19,16 +19,52 @@ Future<String?> _deviceZone(DeviceTimeZoneResolver resolve) async {
   }
 }
 
-/// The named time zone and today's readings from a single refresh.
-typedef ServerUsageSnapshot = ({MultiServerUsage usage, String? zone});
+/// The named time zone and today's readings. [pending] while servers have yet
+/// to answer the latest refresh.
+typedef ServerUsageSnapshot = ({
+  MultiServerUsage usage,
+  String? zone,
+  bool pending,
+});
 
-/// One visible Overview, refreshed at midnight and at the earliest expiry.
-/// All results from an older generation are discarded together.
+/// Restates the broker's build time on this device's clock, so neither side's
+/// clock setting affects the age of a reading.
+UsageReportResponse _onDeviceClock(UsageReportResponse response, DateTime at) {
+  final cached = response.cachedAt;
+  final served = response.servedAt;
+  if (cached == null || served == null || served < cached) return response;
+  return UsageReportResponse(
+    ok: response.ok,
+    baseUrl: response.baseUrl,
+    cachedAt: at.millisecondsSinceEpoch - (served - cached),
+    servedAt: at.millisecondsSinceEpoch,
+    servedFromCache: response.servedFromCache,
+    data: response.data,
+    error: response.error,
+  );
+}
+
+class _HeldReads {
+  UsageWindow? window;
+  ServerReads<UsageReportResponse> reads = const {};
+}
+
+/// Readings that stand in while a refresh waits for the same servers.
+final AutoDisposeProviderFamily<_HeldReads, bool> _heldReads = Provider
+    .autoDispose
+    .family<_HeldReads, bool>((ref, all) => _HeldReads());
+
+/// One visible Overview, refreshed at midnight and as readings age.
+/// A server keeps its last reading for the day until it answers again.
 final AutoDisposeStreamProviderFamily<ServerUsageSnapshot, bool>
 serverUsageProvider = StreamProvider.autoDispose
     .family<ServerUsageSnapshot, bool>((ref, all) {
       if (!watchServerReadVisibility(ref)) return const Stream.empty();
-      final active = RosterSource.of(ref.watch(activeBrokerProfileProvider));
+      final held = ref.watch(_heldReads(all));
+      // Comparing every server does not depend on which one is selected.
+      final active = all
+          ? null
+          : RosterSource.of(ref.watch(activeBrokerProfileProvider));
       final profiles = ref
           .watch(savedServersProvider)
           .where((p) => all || RosterSource.ofProfile(p) == active)
@@ -36,21 +72,27 @@ serverUsageProvider = StreamProvider.autoDispose
       final clock = ref.watch(usageNowProvider);
       final now = clock();
       final window = resolveUsageWindow(UsagePeriod.today, now);
+      final previous = held.window == window
+          ? held.reads
+          : const <RosterSource, ServerRead<UsageReportResponse>>{};
+      held
+        ..window = window
+        ..reads = previous;
       final resolveZone = ref.watch(deviceTimeZoneResolverProvider);
       final zone = _deviceZone(resolveZone);
       final reads = readServers<UsageReportResponse>(
         ref,
         profiles,
-        (client) => client.getTokdashReport(
-          from: window.from,
-          to: window.to,
+        (client) async => _onDeviceClock(
+          await client.getTokdashReport(from: window.from, to: window.to),
+          clock(),
         ),
         // The broker allows a full minute for a cold Tokdash scan.
         timeout: const Duration(seconds: 65),
       );
       var disposed = false;
       final midnight = DateTime(now.year, now.month, now.day + 1);
-      var deadline = now.add(serverReportLifetime);
+      var deadline = now.add(serverReportRefresh);
       if (midnight.isBefore(deadline)) deadline = midnight;
       Timer? refresh;
       void arm() {
@@ -66,20 +108,38 @@ serverUsageProvider = StreamProvider.autoDispose
       return reads.asyncMap((results) async {
         final local = await zone;
         final at = clock();
+        final reads = {
+          for (final entry in previous.entries)
+            if (entry.value.value != null) entry.key: entry.value,
+          ...results,
+        };
+        if (!disposed) held.reads = reads;
         final usage = MultiServerUsage(
           profiles: profiles,
-          reads: results,
+          reads: reads,
           window: window,
           zone: local,
           now: at,
+          combined: all,
         );
         for (final row in usage.included) {
-          final expires = DateTime.fromMillisecondsSinceEpoch(
-            row.cachedAt!,
-          ).add(serverReportLifetime);
+          // A reading still waiting for its replacement sets no deadline.
+          if (!results.containsKey(RosterSource.ofProfile(row.profile))) {
+            continue;
+          }
+          final built = DateTime.fromMillisecondsSinceEpoch(row.cachedAt!);
+          var expires = built.add(serverReportRefresh);
+          // An older broker on a slower clock repeats its cached reading.
+          if (!expires.isAfter(at)) expires = built.add(serverReportLifetime);
           if (expires.isBefore(deadline)) deadline = expires;
         }
         if (!disposed) arm();
-        return (usage: usage, zone: local);
+        return (
+          usage: usage,
+          zone: local,
+          pending: profiles.any(
+            (p) => !results.containsKey(RosterSource.ofProfile(p)),
+          ),
+        );
       });
     });

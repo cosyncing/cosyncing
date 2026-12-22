@@ -45,14 +45,22 @@ class _OverviewServerUsageState extends ConsumerState<OverviewServerUsage> {
     final theme = Theme.of(context).textTheme;
     final tokens = context.tokens;
     final reading = ref.watch(serverUsageProvider(_all));
-    final data = reading.isLoading || reading.hasError
+    final active = RosterSource.of(ref.watch(activeBrokerProfileProvider));
+    final latest = reading.hasError ? null : reading.valueOrNull;
+    // Keep the last figures through a refresh, but never under the name of a
+    // server just switched to.
+    final data =
+        !_all &&
+            (latest?.usage.rows.any(
+                  (row) => RosterSource.ofProfile(row.profile) != active,
+                ) ??
+                false)
         ? null
-        : reading.valueOrNull;
+        : latest;
     final usage = data?.usage;
     final totals = usage?.totals;
     final agentMs = totals?.agentMs;
     final profiles = ref.watch(savedServersProvider);
-    final active = RosterSource.of(ref.watch(activeBrokerProfileProvider));
     final palette = [
       tokens.toolOpencode,
       tokens.statusWorking,
@@ -101,7 +109,13 @@ class _OverviewServerUsageState extends ConsumerState<OverviewServerUsage> {
                           usage.included.length,
                           usage.serverCount,
                         ),
-                        if (data?.zone case final zone?) zone,
+                        // One server's figures use its own day.
+                        if (_all)
+                          ?data?.zone
+                        else
+                          ?usage.rows.firstOrNull?.report?.timezone,
+                        if (reading.isLoading || (data?.pending ?? false))
+                          l.workspaceLoading,
                       ].join(' · '),
                 key: const Key('server-usage-coverage'),
                 style: caption,
@@ -403,7 +417,7 @@ class _UsageDetailsState extends ConsumerState<_UsageDetails> {
   Widget build(BuildContext context) {
     final source = RosterSource.ofProfile(widget.profile);
     final reading = ref.watch(serverUsageProvider(widget.all));
-    final row = reading.isLoading || reading.hasError
+    final row = reading.hasError
         ? null
         : reading.valueOrNull?.usage.rows
               .where(

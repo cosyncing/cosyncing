@@ -320,13 +320,20 @@ void main() {
         'ok': true,
         'baseUrl': 'http://127.0.0.1:55423',
         'cachedAt': 1756000000000,
+        'servedAt': 1756000060000,
         'servedFromCache': true,
-        'data': loadSample(),
+        'data': {
+          ...loadSample(),
+          'day': {'start': 1755964800000, 'end': 1756051200000},
+        },
       });
       expect(response.report, isNotNull);
       expect(response.report!.totals.tokens, 19893991786);
       expect(response.servedFromCache, isTrue);
       expect(response.cachedAt, 1756000000000);
+      expect(response.servedAt, 1756000060000);
+      expect(response.report!.dayStart, 1755964800000);
+      expect(response.report!.dayEnd, 1756051200000);
     });
 
     test('a body with no data is unavailable rather than empty', () {
