@@ -614,6 +614,7 @@ process.env.COSYNCING_HOME = pureCliHome;
     const transaction: NonNullable<CliDependencies['upgradeTransaction']> = async (options) => {
       options.progress?.({ step: 'downloading', version: '2.0.0' });
       options.progress?.({ step: 'restarting', version: '2.0.0' });
+      options.progress?.({ step: 'still-starting', version: '2.0.0', elapsedSeconds: 12 });
       options.progress?.({ step: 'refreshing-claude-mod' });
       return {
         schemaVersion: 1, status: 'complete', exitCode: 0, detailCode: 'upgrade-complete', summary,
@@ -634,6 +635,7 @@ process.env.COSYNCING_HOME = pureCliHome;
       human.code === 0 && human.stdout === [
         '正在下载并验证 cosyncing 2.0.0…',
         '正在将 broker 服务切换到 2.0.0…',
+        'cosyncing 2.0.0 已在监听端口，仍在启动（12 秒）…',
         '正在更新 cosyncing 的 Claude mod…',
         '已将 cosyncing 从 1.0.0 更新到 2.0.0。已将安装程序管理的桌面客户端更新到 2.0.0；请重新打开它以连接。cosyncing 的 Claude mod 已是最新版本。',
         'cosyncing 2.0.0 正在运行，并在 http://127.0.0.1:7734 响应。',

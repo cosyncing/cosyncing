@@ -1174,6 +1174,32 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
     check('a broker that stalls and then answers is ready rather than a skipped handoff',
       stalled.ok && samples >= 3, `samples=${samples}`);
 
+    // The same readiness rule as the update's: 30 s for the port to open, and up to the 120 s cap for a broker
+    // that is listening but still loading. This is what `cosy update` asks after it starts a stopped service,
+    // and what the installer's handoff asks. The clock moves only when the wait pauses.
+    for (const listening of [true, false]) {
+      let now = 0;
+      const answersAt = 45_000;
+      const late = await collectBrokerReadiness({
+        ...baseOptions(m),
+        context: {
+          ...reading([], () => (now >= answersAt ? {
+            status: 'ok', statusCode: 200,
+            json: { ok: true, product: 'cosyncing', machine: m.config.broker.machineLabel },
+          } : { status: 'unreachable' })),
+          probeTcp: async () => (listening ? 'open' as const : 'closed' as const),
+        },
+        delayMs: 250, clock: () => now, sleep: async (milliseconds) => { now += milliseconds; },
+      });
+      check(listening
+        ? 'readiness waits past 30 s for a broker that is listening and answers late'
+        : 'readiness gives up at 30 s on a broker that never opens its port, not at the cap',
+      listening
+        ? late.ok && now === answersAt
+        : !late.ok && late.detailCodes.join(',') === 'internal-endpoint-unreachable' && now === 30_000,
+      `now=${now} detail=${late.detailCodes.join(',')}`);
+    }
+
     // Waiting is for a broker that has not answered, not for one that has answered as something else.
     // That answer cannot change by being asked again, and the operator would only watch a wait.
     let foreignSamples = 0;
@@ -3928,6 +3954,77 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
             && upgraded.failure?.rollback === 'complete' && upgraded.failure.detail.includes('30000 ms')
             && !existsSync(join(fixture.m.home, 'upgrade-journal.json')), upgraded.summary);
     }
+    // A broker whose port accepts connections is loading, not dead. On a slow Windows host the port opened
+    // 15-27 s after a restart and /api/health answered at 40-45 s, so a flat 30 s rolled a healthy candidate
+    // back. The update now waits for a listening broker up to the 120 s cap and, when it gives up, says which
+    // way: never listened, listened and never answered, or stopped listening. The run goes through the CLI so
+    // the progress lines are the ones a person reads; the clock moves only when the wait pauses.
+    for (const shape of ['slow', 'silent', 'closed', 'died'] as const) {
+      const fixture = upgradeMachine();
+      const port = fixture.m.config.broker.port;
+      let elapsed = 0;
+      const options = { ...jsUpgradeOptions(fixture), healthAttempts: undefined,
+        healthClock: () => elapsed, sleep: async (milliseconds: number) => { elapsed += milliseconds; },
+        probeBrokerPort: async () => (shape === 'closed' || (shape === 'died' && elapsed >= 50_000) ? 'closed' as const : 'open' as const),
+        verifyBrokerVersion: async (_config: BrokerConfig, version: string) => {
+          // The previous release answers at once, so the rollback that follows a failure is not the subject.
+          if (version === '1.0.0' || (shape === 'slow' && elapsed >= 45_000)) return true;
+          return { ok: false, retryable: true, endpoint: '/api/health' as const, expectedVersion: version,
+            detail: 'GET /api/health failed: The operation timed out.' };
+        } };
+      let upgraded: Awaited<ReturnType<typeof runUpgrade>> | undefined;
+      let stdout = ''; let stderr = '';
+      const priorHome = process.env.COSYNCING_HOME;
+      process.env.COSYNCING_HOME = fixture.m.home;
+      try {
+        await runCli(['upgrade', '--yes'], {
+          buildInfo: jsBuild,
+          stdout: { write: (text) => { stdout += text; } },
+          stderr: { write: (text) => { stderr += text; } },
+          upgradeTransaction: async (cli) => (upgraded = await runUpgrade({ ...options,
+            ...(cli.progress ? { progress: cli.progress } : {}) })),
+        });
+      } finally {
+        if (priorHome === undefined) delete process.env.COSYNCING_HOME;
+        else process.env.COSYNCING_HOME = priorHome;
+      }
+      const notes = stdout.split('\n').filter((line) => line.includes('is listening and still starting'));
+      // One note per 10 s while listening and unanswered; none for a port that never opened.
+      const expectedNotes = { slow: 4, silent: 11, closed: 0, died: 4 }[shape];
+      const notesSaid = JSON.stringify(notes) === JSON.stringify(Array.from({ length: expectedNotes },
+        (_, index) => `cosyncing 2.0.0 is listening and still starting (${(index + 1) * 10} s)…`));
+      const detail = upgraded?.failure?.detail ?? '';
+      const reason = {
+        slow: '',
+        silent: `cosyncing 2.0.0 opened port ${port} but did not answer /api/health within 120 s.`,
+        closed: `cosyncing 2.0.0 did not open port ${port} within 30 s.`,
+        died: `cosyncing 2.0.0 stopped listening on port ${port} after 50 s.`,
+      }[shape];
+      const reasonZh = {
+        slow: '',
+        silent: `cosyncing 2.0.0 已打开端口 ${port}，但未在 120 秒内响应 /api/health。`,
+        closed: `cosyncing 2.0.0 未在 30 秒内打开端口 ${port}。`,
+        died: `cosyncing 2.0.0 在 50 秒后停止监听端口 ${port}。`,
+      }[shape];
+      check({
+        slow: 'an update waits past 30 s for a listening candidate that answers late, and says it is still starting',
+        silent: 'a candidate that listens and never answers is rolled back at the 120 s cap and named as such',
+        closed: 'a candidate that never opens its port is rolled back at 30 s and named as such',
+        died: 'a candidate that stops listening is rolled back at once, not at the cap, and named as such',
+      }[shape],
+        notesSaid && (shape === 'slow'
+          ? upgraded?.status === 'complete' && elapsed === 45_000 && stderr === ''
+            && readFileSync(fixture.m.binary).equals(jsBundle)
+          : upgraded?.status === 'rolled-back' && upgraded.detailCode === 'upgrade-rolled-back'
+            && upgraded.failure?.code === 'upgrade-health-check-failed' && upgraded.failure.phase === 'verifying-broker'
+            && upgraded.failure.rollback === 'complete' && upgraded.failure.health?.endpoint === '/api/health'
+            && elapsed === { silent: 120_000, closed: 30_000, died: 50_000 }[shape]
+            && detail === `GET /api/health failed: The operation timed out. ${reason}`
+            && stderr.includes(reason)
+            && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1'
+            && translateUpgradeTextToChinese(reason) === reasonZh),
+        `${upgraded?.status}/${elapsed}/${detail}/${JSON.stringify(notes)}/${stderr}`);
+    }
     {
       const fixture = upgradeMachine();
       const server = Bun.serve({ hostname: '127.0.0.1', port: 0,
@@ -4016,12 +4113,29 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
           && stillUnready.failure?.rollback === 'incomplete'
           && stillUnready.failure.rollbackDetail?.includes('1.0.0') === true,
         JSON.stringify(stillUnready.failure));
-      const recovered = await runUpgrade(jsUpgradeOptions(fixture));
+      // The stuck host: a journal from an incomplete rollback, and a restored broker that is listening at once
+      // but answers only after 45 s. Recovery used to give that 30 s on every run, so no update ever got past
+      // it. Now it waits for the listening broker and completes.
+      let restoredAt = 0;
+      const recoveryNotes: Array<{ step: string; version?: string; elapsedSeconds?: number }> = [];
+      const recovered = await runUpgrade({ ...jsUpgradeOptions(fixture), healthAttempts: undefined,
+        healthClock: () => restoredAt, sleep: async (milliseconds) => { restoredAt += milliseconds; },
+        probeBrokerPort: async () => 'open' as const,
+        progress: (event) => { recoveryNotes.push(event); },
+        verifyBrokerVersion: async (_config, version) => (version === '1.0.0' && restoredAt >= 45_000) || {
+          ok: false, retryable: true, endpoint: '/api/health' as const, expectedVersion: version,
+          detail: 'GET /api/health failed: The operation timed out.' } });
       check('a later recovery verifies the restored service and retains the original failure cause',
         recovered.recoveredInterruptedUpgrade && recovered.failure?.rollback === 'complete'
           && recovered.failure.detail === failed.failure?.detail
           && !existsSync(join(fixture.m.home, 'upgrade-journal.json')),
         JSON.stringify(recovered));
+      check('recovery waits past 30 s for a restored broker that is listening, saying it is still starting',
+        recovered.detailCode === 'upgrade-interrupted-recovered' && restoredAt === 45_000
+          && JSON.stringify(recoveryNotes.map((note) => [note.step, note.version, note.elapsedSeconds]))
+            === JSON.stringify([10, 20, 30, 40].map((seconds) => ['still-starting', '1.0.0', seconds]))
+          && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1',
+        `${recovered.detailCode}/${restoredAt}/${JSON.stringify(recoveryNotes)}`);
     }
     for (const backend of ['systemd', 'launchd', 'windows']) {
       const fixture = upgradeMachine();

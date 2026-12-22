@@ -37,6 +37,7 @@ import type {
   SetupTransactionAction,
 } from './setup-transaction.ts';
 import type { InstalledResourceRecord, InstallStateInspection } from './install-state.ts';
+import { awaitBrokerReadiness, brokerReadinessFailureClause } from './broker-readiness.ts';
 import {
   parseWindowsServiceEnvironment,
   windowsServiceInstallPaths,
@@ -2037,6 +2038,9 @@ export interface ServiceStartVerification {
  *   is what `/api/health` reports, so the surface and this check cannot drift into two field lists.
  *   Compared verbatim — both sides are the same function over the same stamped record, so normalizing here
  *   could only mask a genuine mismatch.
+ *
+ * The wait is the shared readiness rule ({@link awaitBrokerReadiness}): 30 s for the port to open, and up to
+ * the readiness cap for a broker that is listening but still loading. A failed unit is decisive at once.
  */
 export async function startAndVerifyDurableService(options: {
   provider: DurableServiceProvider;
@@ -2044,39 +2048,56 @@ export async function startAndVerifyDurableService(options: {
   internalUrl: string;
   healthHeaders?: Readonly<Record<string, string>>;
   expectedBuild: Readonly<Omit<BuildInfo, 'schemaVersions' | 'contract'>>;
+  /** A secondary bound on the number of probes; absent, the readiness budgets alone bound the wait. */
   attempts?: number;
+  /** Monotonic clock and pause, so a suite can drive a slow start without waiting it out. */
+  clock?: () => number;
+  sleep?: (milliseconds: number) => Promise<void>;
 }): Promise<ServiceStartVerification> {
   await options.provider.start();
-  const attempts = Math.max(1, options.attempts ?? 30);
   const expected = buildFingerprint(options.expectedBuild);
   let lastActive: DurableServiceStatus['active'] = 'unknown';
   let lastHealth = 'not-probed';
   let lastBuild = 'not-reported';
-  for (let index = 0; index < attempts; index += 1) {
-    const [status, health] = await Promise.all([
-      options.provider.inspect(),
-      options.context.fetchJson(
-        new URL('/api/health', options.internalUrl).toString(),
-        options.healthHeaders,
-      ),
-    ]);
-    const body = health.status === 'ok' && health.json && typeof health.json === 'object' && !Array.isArray(health.json)
-      ? health.json as Record<string, unknown>
-      : {};
-    const healthy = body.ok === true;
-    const answered = typeof body.buildFingerprint === 'string' ? body.buildFingerprint : undefined;
-    lastActive = status.active;
-    lastHealth = health.status === 'ok' && !healthy ? 'unhealthy-body' : health.status;
-    if (healthy) lastBuild = answered ?? 'absent';
-    if (status.active === 'active' && healthy && answered === expected) return { ok: true };
-    if (status.active === 'failed') {
-      return {
-        ok: false,
-        detail: `the ${options.provider.id} broker service entered the failed state after start `
-          + `(active=failed, health=${lastHealth})`,
-      };
-    }
-    await Bun.sleep(250);
+  const outcome = await awaitBrokerReadiness<undefined>({
+    url: options.internalUrl,
+    startingMs: SERVICE_TRANSITION_TIMEOUT_MS,
+    // The diagnosis fetch's own default deadline, which this probe always had.
+    probeTimeoutMs: 3_000,
+    delayMs: 250,
+    ...(options.attempts !== undefined ? { attempts: options.attempts } : {}),
+    probePort: (host, port, timeoutMs) => options.context.probeTcp(host, port, timeoutMs),
+    ...(options.clock ? { clock: options.clock } : {}),
+    ...(options.sleep ? { sleep: options.sleep } : {}),
+    probe: async ({ timeoutMs }) => {
+      const [status, health] = await Promise.all([
+        options.provider.inspect(),
+        options.context.fetchJson(
+          new URL('/api/health', options.internalUrl).toString(),
+          options.healthHeaders,
+          timeoutMs,
+        ),
+      ]);
+      const body = health.status === 'ok' && health.json && typeof health.json === 'object' && !Array.isArray(health.json)
+        ? health.json as Record<string, unknown>
+        : {};
+      const healthy = body.ok === true;
+      const answered = typeof body.buildFingerprint === 'string' ? body.buildFingerprint : undefined;
+      lastActive = status.active;
+      lastHealth = health.status === 'ok' && !healthy ? 'unhealthy-body' : health.status;
+      if (healthy) lastBuild = answered ?? 'absent';
+      if (status.active === 'active' && healthy && answered === expected) return { kind: 'ready', value: undefined };
+      if (status.active === 'failed') return { kind: 'decisive', value: undefined };
+      return { kind: health.status === 'unreachable' ? 'unanswered' : 'answered', value: undefined };
+    },
+  });
+  if (outcome.status === 'ready') return { ok: true };
+  if (outcome.status === 'decisive') {
+    return {
+      ok: false,
+      detail: `the ${options.provider.id} broker service entered the failed state after start `
+        + `(active=failed, health=${lastHealth})`,
+    };
   }
   // A healthy answer from the WRONG build is a different failure from silence, and conflating them is what
   // let a stale process pass this gate: name the build that answered so the operator sees which one is
@@ -2089,10 +2110,15 @@ export async function startAndVerifyDurableService(options: {
         + `serving this port (active=${lastActive})`,
     };
   }
+  const posture = `(active=${lastActive}, health=${lastHealth}, build=${lastBuild})`;
+  const reason = brokerReadinessFailureClause(outcome, '/api/health');
+  if (reason) return { ok: false, detail: `the ${options.provider.id} broker service ${reason} ${posture}` };
   return {
     ok: false,
     detail: `the ${options.provider.id} broker service did not answer a healthy loopback health check within `
-      + `${attempts} attempts (active=${lastActive}, health=${lastHealth}, build=${lastBuild})`,
+      + `${outcome.status === 'attempts-exhausted' && options.attempts !== undefined
+        ? `${Math.max(1, options.attempts)} attempts`
+        : `${Math.round(SERVICE_TRANSITION_TIMEOUT_MS / 1_000)} s`} ${posture}`,
   };
 }
 
