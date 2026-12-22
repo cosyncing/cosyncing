@@ -11,6 +11,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.13.1 — 2026-12-22
+
+### Added
+
+- Usage overview can link the Server's owner to that machine's Tokdash 2026
+  recap. Set `COSYNCING_TOKDASH_WEB_URL` on the Server to show the button.
+
 ### Changed
 
 - Settings → Servers shows one line per saved server. Open a server to use it,
