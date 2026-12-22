@@ -240,8 +240,12 @@ void main() {
       partial = false;
       zone = 'Europe/London';
       await app.tapKey('server-usage-refresh');
-      await app.waitFor(find.textContaining(en.serverUsageWindow));
-      expect(coverage(1), findsOneWidget);
+      // Another time zone still counts, under its own name. Its hours do not
+      // line up, so there is no hourly chart.
+      await app.waitFor(find.textContaining('Europe/London'));
+      expect(coverage(2), findsOneWidget);
+      expect(find.text('309'), findsOneWidget);
+      expect(find.text(en.serverUsageHours), findsNothing);
       zone = 'Australia/Perth';
       second.cachedAt = now
           .subtract(const Duration(minutes: 6))
@@ -267,8 +271,10 @@ void main() {
       expect(find.text('104'), findsWidgets);
       lab.reachable = false;
       await app.tapKey('server-usage-refresh');
-      await app.waitFor(find.text(en.serverUnreachable));
-      expect(coverage(1), findsOneWidget);
+      // An unreachable server is left out; the count says one is missing.
+      await app.waitFor(coverage(1));
+      expect(find.byKey(Key('server-usage-${other.id}')), findsNothing);
+      expect(find.text(en.serverUnreachable), findsNothing);
       final before = second.windows.length;
       await app.tapKey('usage-scope-current');
       await app.waitFor(find.textContaining(en.serverReporting(1, 1)));

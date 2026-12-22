@@ -120,7 +120,6 @@ serverUsageProvider = StreamProvider.autoDispose
           window: window,
           zone: local,
           now: at,
-          combined: all,
         );
         for (final row in usage.included) {
           // A reading still waiting for its replacement sets no deadline.

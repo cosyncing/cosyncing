@@ -20,6 +20,7 @@ import 'package:cosyncing_client/src/features/sessions/roster/session_status_reg
 import 'package:cosyncing_client/src/features/sessions/workspace/overview_quota.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/overview_server_usage.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/overview_usage_figures.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/server_scope_selector.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_server_switcher.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_format.dart';
@@ -181,6 +182,7 @@ class WorkspaceOverview extends ConsumerStatefulWidget {
 
 class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
   _OverviewFilter _filter = _OverviewFilter.input;
+  bool _allServers = true;
 
   @override
   Widget build(BuildContext context) {
@@ -247,6 +249,10 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
     final multiple = ref.watch(savedServersProvider).length > 1;
     Widget machineButton(VoidCallback onTap) => TextButton(
       key: const Key('workspace-overview-machine'),
+      // Its icon lines up with the page text on a phone.
+      style: narrow
+          ? TextButton.styleFrom(padding: const EdgeInsets.only(right: 8))
+          : null,
       onPressed: onTap,
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -273,9 +279,15 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
             activeSubtitle: null,
             onAddServer: () => showAddServerChoices(context),
             onManageServers: manage,
+            minMenuWidth: 240,
             builder: (_, toggle) => machineButton(toggle),
           )
         : machineButton(manage);
+    final scope = ServerScopeSelector(
+      all: _allServers,
+      compact: true,
+      onChanged: (all) => setState(() => _allServers = all),
+    );
     final filterLabels = {
       _OverviewFilter.working: l10n.workspaceRunning,
       _OverviewFilter.input: l10n.workspaceWaiting,
@@ -330,22 +342,51 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                             color: tokens.textSecondary,
                           ),
                         ),
-                        if (narrow) ...[const SizedBox(height: 8), machine],
                       ],
                     ),
                   ),
                   if (!narrow) ...[
                     const SizedBox(width: 16),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 240),
-                      child: machine,
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 240),
+                          child: machine,
+                        ),
+                        if (multiple) ...[
+                          const SizedBox(height: 8),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 320),
+                            child: scope,
+                          ),
+                        ],
+                      ],
                     ),
                   ],
                 ],
               ),
-              const SizedBox(height: 40),
+              if (narrow) ...[
+                const SizedBox(height: 8),
+                if (multiple)
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 160),
+                        child: machine,
+                      ),
+                      scope,
+                    ],
+                  )
+                else
+                  machine,
+              ],
+              SizedBox(height: narrow && multiple ? 24 : 40),
               if (multiple) ...[
-                const OverviewServerUsage(),
+                OverviewServerUsage(all: _allServers),
                 const SizedBox(height: 32),
                 _Heading(
                   l10n.serverSessionsOn(

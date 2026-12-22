@@ -22,8 +22,9 @@ added to the URL.
 
 ## Compare servers in Overview
 
-With two or more saved servers, **All live servers** shows today’s tokens,
-agent time, cost and messages. **This server** narrows the comparison.
+With two or more saved servers, **All servers** shows today’s tokens, agent
+time, cost and messages. **This server** narrows the comparison. The switch
+is at the top of the page. Servers that can't be reached are not listed.
 Open a server row for exact values and a breakdown by agent. Only the
 separate switch button changes your workspace. Quota, running sessions,
 requests for input and unread completions stay with the named server.
@@ -35,12 +36,11 @@ means the value is unknown. A partial report can still show its subtotal.
 When any contributing report lacks agent time, the combined time is hidden.
 Agent time adds up across concurrent work.
 
-When comparing servers, each report must cover the same day as this
-device. A broker sends the start and end of its day when Tokdash runs in
-the same time zone. Older servers send only a zone name, which may be
-ambiguous. Inspect those reports separately. **This server** uses that
-server's own day. During a refresh, the last readings stay until each
-server answers. The hourly chart requires all 24 buckets from each contributor.
+Each server counts its own calendar day for this device's date, so servers
+in other time zones add up too. Their rows name the time zone. A server
+that has not reached that date yet has nothing to add. During a refresh, the
+last readings stay until each server answers. The hourly chart requires all
+24 buckets from each contributor, and days that start at the same moment.
 Tap a bar or use the arrow buttons to inspect an hour.
 
 Multiple verified access profiles for the same machine count once, using

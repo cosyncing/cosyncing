@@ -22,6 +22,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   finding its sessions shows a loading icon instead of "Partial".
 - The server name no longer takes a line above the session transcript. The
   sidebar still names the server in use.
+- Overview's **This server** / **All servers** switch is now a compact control
+  at the top of the page, beside the server name. **All servers** leaves out
+  servers that can't be reached.
 - Entering a server address from Add server no longer repeats the QR code and
   link form.
 
@@ -31,6 +34,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   reopen the session or switch servers. Restarting the app still clears them.
 - The selected server scope and the check beside the active server were nearly
   invisible in light themes.
+- Overview totals for **All servers** no longer leave out servers in another
+  time zone, which could leave only dashes. Each server counts its own calendar
+  day.
+- The broker keeps the start and end of a usage day when Tokdash answers from
+  its cache.
 
 ## 0.13.0 — 2026-12-22
 

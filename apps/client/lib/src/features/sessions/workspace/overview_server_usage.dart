@@ -13,7 +13,6 @@ import 'package:cosyncing_client/src/features/connection/provider/connection_pro
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/overview_usage_figures.dart';
-import 'package:cosyncing_client/src/features/sessions/workspace/server_scope_selector.dart';
 import 'package:cosyncing_client/src/features/usage/data/server_usage_provider.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
 import 'package:cosyncing_client/src/features/usage/model/multi_server_usage.dart';
@@ -23,20 +22,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 /// Today's activity across saved servers. Inspecting a reading is read-only.
-class OverviewServerUsage extends ConsumerStatefulWidget {
+class OverviewServerUsage extends ConsumerWidget {
   /// Creates the multi-server activity section.
-  const OverviewServerUsage({super.key});
+  const OverviewServerUsage({required this.all, super.key});
+
+  /// Whether every saved server counts, or only the one in use.
+  final bool all;
 
   @override
-  ConsumerState<OverviewServerUsage> createState() =>
-      _OverviewServerUsageState();
-}
-
-class _OverviewServerUsageState extends ConsumerState<OverviewServerUsage> {
-  bool _all = true;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (!TickerMode.valuesOf(context).enabled) {
       return const SizedBox.shrink();
     }
@@ -44,13 +38,13 @@ class _OverviewServerUsageState extends ConsumerState<OverviewServerUsage> {
     final locale = Localizations.localeOf(context).toLanguageTag();
     final theme = Theme.of(context).textTheme;
     final tokens = context.tokens;
-    final reading = ref.watch(serverUsageProvider(_all));
+    final reading = ref.watch(serverUsageProvider(all));
     final active = RosterSource.of(ref.watch(activeBrokerProfileProvider));
     final latest = reading.hasError ? null : reading.valueOrNull;
     // Keep the last figures through a refresh, but never under the name of a
     // server just switched to.
     final data =
-        !_all &&
+        !all &&
             (latest?.usage.rows.any(
                   (row) => RosterSource.ofProfile(row.profile) != active,
                 ) ??
@@ -73,59 +67,62 @@ class _OverviewServerUsageState extends ConsumerState<OverviewServerUsage> {
         palette[profiles.indexWhere((p) => p.id == profile.id) %
             palette.length];
     final caption = theme.bodySmall?.copyWith(color: tokens.textSecondary);
+    // A server that has not answered may be offline: listing it would make it
+    // appear and then vanish. The coverage line says that some are missing.
+    final shown = [
+      for (final row in usage?.rows ?? const <ServerUsageRow>[])
+        if (!all ||
+            (row.status != UsageParticipation.unreachable &&
+                row.status != UsageParticipation.loading))
+          row,
+    ];
+    final included = usage?.included.toList() ?? const <ServerUsageRow>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          runSpacing: 8,
-          spacing: 12,
-          children: [
-            Text(
-              l.workspaceToday,
-              style: theme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            SizedBox(
-              width: 288,
-              child: ServerScopeSelector(
-                all: _all,
-                usage: true,
-                onChanged: (all) => setState(() => _all = all),
-              ),
-            ),
-          ],
-        ),
         Row(
           children: [
             Expanded(
-              child: Text(
-                usage == null
-                    ? (reading.hasError
-                          ? l.usageUnavailable
-                          : l.workspaceLoading)
-                    : [
-                        l.serverReporting(
-                          usage.included.length,
-                          usage.serverCount,
-                        ),
-                        // One server's figures use its own day.
-                        if (_all)
-                          ?data?.zone
-                        else
-                          ?usage.rows.firstOrNull?.report?.timezone,
-                        if (reading.isLoading || (data?.pending ?? false))
-                          l.workspaceLoading,
-                      ].join(' · '),
-                key: const Key('server-usage-coverage'),
-                style: caption,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l.workspaceToday,
+                    style: theme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    usage == null
+                        ? (reading.hasError
+                              ? l.usageUnavailable
+                              : l.workspaceLoading)
+                        : [
+                            l.serverReporting(
+                              usage.included.length,
+                              usage.serverCount,
+                            ),
+                            // One server's figures use its own day. Rows name
+                            // their zones when no single one covers them all.
+                            if (all) ...[
+                              if (usage.aligned) ?data?.zone,
+                            ] else
+                              ?usage.rows.firstOrNull?.report?.timezone,
+                            if (reading.isLoading || (data?.pending ?? false))
+                              l.workspaceLoading,
+                          ].join(' · '),
+                    key: const Key('server-usage-coverage'),
+                    style: caption,
+                  ),
+                ],
               ),
             ),
             IconButton(
               key: const Key('server-usage-refresh'),
               tooltip: l.refresh,
               icon: const StrokeIcon(StrokeGlyph.refresh),
-              onPressed: () => ref.invalidate(serverUsageProvider(_all)),
+              onPressed: () => ref.invalidate(serverUsageProvider(all)),
             ),
           ],
         ),
@@ -160,30 +157,36 @@ class _OverviewServerUsageState extends ConsumerState<OverviewServerUsage> {
           Text(l.workspaceRuntimeUnavailable, style: caption),
         const SizedBox(height: 16),
         if (usage != null) ...[
-          if (_all && totals != null && totals.tokens > 0)
+          if (all && totals != null && totals.tokens > 0)
             _TokenChart(usage: usage, colorFor: colorFor),
-          for (final row in usage.rows)
+          for (final row in shown)
             _UsageRow(
               key: Key('server-usage-${row.profile.id}'),
               row: row,
-              all: _all,
+              all: all,
               color: colorFor(row.profile),
               total: totals?.tokens,
               active: active == RosterSource.ofProfile(row.profile),
             ),
+          if (all &&
+              usage.rows.every(
+                (row) => row.status == UsageParticipation.unreachable,
+              ))
+            Text(l.serverRosterNoneReachable, style: caption),
           if (totals == null &&
               !usage.rows.any(
                 (row) => row.status == UsageParticipation.loading,
               ))
             TextButton(
-              onPressed: () => ref.invalidate(serverUsageProvider(_all)),
+              onPressed: () => ref.invalidate(serverUsageProvider(all)),
               child: Text(l.retry),
             ),
-          if (_all &&
-              usage.rows.any((row) => row.profile.sourceIdentity == null))
+          if (all &&
+              included.length > 1 &&
+              included.any((row) => row.profile.sourceIdentity == null))
             Text(l.serverUsageOverlap, style: caption),
         ],
-        if (!_all)
+        if (!all)
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton(
@@ -267,7 +270,7 @@ class _UsageRow extends ConsumerWidget {
               _UsageDetails(profile: row.profile, all: all, color: color),
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          padding: const EdgeInsets.symmetric(vertical: 8),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final wide = constraints.maxWidth >= 720;
@@ -303,6 +306,8 @@ class _UsageRow extends ConsumerWidget {
                           [
                             if (active) l.brokerProfileActive,
                             status,
+                            if (all && report != null && !row.sameDay)
+                              ?report.timezone,
                           ].join(' · '),
                           style: caption,
                         ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
@@ -33,8 +34,12 @@ class WorkspaceServerSwitcher extends ConsumerWidget {
     required this.onAddServer,
     required this.onManageServers,
     required this.builder,
+    this.minMenuWidth = 0,
     super.key,
   });
+
+  /// Menu width when the anchor is narrower.
+  final double minMenuWidth;
 
   /// The footer's own status line for the server in use.
   final String? activeSubtitle;
@@ -97,7 +102,7 @@ class WorkspaceServerSwitcher extends ConsumerWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth;
+        final width = math.max(constraints.maxWidth, minMenuWidth);
         return MenuAnchor(
           style: MenuStyle(
             backgroundColor: WidgetStatePropertyAll(tokens.surface),

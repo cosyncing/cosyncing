@@ -40,7 +40,7 @@ enum UsageParticipation {
   /// Report is outside the freshness budget.
   expired,
 
-  /// Civil day or time zone cannot be matched.
+  /// The report covers another date.
   differentDay,
 
   /// Another access context already contributed this machine's usage.
@@ -48,11 +48,14 @@ enum UsageParticipation {
 }
 
 /// A server row and its independent, inspectable reading.
+///
+/// `sameDay` is whether its day is known to start and end with the device's.
 typedef ServerUsageRow = ({
   BrokerProfile profile,
   UsageReport? report,
   UsageParticipation status,
   int? cachedAt,
+  bool sameDay,
 });
 
 /// Sum over one common reporting set. A null result means no participants.
@@ -63,18 +66,18 @@ typedef ServerUsageTotals = ({
   double? agentMs,
 });
 
-/// One comparison for a single civil day, in stable server order.
+/// One comparison for a single date, in stable server order.
 final class MultiServerUsage {
   /// Classifies each source before adding unrounded readings.
   ///
-  /// Days must match across servers only when readings are [combined].
+  /// Each server contributes its own day of that date. Requiring the same
+  /// instants would leave out every server in another time zone.
   factory MultiServerUsage({
     required List<BrokerProfile> profiles,
     required ServerReads<UsageReportResponse> reads,
     required UsageWindow window,
     required String? zone,
     required DateTime now,
-    bool combined = true,
   }) {
     final rows = <ServerUsageRow>[];
     final counted = <String>{};
@@ -113,8 +116,7 @@ final class MultiServerUsage {
         status = UsageParticipation.unsupported;
       } else if (!report.range.recognized ||
           report.range.from != window.from ||
-          report.range.to != window.to ||
-          (combined && !_sameDay(report, window, zone))) {
+          report.range.to != window.to) {
         status = UsageParticipation.differentDay;
       } else if (age == null ||
           age >= serverReportLifetime ||
@@ -139,6 +141,7 @@ final class MultiServerUsage {
         report: report,
         status: status,
         cachedAt: cachedAt,
+        sameDay: report != null && _sameDay(report, window, zone),
       ));
     }
     return MultiServerUsage._(
@@ -181,8 +184,12 @@ final class MultiServerUsage {
   Iterable<ServerUsageRow> get included =>
       rows.where((row) => row.status == UsageParticipation.included);
 
+  /// Whether one time zone describes every contributor's day.
+  bool get aligned => included.every((row) => row.sameDay);
+
   /// Only stack aligned, complete hourly series. Missing hours are unknown.
   List<List<double>>? get hourly {
+    if (!aligned) return null;
     final series = <List<double>>[];
     for (final row in included) {
       final buckets = row.report?.hourly?.buckets;

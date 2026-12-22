@@ -810,16 +810,20 @@ const TOKDASH_LOCAL_CLOCK_TOLERANCE_MS = 5 * 60_000;
  *
  * Its zone label cannot establish that: Python reports `CST` for several zones and a display name
  * such as `China Standard Time` on Windows. Its `timestamp` is local wall time without an offset,
- * which reads back as the present moment only in the zone that wrote it.
+ * which reads back as the present moment only in the zone that wrote it. Tokdash repeats a cached
+ * answer with its original timestamp and states its age, so the age is added first.
  */
 function localDay(
-  timestamp: unknown,
+  insights: Record<string, unknown> | null,
   window: TokdashReportWindow,
 ): { start: number; end: number } | null {
+  const timestamp = insights?.timestamp;
   if (window.from !== window.to || typeof timestamp !== 'string') return null;
   const wall = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?$/.exec(timestamp)?.[1];
   if (wall === undefined) return null;
-  const drift = Math.abs(new Date(wall).getTime() - Date.now());
+  const cache = insights?.response_cache;
+  const age = isRecord(cache) ? numberOrZero(cache.age_seconds) : 0;
+  const drift = Math.abs(new Date(wall).getTime() + age * 1000 - Date.now());
   if (!(drift <= TOKDASH_LOCAL_CLOCK_TOLERANCE_MS)) return null;
   const [year, month, date] = window.from.split('-').map(Number) as [number, number, number];
   return {
@@ -880,7 +884,7 @@ export async function fetchTokdashReport(
 
   // The insights body carries the authoritative range for the scan; usage's echo is the fallback.
   const range = parseRange(insights?.range ?? usageBody.range, window);
-  const day = localDay(insights?.timestamp, window);
+  const day = localDay(insights, window);
   const totals = parseTotals(usageBody);
   const codingApps = isRecord(usageBody.coding_apps) ? usageBody.coding_apps : {};
   for (const raw of Object.values(codingApps)) {
