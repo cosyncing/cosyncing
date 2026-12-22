@@ -321,7 +321,7 @@ class _RosterFilterPanelState extends State<_RosterFilterPanel> {
                       _days.text = '3';
                       _invalid = false;
                       _change(
-                        _kDefaultRosterFilters.copyWith(query: _filters.query),
+                        kDefaultRosterFilters.copyWith(query: _filters.query),
                       );
                     },
                     child: Text(l10n.sessionRosterResetFilters),

@@ -25,10 +25,18 @@ import 'package:go_router/go_router.dart';
 /// - `docs/protocol/contract-sync.md`
 class ConnectionPage extends ConsumerStatefulWidget {
   /// Creates the [ConnectionPage].
-  const ConnectionPage({this.showSessionsBack = false, super.key});
+  const ConnectionPage({
+    this.showSessionsBack = false,
+    this.addressOnly = false,
+    super.key,
+  });
 
   /// Shows contextual navigation back to the wide Sessions workspace.
   final bool showSessionsBack;
+
+  /// Leaves out pairing and the server list, for a visitor who came from them
+  /// and already chose to enter an address.
+  final bool addressOnly;
 
   @override
   ConsumerState<ConnectionPage> createState() => _ConnectionPageState();
@@ -138,14 +146,17 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage>
                 icon: const Icon(Icons.arrow_back),
               )
             : WorkspaceFrameScope.leadingButton(context),
-        title: Text(l10n.connectionTitle),
+        title: Text(
+          widget.addressOnly ? l10n.serversAddTitle : l10n.connectionTitle,
+        ),
         actions: [
-          TextButton.icon(
-            key: const Key('connection-saved-servers'),
-            onPressed: () => context.push(brokerProfilesRoute),
-            icon: const Icon(Icons.dns_outlined),
-            label: Text(l10n.savedServers),
-          ),
+          if (!widget.addressOnly)
+            TextButton.icon(
+              key: const Key('connection-saved-servers'),
+              onPressed: () => context.push(brokerProfilesRoute),
+              icon: const Icon(Icons.dns_outlined),
+              label: Text(l10n.savedServers),
+            ),
           const SizedBox(width: 8),
         ],
       ),
@@ -187,7 +198,9 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage>
               ),
             );
             const pair = _PairingConnectionMethod();
-            final methods = constraints.maxWidth >= 900
+            final methods = widget.addressOnly
+                ? direct
+                : constraints.maxWidth >= 900
                 ? Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -204,7 +217,9 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage>
               padding: const EdgeInsets.all(24),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1120),
+                  constraints: BoxConstraints(
+                    maxWidth: widget.addressOnly ? 560 : 1120,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

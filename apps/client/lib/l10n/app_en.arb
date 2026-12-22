@@ -725,12 +725,10 @@
   "brokerProfileUpdated": "Saved server updated.",
   "brokerProfileActive": "Active",
   "brokerProfileUse": "Use",
-  "brokerProfileEditTooltip": "Edit server",
   "brokerProfileDeleteTooltip": "Delete server",
   "brokerProfileEmptyTitle": "No saved servers yet",
   "brokerProfileEmptyBody": "Open Connection and connect once to save a server. Return here to edit it or switch servers.",
   "brokerProfileOpenConnection": "Open Connection",
-  "brokerProfileEditTitle": "Edit saved server",
   "brokerProfileDisplayName": "Display name",
   "brokerProfileDisplayNameRequired": "Enter a display name.",
   "brokerProfileBaseUrl": "Server address",
@@ -3464,8 +3462,6 @@
   "sessionRosterActivityToday": "Active today",
   "sessionRosterActivityLast7Days": "Last 7 days",
   "sessionRosterActivityLast30Days": "Last 30 days",
-  "sessionRosterActivityOlder7Days": "Older than 7 days",
-  "sessionRosterActivityOlder30Days": "Older than 30 days",
   "sessionRosterOlderThanDays": "Older than days",
   "sessionRosterClearFilters": "Clear roster filters",
   "sessionRosterProjectCounts": "{needsInput} need input · {working} working · {idle} idle",
@@ -7262,9 +7258,29 @@
   "@serverUnreachable": {
     "description": "Multi-server workspace. Unreachable"
   },
-  "serverPartial": "Partial",
+  "serverRosterPartial": "Still finding sessions; some may be missing",
+  "@serverRosterPartial": {
+    "description": "All-servers roster. This server has not finished discovering its sessions."
+  },
+  "serverRosterNoneReachable": "No saved server can be reached right now.",
+  "@serverRosterNoneReachable": {
+    "description": "All-servers roster when every server is left out because none answered."
+  },
+  "serverNameAndIcon": "Name and icon",
+  "@serverNameAndIcon": {
+    "description": "Server page row and dialog title for editing a saved server's name and icon."
+  },
+  "serverChangeAddress": "Change address",
+  "@serverChangeAddress": {
+    "description": "Server page row and dialog title for replacing the only address of a server."
+  },
+  "serverChangeAddressHelp": "Moves this server to a new address and removes its saved sign-in.",
+  "@serverChangeAddressHelp": {
+    "description": "Explains the Change address row."
+  },
+  "serverPartial": "Some agents missing",
   "@serverPartial": {
-    "description": "Multi-server workspace. Partial"
+    "description": "Usage comparison. At least one agent's figures could not be read, so this server is not counted."
   },
   "serverSwitchTo": "Switch to {name}",
   "@serverSwitchTo": {

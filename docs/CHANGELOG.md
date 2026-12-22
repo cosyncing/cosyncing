@@ -11,6 +11,27 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Changed
+
+- Settings → Servers shows one line per saved server. Open a server to use it,
+  change its name or icon, manage its addresses, update it or delete it.
+- Search and filters now work the same for **This server** and **All servers**:
+  status, agent, activity and hidden sessions. Both use the same activity
+  window.
+- **All servers** leaves out servers that can't be reached. A server still
+  finding its sessions shows a loading icon instead of "Partial".
+- The server name no longer takes a line above the session transcript. The
+  sidebar still names the server in use.
+- Entering a server address from Add server no longer repeats the QR code and
+  link form.
+
+### Fixed
+
+- Files attached to an unsent prompt stay in the composer when you close and
+  reopen the session or switch servers. Restarting the app still clears them.
+- The selected server scope and the check beside the active server were nearly
+  invisible in light themes.
+
 ## 0.13.0 — 2026-12-22
 
 ### Changed

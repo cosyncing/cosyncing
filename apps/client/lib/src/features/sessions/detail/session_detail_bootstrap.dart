@@ -92,6 +92,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
       // DR1: drafts are profile-scoped; the previous profile's cached row and
       // any pending conflict/surface must never bleed into the new profile.
       _resetLocalDraftForProfileSwitch();
+      _releaseStagedAttachments();
       state = SessionDetailState(
         tool: arg.tool,
         sessionId: arg.sessionId,
@@ -101,6 +102,8 @@ extension _SessionDetailBootstrap on SessionDetailController {
         ),
       );
     }
+
+    _adoptStagedAttachments(source.storageKey);
 
     Object? clientError;
     final client = await ref.read(brokerClientProvider.future).catchError((
@@ -474,6 +477,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
     _transcriptScopeKey = null;
     _historyViewportAnchorKey = null;
     _establishedAttachIntent = null;
+    _releaseStagedAttachments();
     state = SessionDetailState(tool: arg.tool, sessionId: arg.sessionId);
     await _resetConnectionForProfileSwitch();
   }

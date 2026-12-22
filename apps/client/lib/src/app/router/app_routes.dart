@@ -14,6 +14,9 @@ const String attentionRoute = '/attention';
 /// Broker connection management.
 const String connectionRoute = '/connection';
 
+/// Connection limited to entering an address, after Add server offered pairing.
+const String connectionAddressRoute = '$connectionRoute?method=address';
+
 /// App settings hub.
 const String settingsRoute = '/settings';
 

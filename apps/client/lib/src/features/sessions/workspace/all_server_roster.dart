@@ -21,41 +21,44 @@ import 'package:cosyncing_client/src/features/sessions/roster/session_roster_pro
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_window_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
 import 'package:cosyncing_client/src/features/settings/controller/session_visibility_controller.dart';
+import 'package:cosyncing_client/src/platform/clock/app_clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Deliberately independent of Overview. Retained across drawer dismissals.
 final allServerRosterSelectedProvider = StateProvider<bool>((_) => false);
 
-final _query = StateProvider<String>((_) => '');
-final _filter = StateProvider<SessionStatus?>((_) => null);
-
-final AutoDisposeProvider<bool> _useLiveRoster = Provider.autoDispose<bool>(
-  (ref) =>
-      ref.watch(sessionRosterWindowProvider).valueOrNull ==
-      SessionRosterQueryWindow.last7Days,
+/// Query, status, agent and hidden choices. The activity window is the saved
+/// one, shared with the single-server roster.
+final _filters = StateProvider<SessionRosterFilters>(
+  (_) => kDefaultRosterFilters,
 );
 
-final AutoDisposeStreamProvider<ServerReads<ListSessionsResponse>> _recent =
+/// Every other server's sessions. The one in use keeps its own live roster.
+final AutoDisposeStreamProvider<ServerReads<ListSessionsResponse>> _others =
     StreamProvider.autoDispose<ServerReads<ListSessionsResponse>>((
       ref,
     ) {
       if (!watchServerReadVisibility(ref)) return const Stream.empty();
+      final window = ref.watch(sessionRosterWindowProvider).valueOrNull;
+      if (window == null) return const Stream.empty();
       final active = RosterSource.of(ref.watch(activeBrokerProfileProvider));
-      final live = ref.watch(_useLiveRoster);
       final profiles = ref
           .watch(savedServersProvider)
-          .where((p) => !live || RosterSource.ofProfile(p) != active)
+          .where((p) => RosterSource.ofProfile(p) != active)
           .toList();
       return readServers<ListSessionsResponse>(
         ref,
         profiles,
-        (client) async =>
-            (await client.listSessionsConditional(window: '7d')).response,
+        (client) async => (await client.listSessionsConditional(
+          window: window.queryValue,
+        )).response,
+        unfinished: (response) => !response.complete,
       );
     });
 
-/// A read-only seven-day roster. Only opening a row activates its source.
+/// A read-only roster of every server that answers. Only opening a row
+/// activates its source.
 class AllServerRoster extends ConsumerStatefulWidget {
   /// Creates the opt-in grouped roster.
   const AllServerRoster({
@@ -79,7 +82,7 @@ class AllServerRoster extends ConsumerStatefulWidget {
 }
 
 class _AllServerRosterState extends ConsumerState<AllServerRoster> {
-  late final _search = TextEditingController(text: ref.read(_query));
+  late final _search = TextEditingController(text: ref.read(_filters).query);
   final _collapsed = <RosterSource>{};
   final _limits = <RosterSource, int>{};
   bool _pending = false;
@@ -95,7 +98,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
   }
 
   void _reload() {
-    ref.invalidate(_recent);
+    ref.invalidate(_others);
   }
 
   @override
@@ -117,6 +120,10 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
           .switchToAvailable(
             profile,
             session: (tool: entry.tool, id: entry.id),
+            window:
+                (ref.read(sessionRosterWindowProvider).valueOrNull ??
+                        SessionRosterQueryWindow.last7Days)
+                    .queryValue,
             stillWanted: wanted,
           );
       if (!wanted()) return;
@@ -155,17 +162,25 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
     final l = AppLocalizations.of(context);
     final tokens = context.tokens;
     final theme = Theme.of(context).textTheme;
-    final status = ref.watch(_filter);
-    final query = ref.watch(_query).trim().toLowerCase();
+    final window =
+        ref.watch(sessionRosterWindowProvider).valueOrNull ??
+        SessionRosterQueryWindow.last7Days;
+    final filters = ref
+        .watch(_filters)
+        .copyWith(
+          activity: rosterActivityWindow(window),
+          customDays: window.days,
+        );
+    final query = filters.query.trim().toLowerCase();
+    final now = ref.read(appClockProvider)();
     final active = RosterSource.of(ref.watch(activeBrokerProfileProvider));
     final state = ref.watch(sessionListControllerProvider);
-    final live = ref.watch(_useLiveRoster);
     // A switch, a window change or a new saved server can start a fresh
     // batch without remounting this sidebar.
-    ref.listen(_recent, (_, next) {
+    ref.listen(_others, (_, next) {
       if (!next.isLoading && next.hasValue && next.requireValue.isEmpty) _arm();
     });
-    final snapshots = ref.watch(_recent);
+    final snapshots = ref.watch(_others);
     final results = snapshots.isLoading || snapshots.hasError
         ? null
         : snapshots.valueOrNull;
@@ -173,27 +188,36 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
         ref.watch(sessionVisibilityControllerProvider).valueOrNull ??
         const SessionVisibilityPreferences();
     final groups = <Widget>[];
+    final tools = <String>{};
+    var loading = false;
+    var unreadable = 0;
 
     for (final profile in ref.watch(savedServersProvider)) {
       final source = RosterSource.ofProfile(profile);
       final current = active == source;
-      final shared = current && live;
       final reading = results?[source];
-      final pending = shared
+      final pending = current
           ? state.source != source || state.status == SessionListStatus.loading
           : reading == null && !snapshots.hasError;
-      final unavailable = shared
+      final unavailable = current
           ? state.cachedRoster != null ||
                 state.status == SessionListStatus.error
           : reading?.value == null;
-      final complete = shared
+      if (pending) {
+        loading = true;
+        continue;
+      }
+      if (unavailable) {
+        unreadable++;
+        continue;
+      }
+      final complete = current
           ? state.rosterComplete
           : reading?.value?.complete ?? false;
-      final sessions = pending || unavailable
-          ? const <SessionInfo>[]
-          : shared
+      final sessions = current
           ? ref.watch(rosterSessionsProvider)
           : reading!.value!.sessions;
+      tools.addAll(sessions.map((session) => session.tool));
       final name = profile.displayName.toLowerCase();
       final term = query
           .split(RegExp(r'\s+'))
@@ -202,7 +226,8 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
       final projection = SessionRosterProjection.build(
         sessions: sessions,
         preferences: preferences,
-        filters: SessionRosterFilters(query: term, status: status),
+        filters: filters.copyWith(query: term),
+        now: now,
         ungroupedLabel: l.sessionRosterOtherSessions,
       );
       int updated(SessionRosterRow row) =>
@@ -217,23 +242,17 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
         0,
         (n, group) => n + group.needsInputCount,
       );
-      final searching = query.isNotEmpty || status != null;
-      if (searching && rows.isEmpty && !pending && !unavailable && complete) {
+      final searching = filters.isSearching;
+      if (searching && rows.isEmpty && complete) {
         continue;
       }
       final collapsed = !searching && _collapsed.contains(source);
       final initial = searching ? 20 : 2;
       final limit = _limits[source] ?? initial;
       final more = (rows.length - limit).clamp(0, 20);
-      final note = pending
-          ? l.workspaceLoading
-          : unavailable
-          ? l.sessionControlUnavailable
-          : !complete
-          ? l.serverPartial
-          : !shared && _stale
+      final note = !current && _stale
           ? l.serverRosterStale
-          : rows.isEmpty
+          : rows.isEmpty && complete
           ? l.sessionRosterFilteredEmpty
           : null;
       groups.add(
@@ -274,7 +293,12 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
                           Icons.check,
                           size: 16,
                           semanticLabel: l.brokerProfileActive,
-                          color: tokens.accentInk,
+                          color: tokens.accent,
+                        ),
+                      if (!complete)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 4),
+                          child: _FindingSessions(),
                         ),
                       if (needs > 0)
                         Padding(
@@ -333,82 +357,114 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
     return ListView(
       primary: false,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                key: const Key('server-roster-search'),
-                controller: _search,
-                focusNode: widget.searchFocusNode,
-                onChanged: (value) {
-                  _limits.clear();
-                  ref.read(_query.notifier).state = value;
-                },
-                style: theme.bodySmall,
-                decoration: InputDecoration(
-                  hintText: l.serverRosterSearch,
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 12,
-                  ),
-                ),
-              ),
-            ),
-            PopupMenuButton<SessionStatus?>(
-              tooltip: l.sessionRosterFilterStatus,
-              icon: Icon(
-                Icons.filter_list,
-                size: 18,
-                color: status == null ? tokens.textSecondary : tokens.accentInk,
-              ),
-              itemBuilder: (context) => [
-                for (final value in <SessionStatus?>[
-                  null,
-                  ...SessionStatus.values,
-                ])
-                  CheckedPopupMenuItem<SessionStatus?>(
-                    checked: status == value,
-                    value: value,
-                    onTap: () {
-                      _limits.clear();
-                      ref.read(_filter.notifier).state = value;
-                    },
-                    child: Text(switch (value) {
-                      null => l.sessionRosterAllStatuses,
-                      SessionStatus.working => l.sessionRosterStatusWorking,
-                      SessionStatus.needsInput =>
-                        l.sessionRosterStatusNeedsInput,
-                      SessionStatus.idle => l.sessionRosterStatusIdle,
-                    }),
-                  ),
-              ],
-            ),
-          ],
+        RosterSearchBar(
+          fieldKey: const Key('server-roster-search'),
+          hintText: l.serverRosterSearch,
+          filters: filters,
+          tools: tools.toList()..sort(),
+          searchController: _search,
+          searchFocusNode: widget.searchFocusNode,
+          onChanged: (next) {
+            _limits.clear();
+            ref.read(_filters.notifier).state = next;
+            final wanted = rosterQueryWindow(next.activity, next.customDays);
+            if (wanted != window) {
+              unawaited(
+                ref
+                    .read(sessionRosterWindowProvider.notifier)
+                    .setWindow(wanted),
+              );
+            }
+          },
         ),
         Row(
           children: [
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
-                l.sessionRosterActivityLast7Days,
+                rosterWindowLabel(l, window),
+                key: const Key('server-roster-window'),
                 style: theme.labelSmall,
               ),
             ),
             IconButton(
+              key: const Key('server-roster-refresh'),
               tooltip: l.refresh,
               icon: const StrokeIcon(StrokeGlyph.refresh, size: 16),
               onPressed: () {
                 _reload();
-                if (live) unawaited(widget.onRefresh());
+                unawaited(widget.onRefresh());
               },
             ),
           ],
         ),
         if (_pending) const LinearProgressIndicator(minHeight: 2),
-        if (groups.isEmpty)
-          Text(l.sessionRosterFilteredEmpty, style: theme.bodySmall),
         ...groups,
+        if (loading)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              l.workspaceLoading,
+              key: const Key('server-roster-loading'),
+              style: theme.bodySmall?.copyWith(color: tokens.textSecondary),
+            ),
+          )
+        else if (groups.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              unreadable > 0 && !filters.isSearching
+                  ? l.serverRosterNoneReachable
+                  : l.sessionRosterFilteredEmpty,
+              style: theme.bodySmall?.copyWith(color: tokens.textSecondary),
+            ),
+          ),
       ],
+    );
+  }
+}
+
+/// Turns while a server is still finding its sessions.
+///
+/// A server whose agent never answers stays incomplete, so the spinner gives
+/// way to a still mark that keeps the same explanation.
+class _FindingSessions extends StatefulWidget {
+  const _FindingSessions();
+
+  @override
+  State<_FindingSessions> createState() => _FindingSessionsState();
+}
+
+class _FindingSessionsState extends State<_FindingSessions> {
+  late final Timer _limit;
+  bool _turning = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _limit = Timer(const Duration(seconds: 30), () {
+      if (mounted) setState(() => _turning = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _limit.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = context.tokens.textSecondary;
+    return Tooltip(
+      message: AppLocalizations.of(context).serverRosterPartial,
+      child: SizedBox.square(
+        key: const Key('server-roster-finding'),
+        dimension: 16,
+        child: _turning
+            ? CircularProgressIndicator(strokeWidth: 2, color: color)
+            : Icon(Icons.info_outline, size: 16, color: color),
+      ),
     );
   }
 }

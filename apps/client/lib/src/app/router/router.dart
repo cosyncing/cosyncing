@@ -304,7 +304,10 @@ GoRouter createGoRouter({String initialLocation = sessionsRoute}) {
                 routes: [
                   GoRoute(
                     path: connectionRoute,
-                    builder: (context, state) => const ConnectionPage(),
+                    builder: (context, state) => ConnectionPage(
+                      addressOnly:
+                          state.uri.queryParameters['method'] == 'address',
+                    ),
                   ),
                 ],
               ),

@@ -14,6 +14,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifac
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer_worker.dart';
 import 'package:cosyncing_client/src/features/sessions/attachments/session_attachment_picker.dart';
+import 'package:cosyncing_client/src/features/sessions/attachments/session_staged_attachment_drafts.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_control_view.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_bootstrap_state.dart';
@@ -167,6 +168,13 @@ class SessionDetailController
   var _replayingOutbox = false;
   String? _attachmentPromptClientMessageId;
   Completer<bool>? _attachmentPromptResult;
+
+  /// Broker whose staged files this controller holds; null until adopted.
+  String? _stagedAttachmentScope;
+  StagedAttachmentDraft _rememberedAttachments = (
+    attachments: const [],
+    clientMessageId: null,
+  );
 
   /// The drive-attach reason of the in-flight/last drive request (`create`,
   /// `app-restore`, `lease-restore`, `join-existing`, or `takeover`, or
@@ -401,6 +409,8 @@ class SessionDetailController
 
   @override
   SessionDetailState build(SessionDetailKey arg) {
+    final stagedDrafts = ref.read(sessionStagedAttachmentDraftsProvider);
+    listenSelf((_, next) => _rememberStagedAttachments(stagedDrafts, next));
     ref.listen(brokerRouteRevisionProvider, (previous, next) {
       final profile = ref.read(activeBrokerProfileProvider);
       if (profile == null ||

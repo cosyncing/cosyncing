@@ -51,8 +51,8 @@ servers, which may answer from their usage caches.
 ## Find a session on another server
 
 The sidebar starts on **This server**. Select **All servers** to search
-the last seven days by server, project or session and filter by status.
-Each server starts with two recent sessions. Expand the list to see more.
+by server, project or session, and filter by status, agent or activity.
+Servers that can't be reached are left out. Each server starts with two recent sessions. Expand the list to see more.
 Other servers are read on demand. Refresh to check for changes. Opening
 a remote session checks the server and session before switching.
 
@@ -61,9 +61,9 @@ while the app is in the foreground. This retains a bounded roster and may
 listen for roster changes. It ends on another switch, suspension, memory
 pressure or loss of access. Tabs and drafts remain saved separately.
 
-Open **Server icons** in the switcher or tap the icon beside the server
-name in **Settings → Servers → Edit**, even when a server is offline.
-With multiple servers you can also tap the icon directly in the list.
+Open **Server icons** in the switcher, or open a server in **Settings →
+Servers**, choose **Name and icon** and tap the icon. Both work even when a
+server is offline.
 **Use default** resets just that server. Removing a server clears its icon.
 
 ## What cost means

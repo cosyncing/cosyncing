@@ -286,7 +286,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
   final Map<String, SessionChildExpansion> _revealChildExpansion = {};
 
   final TextEditingController _searchController = TextEditingController();
-  SessionRosterFilters _filters = _kDefaultRosterFilters;
+  SessionRosterFilters _filters = kDefaultRosterFilters;
   Set<String> _readyToReviewKeys = const {};
 
   /// Project keys the user has explicitly expanded. Projects default to
@@ -375,7 +375,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
   Widget build(BuildContext context) {
     if (_appVisible && _tickerEnabled) _relativeTimeNow = _now;
     _relativeTimeLabels.clear();
-    final queryActivity = _activityWindow(widget.queryWindow);
+    final queryActivity = rosterActivityWindow(widget.queryWindow);
     if (_filters.activity != queryActivity ||
         (queryActivity == SessionActivityWindow.custom &&
             _filters.customDays != widget.queryWindow.days)) {
@@ -551,7 +551,8 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
     // the same fact two owners in one layout and none in the other.
     final list = Column(
       children: [
-        _RosterSearchBar(
+        RosterSearchBar(
+          hintText: l10n.sessionRosterSearchHint,
           filters: _filters,
           tools: widget.sessions.map((session) => session.tool).toSet().toList()
             ..sort(),
@@ -574,7 +575,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
             });
             if (activityChanged) {
               widget.onQueryWindowChanged?.call(
-                _queryWindow(filters.activity, filters.customDays),
+                rosterQueryWindow(filters.activity, filters.customDays),
               );
             }
           },
@@ -811,166 +812,135 @@ class _RosterError extends StatelessWidget {
 }
 
 /// The roster's standing activity window, the default [SessionRosterFilters].
-const SessionRosterFilters _kDefaultRosterFilters = SessionRosterFilters(
+const SessionRosterFilters kDefaultRosterFilters = SessionRosterFilters(
   activity: SessionActivityWindow.last7Days,
 );
 
-/// One borderless search row with the roster's filter menu beside it.
+/// The roster search field with its filter button, for one server or all.
 ///
-/// Drawn like a sidebar destination — icon, quiet label, a hover fill — so it
-/// reads as part of the navigation it narrows rather than as a boxed form
-/// field. Status, agent and activity choices live in one menu; a dot on the
-/// filter glyph says when any of them differs from the standing window.
-class _RosterSearchBar extends StatefulWidget {
-  const _RosterSearchBar({
+/// Status, agent, activity and hidden-session choices live in one panel; the
+/// filter glyph takes the accent when any differs from the standing window.
+class RosterSearchBar extends StatelessWidget {
+  /// Creates the search row.
+  const RosterSearchBar({
     required this.filters,
     required this.tools,
     required this.searchController,
     required this.searchFocusNode,
     required this.onChanged,
+    required this.hintText,
+    this.fieldKey = const Key('session-roster-search'),
+    super.key,
   });
 
+  /// The filters in force, including the query.
   final SessionRosterFilters filters;
+
+  /// Agents offered by the panel.
   final List<String> tools;
+
+  /// Text of the query, owned by the roster.
   final TextEditingController searchController;
+
+  /// Focus shared with the frame's search shortcut.
   final FocusNode? searchFocusNode;
+
+  /// Receives every query or panel change.
   final ValueChanged<SessionRosterFilters> onChanged;
 
-  @override
-  State<_RosterSearchBar> createState() => _RosterSearchBarState();
-}
+  /// Names what this scope searches.
+  final String hintText;
 
-class _RosterSearchBarState extends State<_RosterSearchBar> {
-  FocusNode? _ownedFocusNode;
-  bool _hovered = false;
-
-  FocusNode get _focusNode =>
-      widget.searchFocusNode ?? (_ownedFocusNode ??= FocusNode());
-
-  @override
-  void initState() {
-    super.initState();
-    _focusNode.addListener(_onFocusChanged);
-  }
-
-  @override
-  void didUpdateWidget(covariant _RosterSearchBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.searchFocusNode != widget.searchFocusNode) {
-      (oldWidget.searchFocusNode ?? _ownedFocusNode)?.removeListener(
-        _onFocusChanged,
-      );
-      _focusNode.addListener(_onFocusChanged);
-    }
-  }
-
-  @override
-  void dispose() {
-    _focusNode.removeListener(_onFocusChanged);
-    _ownedFocusNode?.dispose();
-    super.dispose();
-  }
-
-  void _onFocusChanged() => setState(() {});
+  /// Key on the text field.
+  final Key fieldKey;
 
   bool get _hasMenuFilters =>
-      widget.filters.status != null ||
-      widget.filters.tool != null ||
-      widget.filters.activity != _kDefaultRosterFilters.activity ||
-      widget.filters.showHidden;
+      filters.status != null ||
+      filters.tool != null ||
+      filters.activity != kDefaultRosterFilters.activity ||
+      filters.showHidden;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final l10n = AppLocalizations.of(context);
     final textTheme = Theme.of(context).textTheme;
-    final focused = _focusNode.hasFocus;
-    final hasQuery = widget.searchController.text.isNotEmpty;
     final apple = switch (defaultTargetPlatform) {
       TargetPlatform.macOS || TargetPlatform.iOS => true,
       _ => false,
     };
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Container(
-        height: 40,
-        decoration: BoxDecoration(
-          color: focused || _hovered ? tokens.surfaceHover : tokens.sidebar,
-          borderRadius: BorderRadius.circular(tokens.radiusMd),
-        ),
-        padding: const EdgeInsets.only(left: 12, right: 4),
-        child: Row(
-          children: [
-            StrokeIcon(StrokeGlyph.search, color: tokens.textSecondary),
-            const SizedBox(width: 12),
-            Expanded(
-              child: TextField(
-                key: const Key('session-roster-search'),
-                controller: widget.searchController,
-                focusNode: _focusNode,
-                onChanged: (query) {
-                  setState(() {});
-                  widget.onChanged(widget.filters.copyWith(query: query));
-                },
-                textInputAction: TextInputAction.search,
-                style: textTheme.bodyMedium?.copyWith(
-                  color: tokens.textPrimary,
+    // A phone has no use for the shortcut hint.
+    final showShortcut = WindowSizeClass.of(context) != WindowSizeClass.compact;
+    return Row(
+      children: [
+        Expanded(
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: searchController,
+            builder: (context, value, _) => TextField(
+              key: fieldKey,
+              controller: searchController,
+              focusNode: searchFocusNode,
+              onChanged: (query) => onChanged(filters.copyWith(query: query)),
+              textInputAction: TextInputAction.search,
+              style: textTheme.bodySmall?.copyWith(color: tokens.textPrimary),
+              cursorColor: tokens.accent,
+              decoration: InputDecoration(
+                hintText: hintText,
+                hintMaxLines: 1,
+                hintStyle: textTheme.bodySmall?.copyWith(
+                  color: tokens.textSecondary,
                 ),
-                cursorColor: tokens.accent,
-                decoration: InputDecoration(
-                  hintText: l10n.sessionRosterSearchHint,
-                  hintStyle: textTheme.bodyMedium?.copyWith(
-                    color: tokens.textSecondary,
-                  ),
-                  isDense: true,
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 12,
                 ),
+                suffixIconConstraints: const BoxConstraints(
+                  minWidth: 32,
+                  minHeight: 32,
+                ),
+                suffixIcon: value.text.isNotEmpty
+                    ? _RosterBarButton(
+                        key: const Key('session-roster-search-clear'),
+                        tooltip: l10n.sessionRosterClearFilters,
+                        onPressed: () {
+                          searchController.clear();
+                          onChanged(filters.copyWith(query: ''));
+                        },
+                        child: StrokeIcon(
+                          StrokeGlyph.close,
+                          size: 14,
+                          color: tokens.textTertiary,
+                        ),
+                      )
+                    : showShortcut
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          apple ? '⌘ K' : 'Ctrl K',
+                          style: textTheme.labelSmall?.copyWith(
+                            color: tokens.textTertiary,
+                          ),
+                        ),
+                      )
+                    : null,
               ),
             ),
-            if (hasQuery)
-              _RosterBarButton(
-                key: const Key('session-roster-search-clear'),
-                tooltip: l10n.sessionRosterClearFilters,
-                onPressed: () {
-                  widget.searchController.clear();
-                  setState(() {});
-                  widget.onChanged(widget.filters.copyWith(query: ''));
-                },
-                child: StrokeIcon(
-                  StrokeGlyph.close,
-                  size: 14,
-                  color: tokens.textTertiary,
-                ),
-              )
-            else if (!focused)
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Text(
-                  apple ? '⌘ K' : 'Ctrl K',
-                  style: textTheme.labelSmall?.copyWith(
-                    color: tokens.textTertiary,
-                  ),
-                ),
-              ),
-            _RosterFilterMenu(
-              filters: widget.filters,
-              tools: widget.tools,
-              active: _hasMenuFilters,
-              onChanged: widget.onChanged,
-            ),
-          ],
+          ),
         ),
-      ),
+        const SizedBox(width: 4),
+        _RosterFilterMenu(
+          filters: filters,
+          tools: tools,
+          active: _hasMenuFilters,
+          onChanged: onChanged,
+        ),
+      ],
     );
   }
 }
 
-/// A 32dp icon target inside the search row.
+/// An icon target inside the search row: 40dp on phones, 32dp beside a mouse.
 class _RosterBarButton extends StatelessWidget {
   const _RosterBarButton({
     required this.tooltip,
@@ -984,21 +954,26 @@ class _RosterBarButton extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: tooltip,
-    onPressed: onPressed,
-    icon: child,
-    style: IconButton.styleFrom(
-      padding: EdgeInsets.zero,
-      visualDensity: VisualDensity.standard,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      minimumSize: const Size.square(32),
-      maximumSize: const Size.square(32),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(context.tokens.radiusSm),
+  Widget build(BuildContext context) {
+    final size = Size.square(
+      WindowSizeClass.of(context) == WindowSizeClass.compact ? 40 : 32,
+    );
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: child,
+      style: IconButton.styleFrom(
+        padding: EdgeInsets.zero,
+        visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        minimumSize: size,
+        maximumSize: size,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(context.tokens.radiusSm),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Status, agent and activity choices in one menu.
@@ -1127,16 +1102,6 @@ class _RosterSectionLabel extends StatelessWidget {
     final style = Theme.of(
       context,
     ).textTheme.labelMedium?.copyWith(color: tokens.textTertiary);
-    final window = switch (activity) {
-      SessionActivityWindow.custom => l10n.sessionRosterLastDays(customDays),
-      SessionActivityWindow.any => l10n.sessionRosterActivityAny,
-      SessionActivityWindow.today => l10n.sessionRosterLast24Hours,
-      SessionActivityWindow.last7Days => l10n.sessionRosterActivityLast7Days,
-      SessionActivityWindow.last30Days => l10n.sessionRosterActivityLast30Days,
-      SessionActivityWindow.older7Days => l10n.sessionRosterActivityOlder7Days,
-      SessionActivityWindow.older30Days =>
-        l10n.sessionRosterActivityOlder30Days,
-    };
     // A wrap, not a row: at a large text size the window moves under the
     // caption instead of overflowing the pane.
     return Padding(
@@ -1148,7 +1113,10 @@ class _RosterSectionLabel extends StatelessWidget {
         children: [
           Text(l10n.sessionRosterProjectsLabel, style: style),
           Text(
-            window,
+            rosterWindowLabel(
+              l10n,
+              rosterQueryWindow(activity, customDays),
+            ),
             key: const Key('session-roster-window-label'),
             style: style,
           ),
@@ -1796,7 +1764,8 @@ String sessionToolLabel(AppLocalizations l10n, String tool) =>
       _ => tool,
     };
 
-SessionActivityWindow _activityWindow(SessionRosterQueryWindow window) =>
+/// The activity choice that shows a saved query window.
+SessionActivityWindow rosterActivityWindow(SessionRosterQueryWindow window) =>
     switch (window) {
       SessionRosterQueryWindow.any => SessionActivityWindow.any,
       SessionRosterQueryWindow.today => SessionActivityWindow.today,
@@ -1805,7 +1774,20 @@ SessionActivityWindow _activityWindow(SessionRosterQueryWindow window) =>
       _ => SessionActivityWindow.custom,
     };
 
-SessionRosterQueryWindow _queryWindow(
+/// How a roster names its activity window.
+String rosterWindowLabel(
+  AppLocalizations l10n,
+  SessionRosterQueryWindow window,
+) => switch (rosterActivityWindow(window)) {
+  SessionActivityWindow.today => l10n.sessionRosterLast24Hours,
+  SessionActivityWindow.last7Days => l10n.sessionRosterActivityLast7Days,
+  SessionActivityWindow.last30Days => l10n.sessionRosterActivityLast30Days,
+  SessionActivityWindow.custom => l10n.sessionRosterLastDays(window.days!),
+  _ => l10n.sessionRosterActivityAny,
+};
+
+/// The broker query and saved preference behind an activity choice.
+SessionRosterQueryWindow rosterQueryWindow(
   SessionActivityWindow window,
   int customDays,
 ) => switch (window) {
