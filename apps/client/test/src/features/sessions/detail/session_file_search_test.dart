@@ -302,7 +302,8 @@ void main() {
     await tester.longPress(find.text('notes'));
     await tester.pumpAndSettle();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.tap(find.text('website'));
+    // The link's label also holds its icon, so its text is not the word alone.
+    await tester.tap(find.textContaining('website'));
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(urls, [Uri.parse('https://example.com')]);
