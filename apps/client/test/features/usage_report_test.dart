@@ -199,6 +199,23 @@ void main() {
       }
       expect(find.text('309'), findsOneWidget);
       expect(find.textContaining('09:00 · 309'), findsOneWidget);
+      Finder inDetails(String value) => find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(value),
+      );
+      // A busy day's tokens are shortened in the chart and in the details.
+      final allDigits = find.textContaining(RegExp(r'\d,\d{3},\d{3}'));
+      labTokens = 1234567890;
+      await app.tapKey('server-usage-refresh');
+      await app.waitFor(find.textContaining('09:00 · 1.2B'));
+      expect(allDigits, findsNothing);
+      await app.tapKey('server-usage-${other.id}');
+      expect(inDetails('1.2B'), findsOneWidget);
+      expect(allDigits, findsNothing);
+      await app.tap(find.text(en.close));
+      labTokens = 205;
+      await app.tapKey('server-usage-refresh');
+      await app.waitFor(find.textContaining('09:00 · 309'));
       await app.tap(find.byTooltip(en.serverNextHour));
       expect(find.textContaining('10:00 · 0'), findsOneWidget);
       expect(first.windows.last, (from: '2026-09-02', to: '2026-09-02'));
@@ -211,10 +228,6 @@ void main() {
 
       partial = true;
       final delayed = lab.hold('GET', '/api/tokdash/report');
-      Finder inDetails(String value) => find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.text(value),
-      );
       try {
         await app.tapKey('server-usage-refresh');
         await app.pumpUntil(

@@ -20,6 +20,8 @@ Future<void> showUsageDetailDialog(
   final l10n = AppLocalizations.of(context);
   String count(num? value) =>
       value == null ? '—' : formatUsageCount(value, locale: locale);
+  String tokenCount(num? value) =>
+      value == null ? '—' : formatCompactCount(value, locale: locale);
   return showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
@@ -29,10 +31,13 @@ Future<void> showUsageDetailDialog(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            UsageFigureRow(label: l10n.usageTokensLabel, value: count(tokens)),
-            UsageFigureRow(label: l10n.usageColIn, value: count(input)),
-            UsageFigureRow(label: l10n.usageColOut, value: count(output)),
-            UsageFigureRow(label: l10n.usageColCache, value: count(cache)),
+            UsageFigureRow(
+              label: l10n.usageTokensLabel,
+              value: tokenCount(tokens),
+            ),
+            UsageFigureRow(label: l10n.usageColIn, value: tokenCount(input)),
+            UsageFigureRow(label: l10n.usageColOut, value: tokenCount(output)),
+            UsageFigureRow(label: l10n.usageColCache, value: tokenCount(cache)),
             UsageFigureRow(
               label: l10n.usageStatMessages,
               value: count(messages),

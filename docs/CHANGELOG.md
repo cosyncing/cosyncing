@@ -60,6 +60,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   next time you pair with it.
 - A newly paired server is named after its address instead of a random
   `broker_…` label.
+- Token counts in a server's details, the hourly chart and the Usage report's
+  details and tooltips were printed digit by digit, such as 1,234,567,890. They
+  now read 1.2B, as elsewhere.
 - Review on an unread completion, and a tap on a row's text, now open the
   session. Opening a quota or health notice switches to its server first.
 - The same low limit no longer alternates between two notifications, and a short
