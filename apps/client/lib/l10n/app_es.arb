@@ -274,6 +274,8 @@
   "shortcutSafariGap": "Safari reserva Cmd+Opt+W para sus propias pestañas, así que ahí ese atajo no hace nada. En el resto de navegadores funciona bien.",
   "shortcutFocusComposer": "Pone el foco en el cuadro de mensaje",
   "shortcutSendPrompt": "Envía el mensaje",
+  "shortcutPickQuestionOption": "Elegir una opción de la pregunta abierta",
+  "shortcutSendQuestionAnswer": "Enviar la respuesta a la pregunta abierta",
   "shortcutSelectAllTransfers": "Selecciona todas las transferencias visibles",
   "shortcutInvertTransferSelection": "Invierte la selección visible",
   "shortcutClearTransferSearch": "Vacía el buscador o, si ya está vacío, borra la selección",

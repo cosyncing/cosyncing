@@ -274,6 +274,8 @@
   "shortcutSafariGap": "Safari は Cmd+Opt+W を自身のタブ用に予約しているため、そこではこのショートカットは動作しません。他のブラウザーでは問題ありません。",
   "shortcutFocusComposer": "入力欄にフォーカスします",
   "shortcutSendPrompt": "メッセージを送信します",
+  "shortcutPickQuestionOption": "表示中の質問の選択肢を選ぶ",
+  "shortcutSendQuestionAnswer": "表示中の質問に回答を送信",
   "shortcutSelectAllTransfers": "表示中のすべての転送を選択します",
   "shortcutInvertTransferSelection": "表示中の選択を反転します",
   "shortcutClearTransferSearch": "検索欄をクリアします。検索欄が空の場合は選択を解除します",

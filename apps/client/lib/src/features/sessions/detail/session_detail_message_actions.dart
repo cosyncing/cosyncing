@@ -1245,6 +1245,33 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
       _sentAsFollowUp && _outcome == _RequestActionOutcomeState.sent;
   String? _failureMessage;
 
+  /// Holds the keyboard for the card itself, so digits and Enter answer it
+  /// without a control being focused first. Tab moves on to the controls.
+  final FocusNode _cardFocus = FocusNode(
+    debugLabel: 'session-detail-question-card',
+    skipTraversal: true,
+  );
+
+  /// Whether this card still has to take the keyboard once. It takes it only
+  /// from something that surrounds the card, never from an editor or another
+  /// control the person is using.
+  bool _wantsKeyboard = true;
+
+  /// Whether this page is the one on screen; retained tabs stay mounted.
+  bool _onScreen = true;
+
+  /// The several-answer question the digits are toggling, until Enter moves
+  /// them on. A single-answer question needs no hold: one digit answers it.
+  int? _digitQuestion;
+
+  /// Whether the card's controls take an answer from this seat right now.
+  bool get _answerable =>
+      widget.isEnabled &&
+      !_readOnly &&
+      !widget.isResolved &&
+      !_isSubmitting &&
+      _outcome != _RequestActionOutcomeState.sent;
+
   /// The settled answer for question [index], when the card is settled and
   /// the resolution said what it was.
   List<String>? _settledRow(int index) {
@@ -1290,11 +1317,57 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
       (_) => TextEditingController(),
     );
     _selectedAnswers = List.generate(inputCount, (_) => <String>{});
+    FocusManager.instance.addListener(_takeKeyboard);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _onScreen = TickerMode.valuesOf(context).enabled;
+    _syncKeyboard();
+  }
+
+  /// Takes or gives back the keyboard once the current frame is built.
+  void _syncKeyboard() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_answerable || _isSubmitting) {
+        _takeKeyboard();
+      } else {
+        _releaseKeyboard();
+      }
+    });
+  }
+
+  void _takeKeyboard() {
+    if (!mounted || !_wantsKeyboard || !_onScreen || !_answerable) return;
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null ||
+        !_cardFocus.canRequestFocus ||
+        !_cardFocus.ancestors.contains(primary)) {
+      return;
+    }
+    _wantsKeyboard = false;
+    _cardFocus.requestFocus();
+  }
+
+  /// Returns the keyboard to the transcript around a card that is done, so
+  /// its scrolling keys keep working and the next open question can take it.
+  void _releaseKeyboard() {
+    if (!_cardFocus.hasPrimaryFocus) return;
+    _wantsKeyboard = true;
+    for (final node in _cardFocus.ancestors) {
+      if (node.canRequestFocus) {
+        node.requestFocus();
+        return;
+      }
+    }
   }
 
   @override
   void didUpdateWidget(covariant _QuestionRequestActions oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncKeyboard();
     if (oldWidget.requestId != widget.requestId || widget.onRecover == null) {
       _recovering = false;
     }
@@ -1311,6 +1384,8 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
       _sentAsFollowUp = false;
       _isSubmitting = false;
       _failureMessage = null;
+      _digitQuestion = null;
+      _wantsKeyboard = true;
       refreshWebHandoffHold();
       return;
     }
@@ -1321,6 +1396,7 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
     // typed/selected answers do not leak onto the wrong card.
     final target = _requiredInputCount;
     if (_answerControllers.length == target) return;
+    _digitQuestion = null;
     if (_answerControllers.length < target) {
       for (var i = _answerControllers.length; i < target; i++) {
         _answerControllers.add(TextEditingController());
@@ -1337,6 +1413,8 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
 
   @override
   void dispose() {
+    FocusManager.instance.removeListener(_takeKeyboard);
+    _cardFocus.dispose();
     for (final controller in _answerControllers) {
       controller.dispose();
     }
@@ -1423,6 +1501,7 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
         ).sessionRequestActionFailed;
       }
     });
+    _syncKeyboard();
 
     return success;
   }
@@ -1462,6 +1541,126 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
     await _setOutcome(widget.onReject);
   }
 
+  void _pickOption(int questionIndex, int optionIndex, {required bool picked}) {
+    final question = widget.questions[questionIndex];
+    final label = question.options[optionIndex].label;
+    setState(() {
+      _answerControllers[questionIndex].clear();
+      final selection = _selectedAnswers[questionIndex];
+      if (!question.multiple) selection.clear();
+      if (picked) {
+        selection.add(label);
+      } else {
+        selection.remove(label);
+      }
+    });
+    webHandoffContentChanged();
+    // A click leaves the keyboard wherever it was. Bring it to the card, but
+    // leave it on the option when that is where the pick came from.
+    if (!_cardFocus.hasFocus || appShortcutEditableHasFocus()) {
+      _cardFocus.requestFocus();
+    }
+  }
+
+  /// The question a digit answers while no question holds the focus.
+  int? _digitTarget() {
+    if (_digitQuestion case final held?) return held;
+    final answers = _buildAnswers();
+    int? last;
+    for (var index = 0; index < widget.questions.length; index++) {
+      if (widget.questions[index].options.isEmpty) continue;
+      if (answers[index].isEmpty) return index;
+      last = index;
+    }
+    return last;
+  }
+
+  /// Sends a complete answer; otherwise points the digits at what is missing.
+  void _confirmFromKeyboard() {
+    _digitQuestion = null;
+    // Sending disables the controls, which would drop the focus elsewhere.
+    _cardFocus.requestFocus();
+    if (_canSend) unawaited(_send());
+  }
+
+  KeyEventResult _onDigit(KeyEvent event, int? questionIndex) {
+    final optionIndex = _digitOptionIndex(event.logicalKey);
+    if (optionIndex == null ||
+        questionIndex == null ||
+        !appShortcutBareKeyAllowed()) {
+      return KeyEventResult.ignored;
+    }
+    final question = widget.questions[questionIndex];
+    if (question.options.isEmpty) return KeyEventResult.ignored;
+    // A digit past the last option, or one held down, does nothing here. It is
+    // still this card's key: passed on, it would switch to another session.
+    if (event is KeyDownEvent && optionIndex < question.options.length) {
+      final label = question.options[optionIndex].label;
+      _digitQuestion = question.multiple ? questionIndex : null;
+      _pickOption(
+        questionIndex,
+        optionIndex,
+        picked:
+            !question.multiple ||
+            !_selectedAnswers[questionIndex].contains(label),
+      );
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// Keys no control inside the card took.
+  KeyEventResult _onCardKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent || !_answerable || appShortcutCompositionActive()) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isAltPressed || keyboard.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    final command = keyboard.isControlPressed || keyboard.isMetaPressed;
+    if (_isEnter(event)) {
+      // Enter on a focused button or field is that control's own.
+      if (!command && !_cardFocus.hasPrimaryFocus) {
+        return KeyEventResult.ignored;
+      }
+      if (event is KeyDownEvent && (!command || _canSend)) {
+        _confirmFromKeyboard();
+      }
+      return KeyEventResult.handled;
+    }
+    if (command) return KeyEventResult.ignored;
+    return _onDigit(event, _digitTarget());
+  }
+
+  /// Keys pressed while the focus is inside question [index].
+  KeyEventResult _onQuestionKey(int index, KeyEvent event) {
+    if (event is KeyUpEvent || !_answerable || _modifierPressed) {
+      return KeyEventResult.ignored;
+    }
+    // A number field is one line, so Enter has nothing else to do in it.
+    if (_isEnter(event) &&
+        widget.questions[index].kind == AgentQuestionKind.number) {
+      if (event is KeyDownEvent && _canSend) _confirmFromKeyboard();
+      return KeyEventResult.handled;
+    }
+    return _onDigit(event, index);
+  }
+
+  /// Enter on an option picks it, which is the chip's own. On the picked
+  /// answer of a single-answer question it confirms instead of unpicking.
+  KeyEventResult _onOptionKey(int questionIndex, String label, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        !_answerable ||
+        _modifierPressed ||
+        !_isEnter(event) ||
+        widget.questions[questionIndex].multiple ||
+        !_selectedAnswers[questionIndex].contains(label)) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) _confirmFromKeyboard();
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -1486,7 +1685,7 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
               ) ??
               _requestSettledWhereLine(l10n, widget.resolvedAttribution) ??
               (settledHere ? null : l10n.sessionQuestionSettledElsewhere));
-    return Column(
+    final card = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (widget.isWithdrawn && _outcome != _RequestActionOutcomeState.sent)
@@ -1559,7 +1758,13 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
         ] else
           for (var index = 0; index < widget.questions.length; index++) ...[
             if (index > 0) const SizedBox(height: 24),
-            _buildStructuredQuestion(context, index),
+            Focus(
+              canRequestFocus: false,
+              includeSemantics: false,
+              skipTraversal: true,
+              onKeyEvent: (_, event) => _onQuestionKey(index, event),
+              child: _buildStructuredQuestion(context, index),
+            ),
           ],
         // Nothing to send from here: the answer is the terminal's to give.
         if (!widget.answerInTerminal) ...[
@@ -1629,6 +1834,12 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
           ],
         ],
       ],
+    );
+    return Focus(
+      focusNode: _cardFocus,
+      includeSemantics: false,
+      onKeyEvent: _onCardKey,
+      child: card,
     );
   }
 
@@ -1751,33 +1962,15 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
     final selected =
         (_settledRow(questionIndex) ?? _selectedAnswers[questionIndex])
             .contains(option.label);
-    final enabled =
-        widget.isEnabled &&
-        !_readOnly &&
-        !widget.isResolved &&
-        !_isSubmitting &&
-        _outcome != _RequestActionOutcomeState.sent;
     final description = option.description;
-    return FilterChip(
+    final chip = FilterChip(
       key: ValueKey(
         'session-detail-question-option-${widget.requestId}-'
         '$questionIndex-$optionIndex',
       ),
       selected: selected,
-      onSelected: enabled
-          ? (value) {
-              setState(() {
-                _answerControllers[questionIndex].clear();
-                final selection = _selectedAnswers[questionIndex];
-                if (!question.multiple) selection.clear();
-                if (value) {
-                  selection.add(option.label);
-                } else {
-                  selection.remove(option.label);
-                }
-              });
-              webHandoffContentChanged();
-            }
+      onSelected: _answerable
+          ? (value) => _pickOption(questionIndex, optionIndex, picked: value)
           : null,
       label: description == null
           ? Text(option.label)
@@ -1794,6 +1987,20 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
                 ),
               ],
             ),
+    );
+    // Every option after a picked one, and the answer field's fill, have been
+    // seen painted at one shared offset from where they were laid out: canvas
+    // state left behind by a chip. A layer per option keeps it from reaching
+    // whatever is painted next.
+    return RepaintBoundary(
+      child: Focus(
+        canRequestFocus: false,
+        includeSemantics: false,
+        skipTraversal: true,
+        onKeyEvent: (_, event) =>
+            _onOptionKey(questionIndex, option.label, event),
+        child: chip,
+      ),
     );
   }
 
@@ -1894,4 +2101,24 @@ String _plainNumber(double? value) {
   return value == value.roundToDouble() && value.abs() < 1e15
       ? value.toInt().toString()
       : value.toString();
+}
+
+/// The option a bare digit names: `1` is the first. Null for any other key.
+int? _digitOptionIndex(LogicalKeyboardKey key) {
+  final row = key.keyId - LogicalKeyboardKey.digit1.keyId;
+  if (row >= 0 && row < 9) return row;
+  final numpad = key.keyId - LogicalKeyboardKey.numpad1.keyId;
+  return numpad >= 0 && numpad < 9 ? numpad : null;
+}
+
+bool _isEnter(KeyEvent event) =>
+    event.logicalKey == LogicalKeyboardKey.enter ||
+    event.logicalKey == LogicalKeyboardKey.numpadEnter;
+
+bool get _modifierPressed {
+  final keyboard = HardwareKeyboard.instance;
+  return keyboard.isControlPressed ||
+      keyboard.isMetaPressed ||
+      keyboard.isAltPressed ||
+      keyboard.isShiftPressed;
 }
