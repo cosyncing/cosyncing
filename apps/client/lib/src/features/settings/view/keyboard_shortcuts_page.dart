@@ -142,6 +142,8 @@ String _shortcutDescription(AppLocalizations l10n, AppShortcutId id) =>
       AppShortcutId.newSession => l10n.shortcutNewSession,
       AppShortcutId.focusComposer => l10n.shortcutFocusComposer,
       AppShortcutId.sendPrompt => l10n.shortcutSendPrompt,
+      AppShortcutId.pickQuestionOption => l10n.shortcutPickQuestionOption,
+      AppShortcutId.sendQuestionAnswer => l10n.shortcutSendQuestionAnswer,
       AppShortcutId.selectAllTransfers => l10n.shortcutSelectAllTransfers,
       AppShortcutId.invertTransferSelection =>
         l10n.shortcutInvertTransferSelection,

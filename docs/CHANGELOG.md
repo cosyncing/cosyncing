@@ -11,6 +11,17 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- Answer an agent's question from the keyboard: 1–9 picks an option, Tab moves
+  between the controls and Enter sends the answer. While you type your own
+  answer, Ctrl+Enter or ⌘Enter sends it.
+
+### Fixed
+
+- Options and the answer field on a question card could be drawn over the
+  Dismiss and Submit buttons after picking an option.
+
 ## 0.13.1 — 2026-12-22
 
 ### Added
