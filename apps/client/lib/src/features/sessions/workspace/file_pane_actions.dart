@@ -47,24 +47,26 @@ Future<void> closeWorkspacePanes(
     await controller.close(pane);
   }
   if (!(messenger?.mounted ?? false)) return;
-  messenger!.showSnackBar(
-    SnackBar(
-      content: Text(label),
-      persist: accessibleNavigation,
-      showCloseIcon: true,
-      action: SnackBarAction(
-        label: undo,
-        onPressed: () {
-          if (RosterSource.of(
-                container.read(activeBrokerProfileProvider),
-              )?.storageKey ==
-              source) {
-            if (state != null) {
-              unawaited(controller.restoreClosed(panes, state));
+  messenger!
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(label),
+        persist: accessibleNavigation,
+        showCloseIcon: true,
+        action: SnackBarAction(
+          label: undo,
+          onPressed: () {
+            if (RosterSource.of(
+                  container.read(activeBrokerProfileProvider),
+                )?.storageKey ==
+                source) {
+              if (state != null) {
+                unawaited(controller.restoreClosed(panes, state));
+              }
             }
-          }
-        },
+          },
+        ),
       ),
-    ),
-  );
+    );
 }

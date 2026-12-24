@@ -644,6 +644,13 @@ void main() {
           expect(find.textContaining('Provider $code'), findsOneWidget);
           await app.tapKey('contextual-details-close');
         }
+        // Left alone, a notice that offers details still goes away.
+        await app.tapKey('transfer-manager-save-$id');
+        expect(
+          find.widgetWithText(SnackBarAction, 'Technical details'),
+          findsOneWidget,
+        );
+        await app.waitForAbsent(find.byType(SnackBar));
         save
           ..error = null
           ..response = null;

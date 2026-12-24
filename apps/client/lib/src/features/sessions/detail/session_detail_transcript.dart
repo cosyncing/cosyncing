@@ -1368,10 +1368,13 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             : l10n.sessionHistoryPromptFailed;
         _announcePromptNavigation(message);
         final retryIntent = _promptIntent;
+        final offerAction = canContinue || result.retryable;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(message),
-            action: canContinue || result.retryable
+            persist: offerAction && MediaQuery.accessibleNavigationOf(context),
+            showCloseIcon: true,
+            action: offerAction
                 ? SnackBarAction(
                     label: canContinue
                         ? l10n.sessionHistoryPromptContinue

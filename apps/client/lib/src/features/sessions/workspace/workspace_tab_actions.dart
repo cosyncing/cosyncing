@@ -75,15 +75,22 @@ Future<void> closeWorkspaceTabSelection(
   final controller = ref.read(openSessionsControllerProvider.notifier);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final l10n = AppLocalizations.of(context);
+  final accessibleNavigation = MediaQuery.accessibleNavigationOf(context);
   final snapshot = await controller.closeSelected(closing);
   if (snapshot == null || !(messenger?.mounted ?? false)) return;
-  messenger!.showSnackBar(
-    SnackBar(
-      content: Text(l10n.workspaceTabsClosed),
-      action: SnackBarAction(
-        label: l10n.workspaceUndoCloseTabs,
-        onPressed: () => controller.restoreClosedTabs(snapshot),
+  // Replace an earlier notice rather than queue behind it: Undo means the
+  // last close.
+  messenger!
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(l10n.workspaceTabsClosed),
+        persist: accessibleNavigation,
+        showCloseIcon: true,
+        action: SnackBarAction(
+          label: l10n.workspaceUndoCloseTabs,
+          onPressed: () => controller.restoreClosedTabs(snapshot),
+        ),
       ),
-    ),
-  );
+    );
 }
