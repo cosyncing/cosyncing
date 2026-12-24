@@ -418,7 +418,7 @@ void main() {
     expect(projectOpen(), isFalse);
   });
 
-  testWidgets('Ctrl K opens the phone drawer and focuses roster search', (
+  testWidgets('Ctrl F opens the phone drawer and focuses roster search', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -427,7 +427,12 @@ void main() {
     await tester.pumpWidget(buildSubject([_session('claude', 'a')]));
     await tester.pumpAndSettle();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    // An open session takes this one for its composer, so it is not offered
+    // for search anywhere.
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    expect(find.byType(Drawer), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsOneWidget);

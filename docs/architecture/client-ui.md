@@ -183,23 +183,29 @@ with unavailable and partial disclosures; the usage report, not the overview,
 explains how activity is estimated. They never use session lifetime tokens or
 context-window occupancy as today's usage.
 
-Roster rows use original harness artwork and the session's own status: small
-Working and Needs input chips, and a red dot for finished work to review. Idle
-rows carry no marker. A child request changes its parent's disclosure
-treatment, not its execution status. Cached identity never claims live
-activity. Status indicators are static; nothing in the roster, tabs, or detail
-chrome animates continuously, because the web renderer repaints every frame of
-a perpetual animation on the main thread.
+Roster rows and session tabs use original harness artwork and the session's own
+status: three dots while it works, a filled question mark when it needs input,
+and a red dot for finished work to review. Idle rows carry no marker. A child
+request changes its parent's disclosure treatment, not its execution status.
+Cached identity never claims live activity. The working dots step a few times a
+second on native clients. They are the only status that moves, and they hold
+still on the web, where every frame of a perpetual animation repaints on the
+main thread, and with reduced motion.
 
-Projects start collapsed. A project header shows one red dot while any
-session in it needs input or has finished work to review, so the signal
-survives collapsing it. A project's path is
+A session or project name that does not fit scrolls to its end while the mouse
+is over it, or when it is touched and held. The choices of a question wrap
+instead, because touching one selects it.
+
+Projects start collapsed. A project header shows a question mark while any
+session in it needs input, otherwise a red dot when one has finished work to
+review, so the signal survives collapsing it. While collapsed it also shows the
+working dots. A project's path is
 its hover tooltip rather than a line of its own. Long-press or right-click (or
 the context-menu key) opens its menu to rename it or start a session in it; on
 a pointer device the `+` also appears on hover. Search opens every matching
 project. Status, agent, and activity-time filters live in one menu beside the
-search field. Ctrl/Cmd K opens and focuses roster search; the existing search
-shortcuts remain available.
+search field. `/` or Ctrl/Cmd F (Ctrl+Alt+F or Cmd+Option+F on the web) opens
+and focuses roster search. Ctrl/Cmd K belongs to the open session's composer.
 
 ## View scale
 

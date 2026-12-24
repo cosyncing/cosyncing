@@ -13,6 +13,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- A working session shows three moving dots and one that needs input a question
+  mark, in the session list, on tabs, in Overview and in the session header.
+  Tabs and collapsed projects now show when a session is working. The dots do
+  not move in the web client or with reduced motion.
+- Session and project names that do not fit scroll to their end while the mouse
+  is over them, or when touched and held. Choices in a question show in full.
+- **This server / All servers** fills only the selected side.
 - Replies use color to separate headings, list markers and links from the text.
   Links are blue, with a file or arrow icon instead of an underline, and a
   file link no longer repeats its path after the name.
@@ -29,6 +36,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Removed
 
+- Ctrl/Cmd+K no longer searches sessions. With a session open it already went to
+  the message box. Use `/` or Ctrl/Cmd+F (Ctrl+Alt+F or Cmd+Option+F on the web).
 - The theme picker. The app now has one theme, Flat White Minimalist, in light
   and dark. **Appearance mode** still chooses System, Light or Dark, and a
   theme saved by an earlier version is ignored.

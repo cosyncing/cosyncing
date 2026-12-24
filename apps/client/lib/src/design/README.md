@@ -84,11 +84,23 @@ The kit widgets read `AppTokens` for shape (radius, surfaces) but take a
 That keeps the design layer free of feature types while every surface reskins
 with the theme and reads correctly in dark mode.
 
-Status is shown statically. Do not add a perpetual animation (a pulsing dot, a
-looping shimmer) to anything that can be on screen for long: on the web
-renderer every animation frame repaints and presents on the main thread, and a
-few of them made the whole workspace lag. `StatusDot.pulse` remains for a
-short-lived surface only; the roster, tabs, and detail chrome never use it.
+A session's status is a `StatusMark`: three dots for working, a filled question
+mark for needs input, a small ring for idle. The shape carries the meaning, so
+it reads without color. Dense rows and tabs show the glyph alone, with the label
+as tooltip and accessible name; pass `showLabel` where there is room.
+
+The working dots are the only motion that may stay on screen. They step a few
+times a second from one shared timer, repaint nothing but themselves, and hold
+still with reduced motion, off screen, and always on the web. Do not add another
+perpetual animation (a pulsing dot, a looping shimmer): on the web renderer
+every animation frame repaints and presents on the main thread, and a few of
+them made the whole workspace lag. `StatusDot.pulse` remains for a short-lived
+surface only.
+
+A one-line title that can be cut off is a `MarqueeText`. It scrolls to its end
+while the mouse is over it or after a short touch hold, and takes no gesture
+from the row around it. Text a person must read before acting on it, such as the
+choices of a question, wraps instead.
 
 Navigation, roster, and tab chrome use `StrokeIcon` rather than Material's
 filled glyphs, so every icon on those surfaces reads as one set. On the web it

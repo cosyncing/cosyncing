@@ -551,26 +551,23 @@ const List<AppShortcutSpec> kAppShortcuts = [
   // Bare `/` is the primary form and the one web convention already teaches;
   // it needs no fallback, which is why the Safari gap on ⌘⌥F stops mattering.
   // The plain Ctrl/Cmd+F form is bound on native only — on web the browser
-  // takes it for find-in-page before Flutter sees it.
+  // takes it for find-in-page before Flutter sees it. Ctrl/Cmd+K is not here:
+  // an open session binds it to its composer.
   AppShortcutSpec(
     id: AppShortcutId.focusRosterSearch,
     scope: AppShortcutScope.sessionList,
     group: AppShortcutGroup.sessionList,
     nativeActivators: [
-      SingleActivator(LogicalKeyboardKey.keyK, control: true),
-      SingleActivator(LogicalKeyboardKey.keyK, meta: true),
       SingleActivator(LogicalKeyboardKey.keyF, control: true),
       SingleActivator(LogicalKeyboardKey.keyF, meta: true),
     ],
     webSafeActivators: [
-      SingleActivator(LogicalKeyboardKey.keyK, control: true),
-      SingleActivator(LogicalKeyboardKey.keyK, meta: true),
       SingleActivator(LogicalKeyboardKey.keyF, control: true, alt: true),
       SingleActivator(LogicalKeyboardKey.keyF, meta: true, alt: true),
     ],
     bareActivators: [SingleActivator(LogicalKeyboardKey.slash)],
-    nativeChord: 'Ctrl+K / ⌘K or /',
-    webChord: 'Ctrl+K / ⌘K or /',
+    nativeChord: 'Ctrl+F / ⌘F or /',
+    webChord: 'Ctrl+Alt+F / ⌘⌥F or /',
   ),
 
   // The opened-sessions working set. Closing removes the tab, never the

@@ -7,6 +7,7 @@ import 'package:cosyncing_client/src/features/connection/provider/connection_pro
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_tab_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -208,6 +209,34 @@ void main() {
         find.byKey(const Key('open-session-tab-claude/a')),
         findsOneWidget,
       );
+    });
+
+    testWidgets('a tab marks a working session and one that needs input', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        host(
+          OpenSessionsTabStrip(
+            refs: [
+              _ref('claude', 'a', status: SessionStatus.working),
+              _ref('claude', 'b', status: SessionStatus.needsInput),
+              _ref('claude', 'c'),
+            ],
+            activeKey: 'claude/a',
+            onSelect: (_) {},
+            onClose: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Finder marked(String id, String label) => find.descendant(
+        of: find.byKey(Key('open-session-tab-claude/$id')),
+        matching: find.byTooltip(label),
+      );
+      expect(marked('a', 'Working'), findsOneWidget);
+      expect(marked('b', 'Needs input'), findsOneWidget);
+      expect(find.byType(SessionStatusMark), findsNWidgets(2));
     });
 
     testWidgets('a mouse wheel scrolls the strip horizontally', (tester) async {

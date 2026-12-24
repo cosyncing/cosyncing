@@ -1779,21 +1779,28 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
               webHandoffContentChanged();
             }
           : null,
-      label: description == null
-          ? Text(option.label)
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(option.label),
-                Text(
-                  description,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: context.tokens.textSecondary,
-                  ),
+      // A chip keeps its label to one line and fades the rest. Touching a
+      // choice answers with it, so all of it has to be readable first.
+      label: Builder(
+        builder: (context) => DefaultTextStyle(
+          style: DefaultTextStyle.of(context).style,
+          child: description == null
+              ? Text(option.label)
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(option.label),
+                    Text(
+                      description,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: context.tokens.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+        ),
+      ),
     );
   }
 

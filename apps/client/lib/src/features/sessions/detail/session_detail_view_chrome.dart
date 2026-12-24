@@ -189,14 +189,13 @@ class _SessionTopStrip extends StatelessWidget {
                   ),
                 Expanded(
                   child: viewLabel != null
-                      ? Text(
+                      ? MarqueeText(
                           viewLabel!,
                           key: const Key('session-detail-view-title'),
+                          playOnTap: true,
                           style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                         )
                       : Tooltip(
                           message: contextLabel,
@@ -213,13 +212,12 @@ class _SessionTopStrip extends StatelessWidget {
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
-                                  child: Text(
+                                  child: MarqueeText(
                                     contextLabel,
                                     key: const Key(
                                       'session-detail-context-label',
                                     ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                    playOnTap: true,
                                     style: theme.textTheme.labelMedium
                                         ?.copyWith(
                                           color: context.tokens.textSecondary,

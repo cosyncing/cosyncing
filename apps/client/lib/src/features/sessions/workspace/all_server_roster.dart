@@ -17,6 +17,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_pane.da
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_window_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
@@ -501,37 +502,24 @@ class _SessionRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  MarqueeText(title, style: theme.bodySmall),
+                  const SizedBox(height: 4),
                   Text(
-                    title,
-                    style: theme.bodySmall,
+                    project,
+                    style: theme.labelSmall?.copyWith(
+                      color: tokens.textSecondary,
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 4,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        project,
-                        style: theme.labelSmall?.copyWith(
-                          color: tokens.textSecondary,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (row.effectiveStatus != SessionStatus.idle)
-                        sessionStatusPill(
-                          context,
-                          row.effectiveStatus,
-                          dense: true,
-                        ),
-                    ],
                   ),
                 ],
               ),
             ),
+            if (row.effectiveStatus != SessionStatus.idle) ...[
+              const SizedBox(width: 8),
+              SessionStatusMark(row.effectiveStatus),
+              const SizedBox(width: 4),
+            ],
           ],
         ),
       ),
