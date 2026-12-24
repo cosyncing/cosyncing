@@ -2581,7 +2581,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       final editorOwnsFocus =
           focusContext?.widget is EditableText ||
           focusContext?.findAncestorStateOfType<EditableTextState>() != null;
-      if (!editorOwnsFocus) {
+      // An open question inside the transcript may hold the focus already.
+      if (!editorOwnsFocus && !_historyShortcutFocusNode.hasFocus) {
         _historyShortcutFocusNode.requestFocus();
       }
     });

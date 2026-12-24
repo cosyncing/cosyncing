@@ -15,6 +15,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 - Notifications for days that pass 200M, 500M or 1B tokens, while quota warnings
   are on. They have their own switch in notification settings.
+- Answer an agent's question from the keyboard: 1–9 picks an option, Tab moves
+  between the controls and Enter sends the answer. While you type your own
+  answer, Ctrl+Enter or ⌘Enter sends it.
 
 ### Changed
 
@@ -32,6 +35,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - A request or warning that opens again is listed as open instead of history.
 - Two Claude Code record types no longer raise "sync is degraded".
 - Session titles leave out the note added for attached files.
+- Options and the answer field on a question card could be drawn over the
+  Dismiss and Submit buttons after picking an option.
 
 ## 0.13.1 — 2026-12-22
 

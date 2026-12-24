@@ -81,6 +81,12 @@ enum AppShortcutId {
 
   /// Cancel the focused transfer.
   cancelTransfer,
+
+  /// Pick an option of the open question by its position.
+  pickQuestionOption,
+
+  /// Send the answer of the open question.
+  sendQuestionAnswer,
 }
 
 /// Which surface owns a shortcut's handler.
@@ -658,6 +664,22 @@ const List<AppShortcutSpec> kAppShortcuts = [
     group: AppShortcutGroup.sessionDetail,
     nativeChord: 'Ctrl+Enter / ⌘Enter',
     webChord: 'Ctrl+Enter / ⌘Enter',
+  ),
+  // Bound by the question card, which takes the digits from the session
+  // ordinals only while it holds the focus.
+  AppShortcutSpec(
+    id: AppShortcutId.pickQuestionOption,
+    scope: AppShortcutScope.sessionDetail,
+    group: AppShortcutGroup.sessionDetail,
+    nativeChord: '1 … 9',
+    webChord: '1 … 9',
+  ),
+  AppShortcutSpec(
+    id: AppShortcutId.sendQuestionAnswer,
+    scope: AppShortcutScope.sessionDetail,
+    group: AppShortcutGroup.sessionDetail,
+    nativeChord: 'Enter',
+    webChord: 'Enter',
   ),
 
   // Transfers.
