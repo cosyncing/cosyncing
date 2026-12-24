@@ -11,6 +11,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- Answer an agent's question from the keyboard: 1–9 picks an option, Tab moves
+  between the controls and Enter sends the answer. While you type your own
+  answer, Ctrl+Enter or ⌘Enter sends it.
+
 ### Changed
 
 - Replies use color to separate headings, list markers and links from the text.
@@ -26,6 +32,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Chinese, Japanese and Korean text uses one font family at every weight. On
   Windows a single Chinese heading could mix several fonts. Code uses a
   monospace font on Windows, macOS and iOS.
+- Options and the answer field on a question card could be drawn over the
+  Dismiss and Submit buttons after picking an option.
 
 ### Removed
 

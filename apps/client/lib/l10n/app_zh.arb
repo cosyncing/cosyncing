@@ -275,6 +275,8 @@
   "shortcutSafariGap": "Safari 将 Cmd+Opt+W 留给自己的标签页，因此该快捷键在 Safari 中无效。其他浏览器均可正常使用。",
   "shortcutFocusComposer": "聚焦到输入框",
   "shortcutSendPrompt": "发送提示",
+  "shortcutPickQuestionOption": "选择当前问题的选项",
+  "shortcutSendQuestionAnswer": "发送当前问题的回答",
   "shortcutSelectAllTransfers": "选中当前视图中的所有传输",
   "shortcutInvertTransferSelection": "反选当前视图中的传输",
   "shortcutClearTransferSearch": "清除搜索框；搜索框已为空时清除选择",
