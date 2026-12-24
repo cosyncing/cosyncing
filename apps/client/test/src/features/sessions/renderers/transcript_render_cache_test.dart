@@ -225,6 +225,8 @@ void main() {
         ('Some **bold**.', 'Some *bold*.'),
         ('## A heading', '### A heading'),
         ('- one\n- two', '- one\n- too'),
+        ('- [ ] one', '- [x] one'),
+        ('- one\n- two', '- one\n  - two'),
         ('3. three', '4. three'),
         ('```dart\nfinal x = 1;\n```', '```ts\nfinal x = 1;\n```'),
         ('```dart\nfinal x = 1;\n```', '```dart\nfinal x = 2;\n```'),

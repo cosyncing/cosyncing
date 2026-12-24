@@ -49,7 +49,8 @@ class _MonospaceDetailSection extends StatelessWidget {
         child: Text(
           text,
           style: theme.textTheme.bodySmall?.copyWith(
-            fontFamily: 'monospace',
+            fontFamily: kMonoFontFamily,
+            fontFamilyFallback: kMonoFontFallback,
             height: 1.2,
           ),
         ),
@@ -62,7 +63,8 @@ class _MonospaceDetailSection extends StatelessWidget {
         : 32.0;
     final baseStyle = theme.textTheme.bodySmall?.copyWith(
       color: tokens.textPrimary,
-      fontFamily: 'monospace',
+      fontFamily: kMonoFontFamily,
+      fontFamilyFallback: kMonoFontFallback,
       height: 1.5,
     );
     final work = debugTranscriptRenderWork;

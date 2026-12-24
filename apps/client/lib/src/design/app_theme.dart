@@ -1,3 +1,4 @@
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:flutter/material.dart';
 
@@ -11,11 +12,13 @@ import 'package:flutter/material.dart';
 ///
 /// [density] tunes Material component spacing (see the user-facing Density
 /// control in Settings → Appearance); it defaults to the platform-adaptive
-/// value.
+/// value. [fontFallback] names the families that draw what Lato lacks (see
+/// [textFontFallback]).
 ThemeData buildAppTheme(
   AppTokens t,
   Brightness brightness, {
   VisualDensity? density,
+  List<String>? fontFallback,
 }) {
   final isDark = brightness == Brightness.dark;
 
@@ -53,6 +56,7 @@ ThemeData buildAppTheme(
   final theme = ThemeData(
     useMaterial3: true,
     fontFamily: 'Lato',
+    fontFamilyFallback: fontFallback ?? textFontFallback(const []),
     brightness: brightness,
     colorScheme: colorScheme,
     scaffoldBackgroundColor: t.canvas,

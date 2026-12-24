@@ -69,6 +69,12 @@ The pipeline writes one row per package.
 
 - `broker` — 94%
 - `client` — 88%
+  - renderers, the [largest part](https://example.com)
+
+### Next
+
+- [x] Split the report by package
+- [ ] Raise **client** to 90%
 
 > Rows below 80% fail the gate.
 ''';

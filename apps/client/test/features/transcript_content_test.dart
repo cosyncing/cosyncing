@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/feature/app_driver.dart';
 import '../support/feature/cosyncing_app.dart';
 import '../support/feature/session_driver.dart';
+import '../support/feature/settings_driver.dart';
 import '../support/feature/transcript_wire.dart';
 
 TextStyle rootStyle(AppDriver app, String text) {
@@ -20,10 +21,13 @@ TextStyle rootStyle(AppDriver app, String text) {
   return app.tester.widget<Text>(finder).textSpan!.style!;
 }
 
+/// A web link's text as drawn: its label, then the outward arrow.
+String webLink(String label) => '$label\uFFFC';
+
 void main() {
   group('markdown', () {
-    featureTest('headings keep body size with hierarchy by weight, hide '
-        'their markers and keep block order', (f) async {
+    featureTest('headings keep body size with hierarchy by color and weight, '
+        'hide their markers and keep block order', (f) async {
       final app = await openTranscript(f, [
         answerRow(
           '# Hxalpha\n\n## Hxbeta\n\n### Hxgamma\n\nBody paragraph.\n\n'
@@ -40,17 +44,15 @@ void main() {
       final h3 = rootStyle(app, 'Hxgamma');
       final body = rootStyle(app, 'Body paragraph.');
       // No heading is bigger than body text: H1 sits at titleSmall, the rest
-      // at body size, and the hierarchy is carried by weight.
+      // at body size, and color and weight carry the hierarchy.
       expect(h1.fontSize, lessThanOrEqualTo(cap));
       expect(h2.fontSize, lessThanOrEqualTo(body.fontSize!));
       expect(h3.fontSize, lessThanOrEqualTo(body.fontSize!));
       expect(body.fontSize, theme.textTheme.bodyMedium!.fontSize);
-      expect(h1.fontWeight!.value, greaterThan(h2.fontWeight!.value));
-      expect(h2.fontWeight!.value, greaterThan(h3.fontWeight!.value));
-      expect(
-        h3.fontWeight!.value,
-        greaterThan(body.fontWeight?.value ?? FontWeight.normal.value),
-      );
+      for (final heading in [h1, h2, h3]) {
+        expect(heading.color, app.tokens.markdownHeading);
+        expect(heading.fontWeight, FontWeight.w700);
+      }
       for (final marker in ['# Hx', '- first', '> quoted']) {
         expect(find.textContaining(marker), findsNothing, reason: marker);
       }
@@ -65,6 +67,52 @@ void main() {
         'line one',
       ]);
       expect(find.byType(SelectableText), findsNothing);
+    });
+
+    featureTest('task items draw a checkbox, nested items step in, and an '
+        'indented line stays with its item', (f) async {
+      final app = await openTranscript(f, [
+        answerRow(
+          '- [ ] Txopen\n- [x] Txdone\n'
+          '  - Txchild\n\n    - Txdeeper\n'
+          '  Txwrapped\n\n'
+          '9. Nxnine\n10. Nxten\n   ```sh\n   ls\n   ```\n'
+          '- [link](https://example.com) Txlabel',
+          key: 'm1',
+        ),
+      ], textScale: 'extraLarge');
+      double left(String text) =>
+          app.tester.getRect(find.textContaining(text)).left;
+
+      expect(find.textContaining('[ ]'), findsNothing);
+      expect(find.textContaining('[x]'), findsNothing);
+      expect(find.byIcon(Icons.check_box_outline_blank), findsOneWidget);
+      expect(find.byIcon(Icons.check_box), findsOneWidget);
+      // The checkbox takes the bullet's place, so task text lines up.
+      expect(left('Txopen'), left('Txdone'));
+      expect(left('Txchild'), greaterThan(left('Txdone')));
+      expect(left('Txdeeper'), greaterThan(left('Txchild')));
+      // The wrapped line joined an item instead of starting a paragraph.
+      expect(find.textContaining('Txdeeper\nTxwrapped'), findsOneWidget);
+      // Numbers keep one column, on one line, at the largest text size.
+      expect(left('Nxnine'), left('Nxten'));
+      expect(
+        app.tester.getRect(find.text('10.')).height,
+        app.tester.getRect(find.text('9.')).height,
+      );
+      // Code fenced under an item is not indented by it.
+      expect(
+        app.tester
+            .widget<Text>(
+              find.byKey(const ValueKey('markdown-code-block-0-code')),
+            )
+            .textSpan!
+            .toPlainText(),
+        'ls',
+      );
+      // A link opening an item is not a checkbox.
+      expect(find.text(webLink('link')), findsOneWidget);
+      expect(app.tester.takeException(), isNull);
     });
 
     for (final (label, heading, locale) in [
@@ -119,7 +167,7 @@ void main() {
             .first,
       );
       expect(scroller.scrollDirection, Axis.horizontal);
-      await app.tap(find.text('open'));
+      await app.tap(find.text(webLink('open')));
       expect(opened, [Uri.parse('https://example.org')]);
       // No valid delimiter row: the lines stay prose, no second table.
       expect(find.textContaining('| Xa | Xb |'), findsOneWidget);
@@ -221,25 +269,24 @@ void main() {
         answerRow('open [/repo/README.md](/repo/README.md) now', key: 'm4'),
         answerRow('I updated src/main.rs:42 and lib/other.dart.', key: 'm5'),
       ]);
-      final label = find.text('the site');
-      expect(
-        app.tester.widget<Text>(label).style?.decoration,
-        TextDecoration.underline,
-      );
+      final label = find.text(webLink('the site'));
+      final webStyle = app.tester.widget<Text>(label).style!;
+      expect(webStyle.color, app.tokens.linkInk);
+      expect(webStyle.decoration, isNot(TextDecoration.underline));
       await app.tap(label);
       expect(opened, [Uri.parse('https://example.com/a')]);
       // A path or file:// target is shown as written, so the reader sees the
       // exact destination, and is not styled as a web link.
-      for (final shown in [
-        'the file (/var/data/file)',
-        'notes (file:///etc/hosts)',
+      for (final (name, shown) in [
+        ('the file', 'the file (/var/data/file)'),
+        ('notes', 'notes (file:///etc/hosts)'),
       ]) {
-        final mention = find.byKey(ValueKey('transcript-file-mention-$shown'));
+        final mention = find.byKey(ValueKey('transcript-file-mention-$name'));
         expect(mention, findsOneWidget, reason: shown);
         expect(app.tester.widget<Text>(mention).data, shown);
         expect(
-          app.tester.widget<Text>(mention).style?.decoration,
-          isNot(TextDecoration.underline),
+          app.tester.widget<Text>(mention).style?.color,
+          isNot(app.tokens.linkInk),
         );
       }
       // A label equal to its target is shown once.

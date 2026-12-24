@@ -1,5 +1,6 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
@@ -404,7 +405,8 @@ class _Thumbnail extends StatelessWidget {
                   : AppLocalizations.of(context).themeModeLight,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: tokens.textTertiary,
-                fontFamily: 'monospace',
+                fontFamily: kMonoFontFamily,
+                fontFamilyFallback: kMonoFontFallback,
                 fontSize: 11,
               ),
             ),

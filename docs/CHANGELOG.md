@@ -11,6 +11,22 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Changed
+
+- Replies use color to separate headings, list markers and links from the text.
+  Links are blue, with a file or arrow icon instead of an underline, and a
+  file link no longer repeats its path after the name.
+
+### Fixed
+
+- Task lists in replies show checkboxes instead of `[ ]` and `[x]`. Nested list
+  items are indented, and a wrapped line stays with its item.
+- Links and file paths in replies were drawn larger than the text around them
+  at every text size but Standard.
+- Chinese, Japanese and Korean text uses one font family at every weight. On
+  Windows a single Chinese heading could mix several fonts. Code uses a
+  monospace font on Windows, macOS and iOS.
+
 ### Removed
 
 - The theme picker. The app now has one theme, Flat White Minimalist, in light

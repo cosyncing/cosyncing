@@ -155,7 +155,7 @@ void main() {
       );
       await tester.tap(
         find.byKey(
-          const ValueKey('transcript-file-mention-source (src/main.py:12)'),
+          const ValueKey('transcript-file-mention-source'),
         ),
       );
       expect(opened.single.rawPath, 'src/main.py');
@@ -168,6 +168,69 @@ void main() {
       expect(opened.last.rawPath, 'PLAN.md');
     },
   );
+
+  testWidgets('a link is as large as the text around it at every text size', (
+    tester,
+  ) async {
+    // A link sits in a widget span, which already applies the text scale; its
+    // own text applied the scale a second time.
+    for (final gate in [
+      SessionFileLinkGate.open,
+      SessionFileLinkGate.remoteDisabled,
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: buildAppTheme(kAppPalette.light, Brightness.light),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(1.3)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: SessionFileLinkScope(
+              sessionKey: const SessionDetailKey(
+                tool: 'pi',
+                sessionId: 'scaled-session',
+              ),
+              gate: gate,
+              onOpen: (_) {},
+              onProbeNeeded: () {},
+              child: Builder(
+                builder: (context) => buildAgentMessageRenderer(
+                  context,
+                  AgentMessage.fromJson({
+                    'type': 'model-output',
+                    'text':
+                        'Plain\n\n[report](out/report.md)\n\n'
+                        '[docs](https://example.com)',
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      double height(Finder text) => tester.getRect(text).height;
+      final plain = height(find.textContaining('Plain'));
+      expect(plain, closeTo(20 * 1.3, 0.5));
+      for (final link in [
+        find.byKey(const ValueKey('transcript-file-mention-report')),
+        find.text('docs\uFFFC'),
+      ]) {
+        expect(height(link), closeTo(plain, 0.5), reason: '$gate');
+      }
+      // The path is spelled out only where the link cannot open it.
+      expect(
+        find.textContaining('(out/report.md)'),
+        gate == SessionFileLinkGate.open ? findsNothing : findsOneWidget,
+      );
+    }
+  });
 
   group('transcript fenced-code highlighting', () {
     // One fence exercising every scanner category: keyword, string, number,
@@ -416,7 +479,7 @@ void main() {
       final fileLink = paragraphIn(
         find.byKey(const ValueKey('transcript-file-mention-PLAN.md')),
       );
-      final webLink = paragraphIn(find.text('docs'));
+      final webLink = paragraphIn(find.text('docs\uFFFC'));
       expect(fileLink.selections, isEmpty);
       expect(webLink.selections, isEmpty);
 

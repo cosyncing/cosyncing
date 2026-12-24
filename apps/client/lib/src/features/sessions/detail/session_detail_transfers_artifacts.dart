@@ -465,7 +465,10 @@ Future<void> _showSessionTransferTextPreviewDialog(
                         'session-detail-transfer-preview-content-'
                         '${transfer.id}',
                       ),
-                      style: const TextStyle(fontFamily: 'monospace'),
+                      style: const TextStyle(
+                        fontFamily: kMonoFontFamily,
+                        fontFamilyFallback: kMonoFontFallback,
+                      ),
                     ),
                     if (result.isTruncated) ...[
                       const SizedBox(height: 8),

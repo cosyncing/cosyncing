@@ -24,6 +24,36 @@ double _contrast(Color foreground, Color background) {
 }
 
 void main() {
+  group('markdown inks', () {
+    for (final brightness in Brightness.values) {
+      test('${brightness.name} inks read on every plane a reply sits on', () {
+        final tokens = kAppPalette.of(brightness);
+        final inks = {
+          'linkInk': tokens.linkInk,
+          'markdownHeading': tokens.markdownHeading,
+          'markdownMarker': tokens.markdownMarker,
+        };
+        for (final MapEntry(key: name, value: ink) in inks.entries) {
+          for (final plane in [
+            tokens.canvas,
+            tokens.surface,
+            tokens.surface2,
+            // Inline code on a filled plane: the darkest a link can sit on.
+            Color.alphaBlend(tokens.inlineCodeFill, tokens.surface2),
+          ]) {
+            expect(
+              _contrast(ink, plane),
+              greaterThanOrEqualTo(4.5),
+              reason: name,
+            );
+          }
+        }
+        expect(inks.values.toSet(), hasLength(inks.length));
+        expect(inks.values, isNot(contains(tokens.textPrimary)));
+      });
+    }
+  });
+
   group('semantic syntax tokens', () {
     for (final brightness in Brightness.values) {
       final tokens = kAppPalette.of(brightness);

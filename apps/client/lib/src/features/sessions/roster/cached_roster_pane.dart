@@ -1,5 +1,6 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
@@ -251,7 +252,8 @@ class _CachedProjectGroupState extends State<_CachedProjectGroup> {
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: tokens.textSecondary,
-                                    fontFamily: 'monospace',
+                                    fontFamily: kMonoFontFamily,
+                                    fontFamilyFallback: kMonoFontFallback,
                                   ),
                                 ),
                               ],

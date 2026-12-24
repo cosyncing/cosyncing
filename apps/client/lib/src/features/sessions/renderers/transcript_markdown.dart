@@ -1,9 +1,9 @@
 /// Dependency-free parser for the markdown subset that agent transcripts emit.
 ///
 /// Scope deliberately matches what the PoC surface renders (`apps/poc-ui`):
-/// headings, bullet/ordered lists, fenced code, blockquotes, thematic breaks,
-/// GitHub-style pipe tables, and the inline set (bold, italic, inline code,
-/// strikethrough, links).
+/// headings, nested bullet/ordered/task lists, fenced code, blockquotes,
+/// thematic breaks, GitHub-style pipe tables, and the inline set (bold, italic,
+/// inline code, strikethrough, links).
 ///
 /// The parser never throws. Malformed input (unterminated fences, unbalanced
 /// emphasis, stray brackets, a table header with no delimiter row) degrades to
@@ -29,6 +29,7 @@ class MarkdownInline {
     this.code = false,
     this.strikethrough = false,
     this.href,
+    this.isTarget = false,
   });
 
   /// Literal text with all markers removed.
@@ -49,6 +50,10 @@ class MarkdownInline {
   /// Link target when the run sits inside a link, otherwise null.
   final String? href;
 
+  /// Whether this run spells out a link's target after its label, as in
+  /// `label (path)`. A renderer that opens the target can leave it out.
+  final bool isTarget;
+
   @override
   bool operator ==(Object other) =>
       other is MarkdownInline &&
@@ -57,11 +62,12 @@ class MarkdownInline {
       other.italic == italic &&
       other.code == code &&
       other.strikethrough == strikethrough &&
-      other.href == href;
+      other.href == href &&
+      other.isTarget == isTarget;
 
   @override
   int get hashCode =>
-      Object.hash(text, bold, italic, code, strikethrough, href);
+      Object.hash(text, bold, italic, code, strikethrough, href, isTarget);
 
   @override
   String toString() {
@@ -71,6 +77,7 @@ class MarkdownInline {
       if (code) 'code',
       if (strikethrough) 'strike',
       if (href != null) 'href=$href',
+      if (isTarget) 'target',
     ];
     final suffix = flags.isEmpty ? '' : ', ${flags.join(',')}';
     return 'MarkdownInline("$text"$suffix)';
@@ -103,25 +110,49 @@ class MarkdownHeading extends MarkdownBlock {
   final List<MarkdownInline> spans;
 }
 
-/// An unordered list.
-class MarkdownBulletList extends MarkdownBlock {
-  /// Creates a bullet list.
-  const MarkdownBulletList(this.items);
+/// A list, with nested items kept in reading order.
+class MarkdownList extends MarkdownBlock {
+  /// Creates a list.
+  const MarkdownList(this.items);
 
-  /// One entry per list item.
-  final List<List<MarkdownInline>> items;
+  /// Every item, nested ones included; [MarkdownListItem.depth] nests them.
+  final List<MarkdownListItem> items;
 }
 
-/// An ordered list.
-class MarkdownOrderedList extends MarkdownBlock {
-  /// Creates an ordered list starting at [start].
-  const MarkdownOrderedList(this.items, {this.start = 1});
+/// One item of a [MarkdownList].
+@immutable
+class MarkdownListItem {
+  /// Creates a list item.
+  const MarkdownListItem(
+    this.spans, {
+    this.depth = 0,
+    this.ordinal,
+    this.checked,
+  });
 
-  /// One entry per list item.
-  final List<List<MarkdownInline>> items;
+  /// Inline runs making up the item. A `\n` separates authored lines.
+  final List<MarkdownInline> spans;
 
-  /// First rendered ordinal, taken from the first marker.
-  final int start;
+  /// Nesting level, zero for the outermost items.
+  final int depth;
+
+  /// The rendered number of an ordered item, null for a bullet.
+  final int? ordinal;
+
+  /// Whether a task item (`- [ ]` or `- [x]`) is done; null for other items.
+  final bool? checked;
+
+  @override
+  bool operator ==(Object other) =>
+      other is MarkdownListItem &&
+      listEquals(other.spans, spans) &&
+      other.depth == depth &&
+      other.ordinal == ordinal &&
+      other.checked == checked;
+
+  @override
+  int get hashCode =>
+      Object.hash(Object.hashAll(spans), depth, ordinal, checked);
 }
 
 /// A fenced code block rendered as a monospace box.
@@ -956,11 +987,24 @@ class MarkdownTable extends MarkdownBlock {
 
 final RegExp _headingPattern = RegExp(r'^ {0,3}(#{1,6})\s+(.*)$');
 final RegExp _fencePattern = RegExp(r'^ {0,3}(`{3,}|~{3,})\s*([\w+#.\-]*)\s*$');
+
+/// A fence at any indentation, for code that belongs to a list item.
+final RegExp _indentedFencePattern = RegExp(
+  r'^\s*(`{3,}|~{3,})\s*([\w+#.\-]*)\s*$',
+);
 final RegExp _thematicBreakPattern = RegExp(r'^ {0,3}([-*_])(\s*\1){2,}\s*$');
 final RegExp _blockquotePattern = RegExp(r'^ {0,3}>\s?');
 final RegExp _bulletPattern = RegExp(r'^ {0,3}[-*+]\s+');
 final RegExp _orderedPattern = RegExp(r'^ {0,3}(\d{1,9})[.)]\s+');
 final RegExp _blankPattern = RegExp(r'^\s*$');
+
+/// A list marker at any indentation: its indent, and its number if ordered.
+final RegExp _listMarkerPattern = RegExp(
+  r'^([ \t]*)(?:[-*+]|(\d{1,9})[.)])\s+',
+);
+
+/// The checkbox opening a task item's text.
+final RegExp _taskPattern = RegExp(r'^\[([ xX])\](?:\s+|$)');
 
 /// One delimiter cell: at least one dash, with optional alignment colons.
 final RegExp _tableDelimiterCellPattern = RegExp(r'^:?-+:?$');
@@ -980,30 +1024,39 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
   final lines = normalized.split('\n');
   final blocks = <MarkdownBlock>[];
   var i = 0;
+  // Whether only code blocks separate this line from a list above it.
+  var underList = false;
 
   while (i < lines.length) {
     final line = lines[i];
 
-    final fence = _fencePattern.firstMatch(line);
+    if (blocks.isNotEmpty && blocks.last is! MarkdownCodeBlock) {
+      underList = blocks.last is MarkdownList;
+    }
+    final fencePattern = underList ? _indentedFencePattern : _fencePattern;
+    final fence = fencePattern.firstMatch(line);
     if (fence != null) {
       final marker = fence.group(1)!;
       final language = fence.group(2) ?? '';
+      final indent = _indentWidth(line);
       final body = <String>[];
       var closed = false;
       i++;
       while (i < lines.length) {
         final candidate = lines[i];
-        final closer = _fencePattern.firstMatch(candidate);
+        final closer = fencePattern.firstMatch(candidate);
         // A closing fence uses the same character and is at least as long.
         if (closer != null &&
             closer.group(1)![0] == marker[0] &&
             closer.group(1)!.length >= marker.length &&
+            _indentWidth(candidate) <= indent + 3 &&
             (closer.group(2) ?? '').isEmpty) {
           closed = true;
           i++;
           break;
         }
-        body.add(candidate);
+        // Code indented with its fence is not indented code.
+        body.add(_withoutIndent(candidate, indent));
         i++;
       }
       blocks.add(
@@ -1048,33 +1101,10 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
       continue;
     }
 
-    if (_bulletPattern.hasMatch(line)) {
-      final items = <List<MarkdownInline>>[];
-      while (i < lines.length && _bulletPattern.hasMatch(lines[i])) {
-        items.add(
-          parseTranscriptMarkdownInline(
-            lines[i].replaceFirst(_bulletPattern, ''),
-          ),
-        );
-        i++;
-      }
-      blocks.add(MarkdownBulletList(items));
-      continue;
-    }
-
-    final ordered = _orderedPattern.firstMatch(line);
-    if (ordered != null) {
-      final start = int.tryParse(ordered.group(1)!) ?? 1;
-      final items = <List<MarkdownInline>>[];
-      while (i < lines.length && _orderedPattern.hasMatch(lines[i])) {
-        items.add(
-          parseTranscriptMarkdownInline(
-            lines[i].replaceFirst(_orderedPattern, ''),
-          ),
-        );
-        i++;
-      }
-      blocks.add(MarkdownOrderedList(items, start: start));
+    if (_bulletPattern.hasMatch(line) || _orderedPattern.hasMatch(line)) {
+      final parsed = _parseList(lines, i);
+      blocks.add(parsed.list);
+      i = parsed.next;
       continue;
     }
 
@@ -1118,6 +1148,131 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
   }
 
   return blocks;
+}
+
+/// Parses the list whose first marker is on [lines] at [start], and the index
+/// of the first line after it.
+///
+/// Nesting is read leniently, from two columns past the parent's marker:
+/// agents indent a child of `1.` by two spaces as often as by three.
+({MarkdownList list, int next}) _parseList(List<String> lines, int start) {
+  final items = <MarkdownListItem>[];
+  // The open levels, outermost first.
+  final levels = <({int indent, int? ordinal})>[];
+  final text = <String>[];
+  var depth = 0;
+  int? ordinal;
+  bool? checked;
+
+  void close() {
+    if (levels.isEmpty) return;
+    items.add(
+      MarkdownListItem(
+        parseTranscriptMarkdownInline(text.join('\n')),
+        depth: depth,
+        ordinal: ordinal,
+        checked: checked,
+      ),
+    );
+    text.clear();
+  }
+
+  bool belongs(String line) => _indentWidth(line) >= levels.first.indent + 2;
+
+  var i = start;
+  while (i < lines.length) {
+    final line = lines[i];
+    if (_blankPattern.hasMatch(line)) {
+      // A blank line ends the list unless the text after it is still indented
+      // under an item.
+      var next = i + 1;
+      while (next < lines.length && _blankPattern.hasMatch(lines[next])) {
+        next++;
+      }
+      if (next == lines.length || !belongs(lines[next])) break;
+      i = next;
+      continue;
+    }
+    if (_thematicBreakPattern.hasMatch(line) ||
+        _indentedFencePattern.hasMatch(line)) {
+      break;
+    }
+
+    final marker = _listMarkerPattern.firstMatch(line);
+    if (marker == null) {
+      if (_startsNewBlock(line) || _tableStartsAt(lines, i) || !belongs(line)) {
+        break;
+      }
+      text.add(line.trimLeft());
+      i++;
+      continue;
+    }
+
+    final indent = _indentWidth(line);
+    var level = levels.length;
+    while (level > 0 && indent < levels[level - 1].indent + 2) {
+      level--;
+    }
+    final sibling = level < levels.length ? levels[level] : null;
+    final number = marker.group(2);
+    // Outermost bullets and numbers are separate lists.
+    if (level == 0 &&
+        sibling != null &&
+        (sibling.ordinal == null) != (number == null)) {
+      break;
+    }
+    close();
+    depth = level;
+    final counted = sibling?.ordinal;
+    ordinal = number == null
+        ? null
+        : counted == null
+        ? int.parse(number)
+        : counted + 1;
+    levels
+      ..removeRange(level, levels.length)
+      ..add((indent: indent, ordinal: ordinal));
+    var content = line.substring(marker.end);
+    final task = _taskPattern.firstMatch(content);
+    checked = task == null ? null : task.group(1) != ' ';
+    if (task != null) content = content.substring(task.end);
+    text.add(content);
+    i++;
+  }
+  close();
+  return (list: MarkdownList(items), next: i);
+}
+
+/// Columns of leading whitespace in [line], with tabs stopping every four.
+int _indentWidth(String line) {
+  var width = 0;
+  for (var i = 0; i < line.length; i++) {
+    if (line[i] == ' ') {
+      width++;
+    } else if (line[i] == '\t') {
+      width += 4 - width % 4;
+    } else {
+      break;
+    }
+  }
+  return width;
+}
+
+/// [line] without its first [columns] of leading whitespace.
+String _withoutIndent(String line, int columns) {
+  var cut = 0;
+  var width = 0;
+  while (cut < line.length && width < columns) {
+    if (line[cut] == ' ') {
+      width++;
+    } else if (line[cut] == '\t') {
+      width += 4 - width % 4;
+    } else {
+      break;
+    }
+    cut++;
+  }
+  return line.substring(cut);
 }
 
 bool _startsNewBlock(String line) {
@@ -1381,6 +1536,7 @@ void _parseInlineInto(
             out,
             ' (${link.href})',
             style.copyWith(href: link.href),
+            isTarget: true,
           );
         }
         i = link.end;
@@ -1682,7 +1838,12 @@ String _destinationName(String href) {
   return last.isEmpty ? href.trim() : last;
 }
 
-void _emit(List<MarkdownInline> out, String text, _InlineStyle style) {
+void _emit(
+  List<MarkdownInline> out,
+  String text,
+  _InlineStyle style, {
+  bool isTarget = false,
+}) {
   if (text.isEmpty) {
     return;
   }
@@ -1693,6 +1854,7 @@ void _emit(List<MarkdownInline> out, String text, _InlineStyle style) {
       italic: style.italic,
       strikethrough: style.strikethrough,
       href: style.href,
+      isTarget: isTarget,
     ),
   );
 }
@@ -1709,7 +1871,9 @@ List<MarkdownInline> _mergeRuns(List<MarkdownInline> runs) {
         previous.italic == run.italic &&
         previous.code == run.code &&
         previous.strikethrough == run.strikethrough &&
-        previous.href == run.href) {
+        previous.href == run.href &&
+        !previous.isTarget &&
+        !run.isTarget) {
       merged[merged.length - 1] = MarkdownInline(
         previous.text + run.text,
         bold: run.bold,

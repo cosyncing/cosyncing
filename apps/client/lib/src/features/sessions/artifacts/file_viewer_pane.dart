@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
@@ -621,7 +622,8 @@ class _FileViewerPaneState extends State<FileViewerPane> {
                   child: _MiddleElidedPath(
                     path: content.path,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      fontFamily: 'monospace',
+                      fontFamily: kMonoFontFamily,
+                      fontFamilyFallback: kMonoFontFallback,
                       color: tokens.textSecondary,
                     ),
                   ),

@@ -28,6 +28,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
     required this.accentSurface,
     required this.inlineCodeFill,
     required this.costInk,
+    required this.linkInk,
+    required this.markdownHeading,
+    required this.markdownMarker,
     required this.statusWorking,
     required this.statusNeedsInput,
     required this.statusIdle,
@@ -119,6 +122,21 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// ink rather than a second spend of [accent]. The accent has no
   /// hue here, so cost is a plain step in value.
   final Color costInk;
+
+  /// A web or workspace-file link in a transcript or document.
+  ///
+  /// The accent is the text color itself in this palette, so a link needs its
+  /// own ink. Links are not underlined: each fallback font places its own
+  /// underline, which steps up and down inside one mixed-script link. A glyph
+  /// beside the text marks it without relying on color.
+  final Color linkInk;
+
+  /// Heading text in rendered markdown. Headings stay at body size, so color
+  /// and weight carry the hierarchy.
+  final Color markdownHeading;
+
+  /// List bullets, ordinals and task checkboxes in rendered markdown.
+  final Color markdownMarker;
 
   /// Agent running/active.
   final Color statusWorking;
@@ -223,6 +241,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
     Color? accentSurface,
     Color? inlineCodeFill,
     Color? costInk,
+    Color? linkInk,
+    Color? markdownHeading,
+    Color? markdownMarker,
     Color? statusWorking,
     Color? statusNeedsInput,
     Color? statusIdle,
@@ -261,6 +282,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
       accentSurface: accentSurface ?? this.accentSurface,
       inlineCodeFill: inlineCodeFill ?? this.inlineCodeFill,
       costInk: costInk ?? this.costInk,
+      linkInk: linkInk ?? this.linkInk,
+      markdownHeading: markdownHeading ?? this.markdownHeading,
+      markdownMarker: markdownMarker ?? this.markdownMarker,
       statusWorking: statusWorking ?? this.statusWorking,
       statusNeedsInput: statusNeedsInput ?? this.statusNeedsInput,
       statusIdle: statusIdle ?? this.statusIdle,
@@ -306,6 +330,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
       accentSurface: Color.lerp(accentSurface, other.accentSurface, t)!,
       inlineCodeFill: Color.lerp(inlineCodeFill, other.inlineCodeFill, t)!,
       costInk: Color.lerp(costInk, other.costInk, t)!,
+      linkInk: Color.lerp(linkInk, other.linkInk, t)!,
+      markdownHeading: Color.lerp(markdownHeading, other.markdownHeading, t)!,
+      markdownMarker: Color.lerp(markdownMarker, other.markdownMarker, t)!,
       statusWorking: Color.lerp(statusWorking, other.statusWorking, t)!,
       statusNeedsInput: Color.lerp(
         statusNeedsInput,

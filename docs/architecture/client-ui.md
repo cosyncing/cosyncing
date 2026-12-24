@@ -44,6 +44,12 @@ Text the parser does not recognize must survive byte for byte. Inline scanning i
 also length-bounded, because unbounded rescans of pathological input are
 quadratic.
 
+Lists carry a depth per item. Nesting is read from two columns past the parent's
+marker, because agents indent children of `1.` by two spaces as often as three.
+Links sit in widget spans, which Flutter already scales, so their own text must
+not apply the text scale again. They carry an icon instead of an underline: each
+fallback font places its own underline, which breaks up a mixed-script link.
+
 Web links allow only `http` and `https` and use the external URL launcher.
 Explicit local Markdown targets and path-like inline code (including table cells)
 use the session's workspace file resolver. Local `file:` URLs are decoded as broker
@@ -269,6 +275,10 @@ Fixed mode and per-address proxies continue to apply.
 Feature code uses semantic tokens from `apps/client/lib/src/design` and shared components.
 The app ships one theme, with a light and a dark palette in `app_palette.dart`.
 Platform adapters stay outside the design layer.
+
+Lato is the only bundled text font. `app_fonts.dart` names the CJK and monospace
+families of each platform; without a name, the platform picks one per glyph.
+The web renderer cannot use system fonts, so none of those names apply there.
 
 Appearance mode is System (the default), Light or Dark. The platform's own
 chrome follows the resolved mode, including a forced one: the app root sets the

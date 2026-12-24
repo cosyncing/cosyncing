@@ -1,5 +1,8 @@
 part of 'message_renderer_registry.dart';
 
+Color _linkInk(ThemeData theme) =>
+    theme.extension<AppTokens>()?.linkInk ?? theme.colorScheme.primary;
+
 /// The keyboard/pointer/screen-reader base shared by every transcript link.
 ///
 /// Both link kinds — the http(s) link and the workspace file link — are built
@@ -60,7 +63,7 @@ class _TranscriptLinkBaseState extends State<_TranscriptLinkBase> {
     final content = _focused
         ? DecoratedBox(
             decoration: BoxDecoration(
-              border: Border.all(color: theme.colorScheme.primary),
+              border: Border.all(color: _linkInk(theme)),
               borderRadius: BorderRadius.circular(3),
             ),
             child: widget.child,
@@ -133,6 +136,9 @@ class _TranscriptFileLink extends StatelessWidget {
     required this.style,
     this.linkKey,
     this.resolveMention = false,
+    this.inline = false,
+    this.showGlyph = true,
+    this.unlinkedText,
     this.maxLines,
     this.overflow,
   });
@@ -150,6 +156,16 @@ class _TranscriptFileLink extends StatelessWidget {
   /// Report mentions may require resolving a short filename.
   final bool resolveMention;
 
+  /// Whether this sits in a [WidgetSpan], which already applies the text scale.
+  final bool inline;
+
+  /// Whether the file or folder glyph precedes [text].
+  final bool showGlyph;
+
+  /// Shown instead of [text] while the gate is closed: a label alone would
+  /// hide a target the reader then has no other way to see.
+  final String? unlinkedText;
+
   final Key? linkKey;
   final int? maxLines;
   final TextOverflow? overflow;
@@ -157,6 +173,7 @@ class _TranscriptFileLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scope = SessionFileLinkScope.maybeOf(context);
+    final textScaler = inline ? TextScaler.noScaling : null;
     if (scope == null || !scope.linksEnabled) {
       if (scope != null && scope.gate == SessionFileLinkGate.unknown) {
         // First mention to reach the screen raises the one probe this attach
@@ -167,9 +184,10 @@ class _TranscriptFileLink extends StatelessWidget {
         );
       }
       return Text(
-        text,
+        unlinkedText ?? text,
         key: linkKey,
         style: style,
+        textScaler: textScaler,
         maxLines: maxLines,
         overflow: overflow,
       );
@@ -178,13 +196,10 @@ class _TranscriptFileLink extends StatelessWidget {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final base = style ?? const TextStyle();
-    final linkStyle = base.copyWith(
-      color: theme.colorScheme.primary,
-      decoration: TextDecoration.underline,
-      decorationColor: theme.colorScheme.primary,
-    );
-    // The glyph is what distinguishes a path link from a URL link without
-    // relying on colour, and it says which of the two shapes this is.
+    final linkInk = _linkInk(theme);
+    final linkStyle = base.copyWith(color: linkInk);
+    // The glyph is what marks a path link without relying on colour, and it
+    // says which of the two shapes this is.
     final glyphSize = (base.fontSize ?? 12) + 1;
 
     final open = resolveMention ? scope.onFind ?? scope.onOpen : scope.onOpen;
@@ -208,23 +223,25 @@ class _TranscriptFileLink extends StatelessWidget {
       child: Text.rich(
         TextSpan(
           children: [
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 3),
-                child: Icon(
-                  reference.kind == SessionFileReferenceKind.directory
-                      ? Icons.folder_outlined
-                      : Icons.insert_drive_file_outlined,
-                  size: glyphSize,
-                  color: theme.colorScheme.primary,
+            if (showGlyph)
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Icon(
+                    reference.kind == SessionFileReferenceKind.directory
+                        ? Icons.folder_outlined
+                        : Icons.insert_drive_file_outlined,
+                    size: glyphSize,
+                    color: linkInk,
+                  ),
                 ),
               ),
-            ),
             TextSpan(text: text),
           ],
         ),
         style: linkStyle,
+        textScaler: textScaler,
         maxLines: maxLines,
         overflow: overflow ?? TextOverflow.clip,
       ),

@@ -309,7 +309,8 @@ class _PermissionRequestDetailState extends State<_PermissionRequestDetail> {
                 detail,
                 key: const Key('session-permission-full-detail'),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
+                  fontFamily: kMonoFontFamily,
+                  fontFamilyFallback: kMonoFontFallback,
                 ),
               ),
             ),

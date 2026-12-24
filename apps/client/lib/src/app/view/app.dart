@@ -8,6 +8,7 @@ import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/app/router/router.dart';
 import 'package:cosyncing_client/src/app/router/session_routes.dart';
 import 'package:cosyncing_client/src/app/view/system_chrome_follows_theme.dart';
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
@@ -199,17 +200,23 @@ class _AppState extends ConsumerState<App> {
       ),
     );
     setBrowserCloseProtection(enabled: anySessionOpen);
+    final fontFallback = textFontFallback([
+      ?locale,
+      ...WidgetsBinding.instance.platformDispatcher.locales,
+    ]);
     return MaterialApp.router(
       onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
       theme: buildAppTheme(
         kAppPalette.light,
         Brightness.light,
         density: density,
+        fontFallback: fontFallback,
       ),
       darkTheme: buildAppTheme(
         kAppPalette.dark,
         Brightness.dark,
         density: density,
+        fontFallback: fontFallback,
       ),
       themeMode: themeMode,
       // A theme change applies in one frame. The default 200 ms cross-fade

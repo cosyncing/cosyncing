@@ -310,7 +310,7 @@ void main() {
         expect(
           find.byKey(
             const ValueKey(
-              'transcript-file-mention-Server icon picker (/repo/out/phone-icons.png)',
+              'transcript-file-mention-Server icon picker',
             ),
           ),
           findsOneWidget,
@@ -319,7 +319,7 @@ void main() {
         await tester.tap(
           find.byKey(
             const ValueKey(
-              'transcript-file-mention-Try the icon picker (/repo/out/index.html#icons)',
+              'transcript-file-mention-Try the icon picker',
             ),
           ),
         );
