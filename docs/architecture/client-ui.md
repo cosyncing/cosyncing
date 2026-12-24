@@ -333,6 +333,11 @@ While an inline question editor owns the software keyboard, the main composer
 is hidden without discarding its draft; normal prompt entry retains keyboard
 avoidance.
 
+An open question takes the keyboard when no editor or control holds it. Digits
+1–9 pick an option instead of switching sessions, Enter sends a complete
+answer, and Tab reaches each control. It never takes focus from the composer.
+In a typed answer, digits and Enter are text and Ctrl/Cmd+Enter sends.
+
 Updates is reached through General settings. Availability checks show status
 text, while real downloads and installations retain their progress indicators.
 App and server actions name their scope and open a confirmation sheet with

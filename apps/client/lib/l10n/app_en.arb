@@ -1090,6 +1090,14 @@
   "@shortcutSendPrompt": {
     "description": "Description of the platform-specific Ctrl/Cmd+Enter composer shortcut."
   },
+  "shortcutPickQuestionOption": "Pick an option of the open question",
+  "@shortcutPickQuestionOption": {
+    "description": "Description of the digit shortcut that picks an option on a focused question card."
+  },
+  "shortcutSendQuestionAnswer": "Send the answer to the open question",
+  "@shortcutSendQuestionAnswer": {
+    "description": "Description of the Enter shortcut that submits a focused question card."
+  },
   "shortcutSelectAllTransfers": "Select every transfer in view",
   "@shortcutSelectAllTransfers": {
     "description": "Description of the select-all transfers shortcut."

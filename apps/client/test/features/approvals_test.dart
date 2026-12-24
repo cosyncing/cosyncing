@@ -6,6 +6,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/feature/approvals_wire.dart';
@@ -879,6 +880,105 @@ void main() {
           find.byKey(const Key('session-question-recover-$earlier')),
           findsNothing,
         );
+      },
+    );
+    featureTest(
+      'an open question is answered from the keyboard, one card after another, '
+      'and leaves keys typed into a field alone',
+      (f) async {
+        late FakeBroker studio;
+        List<Map<String, Object>> labels(List<String> names) => [
+          for (final name in names) {'label': name},
+        ];
+        final app = await openTranscript(
+          f,
+          [
+            questionRequest('q-keys', [
+              askQuestion(
+                'Which build?',
+                options: labels(['Debug', 'Release']),
+              ),
+              askQuestion(
+                'Which checks?',
+                options: labels(['Lint', 'Test', 'Docs']),
+                multiple: true,
+              ),
+            ]),
+          ],
+          setup: (broker) => studio = broker,
+        );
+        Future<void> press(LogicalKeyboardKey key) async {
+          await f.tester.sendKeyEvent(key);
+          await app.settle();
+        }
+
+        // Nothing was clicked: the open question already has the keyboard.
+        await press(LogicalKeyboardKey.digit2);
+        expect(app.optionChecked('q-keys', 0, 1), isTrue);
+        // Incomplete, so Enter sends nothing.
+        await press(LogicalKeyboardKey.enter);
+        expect(app.decisionsSent(studio), isEmpty);
+        // The next digits answer the next question, which takes several.
+        await press(LogicalKeyboardKey.digit1);
+        await press(LogicalKeyboardKey.numpad3);
+        await press(LogicalKeyboardKey.digit9);
+        expect(app.optionChecked('q-keys', 0, 1), isTrue);
+        expect(app.optionChecked('q-keys', 1, 0), isTrue);
+        expect(app.optionChecked('q-keys', 1, 2), isTrue);
+        await press(LogicalKeyboardKey.enter);
+        expect(app.decisionsSent(studio).single['answers'], [
+          ['Release'],
+          ['Lint', 'Docs'],
+        ]);
+
+        // A question that arrives next takes the keyboard in turn. Tab reaches
+        // the first option, Enter picks it, and Enter again sends it.
+        await app.liveAll(studio, [
+          questionRequest('q-tab', [
+            askQuestion('Continue?', options: labels(['Yes', 'No'])),
+          ]),
+        ]);
+        await press(LogicalKeyboardKey.tab);
+        await press(LogicalKeyboardKey.enter);
+        expect(app.optionChecked('q-tab', 0, 0), isTrue);
+        expect(app.decisionsSent(studio), hasLength(1));
+        await press(LogicalKeyboardKey.enter);
+        expect(app.decisionsSent(studio).last['answers'], [
+          ['Yes'],
+        ]);
+
+        // In a typed answer, digits and Enter belong to the field; Ctrl+Enter
+        // sends.
+        await app.liveAll(studio, [
+          questionRequest('q-typed', [
+            askQuestion('Which one?', options: labels(['A', 'B'])),
+          ]),
+        ]);
+        await app.enterText(
+          app.questionControl('custom', 'q-typed', '-0'),
+          'neither',
+        );
+        await press(LogicalKeyboardKey.digit1);
+        await press(LogicalKeyboardKey.enter);
+        expect(app.optionChecked('q-typed', 0, 0), isFalse);
+        expect(app.decisionsSent(studio), hasLength(2));
+        await f.tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await f.tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await f.tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await app.settle();
+        expect(app.decisionsSent(studio).last['answers'], [
+          ['neither'],
+        ]);
+
+        // A question never takes the keyboard from the composer.
+        await app.type('draft');
+        await app.liveAll(studio, [
+          questionRequest('q-later', [
+            askQuestion('Still there?', options: labels(['Yes'])),
+          ]),
+        ]);
+        await press(LogicalKeyboardKey.digit1);
+        expect(app.optionChecked('q-later', 0, 0), isFalse);
       },
     );
     featureTest(
