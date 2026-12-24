@@ -109,16 +109,33 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final lines = find.descendant(
-      of: _option(0),
-      matching: find.text(label, findRichText: true),
-    );
-    expect(lines, findsNWidgets(2));
-    for (final line in tester.renderObjectList<RenderParagraph>(lines)) {
-      expect(line.maxLines, isNull);
-      expect(line.size.height, greaterThan(line.getMinIntrinsicHeight(9999)));
+    void expectWhole() {
+      final chip = tester.getRect(_option(0));
+      final lines = find.descendant(
+        of: _option(0),
+        matching: find.text(label, findRichText: true),
+      );
+      expect(lines, findsNWidgets(2));
+      for (final line in tester.renderObjectList<RenderParagraph>(lines)) {
+        expect(line.maxLines, isNull);
+        expect(line.size.height, greaterThan(line.getMinIntrinsicHeight(9999)));
+        final bottom = line.localToGlobal(line.size.bottomRight(Offset.zero));
+        expect(chip.contains(bottom), isTrue);
+      }
+      expect(tester.takeException(), isNull);
     }
-    expect(tester.takeException(), isNull);
+
+    expectWhole();
+    // Picked, the tick takes room from the text and stays its own size.
+    await tester.tap(_option(0));
+    await tester.pumpAndSettle();
+    expect(_chip(tester, 0).selected, isTrue);
+    final tick = find.descendant(
+      of: _option(0),
+      matching: find.byIcon(Icons.check),
+    );
+    expect(tester.getSize(tick), const Size.square(16));
+    expectWhole();
   });
 
   for (final nonblocking in [false, true]) {
