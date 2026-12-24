@@ -267,8 +267,8 @@ Fixed mode and per-address proxies continue to apply.
 ## Design system
 
 Feature code uses semantic tokens from `apps/client/lib/src/design` and shared components.
-Theme modules are reviewed public source. Platform adapters stay outside the
-design layer.
+The app ships one theme, with a light and a dark palette in `app_palette.dart`.
+Platform adapters stay outside the design layer.
 
 Appearance mode is System (the default), Light or Dark. The platform's own
 chrome follows the resolved mode, including a forced one: the app root sets the

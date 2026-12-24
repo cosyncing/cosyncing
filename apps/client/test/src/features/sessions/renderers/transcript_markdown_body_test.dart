@@ -1,8 +1,8 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
 // The canonical feature imports below exceed the style line width; keep the
 // stable package paths for boundary-safe package import resolution.
@@ -376,7 +376,7 @@ void main() {
       // Both links are inline widgets with their own paragraph. A selection
       // must reach that paragraph, which paints the highlight beneath the
       // link's text and its (now translucent) code fill.
-      final spec = themeSpecById(kDefaultThemeId);
+      const spec = kAppPalette;
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -430,17 +430,15 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    test('every theme composites its fill over surface to surface2', () {
-      for (final spec in kAppThemes) {
-        for (final tokens in [spec.light, spec.dark]) {
-          final fill = tokens.inlineCodeFill;
-          expect(fill.a, lessThan(1), reason: spec.id);
-          expect(
-            sameColor(Color.alphaBlend(fill, tokens.surface), tokens.surface2),
-            isTrue,
-            reason: '${spec.id}: unselected inline code changed colour',
-          );
-        }
+    test('both modes composite the fill over surface to surface2', () {
+      for (final tokens in [kAppPalette.light, kAppPalette.dark]) {
+        final fill = tokens.inlineCodeFill;
+        expect(fill.a, lessThan(1));
+        expect(
+          sameColor(Color.alphaBlend(fill, tokens.surface), tokens.surface2),
+          isTrue,
+          reason: 'unselected inline code changed colour',
+        );
       }
     });
   });
@@ -556,9 +554,9 @@ Future<ThemeData> _pumpMarkdown(
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 
-  final spec = themeSpecById(kDefaultThemeId);
+  const spec = kAppPalette;
   final theme = buildAppTheme(
-    brightness == Brightness.dark ? spec.dark : spec.light,
+    kAppPalette.of(brightness),
     brightness,
     density: density.visualDensity,
   ).copyWith(platform: platform);

@@ -1,7 +1,7 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_launch.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_launch_controller.dart';
 import 'package:flutter/material.dart';
@@ -112,13 +112,11 @@ Widget _host({
   localizationsDelegates: AppLocalizations.localizationsDelegates,
   supportedLocales: AppLocalizations.supportedLocales,
   theme: buildAppTheme(
-    brightness == Brightness.light
-        ? themeSpecById(kDefaultThemeId).light
-        : themeSpecById(kDefaultThemeId).dark,
+    brightness == Brightness.light ? kAppPalette.light : kAppPalette.dark,
     brightness,
   ),
   darkTheme: buildAppTheme(
-    themeSpecById(kDefaultThemeId).dark,
+    kAppPalette.dark,
     Brightness.dark,
   ),
   themeMode: brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light,

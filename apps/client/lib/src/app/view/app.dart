@@ -8,6 +8,7 @@ import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/app/router/router.dart';
 import 'package:cosyncing_client/src/app/router/session_routes.dart';
 import 'package:cosyncing_client/src/app/view/system_chrome_follows_theme.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
@@ -183,10 +184,8 @@ class _AppState extends ConsumerState<App> {
       ref.read(sessionNotificationTapPayloadProvider.notifier).state = null;
     });
 
-    final themeSelection =
-        ref.watch(themeControllerProvider).valueOrNull ??
-        kFallbackThemeSelection;
-    final spec = themeSelection.spec;
+    final themeMode =
+        ref.watch(themeControllerProvider).valueOrNull ?? kDefaultThemeMode;
     final locale = ref.watch(localeControllerProvider).valueOrNull;
     final uiScale =
         ref.watch(uiScaleControllerProvider).valueOrNull ??
@@ -202,9 +201,17 @@ class _AppState extends ConsumerState<App> {
     setBrowserCloseProtection(enabled: anySessionOpen);
     return MaterialApp.router(
       onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
-      theme: buildAppTheme(spec.light, Brightness.light, density: density),
-      darkTheme: buildAppTheme(spec.dark, Brightness.dark, density: density),
-      themeMode: themeSelection.mode,
+      theme: buildAppTheme(
+        kAppPalette.light,
+        Brightness.light,
+        density: density,
+      ),
+      darkTheme: buildAppTheme(
+        kAppPalette.dark,
+        Brightness.dark,
+        density: density,
+      ),
+      themeMode: themeMode,
       // A theme change applies in one frame. The default 200 ms cross-fade
       // rebuilt every themed widget on every frame of it, retained
       // conversations included, and made switching themes stutter.

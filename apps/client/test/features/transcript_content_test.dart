@@ -3,7 +3,7 @@
 // Long fixture strings and bidi controls are the data under test.
 // ignore_for_file: lines_longer_than_80_chars
 import 'package:broker_contract/broker_contract.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
 import 'package:flutter/material.dart';
@@ -261,7 +261,7 @@ void main() {
     for (final mode in ['light', 'dark']) {
       featureTest('an interruption is red, a continuation or unknown notice is '
           'neutral, compaction is inline ($mode)', (f) async {
-        final spec = themeSpecById(kDefaultThemeId);
+        const spec = kAppPalette;
         final tokens = mode == 'dark' ? spec.dark : spec.light;
         final app = await openTranscript(f, [
           userRow('Go', key: 'u1'),

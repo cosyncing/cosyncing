@@ -1,6 +1,6 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
@@ -154,7 +154,7 @@ void main() {
     required Locale locale,
     required Brightness brightness,
   }) {
-    final spec = themeSpecById(kDefaultThemeId);
+    const spec = kAppPalette;
     return ProviderScope(
       overrides: [
         // The empty state is the surface's, not the pane's, and the surface
@@ -191,7 +191,7 @@ void main() {
     tester,
   ) async {
     addTearDown(tester.view.reset);
-    final spec = themeSpecById(kDefaultThemeId);
+    const spec = kAppPalette;
     for (final state in filePaneGoldenStates) {
       for (final locale in const [Locale('en'), Locale('zh')]) {
         for (final brightness in Brightness.values) {

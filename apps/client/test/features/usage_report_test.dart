@@ -10,12 +10,11 @@
 // Time is pinned (`usageNowProvider`): 2026-09-02, a Wednesday.
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
 import 'package:cosyncing_client/src/features/schedules/platform/device_time_zone.dart';
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
-import 'package:cosyncing_client/src/features/settings/controller/theme_controller.dart';
 import 'package:cosyncing_client/src/features/usage/data/server_usage_provider.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_export_service.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
@@ -1026,7 +1025,6 @@ void main() {
     }
 
     const range = '2026-08-01-2026-08-31';
-    final theme = themeSpecById(kDefaultThemeId).id;
     // The section states the boundary before either button, captions each tier
     // and thumbnail, and carries no file-count footnote.
     await app.reveal(key('usage-report-share'));
@@ -1052,13 +1050,13 @@ void main() {
     // One press of the overview button writes its two cards in the app's theme.
     await press('usage-export-overview');
     expect(written.keys.toList(), [
-      '/exports/pictures/cosyncing-usage-$range-overview-$theme-light.png',
-      '/exports/pictures/cosyncing-usage-$range-overview-$theme-dark.png',
+      '/exports/pictures/cosyncing-usage-$range-overview-light.png',
+      '/exports/pictures/cosyncing-usage-$range-overview-dark.png',
     ]);
     expect(
       find.text(
-        'Saved cosyncing-usage-$range-overview-$theme-light.png and '
-        'cosyncing-usage-$range-overview-$theme-dark.png',
+        'Saved cosyncing-usage-$range-overview-light.png and '
+        'cosyncing-usage-$range-overview-dark.png',
       ),
       findsOneWidget,
     );
@@ -1080,27 +1078,14 @@ void main() {
       hasLength(2),
     );
 
-    // The names follow the theme the cards wear.
-    await app.container
-        .read(themeControllerProvider.notifier)
-        .selectTheme('graphite-minimalist');
-    await app.settle();
-    // All four previews wear the selected theme, not the default.
-    final graphite = themeSpecById('graphite-minimalist');
+    // The previews show both modes whatever the app is set to.
     expect(
       app.tester
           .elementList(find.byType(UsageExportCard))
           .map((element) => element.tokens.canvas)
           .toSet(),
-      {graphite.light.canvas, graphite.dark.canvas},
+      {kAppPalette.light.canvas, kAppPalette.dark.canvas},
     );
-    written.clear();
-    await press('usage-export-projectDetail');
-    expect(
-      written.keys,
-      everyElement(contains('-projects-graphite-minimalist-')),
-    );
-    expect(written, hasLength(2));
 
     expect(key('usage-export-csv'), findsNothing);
     expect(key('usage-source-catalog'), findsNothing);

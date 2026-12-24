@@ -1,6 +1,6 @@
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,7 +34,7 @@ void main() {
         ..devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final tokens = themeSpecById(kDefaultThemeId);
+      final tokens = kAppPalette;
       final touch = variant.width < 1000;
       final theme =
           buildAppTheme(

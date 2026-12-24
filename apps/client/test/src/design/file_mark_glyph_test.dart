@@ -1,17 +1,17 @@
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _host(Widget child) => MaterialApp(
-  theme: ThemeData(extensions: [themeSpecById(kDefaultThemeId).light]),
+  theme: ThemeData(extensions: [kAppPalette.light]),
   home: Scaffold(body: Center(child: child)),
 );
 
 void main() {
   group('FileMarkGlyph', () {
     testWidgets('sizes every call site from one page ratio', (tester) async {
-      final tokens = themeSpecById(kDefaultThemeId).light;
+      final tokens = kAppPalette.light;
       // The three sizes the design calls for: tab, header, state panel.
       for (final height in <double>[11, 13, 31]) {
         await tester.pumpWidget(
@@ -32,28 +32,26 @@ void main() {
     });
 
     testWidgets('paints in both brightnesses without overflow', (tester) async {
-      for (final spec in kAppThemes) {
-        for (final tokens in [spec.light, spec.dark]) {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: ThemeData(extensions: [tokens]),
-              home: Scaffold(
-                body: Center(
-                  child: FileMarkGlyph(
-                    color: tokens.textSecondary,
-                    foldColor: tokens.surface2,
-                  ),
+      for (final tokens in [kAppPalette.light, kAppPalette.dark]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: [tokens]),
+            home: Scaffold(
+              body: Center(
+                child: FileMarkGlyph(
+                  color: tokens.textSecondary,
+                  foldColor: tokens.surface2,
                 ),
               ),
             ),
-          );
-          expect(tester.takeException(), isNull, reason: spec.id);
-        }
+          ),
+        );
+        expect(tester.takeException(), isNull);
       }
     });
 
     testWidgets('holds no ticker', (tester) async {
-      final tokens = themeSpecById(kDefaultThemeId).light;
+      final tokens = kAppPalette.light;
       await tester.pumpWidget(
         _host(
           FileMarkGlyph(

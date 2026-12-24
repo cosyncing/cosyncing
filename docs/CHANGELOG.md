@@ -11,6 +11,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Removed
+
+- The theme picker. The app now has one theme, Flat White Minimalist, in light
+  and dark. **Appearance mode** still chooses System, Light or Dark, and a
+  theme saved by an earlier version is ignored.
+
 ## 0.13.1 — 2026-12-22
 
 ### Added

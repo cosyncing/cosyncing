@@ -3,8 +3,8 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
@@ -120,7 +120,7 @@ Widget _subject(
   Brightness brightness = Brightness.light,
   List<WireEvent> before = const [],
 }) {
-  final spec = themeSpecById(kDefaultThemeId);
+  const spec = kAppPalette;
   return RepaintBoundary(
     key: _captureKey,
     child: buildSessionDetailTestPage(

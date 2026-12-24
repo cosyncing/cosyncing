@@ -1,5 +1,5 @@
 import 'package:broker_contract/broker_contract.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/sessions/sessions.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -138,7 +138,7 @@ void main() {
       final touchTheme = ThemeData(
         platform: TargetPlatform.android,
         useMaterial3: false,
-        extensions: [themeSpecById(kDefaultThemeId).light],
+        extensions: [kAppPalette.light],
       );
       await tester.pumpWidget(
         buildSessionDetailTestPage(
@@ -272,7 +272,7 @@ void main() {
     final androidTheme = ThemeData(
       platform: TargetPlatform.android,
       useMaterial3: false,
-      extensions: [themeSpecById(kDefaultThemeId).light],
+      extensions: [kAppPalette.light],
     );
     await tester.pumpWidget(
       buildSessionDetailTestPage(

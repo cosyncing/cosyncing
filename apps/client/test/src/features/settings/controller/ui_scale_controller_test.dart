@@ -46,14 +46,6 @@ class _InMemoryUiPreferencesStore implements UiPreferencesStore {
   final Map<String, String> values = <String, String>{};
 
   @override
-  Future<String?> getThemeId() async => values[uiThemeIdSettingKey];
-
-  @override
-  Future<void> setThemeId(String themeId) async {
-    values[uiThemeIdSettingKey] = themeId;
-  }
-
-  @override
   Future<String?> getThemeMode() async => values[uiThemeModeSettingKey];
 
   @override

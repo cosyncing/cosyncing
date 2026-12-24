@@ -1,5 +1,5 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/settings/data/ui_preferences_store.dart';
 import 'package:cosyncing_client/src/features/settings/view/general_settings_page.dart';
 import 'package:cosyncing_client/src/features/voice/data/read_aloud_preferences_store.dart';
@@ -44,9 +44,9 @@ void main() {
         brightness: brightness,
         extensions: [
           if (brightness == Brightness.dark)
-            themeSpecById(kDefaultThemeId).dark
+            kAppPalette.dark
           else
-            themeSpecById(kDefaultThemeId).light,
+            kAppPalette.light,
         ],
       ),
       home: MediaQuery(
@@ -179,14 +179,6 @@ void main() {
 
 class _InMemoryUiPreferencesStore implements UiPreferencesStore {
   final Map<String, String> values = <String, String>{};
-
-  @override
-  Future<String?> getThemeId() async => values[uiThemeIdSettingKey];
-
-  @override
-  Future<void> setThemeId(String themeId) async {
-    values[uiThemeIdSettingKey] = themeId;
-  }
 
   @override
   Future<String?> getThemeMode() async => values[uiThemeModeSettingKey];

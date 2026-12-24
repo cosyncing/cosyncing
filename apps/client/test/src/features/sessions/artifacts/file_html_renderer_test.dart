@@ -1,5 +1,5 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_html_renderer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_html_view.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
@@ -28,7 +28,7 @@ Widget _host(
   SessionFilePreview preview, {
   Future<bool> Function()? onOpenExternally,
 }) {
-  final spec = themeSpecById(kDefaultThemeId);
+  const spec = kAppPalette;
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,

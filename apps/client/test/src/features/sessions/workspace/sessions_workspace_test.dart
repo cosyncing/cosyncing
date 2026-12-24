@@ -6,9 +6,9 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:broker_client/broker_client.dart';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_inbox_controller.dart';
 import 'package:cosyncing_client/src/features/attention/model/attention_inbox.dart';
@@ -180,9 +180,7 @@ void main() {
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         theme: buildAppTheme(
-          brightness == Brightness.light
-              ? themeSpecById(kDefaultThemeId).light
-              : themeSpecById(kDefaultThemeId).dark,
+          brightness == Brightness.light ? kAppPalette.light : kAppPalette.dark,
           brightness,
         ),
         builder: (context, child) => MediaQuery(

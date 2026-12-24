@@ -1,6 +1,6 @@
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,9 +13,7 @@ Widget _host(
 }) {
   return MaterialApp(
     theme: buildAppTheme(
-      brightness == Brightness.light
-          ? themeSpecById(kDefaultThemeId).light
-          : themeSpecById(kDefaultThemeId).dark,
+      brightness == Brightness.light ? kAppPalette.light : kAppPalette.dark,
       brightness,
     ).copyWith(platform: platform),
     builder: (context, child) => MediaQuery(
@@ -234,7 +232,7 @@ void main() {
           matching: find.byType(Card),
         ),
       );
-      final tokens = themeSpecById(kDefaultThemeId).light;
+      final tokens = kAppPalette.light;
       expect(card.margin, const EdgeInsets.fromLTRB(8, 8, 8, 0));
       expect(
         (card.shape! as RoundedRectangleBorder).borderRadius,
@@ -274,7 +272,7 @@ void main() {
             matching: find.byType(Card),
           ),
         );
-        final tokens = themeSpecById(kDefaultThemeId).dark;
+        final tokens = kAppPalette.dark;
         expect(
           card.color,
           tone == TranscriptBoxTone.error
@@ -320,7 +318,7 @@ void main() {
         ),
       );
       final decoration = container.decoration! as BoxDecoration;
-      final tokens = themeSpecById(kDefaultThemeId).dark;
+      final tokens = kAppPalette.dark;
       expect(decoration.color, tokens.surface2);
       expect(
         decoration.borderRadius,

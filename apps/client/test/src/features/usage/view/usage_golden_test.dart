@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_export_service.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_period.dart';
@@ -55,7 +55,7 @@ void main() {
     required Brightness brightness,
     Map<String, dynamic>? data,
   }) {
-    final spec = themeSpecById(kDefaultThemeId);
+    const spec = kAppPalette;
     final tokens = brightness == Brightness.dark ? spec.dark : spec.light;
     return ProviderScope(
       overrides: [

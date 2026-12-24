@@ -4,8 +4,8 @@
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/soft_minimalist_theme.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
 // The canonical renderer imports keep their stable package paths for
 // boundary-safe package import resolution.
@@ -174,8 +174,8 @@ Future<void> _pumpTool(
   Locale locale = const Locale('en'),
 }) async {
   final tokens = brightness == Brightness.light
-      ? softMinimalistTheme.light
-      : softMinimalistTheme.dark;
+      ? kAppPalette.light
+      : kAppPalette.dark;
   final entry = ToolTranscriptDisplayEntry(
     call: call,
     result: result,
