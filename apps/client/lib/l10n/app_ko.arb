@@ -273,6 +273,8 @@
   "shortcutSafariGap": "Safari는 Cmd+Opt+W를 자체 탭에 사용하므로 그곳에서는 이 단축키가 동작하지 않습니다. 다른 브라우저에서는 문제없습니다.",
   "shortcutFocusComposer": "입력창에 포커스합니다",
   "shortcutSendPrompt": "메시지를 보냅니다",
+  "shortcutPickQuestionOption": "열린 질문의 선택지 고르기",
+  "shortcutSendQuestionAnswer": "열린 질문에 답변 보내기",
   "shortcutSelectAllTransfers": "보이는 모든 전송을 선택합니다",
   "shortcutInvertTransferSelection": "보이는 항목의 선택을 반전합니다",
   "shortcutClearTransferSearch": "검색창을 지웁니다. 검색창이 이미 비어 있으면 선택을 해제합니다",
