@@ -257,13 +257,6 @@ class _AppState extends ConsumerState<App> {
             expectedProfile: entry.profile,
           );
       _router.go(destination);
-      unawaited(
-        ref
-            .read(attentionInboxActionsProvider)
-            .acknowledge(entry)
-            // Read here already; the mutation drain retries the post.
-            .catchError((Object _) {}),
-      );
     });
   }
 
