@@ -18,6 +18,7 @@ export const ATTENTION_NOTIFICATION_TYPES = [
   'server_problem',
   'runtime_update',
   'usage_quota',
+  'usage_milestone',
 ] as const;
 
 export type AttentionNotificationType = (typeof ATTENTION_NOTIFICATION_TYPES)[number];
@@ -53,6 +54,7 @@ export function attentionNotificationType(event: Pick<AttentionEvent, 'kind' | '
       return event.severity === 'action-required' ? 'server_problem' : undefined;
     case 'runtime-update-ready': return 'runtime_update';
     case 'usage-threshold': return 'usage_quota';
+    case 'usage-milestone': return 'usage_milestone';
     default: return undefined;
   }
 }
