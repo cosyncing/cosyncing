@@ -220,31 +220,96 @@ class _TranscriptFileLink extends StatelessWidget {
               : () => scope.onOpen(reference.parent),
         ),
       ),
-      child: Text.rich(
-        TextSpan(
-          children: [
-            if (showGlyph)
-              WidgetSpan(
-                alignment: PlaceholderAlignment.middle,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: Icon(
-                    reference.kind == SessionFileReferenceKind.directory
-                        ? Icons.folder_outlined
-                        : Icons.insert_drive_file_outlined,
-                    size: glyphSize,
-                    color: linkInk,
-                  ),
-                ),
-              ),
-            TextSpan(text: text),
-          ],
-        ),
+      child: _TranscriptLinkLabel(
+        text: text,
         style: linkStyle,
+        glyph: !showGlyph
+            ? null
+            : reference.kind == SessionFileReferenceKind.directory
+            ? Icons.folder_outlined
+            : Icons.insert_drive_file_outlined,
+        glyphSize: glyphSize,
+        glyphLeads: true,
         textScaler: textScaler,
         maxLines: maxLines,
         overflow: overflow ?? TextOverflow.clip,
       ),
+    );
+  }
+}
+
+/// A link's text with its glyph before or after it.
+///
+/// The glyph stays the same widget for as long as it looks the same. A new one
+/// on every rebuild would make the text count as changed, and changed text
+/// leaves and rejoins the selection around it: with a selection reaching into
+/// a reply that is still streaming, that threw.
+class _TranscriptLinkLabel extends StatefulWidget {
+  const _TranscriptLinkLabel({
+    required this.text,
+    required this.style,
+    required this.glyph,
+    required this.glyphSize,
+    required this.glyphLeads,
+    this.textScaler,
+    this.maxLines,
+    this.overflow,
+  });
+
+  final String text;
+  final TextStyle style;
+
+  /// Null draws the text alone.
+  final IconData? glyph;
+  final double glyphSize;
+
+  /// Whether the glyph comes before the text rather than after it.
+  final bool glyphLeads;
+  final TextScaler? textScaler;
+  final int? maxLines;
+  final TextOverflow? overflow;
+
+  @override
+  State<_TranscriptLinkLabel> createState() => _TranscriptLinkLabelState();
+}
+
+class _TranscriptLinkLabelState extends State<_TranscriptLinkLabel> {
+  late InlineSpan? _glyph = _buildGlyph();
+
+  InlineSpan? _buildGlyph() {
+    final glyph = widget.glyph;
+    if (glyph == null) return null;
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: Padding(
+        padding: EdgeInsets.only(right: widget.glyphLeads ? 4 : 0),
+        child: Icon(glyph, size: widget.glyphSize, color: widget.style.color),
+      ),
+    );
+  }
+
+  @override
+  void didUpdateWidget(_TranscriptLinkLabel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.glyph != widget.glyph ||
+        oldWidget.glyphSize != widget.glyphSize ||
+        oldWidget.glyphLeads != widget.glyphLeads ||
+        oldWidget.style.color != widget.style.color) {
+      _glyph = _buildGlyph();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = TextSpan(text: widget.text);
+    return Text.rich(
+      TextSpan(
+        children: widget.glyphLeads ? [?_glyph, label] : [label, ?_glyph],
+      ),
+      style: widget.style,
+      textScaler: widget.textScaler,
+      maxLines: widget.maxLines,
+      overflow: widget.overflow,
     );
   }
 }

@@ -165,7 +165,19 @@ class _MarkdownBodyState extends State<_MarkdownBody>
       (identical(theme, previous) ||
           (theme.colorScheme == previous.colorScheme &&
               theme.textTheme.bodyMedium == previous.textTheme.bodyMedium &&
-              theme.textTheme.titleSmall == previous.textTheme.titleSmall));
+              theme.textTheme.titleSmall == previous.textTheme.titleSmall &&
+              _markdownInks(theme) == _markdownInks(previous)));
+
+  /// The app's own colors the body draws with.
+  static (Color?, Color?, Color?, Color?) _markdownInks(ThemeData theme) {
+    final tokens = theme.extension<AppTokens>();
+    return (
+      tokens?.linkInk,
+      tokens?.markdownHeading,
+      tokens?.markdownMarker,
+      tokens?.inlineCodeFill,
+    );
+  }
 }
 
 /// The block and inline builders every markdown surface shares, so the
@@ -649,22 +661,12 @@ class _TranscriptLink extends StatelessWidget {
       ).transcriptWebLinkSemantics(uri.toString()),
       tooltip: uri.toString(),
       onActivate: () => transcriptLinkOpener?.call(uri),
-      child: Text.rich(
-        TextSpan(
-          text: text,
-          children: [
-            if (showGlyph)
-              WidgetSpan(
-                alignment: PlaceholderAlignment.middle,
-                child: Icon(
-                  Icons.arrow_outward,
-                  size: style.fontSize ?? 14,
-                  color: style.color,
-                ),
-              ),
-          ],
-        ),
+      child: _TranscriptLinkLabel(
+        text: text,
         style: style,
+        glyph: showGlyph ? Icons.arrow_outward : null,
+        glyphSize: style.fontSize ?? 14,
+        glyphLeads: false,
         textScaler: TextScaler.noScaling,
       ),
     );
