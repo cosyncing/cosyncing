@@ -121,6 +121,15 @@ enum AttentionNotificationType {
     defaultEnabled: false,
     defaultSound: false,
     urgent: false,
+  ),
+
+  /// A day's token use passed a milestone.
+  usageMilestone(
+    'usage_milestone',
+    AttentionNotificationFamily.server,
+    defaultEnabled: true,
+    defaultSound: false,
+    urgent: false,
   );
 
   const AttentionNotificationType(
@@ -202,6 +211,7 @@ AttentionNotificationType? _localNotificationTypeOf(AttentionEvent event) {
       AttentionNotificationType.serverProblem,
     'runtime-update-ready' => AttentionNotificationType.runtimeUpdate,
     'usage-threshold' => AttentionNotificationType.usageQuota,
+    'usage-milestone' => AttentionNotificationType.usageMilestone,
     _ => null,
   };
 }
@@ -288,6 +298,8 @@ String attentionNotificationTitle(
   AttentionNotificationType.runtimeUpdate =>
     l10n.notificationTypeTitleRuntimeUpdate,
   AttentionNotificationType.usageQuota => l10n.notificationTypeTitleUsageQuota,
+  AttentionNotificationType.usageMilestone =>
+    l10n.notificationTypeTitleUsageMilestone,
 };
 
 /// Settings and Android channel name for [type].
@@ -314,6 +326,8 @@ String attentionNotificationTypeName(
   AttentionNotificationType.runtimeUpdate =>
     l10n.notificationTypeNameRuntimeUpdates,
   AttentionNotificationType.usageQuota => l10n.notificationTypeNameUsageQuota,
+  AttentionNotificationType.usageMilestone =>
+    l10n.notificationTypeNameUsageMilestone,
 };
 
 /// Settings and Android channel description for [type].
@@ -343,6 +357,8 @@ String attentionNotificationTypeDescription(
     l10n.notificationTypeDescriptionRuntimeUpdates,
   AttentionNotificationType.usageQuota =>
     l10n.notificationTypeDescriptionUsageQuota,
+  AttentionNotificationType.usageMilestone =>
+    l10n.notificationTypeDescriptionUsageMilestone,
 };
 
 /// Settings and Android channel-group name for [family].

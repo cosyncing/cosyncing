@@ -269,6 +269,7 @@ import {
 } from '../installation/tokdash-quota.ts';
 import {
   checkTokdashReportWindow,
+  fetchTokdashDayTokens,
   fetchTokdashVersion,
   isTokdashReportDate,
   tokdashRecapUrl,
@@ -276,6 +277,8 @@ import {
   TokdashReportCache,
 } from '../installation/tokdash-report.ts';
 import { TokdashReportService } from '../installation/tokdash-report-service.ts';
+import { brokerLocalToday } from '../installation/tokdash-report-store.ts';
+import { expireQuotaWarnings, reconcileDailyTokenMilestone, reconcileQuotaWarnings } from '../attention/usage-attention.ts';
 import { AttentionReminderScheduler } from '../attention/attention-reminder-scheduler.ts';
 import {
   isValidTimeZone,
@@ -2005,39 +2008,22 @@ const tokdashReportService = new TokdashReportService({
 });
 async function reconcileTokdashQuota(): Promise<void> {
   const optedIn = getQuotaWarningsEnabled();
-  let lifecycle;
   try {
     const state = optedIn ? await fetchTokdashQuota(TOKDASH_URL) : undefined;
-    lifecycle = tokdashQuotaEvaluator.evaluate(state, { optedIn });
+    // Durable rows are reconciled too: a restart begins with an empty evaluator.
+    await reconcileQuotaWarnings(attentionService, tokdashQuotaEvaluator.evaluate(state, { optedIn }).active, state);
   } catch (error) {
-    lifecycle = tokdashQuotaEvaluator.evaluate(undefined, { optedIn });
+    // No reading says nothing about the limits. Resolving here made every short outage raise the
+    // same warnings again.
+    await expireQuotaWarnings(attentionService);
     console.warn(`${LOG_PREFIX} Tokdash quota snapshot unavailable: ${error instanceof Error ? error.message : String(error)}`);
   }
-
-  const activeKeys = new Set(lifecycle.active.map((warning) => `usage-threshold:${warning.id}`));
-  for (const warning of lifecycle.active) {
-    await attentionService.upsertEvent({
-      dedupeKey: `usage-threshold:${warning.id}`,
-      kind: 'usage-threshold',
-      state: 'active',
-      severity: 'maintenance',
-      title: 'Quota running low',
-      summary: warning.estimated
-        ? 'A 5-hour or weekly quota is low (estimated from local data).'
-        : 'A 5-hour or weekly quota is low.',
-      action: { kind: 'open-quota-settings' },
-      presentationRevision: 1,
-      presentationStage: 'immediate',
-    });
-  }
-  for (const warning of lifecycle.resolved) {
-    await attentionService.resolveByDedupeKey(`usage-threshold:${warning.id}`);
-  }
-  // A broker restart or opt-out starts with an empty in-memory evaluator; reconcile durable rows too.
-  for (const event of attentionService.store.listActive()) {
-    if (event.kind === 'usage-threshold' && !activeKeys.has(event.dedupeKey)) {
-      await attentionService.resolveByDedupeKey(event.dedupeKey);
-    }
+  if (!optedIn) return;
+  try {
+    const day = brokerLocalToday();
+    await reconcileDailyTokenMilestone(attentionService, day, await fetchTokdashDayTokens(TOKDASH_URL, day));
+  } catch (error) {
+    console.warn(`${LOG_PREFIX} Tokdash daily usage unavailable: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

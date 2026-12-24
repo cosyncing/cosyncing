@@ -261,6 +261,20 @@
       "collapseKey": "usage-threshold:claude:5h:80"
     },
     {
+      "name": "a daily token milestone",
+      "event": {
+        "id": "evt-20",
+        "kind": "usage-milestone",
+        "severity": "informational",
+        "dedupeKey": "usage-milestone:2026-12-24:500000000",
+        "action": {
+          "kind": "open-usage-report"
+        }
+      },
+      "notificationType": "usage_milestone",
+      "collapseKey": "usage-milestone:2026-12-24:500000000"
+    },
+    {
       "name": "sync degraded is no longer a notification",
       "event": {
         "id": "evt-18",

@@ -20,6 +20,7 @@ const Set<String> knownAttentionEventKinds = <String>{
   'device-paired',
   'security-alert',
   'usage-threshold',
+  'usage-milestone',
   'broker-health',
   'scheduled-send',
   'scheduled-send-failed',
@@ -33,6 +34,7 @@ const Set<String> knownAttentionActionKinds = <String>{
   'open-runtime-settings',
   'open-attention-inbox',
   'open-quota-settings',
+  'open-usage-report',
   'open-broker-health',
 };
 
@@ -87,6 +89,9 @@ class AttentionEventAction {
 
   /// `kind == 'open-quota-settings'`.
   bool get isOpenQuotaSettings => kind == 'open-quota-settings';
+
+  /// `kind == 'open-usage-report'`.
+  bool get isOpenUsageReport => kind == 'open-usage-report';
 
   /// `kind == 'open-broker-health'`.
   bool get isOpenBrokerHealth => kind == 'open-broker-health';
@@ -281,6 +286,9 @@ class AttentionEvent {
 
   /// `kind == 'usage-threshold'`.
   bool get isUsageThreshold => kind == 'usage-threshold';
+
+  /// `kind == 'usage-milestone'`.
+  bool get isUsageMilestone => kind == 'usage-milestone';
 
   /// `kind == 'broker-health'`.
   bool get isBrokerHealth => kind == 'broker-health';

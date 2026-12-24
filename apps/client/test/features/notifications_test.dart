@@ -433,12 +433,7 @@ void main() {
         // alone when it answers, while this server hears about its own.
         lab.reachable = false;
         expect(app.rowUnread(paired['id']!), isTrue);
-        await app.tap(
-          find.descendant(
-            of: app.inboxRow(paired['id']!),
-            matching: find.text('Mark read'),
-          ),
-        );
+        await app.tapKey("attention-mark-read-${paired['id']}");
         expect(app.rowUnread(paired['id']!), isFalse);
         // The row stays where it was and says its read waits for its server.
         await app.waitFor(find.text(en.attentionSavedLocallySyncPending));
@@ -574,6 +569,30 @@ void main() {
               lab.socketsFor('s2').isNotEmpty,
           reason: 'the second try switches and opens the session',
         );
+
+        // Reading a completion takes its row out of the unread section while
+        // it is being opened. The first press opens it all the same, and so
+        // does a tap on the row's text, even with the server slow to hear of
+        // the read.
+        for (final (sessionId, tapText) in [('s1', false), ('s3', true)]) {
+          final done = desk.publish(
+            sessionId: sessionId,
+            sessionTitle: 'Finished $sessionId',
+          );
+          await app.openInbox();
+          await app.waitFor(app.inboxRow(done['id']!));
+          await app.tap(
+            tapText
+                ? find.text('Finished $sessionId')
+                : find.byKey(Key("attention-open-${done['id']}")),
+          );
+          await app.pumpUntil(
+            () =>
+                app.activeServer?.id == studio.baseUri.toString() &&
+                studio.socketsFor(sessionId).isNotEmpty,
+            reason: 'Review opens $sessionId on its own server',
+          );
+        }
       },
     );
   });
@@ -661,12 +680,7 @@ void main() {
         await app.openInbox();
         await app.waitFor(app.inboxRow(paired['id']!));
 
-        await app.tap(
-          find.descendant(
-            of: app.inboxRow(paired['id']!),
-            matching: find.text('Mark read'),
-          ),
-        );
+        await app.tapKey("attention-mark-read-${paired['id']}");
         await app.pumpUntil(
           () => desk.acknowledged.contains(paired['id']),
           reason: 'the read reaches the broker without waiting for the drain',

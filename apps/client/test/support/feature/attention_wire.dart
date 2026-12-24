@@ -296,10 +296,8 @@ extension NotificationsDriver on AppDriver {
 
   /// Whether the inbox row of [id] offers Mark read (the event is unread
   /// activity).
-  bool rowUnread(Object id) => find
-      .descendant(of: inboxRow(id), matching: find.text('Mark read'))
-      .evaluate()
-      .isNotEmpty;
+  bool rowUnread(Object id) =>
+      find.byKey(Key('attention-mark-read-$id')).evaluate().isNotEmpty;
 
   /// Dismisses [id] from its inbox row.
   Future<void> dismissRow(Object id) => tapKey('attention-dismiss-$id');
