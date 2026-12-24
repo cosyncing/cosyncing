@@ -28,6 +28,21 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- Installing again, or pairing a device again, no longer adds another copy of a
+  server you already saved. Copies from earlier installs are joined the next
+  time the app starts or you open Settings → Servers, keeping the name, icon,
+  drafts and open sessions.
+- An address belongs to one saved server. If a different server now answers
+  there, the address moves to the one you pair with.
+- One server saved at several addresses becomes one entry with all of them. A
+  new address joins the server you already have, even while its old address
+  cannot be reached.
+- Pairing with `cosy pair --broker-url` now also lists that address among the
+  server's advertised addresses, so the app can verify the server there. Before,
+  you had to add it by hand. An address paired before this update is listed the
+  next time you pair with it.
+- A newly paired server is named after its address instead of a random
+  `broker_…` label.
 - Review on an unread completion, and a tap on a row's text, now open the
   session. Opening a quota or health notice switches to its server first.
 - The same low limit no longer alternates between two notifications, and a short

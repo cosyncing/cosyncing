@@ -94,6 +94,8 @@ interface PairingOffer {
   brokerPeerId: string;
   brokerPeerToken: string;
   qr: string;
+  /** The address the owner named for the device, as an origin. */
+  brokerUrl?: string;
   createdAt: number;
   expiresAt: number;
   acceptedPeerId?: string;
@@ -243,6 +245,7 @@ export class TransportPairingRegistry {
       brokerPeerId,
       brokerPeerToken,
       qr,
+      ...(brokerUrl ? { brokerUrl } : {}),
       createdAt: this.now(),
       expiresAt,
     });
@@ -268,6 +271,11 @@ export class TransportPairingRegistry {
       return { state: 'expired', expiresAt };
     }
     return { state: 'pending', expiresAt };
+  }
+
+  /** The address the owner named in this offer, if any. */
+  offeredBrokerUrl(pairingId: string): string | undefined {
+    return this.offers.get(pairingId)?.brokerUrl;
   }
 
   accept(pairingId: string, rawInput: unknown): {

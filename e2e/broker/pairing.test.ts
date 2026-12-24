@@ -14,7 +14,7 @@
  * starting, and one that stops answering. Their request ledgers show what the
  * command asked, and in particular that it never minted an offer twice.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   mkdirSync,
@@ -352,6 +352,56 @@ describe('offers', () => {
       rmSync(attentionPath, { recursive: true, force: true });
       renameSync(aside, attentionPath);
     }
+  });
+
+  describe('the address the owner names', () => {
+    const brokerUrl = 'https://tunnel.example.test';
+    const configuration = async (): Promise<any> => {
+      const current = await owner.get('/api/connection/configuration');
+      expect(current.status).toBe(200);
+      return current.body;
+    };
+    const provenThere = async (): Promise<number> => (await owner.as({ kind: 'none' }).post(
+      '/api/connection/identity-proof',
+      { nonce: randomBytes(32).toString('base64url'), origin: brokerUrl },
+    )).status;
+    let before: any;
+
+    beforeEach(async () => { before = await configuration(); });
+    afterEach(async () => {
+      const { generation } = await configuration();
+      expect((await owner.post('/api/connection/configuration', { ...before, generation })).status).toBe(200);
+    });
+
+    test('is one the server vouches for once a device has paired with it, also after a restart', async () => {
+      await createOffer(owner, { brokerUrl });
+      await pairDevice(owner, { peerId: 'phone-no-address' });
+      expect(await configuration(), 'an unused offer and one with no address change nothing').toEqual(before);
+      expect(await provenThere()).toBe(403);
+
+      await pairDevice(owner, { peerId: 'phone-tunnel', brokerUrl: `${brokerUrl}/` });
+      expect(await provenThere()).toBe(200);
+      const listed = await configuration();
+      expect(listed).toEqual({
+        ...before,
+        generation: before.generation + 1,
+        advertisedOrigins: [...before.advertisedOrigins, brokerUrl],
+      });
+
+      await pairDevice(owner, { peerId: 'phone-tunnel-again', brokerUrl });
+      expect(await configuration(), 'an address is listed once').toEqual(listed);
+      await broker.restart();
+      expect(await provenThere()).toBe(200);
+    });
+
+    test('is left out of a full list, and the pairing still stands', async () => {
+      const full = Array.from({ length: 64 }, (_, index) => `https://address-${index}.example.test`);
+      const filled = await owner.post('/api/connection/configuration', { ...before, advertisedOrigins: full });
+      expect(filled.status).toBe(200);
+      const device = await pairDevice(owner, { peerId: 'phone-full-list', brokerUrl });
+      expect((await owner.as({ kind: 'peer', peerToken: device.peerToken }).get('/api/sessions')).status).toBe(200);
+      expect((await configuration()).advertisedOrigins).toEqual(full);
+    });
   });
 });
 

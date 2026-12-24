@@ -112,6 +112,18 @@ export class ServerRoutes {
     this.config = next;
     return this.configuration();
   }
+  /**
+   * Adds an address the owner named for a device, so that the device can verify
+   * this server there. Throws when it cannot be listed or saved.
+   */
+  advertise(input: string): void {
+    const origin = canonicalRouteOrigin(input);
+    if (this.config.advertisedOrigins.includes(origin)) return;
+    this.configure({
+      ...this.config,
+      advertisedOrigins: [...this.config.advertisedOrigins, origin],
+    });
+  }
   private origins(input: unknown): string[] {
     if (!Array.isArray(input) || input.length > 64)
       throw new Error('At most 64 explicit origins are allowed');

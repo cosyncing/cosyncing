@@ -30,10 +30,12 @@ loopback URL; it does not change the broker listener.
 ## Pairing locators
 
 A pairing offer may include a client-reachable Broker URL, such as
-`https://cosy.example.com`. That URL is a one-time locator for the client. It is
-not automatically stored as broker configuration, reused for later offers, or
-treated as a lifecycle-owned endpoint. Separately, an owner can explicitly
-advertise approved origins for signed address verification. This allowlist does
+`https://cosy.example.com`. It is a locator for the client: it is not reused for
+later offers or treated as a lifecycle-owned endpoint. Once a device accepts the
+offer, the broker adds the origin to its advertised origins, the allowlist for
+signed address verification, so the device can verify the server there. Only the
+owner can create an offer, so the owner has named the address. An offer that is
+never accepted adds nothing. The owner can also edit this allowlist, which does
 not create or operate those routes. Browser-client origins have their own
 allowlist and do not inherit trust from an advertised broker origin. That list
 only grants cross-origin browser access (CORS) to a web client loaded from

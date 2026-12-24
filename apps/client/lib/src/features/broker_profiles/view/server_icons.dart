@@ -26,11 +26,6 @@ const List<StrokeGlyph> _icons = [
   StrokeGlyph.board,
 ];
 
-// An address is a route, not a display preference owner.
-String _key(BrokerProfile profile) =>
-    'workspace.serverIcon.v1:${Uri.encodeComponent(profile.id)}@'
-    '${Uri.encodeComponent(profile.incarnationId ?? '')}';
-
 final AutoDisposeStreamProviderFamily<StrokeGlyph, String> _iconProvider =
     StreamProvider.autoDispose.family<StrokeGlyph, String>(
       (ref, key) {
@@ -67,7 +62,7 @@ class ServerIcon extends ConsumerWidget {
     final server = profile;
     final icon = server == null || server.incarnationId == null
         ? null
-        : ref.watch(_iconProvider(_key(server))).valueOrNull;
+        : ref.watch(_iconProvider(serverIconSettingKey(server))).valueOrNull;
     return StrokeIcon(icon ?? StrokeGlyph.monitor, size: size, color: color);
   }
 }
@@ -90,7 +85,7 @@ class _IconPicker extends ConsumerStatefulWidget {
 class _IconPickerState extends ConsumerState<_IconPicker> {
   late String? _selected = widget.initial == null
       ? null
-      : _key(widget.initial!);
+      : serverIconSettingKey(widget.initial!);
   bool _failed = false;
 
   Future<void> _apply(BrokerProfile profile, StrokeGlyph icon) async {
@@ -99,7 +94,7 @@ class _IconPickerState extends ConsumerState<_IconPicker> {
       await ref.read(brokerProfileMutationGateProvider).runForProfile(
         profile,
         (current) async {
-          final key = _key(current);
+          final key = serverIconSettingKey(current);
           if (icon == StrokeGlyph.monitor) {
             await (db.delete(
               db.appSettingRows,
@@ -131,11 +126,13 @@ class _IconPickerState extends ConsumerState<_IconPicker> {
         ref.watch(brokerProfileListProvider).valueOrNull ??
         const <BrokerProfile>[];
     final current =
-        profiles.where((p) => _key(p) == _selected).firstOrNull ??
+        profiles
+            .where((p) => serverIconSettingKey(p) == _selected)
+            .firstOrNull ??
         profiles.firstOrNull;
     final picked = current == null
         ? null
-        : ref.watch(_iconProvider(_key(current))).valueOrNull ??
+        : ref.watch(_iconProvider(serverIconSettingKey(current))).valueOrNull ??
               StrokeGlyph.monitor;
     return Dialog(
       insetPadding: const EdgeInsets.all(12),
@@ -178,7 +175,8 @@ class _IconPickerState extends ConsumerState<_IconPicker> {
                   trailing: current == profile
                       ? const Icon(Icons.check, size: 16)
                       : null,
-                  onTap: () => setState(() => _selected = _key(profile)),
+                  onTap: () =>
+                      setState(() => _selected = serverIconSettingKey(profile)),
                 ),
               const Divider(height: 24),
               if (current != null) ...[

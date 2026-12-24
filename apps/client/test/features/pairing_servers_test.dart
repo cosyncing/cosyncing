@@ -37,6 +37,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show AsyncValueX;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/feature/app_driver.dart';
@@ -2540,7 +2541,7 @@ void main() {
 
         const server = 'http://studio.test:7734';
         expect(app.activeServer?.baseUri.toString(), server);
-        expect(app.activeServer?.displayName, studio.brokerId);
+        expect(app.activeServer?.displayName, 'studio.test');
         expect(
           app.activeServer?.credentialKey,
           'broker-peer-token:${app.activeServer!.id}',
@@ -3906,6 +3907,453 @@ void main() {
           cached.single.read<String>('rows_json'),
           isNot(contains('s-old')),
         );
+      },
+    );
+  });
+
+  group('one saved server per server', () {
+    const local = 'http://127.0.0.1:7734';
+    const studioUrl = 'http://studio.test:7734';
+
+    Future<void> saveRoutes(FeatureContext f, BrokerRouteServer server) =>
+        f.storage.database.customStatement(
+          'INSERT OR REPLACE INTO broker_route_servers VALUES (?,?,?)',
+          [server.profileId, server.incarnation, jsonEncode(server.toJson())],
+        );
+
+    /// A server an earlier pairing saved: its key is pinned, and which account
+    /// it signs in as was never verified.
+    Future<BrokerProfile> seedPaired(
+      FeatureContext f,
+      FakeBroker broker, {
+      required String id,
+      required String name,
+      required String key,
+      required DateTime createdAt,
+      bool accepted = true,
+    }) async {
+      if (accepted) broker.peerTokens.add('token-$id');
+      final credentialKey = 'broker-peer-token:$id';
+      final saved = await f.storage.profiles.save(
+        BrokerProfile(
+          id: id,
+          displayName: name,
+          baseUri: broker.baseUri,
+          createdAt: createdAt,
+          lastUsedAt: createdAt,
+          credentialKey: credentialKey,
+        ),
+      );
+      await f.storage.credentials.writeBrokerToken(credentialKey, 'token-$id');
+      await saveRoutes(
+        f,
+        BrokerRouteServer.initial(
+          profileId: id,
+          incarnation: saved.incarnationId!,
+          origin: broker.baseUri,
+          credentialReference: credentialKey,
+        ).copyWith(identityPublicKey: key),
+      );
+      return saved;
+    }
+
+    /// What the Servers page lists.
+    List<BrokerProfile>? listed(AppDriver app) =>
+        app.container.read(brokerProfileListProvider).valueOrNull;
+
+    featureTest(
+      'installing again keeps one local server with its name, icon and draft, '
+      'signed in with the new pairing',
+      (f) async {
+        final broker = f.network.add(local, ownerToken: 'installer-owner');
+        Future<AppDriver> install() async {
+          final offer = await broker.issuePairingOffer();
+          f.storage.installerInbox.dropOffer(offer.qr, brokerUrl: local);
+          final app = await f.restart();
+          await app.pumpUntil(
+            () =>
+                offer.accepted &&
+                find
+                    .byKey(const Key('installer-pairing-startup-barrier'))
+                    .evaluate()
+                    .isEmpty,
+            reason: 'the installer pairing finishes',
+          );
+          return app;
+        }
+
+        var app = await install();
+        final first = app.activeServer!;
+        expect(first.displayName, '127.0.0.1');
+        await f.quit();
+        await f.storage.profiles.save(first.copyWith(displayName: 'Desk'));
+        final db = f.storage.database;
+        await db
+            .into(db.appSettingRows)
+            .insert(
+              AppSettingRowsCompanion.insert(
+                key: serverIconSettingKey(first),
+                value: 'laptop',
+                updatedAt: f.now(),
+              ),
+            );
+        await db
+            .into(db.sessionDraftRows)
+            .insert(
+              SessionDraftRowsCompanion.insert(
+                brokerProfileId: RosterSource.ofProfile(first).storageKey,
+                tool: 'codex',
+                sessionId: 's1',
+                draftText: 'Written before the update',
+                updatedAt: f.now(),
+              ),
+            );
+
+        for (var run = 2; run <= 3; run++) {
+          final previous = (await f.storage.profiles.getAll()).single;
+          app = await install();
+          final saved = (await app.savedServers()).single;
+          expect(saved.id, isNot(previous.id), reason: 'install $run');
+          expect(app.activeServer!.id, saved.id);
+          expect(saved.displayName, 'Desk');
+          expect(
+            await f.storage.token(saved.credentialKey!),
+            'peer-token-pair-$run',
+          );
+          expect(await f.storage.token(previous.credentialKey!), isNull);
+          final draft = (await db.select(db.sessionDraftRows).get()).single;
+          expect(draft.draftText, 'Written before the update');
+          expect(
+            draft.brokerProfileId,
+            RosterSource.ofProfile(saved).storageKey,
+          );
+          final icons = await (db.select(
+            db.appSettingRows,
+          )..where((row) => row.value.equals('laptop'))).get();
+          expect(icons.single.key, serverIconSettingKey(saved));
+          await app.go(brokerProfilesRoute);
+          expect(find.text(local), findsOneWidget);
+        }
+        expect(f.tester.takeException(), isNull);
+      },
+    );
+
+    featureTest(
+      'copies that earlier installs saved are joined once the server can say '
+      'which access it accepts',
+      (f) async {
+        final identity = await PairingCrypto.generateIdentityKeyPair();
+        final desk = f.network.add(local, ownerToken: 'installer-owner');
+        RoutesDesk(identity, f.now).add(desk);
+        final lab = f.network.add('https://lab.test', machine: 'lab');
+        final den = f.network.add('https://den.test', machine: 'den');
+        for (final (id, name, day, accepted) in const [
+          ('first', 'broker_AAAAfixtureAAAAfixture01', 1, true),
+          ('second', 'broker_BBBBfixtureBBBBfixture02', 2, true),
+          ('revoked', 'broker_CCCCfixtureCCCCfixture03', 3, false),
+        ]) {
+          await seedPaired(
+            f,
+            desk,
+            id: id,
+            name: name,
+            key: identity.publicKey,
+            createdAt: DateTime.utc(2026, 10, day),
+            accepted: accepted,
+          );
+        }
+        await f.storage.profiles.save(
+          BrokerProfile(
+            id: 'typed',
+            displayName: 'local',
+            baseUri: desk.baseUri,
+            createdAt: DateTime.utc(2026, 9),
+          ),
+        );
+        await f.storage.seedServer(den, displayName: 'Den', active: false);
+        final active = await f.storage.seedServer(lab, displayName: 'Lab');
+
+        desk.reachable = false;
+        final app = await f.launch(initialLocation: brokerProfilesRoute);
+        await app.elapse(const Duration(seconds: 2));
+        expect(
+          await app.savedServers(),
+          hasLength(6),
+          reason: 'an access that cannot be judged is never dropped',
+        );
+
+        desk.reachable = true;
+        await app.go(sessionsRoute);
+        await app.go(brokerProfilesRoute);
+        await app.pumpUntil(
+          () => listed(app)?.length == 3,
+          reason: 'opening Servers joins the copies',
+        );
+        final kept = listed(app)!.singleWhere(
+          (server) => server.baseUri.origin == local,
+        );
+        expect(
+          kept.id,
+          'second',
+          reason: 'the newest pairing the server still accepts',
+        );
+        expect(kept.displayName, 'local');
+        expect(await f.storage.token(kept.credentialKey!), 'token-second');
+        for (final gone in ['first', 'revoked']) {
+          expect(await f.storage.token('broker-peer-token:$gone'), isNull);
+        }
+        expect(find.text(local), findsOneWidget);
+        expect(app.activeServer!.id, active.id);
+        expect(
+          den.requestsTo('/api/connection/identity-proof'),
+          isEmpty,
+          reason: 'an unrelated saved server is not asked who it is',
+        );
+        expect(f.tester.takeException(), isNull);
+      },
+    );
+
+    featureTest(
+      'one server saved at two addresses becomes one with both, and an '
+      'address it does not sign for stays separate',
+      (f) async {
+        const owner = 'owner-secret';
+        final identity = await PairingCrypto.generateIdentityKeyPair();
+        final studio = f.network.add(studioUrl, ownerToken: owner);
+        final tunnel = f.network.add('https://tunnel.test', ownerToken: owner);
+        final office = f.network.add('https://office.test', ownerToken: owner);
+        RoutesDesk(identity, f.now)
+          ..add(studio)
+          ..add(tunnel)
+          ..add(office)
+          ..advertised.remove(office.baseUri.origin);
+        final saved = await f.storage.seedServer(
+          studio,
+          displayName: 'Studio',
+          ownerToken: owner,
+        );
+        for (final (broker, id, name) in [
+          (tunnel, 'tunnel', 'broker_AAAAfixtureAAAAfixture01'),
+          (office, 'office', 'Office'),
+        ]) {
+          await seedPaired(
+            f,
+            broker,
+            id: id,
+            name: name,
+            key: identity.publicKey,
+            createdAt: DateTime.utc(2026, 11),
+          );
+        }
+
+        final app = await f.launch(initialLocation: brokerProfilesRoute);
+        await app.pumpUntil(
+          () => listed(app)?.length == 2,
+          reason: 'the two addresses are joined',
+        );
+        expect(
+          listed(app)!.map((server) => server.displayName),
+          unorderedEquals(['Studio', 'Office']),
+        );
+        final routes = (await app.container
+            .read(brokerRouteStoreProvider)
+            .read(saved.id, saved.incarnationId!))!;
+        expect(routes.addresses.map((a) => a.origin.origin), [
+          studio.baseUri.origin,
+          tunnel.baseUri.origin,
+        ]);
+        expect(
+          routes.addresses.every(
+            (a) => a.enabled && a.verifiedIdentity == identity.publicKey,
+          ),
+          isTrue,
+        );
+        expect(routes.principalId, 'owner', reason: 'owner access is kept');
+        expect(app.activeServer!.id, saved.id);
+        expect(app.activeServer!.sourceIdentity, routes.sourceIdentity);
+        expect(await f.storage.token('broker-peer-token:tunnel'), isNull);
+        for (final broker in [studio, tunnel, office]) {
+          expect(
+            broker
+                .requestsTo('/api/connection/identity-proof')
+                .every((request) => request.anonymous),
+            isTrue,
+          );
+        }
+        expect(
+          office.requests.every((request) => request.ownerToken == null),
+          isTrue,
+          reason: 'no other credential reaches an address without proof',
+        );
+        expect(f.tester.takeException(), isNull);
+      },
+    );
+
+    for (final fixed in [false, true]) {
+      featureTest(
+        fixed
+            ? 'a server fixed to an address that is away is not joined, so the '
+                  'new pairing goes on working'
+            : 'pairing at a new address adds it to the server saved before, '
+                  'even while the old address is away',
+        (f) async {
+          const owner = 'owner-secret';
+          final identity = await PairingCrypto.generateIdentityKeyPair();
+          final studio = f.network.add(studioUrl, ownerToken: owner);
+          final tunnel = f.network.add(
+            'https://tunnel.test',
+            ownerToken: owner,
+          )..identity = identity;
+          RoutesDesk(identity, f.now)
+            ..add(studio)
+            ..add(tunnel);
+          final saved = await f.storage.seedServer(
+            studio,
+            displayName: 'Studio',
+            ownerToken: owner,
+          );
+          final before = BrokerRouteServer.initial(
+            profileId: saved.id,
+            incarnation: saved.incarnationId!,
+            origin: studio.baseUri,
+            credentialReference: saved.credentialKey,
+          );
+          await saveRoutes(
+            f,
+            before.copyWith(
+              identityPublicKey: identity.publicKey,
+              principalId: 'owner',
+              addresses: [
+                before.addresses.single.copyWith(
+                  verifiedIdentity: identity.publicKey,
+                ),
+              ],
+              mode: fixed ? BrokerRouteMode.fixed : null,
+              fixedRouteId: fixed ? before.addresses.single.id : null,
+            ),
+          );
+          studio.reachable = false;
+
+          final app = await f.launch(initialLocation: pairingRoute);
+          await app.importPairing((await tunnel.issuePairingOffer()).qr);
+          await app.waitFor(find.text(en.pairingDeviceSuccess));
+          if (fixed) {
+            await app.elapse(const Duration(seconds: 10));
+            expect(await app.savedServers(), hasLength(2));
+            expect(app.activeServer!.baseUri.origin, tunnel.baseUri.origin);
+            expect(f.tester.takeException(), isNull);
+            return;
+          }
+          await app.go(brokerProfilesRoute);
+          await app.pumpUntil(
+            () => listed(app)?.length == 1,
+            reason: 'the new address joins the saved server',
+          );
+          final kept = listed(app)!.single;
+          expect(kept.id, saved.id);
+          expect(kept.displayName, 'Studio');
+          expect(app.activeServer!.id, saved.id);
+          expect(await f.storage.token(saved.credentialKey!), owner);
+          final routes = (await app.container
+              .read(brokerRouteStoreProvider)
+              .read(saved.id, saved.incarnationId!))!;
+          expect(
+            {
+              for (final address in routes.addresses)
+                address.origin.origin: address.verifiedIdentity,
+            },
+            {
+              studio.baseUri.origin: identity.publicKey,
+              tunnel.baseUri.origin: identity.publicKey,
+            },
+          );
+          await app.go(sessionsRoute);
+          await app.pumpUntil(
+            () => tunnel
+                .requestsTo('/api/sessions')
+                .any((request) => request.ownerToken == owner),
+            reason: 'the saved server is used at the new address',
+          );
+          await app.go(brokerProfilesRoute);
+          await app.openSavedServer(saved.id);
+          for (final address in ['studio.test', 'tunnel.test']) {
+            await app.reveal(find.byKey(Key('address-menu-$address')));
+          }
+          expect(f.tester.takeException(), isNull);
+        },
+      );
+    }
+
+    featureTest(
+      'pairing where another server used to answer leaves the address to the '
+      'new server',
+      (f) async {
+        final studio = f.network.add(studioUrl);
+        final desk = f.network.add('https://desk.test', machine: 'desk');
+        final reset = await PairingCrypto.generateIdentityKeyPair();
+        final moved = await PairingCrypto.generateIdentityKeyPair();
+        await seedPaired(
+          f,
+          studio,
+          id: 'reset',
+          name: 'Old studio',
+          key: reset.publicKey,
+          createdAt: DateTime.utc(2026, 10),
+          accepted: false,
+        );
+        final other = await f.storage.profiles.save(
+          BrokerProfile(
+            id: 'moved',
+            displayName: 'Desk',
+            baseUri: studio.baseUri,
+            createdAt: DateTime.utc(2026, 10),
+          ),
+        );
+        await saveRoutes(
+          f,
+          BrokerRouteServer(
+            profileId: other.id,
+            incarnation: other.incarnationId!,
+            legacyOrigin: studio.baseUri,
+            identityPublicKey: moved.publicKey,
+            principalId: 'owner',
+            addresses: [
+              for (final (order, broker) in [studio, desk].indexed)
+                BrokerAddress(
+                  id: 'address-$order',
+                  origin: broker.baseUri,
+                  label: broker.baseUri.host,
+                  order: order,
+                  verifiedIdentity: moved.publicKey,
+                  legacyTrusted: order == 0,
+                ),
+            ],
+          ),
+        );
+
+        final app = await f.launch(initialLocation: pairingRoute);
+        await app.importPairing((await studio.issuePairingOffer()).qr);
+        await app.waitFor(find.text(en.pairingDeviceSuccess));
+        final saved = {
+          for (final server in await app.savedServers())
+            server.displayName: server,
+        };
+        expect(saved.keys, unorderedEquals(['Old studio', 'Desk']));
+        final paired = saved['Old studio']!;
+        expect(paired.baseUri.toString(), studioUrl);
+        expect(app.activeServer!.id, paired.id);
+        expect(
+          await f.storage.token(paired.credentialKey!),
+          'peer-token-pair-1',
+        );
+        expect(await f.storage.token('broker-peer-token:reset'), isNull);
+        expect(saved['Desk']!.id, other.id);
+        expect(saved['Desk']!.baseUri.origin, desk.baseUri.origin);
+        final left = await app.container
+            .read(brokerRouteStoreProvider)
+            .read(other.id, other.incarnationId!);
+        expect(left!.addresses.single.origin.origin, desk.baseUri.origin);
+        expect(f.tester.takeException(), isNull);
       },
     );
   });
