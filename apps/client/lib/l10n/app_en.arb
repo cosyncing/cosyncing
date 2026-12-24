@@ -942,7 +942,7 @@
   "@settingsQuotaWarningsTitle": {
     "description": "Title of the quota-warning toggle."
   },
-  "settingsQuotaWarningsSubtitle": "Warn me when 25% is left on the 5-hour or weekly limit. This reads usage data already cached on this machine — it doesn't request or send anything.",
+  "settingsQuotaWarningsSubtitle": "Warn me when 25% is left on the 5-hour or weekly limit. This reads usage data already cached on this machine — it doesn't request or send anything. It also marks a day that passes 200M, 500M or 1B tokens.",
   "@settingsQuotaWarningsSubtitle": {
     "description": "Subtitle of the quota-warning toggle. Replaces copy that named the internal 'Tokdash' tool, which is never introduced to the user anywhere in the UI."
   },
@@ -5955,6 +5955,10 @@
   "@notificationTypeTitleRuntimeUpdate": {
     "description": "System notification title: a managed agent runtime has an update or needs a restart."
   },
+  "notificationTypeTitleUsageMilestone": "Token milestone",
+  "@notificationTypeTitleUsageMilestone": {
+    "description": "Daily token milestone notification type: title."
+  },
   "notificationTypeTitleUsageQuota": "Usage running low",
   "@notificationTypeTitleUsageQuota": {
     "description": "System notification title: usage quota is running low."
@@ -5999,6 +6003,10 @@
   "@notificationTypeNameRuntimeUpdates": {
     "description": "Notification type name in Settings and in Android notification settings."
   },
+  "notificationTypeNameUsageMilestone": "Token milestones",
+  "@notificationTypeNameUsageMilestone": {
+    "description": "Daily token milestone notification type: name."
+  },
   "notificationTypeNameUsageQuota": "Usage quota",
   "@notificationTypeNameUsageQuota": {
     "description": "Notification type name in Settings and in Android notification settings."
@@ -6042,6 +6050,10 @@
   "notificationTypeDescriptionRuntimeUpdates": "A managed agent runtime has an update or needs a restart.",
   "@notificationTypeDescriptionRuntimeUpdates": {
     "description": "Explains a notification type in Settings and in Android notification settings."
+  },
+  "notificationTypeDescriptionUsageMilestone": "A day passed 200M, 500M or 1B tokens. Needs quota warnings to be on.",
+  "@notificationTypeDescriptionUsageMilestone": {
+    "description": "Daily token milestone notification type: description."
   },
   "notificationTypeDescriptionUsageQuota": "Your agent usage quota is running low.",
   "@notificationTypeDescriptionUsageQuota": {

@@ -13,6 +13,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- Notifications for days that pass 200M, 500M or 1B tokens, while quota warnings
+  are on. They have their own switch in notification settings.
 - Answer an agent's question from the keyboard: 1–9 picks an option, Tab moves
   between the controls and Enter sends the answer. While you type your own
   answer, Ctrl+Enter or ⌘Enter sends it.
@@ -29,6 +31,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Replies use color to separate headings, list markers and links from the text.
   Links are blue, with a file or arrow icon instead of an underline, and a
   file link no longer repeats its path after the name.
+- The Notifications page is more compact: each row shows the session, what
+  happened and its actions on one surface, without repeating itself.
+- A low quota notification names the limit, how much is left and when it resets,
+  and alerts again at 10%.
 
 ### Fixed
 
@@ -39,6 +45,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Chinese, Japanese and Korean text uses one font family at every weight. On
   Windows a single Chinese heading could mix several fonts. Code uses a
   monospace font on Windows, macOS and iOS.
+- Review on an unread completion, and a tap on a row's text, now open the
+  session. Opening a quota or health notice switches to its server first.
+- The same low limit no longer alternates between two notifications, and a short
+  Tokdash outage no longer raises it again.
+- A request or warning that opens again is listed as open instead of history.
+- Two Claude Code record types no longer raise "sync is degraded".
+- Session titles leave out the note added for attached files.
 - Options and the answer field on a question card could be drawn over the
   Dismiss and Submit buttons after picking an option.
 

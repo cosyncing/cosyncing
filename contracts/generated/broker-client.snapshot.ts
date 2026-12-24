@@ -148,6 +148,7 @@ export type KnownAttentionEventKind =
   | 'device-paired'
   | 'security-alert'
   | 'usage-threshold'
+  | 'usage-milestone'
   | 'broker-health'
   | 'scheduled-send'
   | 'scheduled-send-failed';
@@ -161,6 +162,7 @@ export type AttentionAction =
   | { kind: 'open-runtime-settings'; agent: string }
   | { kind: 'open-attention-inbox' }
   | { kind: 'open-quota-settings' }
+  | { kind: 'open-usage-report' }
   | { kind: 'open-broker-health' };
 
 /** Durable broker-owned notification meaning. Push transports carry no fields from this record. */

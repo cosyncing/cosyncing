@@ -346,8 +346,13 @@ final class _ForegroundAttentionCopy {
   ) {
     final singleEntry = aggregate.singleEntry;
     if (singleEntry != null) {
+      final event = singleEntry.event;
       return _ForegroundAttentionCopy(
-        title: _singleEventTitle(singleEntry.event, l10n),
+        title: _singleEventTitle(event, l10n),
+        // Which limit or total is the title; when it resets is the detail.
+        detail: event.isUsageThreshold || event.isUsageMilestone
+            ? event.summary?.trim()
+            : null,
       );
     }
 
@@ -452,7 +457,6 @@ String _singleEventTitle(AttentionEvent event, AppLocalizations l10n) {
     'sync-degraded' => l10n.foregroundAttentionSyncDegraded,
     'device-paired' => l10n.foregroundAttentionDevicePaired,
     'security-alert' => l10n.foregroundAttentionSecurityAlert,
-    'usage-threshold' => l10n.foregroundAttentionUsageThreshold,
     'broker-health' => l10n.foregroundAttentionBrokerHealth,
     'scheduled-send' => l10n.foregroundAttentionScheduledSend,
     'scheduled-send-failed' => l10n.foregroundAttentionScheduledSendFailed,

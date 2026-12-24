@@ -5792,6 +5792,10 @@ export const CLAUDE_KNOWN_LINE_TYPES: ReadonlySet<string> = new Set([
   'session-owner', 'hybrid-organization', 'history-suppression', 'attribution-snapshot', 'isolation-latch',
   'dev-mods', 'memory-mode', 'agent-color', 'tag', 'ended-by-model', 'repl-mode', 'derived-from',
   'progress', 'summary',
+  // Read from this host's transcripts on 2026-12-24. `api-request-route` names the provider and login a
+  // request used. `call-started` is a journal of tool calls: every one of 2574 also has its ordinary
+  // assistant row, which is the one drawn.
+  'api-request-route', 'call-started',
   // Code Mode's copy of each call a script made, and of its result, keyed by the script's call
   // (`ranByToolUseId`). Measured on Claude Code 2.1.332: a `-p` run writes these AND the same call and
   // result as an ordinary assistant/user pair (`isVirtual`, model `<synthetic>`), which maps to its own

@@ -185,14 +185,28 @@ describe('quota warnings are opt-in', () => {
       kind: 'usage-threshold',
       state: 'active',
       severity: 'maintenance',
-      title: 'Quota running low',
-      summary: 'A 5-hour or weekly quota is low.',
+      agent: 'codex',
+      title: 'Codex 5-hour limit: 20% left',
+      summary: expect.stringMatching(/^Resets .+\.$/),
       action: { kind: 'open-quota-settings' },
     });
 
     // Still low on the next reconciliation: the same warning, not a second one.
     await owner.post('/api/tokdash/quota-preference', { enabled: true });
     expect(await quotaWarnings(owner)).toHaveLength(1);
+
+    // The reset time wavers by a second and a little more is used: still that warning, unchanged.
+    const wavering = (remaining: number, resetsAt: number) => ({
+      json: quotaState({ codex: quotaProvider('codex', [quotaBucket('5h', remaining, { resets_at: resetsAt })]) }),
+    });
+    tokdash.answer('quota', wavering(18, 1_900_000_001));
+    await owner.post('/api/tokdash/quota-preference', { enabled: true });
+    // A failed reading, or a provider that could not be read, says nothing about the limit.
+    tokdash.answer('quota', { status: 503 });
+    await owner.post('/api/tokdash/quota-preference', { enabled: true });
+    tokdash.answer('quota', lowCodexQuota(18, { status: 'error' }));
+    await owner.post('/api/tokdash/quota-preference', { enabled: true });
+    expect(await quotaWarnings(owner)).toEqual(warnings);
 
     tokdash.answer('quota', lowCodexQuota(26));
     await owner.post('/api/tokdash/quota-preference', { enabled: true });
@@ -203,10 +217,33 @@ describe('quota warnings are opt-in', () => {
     tokdash.answer('quota', lowCodexQuota(10, { estimated: true, network_enabled: false, sources: ['codex_session'] }));
     await owner.post('/api/tokdash/quota-preference', { enabled: true });
     const estimated = (await quotaWarnings(owner)).find((event) => event.state === 'active');
-    expect(estimated?.summary).toBe('A 5-hour or weekly quota is low (estimated from local data).');
+    expect(estimated?.title).toBe('Codex 5-hour limit: 10% left');
+    expect(estimated?.summary).toEndWith('Estimated from local data.');
+    // Reopened, it is open: no trace of the earlier resolution.
+    expect(estimated?.resolvedAt).toBeUndefined();
     await owner.post('/api/tokdash/quota-preference', { enabled: false });
     expect((await quotaWarnings(owner)).every((event) => event.state === 'resolved')).toBe(true);
     tokdash.reset();
+  });
+});
+
+describe('daily token milestones', () => {
+  test('a day past every milestone raises the highest one once, opted in', async () => {
+    // Every body the fake serves has a total past 1B tokens.
+    await owner.post('/api/tokdash/quota-preference', { enabled: true });
+    await owner.post('/api/tokdash/quota-preference', { enabled: true });
+    const milestones = (await attentionEvents(owner)).filter((event) => event.kind === 'usage-milestone');
+    // Two only when the run crosses midnight.
+    expect(new Set(milestones.map((event) => event.dedupeKey)).size).toBe(milestones.length);
+    expect(milestones.length).toBeLessThanOrEqual(2);
+    expect(milestones[0]).toMatchObject({
+      state: 'resolved',
+      severity: 'informational',
+      notificationType: 'usage_milestone',
+      title: '1B tokens in one day',
+      action: { kind: 'open-usage-report' },
+    });
+    await owner.post('/api/tokdash/quota-preference', { enabled: false });
   });
 });
 

@@ -37,7 +37,7 @@ function startTokdash(): ReturnType<typeof Bun.serve> {
             status_at: 1, updated_at: 1, sources: ['codex_session'], estimated: true,
             buckets: [{
               account: 'local', bucket: '5h', bucket_label: '5 hour', used_percent: 80,
-              remaining_percent: 20, resets_at: 123, captured_at: 1, source: 'codex_session', status: 'ok',
+              remaining_percent: 20, resets_at: 1_900_000_000, captured_at: 1, source: 'codex_session', status: 'ok',
             }],
           },
         },
