@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
@@ -7,6 +9,7 @@ import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profi
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/view/server_management.dart';
+import 'package:cosyncing_client/src/features/connection/controller/saved_server_grouping.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/connection/view/broker_addresses_page.dart';
@@ -32,6 +35,20 @@ class BrokerProfilesPage extends ConsumerStatefulWidget {
 }
 
 class _BrokerProfilesPageState extends ConsumerState<BrokerProfilesPage> {
+  bool _onScreen = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // This page stays mounted behind the other tabs, so coming back to it
+    // counts as opening it.
+    final onScreen = TickerMode.valuesOf(context).enabled;
+    if (onScreen && !_onScreen) {
+      unawaited(ref.read(savedServerGroupingProvider).run());
+    }
+    _onScreen = onScreen;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -172,11 +189,17 @@ class _ProfileRow extends ConsumerWidget {
           Icon(Icons.chevron_right, size: 16, color: tokens.textTertiary),
         ],
       ),
-      onTap: () => Navigator.of(context).push<void>(
-        MaterialPageRoute(
+      onTap: () async {
+        final grouping = ref.read(savedServerGroupingProvider);
+        final page = MaterialPageRoute<void>(
           builder: (_) => BrokerAddressesPage(profile: profile),
-        ),
-      ),
+        );
+        unawaited(Navigator.of(context).push(page));
+        // An edit there can give two servers one address, or show that they
+        // are the same one. Wait until the page is gone: it owns the record.
+        await page.completed;
+        await grouping.run();
+      },
     );
   }
 }

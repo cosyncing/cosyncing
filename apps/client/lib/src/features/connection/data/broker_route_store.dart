@@ -193,6 +193,45 @@ final class BrokerRouteStore {
     );
   });
 
+  /// Gives up the direct address [origin], where another server now answers.
+  /// The verified server keeps its other addresses, and its saved address
+  /// moves to one of them.
+  Future<void> releaseAddress(BrokerProfile profile, String origin) =>
+      database.transaction(() async {
+        await _requireCurrent(profile.id, profile.incarnationId!);
+        final server = await read(profile.id, profile.incarnationId!);
+        final left = [
+          for (final address in server?.addresses ?? const <BrokerAddress>[])
+            if (address.proxyId != null || address.origin.origin != origin)
+              address,
+        ];
+        // Unverified local data is stored under its address, which must stay.
+        if (server?.sourceIdentity == null || left.isEmpty) {
+          throw const BrokerRouteException('CONFIGURATION_CHANGED');
+        }
+        final base = server!.legacyOrigin.origin == origin
+            ? (left.where((a) => a.enabled).firstOrNull ?? left.first).origin
+            : server.legacyOrigin;
+        await database.customStatement(
+          'UPDATE broker_route_servers SET payload=? WHERE profile=? AND '
+          'incarnation=?',
+          [
+            jsonEncode({
+              ...server
+                  .copyWith(addresses: left, generation: server.generation + 1)
+                  .toJson(),
+              'legacyOrigin': base.toString(),
+            }),
+            profile.id,
+            profile.incarnationId,
+          ],
+        );
+        await database.customStatement(
+          'UPDATE broker_profile_rows SET base_uri=? WHERE id=?',
+          [base.toString(), profile.id],
+        );
+      });
+
   Future<void> _requireCurrent(String profile, String incarnation) async {
     final row = await database
         .customSelect(

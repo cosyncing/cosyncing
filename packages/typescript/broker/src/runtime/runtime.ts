@@ -6688,6 +6688,16 @@ server = Bun.serve<WsData>({
         const pairingId = acceptPairing[1]!;
         assertPairingId(pairingId);
         const accepted = transportPairings.accept(pairingId, await readPairingAcceptanceJson(req));
+        // The device checks this address as soon as it is paired, so list it before answering. The pairing
+        // has committed by now and stands even when the address cannot be listed.
+        const offeredBrokerUrl = transportPairings.offeredBrokerUrl(pairingId);
+        if (offeredBrokerUrl) {
+          try {
+            serverRoutes.advertise(offeredBrokerUrl);
+          } catch (error) {
+            console.warn(`${LOG_PREFIX} the paired address was not advertised: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
         attentionWriteBestEffort(attentionService.upsertEvent({
           dedupeKey: `device-paired:${accepted.peer.peerId}:${Date.now()}`,
           kind: 'device-paired',

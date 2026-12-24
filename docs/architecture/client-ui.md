@@ -246,7 +246,8 @@ can also revoke a paired device.
 
 ### Multiple addresses for one server
 
-For localhost and Tailscale, the owner first lists both origins under
+A broker signs only for its advertised origins: its local URL, each origin an
+owner named in a pairing offer that a device accepted, and those listed under
 **Servers → server name → Advertised addresses and browser origins**.
 Advertising an address does not configure a tunnel or grant browser access.
 Use **Add server → Enter a server address** for the second address. The
@@ -254,8 +255,23 @@ client checks an origin-bound proof before sending saved credentials. For
 an address-only connection with no trusted identity yet, keep that server
 selected and compare the identity shown for both addresses before accepting.
 The new address must pass authenticated HTTP and WebSocket checks for the
-same account or paired device. Existing profiles with local data still use
-the reviewed merge action in address settings.
+same account or paired device.
+
+`SavedServerGrouping` keeps one saved server per server. It runs at launch,
+after pairing, when Servers comes on screen, and when a server's page closes.
+Profiles that share a direct address are joined; when a different server now
+signs there, the older profile gives the address up. Profiles pinned to one
+identity key at different addresses are joined when one of them signs for that
+key now and each other one does too or was verified for it earlier. A profile
+fixed to one address needs that address to sign now, because the fixed choice
+goes on applying after the join.
+The surviving access is one the server just accepted: the owner token, else the
+newest pairing. If a better access cannot be judged, nothing changes until a
+later run. Local data moves with the profile, conflicting drafts stay
+recoverable, and undelivered sends from the absorbed profile wait for review. A
+credential reaches only an address already trusted for it or one that just
+proved its pinned key. Proxied addresses use the reviewed merge action in
+address settings.
 
 Automatic mode accepts the first ready connection and compares median
 application response times. A challenger needs two wins by at least 10 ms
