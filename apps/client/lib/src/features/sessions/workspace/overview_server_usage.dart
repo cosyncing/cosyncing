@@ -515,7 +515,7 @@ class _UsageDetailsState extends ConsumerState<_UsageDetails> {
               const Divider(height: 24),
               line(
                 l.usageTokensLabel,
-                formatUsageCount(report.totals.tokens, locale: locale),
+                formatCompactCount(report.totals.tokens, locale: locale),
               ),
               line(
                 l.workspaceTimeShort,
@@ -535,7 +535,7 @@ class _UsageDetailsState extends ConsumerState<_UsageDetails> {
                 for (final tool in report.tools)
                   line(
                     tool.label ?? tool.tool,
-                    '${formatUsageCount(tool.tokens, locale: locale)} · '
+                    '${formatCompactCount(tool.tokens, locale: locale)} · '
                     '${formatUsageCost(tool.cost, locale: locale)}',
                     tool: tool.tool,
                   ),
@@ -600,7 +600,7 @@ class _TokenChartState extends State<_TokenChart> {
         final peak = sums.isEmpty ? 0.0 : sums.reduce(math.max);
         final selected = _hour ?? sums.indexOf(peak);
         String time(int hour) => '${hour.toString().padLeft(2, '0')}:00';
-        String count(double value) => formatUsageCount(value, locale: locale);
+        String count(double value) => formatCompactCount(value, locale: locale);
         void inspect(double x) => setState(
           () => _hour = (x / constraints.maxWidth * 24).floor().clamp(0, 23),
         );

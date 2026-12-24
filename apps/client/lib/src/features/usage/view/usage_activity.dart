@@ -52,9 +52,11 @@ class _UsageActivityState extends State<UsageActivity> {
     _ActivityMetric.messages => messages.toDouble(),
   };
 
-  String _format(double amount) => _metric == _ActivityMetric.cost
-      ? formatUsageCost(amount, locale: widget.locale)
-      : formatUsageCount(amount, locale: widget.locale);
+  String _format(double amount) => switch (_metric) {
+    _ActivityMetric.tokens => formatCompactCount(amount, locale: widget.locale),
+    _ActivityMetric.cost => formatUsageCost(amount, locale: widget.locale),
+    _ActivityMetric.messages => formatUsageCount(amount, locale: widget.locale),
+  };
 
   String _barDescription(_ActivityBar bar, AppLocalizations l10n) {
     final amount = bar.value == null

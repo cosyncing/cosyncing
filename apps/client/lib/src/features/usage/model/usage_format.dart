@@ -165,7 +165,7 @@ String formatUsageCountWithShare(
 ///
 /// Session counts are printed in full rather than compacted: `2.5K sessions`
 /// in a sentence reads as an approximation of something that was counted
-/// exactly.
+/// exactly. Token counts run to billions and use [formatCompactCount].
 String formatUsageCount(num value, {String? locale}) {
   if (value is double && !value.isFinite) return '';
   return _fixed(value, 0, locale);
