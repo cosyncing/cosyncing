@@ -554,7 +554,6 @@ Future<ThemeData> _pumpMarkdown(
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 
-  const spec = kAppPalette;
   final theme = buildAppTheme(
     kAppPalette.of(brightness),
     brightness,

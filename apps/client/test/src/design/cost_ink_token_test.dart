@@ -46,7 +46,7 @@ void main() {
         // The token exists so cost reads as its own figure beside the
         // accent-spending token count; collapsing into either role deletes
         // the distinction it was made for. The palette is monochrome, so it
-        // answers in value alone and a step away from textSecondary is the check.
+        // answers in value alone: a step from textSecondary is the check.
         expect(tokens.costInk, isNot(tokens.accent), reason: label);
         expect(tokens.costInk, isNot(tokens.textPrimary), reason: label);
         expect(tokens.costInk, isNot(tokens.textSecondary), reason: label);

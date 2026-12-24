@@ -34,7 +34,7 @@ void main() {
         ..devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final tokens = kAppPalette;
+      const tokens = kAppPalette;
       final touch = variant.width < 1000;
       final theme =
           buildAppTheme(

@@ -201,7 +201,7 @@ Widget _host({
   EdgeInsets mediaPadding = EdgeInsets.zero,
   DateTime Function()? now,
 }) {
-  final theme = kAppPalette;
+  const theme = kAppPalette;
   return ProviderScope(
     child: MaterialApp(
       locale: locale,

@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 /// Semantic design tokens for the cosyncing client.
 ///
-/// [AppTokens] is the single contract each brightness fills and every widget reads.
+/// [AppTokens] is the single contract each brightness fills and every widget
+/// reads.
 /// Feature code asks for a *semantic role* (`context.tokens.surface`,
 /// `context.tokens.statusNeedsInput`) rather than a raw hue, so the whole app
 /// re-skins by swapping the active [AppTokens] — no feature edits required.
@@ -96,7 +97,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
   ///
   /// It is a *surface*, so it carries only text that clears 4.5:1 on it.
   /// [textPrimary] does everywhere; the `syntax*` tokens do not: they
-  /// have little headroom over [surface2] left for a wash. Use it behind plain text, not behind highlighted code.
+  /// have little headroom over [surface2] left for a wash. Use it behind plain
+  /// text, not behind highlighted code.
   final Color accentSurface;
 
   /// Fill behind an inline code run (and a file link drawn from one) in
