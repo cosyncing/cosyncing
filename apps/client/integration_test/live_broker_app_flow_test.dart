@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/router.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/soft_minimalist_theme.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/in_memory_broker_profile_repository.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/url_normalizer.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
@@ -54,11 +54,11 @@ void main() {
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             theme: buildAppTheme(
-              softMinimalistTheme.light,
+              kAppPalette.light,
               Brightness.light,
             ),
             darkTheme: buildAppTheme(
-              softMinimalistTheme.dark,
+              kAppPalette.dark,
               Brightness.dark,
             ),
             routerConfig: router,

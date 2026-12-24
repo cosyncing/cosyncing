@@ -1962,31 +1962,32 @@ class _QuestionRequestActionsState extends State<_QuestionRequestActions>
     final selected =
         (_settledRow(questionIndex) ?? _selectedAnswers[questionIndex])
             .contains(option.label);
-    final description = option.description;
-    final chip = FilterChip(
-      key: ValueKey(
-        'session-detail-question-option-${widget.requestId}-'
-        '$questionIndex-$optionIndex',
+    // Touching a choice selects it, so all of it has to be readable first. A
+    // chip measures its label before taking its own insets off the width, and
+    // draws its tick as tall as the label: a label that wrapped would lose its
+    // last line and gain a huge tick. So the label gets its real width here,
+    // and carries its own tick.
+    const inset = 8.0;
+    final chip = LayoutBuilder(
+      builder: (context, constraints) => FilterChip(
+        key: ValueKey(
+          'session-detail-question-option-${widget.requestId}-'
+          '$questionIndex-$optionIndex',
+        ),
+        selected: selected,
+        showCheckmark: false,
+        padding: const EdgeInsets.all(inset),
+        labelPadding: const EdgeInsets.symmetric(horizontal: inset),
+        onSelected: _answerable
+            ? (value) => _pickOption(questionIndex, optionIndex, picked: value)
+            : null,
+        label: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: math.max(0, constraints.maxWidth - 4 * inset),
+          ),
+          child: _QuestionOptionLabel(option: option, selected: selected),
+        ),
       ),
-      selected: selected,
-      onSelected: _answerable
-          ? (value) => _pickOption(questionIndex, optionIndex, picked: value)
-          : null,
-      label: description == null
-          ? Text(option.label)
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(option.label),
-                Text(
-                  description,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: context.tokens.textSecondary,
-                  ),
-                ),
-              ],
-            ),
     );
     // Every option after a picked one, and the answer field's fill, have been
     // seen painted at one shared offset from where they were laid out: canvas
@@ -2101,6 +2102,52 @@ String _plainNumber(double? value) {
   return value == value.roundToDouble() && value.abs() < 1e15
       ? value.toInt().toString()
       : value.toString();
+}
+
+/// A question option's text in full, after a tick once it is picked.
+class _QuestionOptionLabel extends StatelessWidget {
+  const _QuestionOptionLabel({required this.option, required this.selected});
+
+  final AgentQuestionOption option;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style;
+    final description = option.description;
+    return DefaultTextStyle(
+      // A new default, because the chip's own keeps text to one line.
+      style: style,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (selected) ...[
+            Icon(Icons.check, size: 16, color: style.color),
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(option.label),
+                if (description != null)
+                  Text(
+                    description,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      // The secondary ink is unreadable on the picked fill.
+                      color: selected
+                          ? style.color?.withValues(alpha: .8)
+                          : context.tokens.textSecondary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// The option a bare digit names: `1` is the first. Null for any other key.

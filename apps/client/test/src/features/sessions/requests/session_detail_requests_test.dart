@@ -1,6 +1,6 @@
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -36,7 +36,7 @@ void main() {
             events: const [],
             connection: connection,
             theme: buildAppTheme(
-              themeSpecById(kDefaultThemeId).light,
+              kAppPalette.light,
               Brightness.light,
             ).copyWith(platform: testCase.$1),
           ),

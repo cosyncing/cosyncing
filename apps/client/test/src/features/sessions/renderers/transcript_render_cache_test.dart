@@ -1,6 +1,7 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_render_cache.dart';
@@ -9,7 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 ThemeData _appTheme(Brightness brightness) {
-  final spec = themeSpecById(kDefaultThemeId);
+  const spec = kAppPalette;
   return buildAppTheme(
     brightness == Brightness.dark ? spec.dark : spec.light,
     brightness,
@@ -225,6 +226,8 @@ void main() {
         ('Some **bold**.', 'Some *bold*.'),
         ('## A heading', '### A heading'),
         ('- one\n- two', '- one\n- too'),
+        ('- [ ] one', '- [x] one'),
+        ('- one\n- two', '- one\n  - two'),
         ('3. three', '4. three'),
         ('```dart\nfinal x = 1;\n```', '```ts\nfinal x = 1;\n```'),
         ('```dart\nfinal x = 1;\n```', '```dart\nfinal x = 2;\n```'),
@@ -353,7 +356,8 @@ void main() {
       tester,
     ) async {
       setText(
-        '# A heading\n\nFirst paragraph, with a [link](https://a.example).',
+        '# A heading\n\nFirst paragraph, with a [link](https://a.example).'
+        '\n\n- An item',
       );
       await tester.pumpWidget(_Host(source: source, theme: theme));
       TextStyle? style(String text) {
@@ -381,11 +385,28 @@ void main() {
       expect(style('A heading')?.fontSize, 23);
 
       const red = Color(0xFFD50000);
-      theme.value = title.copyWith(
-        colorScheme: title.colorScheme.copyWith(primary: red),
-      );
-      await tester.pumpAndSettle();
-      expect(tester.widget<Text>(find.text('link')).style?.color, red);
+      final tokens = title.extension<AppTokens>()!;
+      for (final (changed, color) in [
+        (
+          tokens.copyWith(linkInk: red),
+          () => tester.widget<Text>(find.textContaining('link')).style?.color,
+        ),
+        (
+          tokens.copyWith(markdownHeading: red),
+          () => style('A heading')?.color,
+        ),
+        (
+          tokens.copyWith(markdownMarker: red),
+          () => tester.widget<Text>(find.text('•')).style?.color,
+        ),
+      ]) {
+        theme.value = title;
+        await tester.pumpAndSettle();
+        expect(color(), isNot(red));
+        theme.value = title.copyWith(extensions: [changed]);
+        await tester.pumpAndSettle();
+        expect(color(), red);
+      }
     });
 
     testWidgets('a text still changing is not kept in the cache', (

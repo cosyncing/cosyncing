@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,59 +24,87 @@ double _contrast(Color foreground, Color background) {
 }
 
 void main() {
-  group('semantic syntax tokens', () {
-    for (final spec in kAppThemes) {
-      for (final brightness in Brightness.values) {
-        final tokens = brightness == Brightness.dark ? spec.dark : spec.light;
-        final label = '${spec.id} ${brightness.name}';
-        final syntax = <String, Color>{
-          'syntaxKeyword': tokens.syntaxKeyword,
-          'syntaxString': tokens.syntaxString,
-          'syntaxNumber': tokens.syntaxNumber,
-          'syntaxComment': tokens.syntaxComment,
-          'syntaxLiteral': tokens.syntaxLiteral,
+  group('markdown inks', () {
+    for (final brightness in Brightness.values) {
+      test('${brightness.name} inks read on every plane a reply sits on', () {
+        final tokens = kAppPalette.of(brightness);
+        final inks = {
+          'linkInk': tokens.linkInk,
+          'markdownHeading': tokens.markdownHeading,
+          'markdownMarker': tokens.markdownMarker,
         };
-
-        test('$label supplies readable syntax tokens on surface2', () {
-          for (final entry in syntax.entries) {
+        for (final MapEntry(key: name, value: ink) in inks.entries) {
+          for (final plane in [
+            tokens.canvas,
+            tokens.surface,
+            tokens.surface2,
+            // Inline code on a filled plane: the darkest a link can sit on.
+            Color.alphaBlend(tokens.inlineCodeFill, tokens.surface2),
+          ]) {
             expect(
-              _contrast(entry.value, tokens.surface2),
+              _contrast(ink, plane),
               greaterThanOrEqualTo(4.5),
-              reason:
-                  '$label ${entry.key} must meet 4.5:1 against the surface2 '
-                  'code plane',
+              reason: name,
             );
           }
-        });
+        }
+        expect(inks.values.toSet(), hasLength(inks.length));
+        expect(inks.values, isNot(contains(tokens.textPrimary)));
+      });
+    }
+  });
 
-        test('$label syntax tokens are pairwise distinct', () {
-          final values = syntax.values.map((color) => color.toARGB32()).toSet();
+  group('semantic syntax tokens', () {
+    for (final brightness in Brightness.values) {
+      final tokens = kAppPalette.of(brightness);
+      final label = brightness.name;
+      final syntax = <String, Color>{
+        'syntaxKeyword': tokens.syntaxKeyword,
+        'syntaxString': tokens.syntaxString,
+        'syntaxNumber': tokens.syntaxNumber,
+        'syntaxComment': tokens.syntaxComment,
+        'syntaxLiteral': tokens.syntaxLiteral,
+      };
+
+      test('$label supplies readable syntax tokens on surface2', () {
+        for (final entry in syntax.entries) {
           expect(
-            values,
-            hasLength(syntax.length),
+            _contrast(entry.value, tokens.surface2),
+            greaterThanOrEqualTo(4.5),
             reason:
-                '$label must not collapse two syntax categories into one '
-                'hue',
+                '$label ${entry.key} must meet 4.5:1 against the surface2 '
+                'code plane',
           );
-        });
+        }
+      });
 
-        test(
-          '$label literals and strings do not reuse alarm or accent hues',
-          () {
-            // The defects this schema removes: literals rendered in error red,
-            // and the keyword/string collision through accent/status colors.
-            expect(tokens.syntaxLiteral, isNot(tokens.statusError));
-            expect(tokens.syntaxString, isNot(tokens.statusWorking));
-            expect(tokens.syntaxKeyword, isNot(tokens.syntaxString));
-            expect(tokens.syntaxNumber, isNot(tokens.statusNeedsInput));
-          },
+      test('$label syntax tokens are pairwise distinct', () {
+        final values = syntax.values.map((color) => color.toARGB32()).toSet();
+        expect(
+          values,
+          hasLength(syntax.length),
+          reason:
+              '$label must not collapse two syntax categories into one '
+              'hue',
         );
-      }
+      });
+
+      test(
+        '$label literals and strings do not reuse alarm or accent hues',
+        () {
+          // The defects this schema removes: literals rendered in error red,
+          // and the keyword/string collision through accent/status colors.
+          expect(tokens.syntaxLiteral, isNot(tokens.statusError));
+          expect(tokens.syntaxString, isNot(tokens.statusWorking));
+          expect(tokens.syntaxKeyword, isNot(tokens.syntaxString));
+          expect(tokens.syntaxNumber, isNot(tokens.statusNeedsInput));
+        },
+      );
     }
 
     test('copyWith and lerp carry the syntax tokens', () {
-      final light = themeSpecById(kDefaultThemeId).light;
-      final dark = themeSpecById(kDefaultThemeId).dark;
+      final light = kAppPalette.light;
+      final dark = kAppPalette.dark;
       final copied = light.copyWith(syntaxKeyword: dark.syntaxKeyword);
       expect(copied.syntaxKeyword, dark.syntaxKeyword);
       expect(copied.syntaxString, light.syntaxString);

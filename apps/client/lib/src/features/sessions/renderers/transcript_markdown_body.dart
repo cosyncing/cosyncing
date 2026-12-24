@@ -165,7 +165,19 @@ class _MarkdownBodyState extends State<_MarkdownBody>
       (identical(theme, previous) ||
           (theme.colorScheme == previous.colorScheme &&
               theme.textTheme.bodyMedium == previous.textTheme.bodyMedium &&
-              theme.textTheme.titleSmall == previous.textTheme.titleSmall));
+              theme.textTheme.titleSmall == previous.textTheme.titleSmall &&
+              _markdownInks(theme) == _markdownInks(previous)));
+
+  /// The app's own colors the body draws with.
+  static (Color?, Color?, Color?, Color?) _markdownInks(ThemeData theme) {
+    final tokens = theme.extension<AppTokens>();
+    return (
+      tokens?.linkInk,
+      tokens?.markdownHeading,
+      tokens?.markdownMarker,
+      tokens?.inlineCodeFill,
+    );
+  }
 }
 
 /// The block and inline builders every markdown surface shares, so the
@@ -173,7 +185,7 @@ class _MarkdownBodyState extends State<_MarkdownBody>
 mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
   double _spacingBefore(MarkdownBlock block) {
     return switch (block) {
-      MarkdownHeading() => 12,
+      MarkdownHeading(:final level) => level <= 2 ? 16 : 12,
       MarkdownCodeBlock() => 8,
       MarkdownThematicBreak() => 12,
       _ => 8,
@@ -195,28 +207,24 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
           _inlineSpan(theme, _headingStyle(theme, baseStyle, level), spans),
         );
 
-      case MarkdownBulletList(:final items):
+      case MarkdownList(:final items):
+        final markerStyle = baseStyle.copyWith(
+          color: theme.extension<AppTokens>()?.markdownMarker,
+        );
+        // One column width for the whole list, so its text lines up.
+        final digits = items.fold(
+          1,
+          (widest, item) => math.max(widest, '${item.ordinal ?? ''}'.length),
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             for (final item in items)
-              _MarkdownListItem(
-                marker: '•',
-                markerStyle: baseStyle,
-                child: Text.rich(_inlineSpan(theme, baseStyle, item)),
-              ),
-          ],
-        );
-
-      case MarkdownOrderedList(:final items, :final start):
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var i = 0; i < items.length; i++)
-              _MarkdownListItem(
-                marker: '${start + i}.',
-                markerStyle: baseStyle,
-                child: Text.rich(_inlineSpan(theme, baseStyle, items[i])),
+              _MarkdownListRow(
+                item: item,
+                digits: digits,
+                markerStyle: markerStyle,
+                child: Text.rich(_inlineSpan(theme, baseStyle, item.spans)),
               ),
           ],
         );
@@ -319,24 +327,21 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
 
   /// Maps a heading level to a compact transcript style.
   ///
-  /// Transcript text is `bodyMedium`, so headings stay at body size and carry
-  /// hierarchy through weight and the 4pt-grid spacing in [_spacingBefore]
-  /// instead of a font-size jump: a plan heading must not dominate its
-  /// content. Level one is capped at `titleSmall` — the app's compact
-  /// section-heading role — and the weight steps down per level (w700, w600,
-  /// w500) so deeper levels never render larger or heavier than the level
-  /// above them.
+  /// Transcript text is `bodyMedium`, so headings stay at body size and stand
+  /// out by color, weight and the 4pt-grid spacing in [_spacingBefore] instead
+  /// of a font-size jump: a plan heading must not dominate its content. Level
+  /// one is capped at `titleSmall` — the app's compact section-heading role.
+  /// Every level is w700, the one heavy weight the CJK families share with the
+  /// bundled Lato: Latin at w600 looked like body text beside bold Chinese.
   TextStyle _headingStyle(ThemeData theme, TextStyle baseStyle, int level) {
     final style = switch (level) {
       1 => theme.textTheme.titleSmall ?? baseStyle,
       _ => baseStyle,
     };
-    final weight = switch (level) {
-      1 => FontWeight.w700,
-      2 => FontWeight.w600,
-      _ => FontWeight.w500,
-    };
-    return style.copyWith(fontWeight: weight);
+    return style.copyWith(
+      color: theme.extension<AppTokens>()?.markdownHeading,
+      fontWeight: FontWeight.w700,
+    );
   }
 
   TextSpan _inlineSpan(
@@ -347,18 +352,34 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
     return TextSpan(
       style: baseStyle,
       children: [
-        for (final span in spans) _spanFor(theme, baseStyle, span),
+        for (var i = 0; i < spans.length; i++)
+          ?_spanFor(
+            theme,
+            baseStyle,
+            spans[i],
+            previous: i == 0 ? null : spans[i - 1],
+            next: i + 1 == spans.length ? null : spans[i + 1],
+          ),
       ],
     );
   }
 
   /// Builds web and workspace links as selectable, tappable widget spans.
   /// Ordinary prose and unsupported URI schemes remain plain text spans.
-  InlineSpan _spanFor(
+  ///
+  /// A label with emphasis inside it is several runs of one link: only the
+  /// first carries a file's glyph and only the last a web link's. Returns null
+  /// for a file's spelled-out target, which the run before it draws when the
+  /// link cannot open.
+  InlineSpan? _spanFor(
     ThemeData theme,
     TextStyle baseStyle,
-    MarkdownInline span,
-  ) {
+    MarkdownInline span, {
+    MarkdownInline? previous,
+    MarkdownInline? next,
+  }) {
+    final href = span.href;
+    final continues = href != null && previous?.href == href;
     final style = _styleFor(theme, baseStyle, span);
     if (span.href != null && isTranscriptHttpUrl(span.href)) {
       final uri = Uri.tryParse(span.href!.trim());
@@ -366,7 +387,12 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
         return WidgetSpan(
           alignment: PlaceholderAlignment.baseline,
           baseline: TextBaseline.alphabetic,
-          child: _TranscriptLink(uri: uri, text: span.text, style: style),
+          child: _TranscriptLink(
+            uri: uri,
+            text: span.text,
+            style: style,
+            showGlyph: next?.href != href,
+          ),
         );
       }
     }
@@ -376,13 +402,20 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
         ? transcriptFileReference(span.text)
         : null;
     if (reference != null && SessionFileLinkScope.maybeOf(context) != null) {
+      if (span.isTarget && continues) return null;
+      final target = next != null && next.isTarget && next.href == href
+          ? next.text
+          : '';
       return WidgetSpan(
         alignment: PlaceholderAlignment.baseline,
         baseline: TextBaseline.alphabetic,
         child: _TranscriptFileLink(
           reference: reference,
           text: span.text,
+          unlinkedText: '${span.text}$target',
           style: style,
+          inline: true,
+          showGlyph: !continues,
           resolveMention: true,
           linkKey: ValueKey('transcript-file-mention-${span.text}'),
         ),
@@ -411,19 +444,17 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
       // fill must be translucent for a selection across the run to show.
       // Hosts without the token extension keep the old opaque plane.
       style = style.copyWith(
-        fontFamily: 'monospace',
+        fontFamily: kMonoFontFamily,
+        fontFamilyFallback: kMonoFontFallback,
         backgroundColor:
             theme.extension<AppTokens>()?.inlineCodeFill ??
             theme.colorScheme.surfaceContainerHighest,
       );
     }
     if (span.href != null && isTranscriptHttpUrl(span.href)) {
-      // Workspace link decoration is owned by _TranscriptFileLink so it
-      // follows the capability gate; external URLs are styled here.
-      style = style.copyWith(
-        color: theme.colorScheme.primary,
-        decoration: TextDecoration.underline,
-      );
+      // Workspace link color is owned by _TranscriptFileLink so it follows the
+      // capability gate; external URLs are styled here.
+      style = style.copyWith(color: _linkInk(theme));
     }
     return style;
   }
@@ -592,6 +623,7 @@ class _MarkdownDocumentState extends State<_MarkdownDocument>
         code: span.code,
         strikethrough: span.strikethrough,
         href: span.href,
+        isTarget: span.isTarget,
       );
 }
 
@@ -602,16 +634,24 @@ class _MarkdownDocumentState extends State<_MarkdownDocument>
 /// activation — the accessibility contract is one widget, not two that can
 /// drift. The actual open is delegated to [transcriptLinkOpener], which the app
 /// wires to a launcher, so the render layer stays dependency-free.
+///
+/// Flutter scales a [WidgetSpan]'s child to the text around it, so the label
+/// must not apply the text scale again: it drew links larger than their
+/// sentence at every size but Standard.
 class _TranscriptLink extends StatelessWidget {
   const _TranscriptLink({
     required this.uri,
     required this.text,
     required this.style,
+    required this.showGlyph,
   });
 
   final Uri uri;
   final String text;
   final TextStyle style;
+
+  /// Whether the outward arrow follows this run.
+  final bool showGlyph;
 
   @override
   Widget build(BuildContext context) {
@@ -621,34 +661,82 @@ class _TranscriptLink extends StatelessWidget {
       ).transcriptWebLinkSemantics(uri.toString()),
       tooltip: uri.toString(),
       onActivate: () => transcriptLinkOpener?.call(uri),
-      child: Text(text, style: style),
+      child: _TranscriptLinkLabel(
+        text: text,
+        style: style,
+        glyph: showGlyph ? Icons.arrow_outward : null,
+        glyphSize: style.fontSize ?? 14,
+        glyphLeads: false,
+        textScaler: TextScaler.noScaling,
+      ),
     );
   }
 }
 
-/// One list row: a fixed-width marker column plus wrapped content.
-class _MarkdownListItem extends StatelessWidget {
-  const _MarkdownListItem({
-    required this.marker,
+/// One list row: the indent of its level, a marker column, wrapped content.
+class _MarkdownListRow extends StatelessWidget {
+  const _MarkdownListRow({
+    required this.item,
+    required this.digits,
     required this.markerStyle,
     required this.child,
   });
 
-  final String marker;
+  /// Levels past this draw no further in, so a narrow row keeps its text.
+  static const int _maxIndentLevels = 6;
+
+  final MarkdownListItem item;
+
+  /// Digits in the list's widest ordinal.
+  final int digits;
+
   final TextStyle markerStyle;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
+    // Sized from the scaled text: a fixed column wrapped `10.` onto two lines
+    // at larger text sizes.
+    final em = MediaQuery.textScalerOf(
+      context,
+    ).scale(markerStyle.fontSize ?? 14);
+    final level = em * 1.6;
+    final ordinal = item.ordinal;
+    final checked = item.checked;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
+      padding: EdgeInsets.only(
+        left: level * math.min(item.depth, _maxIndentLevels),
+        bottom: 4,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 22,
-            child: Text(marker, style: markerStyle),
-          ),
+          if (ordinal != null || checked == null)
+            SizedBox(
+              width: math.max(level, em * (0.6 * digits + 0.9)),
+              child: Text(
+                ordinal == null ? '•' : '$ordinal.',
+                style: markerStyle,
+                softWrap: false,
+                overflow: TextOverflow.visible,
+              ),
+            ),
+          if (checked != null)
+            SizedBox(
+              width: level,
+              height: em * (markerStyle.height ?? 1.2),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Semantics(
+                  checked: checked,
+                  child: Icon(
+                    checked ? Icons.check_box : Icons.check_box_outline_blank,
+                    size: em * 1.15,
+                    color: markerStyle.color,
+                  ),
+                ),
+              ),
+            ),
           Expanded(child: child),
         ],
       ),

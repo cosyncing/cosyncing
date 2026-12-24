@@ -2,8 +2,8 @@ import 'package:broker_client/broker_client.dart';
 import 'package:broker_client_flutter/broker_client_flutter.dart';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_inbox_controller.dart';
 import 'package:cosyncing_client/src/features/attention/data/attention_badge_seen_store.dart';
@@ -88,7 +88,7 @@ void main() {
         ..resetPhysicalSize()
         ..resetDevicePixelRatio();
     });
-    final spec = themeSpecById(kDefaultThemeId);
+    const spec = kAppPalette;
     final cases =
         <
           ({
@@ -310,7 +310,7 @@ void main() {
           tester.view
             ..physicalSize = Size(width.toDouble(), 844)
             ..devicePixelRatio = 1;
-          final spec = themeSpecById(kDefaultThemeId);
+          const spec = kAppPalette;
           final sections = AttentionInboxSections.fromEntries([
             _entry(
               'question',
@@ -602,7 +602,7 @@ Widget _localizedApp(Widget home, {Locale? locale}) {
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     theme: ThemeData(
-      extensions: [themeSpecById(kDefaultThemeId).light],
+      extensions: [kAppPalette.light],
     ),
     home: home,
   );

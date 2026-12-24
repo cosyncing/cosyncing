@@ -312,7 +312,10 @@ class _BoundedToolTextState extends State<_BoundedToolText> {
           '${widget.detail.label}: $visibleText',
           key: ValueKey('tool-detail-${widget.detail.label}'),
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            fontFamily: widget.detail.monospace ? 'monospace' : null,
+            fontFamily: widget.detail.monospace ? kMonoFontFamily : null,
+            fontFamilyFallback: widget.detail.monospace
+                ? kMonoFontFallback
+                : null,
           ),
         ),
         if (preview.isTruncated)

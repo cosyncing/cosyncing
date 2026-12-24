@@ -128,20 +128,72 @@ void main() {
 
     test('parses bullet lists with all markers', () {
       final blocks = parseTranscriptMarkdown('- one\n* two\n+ three');
-      final list = blocks.single as MarkdownBulletList;
+      final list = blocks.single as MarkdownList;
 
       expect(list.items, hasLength(3));
-      expect(_plain(list.items[0]), 'one');
-      expect(_plain(list.items[2]), 'three');
+      expect(_plain(list.items[0].spans), 'one');
+      expect(_plain(list.items[2].spans), 'three');
+      expect(list.items.map((item) => item.ordinal), everyElement(isNull));
     });
 
     test('parses ordered lists and records the starting ordinal', () {
       final blocks = parseTranscriptMarkdown('3. three\n4. four\n5) five');
-      final list = blocks.single as MarkdownOrderedList;
+      final list = blocks.single as MarkdownList;
 
-      expect(list.start, 3);
-      expect(list.items, hasLength(3));
-      expect(_plain(list.items[2]), 'five');
+      expect(list.items.map((item) => item.ordinal), [3, 4, 5]);
+      expect(_plain(list.items[2].spans), 'five');
+    });
+
+    test('nests list items, reads task boxes and keeps wrapped lines', () {
+      // (depth, ordinal, checked, text) per item, in reading order.
+      List<(int, int?, bool?, String)> items(String source) => [
+        for (final block in parseTranscriptMarkdown(source))
+          if (block is MarkdownList)
+            for (final item in block.items)
+              (item.depth, item.ordinal, item.checked, _plain(item.spans)),
+      ];
+
+      expect(items('- [ ] a\n- [x] b\n* [X] c\n- [y] d\n- [z](https://x.io)'), [
+        (0, null, false, 'a'),
+        (0, null, true, 'b'),
+        (0, null, true, 'c'),
+        (0, null, null, '[y] d'),
+        (0, null, null, 'z'),
+      ]);
+      expect(items('1. a\n  - b\n     - c\n  - d\n1. e\n   1. f\n   1. g'), [
+        (0, 1, null, 'a'),
+        (1, null, null, 'b'),
+        (2, null, null, 'c'),
+        (1, null, null, 'd'),
+        (0, 2, null, 'e'),
+        (1, 1, null, 'f'),
+        (1, 2, null, 'g'),
+      ]);
+      expect(items('- a\n  more\n\n  - b\n\n    still b'), [
+        (0, null, null, 'a\nmore'),
+        (1, null, null, 'b\nstill b'),
+      ]);
+      // An unindented line after a list is still its own paragraph, and
+      // bullets and numbers side by side are still two lists.
+      final blocks = parseTranscriptMarkdown('- a\nafter\n- b\n1. c');
+      expect(blocks.map((block) => block.runtimeType), [
+        MarkdownList,
+        MarkdownParagraph,
+        MarkdownList,
+        MarkdownList,
+      ]);
+    });
+
+    test('takes code fenced inside a list item out of its indent', () {
+      final blocks = parseTranscriptMarkdown(
+        '- a\n    ```sh\n    if x; then\n      y\n    ```\n- b',
+      );
+
+      expect(blocks, hasLength(3));
+      final code = blocks[1] as MarkdownCodeBlock;
+      expect(code.language, 'sh');
+      expect(code.code, 'if x; then\n  y');
+      expect(code.closed, isTrue);
     });
 
     test('parses blockquotes and joins their lines', () {
@@ -220,7 +272,7 @@ void main() {
 
       expect(blocks, hasLength(2));
       expect(blocks[0], isA<MarkdownParagraph>());
-      expect((blocks[1] as MarkdownBulletList).items, hasLength(2));
+      expect((blocks[1] as MarkdownList).items, hasLength(2));
     });
   });
 

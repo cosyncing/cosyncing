@@ -3,9 +3,10 @@ import 'dart:ui' show Tristate;
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_pane.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_window_controller.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
@@ -54,9 +55,7 @@ void main() {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       theme: buildAppTheme(
-        brightness == Brightness.dark
-            ? themeSpecById(kDefaultThemeId).dark
-            : themeSpecById(kDefaultThemeId).light,
+        brightness == Brightness.dark ? kAppPalette.dark : kAppPalette.light,
         brightness,
       ),
       builder: (context, child) => MediaQuery(
@@ -353,7 +352,9 @@ void main() {
       expect(find.text('No sessions'), findsOneWidget);
     });
 
-    testWidgets('shows status labels without overflowing', (tester) async {
+    testWidgets('marks a status beside a title too long for the row', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         host(
           SizedBox(
@@ -379,7 +380,15 @@ void main() {
       await tester.pumpAndSettle();
       await expandProject(tester, ungrouped);
 
-      expect(find.text('Needs input'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is SessionStatusMark &&
+              widget.status == SessionStatus.needsInput,
+        ),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Needs input'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -897,7 +906,7 @@ void main() {
       },
     );
 
-    testWidgets('a collapsed header keeps only the attention dot', (
+    testWidgets('a collapsed header says what goes on inside, without counts', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -919,6 +928,18 @@ void main() {
         findsNothing,
       );
       expect(find.text('3'), findsNothing);
+      final working = find.byKey(
+        const ValueKey('project-working-/work/alpha'),
+      );
+      expect(working, findsOneWidget);
+
+      // Open, the rows carry it themselves.
+      await tester.tap(
+        find.byKey(const ValueKey('project-header-/work/alpha')),
+      );
+      await tester.pumpAndSettle();
+      expect(working, findsNothing);
+      expect(find.byTooltip('Working'), findsNWidgets(2));
     });
 
     testWidgets('header announces collapsed state and toggles by keyboard', (
@@ -1106,7 +1127,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const Key('session-row-opencode/p1')),
-          matching: find.text('Working'),
+          matching: find.byTooltip('Working'),
         ),
         findsOneWidget,
       );

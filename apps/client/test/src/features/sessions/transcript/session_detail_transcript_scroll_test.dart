@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
 import 'package:cosyncing_client/src/features/sessions/requests/session_request_action_helpers.dart';
 import 'package:cosyncing_client/src/features/sessions/sessions.dart';
@@ -530,7 +530,7 @@ void main() {
       'healthy Compact dark history is chrome-free and loading is localized',
       (tester) async {
         _useViewport(tester, const Size(360, 760));
-        final tokens = themeSpecById(kDefaultThemeId).dark;
+        final tokens = kAppPalette.dark;
         final connection = _HistoryCapableScriptedConnection(
           events: [
             HistoryWireEvent(
@@ -579,7 +579,7 @@ void main() {
       'healthy Roomy light history has no button and keeps keyboard access',
       (tester) async {
         useRoomyTestViewport(tester);
-        final tokens = themeSpecById(kDefaultThemeId).light;
+        final tokens = kAppPalette.light;
         final connection = _HistoryCapableScriptedConnection(
           events: [
             HistoryWireEvent(

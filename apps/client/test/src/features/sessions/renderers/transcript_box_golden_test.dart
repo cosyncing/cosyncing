@@ -1,7 +1,7 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,8 +26,8 @@ void main() {
               addTearDown(tester.view.resetDevicePixelRatio);
 
               final tokens = brightness == Brightness.dark
-                  ? themeSpecById(kDefaultThemeId).dark
-                  : themeSpecById(kDefaultThemeId).light;
+                  ? kAppPalette.dark
+                  : kAppPalette.light;
               await tester.pumpWidget(
                 MaterialApp(
                   locale: locale,
@@ -73,57 +73,53 @@ void main() {
     }
 
     testWidgets(
-      'all themes lay out at both widths, locales, and text scales',
+      'both modes lay out at both widths, locales, and text scales',
       (tester) async {
-        for (final spec in kAppThemes) {
-          for (final brightness in Brightness.values) {
-            for (final width in const [360.0, 960.0]) {
-              for (final locale in const [Locale('en'), Locale('zh')]) {
-                for (final scale in const [1.0, 2.0]) {
-                  tester.view
-                    ..physicalSize = Size(width, 1200)
-                    ..devicePixelRatio = 1;
-                  final tokens = brightness == Brightness.dark
-                      ? spec.dark
-                      : spec.light;
-                  await tester.pumpWidget(
-                    MaterialApp(
-                      locale: locale,
-                      localizationsDelegates:
-                          AppLocalizations.localizationsDelegates,
-                      supportedLocales: AppLocalizations.supportedLocales,
-                      theme: buildAppTheme(tokens, brightness),
-                      builder: (context, child) => MediaQuery(
-                        data: MediaQuery.of(context).copyWith(
-                          textScaler: TextScaler.linear(scale),
-                        ),
-                        child: child!,
+        for (final brightness in Brightness.values) {
+          for (final width in const [360.0, 960.0]) {
+            for (final locale in const [Locale('en'), Locale('zh')]) {
+              for (final scale in const [1.0, 2.0]) {
+                tester.view
+                  ..physicalSize = Size(width, 1200)
+                  ..devicePixelRatio = 1;
+                final tokens = kAppPalette.of(brightness);
+                await tester.pumpWidget(
+                  MaterialApp(
+                    locale: locale,
+                    localizationsDelegates:
+                        AppLocalizations.localizationsDelegates,
+                    supportedLocales: AppLocalizations.supportedLocales,
+                    theme: buildAppTheme(tokens, brightness),
+                    builder: (context, child) => MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                        textScaler: TextScaler.linear(scale),
                       ),
-                      home: Scaffold(
-                        body: SingleChildScrollView(
-                          child: SelectionArea(
-                            child: Builder(
-                              builder: (context) => Column(
-                                children: [
-                                  for (final kind in _GoldenBoxKind.values)
-                                    _buildBox(context, kind),
-                                ],
-                              ),
+                      child: child!,
+                    ),
+                    home: Scaffold(
+                      body: SingleChildScrollView(
+                        child: SelectionArea(
+                          child: Builder(
+                            builder: (context) => Column(
+                              children: [
+                                for (final kind in _GoldenBoxKind.values)
+                                  _buildBox(context, kind),
+                              ],
                             ),
                           ),
                         ),
                       ),
                     ),
-                  );
-                  await tester.pumpAndSettle();
-                  expect(
-                    tester.takeException(),
-                    isNull,
-                    reason:
-                        '${spec.id} ${brightness.name} width=$width '
-                        '${locale.languageCode} scale=$scale',
-                  );
-                }
+                  ),
+                );
+                await tester.pumpAndSettle();
+                expect(
+                  tester.takeException(),
+                  isNull,
+                  reason:
+                      '${brightness.name} width=$width '
+                      '${locale.languageCode} scale=$scale',
+                );
               }
             }
           }

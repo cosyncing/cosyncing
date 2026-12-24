@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/themes/soft_minimalist_theme.dart';
 // The canonical renderer import exceeds the style line width; keep the stable
 // package path for boundary-safe package import resolution.
 // ignore: lines_longer_than_80_chars
@@ -386,8 +386,8 @@ void main() {
           );
           expect(text.data, 'Compaction complete');
           final tokens = brightness == Brightness.light
-              ? softMinimalistTheme.light
-              : softMinimalistTheme.dark;
+              ? kAppPalette.light
+              : kAppPalette.dark;
           expect(text.style?.color, tokens.textSecondary);
           expect(find.byType(Card), findsNothing);
           expect(find.byType(Icon), findsNothing);
@@ -576,7 +576,7 @@ void main() {
             supportedLocales: AppLocalizations.supportedLocales,
             // An expanded lookup row renders token-consuming surfaces, so the
             // theme extension must be attached (design/README.md).
-            theme: buildAppTheme(softMinimalistTheme.light, Brightness.light),
+            theme: buildAppTheme(kAppPalette.light, Brightness.light),
             home: Scaffold(
               body: SingleChildScrollView(
                 child: Builder(
@@ -1531,8 +1531,8 @@ Future<void> _pumpRenderer(
   Locale? locale,
 }) async {
   final tokens = brightness == Brightness.light
-      ? softMinimalistTheme.light
-      : softMinimalistTheme.dark;
+      ? kAppPalette.light
+      : kAppPalette.dark;
   await tester.pumpWidget(
     MaterialApp(
       key: ValueKey(brightness),
@@ -1570,7 +1570,7 @@ Future<void> _pumpRendererAtWidth(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       theme: buildAppTheme(
-        softMinimalistTheme.light,
+        kAppPalette.light,
         Brightness.light,
       ),
       home: ToolDisplayModeScope(

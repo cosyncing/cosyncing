@@ -7,8 +7,8 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:broker_client/broker_client.dart';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_preview_result.dart';
@@ -41,14 +41,14 @@ void main() {
       (
         name: 'light',
         theme: buildAppTheme(
-          themeSpecById(kDefaultThemeId).light,
+          kAppPalette.light,
           Brightness.light,
         ),
       ),
       (
         name: 'dark',
         theme: buildAppTheme(
-          themeSpecById(kDefaultThemeId).dark,
+          kAppPalette.dark,
           Brightness.dark,
         ),
       ),
@@ -1354,7 +1354,7 @@ void main() {
             supportedLocales: AppLocalizations.supportedLocales,
             theme: ThemeData(
               splashFactory: InkRipple.splashFactory,
-              extensions: [themeSpecById(kDefaultThemeId).light],
+              extensions: [kAppPalette.light],
             ),
             home: const SessionDetailPage(
               tool: 'claude',

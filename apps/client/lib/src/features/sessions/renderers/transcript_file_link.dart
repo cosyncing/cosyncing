@@ -1,5 +1,8 @@
 part of 'message_renderer_registry.dart';
 
+Color _linkInk(ThemeData theme) =>
+    theme.extension<AppTokens>()?.linkInk ?? theme.colorScheme.primary;
+
 /// The keyboard/pointer/screen-reader base shared by every transcript link.
 ///
 /// Both link kinds — the http(s) link and the workspace file link — are built
@@ -60,7 +63,7 @@ class _TranscriptLinkBaseState extends State<_TranscriptLinkBase> {
     final content = _focused
         ? DecoratedBox(
             decoration: BoxDecoration(
-              border: Border.all(color: theme.colorScheme.primary),
+              border: Border.all(color: _linkInk(theme)),
               borderRadius: BorderRadius.circular(3),
             ),
             child: widget.child,
@@ -133,6 +136,9 @@ class _TranscriptFileLink extends StatelessWidget {
     required this.style,
     this.linkKey,
     this.resolveMention = false,
+    this.inline = false,
+    this.showGlyph = true,
+    this.unlinkedText,
     this.maxLines,
     this.overflow,
   });
@@ -150,6 +156,16 @@ class _TranscriptFileLink extends StatelessWidget {
   /// Report mentions may require resolving a short filename.
   final bool resolveMention;
 
+  /// Whether this sits in a [WidgetSpan], which already applies the text scale.
+  final bool inline;
+
+  /// Whether the file or folder glyph precedes [text].
+  final bool showGlyph;
+
+  /// Shown instead of [text] while the gate is closed: a label alone would
+  /// hide a target the reader then has no other way to see.
+  final String? unlinkedText;
+
   final Key? linkKey;
   final int? maxLines;
   final TextOverflow? overflow;
@@ -157,6 +173,7 @@ class _TranscriptFileLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scope = SessionFileLinkScope.maybeOf(context);
+    final textScaler = inline ? TextScaler.noScaling : null;
     if (scope == null || !scope.linksEnabled) {
       if (scope != null && scope.gate == SessionFileLinkGate.unknown) {
         // First mention to reach the screen raises the one probe this attach
@@ -167,9 +184,10 @@ class _TranscriptFileLink extends StatelessWidget {
         );
       }
       return Text(
-        text,
+        unlinkedText ?? text,
         key: linkKey,
         style: style,
+        textScaler: textScaler,
         maxLines: maxLines,
         overflow: overflow,
       );
@@ -178,13 +196,10 @@ class _TranscriptFileLink extends StatelessWidget {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final base = style ?? const TextStyle();
-    final linkStyle = base.copyWith(
-      color: theme.colorScheme.primary,
-      decoration: TextDecoration.underline,
-      decorationColor: theme.colorScheme.primary,
-    );
-    // The glyph is what distinguishes a path link from a URL link without
-    // relying on colour, and it says which of the two shapes this is.
+    final linkInk = _linkInk(theme);
+    final linkStyle = base.copyWith(color: linkInk);
+    // The glyph is what marks a path link without relying on colour, and it
+    // says which of the two shapes this is.
     final glyphSize = (base.fontSize ?? 12) + 1;
 
     final open = resolveMention ? scope.onFind ?? scope.onOpen : scope.onOpen;
@@ -205,29 +220,96 @@ class _TranscriptFileLink extends StatelessWidget {
               : () => scope.onOpen(reference.parent),
         ),
       ),
-      child: Text.rich(
-        TextSpan(
-          children: [
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 3),
-                child: Icon(
-                  reference.kind == SessionFileReferenceKind.directory
-                      ? Icons.folder_outlined
-                      : Icons.insert_drive_file_outlined,
-                  size: glyphSize,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
-            ),
-            TextSpan(text: text),
-          ],
-        ),
+      child: _TranscriptLinkLabel(
+        text: text,
         style: linkStyle,
+        glyph: !showGlyph
+            ? null
+            : reference.kind == SessionFileReferenceKind.directory
+            ? Icons.folder_outlined
+            : Icons.insert_drive_file_outlined,
+        glyphSize: glyphSize,
+        glyphLeads: true,
+        textScaler: textScaler,
         maxLines: maxLines,
         overflow: overflow ?? TextOverflow.clip,
       ),
+    );
+  }
+}
+
+/// A link's text with its glyph before or after it.
+///
+/// The glyph stays the same widget for as long as it looks the same. A new one
+/// on every rebuild would make the text count as changed, and changed text
+/// leaves and rejoins the selection around it: with a selection reaching into
+/// a reply that is still streaming, that threw.
+class _TranscriptLinkLabel extends StatefulWidget {
+  const _TranscriptLinkLabel({
+    required this.text,
+    required this.style,
+    required this.glyph,
+    required this.glyphSize,
+    required this.glyphLeads,
+    this.textScaler,
+    this.maxLines,
+    this.overflow,
+  });
+
+  final String text;
+  final TextStyle style;
+
+  /// Null draws the text alone.
+  final IconData? glyph;
+  final double glyphSize;
+
+  /// Whether the glyph comes before the text rather than after it.
+  final bool glyphLeads;
+  final TextScaler? textScaler;
+  final int? maxLines;
+  final TextOverflow? overflow;
+
+  @override
+  State<_TranscriptLinkLabel> createState() => _TranscriptLinkLabelState();
+}
+
+class _TranscriptLinkLabelState extends State<_TranscriptLinkLabel> {
+  late InlineSpan? _glyph = _buildGlyph();
+
+  InlineSpan? _buildGlyph() {
+    final glyph = widget.glyph;
+    if (glyph == null) return null;
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: Padding(
+        padding: EdgeInsets.only(right: widget.glyphLeads ? 4 : 0),
+        child: Icon(glyph, size: widget.glyphSize, color: widget.style.color),
+      ),
+    );
+  }
+
+  @override
+  void didUpdateWidget(_TranscriptLinkLabel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.glyph != widget.glyph ||
+        oldWidget.glyphSize != widget.glyphSize ||
+        oldWidget.glyphLeads != widget.glyphLeads ||
+        oldWidget.style.color != widget.style.color) {
+      _glyph = _buildGlyph();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = TextSpan(text: widget.text);
+    return Text.rich(
+      TextSpan(
+        children: widget.glyphLeads ? [?_glyph, label] : [label, ?_glyph],
+      ),
+      style: widget.style,
+      textScaler: widget.textScaler,
+      maxLines: widget.maxLines,
+      overflow: widget.overflow,
     );
   }
 }

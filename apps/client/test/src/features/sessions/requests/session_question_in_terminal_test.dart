@@ -1,6 +1,7 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../../../support/session_detail_page_test_harness.dart';
@@ -75,6 +76,67 @@ Finder get _outcome =>
 
 void main() {
   final l10n = lookupAppLocalizations(const Locale('en'));
+
+  testWidgets('a choice longer than the card shows in full', (tester) async {
+    const label =
+        'Rebuild the whole index from the stored transcripts, which takes '
+        'longer but also repairs the rows the last migration skipped';
+    await tester.pumpWidget(
+      buildSessionDetailTestPage(
+        events: const [
+          MessageWireEvent(
+            seq: 1,
+            message: AgentMessage(
+              type: AgentMessageType.questionRequest,
+              raw: {
+                'type': 'question-request',
+                'requestId': _id,
+                'questions': [
+                  {
+                    'question': 'How should it recover?',
+                    'multiple': false,
+                    'options': [
+                      {'label': label, 'description': label},
+                      {'label': 'Wait'},
+                    ],
+                  },
+                ],
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    void expectWhole() {
+      final chip = tester.getRect(_option(0));
+      final lines = find.descendant(
+        of: _option(0),
+        matching: find.text(label, findRichText: true),
+      );
+      expect(lines, findsNWidgets(2));
+      for (final line in tester.renderObjectList<RenderParagraph>(lines)) {
+        expect(line.maxLines, isNull);
+        expect(line.size.height, greaterThan(line.getMinIntrinsicHeight(9999)));
+        final bottom = line.localToGlobal(line.size.bottomRight(Offset.zero));
+        expect(chip.contains(bottom), isTrue);
+      }
+      expect(tester.takeException(), isNull);
+    }
+
+    expectWhole();
+    // Picked, the tick takes room from the text and stays its own size.
+    await tester.tap(_option(0));
+    await tester.pumpAndSettle();
+    expect(_chip(tester, 0).selected, isTrue);
+    final tick = find.descendant(
+      of: _option(0),
+      matching: find.byIcon(Icons.check),
+    );
+    expect(tester.getSize(tick), const Size.square(16));
+    expectWhole();
+  });
 
   for (final nonblocking in [false, true]) {
     final kind = nonblocking ? 'a nonblocking card' : 'a held card';

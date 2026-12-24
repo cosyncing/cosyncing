@@ -3,8 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/app/app.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_feed_runtime.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_inbox_controller.dart';
@@ -51,14 +51,6 @@ class _InMemoryUiPreferencesStore implements UiPreferencesStore {
   }
 
   final Map<String, String> _values = <String, String>{};
-
-  @override
-  Future<String?> getThemeId() async => _values['theme'];
-
-  @override
-  Future<void> setThemeId(String themeId) async {
-    _values['theme'] = themeId;
-  }
 
   @override
   Future<String?> getThemeMode() async => _values['mode'];
@@ -221,7 +213,9 @@ void main() {
       );
     });
 
-    testWidgets('a theme change is complete in the next frame', (tester) async {
+    testWidgets('a light or dark change is complete in the next frame', (
+      tester,
+    ) async {
       // A cross-fade rebuilt every themed widget on each of its frames,
       // retained conversations included, which is what made switching stutter.
       final container = buildContainer(themeMode: 'light');
@@ -230,19 +224,19 @@ void main() {
       final page = find.byType(Navigator).first;
       expect(
         Theme.of(tester.element(page)).extension<AppTokens>(),
-        same(themeSpecById(kDefaultThemeId).light),
+        same(kAppPalette.light),
       );
 
       unawaited(
         container
             .read(themeControllerProvider.notifier)
-            .selectTheme('teal-obsidian'),
+            .setMode(ThemeMode.dark),
       );
       await tester.pump();
 
       expect(
         Theme.of(tester.element(page)).extension<AppTokens>(),
-        same(themeSpecById('teal-obsidian').light),
+        same(kAppPalette.dark),
       );
     });
 

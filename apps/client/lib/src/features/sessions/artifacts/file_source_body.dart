@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
@@ -13,7 +14,8 @@ import 'package:flutter/material.dart';
 TextStyle fileSourceCodeStyle(BuildContext context) {
   final theme = Theme.of(context);
   return (theme.textTheme.bodySmall ?? const TextStyle(fontSize: 12)).copyWith(
-    fontFamily: 'monospace',
+    fontFamily: kMonoFontFamily,
+    fontFamilyFallback: kMonoFontFallback,
     height: 1.5,
     fontSize: 12,
   );

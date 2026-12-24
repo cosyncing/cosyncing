@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:broker_client_flutter/broker_client_flutter.dart';
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/drift_broker_profile_repository.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/in_memory_credential_store.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
@@ -812,7 +812,7 @@ void main() {
 }
 
 ThemeData _theme(Brightness brightness) {
-  final spec = themeSpecById(kDefaultThemeId);
+  const spec = kAppPalette;
   final tokens = brightness == Brightness.dark ? spec.dark : spec.light;
   return buildAppTheme(tokens, brightness);
 }

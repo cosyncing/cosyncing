@@ -9,6 +9,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_page.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_rename_region.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
@@ -1254,7 +1255,11 @@ void main() {
         await f.storage.seedServer(lab, active: false);
         var app = await f.launch();
         await app.expandProject('/work/studio');
-        expect(find.text(en.sessionRosterStatusWorking), findsWidgets);
+        final working = find.descendant(
+          of: app.row('a1'),
+          matching: find.byTooltip(en.sessionRosterStatusWorking),
+        );
+        expect(working, findsOneWidget);
         // The snapshot is written behind the roster; let it land.
         await app.elapse(const Duration(seconds: 1));
 
@@ -1277,7 +1282,13 @@ void main() {
         await app.settle();
         expect(find.text('Fix login'), findsOneWidget);
         expect(find.text(en.sessionRosterCachedRowLabel), findsOneWidget);
-        expect(find.text(en.sessionRosterStatusWorking), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('cached-roster-pane')),
+            matching: find.byType(SessionStatusMark),
+          ),
+          findsNothing,
+        );
 
         held.release();
         await app.pumpUntil(
@@ -1285,7 +1296,7 @@ void main() {
           reason: 'the broker answer replaces the cache',
         );
         await app.expandProject('/work/studio');
-        expect(find.text(en.sessionRosterStatusWorking), findsWidgets);
+        expect(working, findsOneWidget);
 
         // The same cache, another server: nothing of studio shows up there.
         final labHeld = lab.holdWhere(
@@ -1423,13 +1434,19 @@ void main() {
           reason: 'two linked sessions behind the parent',
         );
         // The idle parent reads Working while a child works.
-        expect(find.text(en.sessionRosterStatusWorking), findsOneWidget);
+        expect(
+          find.descendant(
+            of: app.row('p1'),
+            matching: find.byTooltip(en.sessionRosterStatusWorking),
+          ),
+          findsOneWidget,
+        );
         await app.tapKey('session-children-codex/p1');
         expect(find.text('Child one'), findsOneWidget);
         expect(
           find.descendant(
             of: app.row('c1'),
-            matching: find.text(en.sessionRosterStatusWorking),
+            matching: find.byTooltip(en.sessionRosterStatusWorking),
           ),
           findsOneWidget,
           reason: 'the child keeps its own Working status in the roster',

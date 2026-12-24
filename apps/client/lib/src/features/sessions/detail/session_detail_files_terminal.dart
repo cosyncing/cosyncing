@@ -974,7 +974,8 @@ class _TerminalSurfaceMessage extends StatelessWidget {
               child: SelectableText(
                 outputText,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
+                  fontFamily: kMonoFontFamily,
+                  fontFamilyFallback: kMonoFontFallback,
                   height: 1.2,
                 ),
               ),

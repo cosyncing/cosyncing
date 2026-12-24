@@ -1,6 +1,4 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
-import 'package:cosyncing_client/src/design/app_tokens.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
 import 'package:cosyncing_client/src/features/settings/controller/theme_controller.dart';
@@ -24,7 +22,7 @@ class AppearanceSettingsPage extends StatelessWidget {
   }
 }
 
-/// Theme, light or dark, text size, density and language: one select each.
+/// Light or dark, text size, density and language: one select each.
 class AppearanceSettingsSection extends ConsumerWidget {
   /// Creates the appearance section.
   const AppearanceSettingsSection({super.key});
@@ -32,15 +30,13 @@ class AppearanceSettingsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final selection =
-        ref.watch(themeControllerProvider).valueOrNull ??
-        kFallbackThemeSelection;
+    final themeMode =
+        ref.watch(themeControllerProvider).valueOrNull ?? kDefaultThemeMode;
     final locale = ref.watch(localeControllerProvider).valueOrNull;
     final activeLanguage = locale?.languageCode ?? _systemLanguageValue;
     final uiScale =
         ref.watch(uiScaleControllerProvider).valueOrNull ??
         kDefaultUiScaleSettings;
-    final brightness = Theme.of(context).brightness;
 
     return SettingsSection(
       title: l10n.appearanceTitle,
@@ -52,7 +48,7 @@ class AppearanceSettingsSection extends ConsumerWidget {
             title: Text(l10n.themeModeLabel),
             trailing: SettingsSelect<ThemeMode>(
               key: const Key('appearance-theme-mode'),
-              value: selection.mode,
+              value: themeMode,
               options: [
                 SettingsSelectOption(
                   value: ThemeMode.system,
@@ -69,33 +65,6 @@ class AppearanceSettingsSection extends ConsumerWidget {
               ],
               onChanged: (mode) =>
                   ref.read(themeControllerProvider.notifier).setMode(mode),
-            ),
-          ),
-          SettingsRow(
-            stackTrailing: true,
-            title: Text(l10n.themeLabel),
-            subtitle: Text(
-              _themeDescription(l10n, selection.themeId),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: SettingsSelect<String>(
-              key: const Key('appearance-theme'),
-              value: selection.themeId,
-              options: [
-                for (final theme in kAppThemes)
-                  SettingsSelectOption(
-                    value: theme.id,
-                    label: _themeName(l10n, theme.id),
-                    leading: _ThemeSwatch(
-                      tokens: brightness == Brightness.dark
-                          ? theme.dark
-                          : theme.light,
-                    ),
-                  ),
-              ],
-              onChanged: (id) =>
-                  ref.read(themeControllerProvider.notifier).selectTheme(id),
             ),
           ),
           SettingsRow(
@@ -188,65 +157,6 @@ String _textScaleLabel(AppLocalizations l10n, UiTextScale scale) =>
       UiTextScale.large => l10n.textSizeLarge,
       UiTextScale.extraLarge => l10n.textSizeExtraLarge,
     };
-
-String _themeName(AppLocalizations l10n, String id) => switch (id) {
-  'quiet-workspace' => l10n.themeQuietWorkspaceName,
-  'teal-obsidian' => l10n.themeTealObsidianName,
-  'graphite-minimalist' => l10n.themeGraphiteMinimalistName,
-  'nordic-warmth' => l10n.themeNordicWarmthName,
-  'flat-white-minimalist' => l10n.themeFlatWhiteMinimalistName,
-  'cyber-amber' => l10n.themeCyberAmberName,
-  'royal-navy' => l10n.themeRoyalNavyName,
-  'soft-minimalist' => l10n.themeSoftMinimalistName,
-  _ => id,
-};
-
-String _themeDescription(AppLocalizations l10n, String id) => switch (id) {
-  'quiet-workspace' => l10n.themeQuietWorkspaceDescription,
-  'teal-obsidian' => l10n.themeTealObsidianDescription,
-  'graphite-minimalist' => l10n.themeGraphiteMinimalistDescription,
-  'nordic-warmth' => l10n.themeNordicWarmthDescription,
-  'flat-white-minimalist' => l10n.themeFlatWhiteMinimalistDescription,
-  'cyber-amber' => l10n.themeCyberAmberDescription,
-  'royal-navy' => l10n.themeRoyalNavyDescription,
-  'soft-minimalist' => l10n.themeSoftMinimalistDescription,
-  _ => '',
-};
-
-/// A theme's canvas with its accent and attention colors, small enough to
-/// sit beside the theme's name in the select.
-class _ThemeSwatch extends StatelessWidget {
-  const _ThemeSwatch({required this.tokens});
-
-  final AppTokens tokens;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 28,
-      height: 18,
-      decoration: BoxDecoration(
-        color: tokens.canvas,
-        borderRadius: BorderRadius.circular(tokens.radiusXs),
-        border: Border.all(color: context.tokens.separator),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          _dot(tokens.accent),
-          const SizedBox(width: 2),
-          _dot(tokens.statusNeedsInput),
-        ],
-      ),
-    );
-  }
-
-  Widget _dot(Color color) => Container(
-    width: 6,
-    height: 6,
-    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-  );
-}
 
 /// The name of [languageCode], written in that language.
 ///

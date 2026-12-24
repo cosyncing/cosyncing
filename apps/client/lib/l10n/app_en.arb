@@ -28,10 +28,6 @@
   "@appearanceTitle": {
     "description": "Title of the Appearance settings screen and its settings row."
   },
-  "themeLabel": "Theme",
-  "@themeLabel": {
-    "description": "Label for the theme picker."
-  },
   "themeModeLabel": "Appearance mode",
   "@themeModeLabel": {
     "description": "Label for the light/dark/system mode selector."
@@ -858,7 +854,7 @@
   "@settingsCategoryDisplayTitle": {
     "description": "Settings hub category, and the title of its page: presentation choices."
   },
-  "settingsCategoryDisplaySubtitle": "Theme, text size, tool display, and language",
+  "settingsCategoryDisplaySubtitle": "Light or dark mode, text size, tool display, and language",
   "@settingsCategoryDisplaySubtitle": {
     "description": "Subtitle of the Display category row on the Settings hub."
   },
@@ -4764,20 +4760,6 @@
   "transferDownloading": "Downloading...",
   "transferPreparingPreview": "Preparing preview…",
   "transferCanceledByUser": "Canceled by user",
-  "themeTealObsidianName": "Teal Obsidian",
-  "themeTealObsidianDescription": "Heritage teal accents on a deep obsidian palette for focused, low-strain work.",
-  "themeGraphiteMinimalistName": "Graphite Minimalist",
-  "themeGraphiteMinimalistDescription": "A quiet, high-contrast graphite palette with restrained typography.",
-  "themeNordicWarmthName": "Nordic Warmth",
-  "themeNordicWarmthDescription": "Warm wood-and-clay neutrals with indigo and amber accents.",
-  "themeFlatWhiteMinimalistName": "Flat White Minimalist",
-  "themeFlatWhiteMinimalistDescription": "A near-white, border-light workspace that relies on type and spacing.",
-  "themeCyberAmberName": "Cyber Amber",
-  "themeCyberAmberDescription": "Glowing amber terminal tones with a warm paper-inspired light mode.",
-  "themeRoyalNavyName": "Royal Navy",
-  "themeRoyalNavyDescription": "Deep navy, steel grey, and bright royal-blue accents.",
-  "themeSoftMinimalistName": "Soft Minimalist",
-  "themeSoftMinimalistDescription": "Gentle off-whites, cool slate, soft corners, and airy spacing.",
   "transcriptUpdatedStatus": "Updated",
   "transcriptTokenInput": "{count} input",
   "@transcriptTokenInput": {
@@ -6428,8 +6410,6 @@
       }
     }
   },
-  "themeQuietWorkspaceName": "Quiet Workspace",
-  "themeQuietWorkspaceDescription": "Quiet neutral surfaces with green and amber activity cues.",
   "usageEnhancementLeaders": "Leaders",
   "artifactPreviewTooLarge": "This file is too large to preview. Download it to read the full file.",
   "artifactPreviewFailed": "Could not open this file. Retry or download it from the message.",

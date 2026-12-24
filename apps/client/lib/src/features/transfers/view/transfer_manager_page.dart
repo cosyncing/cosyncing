@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/app/router/session_routes.dart';
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/design/components/contextual_details.dart';
 import 'package:cosyncing_client/src/errors/diagnostic_details.dart';
@@ -1493,7 +1494,10 @@ Future<void> _showTextPreviewDialog(
                       key: ValueKey(
                         'transfer-manager-preview-content-${transfer.id}',
                       ),
-                      style: const TextStyle(fontFamily: 'monospace'),
+                      style: const TextStyle(
+                        fontFamily: kMonoFontFamily,
+                        fontFamilyFallback: kMonoFontFallback,
+                      ),
                     ),
                     if (result.isTruncated) ...[
                       const SizedBox(height: 8),

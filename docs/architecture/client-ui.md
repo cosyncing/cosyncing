@@ -44,6 +44,12 @@ Text the parser does not recognize must survive byte for byte. Inline scanning i
 also length-bounded, because unbounded rescans of pathological input are
 quadratic.
 
+Lists carry a depth per item. Nesting is read from two columns past the parent's
+marker, because agents indent children of `1.` by two spaces as often as three.
+Links sit in widget spans, which Flutter already scales, so their own text must
+not apply the text scale again. They carry an icon instead of an underline: each
+fallback font places its own underline, which breaks up a mixed-script link.
+
 Web links allow only `http` and `https` and use the external URL launcher.
 Explicit local Markdown targets and path-like inline code (including table cells)
 use the session's workspace file resolver. Local `file:` URLs are decoded as broker
@@ -177,23 +183,29 @@ with unavailable and partial disclosures; the usage report, not the overview,
 explains how activity is estimated. They never use session lifetime tokens or
 context-window occupancy as today's usage.
 
-Roster rows use original harness artwork and the session's own status: small
-Working and Needs input chips, and a red dot for finished work to review. Idle
-rows carry no marker. A child request changes its parent's disclosure
-treatment, not its execution status. Cached identity never claims live
-activity. Status indicators are static; nothing in the roster, tabs, or detail
-chrome animates continuously, because the web renderer repaints every frame of
-a perpetual animation on the main thread.
+Roster rows and session tabs use original harness artwork and the session's own
+status: three dots while it works, a filled question mark when it needs input,
+and a red dot for finished work to review. Idle rows carry no marker. A child
+request changes its parent's disclosure treatment, not its execution status.
+Cached identity never claims live activity. The working dots step a few times a
+second on native clients. They are the only status that moves, and they hold
+still on the web, where every frame of a perpetual animation repaints on the
+main thread, and with reduced motion.
 
-Projects start collapsed. A project header shows one red dot while any
-session in it needs input or has finished work to review, so the signal
-survives collapsing it. A project's path is
+A session or project name that does not fit scrolls to its end while the mouse
+is over it, or when it is touched and held. The choices of a question wrap
+instead, because touching one selects it.
+
+Projects start collapsed. A project header shows a question mark while any
+session in it needs input, otherwise a red dot when one has finished work to
+review, so the signal survives collapsing it. While collapsed it also shows the
+working dots. A project's path is
 its hover tooltip rather than a line of its own. Long-press or right-click (or
 the context-menu key) opens its menu to rename it or start a session in it; on
 a pointer device the `+` also appears on hover. Search opens every matching
 project. Status, agent, and activity-time filters live in one menu beside the
-search field. Ctrl/Cmd K opens and focuses roster search; the existing search
-shortcuts remain available.
+search field. `/` or Ctrl/Cmd F (Ctrl+Alt+F or Cmd+Option+F on the web) opens
+and focuses roster search. Ctrl/Cmd K belongs to the open session's composer.
 
 ## View scale
 
@@ -283,8 +295,12 @@ Fixed mode and per-address proxies continue to apply.
 ## Design system
 
 Feature code uses semantic tokens from `apps/client/lib/src/design` and shared components.
-Theme modules are reviewed public source. Platform adapters stay outside the
-design layer.
+The app ships one theme, with a light and a dark palette in `app_palette.dart`.
+Platform adapters stay outside the design layer.
+
+Lato is the only bundled text font. `app_fonts.dart` names the CJK and monospace
+families of each platform; without a name, the platform picks one per glyph.
+The web renderer cannot use system fonts, so none of those names apply there.
 
 Appearance mode is System (the default), Light or Dark. The platform's own
 chrome follows the resolved mode, including a forced one: the app root sets the

@@ -1,7 +1,7 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
 import 'package:cosyncing_client/src/features/settings/view/quota_status_panel.dart';
 import 'package:flutter/material.dart';
@@ -121,7 +121,7 @@ void main() {
     bool reduceMotion = true,
     bool tickersEnabled = true,
   }) {
-    final spec = themeSpecById(kDefaultThemeId);
+    const spec = kAppPalette;
     final tokens = brightness == Brightness.dark ? spec.dark : spec.light;
     return MaterialApp(
       locale: locale,

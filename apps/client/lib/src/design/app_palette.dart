@@ -1,15 +1,26 @@
-// Reviewed public theme source. Update together with the theme registry.
-// ignore_for_file: lines_longer_than_80_chars
 import 'package:cosyncing_client/src/design/app_tokens.dart';
-import 'package:cosyncing_client/src/design/theme_spec.dart';
 import 'package:flutter/material.dart';
 
-/// Flat White Minimalist — An ultra-flat, near-pure-white space leveraging bold type weight and empty breathing room rather than borders, shadows, or colors.
-const ThemeSpec flatWhiteMinimalistTheme = ThemeSpec(
-  id: 'flat-white-minimalist',
-  name: 'Flat White Minimalist',
-  description:
-      'An ultra-flat, near-pure-white space leveraging bold type weight and empty breathing room rather than borders, shadows, or colors.',
+/// The app's palette: one token set for each brightness.
+@immutable
+class AppPalette {
+  /// Creates a palette from its two token sets.
+  const AppPalette({required this.light, required this.dark});
+
+  /// Light-mode tokens.
+  final AppTokens light;
+
+  /// Dark-mode tokens.
+  final AppTokens dark;
+
+  /// The token set for [brightness].
+  AppTokens of(Brightness brightness) =>
+      brightness == Brightness.dark ? dark : light;
+}
+
+/// The one theme the app ships: near-white and near-black planes that separate
+/// by type weight and spacing rather than by borders, shadows or color.
+const AppPalette kAppPalette = AppPalette(
   light: AppTokens(
     canvas: Color(0xFFFCFCFC),
     surface: Color(0xFFFFFFFF),
@@ -25,6 +36,9 @@ const ThemeSpec flatWhiteMinimalistTheme = ThemeSpec(
     accentSurface: Color(0xFFDDDDDD),
     inlineCodeFill: Color(0x40D7D7D7),
     costInk: Color(0xFF525252),
+    linkInk: Color(0xFF1D4ED8),
+    markdownHeading: Color(0xFFA34E00),
+    markdownMarker: Color(0xFF0F766E),
     statusWorking: Color(0xFF2563EB),
     statusNeedsInput: Color(0xFFB44409),
     statusIdle: Color(0xFF737373),
@@ -63,6 +77,9 @@ const ThemeSpec flatWhiteMinimalistTheme = ThemeSpec(
     accentSurface: Color(0xFF383838),
     inlineCodeFill: Color(0x40383838),
     costInk: Color(0xFFD4D4D4),
+    linkInk: Color(0xFF60A5FA),
+    markdownHeading: Color(0xFFF0A048),
+    markdownMarker: Color(0xFF4FD1C5),
     statusWorking: Color(0xFF3B82F6),
     statusNeedsInput: Color(0xFFF97316),
     statusIdle: Color(0xFFA3A3A3),

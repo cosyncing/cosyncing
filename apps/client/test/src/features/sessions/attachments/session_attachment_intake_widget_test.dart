@@ -1,7 +1,7 @@
 import 'dart:async';
 
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
@@ -21,7 +21,7 @@ void main() {
     ThemeData platformTheme(TargetPlatform platform) => ThemeData(
       platform: platform,
       splashFactory: InkRipple.splashFactory,
-      extensions: [themeSpecById(kDefaultThemeId).light],
+      extensions: [kAppPalette.light],
     );
 
     Future<void> pressPaste(WidgetTester tester) async {
@@ -649,7 +649,7 @@ void main() {
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
-      final spec = themeSpecById(kDefaultThemeId);
+      const spec = kAppPalette;
       for (final variant in [
         (
           size: const Size(360, 760),

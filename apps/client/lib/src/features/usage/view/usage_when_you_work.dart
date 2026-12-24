@@ -358,7 +358,7 @@ String _hourReadingLabel(
 ) {
   final value = reading == null
       ? '—'
-      : formatUsageCount(reading.tokens, locale: locale);
+      : formatCompactCount(reading.tokens, locale: locale);
   return '${_hourLabel(hour, locale)} · $value';
 }
 
