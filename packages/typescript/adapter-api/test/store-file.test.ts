@@ -36,6 +36,7 @@ import {
   openRegularFile,
   openRegularFileSync,
   readRegularFileSync,
+  sessionPromptPreview,
   STORE_READ_FLAGS,
 } from '../src/index.ts';
 import { SessionTitleCache } from '../src/session-title.ts';
@@ -298,4 +299,12 @@ describe('the open flags', () => {
     if (process.platform === 'win32') expect(STORE_READ_FLAGS).toBe(constants.O_RDONLY);
     else expect(STORE_READ_FLAGS & constants.O_NONBLOCK!).toBe(constants.O_NONBLOCK!);
   });
+});
+
+test('a title taken from the first prompt leaves out the note about attached files', () => {
+  const note = 'Attached file(s) — read them from these paths:\n- a.png (image/png) -> `/inbox/a.png`';
+  expect(sessionPromptPreview(`fix this\n\n${note}`)).toBe('fix this');
+  expect(sessionPromptPreview(`fix this\n\n${note.replace('—', '-')}`)).toBe('fix this');
+  // Files alone still name the session.
+  expect(sessionPromptPreview(note)).toStartWith('Attached file(s)');
 });

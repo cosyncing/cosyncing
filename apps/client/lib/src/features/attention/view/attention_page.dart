@@ -3,14 +3,16 @@ import 'dart:async';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
-import 'package:cosyncing_client/src/app/router/session_routes.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
+import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/errors/localized_user_facing_error.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_inbox_controller.dart';
 import 'package:cosyncing_client/src/features/attention/model/attention_inbox.dart';
 import 'package:cosyncing_client/src/features/attention/model/attention_inbox_presentation.dart';
+import 'package:cosyncing_client/src/features/attention/model/attention_notification_type.dart';
+import 'package:cosyncing_client/src/features/attention/view/attention_destination.dart';
 import 'package:cosyncing_client/src/features/attention/view/attention_event_copy.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/controller/broker_profile_manager_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/relative_time.dart';
@@ -206,6 +208,12 @@ class _AttentionPageState extends ConsumerState<AttentionPage> {
       _PendingFilter.completion: l10n.inboxEnhancementCompletions,
       _PendingFilter.urgent: l10n.attentionPageProblems,
     };
+    final pendingCounts = {
+      _PendingFilter.all: groups.pendingCount,
+      _PendingFilter.input: groups.requests.length,
+      _PendingFilter.completion: groups.completions.length,
+      _PendingFilter.urgent: groups.urgent.length,
+    };
     final width = MediaQuery.sizeOf(context).width;
     final gutter = width < 600 ? 12.0 : 24.0;
     // Only the rows on screen are built: a long history holds thousands of
@@ -225,6 +233,32 @@ class _AttentionPageState extends ConsumerState<AttentionPage> {
                 padding: EdgeInsets.fromLTRB(side, top, side, bottom),
                 sliver: sliver,
               );
+          final wide = constraints.maxWidth >= kMediumWindowMinWidth;
+          // One surface per group, its rows parted by hairlines.
+          Widget rows(
+            List<AttentionInboxEntry> entries,
+            Color accent, {
+            bool activity = false,
+          }) => DecoratedSliver(
+            decoration: BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(t.radiusMd),
+              border: Border.all(color: t.separator),
+            ),
+            sliver: SliverList.separated(
+              itemCount: entries.length,
+              separatorBuilder: (_, _) =>
+                  Divider(height: 1, indent: 44, color: t.separator),
+              itemBuilder: (_, index) => _AttentionEventCard(
+                key: _cardKey(entries[index]),
+                entry: entries[index],
+                accent: accent,
+                relativeTimeFor: _relativeTimeFor,
+                activity: activity,
+                wide: wide,
+              ),
+            ),
+          );
           List<Widget> section(
             String title,
             List<AttentionInboxEntry> entries,
@@ -239,245 +273,205 @@ class _AttentionPageState extends ConsumerState<AttentionPage> {
                 ),
               ),
             ),
-            padded(
-              SliverList.builder(
-                itemCount: entries.length,
-                itemBuilder: (_, index) => _AttentionEventCard(
-                  key: _cardKey(entries[index]),
-                  entry: entries[index],
-                  accent: accent,
-                  relativeTimeFor: _relativeTimeFor,
-                ),
-              ),
-              bottom: 24,
-            ),
+            padded(rows(entries, accent), bottom: 24),
           ];
-          return CustomScrollView(
-            key: const Key('attention-inbox-list'),
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              padded(
-                top: 16,
-                SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: 8,
-                        children: [
-                          TextButton.icon(
-                            key: const Key('attention-clear-inbox'),
-                            onPressed: _clearing
-                                ? null
-                                : () => _clear(
-                                    all,
-                                    cleared: l10n.attentionPageAllCleared,
+          return SelectionArea(
+            child: CustomScrollView(
+              key: const Key('attention-inbox-list'),
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                padded(
+                  top: 16,
+                  SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            // The selected filter carries its own count, so it
+                            // is the heading too.
+                            Expanded(
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 240,
                                   ),
-                            label: Text(l10n.attentionPageClearAll),
-                            icon: const Icon(Icons.clear_all, size: 16),
-                          ),
-                          TextButton.icon(
-                            key: const Key('attention-jump-activity'),
-                            onPressed: () {
-                              final target = _activityKey.currentContext;
-                              if (target != null) {
-                                Scrollable.ensureVisible(target);
-                                _activityFocus.requestFocus();
-                              }
-                            },
-                            label: Text(l10n.inboxEnhancementJumpActivity),
-                            icon: const Icon(Icons.south, size: 16),
-                          ),
-                        ],
-                      ),
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 16,
-                        runSpacing: 8,
-                        children: [
-                          // The selected filter and its count, as the
-                          // Overview's queue heading reads: no union name
-                          // of its own.
-                          SectionHeader(
-                            l10n.inboxEnhancementPendingHeader(
-                              pendingLabels[_pendingFilter]!,
-                              switch (_pendingFilter) {
-                                _PendingFilter.all => groups.pendingCount,
-                                _PendingFilter.input => groups.requests.length,
-                                _PendingFilter.completion =>
-                                  groups.completions.length,
-                                _PendingFilter.urgent => groups.urgent.length,
-                              },
-                            ),
-                            color: t.textPrimary,
-                            padding: EdgeInsets.zero,
-                          ),
-                          SizedBox(
-                            width: 280,
-                            child: AdaptivePicker<_PendingFilter>(
-                              key: const Key('attention-pending-filter'),
-                              value: _pendingFilter,
-                              onChanged: (value) {
-                                setState(() => _pendingFilter = value);
-                              },
-                              options: [
-                                for (final entry in pendingLabels.entries)
-                                  PickerOption(
-                                    value: entry.key,
-                                    label: entry.value,
+                                  child: AdaptivePicker<_PendingFilter>(
+                                    key: const Key('attention-pending-filter'),
+                                    value: _pendingFilter,
+                                    onChanged: (value) {
+                                      setState(() => _pendingFilter = value);
+                                    },
+                                    options: [
+                                      for (final entry in pendingLabels.entries)
+                                        PickerOption(
+                                          value: entry.key,
+                                          label: l10n
+                                              .inboxEnhancementPendingHeader(
+                                                entry.value,
+                                                pendingCounts[entry.key]!,
+                                              ),
+                                        ),
+                                    ],
                                   ),
-                              ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      if (groups.pendingCount == 0)
-                        Text(
-                          l10n.inboxEnhancementNoPending,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: t.textSecondary),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              if (showInput && groups.requests.isNotEmpty)
-                ...section(
-                  l10n.inboxEnhancementInput,
-                  groups.requests,
-                  t.statusNeedsInput,
-                ),
-              if (showCompletion && groups.completions.isNotEmpty)
-                ...section(
-                  l10n.inboxEnhancementCompletions,
-                  groups.completions,
-                  t.statusError,
-                ),
-              if (showUrgent && groups.urgent.isNotEmpty)
-                ...section(
-                  l10n.attentionPageProblems,
-                  groups.urgent,
-                  t.statusError,
-                ),
-              padded(
-                SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const SizedBox(height: 24),
-                      Focus(
-                        key: _activityKey,
-                        focusNode: _activityFocus,
-                        child: Semantics(
-                          header: true,
-                          child: SectionHeader(
-                            l10n.inboxEnhancementRecentActivity(
-                              activityUnread,
+                            IconButton(
+                              key: const Key('attention-jump-activity'),
+                              tooltip: l10n.inboxEnhancementJumpActivity,
+                              onPressed: () {
+                                final target = _activityKey.currentContext;
+                                if (target != null) {
+                                  Scrollable.ensureVisible(target);
+                                  _activityFocus.requestFocus();
+                                }
+                              },
+                              icon: const Icon(Icons.south, size: 18),
                             ),
-                            color: t.textPrimary,
-                            padding: EdgeInsets.zero,
-                          ),
+                            TextButton(
+                              key: const Key('attention-clear-inbox'),
+                              onPressed: _clearing
+                                  ? null
+                                  : () => _clear(
+                                      all,
+                                      cleared: l10n.attentionPageAllCleared,
+                                    ),
+                              child: Text(l10n.attentionPageClearAll),
+                            ),
+                          ],
                         ),
-                      ),
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Checkbox(
-                                key: const Key('attention-unread-filter'),
-                                value: _unreadOnly,
-                                onChanged: (value) => setState(
-                                  () => _unreadOnly = value ?? false,
-                                ),
-                              ),
-                              GestureDetector(
-                                onTap: () => setState(
-                                  () => _unreadOnly = !_unreadOnly,
-                                ),
-                                child: Text(l10n.inboxEnhancementUnread),
-                              ),
-                            ],
-                          ),
-                          PopupMenuButton<_ActivityAction>(
-                            key: const Key('attention-activity-actions'),
-                            tooltip: l10n.inboxEnhancementActivityActions,
-                            onSelected: (action) {
-                              switch (action) {
-                                case _ActivityAction.read:
-                                  _markRead(activity);
-                                case _ActivityAction.clear:
-                                  _clear(
-                                    activity,
-                                    cleared:
-                                        l10n.inboxEnhancementActivityCleared,
-                                  );
-                                case _ActivityAction.refresh:
-                                  ref.invalidate(attentionInboxProvider);
-                              }
-                            },
-                            itemBuilder: (_) => [
-                              PopupMenuItem(
-                                value: _ActivityAction.read,
-                                enabled:
-                                    !_reading &&
-                                    activity.any((entry) => entry.isUnread),
-                                child: Text(
-                                  l10n.inboxEnhancementMarkAllRead,
-                                ),
-                              ),
-                              PopupMenuItem(
-                                key: const Key('attention-clear-all'),
-                                value: _ActivityAction.clear,
-                                enabled: !_clearing && activity.isNotEmpty,
-                                child: Text(
-                                  l10n.inboxEnhancementClearActivity,
-                                ),
-                              ),
-                              PopupMenuItem(
-                                value: _ActivityAction.refresh,
-                                child: Text(l10n.attentionPageRefresh),
-                              ),
-                            ],
-                            icon: const Icon(Icons.more_horiz),
-                          ),
-                        ],
-                      ),
-                      if (activity.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 16,
-                          ),
-                          child: Text(
-                            l10n.inboxEnhancementNoActivity,
+                        const SizedBox(height: 8),
+                        if (groups.pendingCount == 0)
+                          Text(
+                            l10n.inboxEnhancementNoPending,
                             style: Theme.of(context).textTheme.bodyMedium
                                 ?.copyWith(color: t.textSecondary),
                           ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (showInput && groups.requests.isNotEmpty)
+                  ...section(
+                    l10n.inboxEnhancementInput,
+                    groups.requests,
+                    t.statusNeedsInput,
+                  ),
+                if (showCompletion && groups.completions.isNotEmpty)
+                  ...section(
+                    l10n.inboxEnhancementCompletions,
+                    groups.completions,
+                    t.statusError,
+                  ),
+                if (showUrgent && groups.urgent.isNotEmpty)
+                  ...section(
+                    l10n.attentionPageProblems,
+                    groups.urgent,
+                    t.statusError,
+                  ),
+                padded(
+                  SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Focus(
+                                key: _activityKey,
+                                focusNode: _activityFocus,
+                                child: Semantics(
+                                  header: true,
+                                  child: SectionHeader(
+                                    l10n.inboxEnhancementRecentActivity(
+                                      activityUnread,
+                                    ),
+                                    color: t.textPrimary,
+                                    padding: EdgeInsets.zero,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Checkbox(
+                              key: const Key('attention-unread-filter'),
+                              value: _unreadOnly,
+                              onChanged: (value) =>
+                                  setState(() => _unreadOnly = value ?? false),
+                            ),
+                            GestureDetector(
+                              onTap: () =>
+                                  setState(() => _unreadOnly = !_unreadOnly),
+                              child: Text(
+                                l10n.inboxEnhancementUnread,
+                                style: Theme.of(context).textTheme.labelMedium,
+                              ),
+                            ),
+                            PopupMenuButton<_ActivityAction>(
+                              key: const Key('attention-activity-actions'),
+                              tooltip: l10n.inboxEnhancementActivityActions,
+                              onSelected: (action) {
+                                switch (action) {
+                                  case _ActivityAction.read:
+                                    _markRead(activity);
+                                  case _ActivityAction.clear:
+                                    _clear(
+                                      activity,
+                                      cleared:
+                                          l10n.inboxEnhancementActivityCleared,
+                                    );
+                                  case _ActivityAction.refresh:
+                                    ref.invalidate(attentionInboxProvider);
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: _ActivityAction.read,
+                                  enabled:
+                                      !_reading &&
+                                      activity.any((entry) => entry.isUnread),
+                                  child: Text(
+                                    l10n.inboxEnhancementMarkAllRead,
+                                  ),
+                                ),
+                                PopupMenuItem(
+                                  key: const Key('attention-clear-all'),
+                                  value: _ActivityAction.clear,
+                                  enabled: !_clearing && activity.isNotEmpty,
+                                  child: Text(
+                                    l10n.inboxEnhancementClearActivity,
+                                  ),
+                                ),
+                                PopupMenuItem(
+                                  value: _ActivityAction.refresh,
+                                  child: Text(l10n.attentionPageRefresh),
+                                ),
+                              ],
+                              icon: const Icon(Icons.more_horiz),
+                            ),
+                          ],
                         ),
-                    ],
+                        const SizedBox(height: 4),
+                        if (activity.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 16,
+                            ),
+                            child: Text(
+                              l10n.inboxEnhancementNoActivity,
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(color: t.textSecondary),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              padded(
-                SliverList.builder(
-                  itemCount: activity.length,
-                  itemBuilder: (_, index) => _AttentionEventCard(
-                    key: _cardKey(activity[index]),
-                    entry: activity[index],
-                    accent: t.accent,
-                    relativeTimeFor: _relativeTimeFor,
-                    activity: true,
-                  ),
-                ),
-                bottom: 32,
-              ),
-            ],
+                if (activity.isNotEmpty)
+                  padded(rows(activity, t.accent, activity: true), bottom: 32),
+              ],
+            ),
           );
         },
       ),
@@ -591,19 +585,25 @@ class _AttentionSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
+    padding: const EdgeInsets.only(bottom: 8),
     child: Row(
       children: [
         StatusDot(color: accent, size: 8),
         const SizedBox(width: 8),
-        Expanded(
+        Flexible(
           child: SectionHeader(
             title,
             padding: EdgeInsets.zero,
             color: context.tokens.textPrimary,
           ),
         ),
-        Text('$count', style: Theme.of(context).textTheme.labelSmall),
+        const SizedBox(width: 8),
+        Text(
+          '$count',
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            color: context.tokens.textSecondary,
+          ),
+        ),
       ],
     ),
   );
@@ -614,6 +614,7 @@ class _AttentionEventCard extends ConsumerWidget {
     required this.entry,
     required this.accent,
     required this.relativeTimeFor,
+    required this.wide,
     this.activity = false,
     super.key,
   });
@@ -622,6 +623,9 @@ class _AttentionEventCard extends ConsumerWidget {
   final Color accent;
   final bool activity;
 
+  /// Whether the actions fit beside the text instead of under it.
+  final bool wide;
+
   /// "2m ago" for a timestamp, on the app clock; the page refreshes it.
   final String Function(int epochMs) relativeTimeFor;
 
@@ -629,138 +633,154 @@ class _AttentionEventCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final event = entry.event;
     final tokens = context.tokens;
-    final metadata = _metadata(context, ref);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Material(
-        key: Key('attention-event-${event.id}'),
-        color: tokens.canvas,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(tokens.radiusMd),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(tokens.radiusMd),
-          onTap: () => _open(context, ref),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: event.agent != null
-                      ? UsageAgentLogo(tool: event.agent!, size: 20)
-                      : Icon(
-                          Icons.notifications_outlined,
-                          color: accent,
-                          size: 20,
-                        ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SelectionArea(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _eventTitle(context, event),
-                                    style:
-                                        Theme.of(
-                                          context,
-                                        ).textTheme.bodyMedium?.copyWith(
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  relativeTimeFor(event.updatedAt),
-                                  style: Theme.of(context).textTheme.labelSmall
-                                      ?.copyWith(color: tokens.textSecondary),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              metadata,
-                              style:
-                                  Theme.of(
-                                    context,
-                                  ).textTheme.labelMedium?.copyWith(
-                                    color: tokens.textSecondary,
-                                  ),
-                            ),
-                            if (event.summary?.trim().isNotEmpty ?? false) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                event.summary!.trim(),
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodyMedium,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          TextButton.icon(
-                            onPressed: () => _open(context, ref),
-                            icon: const Icon(Icons.open_in_new, size: 16),
-                            label: Text(
-                              event.isQuestionRequired ||
-                                      event.isPermissionRequired
-                                  ? AppLocalizations.of(
-                                      context,
-                                    ).inboxEnhancementReply
-                                  : event.isRunFinished || event.isGoalFinished
-                                  ? AppLocalizations.of(
-                                      context,
-                                    ).inboxEnhancementReview
-                                  : AppLocalizations.of(
-                                      context,
-                                    ).foregroundAttentionOpen,
-                            ),
-                          ),
-                          if (activity && entry.isUnread)
-                            TextButton.icon(
-                              onPressed: () => _markRead(context, ref),
-                              icon: const Icon(Icons.done, size: 16),
-                              label: Text(
-                                AppLocalizations.of(
-                                  context,
-                                ).inboxEnhancementMarkRead,
-                              ),
-                            ),
-                          TextButton.icon(
-                            key: Key('attention-dismiss-${event.id}'),
-                            onPressed: () => _dismiss(context, ref),
-                            icon: const Icon(Icons.close, size: 16),
-                            label: Text(
-                              AppLocalizations.of(
-                                context,
-                              ).attentionPageDismiss,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final secondary = theme.textTheme.labelMedium?.copyWith(
+      color: tokens.textSecondary,
+    );
+    final sessionStatus = _sessionStatus(event, l10n);
+    final summary = event.summary?.trim() ?? '';
+    // A request's or an outcome's summary says what its status line does.
+    final showSummary =
+        summary.isNotEmpty && (sessionStatus == null || event.isSyncDegraded);
+    final time = Text(relativeTimeFor(event.updatedAt), style: secondary);
+    final destination = _destination;
+    final open = destination == null
+        ? null
+        : () => _open(context, ref, destination);
+    final actions = [
+      if (open != null)
+        TextButton(
+          key: Key('attention-open-${event.id}'),
+          style: const ButtonStyle(
+            minimumSize: WidgetStatePropertyAll(Size(0, 40)),
+            padding: WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: 8),
             ),
+          ),
+          onPressed: open,
+          child: Text(
+            event.isQuestionRequired || event.isPermissionRequired
+                ? l10n.inboxEnhancementReply
+                : event.isRunFinished || event.isGoalFinished
+                ? l10n.inboxEnhancementReview
+                : l10n.foregroundAttentionOpen,
+          ),
+        ),
+      if (!wide) const Spacer(),
+      if (activity && entry.isUnread)
+        IconButton(
+          key: Key('attention-mark-read-${event.id}'),
+          tooltip: l10n.inboxEnhancementMarkRead,
+          onPressed: () => _markRead(context, ref),
+          icon: const Icon(Icons.done, size: 18),
+        ),
+      IconButton(
+        key: Key('attention-dismiss-${event.id}'),
+        tooltip: l10n.attentionPageDismiss,
+        onPressed: () => _dismiss(context, ref),
+        icon: const Icon(Icons.close, size: 18),
+      ),
+    ];
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                sessionStatus == null
+                    ? _eventTitle(event, l10n)
+                    : _sessionTitle(event, l10n),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: tokens.textPrimary,
+                  // Read history recedes; anything else still wants a look.
+                  fontWeight: activity && !entry.isUnread
+                      ? FontWeight.w400
+                      : FontWeight.w600,
+                ),
+              ),
+            ),
+            if (!wide) ...[const SizedBox(width: 8), time],
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          [?sessionStatus, _metadata(context, ref)].join(' · '),
+          style: secondary,
+        ),
+        if (showSummary) ...[
+          const SizedBox(height: 4),
+          Text(
+            summary,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
+        ],
+      ],
+    );
+    return Material(
+      key: Key('attention-event-${event.id}'),
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
+        onTap: open,
+        child: Padding(
+          padding: EdgeInsetsDirectional.fromSTEB(12, 12, 4, wide ? 12 : 0),
+          child: Row(
+            crossAxisAlignment: wide
+                ? CrossAxisAlignment.center
+                : CrossAxisAlignment.start,
+            children: [
+              if (event.agent case final agent?)
+                UsageAgentLogo(tool: agent, size: 20)
+              else
+                Icon(Icons.notifications_outlined, color: accent, size: 20),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: EdgeInsetsDirectional.only(end: wide ? 0 : 8),
+                      // Selection takes the row's taps over its text; this
+                      // gives a plain tap back.
+                      child: SelectableTapRegion(onTap: open, child: text),
+                    ),
+                    if (!wide)
+                      // The button's own padding is outside the text edge.
+                      Transform.translate(
+                        offset: const Offset(-8, 0),
+                        child: Row(children: actions),
+                      ),
+                  ],
+                ),
+              ),
+              if (wide) ...[
+                const SizedBox(width: 16),
+                time,
+                const SizedBox(width: 8),
+                ...actions,
+              ],
+            ],
           ),
         ),
       ),
+    );
+  }
+
+  String? get _destination {
+    final action = entry.event.action;
+    return attentionDestination(
+      actionKind: action.kind,
+      tool: action.tool,
+      sessionId: action.sessionId,
     );
   }
 
@@ -821,15 +841,9 @@ class _AttentionEventCard extends ConsumerWidget {
       }
     }
     if (event.agent?.trim().isNotEmpty ?? false) {
-      final l10n = AppLocalizations.of(context);
-      parts.add(switch (event.agent!.toLowerCase()) {
-        'codex' => l10n.sessionRosterAgentCodex,
-        'claude' => l10n.sessionRosterAgentClaude,
-        'opencode' => l10n.sessionRosterAgentOpenCode,
-        'pi' => l10n.sessionRosterAgentPi,
-        'agy' => l10n.sessionRosterAgentAntigravity,
-        _ => event.agent!,
-      });
+      parts.add(
+        attentionToolDisplayName(event.agent, AppLocalizations.of(context)),
+      );
     }
     parts.add(entry.profile.displayName);
     if (parentTitle != null) {
@@ -840,49 +854,42 @@ class _AttentionEventCard extends ConsumerWidget {
     return parts.join(' · ');
   }
 
-  Future<void> _open(BuildContext context, WidgetRef ref) async {
-    // Looked up before the awaits: the row can be rebuilt away while they run.
+  /// Opens [destination] on the event's own server, then marks it read.
+  ///
+  /// Everything is looked up first and nothing waits for the read: reading a
+  /// completion moves it out of its section, which unmounts this row, and an
+  /// open that checked the row after that went nowhere.
+  Future<void> _open(
+    BuildContext context,
+    WidgetRef ref,
+    String destination,
+  ) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final router = GoRouter.of(context);
+    final actions = ref.read(attentionInboxActionsProvider);
+    final servers = ref.read(brokerProfileManagerControllerProvider);
     final switchFailed = AppLocalizations.of(
       context,
     ).brokerProfileActivateFailed;
-    final warn = _syncWarning(context);
     try {
-      await ref.read(attentionInboxActionsProvider).acknowledge(entry);
-    } on Object catch (_) {
-      warn();
-    }
-    if (!context.mounted) return;
-    try {
-      await ref
-          .read(brokerProfileManagerControllerProvider)
-          .setActiveProfile(
-            entry.profile.id,
-            expectedProfile: entry.profile,
-          );
+      await servers.setActiveProfile(
+        entry.profile.id,
+        expectedProfile: entry.profile,
+      );
     } on BrokerProfileManagerException {
       // The same notice the server switcher shows. Nothing is opened: the
       // event's session lives on a server this device could not switch to.
-      messenger?.showSnackBar(SnackBar(content: Text(switchFailed)));
+      if (messenger != null && messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(switchFailed)));
+      }
       return;
     }
-    if (!context.mounted) return;
-    final action = entry.event.action;
-    if (action.isOpenSession &&
-        action.tool != null &&
-        action.sessionId != null) {
-      context.go(
-        sessionDetailLocation(
-          tool: action.tool!,
-          sessionId: action.sessionId!,
-        ),
-      );
-      return;
-    }
-    if (action.isOpenRuntimeSettings || action.isOpenQuotaSettings) {
-      context.go(agentsSettingsRoute);
-    } else if (action.isOpenBrokerHealth) {
-      context.go(brokerDevicesSettingsRoute);
+    router.go(destination);
+    if (!entry.isUnread) return;
+    try {
+      await actions.acknowledge(entry);
+    } on Object {
+      // Read here already; the mutation drain retries the post.
     }
   }
 
@@ -919,31 +926,35 @@ class _AttentionEventCard extends ConsumerWidget {
     };
   }
 
-  static String _fallbackTitle(BuildContext context, String kind) {
-    final l10n = AppLocalizations.of(context);
-    return switch (kind) {
-      'scheduled-send' => l10n.attentionPageScheduledSent,
-      'scheduled-send-failed' => l10n.attentionPageScheduledFailed,
-      'unknown' || '' => l10n.attentionPageFallbackTitle,
-      _ => l10n.attentionPageFallbackTitle,
-    };
+  /// What happened in the session, or null when the event is not about one.
+  static String? _sessionStatus(AttentionEvent event, AppLocalizations l10n) {
+    final sessionId = event.action.sessionId ?? event.sessionId;
+    if (sessionId == null || sessionId.trim().isEmpty) return null;
+    if (event.isSyncDegraded) return l10n.foregroundAttentionSyncDegraded;
+    if (!event.isPermissionRequired &&
+        !event.isQuestionRequired &&
+        !event.isGoalFinished &&
+        !event.isRunFinished &&
+        !event.isRunFailed) {
+      return null;
+    }
+    final type = attentionNotificationTypeOf(event);
+    return type == null ? null : attentionNotificationTitle(type, l10n);
   }
 
-  static String _eventTitle(BuildContext context, AttentionEvent event) {
-    final sessionId = event.action.sessionId ?? event.sessionId;
-    if (sessionId != null &&
-        sessionId.trim().isNotEmpty &&
-        (event.isPermissionRequired ||
-            event.isQuestionRequired ||
-            event.isGoalFinished ||
-            event.isRunFinished ||
-            event.isRunFailed ||
-            event.isSyncDegraded)) {
-      return attentionSessionEventTitle(event, AppLocalizations.of(context));
-    }
-    return event.title.trim().isEmpty
-        ? _fallbackTitle(context, event.kind)
-        : event.title.trim();
+  static String _sessionTitle(AttentionEvent event, AppLocalizations l10n) {
+    final title = event.sessionTitle?.trim() ?? '';
+    return title.isEmpty ? l10n.foregroundAttentionUntitledSession : title;
+  }
+
+  static String _eventTitle(AttentionEvent event, AppLocalizations l10n) {
+    final title = event.title.trim();
+    if (title.isNotEmpty) return title;
+    return switch (event.kind) {
+      'scheduled-send' => l10n.attentionPageScheduledSent,
+      'scheduled-send-failed' => l10n.attentionPageScheduledFailed,
+      _ => l10n.attentionPageFallbackTitle,
+    };
   }
 }
 

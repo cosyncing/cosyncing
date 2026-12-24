@@ -44,6 +44,7 @@ export const RESOLVED_ONE_SHOT_KINDS: ReadonlySet<string> = new Set([
   // Scheduled-send failures/misses push once (D8). Successes use kind 'scheduled-send', which is
   // deliberately NOT listed: a quiet inbox row, no wake.
   'scheduled-send-failed',
+  'usage-milestone',
 ]);
 
 function normalizeList(values: string[]): string[] {

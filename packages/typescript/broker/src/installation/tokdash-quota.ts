@@ -373,7 +373,9 @@ function identityPart(value: string): string {
 }
 
 export function quotaWarningIdentity(identity: TokdashQuotaWarningIdentity): string {
-  const resetEpoch = identity.resetsAt === null ? 'none' : String(identity.resetsAt);
+  // Claude reports one reset time a second apart between readings. Taken literally that was two
+  // limits, each reading closing one warning and opening the other.
+  const resetEpoch = identity.resetsAt === null ? 'none' : String(Math.round(identity.resetsAt / 60) * 60);
   return [identity.provider, identity.account, identity.bucket, resetEpoch].map(identityPart).join(':');
 }
 
@@ -391,7 +393,9 @@ function eligibleWarnings(state: TokdashQuotaState | undefined, optedIn: boolean
         bucket.status !== 'ok' ||
         !trackedWindow(providerId, bucket.bucket) ||
         bucket.remaining_percent === null ||
-        bucket.remaining_percent > LOW_QUOTA_REMAINING_PERCENT
+        bucket.remaining_percent > LOW_QUOTA_REMAINING_PERCENT ||
+        // Read before the window reset and not since: what was left then is not what is left now.
+        (bucket.resets_at !== null && bucket.resets_at * 1000 <= Date.now())
       ) {
         continue;
       }

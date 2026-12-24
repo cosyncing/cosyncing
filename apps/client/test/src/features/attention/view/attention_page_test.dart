@@ -242,7 +242,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('attention-pending-filter')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Problems').last);
+      await tester.tap(find.text('Problems · 1').last);
       await tester.pumpAndSettle();
       expect(find.text('Problems · 1'), findsOneWidget);
       expect(find.byKey(const Key('attention-event-failed')), findsOneWidget);
@@ -277,7 +277,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attention-pending-filter')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Unread completions').last);
+    await tester.tap(find.text('Unread completions · 1').last);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('attention-event-request')), findsNothing);
     expect(find.byKey(const Key('attention-event-finished')), findsOneWidget);
@@ -316,16 +316,36 @@ void main() {
               'question',
               'question-required',
               title: 'Choose how session details open',
+              sessionId: 's1',
             ),
             _entry(
               'completion',
               'run-finished',
-              title: 'Review the reconnect tests',
+              title:
+                  'Review the reconnect tests and tidy the notification '
+                  'inbox, then check that every row still opens its session',
+              sessionId: 's2',
+            ),
+            _entry(
+              'second',
+              'run-finished',
+              title: 'Release notes',
+              sessionId: 's3',
+            ),
+            _entry(
+              'quota',
+              'usage-threshold',
+              title: 'Claude weekly limit: 18% left',
+              summary: 'Resets Sat, 26 Dec, 14:00 GMT.',
+              agent: 'claude',
+              actionKind: 'open-quota-settings',
             ),
             _entry(
               'update',
               'runtime-update-ready',
               title: 'Agent runtime update available',
+              actionKind: 'open-runtime-settings',
+              readAt: 1,
             ),
           ]);
           await tester.pumpWidget(
@@ -617,6 +637,9 @@ AttentionInboxEntry _entry(
   String? sessionId,
   int? createdAt,
   int? readAt,
+  String? summary,
+  String? agent,
+  String actionKind = 'open-attention-inbox',
 }) {
   final now = DateTime.now().millisecondsSinceEpoch;
   return AttentionInboxEntry(
@@ -640,10 +663,12 @@ AttentionInboxEntry _entry(
       resolvedAt: state == 'resolved' ? now : null,
       readAt: readAt,
       title: title,
-      agent: sessionId == null ? null : 'claude',
+      summary: summary,
+      agent: agent ?? (sessionId == null ? null : 'claude'),
       sessionId: sessionId,
+      sessionTitle: sessionId == null ? null : title,
       action: sessionId == null
-          ? const AttentionEventAction(kind: 'open-attention-inbox')
+          ? AttentionEventAction(kind: actionKind)
           : AttentionEventAction(
               kind: 'open-session',
               tool: 'claude',
