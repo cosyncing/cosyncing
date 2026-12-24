@@ -25,6 +25,7 @@ import 'package:cosyncing_client/src/features/attention/view/notification_onboar
 import 'package:cosyncing_client/src/features/broker_profiles/controller/broker_profile_manager_controller.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
+import 'package:cosyncing_client/src/features/connection/controller/saved_server_grouping.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/connection/view/broker_auth_barrier.dart';
 import 'package:cosyncing_client/src/features/pairing/controller/installer_pairing_handoff_controller.dart';
@@ -148,6 +149,8 @@ class _AppState extends ConsumerState<App> {
       // the first launch after one. Watched rather than awaited: no outcome of
       // it may hold up the first frame.
       ..watch(installerPairingHandoffProvider)
+      // Joins servers that earlier installs and pairings saved twice.
+      ..watch(savedServerGroupingRuntimeProvider)
       ..watch(attentionFeedRuntimeProvider)
       ..watch(attentionPermissionGrantRuntimeProvider)
       ..watch(desktopKeepRunningRuntimeProvider)

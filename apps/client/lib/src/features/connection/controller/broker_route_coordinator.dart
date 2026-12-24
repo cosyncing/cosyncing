@@ -1110,6 +1110,10 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
     });
   }
 
+  /// Whether [profile]'s address view is open.
+  bool isVisible(BrokerProfile profile) =>
+      _servers[_key(profile)]?.visible ?? false;
+
   /// Starts/stops address-view cadence without activating another server.
   Future<void> visible(BrokerProfile profile, {required bool visible}) async {
     final state = visible ? await _server(profile) : _servers[_key(profile)];

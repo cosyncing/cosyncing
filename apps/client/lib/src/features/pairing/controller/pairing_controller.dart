@@ -11,6 +11,7 @@ import 'package:cosyncing_client/src/features/broker_profiles/model/broker_crede
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/url_normalizer.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_profile_providers.dart';
+import 'package:cosyncing_client/src/features/connection/controller/saved_server_grouping.dart';
 import 'package:cosyncing_client/src/features/connection/data/active_broker_profile_store.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_route_store.dart';
 import 'package:cosyncing_client/src/features/connection/model/broker_routes.dart';
@@ -408,7 +409,6 @@ class PairingController extends Notifier<PairingControllerState> {
         createdAt: now,
       );
       final adopted = await _adoptTransportPairing(
-        payload: payload,
         brokerUrl: brokerUrl,
         credentials: credentials,
         brokerPeerToken: brokerPeerToken,
@@ -416,6 +416,15 @@ class PairingController extends Notifier<PairingControllerState> {
       );
       if (!adopted) return;
 
+      // Pairing again is a new credential for a server that may already be
+      // saved, not another server. Only a v3 acceptance is signed by its key.
+      await ref
+          .read(savedServerGroupingProvider)
+          .run(
+            paired: payload.version == 3
+                ? ref.read(activeBrokerProfileProvider)
+                : null,
+          );
       state = PairingControllerState(notice: PairingNotice.devicePaired);
     } on BrokerException catch (error) {
       state = PairingControllerState(
@@ -433,7 +442,6 @@ class PairingController extends Notifier<PairingControllerState> {
   }
 
   Future<bool> _adoptTransportPairing({
-    required TransportQrPayload payload,
     required Uri brokerUrl,
     required TransportPairingCredentials credentials,
     required String brokerPeerToken,
@@ -441,47 +449,26 @@ class PairingController extends Notifier<PairingControllerState> {
   }) async {
     final profileBaseUri = brokerBaseFromOrigin(brokerUrl);
     return _profileMutationGate.runExclusive(() async {
-      // A new paired peer is a distinct access boundary, even when another
-      // profile names this broker. Never overwrite its drafts or authority.
-      final pairingScope =
-          'server:${Uri.encodeComponent(credentials.brokerIdentityPublicKey)}:'
-          '${Uri.encodeComponent('peer:${credentials.localPeerId}')}';
-      final previousProfile = (await _repository.getAll())
-          .where((p) => p.sourceIdentity == pairingScope)
-          .firstOrNull;
-      final profileId = previousProfile?.id ?? newConnectionId();
+      // Every pairing is a new peer, so it always starts as its own profile and
+      // never overwrites another one's drafts or authority. SavedServerGrouping
+      // joins the two once the new access is known to work.
+      final profileId = newConnectionId();
       final credentialKey = brokerPeerTokenCredentialKey(profileId);
-      final previousCredentialKey = previousProfile?.credentialKey;
-      final previousPeerToken = await _credentialStore.readBrokerToken(
-        credentialKey,
-      );
-      final previousTransportCredentials = await _transportPairingStore.read(
-        credentials.id,
-      );
 
       var wroteTransportCredentials = false;
       var wrotePeerToken = false;
       try {
         await _transportPairingStore.write(credentials);
         wroteTransportCredentials = true;
-        if (previousProfile != null &&
-            ref.exists(brokerRouteCoordinatorProvider)) {
-          ref
-              .read(brokerRouteCoordinatorProvider)
-              .authorizationChanged(previousProfile);
-        }
         await _credentialStore.writeBrokerToken(credentialKey, brokerPeerToken);
         wrotePeerToken = true;
 
-        final brokerLabel = payload.brokerId.trim();
         final profile = BrokerProfile(
           id: profileId,
-          displayName:
-              previousProfile?.displayName ??
-              (brokerLabel.isEmpty ? brokerUrl.host : brokerLabel),
+          // The offer's broker id is random per pairing, not a server name.
+          displayName: brokerUrl.host,
           baseUri: profileBaseUri,
-          createdAt: previousProfile?.createdAt ?? now,
-          incarnationId: previousProfile?.incarnationId,
+          createdAt: now,
           updatedAt: now,
           lastUsedAt: now,
           credentialKey: credentialKey,
@@ -517,40 +504,18 @@ class PairingController extends Notifier<PairingControllerState> {
         }
 
         ref.read(activeBrokerProfileProvider.notifier).state = savedProfile;
-
-        if (previousCredentialKey != null &&
-            previousCredentialKey != credentialKey) {
-          try {
-            await _credentialStore.deleteBrokerToken(previousCredentialKey);
-          } on Object {
-            // The new revocable credential is already authoritative. Failure
-            // to remove an obsolete local secret must not undo a usable
-            // pairing.
-          }
-        }
         return true;
       } on Object {
         if (wrotePeerToken) {
           try {
-            if (previousPeerToken == null) {
-              await _credentialStore.deleteBrokerToken(credentialKey);
-            } else {
-              await _credentialStore.writeBrokerToken(
-                credentialKey,
-                previousPeerToken,
-              );
-            }
+            await _credentialStore.deleteBrokerToken(credentialKey);
           } on Object {
             // Preserve the primary pairing failure.
           }
         }
         if (wroteTransportCredentials) {
           try {
-            if (previousTransportCredentials == null) {
-              await _transportPairingStore.delete(credentials.id);
-            } else {
-              await _transportPairingStore.write(previousTransportCredentials);
-            }
+            await _transportPairingStore.delete(credentials.id);
           } on Object {
             // Preserve the primary pairing failure.
           }
