@@ -225,7 +225,7 @@ function normalizeEvent(raw: unknown): AttentionEvent | undefined {
     dedupeKey,
     createdAt,
     updatedAt,
-    ...(resolvedAt >= 0 ? { resolvedAt } : {}),
+    ...(resolvedAt >= 0 && state === 'resolved' ? { resolvedAt } : {}),
     ...optionalText('agent', 120),
     ...optionalIdentity('sessionId'),
     ...optionalText('sessionTitle', 200),
@@ -499,6 +499,8 @@ export class AttentionStore {
       const resolved = existing.state === 'active' && normalized.state === 'resolved';
       Object.assign(existing, normalized);
       if (normalized.seenAt === undefined) delete existing.seenAt;
+      // Kept, it made clients file a reopened request or warning under history.
+      if (normalized.resolvedAt === undefined) delete existing.resolvedAt;
       if (resolved) supersedeReservedDeliveriesInState(next, existing.id, now);
       return { value: { event: structuredClone(existing), created: false, changed: true }, changed: true };
     });

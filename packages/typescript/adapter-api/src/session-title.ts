@@ -5,7 +5,10 @@ import { TitleRecordProjection } from './title-record-projection.ts';
 /** Display-only preview. Never write this over an explicit native name. */
 export function sessionPromptPreview(text: string | undefined): string | undefined {
   if (!text) return undefined;
-  const normalized = text.replace(/[\p{Cc}\p{Z}\s]+/gu, ' ').trim();
+  // The note adapters append for attached files is for the agent. It names the session only when
+  // nothing else was typed.
+  const typed = text.replace(/\s*Attached file\(s\) [—-] read them from these paths:[\s\S]*$/u, '');
+  const normalized = (typed.trim() ? typed : text).replace(/[\p{Cc}\p{Z}\s]+/gu, ' ').trim();
   return normalized ? Array.from(normalized).slice(0, 160).join('') : undefined;
 }
 

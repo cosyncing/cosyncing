@@ -922,6 +922,18 @@ export async function fetchTokdashReport(
   };
 }
 
+/** All tokens used on one day. Reads only the usage summary, not the insights scan. */
+export async function fetchTokdashDayTokens(
+  baseInput: unknown,
+  day: string,
+  options: TokdashReportFetchOptions = {},
+): Promise<number> {
+  const baseUrl = normalizeTokdashQuotaBaseUrl(baseInput);
+  const usage = await getJson(`${baseUrl}/api/usage?${windowQuery({ from: day, to: day })}`, options, 'usage');
+  if (!isRecord(usage)) invalid('body', 'an object');
+  return requiredNumber(usage.total_tokens, 'total_tokens');
+}
+
 /**
  * The same report with the project facet withheld.
  *

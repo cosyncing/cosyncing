@@ -6,7 +6,6 @@ import 'package:broker_contract/broker_contract.dart'
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/app/router/router.dart';
-import 'package:cosyncing_client/src/app/router/session_routes.dart';
 import 'package:cosyncing_client/src/app/view/system_chrome_follows_theme.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
@@ -18,6 +17,7 @@ import 'package:cosyncing_client/src/features/attention/controller/attention_rem
 import 'package:cosyncing_client/src/features/attention/controller/attention_web_push_runtime.dart';
 import 'package:cosyncing_client/src/features/attention/controller/notification_system_controller.dart';
 import 'package:cosyncing_client/src/features/attention/model/attention_inbox.dart';
+import 'package:cosyncing_client/src/features/attention/view/attention_destination.dart';
 import 'package:cosyncing_client/src/features/attention/view/foreground_attention_host.dart';
 import 'package:cosyncing_client/src/features/attention/view/notification_onboarding_banner.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/controller/broker_profile_manager_controller.dart';
@@ -237,29 +237,32 @@ class _AppState extends ConsumerState<App> {
   }
 
   void _openForegroundAttention(AttentionInboxEntry? entry) {
-    if (entry == null) {
+    final action = entry?.event.action;
+    final destination = attentionDestination(
+      actionKind: action?.kind,
+      tool: action?.tool,
+      sessionId: action?.sessionId,
+    );
+    if (entry == null || destination == null) {
       _router.go(attentionRoute);
       return;
     }
-    if (entry.event.action.kind != 'open-session') {
-      _openAttentionAction(
-        actionKind: entry.event.action.kind,
-        tool: entry.event.action.tool,
-        sessionId: entry.event.action.sessionId,
-      );
-      return;
-    }
     _queueAttentionNavigation(() async {
+      // A quota or health page shows the active server, so those need the
+      // event's own server as much as a session does.
       await ref
           .read(brokerProfileManagerControllerProvider)
           .setActiveProfile(
             entry.profile.id,
             expectedProfile: entry.profile,
           );
-      _openAttentionAction(
-        actionKind: entry.event.action.kind,
-        tool: entry.event.action.tool,
-        sessionId: entry.event.action.sessionId,
+      _router.go(destination);
+      unawaited(
+        ref
+            .read(attentionInboxActionsProvider)
+            .acknowledge(entry)
+            // Read here already; the mutation drain retries the post.
+            .catchError((Object _) {}),
       );
     });
   }
@@ -338,17 +341,14 @@ class _AppState extends ConsumerState<App> {
     required String? tool,
     required String? sessionId,
   }) {
-    if (actionKind == 'open-session' && tool != null && sessionId != null) {
-      _router.go(sessionDetailLocation(tool: tool, sessionId: sessionId));
-      return;
-    }
-    if (actionKind == 'open-runtime-settings' ||
-        actionKind == 'open-quota-settings' ||
-        actionKind == 'open-broker-health') {
-      _router.go(settingsRoute);
-      return;
-    }
-    _router.go(attentionRoute);
+    _router.go(
+      attentionDestination(
+            actionKind: actionKind,
+            tool: tool,
+            sessionId: sessionId,
+          ) ??
+          attentionRoute,
+    );
   }
 }
 

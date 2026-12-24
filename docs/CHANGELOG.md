@@ -11,6 +11,28 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- Notifications for days that pass 200M, 500M or 1B tokens, while quota warnings
+  are on. They have their own switch in notification settings.
+
+### Changed
+
+- The Notifications page is more compact: each row shows the session, what
+  happened and its actions on one surface, without repeating itself.
+- A low quota notification names the limit, how much is left and when it resets,
+  and alerts again at 10%.
+
+### Fixed
+
+- Review on an unread completion, and a tap on a row's text, now open the
+  session. Opening a quota or health notice switches to its server first.
+- The same low limit no longer alternates between two notifications, and a short
+  Tokdash outage no longer raises it again.
+- A request or warning that opens again is listed as open instead of history.
+- Two Claude Code record types no longer raise "sync is degraded".
+- Session titles leave out the note added for attached files.
+
 ## 0.13.1 — 2026-12-22
 
 ### Added

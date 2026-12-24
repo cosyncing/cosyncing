@@ -57,7 +57,7 @@ families:
 | --- | --- | --- |
 | Sessions | permission request, question, turn finished, goal finished, turn failed, scheduled message failed | none |
 | Security | security alert, new device paired | none |
-| Server | server problem (critical or action-required health only), runtime update, usage running low | runtime update, usage |
+| Server | server problem (critical or action-required health only), runtime update, usage running low, daily token milestone | runtime update, usage running low |
 
 Scheduled-send success, informational health, and unknown kinds never become
 OS notifications. They stay as inbox rows. The broker no longer raises
@@ -88,6 +88,13 @@ episode alerts again only when it gets worse. Stages an older broker stored
 for its reminders (`15m`, `7h`, `24h`, ...) are still read, so an event
 already past its first alert is never presented again after an upgrade.
 
+Usage events come from Tokdash, while quota warnings are on. A low limit is one
+event per limit and reset time, rounded to the minute because the source wavers.
+Its title names the agent, the limit and what was left; it is written at 25% and
+once more at 10%. A failed reading resolves nothing unless the window has reset.
+A day's tokens passing 200M, 500M or 1B raise one resolved `usage-milestone`
+event each; a jump past several raises only the highest.
+
 - On Android each type is a notification channel, grouped by family, and the
   user owns its on/off, sound, and lock-screen behavior in system settings. The
   app reads the channel state and links to it. Elsewhere the app's per-type
@@ -101,6 +108,8 @@ already past its first alert is never presented again after an upgrade.
   session's newest finished, failed or goal outcome, so a session that finishes
   again appears once. Dismissing that outcome does not bring back the one it
   replaced, and requests are never hidden this way.
+- The inbox, the in-app banner and a tapped notification open an event in one
+  place, on the event's own server. Opening never waits for the read to sync.
 - Opening a session, or tapping its notification, marks its finished and failed
   turns read and clears them. A pending request only loses its OS notification;
   its inbox row stays until the request is answered or the row is dismissed. A

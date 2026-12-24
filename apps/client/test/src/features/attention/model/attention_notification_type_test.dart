@@ -101,6 +101,7 @@ void main() {
         'device-paired': AttentionNotificationType.devicePaired,
         'runtime-update-ready': AttentionNotificationType.runtimeUpdate,
         'usage-threshold': AttentionNotificationType.usageQuota,
+        'usage-milestone': AttentionNotificationType.usageMilestone,
       };
       for (final MapEntry(key: kind, value: type) in expected.entries) {
         expect(

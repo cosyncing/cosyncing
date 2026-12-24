@@ -17,6 +17,7 @@ import { attentionSessionView } from '../../src/attention/attention-notification
 import { AttentionPolicy } from '../../src/attention/attention-policy.ts';
 import { AttentionService } from '../../src/attention/attention-service.ts';
 import { AttentionStore } from '../../src/attention/attention-store.ts';
+import { reconcileDailyTokenMilestone } from '../../src/attention/usage-attention.ts';
 import { RUNTIME_UPDATE_OCCURRENCE_FINGERPRINT, type RuntimeUpdateInspection } from '../../src/updates/runtime-update.ts';
 
 const MINUTE = 60_000;
@@ -413,5 +414,26 @@ describe('seen state across alert stages', () => {
     assert.notEqual(store.getEvent(raised.id)?.seenAt, undefined);
     await upsert('run-finished:e', { presentationRevision: 2 });
     assert.equal(store.getEvent(raised.id)?.seenAt, undefined, 'a re-alert is unseen');
+  });
+});
+
+describe('daily token milestones', () => {
+  test('each is raised once a day, a jump raises only the highest, and a corrected total raises none', async () => {
+    const { store } = world();
+    const sink = {
+      store,
+      upsertEvent: (input: Parameters<AttentionStore['upsertEvent']>[0]) => store.upsertEvent(input),
+      resolveByDedupeKey: (key: string) => store.resolveByDedupeKey(key),
+    };
+    const titles = () => store.listEvents().map((event) => event.title).sort();
+    await reconcileDailyTokenMilestone(sink, '2026-12-24', 199_999_999);
+    assert.deepEqual(titles(), []);
+    for (const tokens of [200_000_000, 340_000_000]) await reconcileDailyTokenMilestone(sink, '2026-12-24', tokens);
+    assert.deepEqual(titles(), ['200M tokens in one day']);
+    for (const tokens of [512_390_000, 480_000_000]) await reconcileDailyTokenMilestone(sink, '2026-12-24', tokens);
+    assert.deepEqual(titles(), ['200M tokens in one day', '500M tokens in one day']);
+    assert.match(store.findByDedupeKey('usage-milestone:2026-12-24:500000000')?.summary ?? '', /^512\.3M tokens/);
+    await reconcileDailyTokenMilestone(sink, '2026-12-25', 1_240_000_000);
+    assert.deepEqual(titles(), ['1B tokens in one day', '200M tokens in one day', '500M tokens in one day']);
   });
 });
