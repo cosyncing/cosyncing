@@ -11,6 +11,19 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Fixed
+
+- Installing again, or pairing a device again, no longer adds another copy of a
+  server you already saved. Copies from earlier installs are joined the next
+  time the app starts or you open Settings → Servers, keeping the name, icon,
+  drafts and open sessions.
+- An address belongs to one saved server. If a different server now answers
+  there, the address moves to the one you pair with.
+- One server saved at several addresses becomes one entry with all of them, once
+  each address verifies the same server.
+- A newly paired server is named after its address instead of a random
+  `broker_…` label.
+
 ### Added
 
 - Answer an agent's question from the keyboard: 1–9 picks an option, Tab moves

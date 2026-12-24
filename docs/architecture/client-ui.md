@@ -254,8 +254,20 @@ client checks an origin-bound proof before sending saved credentials. For
 an address-only connection with no trusted identity yet, keep that server
 selected and compare the identity shown for both addresses before accepting.
 The new address must pass authenticated HTTP and WebSocket checks for the
-same account or paired device. Existing profiles with local data still use
-the reviewed merge action in address settings.
+same account or paired device.
+
+`SavedServerGrouping` keeps one saved server per server. It runs at launch,
+after pairing, when Servers opens, and when a server's page closes. Profiles
+that share a direct address are joined; when a different server now signs there,
+the older profile gives the address up. Profiles pinned to one identity key at
+different addresses are joined only when each address signs for that key now.
+The surviving access is one the server just accepted: the owner token, else the
+newest pairing. If a better access cannot be judged, nothing changes until a
+later run. Local data moves with the profile, conflicting drafts stay
+recoverable, and undelivered sends from the absorbed profile wait for review. A
+credential reaches only an address already trusted for it or one that just
+proved its pinned key. Proxied addresses use the reviewed merge action in
+address settings.
 
 Automatic mode accepts the first ready connection and compares median
 application response times. A challenger needs two wins by at least 10 ms

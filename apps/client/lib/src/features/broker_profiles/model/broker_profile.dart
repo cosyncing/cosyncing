@@ -101,3 +101,9 @@ extension BrokerProfileDisplayAddress on BrokerProfile {
         : text;
   }
 }
+
+/// Setting that holds the icon chosen for [profile]. An address is a route,
+/// not the owner of a display preference.
+String serverIconSettingKey(BrokerProfile profile) =>
+    'workspace.serverIcon.v1:${Uri.encodeComponent(profile.id)}@'
+    '${Uri.encodeComponent(profile.incarnationId ?? '')}';

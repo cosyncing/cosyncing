@@ -14,8 +14,9 @@ import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_stor
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:drift/drift.dart';
 
-/// Explicit same-principal merge, admitted by the global profile mutation gate
-/// after both live generations and mounted draft writers have been fenced.
+/// Merges two saved profiles of one server, admitted by the global profile
+/// mutation gate after both live generations and mounted draft writers have
+/// been fenced.
 final class BrokerProfileMerge {
   /// Shares the stores needed to preserve both reviewed access profiles.
   BrokerProfileMerge(
@@ -101,17 +102,31 @@ final class BrokerProfileMerge {
     }
   }
 
-  /// Merges verified equal-principal profiles with explicit route choices.
+  /// Merges [removed] into [survivor].
+  ///
+  /// A merge the user reviewed needs one verified account and a route choice
+  /// for every conflict. [sameServer] is for a caller that has shown both to be
+  /// one server: the accounts may differ because the survivor keeps only its
+  /// own access, and a conflict keeps the survivor's path. The survivor stays
+  /// signed in there, so its own queued sends go on.
+  ///
+  /// [keepAddresses] false drops the removed profile's addresses.
+  /// [provenOrigins] are direct origins that just signed for the survivor's
+  /// key.
   Future<bool> merge({
     required BrokerProfile survivor,
     required BrokerProfile removed,
     required BrokerRouteServer survivorRoutes,
     required BrokerRouteServer removedRoutes,
     required Map<String, String> chosenRouteByOrigin,
+    bool sameServer = false,
+    bool keepAddresses = true,
+    Set<String> provenOrigins = const {},
   }) async {
     if (survivor.id == removed.id ||
-        survivor.sourceIdentity == null ||
-        survivor.sourceIdentity != removed.sourceIdentity) {
+        (!sameServer &&
+            (survivor.sourceIdentity == null ||
+                survivor.sourceIdentity != removed.sourceIdentity))) {
       throw const BrokerRouteException('PRINCIPAL_CHANGED');
     }
     final from = RosterSource.ofProfile(removed).storageKey;
@@ -134,17 +149,31 @@ final class BrokerProfileMerge {
       }
       final kept = await routes.read(survivor.id, survivor.incarnationId!);
       final gone = await routes.read(removed.id, removed.incarnationId!);
-      if (kept?.generation != survivorRoutes.generation ||
-          gone?.generation != removedRoutes.generation ||
-          kept?.sourceIdentity != survivor.sourceIdentity ||
-          gone?.sourceIdentity != survivor.sourceIdentity) {
+      if (kept == null ||
+          gone == null ||
+          kept.generation != survivorRoutes.generation ||
+          gone.generation != removedRoutes.generation ||
+          kept.sourceIdentity != survivor.sourceIdentity ||
+          gone.sourceIdentity != removed.sourceIdentity) {
         throw const BrokerRouteException('CONFIGURATION_CHANGED');
       }
-      final combined = [...kept!.addresses];
-      for (final address in gone!.addresses) {
-        final same = combined.where((a) => a.origin == address.origin).toList();
+      final combined = [...kept.addresses];
+      final incoming = keepAddresses ? gone.addresses : const <BrokerAddress>[];
+      for (final address in incoming) {
+        final same = combined.where(
+          (a) => a.origin.origin == address.origin.origin,
+        );
         if (same.any((a) => a.proxyId == address.proxyId)) continue;
-        combined.add(address.copyWith(legacyTrusted: false));
+        combined.add(
+          address.copyWith(
+            legacyTrusted: false,
+            verifiedIdentity:
+                address.proxyId == null &&
+                    provenOrigins.contains(address.origin.origin)
+                ? kept.identityPublicKey
+                : null,
+          ),
+        );
       }
       final origins = combined.map((a) => a.origin.origin).toSet();
       for (final origin in origins) {
@@ -152,7 +181,14 @@ final class BrokerProfileMerge {
             .where((a) => a.origin.origin == origin)
             .toList();
         if (conflicts.length < 2) continue;
-        final choice = chosenRouteByOrigin[origin];
+        // The survivor's addresses come first, so its working path wins.
+        final choice =
+            chosenRouteByOrigin[origin] ??
+            (sameServer
+                ? (conflicts.where((a) => a.enabled).firstOrNull ??
+                          conflicts.first)
+                      .id
+                : null);
         if (!conflicts.any((a) => a.id == choice)) {
           throw const BrokerRouteException('PROXY_CHOICE_REQUIRED');
         }
@@ -208,7 +244,7 @@ final class BrokerProfileMerge {
         'UPDATE session_outbox_rows SET '
         "status='failed',last_error='SERVER_MERGE_REVIEW_REQUIRED' WHERE "
         "broker_profile_id IN (?,?) AND status!='delivered'",
-        [from, to],
+        [from, if (sameServer) from else to],
       );
       await database.customStatement(
         'UPDATE artifact_transfer_rows SET '
@@ -296,6 +332,7 @@ UPDATE broker_recovered_drafts
         [to, from],
       );
       await _settings(from, to, removed.id);
+      await _icon(removed, survivor);
       await _updates(removed, survivor);
       final formerFixed = kept.addresses
           .where((a) => a.id == kept.fixedRouteId)
@@ -303,8 +340,31 @@ UPDATE broker_recovered_drafts
       final fixed = formerFixed == null
           ? kept.fixedRouteId
           : chosenRouteByOrigin[formerFixed.origin.origin] ?? kept.fixedRouteId;
+      // One automatic address expresses no preference; a fixed choice does.
+      final chosen =
+          sameServer &&
+              keepAddresses &&
+              kept.mode == BrokerRouteMode.automatic &&
+              kept.addresses.length == 1 &&
+              gone.mode == BrokerRouteMode.fixed
+          ? gone.addresses.where((a) => a.id == gone.fixedRouteId).firstOrNull
+          : null;
+      final adopted = chosen == null
+          ? null
+          : combined
+                .where(
+                  (a) =>
+                      a.enabled &&
+                      a.origin == chosen.origin &&
+                      a.proxyId == chosen.proxyId,
+                )
+                .firstOrNull;
       await routes.save(
-        kept.copyWith(addresses: combined, fixedRouteId: fixed),
+        kept.copyWith(
+          addresses: combined,
+          mode: adopted == null ? null : BrokerRouteMode.fixed,
+          fixedRouteId: adopted?.id ?? fixed,
+        ),
         expectedGeneration: kept.generation,
       );
       // Selection moves with ownership in the same transaction, including when
@@ -350,6 +410,20 @@ UPDATE broker_recovered_drafts
     } on Object {
       return false;
     } // Ownership committed; the cleanup journal is durable.
+  }
+
+  /// Keeps the removed server's icon unless the survivor has its own.
+  Future<void> _icon(BrokerProfile removed, BrokerProfile survivor) async {
+    final from = serverIconSettingKey(removed);
+    await database.customStatement(
+      'INSERT OR IGNORE INTO app_setting_rows SELECT ?,value,updated_at FROM '
+      'app_setting_rows WHERE key=?',
+      [serverIconSettingKey(survivor), from],
+    );
+    await database.customStatement(
+      'DELETE FROM app_setting_rows WHERE key=?',
+      [from],
+    );
   }
 
   Future<void> _updates(BrokerProfile removed, BrokerProfile survivor) async {

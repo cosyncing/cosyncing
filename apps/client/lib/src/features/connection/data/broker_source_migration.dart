@@ -48,6 +48,7 @@ Map<String, String> brokerSourceSettingPrefixes(String from, String to) {
       'session_model_preference:',
       'session_model_default:',
       'session_live_state_archived_v2:',
+      'html_document_storage_v1:',
     ])
       '$prefix${Uri.encodeComponent(from)}:':
           '$prefix${Uri.encodeComponent(to)}:',

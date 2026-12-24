@@ -71,9 +71,19 @@ WebSocket readiness before an additional address can carry credentials.
 **Automatic** chooses among enabled, approved addresses. **Fixed** keeps one
 address, including when it fails. Changing an address preserves the logical
 server's sessions, drafts, and file ownership. Removing an address does not
-remove the server. Separately saved entries with the same verified server and
-access binding can be merged after review; different paired devices' access
-bindings are kept separate.
+remove the server.
+
+An address belongs to one saved server. Entries that share a direct address, or
+that verify as the same server at different addresses, are joined when the app
+starts, after pairing, and when you open **Settings → Servers**. One sign-in
+survives: the owner token if you have one, otherwise the newest pairing the
+server accepts. Nothing is joined while the server cannot be reached. Pairings
+that are no longer used stay in the server's device list until its owner revokes
+them. Entries that need a proxy can be merged after review.
+
+A server verifies only its advertised addresses, by default its local URL. To
+join an entry saved at another address, such as a Tailscale one, first add that
+address under **Advertised addresses and browser origins**.
 
 Native clients offer reusable HTTP and SOCKS5 proxy profiles under an address's
 **Advanced** options. SOCKS5 resolves the destination through the proxy. A bound
