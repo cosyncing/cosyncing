@@ -2,16 +2,17 @@ import 'package:flutter/material.dart';
 
 /// Semantic design tokens for the cosyncing client.
 ///
-/// [AppTokens] is the single contract every theme fills and every widget reads.
+/// [AppTokens] is the single contract each brightness fills and every widget
+/// reads.
 /// Feature code asks for a *semantic role* (`context.tokens.surface`,
 /// `context.tokens.statusNeedsInput`) rather than a raw hue, so the whole app
 /// re-skins by swapping the active [AppTokens] — no feature edits required.
 ///
-/// Themes live as isolated modules under `lib/src/design/themes/` and are
-/// defined by the public theme modules. See `lib/src/design/README.md`.
+/// The light and dark sets live in `app_palette.dart`. See
+/// `lib/src/design/README.md`.
 @immutable
 class AppTokens extends ThemeExtension<AppTokens> {
-  /// Creates a semantic token set for one brightness of one theme.
+  /// Creates a semantic token set for one brightness.
   const AppTokens({
     required this.canvas,
     required this.surface,
@@ -27,6 +28,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
     required this.accentSurface,
     required this.inlineCodeFill,
     required this.costInk,
+    required this.linkInk,
+    required this.markdownHeading,
+    required this.markdownMarker,
     required this.statusWorking,
     required this.statusNeedsInput,
     required this.statusIdle,
@@ -64,9 +68,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// projects and sessions.
   final Color surfaceHover;
 
-  /// The workspace sidebar and its drawer. Most themes use [surface]; a theme
-  /// whose [surface] matches [canvas] sets it one step darker so the sidebar
-  /// still reads as its own plane.
+  /// The workspace sidebar and its drawer. Kept separate from [surface]
+  /// so the sidebar can still read as its own plane when that matches
+  /// [canvas].
   final Color sidebar;
 
   /// List/section division — may be a tonal shift rather than a hard border.
@@ -89,15 +93,15 @@ class AppTokens extends ThemeExtension<AppTokens> {
 
   /// [accent] resolved over [surface2] as a low-alpha wash.
   ///
-  /// A concrete color per theme, never runtime alpha math: the right alpha
+  /// A concrete color per brightness, never runtime alpha math: the right alpha
   /// differs by brightness (a dark theme needs a little more to read as a
   /// tint at all), and a one-off `accent.withValues(...)` in feature code is
   /// exactly what the token rule forbids.
   ///
   /// It is a *surface*, so it carries only text that clears 4.5:1 on it.
-  /// [textPrimary] does everywhere; the `syntax*` tokens do not — several
-  /// themes sit under 4.8:1 against [surface2] already and have no headroom
-  /// left for a wash. Use it behind plain text, not behind highlighted code.
+  /// [textPrimary] does everywhere; the `syntax*` tokens do not: they
+  /// have little headroom over [surface2] left for a wash. Use it behind plain
+  /// text, not behind highlighted code.
   final Color accentSurface;
 
   /// Fill behind an inline code run (and a file link drawn from one) in
@@ -112,15 +116,27 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// darker (lighter in dark themes) instead of disappearing into it.
   final Color inlineCodeFill;
 
-  /// Money figures (usage cost), contrast-verified against [surface] per
-  /// theme.
+  /// Money figures (usage cost), contrast-verified against [surface].
   ///
   /// Cost sits next to the accent-spending token figure, so it needs its own
-  /// ink rather than a second spend of [accent]. Each theme answers for its
-  /// own ground: a warm complement against the cool-accent themes, a cool ink
-  /// against cyber_amber's warm field, and a plain value step on the
-  /// monochrome themes, whose premise is not having a hue.
+  /// ink rather than a second spend of [accent]. The accent has no
+  /// hue here, so cost is a plain step in value.
   final Color costInk;
+
+  /// A web or workspace-file link in a transcript or document.
+  ///
+  /// The accent is the text color itself in this palette, so a link needs its
+  /// own ink. Links are not underlined: each fallback font places its own
+  /// underline, which steps up and down inside one mixed-script link. A glyph
+  /// beside the text marks it without relying on color.
+  final Color linkInk;
+
+  /// Heading text in rendered markdown. Headings stay at body size, so color
+  /// and weight carry the hierarchy.
+  final Color markdownHeading;
+
+  /// List bullets, ordinals and task checkboxes in rendered markdown.
+  final Color markdownMarker;
 
   /// Agent running/active.
   final Color statusWorking;
@@ -225,6 +241,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
     Color? accentSurface,
     Color? inlineCodeFill,
     Color? costInk,
+    Color? linkInk,
+    Color? markdownHeading,
+    Color? markdownMarker,
     Color? statusWorking,
     Color? statusNeedsInput,
     Color? statusIdle,
@@ -263,6 +282,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
       accentSurface: accentSurface ?? this.accentSurface,
       inlineCodeFill: inlineCodeFill ?? this.inlineCodeFill,
       costInk: costInk ?? this.costInk,
+      linkInk: linkInk ?? this.linkInk,
+      markdownHeading: markdownHeading ?? this.markdownHeading,
+      markdownMarker: markdownMarker ?? this.markdownMarker,
       statusWorking: statusWorking ?? this.statusWorking,
       statusNeedsInput: statusNeedsInput ?? this.statusNeedsInput,
       statusIdle: statusIdle ?? this.statusIdle,
@@ -308,6 +330,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
       accentSurface: Color.lerp(accentSurface, other.accentSurface, t)!,
       inlineCodeFill: Color.lerp(inlineCodeFill, other.inlineCodeFill, t)!,
       costInk: Color.lerp(costInk, other.costInk, t)!,
+      linkInk: Color.lerp(linkInk, other.linkInk, t)!,
+      markdownHeading: Color.lerp(markdownHeading, other.markdownHeading, t)!,
+      markdownMarker: Color.lerp(markdownMarker, other.markdownMarker, t)!,
       statusWorking: Color.lerp(statusWorking, other.statusWorking, t)!,
       statusNeedsInput: Color.lerp(
         statusNeedsInput,

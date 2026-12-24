@@ -1,5 +1,6 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/shortcuts/app_shortcuts.dart';
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:flutter/material.dart';
 
 /// Help screen documenting the app's real keyboard shortcuts.
@@ -221,7 +222,8 @@ class _ShortcutKeyPill extends StatelessWidget {
       child: Text(
         label,
         style: theme.textTheme.labelMedium?.copyWith(
-          fontFamily: 'monospace',
+          fontFamily: kMonoFontFamily,
+          fontFamilyFallback: kMonoFontFallback,
           fontWeight: FontWeight.w600,
         ),
       ),

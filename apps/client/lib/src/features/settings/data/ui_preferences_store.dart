@@ -1,9 +1,6 @@
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Setting key for the active theme id.
-const String uiThemeIdSettingKey = 'ui_theme_id';
-
 /// Setting key for the light/dark/system mode token.
 const String uiThemeModeSettingKey = 'ui_theme_mode';
 
@@ -19,19 +16,12 @@ const String uiDensitySettingKey = 'ui_density';
 /// Setting key for the default-off Developer options "Show debug views" gate.
 const String uiShowDebugViewsSettingKey = 'ui_show_debug_views';
 
-/// Durable abstraction for user-selected UI preferences: which theme is active,
-/// the light/dark mode, and the language.
+/// Durable abstraction for user-selected UI preferences: the light/dark mode,
+/// the language, and the text size.
 ///
 /// All values are optional; a missing value means "not yet chosen" and the
-/// controllers fall back to their defaults (default theme, system mode, system
-/// locale).
+/// controllers fall back to their defaults (system mode, system locale).
 abstract interface class UiPreferencesStore {
-  /// Persisted theme id, or null if unset.
-  Future<String?> getThemeId();
-
-  /// Persists the active theme id.
-  Future<void> setThemeId(String themeId);
-
   /// Persisted theme-mode token (`system` | `light` | `dark`), or null.
   Future<String?> getThemeMode();
 
@@ -90,13 +80,6 @@ class DriftUiPreferencesStore implements UiPreferencesStore {
           ),
         );
   }
-
-  @override
-  Future<String?> getThemeId() => _read(uiThemeIdSettingKey);
-
-  @override
-  Future<void> setThemeId(String themeId) =>
-      _write(uiThemeIdSettingKey, themeId);
 
   @override
   Future<String?> getThemeMode() => _read(uiThemeModeSettingKey);

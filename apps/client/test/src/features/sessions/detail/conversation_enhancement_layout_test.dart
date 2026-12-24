@@ -1,6 +1,7 @@
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,12 +30,15 @@ void main() {
   ]) {
     testWidgets('working composer ${variant.width}x${variant.height} '
         '${variant.dark ? "dark" : "light"}', (tester) async {
+      // Still dots, so the images do not depend on when they were taken.
+      StatusMark.debugAnimateOverride = false;
+      addTearDown(() => StatusMark.debugAnimateOverride = null);
       tester.view
         ..physicalSize = Size(variant.width, variant.height)
         ..devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final tokens = themeSpecById(kDefaultThemeId);
+      const tokens = kAppPalette;
       final touch = variant.width < 1000;
       final theme =
           buildAppTheme(

@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_rename_region.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_focus.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_actions.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_selection.dart';
@@ -606,7 +607,8 @@ class _Tab extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final theme = Theme.of(context);
-    final needsInput = showLiveStatus && ref.status == SessionStatus.needsInput;
+    final status = showLiveStatus ? ref.status : null;
+    final needsInput = status == SessionStatus.needsInput;
     // Store an unnamed value without a locale; presentation supplies the label.
     //
     // Which neutral label follows the row's own resolution marker: a null
@@ -685,10 +687,9 @@ class _Tab extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Flexible(
-                          child: Text(
+                          child: MarqueeText(
                             label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            playOnTap: true,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: selected
                                   ? tokens.textPrimary
@@ -699,9 +700,10 @@ class _Tab extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (needsInput) ...[
-                          const SizedBox(width: 4),
-                          StatusDot(color: tokens.statusNeedsInput, size: 4),
+                        if (status == SessionStatus.working ||
+                            status == SessionStatus.needsInput) ...[
+                          const SizedBox(width: 8),
+                          SessionStatusMark(status!, size: 14),
                         ],
                         if (unreadCompletion) ...[
                           const SizedBox(width: 4),

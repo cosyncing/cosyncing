@@ -19,7 +19,7 @@ import 'package:broker_client_flutter/broker_client_flutter.dart';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
 import 'package:cosyncing_client/src/features/sessions/sessions.dart';
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
@@ -500,7 +500,7 @@ void main() {
         );
       }
       for (final moved in [
-        'appearance-theme',
+        'appearance-theme-mode',
         'settings-managed-runtimes',
         'settings-broker-token-field',
         'settings-local-session-notifications',
@@ -508,10 +508,10 @@ void main() {
         expect(find.byKey(Key(moved)), findsNothing, reason: moved);
       }
 
-      // Out of the box: the default theme, light, the OS text size, default
+      // Out of the box: light, the OS text size, default
       // density.
       await app.openCategory('display');
-      final defaults = themeSpecById(kDefaultThemeId);
+      const defaults = kAppPalette;
       expect(app.tokens.canvas, defaults.light.canvas);
       expect(app.theme.brightness, Brightness.light);
       expect(app.textScale, 1);
@@ -544,14 +544,12 @@ void main() {
       expect(popup, findsNothing);
       expect(app.theme.brightness, Brightness.light);
 
-      await app.pick('appearance-theme', en.themeGraphiteMinimalistName);
       await app.pick('appearance-theme-mode', en.themeModeDark);
       await app.pick('appearance-text-scale', en.textSizeLarge);
       await app.pick('appearance-density', en.densitySpacious);
 
       // The running app is re-themed, not just the setting stored.
-      final graphite = themeSpecById('graphite-minimalist');
-      expect(app.tokens.canvas, graphite.dark.canvas);
+      expect(app.tokens.canvas, defaults.dark.canvas);
       expect(app.theme.brightness, Brightness.dark);
       expect(app.textScale, UiTextScale.large.factor);
       expect(app.theme.visualDensity, UiDensity.spacious.visualDensity);
@@ -565,16 +563,15 @@ void main() {
 
       // A relaunch over the same device storage: every choice is still there.
       app = await f.restart(initialLocation: displaySettingsRoute);
-      expect(app.tokens.canvas, graphite.dark.canvas);
+      expect(app.tokens.canvas, defaults.dark.canvas);
       expect(app.theme.brightness, Brightness.dark);
       expect(app.textScale, UiTextScale.large.factor);
       expect(app.theme.visualDensity, UiDensity.spacious.visualDensity);
       expect(app.locale, const Locale('ja'));
-      expect(app.selected('appearance-theme'), ja.themeGraphiteMinimalistName);
+      expect(app.selected('appearance-theme-mode'), ja.themeModeDark);
 
       // Stored values that no build writes fall back on their own: the unknown
-      // theme and density, a garbled text size; the language and mode stay.
-      await f.storage.preferences.setThemeId('no-such-theme');
+      // density, a garbled text size; the language and mode stay.
       await f.storage.preferences.setDensity('cramped');
       await f.storage.preferences.setTextScale('gigantic');
       app = await f.restart(initialLocation: displaySettingsRoute);
@@ -614,13 +611,12 @@ void main() {
         'choice popups preserve settings labels at ${viewport.name}',
         (f) async {
           await studioSeeded(f);
-          await f.storage.preferences.setThemeId('soft-minimalist');
           final app = await f.launch(
             viewport: viewport,
             initialLocation: displaySettingsRoute,
           );
           final popup = find.byKey(const Key('adaptive-picker-popup'));
-          final trigger = find.byKey(const Key('appearance-theme'));
+          final trigger = find.byKey(const Key('appearance-theme-mode'));
           addTearDown(
             app.tester.platformDispatcher.clearTextScaleFactorTestValue,
           );
@@ -634,23 +630,19 @@ void main() {
             await app.pick('appearance-theme-mode', mode);
             await app.reveal(trigger);
             final controlBounds = app.tester.getRect(trigger);
-            final title = find.text(en.themeLabel);
-            final description = find.text(en.themeSoftMinimalistDescription);
+            final title = find.text(en.themeModeLabel);
             expect(controlBounds.overlaps(app.tester.getRect(title)), isFalse);
-            expect(
-              controlBounds.overlaps(app.tester.getRect(description)),
-              isFalse,
-            );
 
-            // Labels and descriptions remain readable, outside the active fill.
+            // Labels remain readable, outside the active fill.
             await app.tap(title);
             expect(popup, findsNothing);
-            await app.tap(description);
-            expect(popup, findsNothing);
-            await app.tapKey('appearance-theme');
+            await app.tapKey('appearance-theme-mode');
             expect(popup, findsOneWidget);
             expect(
-              find.descendant(of: popup, matching: find.text(en.themeLabel)),
+              find.descendant(
+                of: popup,
+                matching: find.text(en.themeModeLabel),
+              ),
               findsNothing,
             );
             expect(
@@ -664,13 +656,9 @@ void main() {
             expect(popupBounds.right, lessThanOrEqualTo(viewport.size.width));
             expect(popupBounds.overlaps(controlBounds), isFalse);
             expect(popupBounds.overlaps(app.tester.getRect(title)), isFalse);
-            expect(
-              popupBounds.overlaps(app.tester.getRect(description)),
-              isFalse,
-            );
 
             // Outside taps and Escape both cancel. The existing appearance
-            // journey covers choosing and persisting a theme from this list.
+            // journey covers choosing and persisting a value.
             if (mode == en.themeModeLight) {
               await app.tester.tapAt(app.tester.getCenter(title));
             } else {
@@ -679,10 +667,7 @@ void main() {
             }
             await app.settle();
             expect(popup, findsNothing);
-            expect(
-              app.selected('appearance-theme'),
-              en.themeSoftMinimalistName,
-            );
+            expect(app.selected('appearance-theme-mode'), mode);
             expect(app.tester.takeException(), isNull);
           }
         },

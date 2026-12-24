@@ -790,7 +790,8 @@ class _DiffViewState extends State<_DiffView> {
     final tokens = context.tokens;
     final l10n = AppLocalizations.of(context);
     final mono = theme.textTheme.bodySmall?.copyWith(
-      fontFamily: 'monospace',
+      fontFamily: kMonoFontFamily,
+      fontFamilyFallback: kMonoFontFallback,
       height: 1.35,
     );
 
@@ -807,7 +808,10 @@ class _DiffViewState extends State<_DiffView> {
     final remaining = total - visible;
     final gutter = _DiffGutterLayout.measure(
       _parsed.lines.take(visible),
-      style: theme.textTheme.labelSmall?.copyWith(fontFamily: 'monospace'),
+      style: theme.textTheme.labelSmall?.copyWith(
+        fontFamily: kMonoFontFamily,
+        fontFamilyFallback: kMonoFontFallback,
+      ),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
     );
@@ -1056,7 +1060,8 @@ class _DiffGutter extends StatelessWidget {
         value?.toString() ?? '',
         textAlign: TextAlign.right,
         style: theme.textTheme.labelSmall?.copyWith(
-          fontFamily: 'monospace',
+          fontFamily: kMonoFontFamily,
+          fontFamilyFallback: kMonoFontFallback,
           color: tokens.textTertiary,
         ),
       ),

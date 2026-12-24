@@ -1,6 +1,6 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/router.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/broker_profile_repository.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/credential_store.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/in_memory_credential_store.dart';
@@ -77,7 +77,7 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         theme: ThemeData(
           splashFactory: InkRipple.splashFactory,
-          extensions: [themeSpecById(kDefaultThemeId).light],
+          extensions: [kAppPalette.light],
         ),
         routerConfig: createGoRouter(initialLocation: initialLocation),
       ),

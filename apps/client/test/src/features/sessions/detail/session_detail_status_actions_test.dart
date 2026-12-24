@@ -1,6 +1,6 @@
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,7 +88,7 @@ void main() {
             buildSessionDetailTestPage(
               events: const [],
               theme: buildAppTheme(
-                themeSpecById(kDefaultThemeId).light,
+                kAppPalette.light,
                 Brightness.light,
                 density: density.visualDensity,
               ),

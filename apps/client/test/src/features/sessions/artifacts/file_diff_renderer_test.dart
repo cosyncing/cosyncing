@@ -1,5 +1,5 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_viewer_pane.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
@@ -33,7 +33,7 @@ Widget _host(
   FilePaneView? initialView,
   ValueChanged<FilePaneView>? onViewChanged,
 }) {
-  final spec = themeSpecById(kDefaultThemeId);
+  const spec = kAppPalette;
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -119,7 +119,7 @@ void main() {
     ) async {
       await tester.pumpWidget(_host(_diffPreview()));
       await tester.pump();
-      final tokens = themeSpecById(kDefaultThemeId).light;
+      final tokens = kAppPalette.light;
 
       final surfaces = tester
           .widgetList<Container>(

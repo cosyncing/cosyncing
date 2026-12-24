@@ -21,6 +21,16 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- A working session shows three moving dots and one that needs input a question
+  mark, in the session list, on tabs, in Overview and in the session header.
+  Tabs and collapsed projects now show when a session is working. The dots do
+  not move in the web client or with reduced motion.
+- Session and project names that do not fit scroll to their end while the mouse
+  is over them, or when touched and held. Choices in a question show in full.
+- **This server / All servers** fills only the selected side.
+- Replies use color to separate headings, list markers and links from the text.
+  Links are blue, with a file or arrow icon instead of an underline, and a
+  file link no longer repeats its path after the name.
 - The Notifications page is more compact: each row shows the session, what
   happened and its actions on one surface, without repeating itself.
 - A low quota notification names the limit, how much is left and when it resets,
@@ -28,6 +38,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- Task lists in replies show checkboxes instead of `[ ]` and `[x]`. Nested list
+  items are indented, and a wrapped line stays with its item.
+- Links and file paths in replies were drawn larger than the text around them
+  at every text size but Standard.
+- Chinese, Japanese and Korean text uses one font family at every weight. On
+  Windows a single Chinese heading could mix several fonts. Code uses a
+  monospace font on Windows, macOS and iOS.
 - Installing again, or pairing a device again, no longer adds another copy of a
   server you already saved. Copies from earlier installs are joined the next
   time the app starts or you open Settings → Servers, keeping the name, icon,
@@ -55,6 +72,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Session titles leave out the note added for attached files.
 - Options and the answer field on a question card could be drawn over the
   Dismiss and Submit buttons after picking an option.
+
+### Removed
+
+- Ctrl/Cmd+K no longer searches sessions. With a session open it already went to
+  the message box. Use `/` or Ctrl/Cmd+F (Ctrl+Alt+F or Cmd+Option+F on the web).
+- The theme picker. The app now has one theme, Flat White Minimalist, in light
+  and dark. **Appearance mode** still chooses System, Light or Dark, and a
+  theme saved by an earlier version is ignored.
 
 ## 0.13.1 — 2026-12-22
 

@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:broker_client_flutter/broker_client_flutter.dart';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_remote_wake_runtime.dart';
 import 'package:cosyncing_client/src/features/attention/controller/push_token_provider.dart';
 import 'package:cosyncing_client/src/features/attention/data/attention_feed_settings_store.dart';
@@ -158,7 +158,7 @@ void main() {
           theme: ThemeData(
             splashFactory: InkRipple.splashFactory,
             platform: platform,
-            extensions: [themeSpecById(kDefaultThemeId).light],
+            extensions: [kAppPalette.light],
           ),
           // The embedded connection gate is fully localized, so it needs the
           // real delegates here just as it has them under App.

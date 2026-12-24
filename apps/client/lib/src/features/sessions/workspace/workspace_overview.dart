@@ -15,6 +15,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_pane.da
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_status_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/overview_quota.dart';
@@ -411,7 +412,11 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                           label: l10n.workspaceRunning,
                           detail: l10n.workspaceRunningDetail,
                           value: running,
-                          color: tokens.statusWorking,
+                          mark: const SessionStatusMark(
+                            SessionStatus.working,
+                            animate: false,
+                            size: 14,
+                          ),
                           selected: _filter == _OverviewFilter.working,
                           onTap: () =>
                               setState(() => _filter = _OverviewFilter.working),
@@ -424,7 +429,10 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                           label: l10n.workspaceWaiting,
                           detail: l10n.workspaceWaitingDetail,
                           value: waiting,
-                          color: tokens.statusNeedsInput,
+                          mark: const SessionStatusMark(
+                            SessionStatus.needsInput,
+                            size: 14,
+                          ),
                           selected: _filter == _OverviewFilter.input,
                           onTap: () =>
                               setState(() => _filter = _OverviewFilter.input),
@@ -439,7 +447,7 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                           label: l10n.workspaceUnreadCompletions,
                           detail: l10n.workspaceCompletionsDetail,
                           value: completions?.length,
-                          color: tokens.statusError,
+                          mark: StatusDot(color: tokens.statusError, size: 8),
                           selected: _filter == _OverviewFilter.completions,
                           onTap: () => setState(
                             () => _filter = _OverviewFilter.completions,
@@ -523,7 +531,10 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                       _lastPathSegment(cwd),
                     sessionToolLabel(l10n, session.tool),
                   ].join(' · '),
-                  trailing: sessionStatusPill(context, statusOf(session)),
+                  trailing: SessionStatusMark(
+                    statusOf(session),
+                    showLabel: true,
+                  ),
                   onTap: () => widget.onOpen(SessionRef.fromSession(session)),
                 ),
               if (showCompletions)
@@ -790,10 +801,8 @@ class _QueueRow extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      MarqueeText(
                         title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: tokens.textPrimary,
                         ),
@@ -834,7 +843,7 @@ class _Count extends StatelessWidget {
     required this.label,
     required this.detail,
     required this.value,
-    required this.color,
+    required this.mark,
     required this.selected,
     required this.onTap,
     super.key,
@@ -842,7 +851,9 @@ class _Count extends StatelessWidget {
   final String label;
   final String detail;
   final int? value;
-  final Color color;
+
+  /// The glyph rows of this kind carry, as a legend.
+  final Widget mark;
   final bool selected;
   final VoidCallback onTap;
   @override
@@ -868,7 +879,8 @@ class _Count extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    StatusDot(color: color, size: 6),
+                    // The label beside it says the same.
+                    ExcludeSemantics(child: mark),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(

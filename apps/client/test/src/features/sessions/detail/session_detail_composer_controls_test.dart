@@ -7,8 +7,8 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:broker_client/broker_client.dart';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_preview_result.dart';
@@ -454,7 +454,7 @@ void main() {
     testWidgets('interrupt control uses semantic tokens in light and dark', (
       tester,
     ) async {
-      final spec = themeSpecById(kDefaultThemeId);
+      const spec = kAppPalette;
       for (final brightness in Brightness.values) {
         final tokens = brightness == Brightness.dark ? spec.dark : spec.light;
         final connection = ScriptedSessionDetailConnection(

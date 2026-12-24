@@ -25,7 +25,8 @@ class _ToolCommandSection extends StatelessWidget {
             presentation.command,
             key: const Key('tool-command-line'),
             style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: 'monospace',
+              fontFamily: kMonoFontFamily,
+              fontFamilyFallback: kMonoFontFallback,
               color: tokens.textPrimary,
             ),
           ),
@@ -142,7 +143,8 @@ class _ToolOutputBlock extends StatelessWidget {
               child: Text(
                 body.text,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
+                  fontFamily: kMonoFontFamily,
+                  fontFamilyFallback: kMonoFontFallback,
                   height: 1.35,
                 ),
               ),
@@ -209,7 +211,8 @@ class _ToolFileReadSection extends StatelessWidget {
                         presentation.path,
                         key: const Key('tool-read-path'),
                         style: theme.textTheme.bodySmall?.copyWith(
-                          fontFamily: 'monospace',
+                          fontFamily: kMonoFontFamily,
+                          fontFamilyFallback: kMonoFontFallback,
                         ),
                       )
                     : _TranscriptFileLink(
@@ -217,7 +220,8 @@ class _ToolFileReadSection extends StatelessWidget {
                         reference: presentation.reference!,
                         text: presentation.path,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          fontFamily: 'monospace',
+                          fontFamily: kMonoFontFamily,
+                          fontFamilyFallback: kMonoFontFallback,
                         ),
                       ),
               ),
@@ -279,7 +283,8 @@ class _ToolNumberedLine extends StatelessWidget {
     final theme = Theme.of(context);
     final tokens = context.tokens;
     final mono = theme.textTheme.bodySmall?.copyWith(
-      fontFamily: 'monospace',
+      fontFamily: kMonoFontFamily,
+      fontFamilyFallback: kMonoFontFallback,
       height: 1.35,
     );
     return Row(
@@ -370,7 +375,8 @@ class _ToolSearchSection extends StatelessWidget {
                     l10n: l10n,
                     group: group,
                     style: theme.textTheme.labelMedium?.copyWith(
-                      fontFamily: 'monospace',
+                      fontFamily: kMonoFontFamily,
+                      fontFamilyFallback: kMonoFontFallback,
                       color: tokens.textPrimary,
                     ),
                   ),
@@ -454,7 +460,8 @@ class _ToolWebSection extends StatelessWidget {
               url,
               key: const Key('tool-web-url'),
               style: theme.textTheme.bodySmall?.copyWith(
-                fontFamily: 'monospace',
+                fontFamily: kMonoFontFamily,
+                fontFamilyFallback: kMonoFontFallback,
               ),
             ),
           ),
@@ -622,7 +629,8 @@ class _ToolFallbackBlock extends StatelessWidget {
                                   ? l10n.toolFallbackRedacted
                                   : row.value,
                               style: theme.textTheme.bodySmall?.copyWith(
-                                fontFamily: 'monospace',
+                                fontFamily: kMonoFontFamily,
+                                fontFamilyFallback: kMonoFontFallback,
                                 color: row.redacted
                                     ? tokens.textTertiary
                                     : tokens.textPrimary,

@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,9 +16,7 @@ Widget _host(
 }) {
   return MaterialApp(
     theme: buildAppTheme(
-      brightness == Brightness.light
-          ? themeSpecById(kDefaultThemeId).light
-          : themeSpecById(kDefaultThemeId).dark,
+      brightness == Brightness.light ? kAppPalette.light : kAppPalette.dark,
       brightness,
     ).copyWith(platform: platform),
     builder: (context, child) => MediaQuery(
@@ -169,6 +170,191 @@ void main() {
     });
   });
 
+  group('StatusMark', () {
+    /// Which of the three dots is drawn larger; -1 while they hold still.
+    int lit(WidgetTester tester) {
+      final radii = <double>[];
+      expect(
+        find.descendant(
+          of: find.byType(StatusMark),
+          matching: find.byType(CustomPaint),
+        ),
+        paints..everything((method, arguments) {
+          if (method == #drawCircle) radii.add(arguments[1] as double);
+          return true;
+        }),
+      );
+      expect(radii, hasLength(3));
+      final largest = radii.reduce(math.max);
+      return radii.toSet().length == 1 ? -1 : radii.indexOf(largest);
+    }
+
+    /// The dot lit at each tenth of a second, without repeats.
+    Future<List<int>> beats(
+      WidgetTester tester,
+      Widget Function() build,
+    ) async {
+      final seen = <int>[];
+      for (var i = 0; i < 20; i++) {
+        // A new widget each time: a list that rebuilds faster than the beat
+        // must not hold it back.
+        await tester.pumpWidget(_host(build()));
+        await tester.pump(const Duration(milliseconds: 100));
+        final dot = lit(tester);
+        if (seen.isEmpty || seen.last != dot) seen.add(dot);
+      }
+      return seen;
+    }
+
+    Widget mark({bool animate = true}) => StatusMark(
+      shape: StatusMarkShape.activity,
+      color: const Color(0xFF0D9488),
+      label: 'Working',
+      animate: animate,
+    );
+
+    testWidgets('names itself and lights its dots in turn', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(_host(mark()));
+      expect(find.byTooltip('Working'), findsOneWidget);
+      expect(find.bySemanticsLabel('Working'), findsOneWidget);
+      // It rests between beats, so it never holds a frame loop open.
+      await tester.pumpAndSettle();
+      expect((await beats(tester, mark)).take(5), [0, 1, 2, 0, 1]);
+      semantics.dispose();
+    });
+
+    testWidgets('holds still with reduced motion, off screen, on the web and '
+        'as a legend', (tester) async {
+      await tester.pumpWidget(_host(mark(), disableAnimations: true));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(lit(tester), -1);
+
+      expect(
+        await beats(
+          tester,
+          () => TickerMode(enabled: false, child: mark()),
+        ),
+        [-1],
+      );
+      expect(await beats(tester, () => mark(animate: false)), [-1]);
+
+      StatusMark.debugAnimateOverride = false;
+      addTearDown(() => StatusMark.debugAnimateOverride = null);
+      expect(await beats(tester, mark), [-1]);
+    });
+  });
+
+  group('MarqueeText', () {
+    const title = 'A session title that is much longer than its row allows';
+
+    Widget line({
+      String text = title,
+      bool playOnTap = false,
+      VoidCallback? onTap,
+    }) => SizedBox(
+      width: 160,
+      child: GestureDetector(
+        onTap: onTap,
+        child: MarqueeText(text, playOnTap: playOnTap),
+      ),
+    );
+
+    /// How far the text's end is past the right edge of its box.
+    double hidden(WidgetTester tester) {
+      final box = tester.getRect(find.byType(MarqueeText));
+      return tester.getRect(find.byType(RichText)).right - box.right;
+    }
+
+    bool resting(WidgetTester tester) =>
+        tester.widget<Text>(find.text(title)).overflow == TextOverflow.ellipsis;
+
+    testWidgets('hovering scrolls to the end, leaving puts it back', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_host(line()));
+      expect(resting(tester), isTrue);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.byType(MarqueeText)));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 500));
+      final early = hidden(tester);
+      expect(early, greaterThan(1));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(hidden(tester), lessThan(early));
+      await tester.pumpAndSettle();
+      expect(resting(tester), isFalse);
+      expect(hidden(tester), closeTo(0, .5));
+      // It waits there for as long as the mouse does.
+      await tester.pump(const Duration(seconds: 10));
+      expect(resting(tester), isFalse);
+
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(resting(tester), isTrue);
+    });
+
+    testWidgets('a touch hold plays one pass and a scroll stops it', (
+      tester,
+    ) async {
+      var taps = 0;
+      await tester.pumpWidget(_host(line(onTap: () => taps++)));
+      final center = tester.getCenter(find.byType(MarqueeText));
+
+      final hold = await tester.startGesture(center);
+      await tester.pump(const Duration(milliseconds: 250));
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(resting(tester), isFalse);
+      expect(hidden(tester), closeTo(0, .5));
+      await tester.pump(const Duration(milliseconds: 1300));
+      await tester.pumpAndSettle();
+      expect(resting(tester), isTrue);
+
+      final scroll = await tester.startGesture(center);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(resting(tester), isFalse);
+      await scroll.moveBy(const Offset(0, 40));
+      await tester.pumpAndSettle();
+      expect(resting(tester), isTrue);
+      await scroll.up();
+
+      // A quick tap belongs to the row unless the line asks for it.
+      taps = 0;
+      await tester.tap(find.byType(MarqueeText));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(resting(tester), isTrue);
+      expect(taps, 1);
+      await tester.pumpWidget(
+        _host(line(playOnTap: true, onTap: () => taps++)),
+      );
+      await tester.tap(find.byType(MarqueeText));
+      await tester.pump();
+      expect(resting(tester), isFalse);
+      expect(taps, 2);
+    });
+
+    testWidgets('text that fits and reduced motion never move', (tester) async {
+      await tester.pumpWidget(_host(line(text: 'Short', playOnTap: true)));
+      await tester.tap(find.byType(MarqueeText));
+      await tester.pump();
+      expect(
+        tester.widget<Text>(find.text('Short')).overflow,
+        TextOverflow.ellipsis,
+      );
+
+      await tester.pumpWidget(
+        _host(line(playOnTap: true), disableAnimations: true),
+      );
+      await tester.tap(find.byType(MarqueeText));
+      await tester.pump();
+      expect(resting(tester), isTrue);
+    });
+  });
+
   group('MetadataChip', () {
     testWidgets('shows its label unconstrained by default', (tester) async {
       await tester.pumpWidget(_host(const MetadataChip(label: 'gpt-5')));
@@ -234,7 +420,7 @@ void main() {
           matching: find.byType(Card),
         ),
       );
-      final tokens = themeSpecById(kDefaultThemeId).light;
+      final tokens = kAppPalette.light;
       expect(card.margin, const EdgeInsets.fromLTRB(8, 8, 8, 0));
       expect(
         (card.shape! as RoundedRectangleBorder).borderRadius,
@@ -274,7 +460,7 @@ void main() {
             matching: find.byType(Card),
           ),
         );
-        final tokens = themeSpecById(kDefaultThemeId).dark;
+        final tokens = kAppPalette.dark;
         expect(
           card.color,
           tone == TranscriptBoxTone.error
@@ -320,7 +506,7 @@ void main() {
         ),
       );
       final decoration = container.decoration! as BoxDecoration;
-      final tokens = themeSpecById(kDefaultThemeId).dark;
+      final tokens = kAppPalette.dark;
       expect(decoration.color, tokens.surface2);
       expect(
         decoration.borderRadius,

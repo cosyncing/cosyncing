@@ -1,11 +1,11 @@
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/derived_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  final spec = themeSpecById(kDefaultThemeId);
+  const spec = kAppPalette;
 
   group('DerivedTheme', () {
     test('keeps one derived theme while its base and input are unchanged', () {

@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_source_body.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_viewer_pane.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
@@ -46,7 +46,7 @@ Widget _host(
   Future<bool> Function()? onOpenWith,
   double width = 700,
 }) {
-  final spec = themeSpecById(kDefaultThemeId);
+  const spec = kAppPalette;
   return MaterialApp(
     locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -355,7 +355,7 @@ void main() {
       );
       await tester.pump();
 
-      final tokens = themeSpecById(kDefaultThemeId).light;
+      final tokens = kAppPalette.light;
       final number = tester.widget<Text>(
         find.byKey(const Key('file-viewer-anchor-number')),
       );

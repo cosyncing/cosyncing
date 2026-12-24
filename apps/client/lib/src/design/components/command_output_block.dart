@@ -1,3 +1,4 @@
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:flutter/material.dart';
 
@@ -50,7 +51,8 @@ class CommandOutputBlock extends StatelessWidget {
       maxLines: maxLines,
       overflow: maxLines == null ? null : TextOverflow.ellipsis,
       style: theme.textTheme.bodySmall?.copyWith(
-        fontFamily: 'monospace',
+        fontFamily: kMonoFontFamily,
+        fontFamilyFallback: kMonoFontFallback,
         color: tokens.textSecondary,
         height: 1.35,
       ),
@@ -74,7 +76,8 @@ class CommandOutputBlock extends StatelessWidget {
                 key: truncationKey,
                 label,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
+                  fontFamily: kMonoFontFamily,
+                  fontFamilyFallback: kMonoFontFallback,
                   color: tokens.textTertiary,
                   fontStyle: FontStyle.italic,
                   height: 1.35,

@@ -4,8 +4,8 @@ import 'dart:typed_data';
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_export_service.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_format.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_period.dart';
@@ -59,7 +59,7 @@ void main() {
     bool includeCost = false,
     GlobalKey? boundaryKey,
   }) {
-    final spec = themeSpecById(kDefaultThemeId);
+    const spec = kAppPalette;
     final tokens = brightness == Brightness.dark ? spec.dark : spec.light;
     return MaterialApp(
       locale: locale,
@@ -92,7 +92,7 @@ void main() {
     Brightness brightness = Brightness.light,
     bool includeCost = false,
   }) {
-    final spec = themeSpecById(kDefaultThemeId);
+    const spec = kAppPalette;
     final tokens = brightness == Brightness.dark ? spec.dark : spec.light;
     final theme = buildAppTheme(tokens, brightness);
     return UsageExportCardPlan.fit(
@@ -344,7 +344,7 @@ void main() {
     // promise, the ladder is the admission.
     expect(plan.texts, contains('TOP PROJECTS'));
 
-    final spec = themeSpecById(kDefaultThemeId);
+    const spec = kAppPalette;
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -486,20 +486,6 @@ void main() {
     });
   });
 
-  group('the previews follow the app theme', () {
-    test('every registered theme resolves from its own tokens', () {
-      // `buildAppTheme` attaches the spec's exact AppTokens instance as the
-      // theme extension, so `identical()` hits in steady state; the
-      // accent/canvas/surface2 comparison covers an equal copy. A lerped
-      // mid-transition palette deliberately falls back to the default rather
-      // than claiming a theme it is halfway out of.
-      for (final spec in kAppThemes) {
-        expect(usageThemeSpecFor(spec.light), spec, reason: spec.id);
-        expect(usageThemeSpecFor(spec.dark), spec, reason: spec.id);
-      }
-    });
-  });
-
   group('platforms without a directory sink', () {
     test('iOS is the one platform with no destination at all', () {
       expect(usageExportSupportedOn(TargetPlatform.iOS), isFalse);
@@ -591,7 +577,7 @@ void main() {
   ) async {
     // Fitting lays the card out many times over; the share section rebuilds
     // its four previews on every toggle and theme change.
-    final spec = themeSpecById(kDefaultThemeId);
+    const spec = kAppPalette;
     final served = report();
     var includeCost = false;
     late StateSetter rebuild;

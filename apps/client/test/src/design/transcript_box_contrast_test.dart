@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -25,58 +25,56 @@ double _contrast(Color foreground, Color background) {
 
 void main() {
   group('transcript box contrast', () {
-    for (final spec in kAppThemes) {
-      for (final brightness in Brightness.values) {
-        final tokens = brightness == Brightness.dark ? spec.dark : spec.light;
-        final label = '${spec.id} ${brightness.name}';
-        testWidgets('$label keeps compact box text readable', (tester) async {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(tokens, brightness),
-              home: const Scaffold(
-                body: TranscriptBox(
-                  tone: TranscriptBoxTone.error,
-                  icon: Icons.error_outline,
-                  title: 'Session error',
-                  body: Text('No further detail was provided.'),
-                ),
+    for (final brightness in Brightness.values) {
+      final tokens = kAppPalette.of(brightness);
+      final label = brightness.name;
+      testWidgets('$label keeps compact box text readable', (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(tokens, brightness),
+            home: const Scaffold(
+              body: TranscriptBox(
+                tone: TranscriptBoxTone.error,
+                icon: Icons.error_outline,
+                title: 'Session error',
+                body: Text('No further detail was provided.'),
               ),
             ),
-          );
+          ),
+        );
 
-          final card = tester.widget<Card>(
-            find.descendant(
-              of: find.byType(TranscriptBox),
-              matching: find.byType(Card),
-            ),
-          );
-          final effectiveFill = Color.alphaBlend(card.color!, tokens.canvas);
-          final heading = tester.widget<Text>(find.text('Session error'));
-          final body = tester.widget<DefaultTextStyle>(
-            find
-                .descendant(
-                  of: find.byType(TranscriptBox),
-                  matching: find.byType(DefaultTextStyle),
-                )
-                .last,
-          );
-          expect(
-            _contrast(tokens.textPrimary, tokens.surface2),
-            greaterThanOrEqualTo(4.5),
-            reason: '$label neutral body text',
-          );
-          expect(
-            _contrast(body.style.color!, effectiveFill),
-            greaterThanOrEqualTo(4.5),
-            reason: '$label error body text',
-          );
-          expect(
-            _contrast(heading.style!.color!, effectiveFill),
-            greaterThanOrEqualTo(4.5),
-            reason: '$label error heading and icon',
-          );
-        });
-      }
+        final card = tester.widget<Card>(
+          find.descendant(
+            of: find.byType(TranscriptBox),
+            matching: find.byType(Card),
+          ),
+        );
+        final effectiveFill = Color.alphaBlend(card.color!, tokens.canvas);
+        final heading = tester.widget<Text>(find.text('Session error'));
+        final body = tester.widget<DefaultTextStyle>(
+          find
+              .descendant(
+                of: find.byType(TranscriptBox),
+                matching: find.byType(DefaultTextStyle),
+              )
+              .last,
+        );
+        expect(
+          _contrast(tokens.textPrimary, tokens.surface2),
+          greaterThanOrEqualTo(4.5),
+          reason: '$label neutral body text',
+        );
+        expect(
+          _contrast(body.style.color!, effectiveFill),
+          greaterThanOrEqualTo(4.5),
+          reason: '$label error body text',
+        );
+        expect(
+          _contrast(heading.style!.color!, effectiveFill),
+          greaterThanOrEqualTo(4.5),
+          reason: '$label error heading and icon',
+        );
+      });
     }
   });
 }
