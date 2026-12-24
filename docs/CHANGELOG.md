@@ -19,8 +19,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   drafts and open sessions.
 - An address belongs to one saved server. If a different server now answers
   there, the address moves to the one you pair with.
-- One server saved at several addresses becomes one entry with all of them, once
-  each address verifies the same server.
+- One server saved at several addresses becomes one entry with all of them. A
+  new address joins the server you already have, even while its old address
+  cannot be reached.
+- Pairing with `cosy pair --broker-url` now also lists that address among the
+  server's advertised addresses, so the app can verify the server there. Before,
+  you had to add it by hand. An address paired before this update is listed the
+  next time you pair with it.
 - A newly paired server is named after its address instead of a random
   `broker_…` label.
 

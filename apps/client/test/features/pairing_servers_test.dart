@@ -4189,6 +4189,101 @@ void main() {
       },
     );
 
+    for (final fixed in [false, true]) {
+      featureTest(
+        fixed
+            ? 'a server fixed to an address that is away is not joined, so the '
+                  'new pairing goes on working'
+            : 'pairing at a new address adds it to the server saved before, '
+                  'even while the old address is away',
+        (f) async {
+          const owner = 'owner-secret';
+          final identity = await PairingCrypto.generateIdentityKeyPair();
+          final studio = f.network.add(studioUrl, ownerToken: owner);
+          final tunnel = f.network.add(
+            'https://tunnel.test',
+            ownerToken: owner,
+          )..identity = identity;
+          RoutesDesk(identity, f.now)
+            ..add(studio)
+            ..add(tunnel);
+          final saved = await f.storage.seedServer(
+            studio,
+            displayName: 'Studio',
+            ownerToken: owner,
+          );
+          final before = BrokerRouteServer.initial(
+            profileId: saved.id,
+            incarnation: saved.incarnationId!,
+            origin: studio.baseUri,
+            credentialReference: saved.credentialKey,
+          );
+          await saveRoutes(
+            f,
+            before.copyWith(
+              identityPublicKey: identity.publicKey,
+              principalId: 'owner',
+              addresses: [
+                before.addresses.single.copyWith(
+                  verifiedIdentity: identity.publicKey,
+                ),
+              ],
+              mode: fixed ? BrokerRouteMode.fixed : null,
+              fixedRouteId: fixed ? before.addresses.single.id : null,
+            ),
+          );
+          studio.reachable = false;
+
+          final app = await f.launch(initialLocation: pairingRoute);
+          await app.importPairing((await tunnel.issuePairingOffer()).qr);
+          await app.waitFor(find.text(en.pairingDeviceSuccess));
+          if (fixed) {
+            await app.elapse(const Duration(seconds: 10));
+            expect(await app.savedServers(), hasLength(2));
+            expect(app.activeServer!.baseUri.origin, tunnel.baseUri.origin);
+            expect(f.tester.takeException(), isNull);
+            return;
+          }
+          await app.go(brokerProfilesRoute);
+          await app.pumpUntil(
+            () => listed(app)?.length == 1,
+            reason: 'the new address joins the saved server',
+          );
+          final kept = listed(app)!.single;
+          expect(kept.id, saved.id);
+          expect(kept.displayName, 'Studio');
+          expect(app.activeServer!.id, saved.id);
+          expect(await f.storage.token(saved.credentialKey!), owner);
+          final routes = (await app.container
+              .read(brokerRouteStoreProvider)
+              .read(saved.id, saved.incarnationId!))!;
+          expect(
+            {
+              for (final address in routes.addresses)
+                address.origin.origin: address.verifiedIdentity,
+            },
+            {
+              studio.baseUri.origin: identity.publicKey,
+              tunnel.baseUri.origin: identity.publicKey,
+            },
+          );
+          await app.go(sessionsRoute);
+          await app.pumpUntil(
+            () => tunnel
+                .requestsTo('/api/sessions')
+                .any((request) => request.ownerToken == owner),
+            reason: 'the saved server is used at the new address',
+          );
+          await app.go(brokerProfilesRoute);
+          await app.openSavedServer(saved.id);
+          for (final address in ['studio.test', 'tunnel.test']) {
+            await app.reveal(find.byKey(Key('address-menu-$address')));
+          }
+          expect(f.tester.takeException(), isNull);
+        },
+      );
+    }
+
     featureTest(
       'pairing where another server used to answer leaves the address to the '
       'new server',

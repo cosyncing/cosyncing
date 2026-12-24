@@ -35,10 +35,18 @@ class BrokerProfilesPage extends ConsumerStatefulWidget {
 }
 
 class _BrokerProfilesPageState extends ConsumerState<BrokerProfilesPage> {
+  bool _onScreen = false;
+
   @override
-  void initState() {
-    super.initState();
-    unawaited(ref.read(savedServerGroupingProvider).run());
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // This page stays mounted behind the other tabs, so coming back to it
+    // counts as opening it.
+    final onScreen = TickerMode.valuesOf(context).enabled;
+    if (onScreen && !_onScreen) {
+      unawaited(ref.read(savedServerGroupingProvider).run());
+    }
+    _onScreen = onScreen;
   }
 
   @override

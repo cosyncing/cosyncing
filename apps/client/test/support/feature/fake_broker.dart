@@ -668,7 +668,9 @@ class FakeBroker {
 
   // --- pairing ------------------------------------------------------------
 
-  crypto.IdentityKeyPair? _identity;
+  /// The server's identity key. Give two brokers the same one to model two
+  /// addresses of one server; otherwise it is made up on first use.
+  crypto.IdentityKeyPair? identity;
   final _offers = <String, FakePairingOffer>{};
   var _offerCount = 0;
 
@@ -692,7 +694,7 @@ class FakeBroker {
     int version = 3,
     bool includeUrl = true,
   }) async {
-    final identity = _identity ??=
+    final identity = this.identity ??=
         await crypto.PairingCrypto.generateIdentityKeyPair();
     final pairingId = 'pair-${++_offerCount}';
     final payload = <String, Object?>{
@@ -734,7 +736,7 @@ class FakeBroker {
         'Pairing already accepted',
       );
     }
-    final identity = _identity!;
+    final identity = this.identity!;
     final peerId = body['peerId'] as String;
     final exchangePublicKey = body['exchangePublicKey'] as String;
     final identityPublicKey = body['identityPublicKey'] as String;

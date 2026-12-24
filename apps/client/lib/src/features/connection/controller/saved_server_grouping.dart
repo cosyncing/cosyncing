@@ -48,7 +48,7 @@ enum _Access {
 ///
 /// - a direct address belongs to one saved server;
 /// - saved servers pinned to one identity key become one, with all their
-///   addresses, once each address signs for that key.
+///   addresses, once each has signed for that key and one of them does so now.
 ///
 /// Local data moves with the profile (see `BrokerProfileMerge`). Access does
 /// not mix: one credential survives, and only after the server accepted it.
@@ -106,6 +106,27 @@ final class SavedServerGrouping {
 
   static bool _holds(_Saved saved, String origin) =>
       _direct(saved).any((address) => address.origin.origin == origin);
+
+  /// Where [saved] may show which server it is. A server that was never
+  /// verified has only its original address. A fixed choice goes on applying
+  /// after a join, so no other address can stand in for it.
+  static Set<String> _places(_Saved saved) {
+    final server = saved.server;
+    return {
+      for (final address in _direct(saved))
+        if ((server.principalId != null ||
+                address.origin.origin == server.legacyOrigin.origin) &&
+            (server.mode == BrokerRouteMode.automatic ||
+                address.id == server.fixedRouteId))
+          address.origin.origin,
+    };
+  }
+
+  /// Whether an address [saved] can choose by itself signed for [key] before.
+  static bool _verifiedBefore(_Saved saved, String key) =>
+      saved.server.principalId != null &&
+      saved.server.mode == BrokerRouteMode.automatic &&
+      _direct(saved).any((address) => address.verifiedIdentity == key);
 
   /// Owner access first, then the newest pairing ([paired] when it is one of
   /// them, as saved times are whole seconds), then none.
@@ -326,40 +347,40 @@ final class SavedServerGrouping {
       await Future.wait([
         for (final s in group)
           () async {
-            for (final origin in {
-              s.server.legacyOrigin.origin,
-              if (s.server.principalId != null)
-                for (final address in _direct(s)) address.origin.origin,
-            }) {
-              if (_holds(s, origin) && await proof(origin) == key) {
+            for (final origin in _places(s)) {
+              if (await proof(origin) == key) {
                 at[s.profile.id] = origin;
                 return;
               }
             }
           }(),
       ]);
-      // An address that cannot sign for the key would stop working once it had
-      // to, so its server stays separate for now.
-      final reachable = [
+      if (at.isEmpty) continue;
+      // An address verified earlier counts while it is away: a new address is
+      // often added because the old one does not work here. One that never
+      // signed for the key would stop working once it had to, so its server
+      // stays separate.
+      final same = [
         for (final s in group)
-          if (at.containsKey(s.profile.id)) s,
+          if (at.containsKey(s.profile.id) || _verifiedBefore(s, key)) s,
       ];
-      if (reachable.length < 2) continue;
+      if (same.length < 2) continue;
+      String proven(_Saved s) => at[s.profile.id] ?? at.values.first;
       try {
         final survivor = await _survivor(
-          reachable,
-          (s) => _access(s, at[s.profile.id]!, key),
+          same,
+          (s) => _access(s, proven(s), key),
         );
         if (survivor == null) continue;
         final unverified = survivor.server.principalId == null;
         await _commit(
           survivor: survivor,
           joined: [
-            for (final s in reachable)
+            for (final s in same)
               if (s != survivor) s,
           ],
           superseded: const [],
-          origin: at[survivor.profile.id]!,
+          origin: proven(survivor),
           verifyAs: unverified ? key : null,
           mustVerify: unverified,
           provenOrigins: at.values.toSet(),
