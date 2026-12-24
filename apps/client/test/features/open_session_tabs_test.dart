@@ -247,6 +247,58 @@ void main() {
       },
     );
 
+    featureTest(
+      'the closed-tabs notice goes away by itself, a later close replaces it '
+      'so Undo means the last close, and accessible navigation keeps it',
+      (f) async {
+        final studio = studioWithThree(f);
+        await f.storage.seedServer(studio);
+        final app = await f.launch();
+        await app.openFromRoster('s1', cwd: '/work/studio');
+        await app.openFromRoster('s2');
+        await app.openFromRoster('s3');
+        Future<void> closeTab(String id) async {
+          await app.tap(app.tab(id));
+          await app.chord(
+            LogicalKeyboardKey.keyW,
+            modifiers: [
+              LogicalKeyboardKey.controlLeft,
+              LogicalKeyboardKey.altLeft,
+            ],
+          );
+        }
+
+        await closeTab('s3');
+        expect(app.openTabKeys, ['codex/s1', 'codex/s2']);
+        expect(find.text(en.workspaceTabsClosed), findsOneWidget);
+        await app.waitForAbsent(find.byType(SnackBar));
+        expect(app.openTabKeys, ['codex/s1', 'codex/s2']);
+
+        await app.openFromRoster('s3');
+        await closeTab('s3');
+        await closeTab('s2');
+        expect(app.openTabKeys, ['codex/s1']);
+        // Let the second notice finish replacing the first.
+        await app.elapse(const Duration(milliseconds: 600));
+        await app.tap(find.text(en.workspaceUndoCloseTabs));
+        expect(app.openTabKeys, ['codex/s1', 'codex/s2']);
+        await app.waitForAbsent(find.byType(SnackBar));
+
+        app.tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(accessibleNavigation: true);
+        addTearDown(
+          app.tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        await app.settle();
+        await closeTab('s2');
+        await app.elapse(const Duration(seconds: 8));
+        expect(find.text(en.workspaceTabsClosed), findsOneWidget);
+        await app.tap(find.text(en.workspaceUndoCloseTabs));
+        await app.waitForAbsent(find.byType(SnackBar));
+        expect(app.openTabKeys, ['codex/s1', 'codex/s2']);
+      },
+    );
+
     featureTest('tabs can be reordered by dragging', (f) async {
       final studio = studioWithThree(f);
       await f.storage.seedServer(studio);

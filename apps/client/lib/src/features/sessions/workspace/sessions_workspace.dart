@@ -544,19 +544,21 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
         .closeAll();
     if (!mounted || closed == null) return;
     final l10n = AppLocalizations.of(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(l10n.workspaceTabsClosed),
-        persist: MediaQuery.accessibleNavigationOf(context),
-        showCloseIcon: true,
-        action: SnackBarAction(
-          label: l10n.workspaceUndoCloseTabs,
-          onPressed: () => ref
-              .read(openSessionsControllerProvider.notifier)
-              .restoreClosedTabs(closed),
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(l10n.workspaceTabsClosed),
+          persist: MediaQuery.accessibleNavigationOf(context),
+          showCloseIcon: true,
+          action: SnackBarAction(
+            label: l10n.workspaceUndoCloseTabs,
+            onPressed: () => ref
+                .read(openSessionsControllerProvider.notifier)
+                .restoreClosedTabs(closed),
+          ),
         ),
-      ),
-    );
+      );
   }
 
   static Widget _defaultDetail(BuildContext context, SessionRef ref) =>

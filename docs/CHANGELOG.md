@@ -21,6 +21,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 - Options and the answer field on a question card could be drawn over the
   Dismiss and Submit buttons after picking an option.
+- "Tabs closed. Sessions keep running." and other notices with a button stayed
+  at the bottom of the screen until dismissed. They now go away by themselves
+  and have a close button; with accessible navigation on, they still wait for
+  you. Closing several tabs or files in a row shows only the latest notice.
 
 ## 0.13.1 — 2026-12-22
 

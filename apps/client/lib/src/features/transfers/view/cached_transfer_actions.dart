@@ -129,6 +129,8 @@ class _CachedTransferActionsState extends ConsumerState<CachedTransferActions> {
       ..showSnackBar(
         SnackBar(
           content: Text(message),
+          persist: detail != null && MediaQuery.accessibleNavigationOf(context),
+          showCloseIcon: true,
           action: detail == null
               ? null
               : SnackBarAction(

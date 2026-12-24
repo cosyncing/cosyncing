@@ -147,6 +147,8 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(l.brokerProfileActivateFailed),
+        persist: MediaQuery.accessibleNavigationOf(context),
+        showCloseIcon: true,
         action: SnackBarAction(
           label: l.retry,
           onPressed: () {

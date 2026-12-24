@@ -76,6 +76,8 @@ class ToolDisplaySettingRow extends ConsumerWidget {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(l10n.toolsOverridesReset),
+                    persist: MediaQuery.accessibleNavigationOf(context),
+                    showCloseIcon: true,
                     action: SnackBarAction(
                       label: l10n.workspaceUndoCloseTabs,
                       onPressed: () =>
