@@ -3,6 +3,8 @@ import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:flutter/material.dart';
 
 /// Two independent scopes share the same control in Overview and the roster.
+///
+/// Only the selected side is filled; there is no track behind the pair.
 class ServerScopeSelector extends StatelessWidget {
   /// Creates a server scope control.
   const ServerScopeSelector({
@@ -34,76 +36,60 @@ class ServerScopeSelector extends StatelessWidget {
         TargetPlatform.fuchsia => true,
         _ => false,
       };
-      // The track is slimmer than the touch target around it.
+      // The selected fill is slimmer than the touch target around it.
       final inset = EdgeInsets.symmetric(vertical: touch ? 4 : 0);
       return Material(
         type: MaterialType.transparency,
-        child: Stack(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Positioned.fill(
-              child: Padding(
-                padding: inset,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: tokens.surface2,
+            for (final value in [false, true])
+              // Large text wraps instead of leaving a narrow phone.
+              Flexible(
+                child: Semantics(
+                  selected: all == value,
+                  button: true,
+                  child: InkWell(
+                    key: Key('$scope-scope-${value ? 'all' : 'current'}'),
                     borderRadius: radius,
-                  ),
-                ),
-              ),
-            ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final value in [false, true])
-                  // Large text wraps instead of leaving a narrow phone.
-                  Flexible(
-                    child: Semantics(
-                      selected: all == value,
-                      button: true,
-                      child: InkWell(
-                        key: Key('$scope-scope-${value ? 'all' : 'current'}'),
-                        borderRadius: radius,
-                        onTap: () => onChanged(value),
-                        child: Padding(
-                          padding: inset,
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 32),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: value == all ? tokens.accentSurface : null,
-                              borderRadius: radius,
-                            ),
-                            child: Center(
-                              widthFactor: 1,
-                              heightFactor: 1,
-                              child: Text(
-                                value ? l.serverScopeAll : l.serverScopeCurrent,
-                                textAlign: TextAlign.center,
-                                style: Theme.of(context).textTheme.labelMedium
-                                    ?.copyWith(
-                                      color: value == all
-                                          ? tokens.textPrimary
-                                          : tokens.textSecondary,
-                                    ),
-                              ),
-                            ),
+                    onTap: () => onChanged(value),
+                    child: Padding(
+                      padding: inset,
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 32),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: value == all ? tokens.accentSurface : null,
+                          borderRadius: radius,
+                        ),
+                        child: Center(
+                          widthFactor: 1,
+                          heightFactor: 1,
+                          child: Text(
+                            value ? l.serverScopeAll : l.serverScopeCurrent,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(
+                                  color: value == all
+                                      ? tokens.textPrimary
+                                      : tokens.textSecondary,
+                                ),
                           ),
                         ),
                       ),
                     ),
                   ),
-              ],
-            ),
+                ),
+              ),
           ],
         ),
       );
     }
     return Material(
-      color: tokens.surface2,
-      borderRadius: radius,
+      type: MaterialType.transparency,
       child: Row(
         children: [
           for (final value in [false, true])

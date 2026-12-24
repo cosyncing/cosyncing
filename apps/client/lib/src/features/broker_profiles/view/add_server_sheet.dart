@@ -1,5 +1,6 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -20,7 +21,8 @@ Widget textWithPairCommand(BuildContext context, String text, {Key? key}) {
         TextSpan(
           text: pairCommandLiteral,
           style: TextStyle(
-            fontFamily: 'monospace',
+            fontFamily: kMonoFontFamily,
+            fontFamilyFallback: kMonoFontFallback,
             color: context.tokens.textPrimary,
           ),
         ),

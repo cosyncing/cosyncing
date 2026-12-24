@@ -303,13 +303,9 @@ class _StatusChipButton extends StatelessWidget {
                           !restoringDrive &&
                           (status == SessionStatus.working ||
                               status == SessionStatus.needsInput)
-                    ? StatusPill(
-                        label: status == SessionStatus.working
-                            ? l10n.sessionRosterStatusWorking
-                            : l10n.sessionRosterStatusNeedsInput,
-                        color: status == SessionStatus.working
-                            ? context.tokens.statusWorking
-                            : context.tokens.statusNeedsInput,
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: SessionStatusMark(status!, showLabel: true),
                       )
                     : _SessionControlPill(
                         control: control,

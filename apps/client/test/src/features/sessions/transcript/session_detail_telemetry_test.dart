@@ -1,6 +1,6 @@
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -124,35 +124,32 @@ void main() {
       addTearDown(tester.view.reset);
     });
 
-    testWidgets('information affordance tolerates themes and 2x text', (
+    testWidgets('information affordance tolerates both modes and 2x text', (
       tester,
     ) async {
       tester.view
         ..physicalSize = const Size(840, 900)
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      for (final themeId in const [kDefaultThemeId, 'soft-minimalist']) {
-        final spec = themeSpecById(themeId);
-        for (final brightness in Brightness.values) {
-          for (final scale in const [1.0, 2.0]) {
-            await tester.pumpWidget(
-              buildSessionDetailTestPage(
-                events: eventsWithTelemetry(),
-                theme: buildAppTheme(
-                  brightness == Brightness.dark ? spec.dark : spec.light,
-                  brightness,
-                ),
-                textScale: scale,
+      for (final brightness in Brightness.values) {
+        for (final scale in const [1.0, 2.0]) {
+          await tester.pumpWidget(
+            buildSessionDetailTestPage(
+              events: eventsWithTelemetry(),
+              theme: buildAppTheme(
+                kAppPalette.of(brightness),
+                brightness,
               ),
-            );
-            await tester.pumpAndSettle();
+              textScale: scale,
+            ),
+          );
+          await tester.pumpAndSettle();
 
-            expect(
-              find.byKey(const Key('session-detail-information')),
-              findsOneWidget,
-            );
-            expect(tester.takeException(), isNull);
-          }
+          expect(
+            find.byKey(const Key('session-detail-information')),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
         }
       }
     });

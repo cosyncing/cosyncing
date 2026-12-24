@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:broker_client/broker_client.dart';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:broker_crypto/broker_crypto.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_diff_body_loader.dart';
@@ -104,7 +104,7 @@ ThemeData _diffTheme({
   Brightness brightness = Brightness.light,
   TargetPlatform? platform,
 }) {
-  final spec = themeSpecById(kDefaultThemeId);
+  const spec = kAppPalette;
   return ThemeData(
     brightness: brightness,
     platform: platform,
@@ -375,7 +375,7 @@ void main() {
 
   group('diff tokens', () {
     test('add and remove tokens are distinct in light and dark', () {
-      final spec = themeSpecById(kDefaultThemeId);
+      const spec = kAppPalette;
       for (final tokens in [spec.light, spec.dark]) {
         expect(tokens.diffAddText, isNot(tokens.diffRemoveText));
         expect(tokens.diffAddSurface, isNot(tokens.diffRemoveSurface));

@@ -1,8 +1,8 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_pane.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/cached_roster_pane.dart';
@@ -24,9 +24,7 @@ void main() {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       theme: buildAppTheme(
-        brightness == Brightness.dark
-            ? themeSpecById(kDefaultThemeId).dark
-            : themeSpecById(kDefaultThemeId).light,
+        brightness == Brightness.dark ? kAppPalette.dark : kAppPalette.light,
         brightness,
       ),
       home: Scaffold(body: child),

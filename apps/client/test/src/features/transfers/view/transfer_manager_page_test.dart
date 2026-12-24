@@ -2,7 +2,7 @@ import 'package:broker_client/broker_client.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/router.dart';
 import 'package:cosyncing_client/src/app/router/session_routes.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_store.dart';
@@ -3707,7 +3707,7 @@ Widget _buildSubject({
       supportedLocales: AppLocalizations.supportedLocales,
       theme: ThemeData(
         splashFactory: InkRipple.splashFactory,
-        extensions: [themeSpecById(kDefaultThemeId).light],
+        extensions: [kAppPalette.light],
       ),
       home: const TransferManagerPage(),
     ),
@@ -3736,7 +3736,7 @@ Widget _buildSubjectWithRouter({
       supportedLocales: AppLocalizations.supportedLocales,
       theme: ThemeData(
         splashFactory: InkRipple.splashFactory,
-        extensions: [themeSpecById(kDefaultThemeId).light],
+        extensions: [kAppPalette.light],
       ),
       routerConfig: router,
     ),

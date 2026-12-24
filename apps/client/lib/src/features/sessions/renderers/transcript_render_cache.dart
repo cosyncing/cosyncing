@@ -182,12 +182,10 @@ bool sameTranscriptMarkdownBlock(MarkdownBlock a, MarkdownBlock b) {
     ),
     (final MarkdownHeading x, final MarkdownHeading y) =>
       x.level == y.level && sameRuns(x.spans, y.spans),
-    (final MarkdownBulletList x, final MarkdownBulletList y) => sameItems(
+    (final MarkdownList x, final MarkdownList y) => listEquals(
       x.items,
       y.items,
     ),
-    (final MarkdownOrderedList x, final MarkdownOrderedList y) =>
-      x.start == y.start && sameItems(x.items, y.items),
     (final MarkdownCodeBlock x, final MarkdownCodeBlock y) =>
       x.code == y.code && x.language == y.language && x.closed == y.closed,
     (final MarkdownBlockquote x, final MarkdownBlockquote y) => sameRuns(

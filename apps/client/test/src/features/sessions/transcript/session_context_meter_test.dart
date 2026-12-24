@@ -1,6 +1,6 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_context_meter.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_telemetry.dart';
 import 'package:flutter/material.dart';
@@ -172,7 +172,7 @@ Future<void> _pump(
     MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      theme: ThemeData(extensions: [themeSpecById(kDefaultThemeId).light]),
+      theme: ThemeData(extensions: [kAppPalette.light]),
       home: MediaQuery(
         data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
         child: Scaffold(

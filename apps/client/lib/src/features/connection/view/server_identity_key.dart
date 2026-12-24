@@ -1,3 +1,4 @@
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:flutter/material.dart';
 
@@ -32,7 +33,8 @@ class ServerIdentityKey extends StatelessWidget {
           grouped(publicKey),
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
             color: tokens.textPrimary,
-            fontFamily: 'monospace',
+            fontFamily: kMonoFontFamily,
+            fontFamilyFallback: kMonoFontFallback,
             height: 1.5,
           ),
         ),

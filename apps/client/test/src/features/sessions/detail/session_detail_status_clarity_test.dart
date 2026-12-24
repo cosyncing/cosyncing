@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/sessions.dart';
 import 'package:flutter/material.dart';
@@ -353,7 +353,7 @@ void main() {
           ..devicePixelRatio = 1;
         addTearDown(tester.view.reset);
 
-        final spec = themeSpecById(kDefaultThemeId);
+        const spec = kAppPalette;
         await tester.pumpWidget(
           buildSessionDetailTestPage(
             events: [controlEvent(healthySyncedShared)],
@@ -494,7 +494,7 @@ void main() {
       tester,
     ) async {
       addTearDown(tester.view.reset);
-      final spec = themeSpecById(kDefaultThemeId);
+      const spec = kAppPalette;
       for (final (density, size) in densities) {
         for (final locale in const [Locale('en'), Locale('zh')]) {
           for (final brightness in Brightness.values) {

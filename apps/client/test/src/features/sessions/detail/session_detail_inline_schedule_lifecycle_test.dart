@@ -1,5 +1,5 @@
 import 'package:broker_contract/broker_contract.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/schedules/controller/inline_schedule_diagnostics.dart';
@@ -229,7 +229,7 @@ void main() {
         'copy in ${brightness.name} mode',
         (tester) async {
           useRoomyTestViewport(tester);
-          final spec = themeSpecById(kDefaultThemeId);
+          const spec = kAppPalette;
           final tokens = brightness == Brightness.dark ? spec.dark : spec.light;
           final broker = _CountingScheduleBrokerClient()
             ..scheduleRows.add(_scheduledRow())

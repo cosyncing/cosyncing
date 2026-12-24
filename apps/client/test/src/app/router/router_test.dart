@@ -7,7 +7,7 @@ import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/app/router/router.dart';
 import 'package:cosyncing_client/src/app/router/session_routes.dart';
 import 'package:cosyncing_client/src/app/shortcuts/app_shortcuts.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_feed_runtime.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_inbox_controller.dart';
@@ -229,7 +229,7 @@ void main() {
             theme: ThemeData(
               splashFactory: InkRipple.splashFactory,
               extensions: <ThemeExtension<dynamic>>[
-                themeSpecById(kDefaultThemeId).light,
+                kAppPalette.light,
               ],
             ),
             // Settings embeds the fully localized connection gate, so routed
@@ -2247,14 +2247,6 @@ void main() {
 
 class _InMemoryUiPreferencesStore implements UiPreferencesStore {
   final Map<String, String> values = <String, String>{};
-
-  @override
-  Future<String?> getThemeId() async => values[uiThemeIdSettingKey];
-
-  @override
-  Future<void> setThemeId(String themeId) async {
-    values[uiThemeIdSettingKey] = themeId;
-  }
 
   @override
   Future<String?> getThemeMode() async => values[uiThemeModeSettingKey];

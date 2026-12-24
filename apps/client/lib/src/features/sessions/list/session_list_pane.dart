@@ -15,6 +15,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_present
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_rename_region.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_roster_disclosure.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_visibility_action.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/cached_roster_pane.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_identity.dart';
@@ -24,7 +25,6 @@ import 'package:cosyncing_client/src/features/sessions/roster/session_roster_win
 import 'package:cosyncing_client/src/features/settings/controller/session_visibility_controller.dart';
 import 'package:cosyncing_client/src/platform/clock/app_clock.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -509,13 +509,9 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         key: entryKey(entry),
         group: group,
         topGap: topGap,
-        attention:
-            liveStatus &&
-            _projectNeedsAttention(
-              group,
-              projection.lineage,
-              _readyToReviewKeys,
-            ),
+        signals: liveStatus
+            ? _projectSignals(group, projection.lineage, _readyToReviewKeys)
+            : _kNoProjectSignals,
         collapsed: _projectCollapsed(group.key),
         onToggleCollapsed: () => _toggleProject(group.key),
         onNew: group.cwd == null || widget.onNewProject == null
@@ -865,12 +861,6 @@ class RosterSearchBar extends StatelessWidget {
     final tokens = context.tokens;
     final l10n = AppLocalizations.of(context);
     final textTheme = Theme.of(context).textTheme;
-    final apple = switch (defaultTargetPlatform) {
-      TargetPlatform.macOS || TargetPlatform.iOS => true,
-      _ => false,
-    };
-    // A phone has no use for the shortcut hint.
-    final showShortcut = WindowSizeClass.of(context) != WindowSizeClass.compact;
     return Row(
       children: [
         Expanded(
@@ -911,16 +901,6 @@ class RosterSearchBar extends StatelessWidget {
                           StrokeGlyph.close,
                           size: 14,
                           color: tokens.textTertiary,
-                        ),
-                      )
-                    : showShortcut
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Text(
-                          apple ? '⌘ K' : 'Ctrl K',
-                          style: textTheme.labelSmall?.copyWith(
-                            color: tokens.textTertiary,
-                          ),
                         ),
                       )
                     : null,
@@ -1153,28 +1133,41 @@ final class _EmptyEntry extends _RosterEntry {
   const _EmptyEntry();
 }
 
+/// What the sessions of one project add up to on its header.
+typedef _ProjectSignals = ({bool working, bool needsInput, bool ready});
+
+const _ProjectSignals _kNoProjectSignals = (
+  working: false,
+  needsInput: false,
+  ready: false,
+);
+
 /// Whether any session of [group] — subagents included, even under a
-/// collapsed parent — needs input or has a finished run to review.
-bool _projectNeedsAttention(
+/// collapsed parent — is working, needs input, or has a finished run to
+/// review.
+_ProjectSignals _projectSignals(
   SessionProjectGroup group,
   SessionRosterLineage lineage,
   Set<String> readyKeys,
 ) {
+  var working = false;
+  var needsInput = false;
+  var ready = false;
   final pending = <String>[for (final row in group.rows) row.key];
   final seen = <String>{};
   while (pending.isNotEmpty) {
     final key = pending.removeLast();
     if (!seen.add(key)) continue;
-    if (readyKeys.contains(key)) return true;
-    if (lineage.sessionForKey(key)?.status == SessionStatus.needsInput) {
-      return true;
-    }
+    ready = ready || readyKeys.contains(key);
+    final status = lineage.sessionForKey(key)?.status;
+    working = working || status == SessionStatus.working;
+    needsInput = needsInput || status == SessionStatus.needsInput;
     pending.addAll(lineage.childKeysOf(key));
   }
-  return false;
+  return (working: working, needsInput: needsInput, ready: ready);
 }
 
-/// A project row: folder, name, an attention dot, and a hover-only `+`.
+/// A project row: folder, name, status marks, and a hover-only `+`.
 ///
 /// The directory is a hover tooltip on pointer devices. Rename and New
 /// session live behind a long press (a sheet on touch), a right-click or the
@@ -1184,7 +1177,7 @@ class _ProjectHeader extends StatefulWidget {
   const _ProjectHeader({
     required this.group,
     required this.topGap,
-    required this.attention,
+    required this.signals,
     required this.collapsed,
     required this.onToggleCollapsed,
     required this.onNew,
@@ -1198,8 +1191,8 @@ class _ProjectHeader extends StatefulWidget {
   /// a small step between collapsed headers, none for the first.
   final double topGap;
 
-  /// Live attention: some session here needs input or has work to review.
-  final bool attention;
+  /// What the live sessions here add up to.
+  final _ProjectSignals signals;
   final bool collapsed;
   final VoidCallback onToggleCollapsed;
   final VoidCallback? onNew;
@@ -1343,17 +1336,31 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
         StrokeIcon(StrokeGlyph.folder, color: tokens.textPrimary),
         const SizedBox(width: 8),
         Expanded(
-          child: Text(
+          child: MarqueeText(
             group.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: tokens.textPrimary,
               fontWeight: FontWeight.w700,
             ),
           ),
         ),
-        if (widget.attention) ...[
+        // Open, the rows below say which session it is.
+        if (widget.collapsed && widget.signals.working) ...[
+          const SizedBox(width: 8),
+          SessionStatusMark(
+            SessionStatus.working,
+            key: ValueKey('project-working-${group.key}'),
+          ),
+        ],
+        if (widget.signals.needsInput) ...[
+          const SizedBox(width: 8),
+          StatusMark(
+            key: ValueKey('project-attention-${group.key}'),
+            shape: StatusMarkShape.question,
+            color: tokens.statusNeedsInput,
+            label: l10n.sessionRosterProjectAttention,
+          ),
+        ] else if (widget.signals.ready) ...[
           const SizedBox(width: 8),
           Tooltip(
             message: l10n.sessionRosterProjectAttention,
@@ -1470,7 +1477,7 @@ const double _kSessionRowIndentStep = 12;
 
 /// Deepest indent a nested row may draw. At the reviewed 320 dp compact-phone
 /// width, two 12 dp steps on top of the 28 dp row inset still leave the title,
-/// status pill and ready dot their room, so deeper trees keep stepping in the
+/// status mark and ready dot their room, so deeper trees keep stepping in the
 /// data model but stop consuming roster width.
 const int _kSessionRowMaxIndentDepth = 2;
 
@@ -1522,6 +1529,8 @@ class _SessionRow extends StatelessWidget {
           )
         : null;
     final radius = BorderRadius.circular(tokens.radiusMd);
+    final needsInput =
+        liveStatus && row.effectiveStatus == SessionStatus.needsInput;
     return Semantics(
       key: lineageLabel == null
           ? null
@@ -1564,19 +1573,19 @@ class _SessionRow extends StatelessWidget {
                           _subtitle(context, session),
                         ].join('\n'),
                         waitDuration: const Duration(milliseconds: 600),
-                        child: Text(
+                        child: MarqueeText(
                           title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           // 13dp between the body roles, matching the reviewed
                           // roster density.
                           style: theme.textTheme.bodySmall?.copyWith(
                             fontSize: 13,
-                            color: selected
+                            color: selected || needsInput
                                 ? tokens.textPrimary
                                 : tokens.textSecondary,
                             fontWeight: selected
                                 ? FontWeight.w700
+                                : needsInput
+                                ? FontWeight.w600
                                 : FontWeight.w400,
                           ),
                         ),
@@ -1613,10 +1622,9 @@ class _SessionRow extends StatelessWidget {
                     if (liveStatus &&
                         row.effectiveStatus != SessionStatus.idle) ...[
                       const SizedBox(width: 4),
-                      sessionStatusPill(
-                        context,
-                        row.effectiveStatus,
-                        dense: true,
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: SessionStatusMark(row.effectiveStatus),
                       ),
                     ],
                   ],
@@ -1799,29 +1807,6 @@ SessionRosterQueryWindow rosterQueryWindow(
   SessionActivityWindow.last7Days => SessionRosterQueryWindow.last7Days,
   SessionActivityWindow.last30Days => SessionRosterQueryWindow.last30Days,
 };
-
-/// A [StatusPill] for a session's [SessionStatus], colored from the active
-/// semantic tokens (working / needs-input / idle).
-StatusPill sessionStatusPill(
-  BuildContext context,
-  SessionStatus status, {
-  bool dense = false,
-}) {
-  final tokens = context.tokens;
-  final l10n = AppLocalizations.of(context);
-  final (label, color) = switch (status) {
-    SessionStatus.working => (
-      l10n.sessionRosterStatusWorking,
-      tokens.statusWorking,
-    ),
-    SessionStatus.needsInput => (
-      l10n.sessionRosterStatusNeedsInput,
-      tokens.statusNeedsInput,
-    ),
-    SessionStatus.idle => (l10n.sessionRosterStatusIdle, tokens.statusIdle),
-  };
-  return StatusPill(label: label, color: color, dense: dense);
-}
 
 class _FilteredEmptyMessage extends StatelessWidget {
   const _FilteredEmptyMessage({super.key});

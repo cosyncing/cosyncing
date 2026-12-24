@@ -2,8 +2,8 @@ import 'package:broker_client/broker_client.dart';
 import 'package:broker_client_flutter/broker_client_flutter.dart';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_feed_delivery_processor.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_feed_runtime.dart';
@@ -315,7 +315,7 @@ Future<_PresentationHarness> _pumpHarness(
       container: container,
       child: MaterialApp.router(
         theme: buildAppTheme(
-          themeSpecById(kDefaultThemeId).light,
+          kAppPalette.light,
           Brightness.light,
         ),
         localizationsDelegates: AppLocalizations.localizationsDelegates,

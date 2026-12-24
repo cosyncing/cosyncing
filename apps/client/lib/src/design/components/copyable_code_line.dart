@@ -1,3 +1,4 @@
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -86,7 +87,8 @@ class CopyableCodeLine extends StatelessWidget {
                     maxLines: 1,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: tokens.textPrimary,
-                      fontFamily: 'monospace',
+                      fontFamily: kMonoFontFamily,
+                      fontFamilyFallback: kMonoFontFallback,
                     ),
                   ),
                 ),

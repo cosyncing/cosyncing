@@ -1,10 +1,10 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_fonts.dart';
+import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/theme_spec.dart';
-import 'package:cosyncing_client/src/design/themes/theme_registry.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_export_service.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_period.dart';
 import 'package:cosyncing_client/src/features/usage/view/usage_export_card.dart';
@@ -49,10 +49,6 @@ class _UsageShareSectionState extends ConsumerState<UsageShareSection> {
       for (final brightness in usageExportBrightnesses)
         (kind, brightness): GlobalKey(),
   };
-  // The palette the previews render in, resolved once per build from the
-  // ambient tokens and reused by the export path, so the file name always
-  // names the theme the captured card is actually wearing.
-  late ThemeSpec _spec;
   bool _includeCost = false;
   bool _busy = false;
   String? _status;
@@ -78,7 +74,6 @@ class _UsageShareSectionState extends ConsumerState<UsageShareSection> {
                 kind: kind,
                 brightness: brightness,
                 range: widget.report.range,
-                spec: _spec,
               ),
               bytes: bytes,
             ),
@@ -120,15 +115,6 @@ class _UsageShareSectionState extends ConsumerState<UsageShareSection> {
       for (final kind in UsageExportCardKind.values)
         if (!(kind.carriesProjectNames && widget.report.projectsWithheld)) kind,
     ];
-    // Both previews build their own theme, but they stay in the palette the
-    // app is actually wearing, so an export looks like the product it came
-    // from rather than like a stock template. Read off the ambient tokens
-    // rather than the theme controller: the controller reaches the on-disk
-    // preferences store, and a report page should not open a database to
-    // decide what colour to draw a preview.
-    final spec = usageThemeSpecFor(context.tokens);
-    _spec = spec;
-
     // The section still explains the two tiers where it cannot produce them:
     // the reader learns the export exists and where to run it, rather than
     // finding a button that fails.
@@ -173,7 +159,6 @@ class _UsageShareSectionState extends ConsumerState<UsageShareSection> {
           _TierGroup(
             kind: offered[index],
             boundaries: _boundaries,
-            spec: spec,
             period: widget.period,
             report: widget.report,
             locale: widget.locale,
@@ -199,26 +184,6 @@ class _UsageShareSectionState extends ConsumerState<UsageShareSection> {
   }
 }
 
-/// The registered theme whose palette the app is currently wearing.
-///
-/// Matched by palette rather than by a stored id, so the previews follow the
-/// live theme without the share section depending on where that id is kept.
-/// An unrecognized palette falls back to the default theme, which is the same
-/// answer the id lookup gives for an unknown id.
-ThemeSpec usageThemeSpecFor(AppTokens tokens) {
-  for (final spec in kAppThemes) {
-    for (final candidate in [spec.light, spec.dark]) {
-      if (identical(candidate, tokens) ||
-          (candidate.accent == tokens.accent &&
-              candidate.canvas == tokens.canvas &&
-              candidate.surface2 == tokens.surface2)) {
-        return spec;
-      }
-    }
-  }
-  return themeSpecById(kDefaultThemeId);
-}
-
 /// Both themes, light first.
 ///
 /// `Brightness.values` is dark-first, and the copy promises "light and dark" —
@@ -230,22 +195,15 @@ const List<Brightness> usageExportBrightnesses = [
 ];
 
 /// A file name that says what the image is without opening it.
-///
-/// The theme id rides in the name because the card wears the selected theme's
-/// palette: two exports of the same window and tier under different themes are
-/// different-looking images, and identical names would claim otherwise.
-/// [ThemeSpec.id] is a lowercase slug (`teal-obsidian`), already filesystem
-/// safe.
 String usageExportFileName({
   required UsageExportCardKind kind,
   required Brightness brightness,
   required UsageReportRange range,
-  required ThemeSpec spec,
 }) {
   final tier = kind.carriesProjectNames ? 'projects' : 'overview';
   final theme = brightness == Brightness.dark ? 'dark' : 'light';
   return 'cosyncing-usage-${range.from}-${range.to}'
-      '-$tier-${spec.id}-$theme.png';
+      '-$tier-$theme.png';
 }
 
 /// One privacy tier: a colour-coded rail, a one-line brief, the two
@@ -259,7 +217,6 @@ class _TierGroup extends StatelessWidget {
   const _TierGroup({
     required this.kind,
     required this.boundaries,
-    required this.spec,
     required this.period,
     required this.report,
     required this.locale,
@@ -271,7 +228,6 @@ class _TierGroup extends StatelessWidget {
 
   final UsageExportCardKind kind;
   final Map<(UsageExportCardKind, Brightness), GlobalKey> boundaries;
-  final ThemeSpec spec;
   final UsagePeriod period;
   final UsageReport report;
   final String locale;
@@ -326,7 +282,6 @@ class _TierGroup extends StatelessWidget {
                 _Thumbnail(
                   boundaryKey: boundaries[(kind, brightness)]!,
                   brightness: brightness,
-                  spec: spec,
                   kind: kind,
                   period: period,
                   report: report,
@@ -376,7 +331,6 @@ class _Thumbnail extends StatelessWidget {
   const _Thumbnail({
     required this.boundaryKey,
     required this.brightness,
-    required this.spec,
     required this.kind,
     required this.period,
     required this.report,
@@ -388,7 +342,6 @@ class _Thumbnail extends StatelessWidget {
 
   final GlobalKey boundaryKey;
   final Brightness brightness;
-  final ThemeSpec spec;
   final UsageExportCardKind kind;
   final UsagePeriod period;
   final UsageReport report;
@@ -417,7 +370,6 @@ class _Thumbnail extends StatelessWidget {
           child: _Preview(
             boundaryKey: boundaryKey,
             brightness: brightness,
-            spec: spec,
             kind: kind,
             period: period,
             report: report,
@@ -453,7 +405,8 @@ class _Thumbnail extends StatelessWidget {
                   : AppLocalizations.of(context).themeModeLight,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: tokens.textTertiary,
-                fontFamily: 'monospace',
+                fontFamily: kMonoFontFamily,
+                fontFamilyFallback: kMonoFontFallback,
                 fontSize: 11,
               ),
             ),
@@ -473,7 +426,6 @@ class _Preview extends StatelessWidget {
   const _Preview({
     required this.boundaryKey,
     required this.brightness,
-    required this.spec,
     required this.kind,
     required this.period,
     required this.report,
@@ -483,7 +435,6 @@ class _Preview extends StatelessWidget {
 
   final GlobalKey boundaryKey;
   final Brightness brightness;
-  final ThemeSpec spec;
   final UsageExportCardKind kind;
   final UsagePeriod period;
   final UsageReport report;
@@ -492,7 +443,7 @@ class _Preview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = brightness == Brightness.dark ? spec.dark : spec.light;
+    final tokens = kAppPalette.of(brightness);
     // Every export writes both themes whatever the app is set to, so the
     // preview builds its own theme rather than inheriting the ambient one.
     final card = Theme(

@@ -1,6 +1,8 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
@@ -216,10 +218,8 @@ class _CachedProjectGroupState extends State<_CachedProjectGroup> {
                     const SizedBox(width: 4),
                     Expanded(
                       child: group.cwd == null
-                          ? Text(
+                          ? MarqueeText(
                               group.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelLarge?.copyWith(
                                 color: tokens.textPrimary,
                                 fontWeight: FontWeight.w700,
@@ -233,10 +233,8 @@ class _CachedProjectGroupState extends State<_CachedProjectGroup> {
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
+                                MarqueeText(
                                   group.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.labelLarge?.copyWith(
                                     color: tokens.textPrimary,
                                     fontWeight: FontWeight.w700,
@@ -251,7 +249,8 @@ class _CachedProjectGroupState extends State<_CachedProjectGroup> {
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: tokens.textSecondary,
-                                    fontFamily: 'monospace',
+                                    fontFamily: kMonoFontFamily,
+                                    fontFamilyFallback: kMonoFontFallback,
                                   ),
                                 ),
                               ],
@@ -344,10 +343,8 @@ class _CachedSessionRow extends StatelessWidget {
                 Expanded(
                   child: Tooltip(
                     message: '$title\n${_subtitle(context, identity)}',
-                    child: Text(
+                    child: MarqueeText(
                       title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: tokens.textSecondary,
                       ),
