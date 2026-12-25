@@ -152,12 +152,14 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
       listState,
       widget.searchFocusNode,
       widget.canCreateSession,
+      widget.drawer,
     );
     if (_roster == null || inputs != _rosterInputs) {
       _roster = _SidebarRoster(
         listState: listState,
         searchFocusNode: widget.searchFocusNode,
         canCreateSession: widget.canCreateSession,
+        drawer: widget.drawer,
         onNewSession: _newSession,
         onOpenSession: _openSession,
         onRefresh: _refresh,
@@ -175,6 +177,13 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
     final listState = ref.watch(sessionListControllerProvider);
     final multiple = ref.watch(savedServersProvider).length > 1;
     final all = multiple && ref.watch(allServerRosterSelectedProvider);
+    final roster = all
+        ? AllServerRoster(
+            searchFocusNode: widget.searchFocusNode,
+            onOpenSession: _openSession,
+            onRefresh: _refresh,
+          )
+        : _rosterFor(listState);
     final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Column(
@@ -257,13 +266,7 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
             const SizedBox(height: 8),
           ],
           Expanded(
-            child: all
-                ? AllServerRoster(
-                    searchFocusNode: widget.searchFocusNode,
-                    onOpenSession: _openSession,
-                    onRefresh: _refresh,
-                  )
-                : _rosterFor(listState),
+            child: widget.drawer ? _DrawerNotices(child: roster) : roster,
           ),
           if (multiple) const WorkspaceQuickReturn(),
           _SidebarFooter(
@@ -297,12 +300,42 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
   }
 }
 
+/// Shows the notices of the roster in the drawer at its foot: the drawer
+/// covers the window's own, Undo included.
+class _DrawerNotices extends StatelessWidget {
+  const _DrawerNotices({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final frame = Scaffold.maybeOf(context);
+    return ScaffoldMessenger(
+      child: Scaffold(
+        backgroundColor: context.tokens.sidebar,
+        primary: false,
+        resizeToAvoidBottomInset: false,
+        // A Scaffold answers Escape for its own drawer, and this one has none.
+        body: Actions(
+          actions: {
+            DismissIntent: CallbackAction<DismissIntent>(
+              onInvoke: (_) => frame?.closeDrawer(),
+            ),
+          },
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
 /// The roster region: search, filters and the project list.
 class _SidebarRoster extends ConsumerWidget {
   const _SidebarRoster({
     required this.listState,
     required this.searchFocusNode,
     required this.canCreateSession,
+    required this.drawer,
     required this.onNewSession,
     required this.onOpenSession,
     required this.onRefresh,
@@ -311,6 +344,9 @@ class _SidebarRoster extends ConsumerWidget {
   final SessionListState listState;
   final FocusNode searchFocusNode;
   final bool canCreateSession;
+
+  /// Whether it sits in the drawer.
+  final bool drawer;
   final void Function({SessionProjectGroup? project}) onNewSession;
   final ValueChanged<SessionRef> onOpenSession;
   final Future<void> Function() onRefresh;
@@ -359,6 +395,7 @@ class _SidebarRoster extends ConsumerWidget {
     );
     final revealRequest = ref.watch(sessionRosterRevealRequestProvider);
     return SessionListPane(
+      leftSwipeHides: !drawer,
       // Outlives the pane: on a phone this pane sits in a drawer that is
       // disposed each time it closes, and opening a session closes it.
       disclosure: ref.watch(

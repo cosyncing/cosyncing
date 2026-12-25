@@ -21,6 +21,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   Code offers fast mode. It costs more, and a Claude subscription pays for it
   with usage credits. If Claude turns it off, for example because usage credits
   are off, the session says why and continues at standard speed.
+- Swipe a session or a project to the right in the session list to hide it, with
+  Undo. Where the list is a sidebar, swiping left works too. Hiding a project
+  hides the sessions it lists now, so a new session there brings it back. The
+  project menu has the same action.
 
 ### Fixed
 
@@ -33,6 +37,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   run. Setup now clears the interrupted update, `cosy update` checks that the
   previous version can be restored before it changes anything, and the installer
   can repair a computer left in that state.
+- On a phone, the notice after hiding or renaming a session appears inside the
+  session drawer. Before, the drawer covered it, and Undo with it.
 
 ## 0.14.0 — 2026-12-25
 

@@ -108,16 +108,15 @@ SessionInfo projectPendingSessionVisibility(
 }
 
 Set<String> _visibleDescendants(
-  ProviderContainer container,
+  SessionRosterLineage? lineage,
   RosterSource source,
   SessionInfo info,
 ) {
-  if ((info.appHidden ?? true) || (info.appHiddenByAncestor ?? false)) {
+  if (lineage == null ||
+      (info.appHidden ?? true) ||
+      (info.appHiddenByAncestor ?? false)) {
     return {};
   }
-  final roster = container.read(sessionListControllerProvider);
-  if (roster.source != source) return {};
-  final lineage = SessionRosterLineage.build(roster.sessions);
   final remaining = [...lineage.childKeysOf(sessionCompositeRosterKey(info))];
   final visible = <String>{};
   while (remaining.isNotEmpty) {
@@ -143,87 +142,189 @@ String? sessionVisibilityDisabledReason(
   return null;
 }
 
+/// Pictures the action, not the state: an open eye for one that is [hidden].
+IconData sessionVisibilityIcon({required bool hidden}) =>
+    hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined;
+
+/// Why [info] cannot be hidden or shown from the roster now, or null.
+String? rosterVisibilityDisabledReason(BuildContext context, SessionInfo info) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  return sessionVisibilityDisabledReason(
+    AppLocalizations.of(context),
+    info,
+    connected:
+        container.read(sessionListControllerProvider).status !=
+            SessionListStatus.error &&
+        container.read(brokerClientProvider).valueOrNull != null,
+  );
+}
+
+/// Hides or shows [sessions], or says in a notice why that is not possible
+/// now: a swipe cannot look disabled beforehand.
+void requestSessionVisibility(
+  BuildContext context,
+  List<SessionInfo> sessions, {
+  required bool hidden,
+}) {
+  final reason = rosterVisibilityDisabledReason(context, sessions.first);
+  if (reason == null) {
+    unawaited(changeSessionVisibility(context, sessions, hidden: hidden));
+    return;
+  }
+  ScaffoldMessenger.of(context)
+    ..clearSnackBars()
+    ..showSnackBar(SnackBar(content: Text(reason)));
+}
+
 /// Shows intent immediately, then persists in order. Never closes a tab.
+///
+/// [sessions] change together, under one notice and one Undo.
 Future<void> changeSessionVisibility(
   BuildContext context,
-  SessionInfo info, {
+  List<SessionInfo> sessions, {
   required bool hidden,
-  bool offerUndo = true,
+}) => _changeVisibility(
+  ProviderScope.containerOf(context, listen: false),
+  // The drawer's own notices go when it closes; a failure still has to show.
+  [
+    ScaffoldMessenger.of(context),
+    ScaffoldMessenger.of(Navigator.of(context).context),
+  ],
+  AppLocalizations.of(context),
+  sessions,
+  hidden: hidden,
+  offerUndo: true,
+  accessibleNavigation: MediaQuery.accessibleNavigationOf(context),
+);
+
+Future<void> _changeVisibility(
+  ProviderContainer container,
+  List<ScaffoldMessengerState> messengers,
+  AppLocalizations l10n,
+  List<SessionInfo> sessions, {
+  required bool hidden,
+  required bool offerUndo,
+  required bool accessibleNavigation,
 }) async {
-  final container = ProviderScope.containerOf(context, listen: false);
   final source = RosterSource.of(container.read(activeBrokerProfileProvider));
   if (source == null) return;
-  final key = sessionVisibilityKey(source, info);
+  bool current() =>
+      RosterSource.of(container.read(activeBrokerProfileProvider)) == source;
   final pending = container.read(sessionVisibilityPendingProvider);
-  final previous = pending[key];
-  if (previous?.hidden == hidden) return;
-  final settled = Completer<void>();
-  final intent = (
-    hidden: hidden,
-    settled: settled.future,
-    visibleDescendants:
-        previous?.visibleDescendants ??
-        _visibleDescendants(container, source, info),
+  final roster = container.read(sessionListControllerProvider);
+  final lineage = roster.source == source
+      ? SessionRosterLineage.build(roster.sessions)
+      : null;
+  final changes = <_VisibilityChange>[
+    for (final info in sessions)
+      if (sessionVisibilityKey(source, info) case final key
+          when pending[key]?.hidden != hidden)
+        (
+          info: info,
+          key: key,
+          previous: pending[key],
+          settled: Completer<void>(),
+        ),
+  ];
+  if (changes.isEmpty) return;
+  container.read(sessionVisibilityPendingProvider.notifier).state = {
+    ...pending,
+    for (final change in changes)
+      change.key: (
+        hidden: hidden,
+        settled: change.settled.future,
+        visibleDescendants:
+            change.previous?.visibleDescendants ??
+            _visibleDescendants(lineage, source, change.info),
+      ),
+  };
+  void notify(SnackBar notice) =>
+      messengers.where((messenger) => messenger.mounted).firstOrNull
+        ?..clearSnackBars()
+        ..showSnackBar(notice);
+  final count = changes.length;
+  notify(
+    SnackBar(
+      content: Text(
+        count == 1
+            ? (hidden ? l10n.sessionHidden : l10n.sessionUnhidden)
+            : (hidden ? l10n.sessionsHidden(count) : l10n.sessionsShown(count)),
+      ),
+      persist: offerUndo && accessibleNavigation,
+      showCloseIcon: true,
+      action: offerUndo
+          ? SnackBarAction(
+              label: l10n.sessionVisibilityUndo,
+              onPressed: () {
+                // SnackBarAction dismisses its notice after this callback. Let
+                // that finish before showing Undo's notice: accessible
+                // navigation dismisses without an animation.
+                scheduleMicrotask(() {
+                  if (!current()) return;
+                  unawaited(
+                    _changeVisibility(
+                      container,
+                      messengers,
+                      l10n,
+                      [for (final change in changes) change.info],
+                      hidden: !hidden,
+                      offerUndo: false,
+                      accessibleNavigation: accessibleNavigation,
+                    ),
+                  );
+                });
+              },
+            )
+          : null,
+    ),
   );
-  final messenger = ScaffoldMessenger.of(context);
-  final actionContext = Navigator.of(context).context;
-  final l10n = AppLocalizations.of(context);
-  final accessibleNavigation = MediaQuery.accessibleNavigationOf(context);
+  // One at a time: the broker rewrites its visibility file for each session.
+  var failed = false;
+  for (final change in changes) {
+    if (!await _saveVisibility(container, source, change, hidden: hidden)) {
+      failed = true;
+    }
+  }
+  if (failed && current()) {
+    notify(SnackBar(content: Text(l10n.sessionVisibilityFailed)));
+  }
+}
+
+typedef _VisibilityChange = ({
+  SessionInfo info,
+  String key,
+  PendingSessionVisibility? previous,
+  Completer<void> settled,
+});
+
+/// Saves one change unless a newer one replaced it. False when it failed and
+/// was still wanted.
+Future<bool> _saveVisibility(
+  ProviderContainer container,
+  RosterSource source,
+  _VisibilityChange change, {
+  required bool hidden,
+}) async {
+  final (:info, :key, :previous, :settled) = change;
   bool current() =>
       RosterSource.of(container.read(activeBrokerProfileProvider)) == source;
   bool latest() =>
       container.read(sessionVisibilityPendingProvider)[key]?.settled ==
       settled.future;
-  container.read(sessionVisibilityPendingProvider.notifier).state = {
-    ...pending,
-    key: intent,
-  };
   try {
-    if (messenger.mounted) {
-      messenger
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(hidden ? l10n.sessionHidden : l10n.sessionUnhidden),
-            persist: offerUndo && accessibleNavigation,
-            showCloseIcon: true,
-            action: offerUndo
-                ? SnackBarAction(
-                    label: l10n.sessionVisibilityUndo,
-                    onPressed: () {
-                      // SnackBarAction dismisses its notice after this
-                      // callback. Let that finish before showing Undo's notice:
-                      // accessible navigation dismisses without an animation.
-                      scheduleMicrotask(() {
-                        if (!current() || !actionContext.mounted) return;
-                        unawaited(
-                          changeSessionVisibility(
-                            actionContext,
-                            info,
-                            hidden: !hidden,
-                            offerUndo: false,
-                          ),
-                        );
-                      });
-                    },
-                  )
-                : null,
-          ),
-        );
-    }
     // Undo changes the overlay immediately but waits for the preceding write.
     // Superseded queued intents need no broker round trip of their own.
     if (previous != null) await previous.settled;
-    if (!current() || !latest()) return;
+    if (!current() || !latest()) return true;
     final client = await container.read(brokerClientProvider.future);
-    if (!current() || !latest()) return;
+    if (!current() || !latest()) return true;
     if (client == null) throw StateError('No broker client');
     final accepted = await client.setSessionVisibility(
       info.tool,
       info.id,
       hidden: hidden,
     );
-    if (!current()) return;
+    if (!current()) return true;
     container
         .read(sessionListControllerProvider.notifier)
         .acceptSessionVisibility(accepted);
@@ -237,14 +338,9 @@ Future<void> changeSessionVisibility(
             .acceptSessionVisibility(source, session);
       }
     }
+    return true;
   } on Object {
-    if (current() && latest() && messenger.mounted) {
-      messenger
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(content: Text(l10n.sessionVisibilityFailed)),
-        );
-    }
+    return !(current() && latest());
   } finally {
     // Removing the overlay reveals current broker metadata, including activity
     // or visibility received while saving. Never restore an old whole row.
@@ -289,9 +385,7 @@ class SessionVisibilityTile extends ConsumerWidget {
     return ListTile(
       key: const Key('session-detail-hide-button'),
       leading: Icon(
-        info.appHidden ?? false
-            ? Icons.visibility_outlined
-            : Icons.visibility_off_outlined,
+        sessionVisibilityIcon(hidden: info.appHidden ?? false),
         size: 18,
       ),
       title: Text(
@@ -304,7 +398,7 @@ class SessionVisibilityTile extends ConsumerWidget {
           : () => unawaited(
               changeSessionVisibility(
                 context,
-                info,
+                [info],
                 hidden: info.appHidden != true,
               ),
             ),

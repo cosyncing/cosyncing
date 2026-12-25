@@ -12,6 +12,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_rename_regio
 import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -434,6 +435,179 @@ void main() {
       expect(lab.requestsTo(path), isEmpty);
     },
   );
+
+  group('swipe to hide', () {
+    const shown = {
+      'appHidden': false,
+      'appHiddenByAncestor': false,
+      'appVisibilityRevision': 0,
+    };
+    bool hidden(FakeBroker broker, String id) =>
+        broker.sessions.firstWhere((s) => s['id'] == id)['appHidden'] == true;
+
+    featureTest(
+      'beside the workspace a session hides either way, with Undo; a short '
+      'drag springs back and an unsteady click still opens the session',
+      (f) async {
+        final studio = f.network.add('http://studio.test:7734')
+          ..addSession('right', 'Swiped right', extra: shown)
+          ..addSession('left', 'Swiped left', extra: shown)
+          ..addSession('kept', 'Kept', extra: shown);
+        await f.storage.seedServer(studio);
+        final app = await f.launch();
+        await app.expandProject('/work/studio');
+
+        final place = app.tester.getTopLeft(find.text('Kept'));
+        await app.swipe(app.row('kept'), 0.2);
+        expect(app.tester.getTopLeft(find.text('Kept')), place);
+        expect(find.text(en.sessionHidden), findsNothing);
+
+        final click = await app.tester.startGesture(
+          app.tester.getCenter(app.row('kept')),
+          kind: PointerDeviceKind.mouse,
+        );
+        await click.moveBy(const Offset(6, 0));
+        await click.up();
+        await app.settle();
+        expect(app.tab('kept'), findsOneWidget);
+
+        await app.swipe(app.row('right'), 0.6);
+        await app.waitForAbsent(app.row('right'));
+        expect(find.text(en.sessionHidden), findsOneWidget);
+        await app.pumpUntil(
+          () => hidden(studio, 'right'),
+          reason: 'the right swipe is saved',
+        );
+
+        await app.swipe(app.row('left'), -0.6);
+        await app.waitForAbsent(app.row('left'));
+        await app.pumpUntil(
+          () => hidden(studio, 'left'),
+          reason: 'the left swipe is saved',
+        );
+        await app.tap(find.text(en.sessionVisibilityUndo));
+        await app.waitFor(app.row('left'));
+        await app.pumpUntil(
+          () => !hidden(studio, 'left'),
+          reason: 'Undo is saved',
+        );
+        expect(app.row('right'), findsNothing);
+        expect(hidden(studio, 'kept'), isFalse);
+      },
+    );
+
+    featureTest(
+      'a project hides as a whole, also during a search, under one notice and '
+      'one Undo that leaves an earlier hidden session alone',
+      (f) async {
+        const alpha = '/work/alpha';
+        final studio = f.network.add('http://studio.test:7734')
+          ..addSession('a1', 'First', cwd: alpha, extra: shown)
+          ..addSession('a2', 'Second', cwd: alpha, extra: shown)
+          ..addSession(
+            'a3',
+            'Hidden before',
+            cwd: alpha,
+            extra: {...shown, 'appHidden': true},
+          )
+          ..addSession('b1', 'Elsewhere', cwd: '/work/beta', extra: shown);
+        await f.storage.seedServer(studio);
+        final app = await f.launch();
+        bool allHidden() =>
+            ['a1', 'a2', 'a3'].every((id) => hidden(studio, id));
+
+        await app.waitFor(app.projectHeader(alpha));
+        await app.search('First');
+        await app.swipe(app.projectHeader(alpha), 0.6);
+        await app.waitForAbsent(app.projectHeader(alpha));
+        expect(find.text(en.sessionsHidden(2)), findsOneWidget);
+        await app.pumpUntil(allHidden, reason: 'both sessions are saved');
+        await app.search('');
+        expect(app.projectHeader(alpha), findsNothing);
+        expect(app.projectHeader('/work/beta'), findsOneWidget);
+
+        await app.tap(find.text(en.sessionVisibilityUndo));
+        await app.waitFor(app.projectHeader(alpha));
+        await app.pumpUntil(
+          () => !hidden(studio, 'a1') && !hidden(studio, 'a2'),
+          reason: 'Undo restores both',
+        );
+        expect(hidden(studio, 'a3'), isTrue);
+
+        await app.openProjectMenu(alpha);
+        await app.tapKey('project-menu-hide-$alpha');
+        await app.waitForAbsent(app.projectHeader(alpha));
+        await app.pumpUntil(allHidden, reason: 'the menu hides it too');
+
+        // Among the hidden sessions the same swipe shows the project again.
+        await app.tapKey('session-roster-filter-button');
+        await app.tapKey('session-roster-show-hidden');
+        await app.tap(find.text(en.done));
+        await app.swipe(app.projectHeader(alpha), -0.6);
+        expect(find.text(en.sessionsShown(3)), findsOneWidget);
+        await app.pumpUntil(
+          () => !['a1', 'a2', 'a3'].any((id) => hidden(studio, id)),
+          reason: 'every session of the project is shown again',
+        );
+        expect(app.projectHeader(alpha), findsOneWidget);
+      },
+    );
+
+    featureTest(
+      'in the phone drawer only a right swipe hides, Undo is in reach, and a '
+      'left swipe or Escape closes the drawer',
+      (f) async {
+        final studio = f.network.add('http://studio.test:7734')
+          ..addSession('one', 'Only session', extra: shown);
+        await f.storage.seedServer(studio);
+        final app = await f.launch(viewport: FeatureViewport.phone);
+        const path = '/api/sessions/codex/one/visibility';
+        await app.tapKey('workspace-open-drawer');
+        await app.expandProject('/work/studio');
+
+        await app.swipe(app.row('one'), 0.6);
+        await app.waitForAbsent(app.row('one'));
+        final undo = find.text(en.sessionVisibilityUndo);
+        expect(undo.hitTestable(), findsOneWidget);
+        await app.tap(undo);
+        await app.waitFor(app.row('one'));
+        await app.pumpUntil(
+          () => studio.requestsTo(path).length == 2,
+          reason: 'the hide and its Undo are saved',
+        );
+
+        await app.swipe(app.row('one'), -0.9);
+        await app.waitForAbsent(find.byType(Drawer));
+        expect(studio.requestsTo(path), hasLength(2));
+        expect(hidden(studio, 'one'), isFalse);
+
+        await app.pressCtrlF();
+        expect(find.byType(Drawer), findsOneWidget);
+        await app.tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await app.waitForAbsent(find.byType(Drawer));
+      },
+    );
+
+    featureTest(
+      'an older server that cannot hide sessions says so and keeps the row',
+      (f) async {
+        final studio = f.network.add('http://studio.test:7734')
+          ..addSession('one', 'Only session');
+        await f.storage.seedServer(studio);
+        final app = await f.launch();
+        await app.expandProject('/work/studio');
+        await app.swipe(app.row('one'), 0.6);
+        expect(find.text(en.sessionVisibilityUnsupported), findsOneWidget);
+        expect(app.row('one'), findsOneWidget);
+        await app.swipe(app.projectHeader('/work/studio'), 0.6);
+        expect(app.projectHeader('/work/studio'), findsOneWidget);
+        expect(
+          studio.requests.where((r) => r.path.endsWith('/visibility')),
+          isEmpty,
+        );
+      },
+    );
+  });
 
   featureTest(
     'Home excludes subagents, counts old active sessions before filters '

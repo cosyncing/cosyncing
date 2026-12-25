@@ -6533,6 +6533,24 @@
   "sessionVisibilityUnsupported": "Update the broker to hide sessions",
   "sessionVisibilityParent": "Unhide the parent session first",
   "sessionVisibilityFailed": "Could not save session visibility",
+  "sessionProjectHide": "Hide project",
+  "sessionProjectUnhide": "Unhide project",
+  "sessionsHidden": "{count} sessions hidden",
+  "@sessionsHidden": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionsShown": "{count} sessions unhidden",
+  "@sessionsShown": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sessionActionsMenu": "Session actions",
   "sessionRosterShowHidden": "Show hidden sessions",
   "sessionRosterShowHiddenHelp": "Include sessions you’ve hidden",
