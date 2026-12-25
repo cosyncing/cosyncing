@@ -529,6 +529,119 @@ void main() {
       expect(connection.lastCommandName, 'stop');
     });
 
+    testWidgets(
+      'a session on the model an alias runs marks that alias and its effort',
+      (tester) async {
+        final connection = ScriptedSessionDetailConnection(
+          events: [
+            sessionEvent(
+              control: drivingControl,
+              currentModel: const {
+                'providerID': 'anthropic',
+                'modelID': 'claude-opus-5-6',
+                'reasoningEffort': 'max',
+              },
+            ),
+            const OptionsWireEvent(
+              models: [
+                ModelOption(
+                  providerID: 'anthropic',
+                  modelID: 'opus',
+                  resolvedModelID: 'claude-opus-5-6',
+                  label: 'Opus 5.6',
+                  reasoningEfforts: [
+                    ReasoningEffort(effort: 'medium', label: 'Medium'),
+                    ReasoningEffort(effort: 'max', label: 'Max'),
+                  ],
+                  defaultReasoningEffort: 'medium',
+                ),
+                ModelOption(
+                  providerID: 'anthropic',
+                  modelID: 'claude-opus-5-5',
+                  label: 'Opus 5.5',
+                ),
+              ],
+              agents: [],
+            ),
+          ],
+        );
+        await tester.pumpWidget(
+          buildSessionDetailTestPage(events: const [], connection: connection),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Max'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const Key('session-detail-model-selector')),
+        );
+        await tester.pumpAndSettle();
+        ListTile row(String id) => tester.widget<ListTile>(
+          find.byKey(Key('session-detail-model-option-anthropic/$id/')),
+        );
+        expect(row('opus').selected, isTrue);
+        expect(row('claude-opus-5-5').selected, isFalse);
+
+        await tester.tap(
+          find.byKey(
+            const Key('session-detail-model-option-anthropic/opus/'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final effort = tester.widget<ListTile>(
+          find.byKey(const Key('session-detail-effort-option-max')),
+        );
+        expect((effort.leading! as Icon).icon, Icons.radio_button_checked);
+      },
+    );
+
+    testWidgets('a long model list opens at the selected model', (
+      tester,
+    ) async {
+      final connection = ScriptedSessionDetailConnection(
+        events: [
+          sessionEvent(
+            control: drivingControl,
+            currentModel: const {
+              'providerID': 'openai',
+              'modelID': 'model-45',
+            },
+          ),
+          OptionsWireEvent(
+            models: [
+              for (var i = 0; i < 60; i++)
+                ModelOption(
+                  providerID: 'openai',
+                  modelID: 'model-$i',
+                  label: 'Model $i',
+                ),
+            ],
+            agents: const [],
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        buildSessionDetailTestPage(events: const [], connection: connection),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('session-detail-model-selector')),
+      );
+      await tester.pumpAndSettle();
+
+      Finder row(int i) =>
+          find.byKey(Key('session-detail-model-option-openai/model-$i/'));
+      expect(row(45).hitTestable(), findsOneWidget);
+      expect(row(0), findsNothing);
+
+      // A search starts from its first match.
+      await tester.enterText(
+        find.byKey(const Key('session-detail-model-filter')),
+        'model',
+      );
+      await tester.pumpAndSettle();
+      expect(row(0).hitTestable(), findsOneWidget);
+    });
+
     testWidgets('effort picker back returns to the model picker', (
       tester,
     ) async {

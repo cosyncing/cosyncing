@@ -43,6 +43,7 @@ export function sessionOptionsSignature(options: SessionOptions): string {
     options.models.map((model) => [
       model.providerID,
       model.modelID,
+      model.resolvedModelID ?? null,
       model.variant ?? null,
       model.label,
       model.description ?? null,
