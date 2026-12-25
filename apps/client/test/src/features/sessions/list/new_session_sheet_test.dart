@@ -282,7 +282,6 @@ void main() {
   ) async {
     final store = _InMemoryModelPreferenceStore();
     final fake = _FakeBrokerClient(
-      agents: const [_AgentFixture('codex', 'Codex')],
       catalogs: const {
         'codex': [
           ModelOption(
