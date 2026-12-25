@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/errors/localized_user_facing_error.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/relative_time.dart';
+import 'package:cosyncing_client/src/features/sessions/list/roster_swipe.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
@@ -160,8 +161,13 @@ class SessionListPane extends ConsumerStatefulWidget {
     this.unreadCompletionKeys = const <String>{},
     this.revealRequest,
     this.disclosure,
+    this.leftSwipeHides = true,
     super.key,
   });
+
+  /// Whether a left swipe hides a row like a right one does. False in the
+  /// drawer, where a left swipe closes it.
+  final bool leftSwipeHides;
 
   /// The full authoritative broker roster.
   final List<SessionInfo> sessions;
@@ -486,6 +492,33 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
             _RowEntry(projection.groups[index], row),
       ],
     ];
+    // What hiding or showing a project changes: its top-level sessions, also
+    // the ones a search leaves out, since the header names the whole project.
+    List<SessionInfo> projectSessions(SessionProjectGroup shown) {
+      final whole = SessionRosterProjection.build(
+        sessions: sessions,
+        preferences: preferences,
+        filters: SessionRosterFilters(
+          activity: _filters.activity,
+          customDays: _filters.customDays,
+          showHidden: true,
+        ),
+        navigationRevealKeys: _navigationRevealKeys,
+        now: _now,
+        lineage: lineage,
+      ).groups.where((group) => group.key == shown.key).firstOrNull;
+      final hidden = _projectHidden(shown);
+      final changing = [
+        for (final row in (whole ?? shown).rows)
+          if (row.isRoot &&
+              (row.session.appHidden ?? false) == hidden &&
+              !(row.session.appHiddenByAncestor ?? false))
+            row.session,
+      ];
+      // Nothing to change means a hidden parent decides; that row says so.
+      return changing.isEmpty ? [shown.rows.first.session] : changing;
+    }
+
     final entryIndex = <Key, int>{};
     Key entryKey(_RosterEntry entry) => switch (entry) {
       _SectionEntry() => const Key('session-roster-section'),
@@ -520,6 +553,17 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         onRename: group.cwd == null || widget.onRenameProject == null
             ? null
             : () => widget.onRenameProject!(group),
+        hidden: _projectHidden(group),
+        leftSwipeHides: widget.leftSwipeHides,
+        hideDisabledReason: () => rosterVisibilityDisabledReason(
+          context,
+          projectSessions(group).first,
+        ),
+        onToggleHidden: () => requestSessionVisibility(
+          context,
+          projectSessions(group),
+          hidden: !_projectHidden(group),
+        ),
       ),
       _RowEntry(:final group, :final index) => _leafRow(
         group.rows[index],
@@ -538,6 +582,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
           onTap: () => widget.onOpen(group.rows[index].session),
           onToggleChildren: _toggleChildren,
           relativeTimeFor: _relativeTimeFor,
+          leftSwipeHides: widget.leftSwipeHides,
         ),
       ),
     };
@@ -634,6 +679,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       selected: sessionRosterKey(session) == widget.activeKey,
       parent: row.depth > 0 ? parent : null,
       updated: updatedAt == null ? null : _relativeTimeFor(updatedAt),
+      leftSwipeHides: widget.leftSwipeHides,
     );
     final kept = _keptRows[session];
     if (kept != null && kept.signature == signature) return kept.row;
@@ -705,6 +751,12 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
     });
   }
 
+  /// Whether every session [group] shows is hidden, so that its action is to
+  /// show them again. Only while the roster includes hidden sessions.
+  bool _projectHidden(SessionProjectGroup group) => group.rows
+      .where((row) => row.isRoot)
+      .every((row) => row.session.appHidden ?? false);
+
   double _projectTopGap(List<SessionProjectGroup> groups, int index) {
     if (index == 0) return 0;
     final previous = groups[index - 1];
@@ -746,6 +798,7 @@ typedef _KeptRosterRow = ({
     bool selected,
     SessionInfo? parent,
     String? updated,
+    bool leftSwipeHides,
   })
   signature,
   Widget row,
@@ -1169,10 +1222,10 @@ _ProjectSignals _projectSignals(
 
 /// A project row: folder, name, status marks, and a hover-only `+`.
 ///
-/// The directory is a hover tooltip on pointer devices. Rename and New
-/// session live behind a long press (a sheet on touch), a right-click or the
+/// The directory is a hover tooltip on pointer devices. New session, Rename
+/// and Hide live behind a long press (a sheet on touch), a right-click or the
 /// context-menu key (a menu), and the row's semantics actions — never a
-/// permanent pencil beside every project.
+/// permanent pencil beside every project. A sideways swipe hides it too.
 class _ProjectHeader extends StatefulWidget {
   const _ProjectHeader({
     required this.group,
@@ -1182,6 +1235,10 @@ class _ProjectHeader extends StatefulWidget {
     required this.onToggleCollapsed,
     required this.onNew,
     required this.onRename,
+    required this.hidden,
+    required this.leftSwipeHides,
+    required this.hideDisabledReason,
+    required this.onToggleHidden,
     super.key,
   });
 
@@ -1198,6 +1255,14 @@ class _ProjectHeader extends StatefulWidget {
   final VoidCallback? onNew;
   final VoidCallback? onRename;
 
+  /// Whether all its sessions are hidden, which turns Hide into Unhide.
+  final bool hidden;
+  final bool leftSwipeHides;
+
+  /// Why it cannot be hidden or shown now, read when a menu opens.
+  final String? Function() hideDisabledReason;
+  final VoidCallback onToggleHidden;
+
   @override
   State<_ProjectHeader> createState() => _ProjectHeaderState();
 }
@@ -1206,10 +1271,12 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
   bool _hovered = false;
   bool _focused = false;
 
-  bool get _hasActions => widget.onNew != null || widget.onRename != null;
+  String _hideLabel(AppLocalizations l10n) =>
+      widget.hidden ? l10n.sessionProjectUnhide : l10n.sessionProjectHide;
 
   Future<void> _showMenuAt(Offset position) async {
     final l10n = AppLocalizations.of(context);
+    final hideDisabled = widget.hideDisabledReason();
     final tokens = context.tokens;
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
@@ -1247,6 +1314,15 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
             value: onRename,
             child: Text(l10n.sessionProjectRename),
           ),
+        PopupMenuItem<VoidCallback>(
+          key: ValueKey('project-menu-hide-${widget.group.key}'),
+          value: widget.onToggleHidden,
+          enabled: hideDisabled == null,
+          child: Tooltip(
+            message: hideDisabled ?? '',
+            child: Text(_hideLabel(l10n)),
+          ),
+        ),
       ],
     );
     action?.call();
@@ -1254,6 +1330,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
 
   Future<void> _showSheet() async {
     final l10n = AppLocalizations.of(context);
+    final hideDisabled = widget.hideDisabledReason();
     final tokens = context.tokens;
     final cwd = widget.group.cwd;
     final action = await showModalBottomSheet<VoidCallback>(
@@ -1299,6 +1376,17 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                 title: Text(l10n.sessionProjectRename),
                 onTap: () => Navigator.of(context).pop(onRename),
               ),
+            ListTile(
+              key: ValueKey('project-menu-hide-${widget.group.key}'),
+              leading: Icon(
+                sessionVisibilityIcon(hidden: widget.hidden),
+                size: 18,
+              ),
+              title: Text(_hideLabel(l10n)),
+              subtitle: hideDisabled == null ? null : Text(hideDisabled),
+              enabled: hideDisabled == null,
+              onTap: () => Navigator.of(context).pop(widget.onToggleHidden),
+            ),
             const SizedBox(height: 8),
           ],
         ),
@@ -1308,7 +1396,6 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
   }
 
   void _openActions({Offset? at}) {
-    if (!_hasActions) return;
     if (at != null) {
       unawaited(_showMenuAt(at));
       return;
@@ -1430,6 +1517,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
             ): onNew,
           if (widget.onRename case final onRename?)
             CustomSemanticsAction(label: l10n.sessionProjectRename): onRename,
+          CustomSemanticsAction(label: _hideLabel(l10n)): widget.onToggleHidden,
         },
         child: CallbackShortcuts(
           bindings: {
@@ -1438,29 +1526,36 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                 _openActions,
           },
           child: GestureDetector(
-            onSecondaryTapUp: _hasActions
-                ? (details) => _openActions(at: details.globalPosition)
-                : null,
-            child: Material(
-              color: tokens.sidebar,
-              borderRadius: radius,
-              child: InkWell(
-                key: ValueKey('project-header-${group.key}'),
+            // It would announce a second, empty tap beside the header's own.
+            excludeFromSemantics: true,
+            onSecondaryTapUp: (details) =>
+                _openActions(at: details.globalPosition),
+            child: RosterSwipe(
+              leftToo: widget.leftSwipeHides,
+              icon: sessionVisibilityIcon(hidden: widget.hidden),
+              label: _hideLabel(l10n),
+              onSwiped: widget.onToggleHidden,
+              child: Material(
+                color: tokens.sidebar,
                 borderRadius: radius,
-                hoverColor: tokens.surfaceHover,
-                onTap: widget.onToggleCollapsed,
-                onLongPress: _hasActions
-                    ? () => touch ? unawaited(_showSheet()) : _openActions()
-                    : null,
-                onHover: (hovered) => setState(() => _hovered = hovered),
-                onFocusChange: (focused) => setState(() => _focused = focused),
-                child: SizedBox(
-                  // 40dp is the touch minimum; a pointer layout matches the
-                  // 36dp session rows.
-                  height: compact ? 40 : 36,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: row,
+                child: InkWell(
+                  key: ValueKey('project-header-${group.key}'),
+                  borderRadius: radius,
+                  hoverColor: tokens.surfaceHover,
+                  onTap: widget.onToggleCollapsed,
+                  onLongPress: () =>
+                      touch ? unawaited(_showSheet()) : _openActions(),
+                  onHover: (hovered) => setState(() => _hovered = hovered),
+                  onFocusChange: (focused) =>
+                      setState(() => _focused = focused),
+                  child: SizedBox(
+                    // 40dp is the touch minimum; a pointer layout matches the
+                    // 36dp session rows.
+                    height: compact ? 40 : 36,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: row,
+                    ),
                   ),
                 ),
               ),
@@ -1493,6 +1588,7 @@ class _SessionRow extends StatelessWidget {
     required this.onTap,
     required this.onToggleChildren,
     required this.relativeTimeFor,
+    required this.leftSwipeHides,
     super.key,
   });
 
@@ -1507,6 +1603,7 @@ class _SessionRow extends StatelessWidget {
   final void Function(SessionInfo parent, {required bool revealed})
   onToggleChildren;
   final String Function(int epochMs) relativeTimeFor;
+  final bool leftSwipeHides;
 
   SessionInfo get session => row.session;
 
@@ -1531,6 +1628,7 @@ class _SessionRow extends StatelessWidget {
     final radius = BorderRadius.circular(tokens.radiusMd);
     final needsInput =
         liveStatus && row.effectiveStatus == SessionStatus.needsInput;
+    final hidden = session.appHidden ?? false;
     return Semantics(
       key: lineageLabel == null
           ? null
@@ -1543,91 +1641,99 @@ class _SessionRow extends StatelessWidget {
         sessionId: session.id,
         title: session.title,
         session: session,
-        child: Material(
-          color: selected ? tokens.surfaceHover : tokens.sidebar,
-          borderRadius: radius,
-          child: InkWell(
-            onTap: onTap,
+        child: RosterSwipe(
+          leftToo: leftSwipeHides,
+          icon: sessionVisibilityIcon(hidden: hidden),
+          label: hidden ? l10n.sessionUnhide : l10n.sessionHide,
+          onSwiped: () =>
+              requestSessionVisibility(context, [session], hidden: !hidden),
+          child: Material(
+            color: selected ? tokens.surfaceHover : tokens.sidebar,
             borderRadius: radius,
-            hoverColor: tokens.surfaceHover,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: compact ? 40 : 36),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: 28 + _kSessionRowIndentStep * indentDepth,
-                  right: 4,
-                ),
-                child: Row(
-                  children: [
-                    SessionHarnessLogo(tool: session.tool, tooltip: false),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Tooltip(
-                        // Hover still reveals the full title. A touch hold
-                        // opens the row's action menu.
-                        triggerMode: TooltipTriggerMode.manual,
-                        message: [
-                          title,
-                          if (session.currentAgent != null)
-                            session.currentAgent!,
-                          _subtitle(context, session),
-                        ].join('\n'),
-                        waitDuration: const Duration(milliseconds: 600),
-                        child: MarqueeText(
-                          title,
-                          // 13dp between the body roles, matching the reviewed
-                          // roster density.
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontSize: 13,
-                            color: selected || needsInput
-                                ? tokens.textPrimary
-                                : tokens.textSecondary,
-                            fontWeight: selected
-                                ? FontWeight.w700
-                                : needsInput
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (childCount > 0) _childDisclosure(context),
-                    if (liveStatus && readyToReview) ...[
-                      const SizedBox(width: 4),
-                      Tooltip(
-                        message: l10n.sessionRosterReadyToReview,
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: StatusDot(
-                            key: ValueKey(
-                              'session-ready-'
-                              '${sessionCompositeRosterKey(session)}',
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: radius,
+              hoverColor: tokens.surfaceHover,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: compact ? 40 : 36),
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: 28 + _kSessionRowIndentStep * indentDepth,
+                    right: 4,
+                  ),
+                  child: Row(
+                    children: [
+                      SessionHarnessLogo(tool: session.tool, tooltip: false),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Tooltip(
+                          // Hover still reveals the full title. A touch hold
+                          // opens the row's action menu.
+                          triggerMode: TooltipTriggerMode.manual,
+                          message: [
+                            title,
+                            if (session.currentAgent != null)
+                              session.currentAgent!,
+                            _subtitle(context, session),
+                          ].join('\n'),
+                          waitDuration: const Duration(milliseconds: 600),
+                          child: MarqueeText(
+                            title,
+                            // 13dp between the body roles, matching the
+                            // reviewed roster density.
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 13,
+                              color: selected || needsInput
+                                  ? tokens.textPrimary
+                                  : tokens.textSecondary,
+                              fontWeight: selected
+                                  ? FontWeight.w700
+                                  : needsInput
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
                             ),
-                            color: tokens.statusError,
-                            size: 6,
                           ),
                         ),
                       ),
-                    ],
-                    if (!liveStatus)
-                      Text(
-                        l10n.sessionRosterCachedRowLabel,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: tokens.textTertiary,
+                      if (childCount > 0) _childDisclosure(context),
+                      if (liveStatus && readyToReview) ...[
+                        const SizedBox(width: 4),
+                        Tooltip(
+                          message: l10n.sessionRosterReadyToReview,
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: StatusDot(
+                              key: ValueKey(
+                                'session-ready-'
+                                '${sessionCompositeRosterKey(session)}',
+                              ),
+                              color: tokens.statusError,
+                              size: 6,
+                            ),
+                          ),
                         ),
-                      ),
-                    // The display status: a parent whose own turn has ended
-                    // still reads Working while a subagent under it works.
-                    // Display only; Session Detail keeps the canonical status.
-                    if (liveStatus &&
-                        row.effectiveStatus != SessionStatus.idle) ...[
-                      const SizedBox(width: 4),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: SessionStatusMark(row.effectiveStatus),
-                      ),
+                      ],
+                      if (!liveStatus)
+                        Text(
+                          l10n.sessionRosterCachedRowLabel,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: tokens.textTertiary,
+                          ),
+                        ),
+                      // The display status: a parent whose own turn has ended
+                      // still reads Working while a subagent under it works.
+                      // Display only; Session Detail keeps the canonical
+                      // status.
+                      if (liveStatus &&
+                          row.effectiveStatus != SessionStatus.idle) ...[
+                        const SizedBox(width: 4),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: SessionStatusMark(row.effectiveStatus),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),

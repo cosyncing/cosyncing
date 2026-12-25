@@ -62,6 +62,17 @@ extension RosterDriver on AppDriver {
     await settle();
   }
 
+  /// Drags [target] sideways by [share] of its width; a negative one goes left.
+  Future<void> swipe(Finder target, double share) async {
+    final distance = tester.getSize(target).width * share;
+    // A drag starts moving once the finger has left the touch slop.
+    await tester.drag(
+      target,
+      Offset(distance + kDragSlopDefault * share.sign, 0),
+    );
+    await settle();
+  }
+
   /// Renames project [cwd] to [name] through its context menu.
   Future<void> renameProject(String cwd, String name) async {
     await openProjectMenu(cwd);

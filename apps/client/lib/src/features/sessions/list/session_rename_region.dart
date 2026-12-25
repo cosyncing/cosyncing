@@ -119,14 +119,7 @@ class SessionRenameRegion extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final container = ProviderScope.containerOf(context, listen: false);
     final source = RosterSource.of(container.read(activeBrokerProfileProvider));
-    final roster = container.read(sessionListControllerProvider);
-    final reason = sessionVisibilityDisabledReason(
-      l10n,
-      info,
-      connected:
-          roster.status != SessionListStatus.error &&
-          container.read(brokerClientProvider).valueOrNull != null,
-    );
+    final reason = rosterVisibilityDisabledReason(context, info);
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final box = context.findRenderObject()! as RenderBox;
@@ -165,7 +158,7 @@ class SessionRenameRegion extends StatelessWidget {
     } else if (selected == 'visibility') {
       await changeSessionVisibility(
         context,
-        info,
+        [info],
         hidden: info.appHidden != true,
       );
     }
