@@ -740,6 +740,13 @@ export interface ModelOption {
   /** Human-facing provider/profile name; providerID remains the exact wire identity. */
   providerLabel?: string;
   modelID: string;
+  /**
+   * The concrete model id this entry runs today, when `modelID` is an alias the agent resolves
+   * (Claude's `opus`). A running session reports the concrete id, so a client uses this to mark the
+   * session's model in the picker. Identity only: a selection still sends `modelID`. Optional and
+   * additive.
+   */
+  resolvedModelID?: string;
   variant?: string;
   label: string;
   description?: string;

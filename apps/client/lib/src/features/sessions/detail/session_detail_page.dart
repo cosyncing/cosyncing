@@ -1605,9 +1605,9 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     final String? nextEffort;
     if (selectedEffort != null) {
       nextEffort = selectedEffort;
-    } else if (_sameModel(option, current)) {
+    } else if (_runsModel(option, current)) {
       nextEffort = current?.reasoningEffort;
-    } else if (_sameModel(option, sessionModel)) {
+    } else if (_runsModel(option, sessionModel)) {
       // Returning from a temporary override restores the session's live
       // effort instead of the catalog default.
       nextEffort = sessionModel?.reasoningEffort;
@@ -1957,7 +1957,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
           ) ??
           false;
       final effortIsAuthoritative =
-          _sameModel(advertised, authoritativeCurrent) &&
+          _runsModel(advertised, authoritativeCurrent) &&
           authoritativeCurrent?.reasoningEffort == savedEffort;
       if (!effortIsAdvertised && !effortIsAuthoritative) {
         // A stored opaque effort can outlive the catalog that supported it.

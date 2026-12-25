@@ -54,6 +54,7 @@ class ModelOption {
     required this.providerID,
     required this.modelID,
     required this.label,
+    this.resolvedModelID,
     this.providerLabel,
     this.variant,
     this.description,
@@ -68,6 +69,10 @@ class ModelOption {
   final String providerID;
   final String? providerLabel;
   final String modelID;
+
+  /// The concrete model id this entry runs today, when [modelID] is an alias.
+  /// Marks a running session's model; a selection still sends [modelID].
+  final String? resolvedModelID;
   final String? variant;
   final String label;
   final String? description;

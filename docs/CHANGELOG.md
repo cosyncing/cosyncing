@@ -11,6 +11,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Fixed
+
+- The model picker marks the model a Claude session is running, and the model
+  button shows its effort. Before, the current Opus, Sonnet, Haiku or Fable was
+  often unmarked. The picker also opens at the selected model in a long list.
+
 ## 0.14.0 — 2026-12-25
 
 ### Added

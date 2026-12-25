@@ -36,6 +36,7 @@ import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
 import { eventually, fixturePath, type FixturePaths, type Frame, type SessionStream } from '../../harness/index.ts';
 import {
   appendRows,
+  CLAUDE_FAKE_MODELS,
   CLAUDE_FAKE_OLDER_MODEL,
   CLAUDE_FAKE_VERSION,
   claudeAssistantRow,
@@ -649,6 +650,10 @@ const claudeExtras: ConformanceExtra[] = [
       expect(catalog.body.models.map((model: any) => [model.modelID, model.label])).toEqual([
         ['opus', 'Opus 4.8'], ['sonnet', 'Sonnet 4.6'], ['haiku', 'Haiku 4.5'], ['fable', 'Fable 5'],
         [CLAUDE_FAKE_OLDER_MODEL, 'Opus 4.7'],
+      ]);
+      // An alias also names the concrete model it runs, which is what a session on it reports.
+      expect(catalog.body.models.map((model: any) => model.resolvedModelID)).toEqual([
+        CLAUDE_FAKE_MODELS.opus, CLAUDE_FAKE_MODELS.sonnet, CLAUDE_FAKE_MODELS.haiku, CLAUDE_FAKE_MODELS.fable, undefined,
       ]);
       const older = catalog.body.models.at(-1);
       expect(older.defaultReasoningEffort).toBe('xhigh');

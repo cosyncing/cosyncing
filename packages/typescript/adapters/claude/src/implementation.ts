@@ -3377,6 +3377,7 @@ export function claudeCatalogOptions(models: readonly ClaudeCatalogModel[], bloc
     return {
       providerID: 'anthropic',
       modelID: model.value,
+      ...(model.resolvedModel && model.resolvedModel !== model.value ? { resolvedModelID: model.resolvedModel } : {}),
       label: claudeCatalogLabel(model),
       ...(efforts.length ? { reasoningEfforts: effortsWithDefaultNote(efforts, defaultEffort) } : {}),
       ...(defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}),

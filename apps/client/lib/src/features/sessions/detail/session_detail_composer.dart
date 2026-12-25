@@ -112,7 +112,11 @@ class _ComposerBottomBar extends StatelessWidget {
         heightFactor: 0.72,
         child: _EffortPickerSheet(
           efforts: efforts,
-          selected: _sameModel(selectedModel, effectiveModel)
+          selected:
+              identical(
+                selectedModel,
+                _findModelOption(models, effectiveModel),
+              )
               ? effectiveModel?.reasoningEffort
               : selectedModel.defaultReasoningEffort,
           showBack: true,
@@ -463,11 +467,42 @@ class _ModelPickerSheet extends StatefulWidget {
 
 class _ModelPickerSheetState extends State<_ModelPickerSheet> {
   late final TextEditingController _filterController;
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _selectedRowKey = GlobalKey();
+  String _lastFilter = '';
 
   @override
   void initState() {
     super.initState();
     _filterController = TextEditingController()..addListener(_onFilterChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealSelected());
+  }
+
+  /// Opens the list at the session's model. Rows are built lazily and differ in
+  /// height, so the first jump uses the list's own estimate and the next frame
+  /// aligns the row it built.
+  void _revealSelected() {
+    if (!mounted || !_scrollController.hasClients) return;
+    final option = _findModelOption(widget.models, widget.selected);
+    if (option == null) return;
+    if (!_alignSelected()) {
+      final position = _scrollController.position;
+      final content = position.maxScrollExtent + position.viewportDimension;
+      _scrollController.jumpTo(
+        (content * widget.models.indexOf(option) / widget.models.length).clamp(
+          0,
+          position.maxScrollExtent,
+        ),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) => _alignSelected());
+    }
+  }
+
+  bool _alignSelected() {
+    final row = _selectedRowKey.currentContext;
+    if (!mounted || row == null) return false;
+    unawaited(Scrollable.ensureVisible(row));
+    return true;
   }
 
   @override
@@ -475,15 +510,23 @@ class _ModelPickerSheetState extends State<_ModelPickerSheet> {
     _filterController
       ..removeListener(_onFilterChanged)
       ..dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  void _onFilterChanged() => setState(() {});
+  void _onFilterChanged() {
+    // The controller also notifies when only the caret moves.
+    if (_filterController.text == _lastFilter) return;
+    _lastFilter = _filterController.text;
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final query = _filterController.text.trim().toLowerCase();
+    final selectedOption = _findModelOption(widget.models, widget.selected);
     final visible = widget.models
         .where((model) {
           if (query.isEmpty) {
@@ -522,16 +565,17 @@ class _ModelPickerSheetState extends State<_ModelPickerSheet> {
               child: visible.isEmpty
                   ? Center(child: SelectableText(l10n.noMatchingModels))
                   : ListView.builder(
+                      controller: _scrollController,
                       itemCount: visible.length,
                       itemBuilder: (context, index) {
                         final model = visible[index];
-                        final selected = _sameModel(model, widget.selected);
+                        final selected = identical(model, selectedOption);
                         final variant = model.variant;
                         final providerLabel =
                             (model.providerLabel?.trim().isNotEmpty ?? false)
                             ? model.providerLabel!.trim()
                             : model.providerID;
-                        return ListTile(
+                        final tile = ListTile(
                           key: ValueKey(
                             'session-detail-model-option-'
                             '${model.providerID}/${model.modelID}/${variant ?? ''}',
@@ -555,6 +599,9 @@ class _ModelPickerSheetState extends State<_ModelPickerSheet> {
                           ),
                           onTap: () => Navigator.of(context).pop(model),
                         );
+                        return selected
+                            ? KeyedSubtree(key: _selectedRowKey, child: tile)
+                            : tile;
                       },
                     ),
             ),
@@ -712,6 +759,9 @@ String _permissionModeCategoryLabel(
   _ => l10n.sessionPermissionModeCustom,
 };
 
+/// The entry for [selected]: its exact identity, else the first alias that runs
+/// it today. A running Claude session reports `claude-opus-5-6` while the
+/// catalog lists that model as `opus`.
 ModelOption? _findModelOption(
   List<ModelOption> models,
   SessionCurrentModel? selected,
@@ -724,8 +774,22 @@ ModelOption? _findModelOption(
       return model;
     }
   }
+  for (final model in models) {
+    if (_runsModel(model, selected)) {
+      return model;
+    }
+  }
   return null;
 }
+
+/// Whether [model] is [selected], by its own id or by the id it runs today.
+bool _runsModel(ModelOption model, SessionCurrentModel? selected) =>
+    _sameModel(model, selected) ||
+    (selected != null &&
+        model.resolvedModelID != null &&
+        model.providerID == selected.providerID &&
+        model.resolvedModelID == selected.modelID &&
+        (model.variant ?? '') == (selected.variant ?? ''));
 
 bool _sameModel(ModelOption model, SessionCurrentModel? selected) =>
     selected != null &&

@@ -59,6 +59,7 @@ void main() {
         'description': 'Fast model',
         'variant': 'default',
         'contextWindow': 200000,
+        'resolvedModelID': 'claude-sonnet-4-6-20260101',
       };
 
       final model = ModelOption.fromJson(json);
@@ -68,6 +69,7 @@ void main() {
       expect(model.description, 'Fast model');
       expect(model.variant, 'default');
       expect(model.contextWindow, 200000);
+      expect(model.resolvedModelID, 'claude-sonnet-4-6-20260101');
     });
 
     test('fromJson handles null optional fields', () {
@@ -84,6 +86,7 @@ void main() {
       expect(model.description, isNull);
       expect(model.reasoningEfforts, isNull);
       expect(model.contextWindow, isNull);
+      expect(model.resolvedModelID, isNull);
     });
 
     test('fromJson parses reasoningEfforts', () {
