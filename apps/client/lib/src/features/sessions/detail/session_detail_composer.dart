@@ -467,7 +467,7 @@ class _ModelPickerSheet extends StatefulWidget {
 
 class _ModelPickerSheetState extends State<_ModelPickerSheet> {
   late final TextEditingController _filterController;
-  final _scrollController = ScrollController();
+  final ScrollController _scrollController = ScrollController();
   final _selectedRowKey = GlobalKey();
   String _lastFilter = '';
 
