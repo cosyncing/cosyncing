@@ -5,33 +5,45 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-0.13.1 follows up on the several-servers release. Most of it is in the app, so
-update the app on each device. Update the Server with `cosy update` as well:
-the web client ships with it, and it has one usage fix of its own. For desktops
-placed by the all-in-one installer, `cosy update` updates the app too.
+0.14.0 changes both the app and the Server. Update the app on each device, and
+update the Server with `cosy update`. The web client ships with the Server and
+always matches it. For desktops placed by the all-in-one installer,
+`cosy update` updates the app too.
 
 The broker contract revision stays at 35, the minimum accepted client revision
-stays at 17, and Bun stays at 1.4.3, so a 0.13.0 app or Server works with
-either side of 0.13.1.
+stays at 17, and Bun stays at 1.4.3, so a 0.13 app or Server works with either
+side of 0.14.0.
 
-## What's changed in 0.13.1
+If you paired with `cosy pair --broker-url` before this update, pair with that
+address once more after updating both sides. The app can then recognize it as
+the same server.
 
-- **Overview totals across time zones.** All servers no longer leaves out a
-  server in another time zone, which could leave only dashes. Each server
-  counts its own calendar day.
-- **Unsent files stay.** Files attached to an unsent prompt are still in the
-  composer when you close and reopen the session or switch servers. Restarting
-  the app still clears them.
-- **Simpler server list.** Settings → Servers shows one line per server. Open a
-  server to use it, rename it, manage its addresses, update it or delete it.
-- **All servers** leaves out servers that can't be reached, in the sidebar and
-  in Overview. Search and filters there now match **This server**.
-- **More room.** The server name no longer takes a line above the transcript,
-  and Overview's server switch is a compact control at the top of the page.
-- **Tokdash recap.** The Server's owner can open that machine's 2026 recap from
-  Usage overview once `COSYNCING_TOKDASH_WEB_URL` is set on the Server.
+## What's changed in 0.14.0
 
-For the full list, see the [0.13.1 changelog](../CHANGELOG.md#0131--2026-12-22).
+- **One entry per server.** Installing again or pairing a device again no longer
+  adds another copy of a server you already saved. Existing copies are joined,
+  keeping the name, icon, drafts and open sessions.
+- **Status at a glance.** Working sessions show moving dots and sessions that
+  need you show a question mark, in the session list, on tabs and in Overview.
+  Long session and project names scroll while you point at or hold them.
+- **Easier-to-read replies.** Task lists show checkboxes, nested lists are
+  indented, links match the text size, and Chinese, Japanese and Korean text
+  uses one font.
+- **Clearer notifications.** The page is more compact and opens the session or
+  page a row is about. Low quota notices say which limit and when it resets.
+  You can be told when a day passes 200M, 500M or 1B tokens.
+- **Answer from the keyboard.** On a question, 1–9 picks an option and Enter
+  sends the answer.
+- **Notices close by themselves.** Notices with a button, such as "Tabs closed",
+  no longer stay at the bottom of the screen.
+- **Readable token counts.** Server details and the Usage report show 1.2B
+  instead of every digit.
+- **One theme.** The theme picker is gone. The app uses Flat White Minimalist,
+  and you still choose System, Light or Dark.
+- **Ctrl/Cmd+K** no longer searches sessions. Use `/` or Ctrl/Cmd+F
+  (Ctrl+Alt+F or Cmd+Option+F on the web).
+
+For the full list, see the [0.14.0 changelog](../CHANGELOG.md#0140--2026-12-25).
 
 ## Downloads
 

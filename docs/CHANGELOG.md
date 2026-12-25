@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.14.0 — 2026-12-25
+
 ### Added
 
 - Notifications for days that pass 200M, 500M or 1B tokens, while quota warnings
