@@ -60,6 +60,8 @@ class ModelOption {
     this.description,
     this.reasoningEfforts,
     this.defaultReasoningEffort,
+    this.serviceTiers,
+    this.defaultServiceTier,
     this.contextWindow,
   });
 
@@ -80,6 +82,13 @@ class ModelOption {
   /// Available reasoning effort levels for this model.
   final List<ReasoningEffort>? reasoningEfforts;
   final String? defaultReasoningEffort;
+
+  /// Faster speeds the agent's catalog offers for this model. Standard speed is
+  /// not listed; it is always available as `default`.
+  final List<ServiceTier>? serviceTiers;
+
+  /// The speed the catalog gives this model when a session states none.
+  final String? defaultServiceTier;
 
   /// The model's context window in tokens, as the agent's own catalog states
   /// it. Absent when the agent states none; the client keeps no model table.
@@ -105,6 +114,25 @@ class ReasoningEffort {
   final String? description;
 
   Map<String, dynamic> toJson() => _$ReasoningEffortToJson(this);
+}
+
+/// A faster speed a model offers, in the agent's own words.
+@JsonSerializable()
+class ServiceTier {
+  const ServiceTier({
+    required this.id,
+    required this.label,
+    this.description,
+  });
+
+  factory ServiceTier.fromJson(Map<String, dynamic> json) =>
+      _$ServiceTierFromJson(json);
+
+  final String id;
+  final String label;
+  final String? description;
+
+  Map<String, dynamic> toJson() => _$ServiceTierToJson(this);
 }
 
 /// An agent/mode option available for the session.

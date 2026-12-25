@@ -11,6 +11,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- Choose a Codex session's speed, such as Fast, under the reasoning effort or
+  when starting a session. The speeds and what they cost come from Codex, and a
+  mark on the model button shows when a faster one is on. The choice applies to
+  that session only and does not change your Codex settings.
+
 ### Fixed
 
 - The model picker marks the model a Claude session is running, and the model

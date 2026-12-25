@@ -11,6 +11,7 @@ class _ChatPanel extends ConsumerWidget {
     required this.models,
     required this.modes,
     required this.effectiveModel,
+    required this.effectiveServiceTier,
     required this.selectedPermissionMode,
     required this.selectedCommand,
     required this.isConnected,
@@ -44,6 +45,7 @@ class _ChatPanel extends ConsumerWidget {
     required this.onAttach,
     required this.onForkFromMessage,
     required this.onModelAndEffortSelected,
+    required this.onServiceTierSelected,
     required this.onPermissionModeSelected,
     super.key,
   });
@@ -60,6 +62,7 @@ class _ChatPanel extends ConsumerWidget {
   final List<ModelOption> models;
   final List<ModeOption> modes;
   final SessionCurrentModel? effectiveModel;
+  final String? effectiveServiceTier;
   final String? selectedPermissionMode;
   final SlashCommand? selectedCommand;
   final TextEditingController commandArgsController;
@@ -97,6 +100,7 @@ class _ChatPanel extends ConsumerWidget {
   final ValueChanged<String> onForkFromMessage;
   final void Function(ModelOption model, String? effort)
   onModelAndEffortSelected;
+  final ValueChanged<String> onServiceTierSelected;
   final ValueChanged<ModeOption> onPermissionModeSelected;
 
   /// The transcript's theme: body text at the reader's chosen size (see
@@ -324,6 +328,7 @@ class _ChatPanel extends ConsumerWidget {
             agents: state.agents,
             modes: modes,
             effectiveModel: effectiveModel,
+            effectiveServiceTier: effectiveServiceTier,
             currentAgent: state.sessionInfo?.currentAgent,
             selectedPermissionMode: selectedPermissionMode,
             legacyModel: state.sessionInfo?.model,
@@ -332,6 +337,7 @@ class _ChatPanel extends ConsumerWidget {
                 SessionDetailFreshnessPresentation.fromState(state).freshness !=
                 SessionFreshness.current,
             onModelAndEffortSelected: onModelAndEffortSelected,
+            onServiceTierSelected: onServiceTierSelected,
             onAgentSelected: (agent) =>
                 unawaited(controller.setAgent(agent.name)),
             onPermissionModeSelected: onPermissionModeSelected,

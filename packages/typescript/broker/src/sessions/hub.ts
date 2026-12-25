@@ -363,6 +363,7 @@ const SESSION_OPTIONAL_KEYS = [
   'currentModel',
   'currentAgent',
   'currentMode',
+  'currentServiceTier',
   'createdAt',
   'updatedAt',
   'terminalSyncHint',
@@ -440,6 +441,7 @@ const SESSION_INFO_PATCH_KEYS = new Set([
   'currentModel',
   'currentAgent',
   'currentMode',
+  'currentServiceTier',
   'updatedAt',
   'terminalSyncHint',
   'control',
@@ -532,7 +534,7 @@ export function applySessionInfoPatch(target: SessionInfo, value: unknown): bool
         ? ['working', 'needs-input', 'idle'].includes(String(inner))
         : key === 'attachMode'
           ? ['live', 'resume', 'observe'].includes(String(inner))
-          : ['liveUuid', 'model', 'currentAgent', 'currentMode'].includes(key)
+          : ['liveUuid', 'model', 'currentAgent', 'currentMode', 'currentServiceTier'].includes(key)
             ? optionalString(inner)
             : key === 'updatedAt'
               ? inner === undefined || (typeof inner === 'number' && Number.isFinite(inner))

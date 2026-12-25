@@ -89,6 +89,7 @@ export function overlayAuthoritativeOwner(target: SessionInfo, owner: LiveOverla
     if (owner.info.currentModel) target.currentModel = owner.info.currentModel;
     if (owner.info.currentAgent) target.currentAgent = owner.info.currentAgent;
     if (owner.info.currentMode) target.currentMode = owner.info.currentMode;
+    if (owner.info.currentServiceTier) target.currentServiceTier = owner.info.currentServiceTier;
     if (owner.info.terminalSyncHint) target.terminalSyncHint = owner.info.terminalSyncHint;
   }
   target.status = owner.status;

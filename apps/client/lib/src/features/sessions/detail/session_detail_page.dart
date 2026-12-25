@@ -65,6 +65,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_visibility_action.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
+import 'package:cosyncing_client/src/features/sessions/requests/service_tier_selection.dart';
 import 'package:cosyncing_client/src/features/sessions/requests/session_command_args_codec.dart';
 import 'package:cosyncing_client/src/features/sessions/requests/session_request_action_helpers.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
@@ -243,6 +244,10 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   Map<String, dynamic>? _parsedCommandArgs;
   SessionCurrentModel? _selectedModelOverride;
   String? _selectedPermissionModeOverride;
+
+  /// A speed picked here that the session does not report yet. Held apart from
+  /// the model so it is never stored as a model preference.
+  String? _selectedServiceTierOverride;
   SessionModelPreferenceKey? _modelPreferenceKey;
   SessionCurrentModel? _persistedModelCandidate;
   bool _modelPreferenceLoadScheduled = false;
@@ -288,6 +293,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     debugLabel: 'session-detail-status-flight-target',
   );
   String? _lastAuthoritativePermissionMode;
+  String? _lastAuthoritativeServiceTier;
   bool _permissionModeObserved = false;
   bool _permissionModeReconcileScheduled = false;
 
@@ -1045,7 +1051,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
 
     final parsed = parseSessionCommandArgs(
       _commandArgsController.text,
-      hasModelOverride: _selectedModelOverride != null,
+      hasModelOverride: _outgoingModel() != null,
     );
     setState(() {
       _commandArgsError = parsed.error;
@@ -1065,7 +1071,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     _setCommandArgsText(prettyArgs);
     final parsed = parseSessionCommandArgs(
       prettyArgs,
-      hasModelOverride: _selectedModelOverride != null,
+      hasModelOverride: _outgoingModel() != null,
     );
     _commandArgsError = parsed.error;
     _parsedCommandArgs = parsed.args;
@@ -1124,7 +1130,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     setState(() => _isSendingPrompt = true);
     final success = await controller.sendPrompt(
       trimmedPrompt,
-      model: _selectedModelOverride,
+      model: _outgoingModel(),
       // The same selection slash commands already carry. It is null whenever
       // the pick equals the session's authoritative mode, so an ordinary
       // prompt never re-asserts a mode — which would quietly outrank one the
@@ -1278,7 +1284,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     final success = await controller.sendCommand(
       selectedCommand.name,
       args: argsToSend,
-      model: _selectedModelOverride,
+      model: _outgoingModel(),
       permissionMode: _selectedPermissionModeOverride,
     );
     if (!mounted) {
@@ -1633,6 +1639,61 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
       _parsedCommandArgs = parsedArgs.args;
     });
     _persistModelSelection(selected);
+  }
+
+  void _selectServiceTier(String tier) {
+    if (!mounted) return;
+    final authoritative = _sessionState.sessionInfo?.currentServiceTier;
+    setState(() {
+      _lastAuthoritativeServiceTier = authoritative;
+      _selectedServiceTierOverride = tier == authoritative ? null : tier;
+    });
+  }
+
+  /// The model selection a prompt carries: the picked model, plus a picked
+  /// speed its catalog entry offers. A speed alone names the running model.
+  SessionCurrentModel? _outgoingModel() {
+    final picked = _selectedModelOverride;
+    final tier = _selectedServiceTierOverride;
+    if (tier == null) return picked;
+    final state = _sessionState;
+    final running = state.sessionInfo?.currentModel;
+    final option = _findModelOption(state.models, picked ?? running);
+    if (option == null || !offersServiceTier(option, tier)) return picked;
+    final effort = running?.reasoningEffort;
+    return selectionWithServiceTier(
+      picked ??
+          SessionCurrentModel(
+            providerID: option.providerID,
+            modelID: option.modelID,
+            variant: option.variant,
+            reasoningEffort:
+                option.reasoningEfforts?.any((it) => it.effort == effort) ??
+                    false
+                ? effort
+                : null,
+          ),
+      tier,
+    );
+  }
+
+  /// Drops the picked speed once the session reports a change: either the pick
+  /// took effect, or a synced terminal changed the speed after it.
+  void _scheduleServiceTierReconciliation(String? authoritative) {
+    if (_selectedServiceTierOverride == null) {
+      _lastAuthoritativeServiceTier = authoritative;
+      return;
+    }
+    if (authoritative == _lastAuthoritativeServiceTier) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final latest = _sessionState.sessionInfo?.currentServiceTier;
+      if (latest == _lastAuthoritativeServiceTier) return;
+      setState(() {
+        _lastAuthoritativeServiceTier = latest;
+        _selectedServiceTierOverride = null;
+      });
+    });
   }
 
   void _selectPermissionMode(ModeOption mode) {
@@ -2589,6 +2650,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
         hasActiveBrokerClient &&
         (state.agentActions?.canRenameDisplay ?? false);
     _schedulePermissionModeReconciliation(state.sessionInfo?.currentMode);
+    _scheduleServiceTierReconciliation(state.sessionInfo?.currentServiceTier);
 
     // U3: the strip shows the title this client already knows from the first
     // frame — the tab, the roster row just tapped, or the N3 snapshot — and a
@@ -2878,6 +2940,9 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                               models: models,
                               modes: state.modes,
                               effectiveModel: effectiveModel,
+                              effectiveServiceTier:
+                                  _selectedServiceTierOverride ??
+                                  state.sessionInfo?.currentServiceTier,
                               selectedPermissionMode:
                                   _selectedPermissionModeOverride ??
                                   state.sessionInfo?.currentMode,
@@ -2885,7 +2950,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                               isConnected: isConnected,
                               hasActiveBrokerClient: hasActiveBrokerClient,
                               commandArgsController: _commandArgsController,
-                              hasModelOverride: _selectedModelOverride != null,
+                              hasModelOverride: _outgoingModel() != null,
                               isSendingPrompt: _isSendingPrompt,
                               isPickingAttachments: _isPickingAttachments,
                               isAttachmentIntakeBusy:
@@ -2923,6 +2988,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                               onForkFromMessage: (messageId) =>
                                   unawaited(_forkSession(messageId: messageId)),
                               onModelAndEffortSelected: _selectModelAndEffort,
+                              onServiceTierSelected: _selectServiceTier,
                               onPermissionModeSelected: _selectPermissionMode,
                             ),
                           ),

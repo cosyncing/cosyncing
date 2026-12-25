@@ -17,6 +17,7 @@ import 'package:cosyncing_client/src/features/sessions/list/new_session_launch_c
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_model_preference_store.dart';
+import 'package:cosyncing_client/src/features/sessions/requests/service_tier_selection.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -102,6 +103,10 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
   late DateTime _at;
   String? _selectedTool;
   SessionCurrentModel? _selectedModel;
+
+  /// Speed for this session only: never saved with the model default. Null
+  /// leaves the speed to the agent's own setting.
+  String? _selectedServiceTier;
   String? _selectedModelLabel;
   String? _selectedPermissionMode;
   _NewSessionIssue? _localIssue;
@@ -165,6 +170,7 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
     setState(() {
       _selectedTool = tool;
       _selectedModel = null;
+      _selectedServiceTier = null;
       _selectedModelLabel = null;
       _selectedPermissionMode = null;
       _localIssue = null;
@@ -363,6 +369,10 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
         selectedOption,
         preferredEffort: selectedModel.reasoningEffort,
       );
+      final tier = _selectedServiceTier;
+      if (tier != null && offersServiceTier(selectedOption, tier)) {
+        selectedModel = selectionWithServiceTier(selectedModel, tier);
+      }
     }
     if (!_start.isScheduled && selectedPermissionMode != null) {
       final modeIsFresh =
@@ -485,6 +495,7 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
         setState(() {
           _selectedTool = null;
           _selectedModel = null;
+          _selectedServiceTier = null;
           _selectedModelLabel = null;
           _selectedPermissionMode = null;
           _declinedDefaultTools.clear();
@@ -544,6 +555,15 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
             selectedModelOption,
             preferred: _selectedModel?.reasoningEffort,
           );
+    final serviceTiers =
+        selectedModelOption?.serviceTiers ?? const <ServiceTier>[];
+    final pickedTier = _selectedServiceTier;
+    final selectedServiceTier =
+        selectedModelOption != null &&
+            pickedTier != null &&
+            offersServiceTier(selectedModelOption, pickedTier)
+        ? pickedTier
+        : '';
     final projectLabel = widget.projectName?.trim();
     final projectContextLabel = projectLabel == null || projectLabel.isEmpty
         ? l10n.newSessionProjectFallback
@@ -780,6 +800,45 @@ class _NewSessionSheetState extends ConsumerState<_NewSessionSheet> {
                             effort: value,
                           );
                         },
+                ),
+              ),
+            ],
+            if (serviceTiers.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              KeyedSubtree(
+                key: const Key('new-session-speed'),
+                child: AdaptivePickerFormField<String>(
+                  key: ValueKey('new-session-speed-$selectedModelKey'),
+                  initialValue: selectedServiceTier,
+                  decoration: InputDecoration(labelText: l10n.speed),
+                  items: [
+                    DropdownMenuItem(
+                      value: '',
+                      child: Text(l10n.speedAgentDefault),
+                    ),
+                    DropdownMenuItem(
+                      value: standardServiceTier,
+                      child: Text(l10n.speedStandard),
+                    ),
+                    for (final tier in serviceTiers)
+                      DropdownMenuItem(
+                        value: tier.id,
+                        child: Text(
+                          tier.description == null
+                              ? tier.label
+                              : l10n.speedDescription(
+                                  tier.label,
+                                  tier.description!,
+                                ),
+                        ),
+                      ),
+                  ],
+                  onChanged: busy
+                      ? null
+                      : (value) => setState(
+                          () => _selectedServiceTier =
+                              value == null || value.isEmpty ? null : value,
+                        ),
                 ),
               ),
             ],

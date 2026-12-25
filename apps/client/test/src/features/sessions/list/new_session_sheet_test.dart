@@ -277,6 +277,61 @@ void main() {
     expect(saved?.reasoningEffort, 'high');
   });
 
+  testWidgets('a speed reaches create but is not kept as the model default', (
+    tester,
+  ) async {
+    final store = _InMemoryModelPreferenceStore();
+    final fake = _FakeBrokerClient(
+      agents: const [_AgentFixture('codex', 'Codex')],
+      catalogs: const {
+        'codex': [
+          ModelOption(
+            providerID: 'openai',
+            modelID: 'gpt-6-sol',
+            label: 'GPT-6 Sol',
+            serviceTiers: [
+              ServiceTier(
+                id: 'priority',
+                label: 'Fast',
+                description: '1.5x speed',
+              ),
+            ],
+          ),
+        ],
+      },
+    );
+    await tester.pumpWidget(_host(fake, modelPreferenceStore: store));
+    await tester.tap(find.byKey(const Key('open-project-new')));
+    await tester.pumpAndSettle();
+
+    final speed = find.byKey(const Key('new-session-speed'));
+    expect(speed, findsNothing);
+    await tester.tap(find.text(en.newSessionModelDefault));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('GPT-6 Sol').last);
+    await tester.pumpAndSettle();
+
+    // Nothing is chosen for the user: Codex's own setting decides.
+    expect(find.text(en.speedAgentDefault), findsOneWidget);
+    await tester.ensureVisible(speed);
+    await tester.tap(speed);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fast: 1.5x speed').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('new-session-submit')));
+    await tester.tap(find.byKey(const Key('new-session-submit')));
+    await tester.pumpAndSettle();
+
+    expect(fake.createdModel?.modelID, 'gpt-6-sol');
+    expect(fake.createdModel?.serviceTier, 'priority');
+    final saved = await store.loadToolDefault(
+      brokerProfileId: _localSourceKey(),
+      tool: 'codex',
+    );
+    expect(saved?.modelID, 'gpt-6-sol');
+    expect(saved?.serviceTier, isNull);
+  });
+
   testWidgets('prefill in flight across a tool switch is discarded', (
     tester,
   ) async {

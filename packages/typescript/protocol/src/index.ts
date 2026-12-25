@@ -486,7 +486,7 @@ export interface PromptInput {
    *  agent receives them in the SAME turn as the user's text (multi-file + file+prompt). */
   files?: FileInput[];
   /** Optional per-prompt model override (provider + model id). */
-  model?: { providerID: string; modelID: string; reasoningEffort?: string; variant?: string };
+  model?: ModelSelection;
   /** Optional per-prompt agent/mode override (e.g. 'build' | 'plan'). */
   agent?: string;
   /** Optional per-prompt permission/approval mode (capability-driven; Claude:
@@ -508,6 +508,10 @@ export interface ModelSelection {
   modelID: string;
   reasoningEffort?: string;
   variant?: string;
+  /** A speed the catalog entry lists in {@link ModelOption.serviceTiers}, or `default` for standard
+   *  speed. Omitted keeps the session's speed. Sent only when the entry lists speeds, so a broker
+   *  that predates the field never receives it. */
+  serviceTier?: string;
 }
 
 /**
@@ -752,6 +756,11 @@ export interface ModelOption {
   description?: string;
   reasoningEfforts?: { effort: string; label: string; description?: string }[];
   defaultReasoningEffort?: string;
+  /** Faster speeds the agent's own catalog offers for this model, in its order. Standard speed is
+   *  not listed: it is always available as `default`. Absent when the model offers none. */
+  serviceTiers?: { id: string; label: string; description?: string }[];
+  /** The speed the catalog gives this model when a session states none; absent means standard. */
+  defaultServiceTier?: string;
   /**
    * The model's context window in tokens, exactly as the agent's own catalog or runtime states it
    * for this provider/model pair. Absent whenever the agent states none: it is never filled from a
@@ -3032,6 +3041,9 @@ export interface SessionInfo {
   currentAgent?: string;
   /** Current permission mode, for preselecting the mode picker. */
   currentMode?: string;
+  /** Speed the session runs at: an id from {@link ModelOption.serviceTiers}, or `default` for
+   *  standard. Absent when the agent reports none. */
+  currentServiceTier?: string;
   createdAt?: number;
   updatedAt?: number;
   /**
@@ -3056,7 +3068,7 @@ const SESSION_INFO_KEYS = new Set([
   'titlePending',
   'id', 'lineageId', 'liveUuid', 'tool', 'machine', 'title', 'slug', 'cwd',
   'projectName', 'origin', 'parentThreadId', 'nativeId', 'status', 'launchSurface',
-  'attachMode', 'model', 'currentModel', 'currentAgent', 'currentMode', 'createdAt',
+  'attachMode', 'model', 'currentModel', 'currentAgent', 'currentMode', 'currentServiceTier', 'createdAt',
   'updatedAt', 'terminalSyncHint', 'control', 'sessionOwner',
   'appHidden', 'appHiddenByAncestor', 'appVisibilityRevision',
 ]);
@@ -3153,7 +3165,7 @@ export function decodeSessionInfo(value: unknown): SessionInfo | undefined {
   if (value.titlePending !== undefined && typeof value.titlePending !== 'boolean') return undefined;
   for (const key of [
     'lineageId', 'liveUuid', 'machine', 'slug', 'cwd', 'projectName', 'parentThreadId',
-    'nativeId', 'model', 'currentAgent', 'currentMode',
+    'nativeId', 'model', 'currentAgent', 'currentMode', 'currentServiceTier',
   ]) if (!optionalSessionString(value[key])) return undefined;
   if (value.origin !== undefined && !['subagent', 'exec', 'vscode'].includes(String(value.origin))) return undefined;
   if (value.launchSurface !== undefined && !['app', 'terminal', 'ide', 'unknown'].includes(String(value.launchSurface))) return undefined;

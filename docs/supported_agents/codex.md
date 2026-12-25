@@ -92,6 +92,17 @@ was created in.
 The shorthand runs on the shared daemon, so the merged base catalog in
 [Third-party models](#third-party-models-codex-profiles) decides its reviewer.
 
+## Speed
+
+Where Codex's catalog lists a faster speed for a model, such as Fast, you can
+choose it under **Reasoning effort** in the composer's model menu, or in the
+**Speed** field when you start a session. The names and descriptions, including
+any extra usage, come from Codex. A model with no faster speed shows no choice.
+
+The choice applies to that session from its next turn and stays until you change
+it, in cosyncing or with `/fast` in a synced terminal. It is not remembered for
+new sessions, and cosyncing does not change `config.toml`.
+
 ## Third-party models (Codex profiles)
 
 Use a profile to select a third-party provider and model. This setup also

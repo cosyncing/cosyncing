@@ -13,6 +13,7 @@ Map<String, dynamic> _modelSelectionJson(
   'modelID': model.modelID,
   if (model.variant != null) 'variant': model.variant,
   if (model.reasoningEffort != null) 'reasoningEffort': model.reasoningEffort,
+  if (model.serviceTier != null) 'serviceTier': model.serviceTier,
 };
 
 /// Schedule target kind.

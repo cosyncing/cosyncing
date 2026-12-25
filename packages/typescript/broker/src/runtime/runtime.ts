@@ -307,6 +307,7 @@ import {
   ClientMessagePolicyError,
   validatePlanActionRequest,
   validateRequestedAgent,
+  modelOffersServiceTier,
   validateRequestedModel,
   validateRequestedPermissionMode,
 } from '../sessions/client-message-policy.ts';
@@ -1833,10 +1834,12 @@ async function deliverScheduledSend(schedule: ScheduleRecord): Promise<ScheduleD
 
 /** Does a session that reports `current` already run on `selection`? An effort the session does not
  *  report is not evidence that it runs on the chosen one. */
-function sessionRunsOnModel(current: SessionInfo['currentModel'], selection: ModelSelection): boolean {
+function sessionRunsOnModel(info: SessionInfo, selection: ModelSelection): boolean {
+  const current = info.currentModel;
   if (!current) return false;
   if (current.providerID !== selection.providerID || current.modelID !== selection.modelID) return false;
   if ((current.variant ?? undefined) !== (selection.variant ?? undefined)) return false;
+  if (selection.serviceTier !== undefined && info.currentServiceTier !== selection.serviceTier) return false;
   return selection.reasoningEffort === undefined || current.reasoningEffort === selection.reasoningEffort;
 }
 
@@ -1877,7 +1880,7 @@ async function sendScheduledPrompt(
       lastError = new Error(mc.conn.info.control?.drive.reason || 'this session cannot accept remote prompts right now');
       continue;
     }
-    const promptModel = model && !sessionRunsOnModel(mc.conn.info.currentModel, model) ? model : undefined;
+    const promptModel = model && !sessionRunsOnModel(mc.conn.info, model) ? model : undefined;
     try {
       await mc.conn.sendPrompt({ text, ...(promptModel ? { model: promptModel } : {}) });
     } catch (err) {
@@ -2404,7 +2407,8 @@ function normalizeModelSelection(value: unknown): ModelSelection | undefined {
     modelID.length > 256 ||
     (typeof raw.variant === 'string' && raw.variant.length > 256) ||
     (typeof raw.reasoningEffort === 'string' &&
-      raw.reasoningEffort.length > 64)
+      raw.reasoningEffort.length > 64) ||
+    (typeof raw.serviceTier === 'string' && raw.serviceTier.length > 64)
   ) {
     throw new Error('model identity is too long');
   }
@@ -2416,11 +2420,16 @@ function normalizeModelSelection(value: unknown): ModelSelection | undefined {
     typeof raw.reasoningEffort === 'string' && raw.reasoningEffort.trim()
       ? raw.reasoningEffort.trim()
       : undefined;
+  const serviceTier =
+    typeof raw.serviceTier === 'string' && raw.serviceTier.trim()
+      ? raw.serviceTier.trim()
+      : undefined;
   return {
     providerID,
     modelID,
     ...(variant ? { variant } : {}),
     ...(reasoningEffort ? { reasoningEffort } : {}),
+    ...(serviceTier ? { serviceTier } : {}),
   };
 }
 
@@ -2483,7 +2492,7 @@ function modelSelectionSupported(
       candidate.modelID === selection.modelID &&
       candidate.variant === selection.variant,
   );
-  if (!option) return false;
+  if (!option || !modelOffersServiceTier(option, selection.serviceTier)) return false;
   if (!selection.reasoningEffort) return true;
   return (
     option.reasoningEfforts?.some(

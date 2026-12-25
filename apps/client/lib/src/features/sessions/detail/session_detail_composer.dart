@@ -31,12 +31,14 @@ class _ComposerBottomBar extends StatelessWidget {
     required this.agents,
     required this.modes,
     required this.effectiveModel,
+    required this.effectiveServiceTier,
     required this.currentAgent,
     required this.selectedPermissionMode,
     required this.legacyModel,
     required this.leading,
     required this.actions,
     required this.onModelAndEffortSelected,
+    required this.onServiceTierSelected,
     required this.onAgentSelected,
     required this.onPermissionModeSelected,
     required this.onReattach,
@@ -55,6 +57,9 @@ class _ComposerBottomBar extends StatelessWidget {
   final List<ModeOption> modes;
   final SessionCurrentModel? effectiveModel;
 
+  /// Speed the next prompt runs at, as picked or as the session reports it.
+  final String? effectiveServiceTier;
+
   /// Broker-reported active agent/mode name for the mode control's label.
   final String? currentAgent;
   final String? selectedPermissionMode;
@@ -65,6 +70,7 @@ class _ComposerBottomBar extends StatelessWidget {
 
   final void Function(ModelOption model, String? effort)
   onModelAndEffortSelected;
+  final ValueChanged<String> onServiceTierSelected;
 
   /// Asks the broker to switch the live session's agent/mode.
   final ValueChanged<AgentOption> onAgentSelected;
@@ -100,9 +106,17 @@ class _ComposerBottomBar extends StatelessWidget {
       return;
     }
     final efforts = selectedModel.reasoningEfforts ?? const <ReasoningEffort>[];
+    final isCurrent = identical(
+      selectedModel,
+      _findModelOption(models, effectiveModel),
+    );
+    // A speed applies at once, while the sheet stays open. On a model that is
+    // not selected yet it selects the model first, at the effort shown.
+    var applied = isCurrent;
     if (efforts.isEmpty) {
       onModelAndEffortSelected(selectedModel, null);
-      return;
+      if (selectedModel.serviceTiers?.isEmpty ?? true) return;
+      applied = true;
     }
     final selectedEffort = await showModalBottomSheet<String>(
       context: context,
@@ -112,13 +126,16 @@ class _ComposerBottomBar extends StatelessWidget {
         heightFactor: 0.72,
         child: _EffortPickerSheet(
           efforts: efforts,
-          selected:
-              identical(
-                selectedModel,
-                _findModelOption(models, effectiveModel),
-              )
+          selected: isCurrent
               ? effectiveModel?.reasoningEffort
               : selectedModel.defaultReasoningEffort,
+          serviceTiers: selectedModel.serviceTiers ?? const [],
+          serviceTier: resolveServiceTier(selectedModel, effectiveServiceTier),
+          onServiceTierSelected: (tier) {
+            if (!applied) onModelAndEffortSelected(selectedModel, null);
+            applied = true;
+            onServiceTierSelected(tier);
+          },
           showBack: true,
         ),
       ),
@@ -178,11 +195,24 @@ class _ComposerBottomBar extends StatelessWidget {
         .firstOrNull;
     final showModel =
         models.isNotEmpty || effectiveModel != null || legacyModel != null;
-    final modelTooltip = _modelTooltip(
+    final tier = option == null
+        ? effectiveServiceTier
+        : resolveServiceTier(option, effectiveServiceTier);
+    final fastTierLabel = tier == null || tier == standardServiceTier
+        ? null
+        : option?.serviceTiers
+                  ?.where((item) => item.id == tier)
+                  .firstOrNull
+                  ?.label ??
+              tier;
+    final baseTooltip = _modelTooltip(
       l10n,
       rawModelID,
       effortLabel ?? effortValue,
     );
+    final modelTooltip = fastTierLabel == null
+        ? baseTooltip
+        : l10n.sessionComposerModelTooltipWithSpeed(baseTooltip, fastTierLabel);
     ModeOption? modeOption;
     for (final mode in modes) {
       if (mode.value == selectedPermissionMode) {
@@ -248,6 +278,7 @@ class _ComposerBottomBar extends StatelessWidget {
                           ? null
                           : effortLabel,
                       tooltip: modelTooltip,
+                      badge: fastTierLabel == null ? null : Icons.speed,
                       touch: touch,
                       showIcon: !collapsed,
                       onPressed: enabled && models.isNotEmpty
@@ -338,6 +369,7 @@ class _ComposerPickerButton extends StatelessWidget {
     this.touch = false,
     this.showIcon = true,
     this.secondaryLabel,
+    this.badge,
     super.key,
   });
 
@@ -362,6 +394,9 @@ class _ComposerPickerButton extends StatelessWidget {
   final bool touch;
   final bool showIcon;
   final String? secondaryLabel;
+
+  /// Marks a state the tooltip names, after the labels.
+  final IconData? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -409,6 +444,15 @@ class _ComposerPickerButton extends StatelessWidget {
                       color: context.tokens.textTertiary,
                     ),
                   ),
+                ),
+              ],
+              if (badge != null) ...[
+                const SizedBox(width: 4),
+                Icon(
+                  badge,
+                  key: const Key('session-detail-model-speed-badge'),
+                  size: 14,
+                  color: context.tokens.accent,
                 ),
               ],
               // No chevron without a menu behind it. The arrow is the whole
@@ -616,11 +660,19 @@ class _EffortPickerSheet extends StatelessWidget {
   const _EffortPickerSheet({
     required this.efforts,
     required this.selected,
+    required this.serviceTiers,
+    required this.serviceTier,
+    required this.onServiceTierSelected,
     this.showBack = false,
   });
 
   final List<ReasoningEffort> efforts;
   final String? selected;
+
+  /// Faster speeds of the model; the speed control shows only with some.
+  final List<ServiceTier> serviceTiers;
+  final String serviceTier;
+  final ValueChanged<String> onServiceTierSelected;
   final bool showBack;
 
   @override
@@ -672,9 +724,79 @@ class _EffortPickerSheet extends StatelessWidget {
                 ],
               ),
             ),
+            if (serviceTiers.isNotEmpty) ...[
+              const Divider(height: 24),
+              _ServiceTierPicker(
+                tiers: serviceTiers,
+                initial: serviceTier,
+                onSelected: onServiceTierSelected,
+              ),
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Speed choice under the effort list. It names what each faster speed costs
+/// before it is chosen, and keeps its sheet open.
+class _ServiceTierPicker extends StatefulWidget {
+  const _ServiceTierPicker({
+    required this.tiers,
+    required this.initial,
+    required this.onSelected,
+  });
+
+  final List<ServiceTier> tiers;
+  final String initial;
+  final ValueChanged<String> onSelected;
+
+  @override
+  State<_ServiceTierPicker> createState() => _ServiceTierPickerState();
+}
+
+class _ServiceTierPickerState extends State<_ServiceTierPicker> {
+  late String _selected = widget.initial;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(l10n.speed, style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        SegmentedButton<String>(
+          key: const Key('session-detail-speed'),
+          expandedInsets: EdgeInsets.zero,
+          segments: [
+            ButtonSegment(
+              value: standardServiceTier,
+              label: Text(l10n.speedStandard),
+            ),
+            for (final tier in widget.tiers)
+              ButtonSegment(value: tier.id, label: Text(tier.label)),
+          ],
+          selected: {_selected},
+          onSelectionChanged: (selection) {
+            setState(() => _selected = selection.single);
+            widget.onSelected(selection.single);
+          },
+        ),
+        for (final tier in widget.tiers)
+          if (tier.description != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              l10n.speedDescription(tier.label, tier.description!),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: context.tokens.textSecondary,
+              ),
+            ),
+          ],
+      ],
     );
   }
 }
@@ -825,12 +947,14 @@ class _PromptComposer extends ConsumerStatefulWidget {
     required this.agents,
     required this.modes,
     required this.effectiveModel,
+    required this.effectiveServiceTier,
     required this.currentAgent,
     required this.selectedPermissionMode,
     required this.legacyModel,
     required this.telemetry,
     required this.telemetryLastKnown,
     required this.onModelAndEffortSelected,
+    required this.onServiceTierSelected,
     required this.onAgentSelected,
     required this.onPermissionModeSelected,
     required this.onReattach,
@@ -883,6 +1007,9 @@ class _PromptComposer extends ConsumerStatefulWidget {
   final List<AgentOption> agents;
   final List<ModeOption> modes;
   final SessionCurrentModel? effectiveModel;
+
+  /// Speed the next prompt runs at, as picked or as the session reports it.
+  final String? effectiveServiceTier;
   final String? currentAgent;
   final String? selectedPermissionMode;
   final String? legacyModel;
@@ -890,6 +1017,7 @@ class _PromptComposer extends ConsumerStatefulWidget {
   final bool telemetryLastKnown;
   final void Function(ModelOption model, String? effort)
   onModelAndEffortSelected;
+  final ValueChanged<String> onServiceTierSelected;
   final ValueChanged<AgentOption> onAgentSelected;
   final ValueChanged<ModeOption> onPermissionModeSelected;
   final VoidCallback onReattach;
@@ -1522,10 +1650,12 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
           agents: widget.agents,
           modes: widget.modes,
           effectiveModel: widget.effectiveModel,
+          effectiveServiceTier: widget.effectiveServiceTier,
           currentAgent: widget.currentAgent,
           selectedPermissionMode: widget.selectedPermissionMode,
           legacyModel: widget.legacyModel,
           onModelAndEffortSelected: widget.onModelAndEffortSelected,
+          onServiceTierSelected: widget.onServiceTierSelected,
           onAgentSelected: widget.onAgentSelected,
           onPermissionModeSelected: widget.onPermissionModeSelected,
           onReattach: widget.onReattach,

@@ -47,6 +47,10 @@ ModelOption _$ModelOptionFromJson(Map<String, dynamic> json) => ModelOption(
       ?.map((e) => ReasoningEffort.fromJson(e as Map<String, dynamic>))
       .toList(),
   defaultReasoningEffort: json['defaultReasoningEffort'] as String?,
+  serviceTiers: (json['serviceTiers'] as List<dynamic>?)
+      ?.map((e) => ServiceTier.fromJson(e as Map<String, dynamic>))
+      .toList(),
+  defaultServiceTier: json['defaultServiceTier'] as String?,
   contextWindow: (json['contextWindow'] as num?)?.toInt(),
 );
 
@@ -61,6 +65,8 @@ Map<String, dynamic> _$ModelOptionToJson(ModelOption instance) =>
       'description': instance.description,
       'reasoningEfforts': instance.reasoningEfforts,
       'defaultReasoningEffort': instance.defaultReasoningEffort,
+      'serviceTiers': instance.serviceTiers,
+      'defaultServiceTier': instance.defaultServiceTier,
       'contextWindow': instance.contextWindow,
     };
 
@@ -74,6 +80,19 @@ ReasoningEffort _$ReasoningEffortFromJson(Map<String, dynamic> json) =>
 Map<String, dynamic> _$ReasoningEffortToJson(ReasoningEffort instance) =>
     <String, dynamic>{
       'effort': instance.effort,
+      'label': instance.label,
+      'description': instance.description,
+    };
+
+ServiceTier _$ServiceTierFromJson(Map<String, dynamic> json) => ServiceTier(
+  id: json['id'] as String,
+  label: json['label'] as String,
+  description: json['description'] as String?,
+);
+
+Map<String, dynamic> _$ServiceTierToJson(ServiceTier instance) =>
+    <String, dynamic>{
+      'id': instance.id,
       'label': instance.label,
       'description': instance.description,
     };
