@@ -432,7 +432,9 @@ Windows takes one extra step inside that sequence, because the Scheduled Task do
 `%COSYNCING_HOME%\service\windows\versions\`. `upgrade` writes the new version root and points the
 service at it before restarting, so the broker the health check talks to is the build the swap
 installed. A candidate that fails the check is rolled back pointer and all, so the restored service is
-the previous build; an interrupted upgrade is undone the same way on the next run.
+the previous build; an interrupted upgrade is undone the same way on the next run. If a newer version
+was installed since, that version is kept instead. When the previous build can no longer be restored,
+`upgrade` changes nothing and asks for `cosy setup`; rerunning the installer repairs it too.
 
 That step did not exist in 0.5.1, so every upgrade from it rolls itself back and this page used to name
 installer-plus-`setup` as the only Windows update path. Nothing is broken when it does — the previous

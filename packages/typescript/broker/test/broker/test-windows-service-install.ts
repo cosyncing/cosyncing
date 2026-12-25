@@ -1329,6 +1329,10 @@ if (process.platform === 'win32') {
       && activation?.record.fromVersionKey === 'version-1'
       && activation?.record.toVersionKey === windowsServiceVersionKey(candidate),
     JSON.stringify(activation?.record));
+  let missingVersion = '';
+  try { versions!.resources('version-removed'); } catch (error) { missingVersion = (error as Error).message; }
+  check('a version whose root is gone is reported missing, not unsafe',
+    missingVersion === 'windows-service-environment-missing', missingVersion);
 
   const supersededRoot = windowsServiceInstallPaths(home, 'version-1').versionRoot;
   const candidateRoot = windowsServiceInstallPaths(home, activation!.record.toVersionKey).versionRoot;

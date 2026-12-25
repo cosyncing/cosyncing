@@ -919,6 +919,47 @@ Invoke-Download -Uri 'https://releases.example/probe' -OutFile '${seamOut}'
       && inspectOwnerOnlyDirectory(webRoot).status === 'ok',
     `${second.exitCode}: ${leftovers.join(',')} ${second.stderr.trim().slice(0, 200)}`);
 
+  // An interrupted `cosy update` leaves the application at a build neither receipt names. Its journal does,
+  // and reinstalling is the repair. Bytes nothing names are still somebody else's.
+  {
+    const applicationPath = join(installDir, 'cosyncing');
+    const receiptSha = sha256(readFileSync(applicationPath));
+    const interrupted = '// the build an interrupted update put back\n';
+    const writeOwned = (path: string, content: string): void => {
+      writeFileSync(path, content);
+      enforceOwnerOnlyFile(path);
+    };
+    const statePath = join(happy.home, 'install-state.json');
+    const journalPath = join(happy.home, 'upgrade-journal.json');
+    const writeUpdateJournal = (previousSha256: string): void => writeOwned(journalPath, JSON.stringify({
+      schemaVersion: 1, product: 'cosyncing', targetPath: applicationPath,
+      previousSha256, expectedSha256: 'c'.repeat(64),
+    }));
+    writeOwned(applicationPath, interrupted);
+    writeOwned(statePath, JSON.stringify({
+      schemaVersion: 1, product: 'cosyncing', setup: { status: 'committed' },
+      resources: [{ id: 'broker-binary', kind: 'binary', target: applicationPath,
+        ownership: { proof: 'package-hash', installedSha256: receiptSha } }],
+    }));
+    writeUpdateJournal('d'.repeat(64));
+    const unnamed = await install({
+      release: releaseDirectory, stage: 'unnamed application', home: happy.home, bun: currentBun,
+    });
+    check('an application neither the receipts nor an interrupted update names is still refused',
+      unnamed.exitCode !== 0 && /differs from its bootstrap ownership receipt/.test(unnamed.stderr)
+        && readFileSync(applicationPath, 'utf8') === interrupted,
+      `${unnamed.exitCode}: ${unnamed.stderr.trim().slice(0, 200)}`);
+    writeUpdateJournal(sha256(readFileSync(applicationPath)));
+    const repaired = await install({
+      release: releaseDirectory, stage: 'interrupted update', home: happy.home, bun: currentBun,
+    });
+    check('the installer repairs an application an interrupted update left behind',
+      repaired.exitCode === 0 && sha256(readFileSync(applicationPath)) === receiptSha,
+      `${repaired.exitCode}: ${repaired.stderr.trim().slice(0, 200)}`);
+    rmSync(statePath);
+    rmSync(journalPath);
+  }
+
   // The one window in which the operator's PREVIOUS web client exists only under a staging name. The
   // cleanup contract is that it goes back, never gets discarded — losing it would leave a host with no web
   // client at all. No filesystem trick makes the second rename fail on demand, so the failure is injected

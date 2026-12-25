@@ -1291,6 +1291,37 @@ esac
       && stateSurvived(adoptedHome),
     `${reinstalled.exitCode} | ${reinstalled.stdout.trim().split('\n').slice(-3).join(' | ')}`);
 
+  // An interrupted `cosy update` leaves the application at a build neither receipt names. Its journal does,
+  // and reinstalling is the repair. Bytes nothing names are still somebody else's.
+  {
+    const state = join(adoptedHome, '.cosyncing');
+    const receiptSha = sha256(readFileSync(adoptedBinary));
+    const interrupted = '// the build an interrupted update put back\n';
+    writeFileSync(adoptedBinary, interrupted, { mode: 0o755 });
+    writeFileSync(join(state, 'install-state.json'), JSON.stringify({
+      schemaVersion: 1, product: 'cosyncing', setup: { status: 'committed' },
+      resources: [{ id: 'broker-binary', kind: 'binary', target: adoptedBinary,
+        ownership: { proof: 'package-hash', installedSha256: receiptSha } }],
+    }), { mode: 0o600 });
+    const writeUpdateJournal = (previousSha256: string): void => writeFileSync(
+      join(state, 'upgrade-journal.json'),
+      JSON.stringify({ schemaVersion: 1, product: 'cosyncing', targetPath: adoptedBinary,
+        previousSha256, expectedSha256: 'c'.repeat(64) }),
+      { mode: 0o600 },
+    );
+    writeUpdateJournal('d'.repeat(64));
+    const unnamed = await installOver(adoptedHome, releaseDirectory);
+    check('an application neither the receipts nor an interrupted update names is still refused',
+      unnamed.exitCode !== 0 && unnamed.stderr.includes('differs from its bootstrap ownership receipt')
+        && readFileSync(adoptedBinary, 'utf8') === interrupted,
+      `${unnamed.exitCode} | ${unnamed.stderr.trim().slice(0, 200)}`);
+    writeUpdateJournal(sha256(Buffer.from(interrupted)));
+    const repaired = await installOver(adoptedHome, releaseDirectory);
+    check('the installer repairs an application an interrupted update left behind',
+      repaired.exitCode === 0 && sha256(readFileSync(adoptedBinary)) === receiptSha && stateSurvived(adoptedHome),
+      `${repaired.exitCode} | ${repaired.stderr.trim().slice(0, 200)}`);
+  }
+
   // ---- The all-in-one installer -----------------------------------------------------------------
   //
   // `runSupervised` execs through `setsid`, so this child is in a session of its own with no controlling
