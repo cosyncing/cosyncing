@@ -1526,6 +1526,8 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                 _openActions,
           },
           child: GestureDetector(
+            // It would announce a second, empty tap beside the header's own.
+            excludeFromSemantics: true,
             onSecondaryTapUp: (details) =>
                 _openActions(at: details.globalPosition),
             child: RosterSwipe(
@@ -1677,8 +1679,8 @@ class _SessionRow extends StatelessWidget {
                           waitDuration: const Duration(milliseconds: 600),
                           child: MarqueeText(
                             title,
-                            // 13dp between the body roles, matching the reviewed
-                            // roster density.
+                            // 13dp between the body roles, matching the
+                            // reviewed roster density.
                             style: theme.textTheme.bodySmall?.copyWith(
                               fontSize: 13,
                               color: selected || needsInput
@@ -1720,7 +1722,8 @@ class _SessionRow extends StatelessWidget {
                         ),
                       // The display status: a parent whose own turn has ended
                       // still reads Working while a subagent under it works.
-                      // Display only; Session Detail keeps the canonical status.
+                      // Display only; Session Detail keeps the canonical
+                      // status.
                       if (liveStatus &&
                           row.effectiveStatus != SessionStatus.idle) ...[
                         const SizedBox(width: 4),

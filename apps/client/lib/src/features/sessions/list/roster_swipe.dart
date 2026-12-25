@@ -7,8 +7,8 @@ import 'package:flutter/material.dart';
 /// Runs an action when a roster row is dragged sideways far enough.
 ///
 /// The row follows the finger over the action's name. Letting go past two
-/// fifths of the width, or with a flick, runs it; anything less springs back. The row also slides back when the action left
-/// it in the list.
+/// fifths of the width, or with a flick, runs it; anything less springs back.
+/// The row also slides back when the action left it in the list.
 ///
 /// Not a [Dismissible], which claims drags in both directions: a left drag on
 /// a row inside the drawer has to go on closing the drawer.
@@ -71,9 +71,9 @@ class _RosterSwipeState extends State<RosterSwipe>
   void _start(DragStartDetails _) {
     if (_leaving) return;
     _width = context.size!.width;
-    final shift = _shift ??= AnimationController.unbounded(vsync: this)
-      ..addListener(() => setState(() {}));
-    shift.stop();
+    (_shift ??= AnimationController.unbounded(
+      vsync: this,
+    )..addListener(() => setState(() {}))).stop();
   }
 
   void _update(DragUpdateDetails details) {
@@ -210,7 +210,10 @@ class _SwipeAction extends StatelessWidget {
 
 /// Claims a drag to the right, and one to the left only when [leftToo].
 class _SwipeRecognizer extends HorizontalDragGestureRecognizer {
-  _SwipeRecognizer({super.debugOwner});
+  _SwipeRecognizer({super.debugOwner}) {
+    // Being the last one left in the arena is not a swipe.
+    onlyAcceptDragOnThreshold = true;
+  }
 
   bool leftToo = false;
 
@@ -219,13 +222,10 @@ class _SwipeRecognizer extends HorizontalDragGestureRecognizer {
     PointerDeviceKind pointerDeviceKind,
     double? deviceTouchSlop,
   ) {
-    // In the drawer it has to claim as early as the drawer itself does.
-    // Elsewhere it has no rival, so every device moves a finger's distance
-    // first: the framework calls 1 px of mouse movement a drag, which would
-    // swallow a slightly unsteady click.
-    return leftToo
-        ? globalDistanceMoved.abs() > (deviceTouchSlop ?? kTouchSlop)
-        : globalDistanceMoved >
-              computeHitSlop(pointerDeviceKind, gestureSettings);
+    // A finger's distance from every device: the framework calls 1 px of
+    // mouse movement a drag, which would swallow a slightly unsteady click.
+    final slop = deviceTouchSlop ?? kTouchSlop;
+    return globalDistanceMoved > slop ||
+        (leftToo && globalDistanceMoved < -slop);
   }
 }

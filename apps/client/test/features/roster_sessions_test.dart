@@ -556,6 +556,7 @@ void main() {
     featureTest(
       'in the phone drawer only a right swipe hides, Undo is in reach, and a '
       'left swipe or Escape closes the drawer',
+      platform: TargetPlatform.android,
       (f) async {
         final studio = f.network.add('http://studio.test:7734')
           ..addSession('one', 'Only session', extra: shown);
@@ -585,6 +586,33 @@ void main() {
         expect(find.byType(Drawer), findsOneWidget);
         await app.tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await app.waitForAbsent(find.byType(Drawer));
+      },
+    );
+
+    featureTest(
+      'in a narrow desktop window a left drag hides nothing and an unsteady '
+      'click on a row in the drawer still opens the session',
+      (f) async {
+        final studio = f.network.add('http://studio.test:7734')
+          ..addSession('one', 'Only session', extra: shown);
+        await f.storage.seedServer(studio);
+        final app = await f.launch(viewport: FeatureViewport.phone);
+        await app.tapKey('workspace-open-drawer');
+        await app.expandProject('/work/studio');
+
+        await app.swipe(app.row('one'), -0.9);
+        expect(app.row('one'), findsOneWidget);
+        expect(find.text(en.sessionHidden), findsNothing);
+
+        final click = await app.tester.startGesture(
+          app.tester.getCenter(app.row('one')),
+          kind: PointerDeviceKind.mouse,
+        );
+        await click.moveBy(const Offset(6, 0));
+        await click.up();
+        await app.settle();
+        expect(app.activeTabKey, 'codex/one');
+        expect(find.byType(Drawer), findsNothing);
       },
     );
 
