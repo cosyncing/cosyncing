@@ -37,6 +37,7 @@ import { eventually, fixturePath, type FixturePaths, type Frame, type SessionStr
 import {
   appendRows,
   CLAUDE_FAKE_MODELS,
+  CLAUDE_FAKE_FAST_MODEL,
   CLAUDE_FAKE_OLDER_MODEL,
   CLAUDE_FAKE_VERSION,
   claudeAssistantRow,
@@ -106,7 +107,7 @@ export const claudeProfile: ConformanceProfile = {
     },
   },
   catalog: {
-    models: ['anthropic/opus', 'anthropic/sonnet', 'anthropic/haiku', 'anthropic/fable', `anthropic/${CLAUDE_FAKE_OLDER_MODEL}`],
+    models: ['anthropic/opus', 'anthropic/sonnet', 'anthropic/haiku', 'anthropic/fable', `anthropic/${CLAUDE_FAKE_FAST_MODEL}`, `anthropic/${CLAUDE_FAKE_OLDER_MODEL}`],
     modes: ['default', 'acceptEdits', 'auto', 'plan', 'dontAsk', 'bypassPermissions'],
     commands: ['review', 'compact'],
     stopCommand: 'stop',
@@ -649,11 +650,11 @@ const claudeExtras: ConformanceExtra[] = [
       expect(catalog.status).toBe(200);
       expect(catalog.body.models.map((model: any) => [model.modelID, model.label])).toEqual([
         ['opus', 'Opus 4.8'], ['sonnet', 'Sonnet 4.6'], ['haiku', 'Haiku 4.5'], ['fable', 'Fable 5'],
-        [CLAUDE_FAKE_OLDER_MODEL, 'Opus 4.7'],
+        [CLAUDE_FAKE_FAST_MODEL, 'Opus 5.5'], [CLAUDE_FAKE_OLDER_MODEL, 'Opus 4.7'],
       ]);
       // An alias also names the concrete model it runs, which is what a session on it reports.
       expect(catalog.body.models.map((model: any) => model.resolvedModelID)).toEqual([
-        CLAUDE_FAKE_MODELS.opus, CLAUDE_FAKE_MODELS.sonnet, CLAUDE_FAKE_MODELS.haiku, CLAUDE_FAKE_MODELS.fable, undefined,
+        CLAUDE_FAKE_MODELS.opus, CLAUDE_FAKE_MODELS.sonnet, CLAUDE_FAKE_MODELS.haiku, CLAUDE_FAKE_MODELS.fable, undefined, undefined,
       ]);
       const older = catalog.body.models.at(-1);
       expect(older.defaultReasoningEffort).toBe('xhigh');
@@ -668,7 +669,7 @@ const claudeExtras: ConformanceExtra[] = [
       const queries = fake.ledger.since(0).filter((entry) => entry.kind === 'model-list');
       expect(queries.length).toBeGreaterThan(0);
       for (const query of queries) {
-        expect(query.argv).toContain('{"disableAllHooks":true}');
+        expect(query.argv).toContain('{"disableAllHooks":true,"fastMode":true}');
         expect(query).toMatchObject({ autoUpdateDisabled: '1', credentials: false });
       }
 
@@ -680,6 +681,80 @@ const claudeExtras: ConformanceExtra[] = [
       const spawn = fake.ledger.since(mark).find((entry) => entry.kind === 'spawn');
       expect(spawn!.argv![spawn!.argv!.indexOf('--model') + 1]).toBe(CLAUDE_FAKE_OLDER_MODEL);
       stream.close();
+    },
+  },
+  {
+    title: 'fast mode runs only where it is chosen, and ends for good when Claude turns it off',
+    async run(context) {
+      const fake = context.fake as ClaudeFake;
+      const model = { providerID: 'anthropic', modelID: CLAUDE_FAKE_FAST_MODEL };
+      const catalog = (await context.client.get('/api/agents/claude/models')).body.models as any[];
+      const offering = catalog.filter((option) => option.serviceTiers);
+      // Claude marks Opus 4.8 too, but the API refuses fast mode on it.
+      expect(offering.map((option) => option.modelID)).toEqual([CLAUDE_FAKE_FAST_MODEL]);
+      expect(offering[0].serviceTiers).toEqual([{ id: 'fast', label: 'Fast', description: expect.stringContaining('usage credits') }]);
+      const refused = await context.client.post('/api/sessions/claude', {
+        directory: fake.workspace('fast-refused'), model: { providerID: 'anthropic', modelID: 'sonnet', serviceTier: 'fast' },
+      });
+      expect(refused.status).toBeGreaterThanOrEqual(400);
+
+      const created = await context.client.post('/api/sessions/claude', {
+        directory: fake.workspace('fast-create'), title: 'Fast from the start', model: { ...model, serviceTier: 'fast' },
+      });
+      expect(created.status, created.text).toBe(200);
+      expect(created.body.session.currentServiceTier).toBe('fast');
+      const stream = await context.client.attach('claude', created.body.session.id, { mode: 'resume' });
+      const speed = (): string | undefined => (stream.frames
+        .filter((frame) => frame.kind === 'session').at(-1) as any)?.info?.currentServiceTier;
+      const speedIs = (tier: string) => eventually(() => speed() === tier, { what: `the session to report ${tier} speed` });
+      const notices = () => stream.messages().filter((message: any) => message.type === 'notice' && message.message.includes('Fast mode'));
+      const spawned = (from: number) => fake.ledger.since(from).filter((entry) => entry.kind === 'spawn');
+      const applied = (from: number) => fake.ledger.since(from)
+        .filter((entry: any) => entry.kind === 'recv' && entry.frame?.request?.subtype === 'apply_flag_settings')
+        .map((entry: any) => entry.frame.request.settings);
+      try {
+        await stream.waitForKind('history');
+        let mark = fake.ledger.mark();
+        expect((await context.prompt(stream, 'fast from the start')).kind).toBe('ack');
+        const launch = spawned(mark)[0]!.argv!;
+        expect(JSON.parse(launch[launch.indexOf('--settings') + 1]!)).toEqual({ fastMode: true });
+        await speedIs('fast');
+
+        // Back to standard and to fast again, on the same child.
+        mark = fake.ledger.mark();
+        expect((await context.prompt(stream, 'at standard speed', { model: { ...model, serviceTier: 'default' } })).kind).toBe('ack');
+        await speedIs('default');
+        expect((await context.prompt(stream, 'fast again', { model: { ...model, serviceTier: 'fast' } })).kind).toBe('ack');
+        await speedIs('fast');
+        expect(applied(mark)).toEqual([{ fastMode: false }, { fastMode: true }]);
+        expect(spawned(mark)).toEqual([]);
+        expect(notices()).toEqual([]);
+
+        // The account runs out of credits. Fast mode is taken back, so it cannot return by itself.
+        fake.configure({ fastModeDisabledReason: 'extra_usage_disabled' });
+        mark = fake.ledger.mark();
+        expect((await context.prompt(stream, 'no credits left')).kind).toBe('ack');
+        await speedIs('default');
+        await eventually(() => applied(mark).length === 1, { what: 'fast mode to be taken back' });
+        expect(applied(mark)).toEqual([{ fastMode: false }]);
+        expect(notices()).toHaveLength(1);
+        expect((notices()[0] as any).message).toContain('usage credits');
+        fake.configure({ fastModeDisabledReason: undefined });
+        expect((await context.prompt(stream, 'credits are back')).kind).toBe('ack');
+        expect(speed()).toBe('default');
+        expect(notices()).toHaveLength(1);
+      } finally {
+        fake.configure({ fastModeDisabledReason: undefined });
+        stream.close();
+      }
+
+      // A session that nobody asked to be fast is launched without it.
+      const plain = await context.drivableSession('standard speed');
+      const other = await context.openDrive(plain);
+      const mark = fake.ledger.mark();
+      expect((await context.prompt(other, 'standard', { model })).kind).toBe('ack');
+      expect(spawned(mark)[0]!.argv).not.toContain('--settings');
+      other.close();
     },
   },
   {

@@ -52,6 +52,22 @@ runs a specific older model, cosyncing drops an effort that model does not accep
 Sonnet 4.6 and Opus 4.6 have no extra high or ultracode, and Haiku 4.5 has no
 effort setting.
 
+On models where Claude Code offers
+[fast mode](https://code.claude.com/docs/en/fast-mode), you can choose **Fast**
+under **Reasoning effort** in the composer's model menu in Take over, or in the
+**Speed** field when you start a session. Fast mode costs more per token, and a
+Claude subscription pays for it with usage credits even when the plan has usage
+left. Switching in the middle of a session also bills the conversation so far
+again, so it is cheapest to choose at the start.
+
+The choice applies to that session only. cosyncing does not change your Claude
+settings, and a session starts fast only when you choose it, even if you use
+`/fast` in a terminal. When Claude turns fast mode off, because usage credits
+are off, for example, the session shows the reason, continues at standard speed,
+and stays there until you choose Fast again. A session that cosyncing has let go,
+such as after a restart, also continues at standard speed. For a session running
+in a terminal, use `/fast` there.
+
 In Take over, on Claude Code 2.1.312 or newer, the composer's context meter
 shows Claude Code's own count of the context after each turn, the figure
 `/context` shows, and divides by the window Claude Code reports for the

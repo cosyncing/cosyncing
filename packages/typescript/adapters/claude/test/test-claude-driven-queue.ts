@@ -15,7 +15,8 @@ export {};
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLAUDE_SUBMITTED_TEXTS_LIMIT, ClaudeResumeConnection, claudeModelLabel, resumeArgs } from '../src/index.ts';
+import { CLAUDE_SUBMITTED_TEXTS_LIMIT, ClaudeResumeConnection, claudeCatalogOptions, claudeModelLabel, resumeArgs } from '../src/index.ts';
+import { parseClaudeModels } from '../src/model-catalog.ts';
 import type { ClaudeStore } from '../src/index.ts';
 import type { AgentMessage, SessionInfo } from '../../../adapter-api/src/index.ts';
 
@@ -1173,6 +1174,53 @@ async function main(): Promise<void> {
     check('live switch: moving to a model without ultracode turns ultracode off',
       JSON.stringify(settings) === JSON.stringify([{ ultracode: false }]), JSON.stringify(settings));
     await h.conn.close();
+  }
+
+  // Fast mode follows what Claude reports. A rate limit only pauses it; a model without it ends it, with
+  // nothing to tell somebody who changed the model themselves.
+  {
+    const h = newConn();
+    const speeds = () => h.msgs.filter((m: any) => m.type === 'metadata-update' && m.value?.currentServiceTier)
+      .map((m: any) => m.value.currentServiceTier);
+    const notices = () => h.msgs.filter((m: any) => m.type === 'notice');
+    const report = (state: string, reason?: string) => (h.conn as any).handleEvent({
+      type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed',
+      fast_mode_state: state, ...(reason ? { fast_mode_disabled_reason: reason } : {}),
+    });
+    await h.history();
+    h.answerControl = () => ({ subtype: 'success' });
+    await h.conn.sendPrompt({ text: 'standard turn' });
+    report('off', 'sdk_opt_in_required');
+    const unasked = speeds().length === 0 && notices().length === 0;
+    await h.conn.sendPrompt({ text: 'fast turn', model: { providerID: 'anthropic', modelID: 'claude-opus-5-5', serviceTier: 'fast' } } as any);
+    report('on');
+    report('cooldown');
+    report('off', 'pending');
+    const kept = h.conn.info.currentServiceTier === 'fast';
+    report('off');
+    await settled();
+    const settings = h.stdin.filter((line: any) => line.request?.subtype === 'apply_flag_settings').map((line: any) => line.request.settings);
+    check('fast mode: a pause keeps it, and a model without it ends it quietly and for good',
+      unasked && kept && JSON.stringify(speeds()) === JSON.stringify(['fast', 'default']) && notices().length === 0
+        && JSON.stringify(settings) === JSON.stringify([{ fastMode: true }, { fastMode: false }]),
+      JSON.stringify({ unasked, kept, speeds: speeds(), notices: notices(), settings }));
+    await h.conn.close();
+  }
+
+  // A list that says why fast mode is unavailable offers it on no model.
+  {
+    const listed = [{ value: 'claude-opus-5-5', resolvedModel: 'claude-opus-5-5', supportsFastMode: true }];
+    const tiers = (reason?: string) => claudeCatalogOptions(parseClaudeModels(listed, reason)!)[0]!.serviceTiers?.map((tier) => tier.id);
+    check('fast mode: offered unless Claude already says it cannot serve it',
+      JSON.stringify([tiers(), tiers('pending'), tiers('disabled_by_env'), tiers('not_first_party')])
+        === JSON.stringify([['fast'], ['fast'], undefined, undefined]),
+      JSON.stringify([tiers(), tiers('disabled_by_env')]));
+    const both = resumeArgs('00000000-0000-4000-8000-000000000000', { model: 'claude-opus-5-5', effort: 'ultracode', fast: true, isDefault: true });
+    check('fast mode: a launch passes one settings value, and none without a model',
+      both.filter((arg) => arg === '--settings').length === 1
+        && both[both.indexOf('--settings') + 1] === '{"ultracode":true,"fastMode":true}'
+        && !resumeArgs('00000000-0000-4000-8000-000000000000', { fast: true, isDefault: true }).includes('--settings'),
+      both.join(' '));
   }
 
   // A child that exits before answering `set_model` may still have written its `/model` row: the

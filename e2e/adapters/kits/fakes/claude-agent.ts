@@ -35,7 +35,8 @@
  * running turn as aborted (withdrawing an open permission or question gate with
  * `control_cancel_request` first) and, with `cancel_queued`, drops the turns queued behind it;
  * `set_model` switches the model for later turns and records the switch in the transcript as the
- * CLI's `/model` command rows; `set_permission_mode` and `apply_flag_settings` are accepted.
+ * CLI's `/model` command rows; `set_permission_mode` and `apply_flag_settings` are accepted, and the
+ * latter's `fastMode` shows in the `fast_mode_state` of later frames.
  *
  * Everything observable is appended to the ledger (JSONL): every start with its argv, cwd and the
  * credential variables it inherited, every version and `agents` probe (with the `DISABLE_AUTOUPDATER`
@@ -71,6 +72,8 @@ export interface FakeClaudeConfig {
   model?: string;
   /** `system/init` slash_commands. */
   slashCommands?: string[];
+  /** Why this account cannot use fast mode. Claude names it as a turn starts, not in the model list. */
+  fastModeDisabledReason?: string;
 }
 
 /** The CLI's own alias resolution for `--model` (an alias selects a concrete model id). */
@@ -84,6 +87,12 @@ export const CLAUDE_FAKE_MODELS: Record<string, string> = {
 /** The concrete older model the CLI lists beside its aliases. */
 export const CLAUDE_FAKE_OLDER_MODEL = 'claude-opus-4-7';
 
+/** The concrete model that serves fast mode. */
+export const CLAUDE_FAKE_FAST_MODEL = 'claude-opus-5-5';
+
+/** Models marked `supportsFastMode`: 2.1.358 still marks Opus 4.8, whose fast mode the API refuses. */
+const FAST_MODE_MODELS = [CLAUDE_FAKE_FAST_MODEL, 'claude-opus-4-8'];
+
 /** `models` of the CLI's `initialize` answer, in the shape 2.1.354 gives it. */
 function fakeModelList(): Json[] {
   const entry = (value: string, resolvedModel: string): Json => ({
@@ -92,9 +101,11 @@ function fakeModelList(): Json[] {
     displayName: value,
     description: 'fixture',
     ...(resolvedModel.includes('haiku') ? {} : { supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] }),
+    ...(FAST_MODE_MODELS.includes(resolvedModel) ? { supportsFastMode: true } : {}),
   });
   return [
     entry('default', CLAUDE_FAKE_MODELS.opus!),
+    entry(CLAUDE_FAKE_FAST_MODEL, CLAUDE_FAKE_FAST_MODEL),
     entry(CLAUDE_FAKE_OLDER_MODEL, CLAUDE_FAKE_OLDER_MODEL),
     ...Object.entries(CLAUDE_FAKE_MODELS).map(([alias, id]) => entry(alias, id)),
   ];
@@ -282,6 +293,12 @@ function runFakeClaude(): void {
     (requested && CLAUDE_FAKE_MODELS[requested]) ?? requested ?? config.model ?? 'claude-opus-4-8';
   let model = resolveModel(argValue('--model'));
   let permissionMode = argValue('--permission-mode') ?? 'default';
+  let fastMode = JSON.parse(argValue('--settings') ?? '{}').fastMode === true;
+  const fastModeState = (): Json => {
+    if (!fastMode) return { fast_mode_state: 'off', fast_mode_disabled_reason: 'sdk_opt_in_required' };
+    if (config.fastModeDisabledReason) return { fast_mode_state: 'off', fast_mode_disabled_reason: config.fastModeDisabledReason };
+    return { fast_mode_state: FAST_MODE_MODELS.includes(model) ? 'on' : 'off' };
+  };
   const context: TranscriptContext = { sessionId, cwd, entrypoint: 'sdk-cli', version: config.version };
   record({
     kind: 'spawn',
@@ -464,6 +481,7 @@ function runFakeClaude(): void {
         apiKeySource: 'none',
         claude_code_version: config.version,
         output_style: 'default',
+        ...fastModeState(),
       });
     }
     let parent = lastThreadUuid(transcript);
@@ -505,6 +523,7 @@ function runFakeClaude(): void {
       total_cost_usd: 0.0001,
       usage: { input_tokens: 11, output_tokens: 4, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
       permission_denials: [],
+      ...fastModeState(),
     });
     record({ kind: 'turn-end', text, sessionId });
     running = undefined;
@@ -575,6 +594,7 @@ function runFakeClaude(): void {
         return;
       }
       if (request.subtype === 'apply_flag_settings') {
+        if (typeof request.settings?.fastMode === 'boolean') fastMode = request.settings.fastMode;
         reply();
         return;
       }

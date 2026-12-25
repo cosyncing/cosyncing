@@ -17,6 +17,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   when starting a session. The speeds and what they cost come from Codex, and a
   mark on the model button shows when a faster one is on. The choice applies to
   that session only and does not change your Codex settings.
+- Choose Fast for a Claude session in the same places, on the models where Claude
+  Code offers fast mode. It costs more, and a Claude subscription pays for it
+  with usage credits. If Claude turns it off, for example because usage credits
+  are off, the session says why and continues at standard speed.
 
 ### Fixed
 
