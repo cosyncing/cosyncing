@@ -176,6 +176,7 @@ import {
   type SetupTransactionAction,
   type SetupTransactionPlan,
 } from './setup-transaction.ts';
+import { closeUpdateReplacedBySetup, upgradeTransactionOpen } from '../updates/release-upgrade.ts';
 
 function piFamilyServiceDataPathOverrides(context: SetupDiagnosisContext) {
   const env = { ...context.env, HOME: context.homeDir };
@@ -2411,6 +2412,11 @@ function failureReport(home: string, plan: Readonly<SetupPlan>): SetupFailureRep
   };
 }
 
+/** Close an update this run installed over. Never fails a committed setup: the next update checks again. */
+function closeReplacedUpdate(home: string): void {
+  try { closeUpdateReplacedBySetup(home); } catch { /* an unreadable journal is left for that check */ }
+}
+
 async function cancelled(
   dependencies: SetupDependencies,
   inspection: SetupInspection,
@@ -2807,6 +2813,14 @@ export async function runSetup(dependencies: SetupDependencies): Promise<SetupCo
         }
       })()
       : undefined;
+    // The same for an install that already matches: nothing here would change, so nothing is left to undo.
+    // A lock somebody holds is a live update, whose journal is not ours to close.
+    if (dependencies.buildInfo.packaged && upgradeTransactionOpen(home)) {
+      try {
+        const journalLock = acquireLock({ command: 'setup', home });
+        try { closeReplacedUpdate(home); } finally { journalLock.release(); }
+      } catch { /* the next update checks the journal again */ }
+    }
     const complete = result({
       status: 'already-configured',
       exitCode: 0,
@@ -3069,6 +3083,8 @@ export async function runSetup(dependencies: SetupDependencies): Promise<SetupCo
       }, home);
       codexOwnershipRecorded = true;
     }
+    // Before the older version below goes: that version is what an interrupted update would restore.
+    if (dependencies.buildInfo.packaged) closeReplacedUpdate(home);
     // A Windows version remains rollback material until the new active manifest, service health, and receipt
     // have all committed. Cleanup is deliberately outside the transaction; failure preserves the old version
     // and a later setup can retry without invalidating the successful installation.

@@ -1469,6 +1469,22 @@ try {
               $receiptTarget = if ($binaryReceipt) {
                 [IO.Path]::GetFullPath([string]$binaryReceipt.target)
               } else { '' }
+              $applicationSha = Get-Sha256 -Path $application
+              $placedBuilds = @([string]$binaryReceipt.ownership.installedSha256)
+              # An interrupted update leaves the application at one of the two builds it verified and named
+              # in its journal. Reinstalling over it is how that machine is repaired.
+              $journalPath = Join-Path $stateHome 'upgrade-journal.json'
+              if ($placedBuilds -cnotcontains $applicationSha -and
+                  (Test-Path -LiteralPath $journalPath -PathType Leaf) -and
+                  (-not (Test-ReparsePoint -Item (Get-Item -LiteralPath $journalPath -Force))) -and
+                  (Get-PathOwnerSid -Path $journalPath) -eq $CURRENT_USER_SID) {
+                $journal = [IO.File]::ReadAllText($journalPath) | ConvertFrom-Json
+                if ($journal.schemaVersion -eq 1 -and $journal.product -ceq 'cosyncing' -and
+                    [string]::Equals([IO.Path]::GetFullPath([string]$journal.targetPath),
+                      [IO.Path]::GetFullPath($application), [StringComparison]::OrdinalIgnoreCase)) {
+                  $placedBuilds += @([string]$journal.previousSha256, [string]$journal.expectedSha256)
+                }
+              }
               $setupOwnsApplication = $installState.schemaVersion -eq 1 -and
                 $installState.product -ceq 'cosyncing' -and
                 $installState.setup.status -ceq 'committed' -and
@@ -1477,7 +1493,7 @@ try {
                   [StringComparison]::OrdinalIgnoreCase) -and
                 @('package-hash', 'receipt') -ccontains $binaryReceipt.ownership.proof -and
                 $binaryReceipt.ownership.installedSha256 -cmatch '^[0-9a-f]{64}$' -and
-                (Get-Sha256 -Path $application) -ceq $binaryReceipt.ownership.installedSha256
+                $placedBuilds -ccontains $applicationSha
             } catch {
               $setupOwnsApplication = $false
             }

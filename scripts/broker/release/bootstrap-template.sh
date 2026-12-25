@@ -734,6 +734,10 @@ adopt_npm_application() {
 # bootstrap-receipt synchronization fix could leave this installer's narrower receipt naming the previous
 # application bytes. Accept that historical state only when the owner-only setup receipt independently
 # proves the exact current file; every other mismatch remains a hard refusal.
+#
+# An interrupted `cosy update` leaves the same mismatch, with the file at one of the two builds it verified
+# and named in its journal. Accept those as well, for the application the setup receipt already claims:
+# reinstalling is how that machine is repaired.
 setup_receipt_owns_application() {
   install_state="$STATE_HOME/install-state.json"
   [ -f "$install_state" ] && [ ! -L "$install_state" ] || return 1
@@ -741,10 +745,25 @@ setup_receipt_owns_application() {
   mode="$(stat_mode "$install_state")"
   [ $(( 0$mode & 077 )) -eq 0 ] || return 1
   actual_sha="$(sha256_of "$APPLICATION")" || return 1
+  update_journal="$STATE_HOME/upgrade-journal.json"
+  if [ -f "$update_journal" ] && [ ! -L "$update_journal" ] \
+      && [ "$(stat_owner "$update_journal")" = "$(id -u)" ]; then
+    mode="$(stat_mode "$update_journal")"
+    [ $(( 0$mode & 077 )) -eq 0 ] || update_journal=''
+  else
+    update_journal=''
+  fi
   "$BUN_BIN" -e '
     import { readFileSync } from "node:fs";
     import { resolve } from "node:path";
-    const [statePath, application, actualSha] = Bun.argv.slice(1);
+    const [statePath, application, actualSha, journalPath] = Bun.argv.slice(1);
+    const updatePlaced = () => {
+      if (!journalPath) return false;
+      const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+      return journal.schemaVersion === 1 && journal.product === "cosyncing"
+        && resolve(journal.targetPath) === resolve(application)
+        && [journal.previousSha256, journal.expectedSha256].includes(actualSha);
+    };
     try {
       const state = JSON.parse(readFileSync(statePath, "utf8"));
       const records = Array.isArray(state.resources)
@@ -755,10 +774,10 @@ setup_receipt_owns_application() {
         && record?.kind === "binary" && resolve(record.target) === resolve(application)
         && ["package-hash", "receipt"].includes(record.ownership?.proof)
         && /^[0-9a-f]{64}$/.test(record.ownership?.installedSha256 ?? "")
-        && record.ownership.installedSha256 === actualSha;
+        && (record.ownership.installedSha256 === actualSha || updatePlaced());
       process.exit(owned ? 0 : 1);
     } catch { process.exit(1); }
-  ' "$install_state" "$APPLICATION" "$actual_sha" >/dev/null 2>&1
+  ' "$install_state" "$APPLICATION" "$actual_sha" "$update_journal" >/dev/null 2>&1
 }
 
 ensure_owned_directory "$STATE_HOME"
