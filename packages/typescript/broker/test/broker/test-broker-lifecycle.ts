@@ -4737,6 +4737,7 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
     const calls: string[] = [];
     const versions: DurableServiceVersions = {
       resources(versionKey) {
+        if (!existsSync(join(versionsRoot, versionKey))) throw new Error('windows-service-environment-missing');
         return [{
           id: 'service-windows-version',
           kind: 'other',
@@ -4781,7 +4782,7 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
       async start() { calls.push('start'); startedAt.push(pointer()); active = true; },
       versions,
     };
-    return { m, env: upgradeEnvironment(m), service, versionsRoot, pointer, startedAt, calls, active: () => active, failStart() {} };
+    return { m, env: upgradeEnvironment(m), service, versionsRoot, pointer, pointAt, startedAt, calls, active: () => active, failStart() {} };
   };
   // The stop that has to precede a `restore` is the LAST one. The transaction stops the service before it
   // switches the binary, so an early `stop` proves nothing; what matters is that the undo stopped the
@@ -4941,6 +4942,103 @@ console.log(JSON.stringify({status:result.status, rows:JSON.parse(result.stdout)
         && fixture.pointer() === 'key-1.0.0'
         && !fixture.calls.includes('restore') && !fixture.calls.includes('apply'),
       `${recovered.detailCode}/${fixture.calls.join(',')}`);
+  }
+
+  // ---- An interrupted update that a later installation has replaced ---------------------------------
+  //
+  // The journal used to outlive the installer that ran over it. The next `update` then undid the newer
+  // installation: on a host with version roots it put the old application back, pointed the service at a
+  // root setup had already removed, and stopped there with the receipts still naming the newer build.
+  const offline = { fetch: (async () => new Response('missing', { status: 503 })) as unknown as typeof fetch };
+  const journalOpen = (home: string): boolean => existsSync(join(home, 'upgrade-journal.json'));
+  const recordApplication = (home: string, bytes: string, version: string): void => {
+    const state = inspectInstallState(home);
+    if (!state.committed) throw new Error('fixture install missing');
+    writeInstallState({
+      ...state.state,
+      resources: state.state.resources.map((item) => item.id === 'broker-binary'
+        ? { ...item, ownership: { ...item.ownership, installedSha256: hash(bytes) } } : item),
+      installer: { version },
+    }, home);
+  };
+  /** What setup leaves once a later version is installed: its own root, and the older ones gone. */
+  const installLater = (fixture: ReturnType<typeof versionedMachine>): void => {
+    atomicWriteOwnerOnly(fixture.m.binary, 'later-binary-v1.5', { mode: 0o700 });
+    recordApplication(fixture.m.home, 'later-binary-v1.5', '1.5.0');
+    ensureOwnerOnlyDirectory(join(fixture.versionsRoot, 'key-1.5.0'));
+    fixture.pointAt('key-1.5.0');
+    for (const key of ['key-1.0.0', 'key-2.0.0']) rmSync(join(fixture.versionsRoot, key), { recursive: true, force: true });
+    fixture.calls.length = 0;
+  };
+
+  {
+    const fixture = versionedMachine();
+    await runUpgrade({ ...upgradeOptions(fixture), faultAfter: 'version-activated' });
+    installLater(fixture);
+    const updated = await runUpgrade(upgradeOptions(fixture));
+    check('an interrupted update that a later installation replaced is closed, and the update goes ahead',
+      updated.exitCode === 0 && updated.detailCode === 'upgrade-complete'
+        && readFileSync(fixture.m.binary, 'utf8') === candidate.toString()
+        && readFileSync(join(fixture.m.home, 'bin', 'cosyncing.previous'), 'utf8') === 'later-binary-v1.5'
+        && fixture.pointer() === 'key-2.0.0' && !fixture.calls.includes('restore') && !journalOpen(fixture.m.home),
+      `${updated.detailCode}/pointer=${fixture.pointer()}/${fixture.calls.join(',')}`);
+  }
+
+  {
+    const fixture = versionedMachine();
+    await runUpgrade({ ...upgradeOptions(fixture), faultAfter: 'version-activated' });
+    installLater(fixture);
+    // The state the old recovery left behind: receipts naming the later build, the old bytes on disk.
+    atomicWriteOwnerOnly(fixture.m.binary, 'old-binary-v1', { mode: 0o700 });
+    const refused = await runUpgrade({ ...upgradeOptions(fixture), ...offline });
+    check('an application that differs from the later receipt is left alone and sent to setup',
+      refused.exitCode === 4 && refused.detailCode === 'upgrade-recovery-failed'
+        && refused.summary.includes('upgrade-replaced-by-unfinished-install') && refused.summary.includes('cosy setup')
+        && readFileSync(fixture.m.binary, 'utf8') === 'old-binary-v1'
+        && fixture.pointer() === 'key-1.5.0' && fixture.calls.length === 0 && journalOpen(fixture.m.home),
+      `${refused.summary}/${fixture.calls.join(',')}`);
+  }
+
+  {
+    const fixture = versionedMachine();
+    await runUpgrade({ ...upgradeOptions(fixture), faultAfter: 'version-activated' });
+    rmSync(join(fixture.versionsRoot, 'key-1.0.0'), { recursive: true, force: true });
+    fixture.calls.length = 0;
+    const refused = await runUpgrade({ ...upgradeOptions(fixture), ...offline });
+    check('a previous service version that is gone refuses recovery before the application, pointer or service move',
+      refused.exitCode === 4 && refused.detailCode === 'upgrade-recovery-failed'
+        && refused.summary.includes('windows-service-environment-missing') && refused.summary.includes('cosy setup')
+        && readFileSync(fixture.m.binary, 'utf8') === candidate.toString()
+        && fixture.pointer() === 'key-2.0.0' && fixture.calls.length === 0 && journalOpen(fixture.m.home),
+      `${refused.summary}/pointer=${fixture.pointer()}/${fixture.calls.join(',')}`);
+  }
+
+  {
+    const fixture = versionedMachine();
+    await runUpgrade({ ...upgradeOptions(fixture), faultAfter: 'receipt-committed' });
+    rmSync(join(fixture.versionsRoot, 'key-1.0.0'), { recursive: true, force: true });
+    fixture.calls.length = 0;
+    await runUpgrade({ ...upgradeOptions(fixture), ...offline });
+    const state = inspectInstallState(fixture.m.home);
+    check('a recorded candidate whose previous service version is gone is kept rather than undone',
+      readFileSync(fixture.m.binary, 'utf8') === candidate.toString()
+        && state.committed && (state.state.installer as any)?.version === '2.0.0'
+        && fixture.pointer() === 'key-2.0.0' && !fixture.calls.includes('restore') && !journalOpen(fixture.m.home),
+      `pointer=${fixture.pointer()}/${fixture.calls.join(',')}`);
+  }
+
+  {
+    // No version roots here, so nothing failed: the newer installation was simply downgraded.
+    const fixture = upgradeMachine();
+    await runUpgrade({ ...upgradeOptions(fixture), faultAfter: 'binary-switched' });
+    atomicWriteOwnerOnly(fixture.m.binary, 'later-binary-v1.5', { mode: 0o700 });
+    recordApplication(fixture.m.home, 'later-binary-v1.5', '1.5.0');
+    await runUpgrade({ ...upgradeOptions(fixture), ...offline });
+    check('a replaced update never downgrades the later installation, and its leftovers go with the journal',
+      readFileSync(fixture.m.binary, 'utf8') === 'later-binary-v1.5' && !journalOpen(fixture.m.home)
+        && !existsSync(join(fixture.m.home, 'bin', 'cosyncing.previous'))
+        && !existsSync(join(fixture.m.home, 'bin', 'cosyncing.staging-2.0.0')),
+      readFileSync(fixture.m.binary, 'utf8'));
   }
 
   {

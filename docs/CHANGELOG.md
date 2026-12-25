@@ -27,6 +27,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - The model picker marks the model a Claude session is running, and the model
   button shows its effort. Before, the current Opus, Sonnet, Haiku or Fable was
   often unmarked. The picker also opens at the selected model in a long list.
+- An update that was interrupted no longer undoes a newer version installed
+  after it. Before, the next `cosy update` could put the old version back, and
+  on Windows it could leave the server stopped with the installer refusing to
+  run. Setup now clears the interrupted update, `cosy update` checks that the
+  previous version can be restored before it changes anything, and the installer
+  can repair a computer left in that state.
 
 ## 0.14.0 — 2026-12-25
 

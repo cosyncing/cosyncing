@@ -581,7 +581,10 @@ export function createLifecycleServiceVersions(
     resources(versionKey) {
       return windowsServiceVersionResources(home, versionKey).map((resource) => {
         if (resource.id !== 'service-environment') return resource;
-        if (inspectOwnerOnlyFile(resource.target).status !== 'ok') throw new Error('windows-service-environment-unsafe');
+        const { status } = inspectOwnerOnlyFile(resource.target);
+        if (status !== 'ok') {
+          throw new Error(status === 'missing' ? 'windows-service-environment-missing' : 'windows-service-environment-unsafe');
+        }
         return { ...resource, ownership: { ...resource.ownership, installedSha256: sha256(readFileSync(resource.target)) } };
       });
     },

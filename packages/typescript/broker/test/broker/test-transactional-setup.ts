@@ -4337,6 +4337,47 @@ try {
         && binaryReceipt(home)?.ownership.installedSha256 === v2Sha,
       `${upgraded.status}:${upgraded.actions.join(',')}`);
 
+    // An update interrupted before this install. Left behind, the next update would undo the install.
+    {
+      const journalPath = join(home, 'upgrade-journal.json');
+      const previousPath = join(home, 'bin', 'cosyncing.previous');
+      const interruptUpdate = (): void => {
+        atomicWriteOwnerOnly(previousPath, 'npm-packaged-binary-v0', { mode: 0o700 });
+        atomicWriteOwnerOnly(journalPath, `${JSON.stringify({
+          schemaVersion: 1, product: PRODUCT_IDENTITY.productName, phase: 'switched',
+          fromVersion: '0.0.1', toVersion: '0.0.2', targetPath: homeCopy, previousPath,
+          stagingPath: join(home, 'bin', 'cosyncing.staging-0.0.2'),
+          expectedSha256: 'c'.repeat(64),
+          previousSha256: createHash('sha256').update('npm-packaged-binary-v0').digest('hex'),
+          serviceWasActive: false, updatedAt: FIXED_DATE.toISOString(),
+        })}\n`, { mode: 0o600 });
+      };
+      interruptUpdate();
+      writeFileSync(npmBinary, 'npm-packaged-binary-v3', { mode: 0o755 });
+      chmodSync(npmBinary, 0o755);
+      const replaced = await runSetup(npmSetupOptions(machine, new ScriptedPresenter(), npmBinary));
+      check('setup closes an interrupted update it installed over, with the rollback copy it named',
+        replaced.status === 'complete' && readFileSync(homeCopy, 'utf8') === 'npm-packaged-binary-v3'
+          && !existsSync(journalPath) && !existsSync(previousPath),
+        `${replaced.status}:${replaced.actions.join(',')}`);
+
+      interruptUpdate();
+      const unchanged = await runSetup(npmSetupOptions(machine, new ScriptedPresenter(), npmBinary));
+      check('an install that already matches closes the interrupted update as well',
+        unchanged.status === 'already-configured' && !existsSync(journalPath) && !existsSync(previousPath),
+        unchanged.status);
+
+      interruptUpdate();
+      const live = acquireInstallationLock({ command: 'upgrade', home });
+      const during = await runSetup(npmSetupOptions(machine, new ScriptedPresenter(), npmBinary));
+      live.release();
+      check('setup leaves the journal of an update that is still running',
+        during.status === 'already-configured' && existsSync(journalPath) && existsSync(previousPath),
+        during.status);
+      rmSync(journalPath);
+      rmSync(previousPath);
+    }
+
     // An unowned/unsafe file at the canonical path is preserved, never clobbered.
     {
       const blockedMachine = join(root, 'npm-bootstrap-unsafe');

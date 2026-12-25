@@ -50,7 +50,7 @@ import {
 import { acquireInstallationLock, type InstallationLockHandle } from '../installation/installation-lock.ts';
 import { claudeModRefreshEnvironment } from '../installation/claude-mod-ownership.ts';
 import { bunRuntimesReceipt, ownedBunRuntimesPresent } from '../installation/bun-runtime-receipt.ts';
-import { planServiceRuntimeEnvironment, planServiceWebEnvironment, ServiceWebEnvironmentError, validServiceWebChanges, writeServiceWebEnvironment, type ServiceWebEnvironmentChange } from '../installation/service-web-environment.ts';
+import { assertServiceFileJournaled, planServiceRuntimeEnvironment, planServiceWebEnvironment, ServiceWebEnvironmentError, validServiceWebChanges, writeServiceWebEnvironment, type ServiceWebEnvironmentChange } from '../installation/service-web-environment.ts';
 import {
   bunRuntimeHost,
   installBunRuntime,
@@ -1388,7 +1388,8 @@ export function upgradeTransactionOpen(home: string): boolean {
   return existsSync(upgradeJournalPath(home));
 }
 
-function parseJournal(home: string, targetPath: string): UpgradeJournal | undefined {
+/** The journal's own shape. Nothing here depends on the receipts, which a later install may have rewritten. */
+function readJournal(home: string, targetPath: string): UpgradeJournal | undefined {
   const path = upgradeJournalPath(home);
   const inspection = inspectOwnerOnlyFile(path);
   if (inspection.status === 'missing') return undefined;
@@ -1411,14 +1412,16 @@ function parseJournal(home: string, targetPath: string): UpgradeJournal | undefi
         && typeof value.authorizationFenceWasActive !== 'boolean')
       || (value.serviceVersion !== undefined && !validServiceVersionRecord(value.serviceVersion))
       || (value.runtime !== undefined && !validRuntimeSwitch(value.runtime, home))
-      || (value.serviceWebEnvironment !== undefined && (() => {
-        const install = inspectInstallState(home);
-        return !install.committed || !validServiceWebChanges(value.serviceWebEnvironment, install.state);
-      })())
       || typeof value.updatedAt !== 'string' || !Number.isFinite(Date.parse(value.updatedAt))) {
     throw new Error('upgrade-journal-malformed');
   }
   return value as unknown as UpgradeJournal;
+}
+
+/** Whether the service files a journal would put back are still the ones this installation owns. */
+function journalServiceFilesOwned(journal: UpgradeJournal, state: CommittedInstallState): boolean {
+  return journal.serviceWebEnvironment === undefined
+    || validServiceWebChanges(journal.serviceWebEnvironment, state);
 }
 
 /** A rewritten definition the service manager must be told to re-read before the next start. */
@@ -1440,14 +1443,100 @@ function failureForJournal(home: string, journal: UpgradeJournal): UpgradeFailur
     && Date.parse(failure.recordedAt) >= Date.parse(journal.updatedAt) ? failure : undefined;
 }
 
+/** Recovery refused before it changed anything. The journal is kept, and setup repairs the installation. */
+class UpgradeRecoveryBlocked extends Error {}
+
+/**
+ * Close an interrupted update that a later installation has replaced.
+ *
+ * The journal goes first: a crash after it leaves files nothing names, never a journal whose rollback copy
+ * is gone. The runtime and web client it names stay, because the later installation may be using them.
+ */
+function closeReplacedJournal(home: string, journal: UpgradeJournal): void {
+  unlinkRegular(upgradeJournalPath(home));
+  try { unlinkRegular(journal.stagingPath); } catch { /* inert */ }
+  // Until `switching` the copy at this path belongs to an earlier, completed update.
+  if (journal.phase === 'prepared' || !existsSync(journal.previousPath)) return;
+  try {
+    const copy = sha256(readFileSync(journal.previousPath));
+    const install = inspectInstallState(home);
+    const receipt = install.committed
+      ? install.state.resources.find((resource) => resource.id === 'broker-binary-previous')
+      : undefined;
+    if (copy !== journal.previousSha256 || receipt?.ownership.installedSha256 === copy) return;
+    if (install.committed && receipt) writeInstallState(withoutPreviousBinaryReceipt(install.state), home);
+    unlinkRegular(journal.previousPath);
+  } catch { /* an unreferenced copy is inert */ }
+}
+
+/** The hash the committed receipt records for the installed application, and the one it has now. */
+function installedApplicationHashes(state: CommittedInstallState, targetPath: string): { recorded?: string; actual?: string } {
+  const recorded = state.resources.find((resource) => resource.id === 'broker-binary')?.ownership.installedSha256;
+  return {
+    ...(recorded ? { recorded } : {}),
+    ...(existsSync(targetPath) ? { actual: sha256(readFileSync(targetPath)) } : {}),
+  };
+}
+
+/**
+ * Close whatever update setup has just installed over.
+ *
+ * Setup holds the installation lock and has committed an application, service and receipts that agree, so
+ * a journal still on disk describes a machine that no longer exists. Left behind, the next update would
+ * undo this installation. Answers whether one was closed.
+ */
+export function closeUpdateReplacedBySetup(home: string): boolean {
+  const targetPath = join(home, 'bin', PRODUCT_IDENTITY.primaryBinary);
+  const journal = readJournal(home, targetPath);
+  const install = inspectInstallState(home);
+  if (!journal || !install.committed) return false;
+  const { recorded, actual } = installedApplicationHashes(install.state, targetPath);
+  if (!recorded || recorded !== actual) return false;
+  closeReplacedJournal(home, journal);
+  return true;
+}
+
 async function recoverUpgrade(options: {
   home: string;
   targetPath: string;
   service?: UpgradeServiceController;
   verifyRestored?: (version: string) => Promise<void>;
 }): Promise<UpgradeJournal | undefined> {
-  const journal = parseJournal(options.home, options.targetPath);
+  const journal = readJournal(options.home, options.targetPath);
   if (!journal) return undefined;
+  const install = inspectInstallState(options.home);
+  if (!install.committed) throw new Error('upgrade-rollback-receipt-missing');
+
+  // Everything that can refuse comes before the first write, and before the service is stopped. Recovery
+  // used to put the old application back and repoint the service, and only then find that the version
+  // folder it had pointed at was gone.
+  let restoredService: readonly InstalledResourceRecord[] = [];
+  let restoredServiceError: unknown;
+  // `activating` is the only phase in which the service pointer can name the candidate, so it is the only
+  // one whose recovery writes that file. The receipts move with it: a crash after the candidate's were
+  // committed would otherwise leave the state naming a version root this is about to delete.
+  const pointer = journal.phase === 'activating' && options.service?.versions ? journal.serviceVersion : undefined;
+  if (pointer) {
+    try { restoredService = options.service!.versions!.resources(pointer.fromVersionKey); }
+    catch (error) { restoredServiceError = error; }
+  }
+  const { recorded, actual } = installedApplicationHashes(install.state, journal.targetPath);
+  // An update records only the build it started from or the one it installed. A receipt naming neither was
+  // written by a later installation, and undoing the update would undo that installation too.
+  const laterInstall = recorded !== journal.previousSha256 && recorded !== journal.expectedSha256;
+  // The candidate is recorded only once it has answered, and the version it replaced is removed only after
+  // that. With that version gone there is nothing to go back to, and nothing wrong with where this is.
+  const candidateKept = recorded === journal.expectedSha256 && restoredServiceError !== undefined;
+  if ((laterInstall || candidateKept) && recorded === actual) {
+    closeReplacedJournal(options.home, journal);
+    return undefined;
+  }
+  // An installer has placed another build, or setup has not finished recording it.
+  if (laterInstall || (actual !== undefined && actual !== recorded
+      && actual !== journal.previousSha256 && actual !== journal.expectedSha256)) {
+    throw new UpgradeRecoveryBlocked('upgrade-replaced-by-unfinished-install');
+  }
+  if (!journalServiceFilesOwned(journal, install.state)) throw new Error('upgrade-journal-malformed');
   const bootstrapReceipt = inspectBootstrapReceipt(options.home, journal.targetPath);
   // A journal written before this field existed is necessarily from the revision-16 updater. If
   // broker-instance v2 now exists, the candidate crossed the one-way security fence: restoring or
@@ -1456,6 +1545,27 @@ async function recoverUpgrade(options: {
       && journal.authorizationFenceWasActive !== true) {
     throw new Error('upgrade-authorization-fence-crossed');
   }
+  if (restoredServiceError !== undefined) {
+    throw new UpgradeRecoveryBlocked(restoredServiceError instanceof Error
+      ? restoredServiceError.message : 'upgrade-previous-service-unavailable');
+  }
+  let previous: Buffer | undefined;
+  if (journal.phase !== 'prepared') {
+    assertNoSymlinkComponents(journal.previousPath, false);
+    if (!existsSync(journal.previousPath)) throw new UpgradeRecoveryBlocked('upgrade-rollback-binary-missing');
+    const previousStat = lstatSync(journal.previousPath);
+    const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+    if (previousStat.isSymbolicLink() || !previousStat.isFile()
+        || (uid !== undefined && previousStat.uid !== uid)) {
+      throw new UpgradeRecoveryBlocked('upgrade-rollback-binary-unsafe');
+    }
+    previous = readFileSync(journal.previousPath);
+    if (sha256(previous) !== journal.previousSha256) {
+      throw new UpgradeRecoveryBlocked('upgrade-rollback-binary-mismatch');
+    }
+  }
+  journal.serviceWebEnvironment?.forEach(assertServiceFileJournaled);
+
   // Before the restore, and only past `prepared`: at that phase the transaction had not stopped the
   // service yet and the old build is what is running, so touching it would be a mutation with no cause.
   // At `switching`/`switched` the transaction already stopped it and this is idempotent; at `activating`
@@ -1465,21 +1575,7 @@ async function recoverUpgrade(options: {
   if (journal.phase !== 'prepared' && journal.serviceWasActive && options.service) {
     try { await options.service.stop(); } catch { /* the restore below is still the best outcome */ }
   }
-  if (journal.phase !== 'prepared') {
-    assertNoSymlinkComponents(journal.previousPath, false);
-    if (!existsSync(journal.previousPath)) throw new Error('upgrade-rollback-binary-missing');
-    const previousStat = lstatSync(journal.previousPath);
-    const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-    if (previousStat.isSymbolicLink() || !previousStat.isFile()
-        || (uid !== undefined && previousStat.uid !== uid)) {
-      throw new Error('upgrade-rollback-binary-unsafe');
-    }
-    const previous = readFileSync(journal.previousPath);
-    if (sha256(previous) !== journal.previousSha256) throw new Error('upgrade-rollback-binary-mismatch');
-    atomicWriteOwnerOnly(journal.targetPath, previous, { mode: 0o700 });
-  }
-  const install = inspectInstallState(options.home);
-  if (!install.committed) throw new Error('upgrade-rollback-receipt-missing');
+  if (previous) atomicWriteOwnerOnly(journal.targetPath, previous, { mode: 0o700 });
   const resources = new Map(install.state.resources.map((resource) => [resource.id, resource]));
   const priorBinary = resources.get('broker-binary');
   resources.set('broker-binary', {
@@ -1495,14 +1591,9 @@ async function recoverUpgrade(options: {
   // copy: at `prepared` the file on disk is still whatever an earlier successful upgrade left, and that
   // one is measured by a receipt that is still true.
   if (journal.phase !== 'prepared') resources.delete('broker-binary-previous');
-  // `activating` is the only phase in which the service pointer can name the candidate, so it is the only
-  // one whose recovery writes that file. The receipts move with it: a crash after the candidate's were
-  // committed would otherwise leave the state naming a version root this is about to delete.
-  if (journal.phase === 'activating' && journal.serviceVersion && options.service?.versions) {
-    await options.service.versions.restore(journal.serviceVersion);
-    for (const record of options.service.versions.resources(journal.serviceVersion.fromVersionKey)) {
-      resources.set(record.id, record);
-    }
+  if (pointer) {
+    await options.service!.versions!.restore(pointer);
+    for (const record of restoredService) resources.set(record.id, record);
   }
   if (journal.serviceWebEnvironment) {
     for (const record of writeServiceWebEnvironment(journal.serviceWebEnvironment, true)) resources.set(record.id, record);
@@ -2176,12 +2267,14 @@ export async function runUpgrade(dependencies: UpgradeDependencies): Promise<Upg
       let priorFailure: UpgradeFailureDiagnostic | undefined;
       let recoveryJournal: UpgradeJournal | undefined;
       try {
-        recoveryJournal = parseJournal(dependencies.home, targetPath);
+        recoveryJournal = readJournal(dependencies.home, targetPath);
         if (recoveryJournal) priorFailure = failureForJournal(dependencies.home, recoveryJournal);
       } catch { /* A malformed journal is itself the recovery failure. */ }
       return withUpgradeFailure({ home: dependencies.home, now: dependencies.now, error, phase: 'recovering', rollback: 'incomplete',
         ...(priorFailure ? { priorFailure, rollbackError: error } : {}),
-        outcome: result('cleanup-required', 4, 'upgrade-recovery-failed', 'An interrupted upgrade needs manual recovery; the journal was preserved.',
+        outcome: result('cleanup-required', 4, 'upgrade-recovery-failed', error instanceof UpgradeRecoveryBlocked
+          ? 'An interrupted upgrade could not be undone, so nothing was changed. Run cosy setup to repair this installation.'
+          : 'An interrupted upgrade needs manual recovery; the journal was preserved.',
           recoveryJournal?.fromVersion ?? fromVersion, false, recoveryJournal?.toVersion) });
     }
     const currentInstall = inspectInstallState(dependencies.home);

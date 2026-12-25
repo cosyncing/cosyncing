@@ -93,12 +93,18 @@ export function validServiceWebChanges(value: unknown, state: CommittedInstallSt
     });
 }
 
+/** Refuse a service file that holds neither side of the change it was journaled with. */
+export function assertServiceFileJournaled({ resource, before, after }: ServiceWebEnvironmentChange): void {
+  if (inspectOwnerOnlyFile(resource.target).status !== 'ok') throw new Error('upgrade-service-environment-unsafe');
+  const current = readFileSync(resource.target, 'utf8');
+  if (current !== before && current !== after) throw new Error('upgrade-service-environment-drifted');
+}
+
 export function writeServiceWebEnvironment(changes: readonly ServiceWebEnvironmentChange[], restore = false): InstalledResourceRecord[] {
-  return changes.map(({ resource, before, after }) => {
+  return changes.map((change) => {
+    const { resource, before, after } = change;
     const text = restore ? before : after;
-    if (inspectOwnerOnlyFile(resource.target).status !== 'ok') throw new Error('upgrade-service-environment-unsafe');
-    const current = readFileSync(resource.target, 'utf8');
-    if (current !== before && current !== after) throw new Error('upgrade-service-environment-drifted');
+    assertServiceFileJournaled(change);
     atomicWriteOwnerOnly(resource.target, text, { mode: 0o600 });
     return { ...resource, ownership: { ...resource.ownership, installedSha256: digest(text) } };
   });
