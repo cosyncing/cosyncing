@@ -63,6 +63,8 @@ export interface FakeCodexModel {
   displayName: string;
   efforts: string[];
   defaultEffort: string;
+  /** Speeds above standard, as `serviceTiers` rows (shape measured on 0.180.0). */
+  serviceTiers?: Array<{ id: string; name: string; description: string }>;
 }
 
 export interface FakeCodexAppServerConfig {
@@ -139,6 +141,8 @@ export interface CodexThreadSettings {
   model: string;
   modelProvider: string;
   effort: string;
+  /** Null until a client or the config names one. */
+  serviceTier: string | null;
   approvalPolicy: unknown;
   approvalsReviewer: string;
   sandboxPolicy: Json;
@@ -149,6 +153,7 @@ export function defaultCodexSettings(cwd: string, model = 'gpt-5.6-sol'): CodexT
     model,
     modelProvider: DEFAULT_PROVIDER,
     effort: 'medium',
+    serviceTier: null,
     approvalPolicy: 'on-request',
     approvalsReviewer: 'user',
     sandboxPolicy: { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
@@ -374,11 +379,34 @@ function runFakeCodex(): void {
     model: thread.settings.model,
     modelProvider: thread.settings.modelProvider,
     reasoningEffort: thread.settings.effort,
+    serviceTier: thread.settings.serviceTier,
     approvalPolicy: thread.settings.approvalPolicy,
     approvalsReviewer: thread.settings.approvalsReviewer,
     sandbox: thread.settings.sandboxPolicy,
     cwd: thread.cwd,
   });
+
+  const notifySettings = (thread: Thread): void => notify(thread, 'thread/settings/updated', {
+    threadSettings: {
+      approvalPolicy: thread.settings.approvalPolicy,
+      approvalsReviewer: thread.settings.approvalsReviewer,
+      sandboxPolicy: thread.settings.sandboxPolicy,
+      model: thread.settings.model,
+      modelProvider: thread.settings.modelProvider,
+      reasoningEffort: thread.settings.effort,
+      serviceTier: thread.settings.serviceTier,
+    },
+  });
+
+  /** A speed change also writes the settings record a later cold load reads (measured on 0.180.0). */
+  const setServiceTier = (thread: Thread, tier: unknown): void => {
+    thread.settings.serviceTier = tier === null ? null : String(tier);
+    persist(thread, [{
+      timestamp: new Date().toISOString(),
+      type: 'event_msg',
+      payload: { type: 'thread_settings_applied', thread_settings: { service_tier: thread.settings.serviceTier } },
+    }]);
+  };
 
   /** Load a stored rollout the way `thread/resume` does: identity from session_meta, settings from the tail. */
   const loadThread = (threadId: string, path: string | undefined): Thread | undefined => {
@@ -405,6 +433,8 @@ function runFakeCodex(): void {
       if (context.approvals_reviewer) settings.approvalsReviewer = String(context.approvals_reviewer);
       if (context.sandbox_policy) settings.sandboxPolicy = camelSandbox(context.sandbox_policy, cwd);
     }
+    const applied = lines.findLast((line) => line.type === 'event_msg' && line.payload?.type === 'thread_settings_applied');
+    if (applied) settings.serviceTier = applied.payload.thread_settings.service_tier ?? null;
     if (meta.model_provider) settings.modelProvider = String(meta.model_provider);
     const names = readFileSync(join(codexHome, 'session_index.jsonl'), 'utf8').split('\n').flatMap((line) => {
       try { return [JSON.parse(line)]; } catch { return []; }
@@ -615,6 +645,7 @@ function runFakeCodex(): void {
         const settings = defaultCodexSettings(cwd, params.model ? String(params.model) : config.models[0]?.id);
         Object.assign(settings, config.threadDefaults);
         if (params.modelProvider) settings.modelProvider = String(params.modelProvider);
+        if (params.serviceTier) settings.serviceTier = String(params.serviceTier);
         const thread: Thread = {
           id,
           path: prepared ?? codexRolloutPath(codexHome, id),
@@ -679,17 +710,9 @@ function runFakeCodex(): void {
         if (params.approvalPolicy !== undefined) thread.settings.approvalPolicy = params.approvalPolicy;
         if (params.approvalsReviewer) thread.settings.approvalsReviewer = String(params.approvalsReviewer);
         if (params.sandboxPolicy) thread.settings.sandboxPolicy = params.sandboxPolicy;
+        if (params.serviceTier !== undefined) setServiceTier(thread, params.serviceTier);
         reply({});
-        notify(thread, 'thread/settings/updated', {
-          threadSettings: {
-            approvalPolicy: thread.settings.approvalPolicy,
-            approvalsReviewer: thread.settings.approvalsReviewer,
-            sandboxPolicy: thread.settings.sandboxPolicy,
-            model: thread.settings.model,
-            modelProvider: thread.settings.modelProvider,
-            reasoningEffort: thread.settings.effort,
-          },
-        });
+        notifySettings(thread);
         return;
       }
       case 'thread/resume': {
@@ -728,8 +751,11 @@ function runFakeCodex(): void {
           finished: false,
         };
         thread.turn = turn;
+        const speedChanged = params.serviceTier !== undefined && params.serviceTier !== thread.settings.serviceTier;
+        if (speedChanged) setServiceTier(thread, params.serviceTier);
         reply({ turn: { id: turn.id, status: 'inProgress', items: [], error: null } });
         persist(thread, turnOpenRecords(turn.id, thread.cwd, thread.settings));
+        if (speedChanged) notifySettings(thread);
         notify(thread, 'thread/status/changed', { status: { type: 'active', activeFlags: [] } });
         notify(thread, 'turn/started', { turn: { id: turn.id, status: 'inProgress', startedAt: new Date(turn.startedAt).toISOString(), items: [] } });
         emitUser(thread, turn, turn.inputs[0]!);
@@ -799,6 +825,8 @@ function runFakeCodex(): void {
             description: `${model.displayName} (fixture)`,
             supportedReasoningEfforts: model.efforts.map((effort) => ({ reasoningEffort: effort, description: effort })),
             defaultReasoningEffort: model.defaultEffort,
+            serviceTiers: model.serviceTiers ?? [],
+            defaultServiceTier: null,
             isDefault: index === 0,
             hidden: false,
           })),

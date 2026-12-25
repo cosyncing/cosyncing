@@ -3094,6 +3094,40 @@
   "noMatchingModels": "No matching models",
   "backToModels": "Back to models",
   "reasoningEffort": "Reasoning effort",
+  "speed": "Speed",
+  "@speed": {
+    "description": "Heading for how fast a model responds, beside reasoning effort."
+  },
+  "speedStandard": "Standard",
+  "speedAgentDefault": "Use agent default",
+  "speedDescription": "{name}: {description}",
+  "@speedDescription": {
+    "description": "A faster speed and what the agent says about it.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Fast"
+      },
+      "description": {
+        "type": "String",
+        "example": "2x speed, increased usage"
+      }
+    }
+  },
+  "sessionComposerModelTooltipWithSpeed": "{model} · Speed: {speed}",
+  "@sessionComposerModelTooltipWithSpeed": {
+    "description": "Composer model selector tooltip when a faster speed is on; model is the tooltip without speed.",
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Model: gpt-6.1-sol · Effort: High"
+      },
+      "speed": {
+        "type": "String",
+        "example": "Fast"
+      }
+    }
+  },
   "slashCommand": "Slash command",
   "selectCommand": "Select command",
   "noCommandsAvailable": "No commands available",

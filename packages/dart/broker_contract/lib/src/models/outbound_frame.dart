@@ -627,5 +627,6 @@ abstract final class OutboundFrame {
     'modelID': model.modelID,
     if (model.reasoningEffort != null) 'reasoningEffort': model.reasoningEffort,
     if (model.variant != null) 'variant': model.variant,
+    if (model.serviceTier != null) 'serviceTier': model.serviceTier,
   };
 }

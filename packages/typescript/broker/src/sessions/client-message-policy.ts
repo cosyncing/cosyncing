@@ -235,24 +235,35 @@ function requestedModel(value: unknown): ModelSelection | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const row = value as Record<string, unknown>;
   if (!Object.keys(row).every((key) => [
-    'providerID', 'modelID', 'reasoningEffort', 'variant',
+    'providerID', 'modelID', 'reasoningEffort', 'variant', 'serviceTier',
   ].includes(key))) return undefined;
   // Provider/model ids are host-owned opaque identities. In particular, valid model ids commonly
   // contain `/`; exact catalog membership below is the authority, not a broker token vocabulary.
   if (!isBoundedOpaqueIdentity(row.providerID) || !isBoundedOpaqueIdentity(row.modelID)) return undefined;
   if (row.reasoningEffort !== undefined && !isShortPolicyToken(row.reasoningEffort)) return undefined;
   if (row.variant !== undefined && !isShortPolicyToken(row.variant)) return undefined;
+  if (row.serviceTier !== undefined && !isShortPolicyToken(row.serviceTier)) return undefined;
   return {
     providerID: row.providerID,
     modelID: row.modelID,
     ...(typeof row.reasoningEffort === 'string' ? { reasoningEffort: row.reasoningEffort } : {}),
     ...(typeof row.variant === 'string' ? { variant: row.variant } : {}),
+    ...(typeof row.serviceTier === 'string' ? { serviceTier: row.serviceTier } : {}),
   };
+}
+
+/** Whether `option` offers the requested speed. A model with no faster speed takes none, not even
+ *  `default`, so nothing speed-related reaches an adapter without the concept. */
+export function modelOffersServiceTier(option: ModelOption, serviceTier: string | undefined): boolean {
+  if (serviceTier === undefined) return true;
+  const tiers = option.serviceTiers ?? [];
+  return tiers.length > 0 && (serviceTier === 'default' || tiers.some((tier) => tier.id === serviceTier));
 }
 
 function modelOptionMatches(request: ModelSelection, option: ModelOption): boolean {
   if (request.providerID !== option.providerID || request.modelID !== option.modelID) return false;
   if ((request.variant ?? undefined) !== (option.variant ?? undefined)) return false;
+  if (!modelOffersServiceTier(option, request.serviceTier)) return false;
   if (request.reasoningEffort === undefined) return true;
   return Array.isArray(option.reasoningEfforts)
     && option.reasoningEfforts.some((effort) => effort.effort === request.reasoningEffort);

@@ -42,6 +42,7 @@ void main() {
       Map<String, dynamic>? currentModel,
       String? currentAgent,
       String? currentMode,
+      String? currentServiceTier,
       String? lineageId,
       String status = 'idle',
     }) {
@@ -56,6 +57,8 @@ void main() {
           if (currentModel != null) 'currentModel': currentModel,
           if (currentAgent != null) 'currentAgent': currentAgent,
           if (currentMode != null) 'currentMode': currentMode,
+          if (currentServiceTier != null)
+            'currentServiceTier': currentServiceTier,
           'control': control,
         }),
       );
@@ -591,6 +594,138 @@ void main() {
           find.byKey(const Key('session-detail-effort-option-max')),
         );
         expect((effort.leading! as Icon).icon, Icons.radio_button_checked);
+      },
+    );
+
+    testWidgets(
+      'a picked speed keeps the sheet open, rides the next prompt, and gives '
+      'way to the speed the session reports',
+      (tester) async {
+        const current = {
+          'providerID': 'openai',
+          'modelID': 'gpt-6-sol',
+          'reasoningEffort': 'high',
+        };
+        final store = InMemorySessionModelPreferenceStore();
+        final connection = ScriptedSessionDetailConnection(
+          events: [
+            sessionEvent(
+              control: drivingControl,
+              currentModel: current,
+              currentServiceTier: 'default',
+            ),
+            const OptionsWireEvent(
+              models: [
+                ModelOption(
+                  providerID: 'openai',
+                  modelID: 'gpt-6-sol',
+                  label: 'GPT-6 Sol',
+                  reasoningEfforts: [
+                    ReasoningEffort(effort: 'medium', label: 'Medium'),
+                    ReasoningEffort(effort: 'high', label: 'High'),
+                  ],
+                  defaultReasoningEffort: 'medium',
+                  serviceTiers: [
+                    ServiceTier(
+                      id: 'priority',
+                      label: 'Fast',
+                      description: '1.5x speed',
+                    ),
+                  ],
+                ),
+                ModelOption(
+                  providerID: 'openai',
+                  modelID: 'plain',
+                  label: 'Plain',
+                  reasoningEfforts: [
+                    ReasoningEffort(effort: 'low', label: 'Low'),
+                  ],
+                ),
+              ],
+              agents: [],
+            ),
+          ],
+        );
+        await tester.pumpWidget(
+          buildSessionDetailTestPage(
+            events: const [],
+            connection: connection,
+            modelPreferenceStore: store,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final badge = find.byKey(const Key('session-detail-model-speed-badge'));
+        final speed = find.byKey(const Key('session-detail-speed'));
+        expect(badge, findsNothing);
+
+        Future<void> openEfforts(String model) async {
+          await tester.tap(
+            find.byKey(const Key('session-detail-model-selector')),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.byKey(Key('session-detail-model-option-openai/$model/')),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        // A model without faster speeds offers no choice.
+        await openEfforts('plain');
+        expect(speed, findsNothing);
+        await tester.tap(find.byKey(const Key('session-detail-effort-back')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(
+            const Key('session-detail-model-option-openai/gpt-6-sol/'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Fast: 1.5x speed'), findsOneWidget);
+        await tester.tap(find.text('Fast'));
+        await tester.pumpAndSettle();
+        expect(speed, findsOneWidget);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        expect(speed, findsNothing);
+        expect(badge, findsOneWidget);
+
+        Future<void> send(String text) async {
+          await tester.enterText(
+            find.byKey(const Key('session-detail-prompt-input')),
+            text,
+          );
+          await tester.pump();
+          await tester.tap(find.byKey(const Key('session-detail-send-button')));
+          await tester.pumpAndSettle();
+        }
+
+        await send('Go fast');
+        expect(connection.lastPromptModel?.modelID, 'gpt-6-sol');
+        expect(connection.lastPromptModel?.reasoningEffort, 'high');
+        expect(connection.lastPromptModel?.serviceTier, 'priority');
+        // A speed is not a model preference.
+        expect(
+          await store.loadToolDefault(
+            brokerProfileId: testBrokerScope(),
+            tool: 'claude',
+          ),
+          isNull,
+        );
+
+        // The session reports the pick, then a terminal turns it off again.
+        for (final tier in ['priority', 'default']) {
+          connection.emitEvent(
+            sessionEvent(
+              control: drivingControl,
+              currentModel: current,
+              currentServiceTier: tier,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(badge, tier == 'default' ? findsNothing : findsOneWidget);
+        }
+        await send('Follow the terminal');
+        expect(connection.lastPromptModel, isNull);
       },
     );
 

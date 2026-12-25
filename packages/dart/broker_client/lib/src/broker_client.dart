@@ -865,6 +865,7 @@ class BrokerClient {
         if (model.variant != null) 'variant': model.variant,
         if (model.reasoningEffort != null)
           'reasoningEffort': model.reasoningEffort,
+        if (model.serviceTier != null) 'serviceTier': model.serviceTier,
       };
     }
     if (permissionMode != null && permissionMode.isNotEmpty) {

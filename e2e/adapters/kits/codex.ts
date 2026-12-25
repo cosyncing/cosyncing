@@ -361,7 +361,7 @@ export const codexKit: ConformanceKit = {
       // The argv a ≥0.161 managed daemon runs with (measured on 0.162.1); the analytics flag is new in 0.161.
       daemonArgv: ['app-server', '--remote-control', '--listen', 'unix://', '--analytics-default-enabled', '--managed-daemon'],
       models: [
-        { id: 'gpt-5.6-sol', displayName: 'GPT-5.6 Sol', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+        { id: 'gpt-5.6-sol', displayName: 'GPT-5.6 Sol', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', serviceTiers: [FAKE_FAST_TIER] },
         { id: 'gpt-5.6-spark', displayName: 'GPT-5.6 Spark', efforts: ['low', 'medium'], defaultEffort: 'low' },
       ],
       skills: [{ name: 'review', description: 'Review the current diff' }],
@@ -609,6 +609,9 @@ export const codexKit: ConformanceKit = {
 async function rowWhen(context: ConformanceContext, id: string, predicate: (row: any) => boolean): Promise<any> {
   return context.client.waitForSession((row) => row.id === id && predicate(row));
 }
+
+/** The row Codex 0.180.0 lists for a model that offers Fast. */
+const FAKE_FAST_TIER = { id: 'priority', name: 'Fast', description: '1.5x speed, increased usage' };
 
 function lastSession(stream: SessionStream): any {
   return stream.frames.findLast((frame) => frame.kind === 'session');
@@ -924,6 +927,68 @@ codexExtras.push({
       rmSync(profilePath, { force: true });
       rmSync(catalogPath, { force: true });
     }
+  },
+});
+
+codexExtras.push({
+  title: 'a session runs at the speed chosen for it, only where the catalog offers one, and no Codex setting changes',
+  async run(context) {
+    const fake = context.fake as CodexFake;
+    const sol = { providerID: 'openai', modelID: 'gpt-5.6-sol' };
+    const spark = { providerID: 'openai', modelID: 'gpt-5.6-spark' };
+    const configToml = readFileSync(join(fake.codexHome, 'config.toml'), 'utf8');
+    const catalog = (await context.client.get('/api/agents/codex/models')).body.models as any[];
+    expect(catalog.find((model) => model.modelID === sol.modelID).serviceTiers).toEqual([
+      { id: 'priority', label: 'Fast', description: '1.5x speed, increased usage' },
+    ]);
+    expect(catalog.find((model) => model.modelID === spark.modelID).serviceTiers).toBeUndefined();
+
+    const refused = await context.client.post('/api/sessions/codex', {
+      directory: fake.workspace('speed-refused'), model: { ...spark, serviceTier: 'priority' },
+    });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+
+    let mark = fake.ledger.mark();
+    const created = await context.client.post('/api/sessions/codex', {
+      directory: fake.workspace('speed-create'), title: 'Fast from the start', model: { ...sol, serviceTier: 'priority' },
+    });
+    expect(created.status, created.text).toBe(200);
+    expect(created.body.session.currentServiceTier).toBe('priority');
+    expect(fake.ledger.nativeRequests('thread/start', mark).at(-1)?.frame?.params.serviceTier).toBe('priority');
+
+    const stream = await context.client.attach('codex', created.body.session.id, { mode: 'resume' });
+    try {
+      await stream.waitForKind('history');
+      expect(lastSession(stream)?.info.currentServiceTier).toBe('priority');
+      const turn = async (prompt: Record<string, unknown>): Promise<any> => {
+        const from = stream.frames.length;
+        mark = fake.ledger.mark();
+        expect((await stream.sendAndAwait({ kind: 'prompt', ...prompt })).kind).toBe('ack');
+        await stream.waitForFrame((frame) => frame.kind === 'message'
+          && frame.message?.type === 'model-output' && frame.message.final === true, { after: from });
+        return fake.ledger.nativeRequests('turn/start', mark).at(-1)?.frame?.params;
+      };
+      // A prompt that names no speed leaves the session's alone.
+      expect((await turn({ text: 'Stay fast' })).serviceTier).toBeUndefined();
+      expect(lastSession(stream)?.info.currentServiceTier).toBe('priority');
+      expect((await turn({ text: 'Back to standard', model: { ...sol, serviceTier: 'default' } })).serviceTier).toBe('default');
+      await stream.waitForFrame((frame) => frame.kind === 'session' && (frame as any).info?.currentServiceTier === 'default');
+
+      const unlisted = await stream.sendAndAwait({ kind: 'prompt', text: 'Not offered', model: { ...spark, serviceTier: 'priority' } });
+      expect(unlisted.kind).toBe('nack');
+      expect((unlisted as any).code).toBe('MODEL_UNSUPPORTED');
+    } finally {
+      stream.close();
+    }
+    expect(readFileSync(join(fake.codexHome, 'config.toml'), 'utf8')).toBe(configToml);
+
+    // A session the app only observes reports the speed its own rollout recorded.
+    const observed = fake.seedSession({ title: 'Fast in a terminal' });
+    appendRecords(fake.rolloutOf(observed.id), [{
+      type: 'event_msg', payload: { type: 'thread_settings_applied', thread_settings: { service_tier: 'priority' } },
+    }]);
+    const row = await rowWhen(context, observed.id, (candidate) => candidate.currentServiceTier !== undefined);
+    expect(row.currentServiceTier).toBe('priority');
   },
 });
 

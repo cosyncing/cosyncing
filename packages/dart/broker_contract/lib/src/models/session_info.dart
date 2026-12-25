@@ -396,6 +396,7 @@ class SessionCurrentModel {
     this.label,
     this.reasoningEffort,
     this.variant,
+    this.serviceTier,
   });
 
   /// Creates a [SessionCurrentModel] from a JSON map.
@@ -416,6 +417,10 @@ class SessionCurrentModel {
 
   /// Optional model variant.
   final String? variant;
+
+  /// Speed asked for with a selection the client sends. A session reports its
+  /// own in `SessionInfo.currentServiceTier`, never here.
+  final String? serviceTier;
 
   /// Converts this [SessionCurrentModel] to a JSON map.
   Map<String, dynamic> toJson() => _$SessionCurrentModelToJson(this);
@@ -476,6 +481,7 @@ class SessionInfo {
     this.currentModel,
     this.currentAgent,
     this.currentMode,
+    this.currentServiceTier,
     this.createdAt,
     this.updatedAt,
     this.terminalSyncHint,
@@ -562,6 +568,10 @@ class SessionInfo {
 
   /// Current permission mode, for preselecting the mode picker.
   final String? currentMode;
+
+  /// Speed the session runs at: an id from `ModelOption.serviceTiers`, or
+  /// `default` for standard. Absent when the agent reports none.
+  final String? currentServiceTier;
 
   /// Creation timestamp (epoch milliseconds).
   final int? createdAt;

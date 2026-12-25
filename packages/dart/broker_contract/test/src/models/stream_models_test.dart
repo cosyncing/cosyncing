@@ -60,6 +60,10 @@ void main() {
         'variant': 'default',
         'contextWindow': 200000,
         'resolvedModelID': 'claude-sonnet-4-6-20260101',
+        'serviceTiers': [
+          {'id': 'priority', 'label': 'Fast', 'description': '2x speed'},
+        ],
+        'defaultServiceTier': 'priority',
       };
 
       final model = ModelOption.fromJson(json);
@@ -70,6 +74,9 @@ void main() {
       expect(model.variant, 'default');
       expect(model.contextWindow, 200000);
       expect(model.resolvedModelID, 'claude-sonnet-4-6-20260101');
+      expect(model.serviceTiers?.single.id, 'priority');
+      expect(model.serviceTiers?.single.label, 'Fast');
+      expect(model.defaultServiceTier, 'priority');
     });
 
     test('fromJson handles null optional fields', () {
@@ -87,6 +94,7 @@ void main() {
       expect(model.reasoningEfforts, isNull);
       expect(model.contextWindow, isNull);
       expect(model.resolvedModelID, isNull);
+      expect(model.serviceTiers, isNull);
     });
 
     test('fromJson parses reasoningEfforts', () {

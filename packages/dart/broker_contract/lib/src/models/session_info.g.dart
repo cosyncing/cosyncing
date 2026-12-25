@@ -196,6 +196,7 @@ SessionCurrentModel _$SessionCurrentModelFromJson(Map<String, dynamic> json) =>
       label: json['label'] as String?,
       reasoningEffort: json['reasoningEffort'] as String?,
       variant: json['variant'] as String?,
+      serviceTier: json['serviceTier'] as String?,
     );
 
 Map<String, dynamic> _$SessionCurrentModelToJson(
@@ -206,6 +207,7 @@ Map<String, dynamic> _$SessionCurrentModelToJson(
   'label': instance.label,
   'reasoningEffort': instance.reasoningEffort,
   'variant': instance.variant,
+  'serviceTier': instance.serviceTier,
 };
 
 SessionTerminalSyncHint _$SessionTerminalSyncHintFromJson(
@@ -261,6 +263,7 @@ SessionInfo _$SessionInfoFromJson(Map<String, dynamic> json) => SessionInfo(
         ),
   currentAgent: json['currentAgent'] as String?,
   currentMode: json['currentMode'] as String?,
+  currentServiceTier: json['currentServiceTier'] as String?,
   createdAt: (json['createdAt'] as num?)?.toInt(),
   updatedAt: (json['updatedAt'] as num?)?.toInt(),
   terminalSyncHint: json['terminalSyncHint'] == null
@@ -303,6 +306,7 @@ Map<String, dynamic> _$SessionInfoToJson(SessionInfo instance) =>
       'currentModel': instance.currentModel?.toJson(),
       'currentAgent': instance.currentAgent,
       'currentMode': instance.currentMode,
+      'currentServiceTier': instance.currentServiceTier,
       'createdAt': instance.createdAt,
       'updatedAt': instance.updatedAt,
       'terminalSyncHint': instance.terminalSyncHint?.toJson(),

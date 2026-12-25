@@ -37,6 +37,7 @@ const ROSTER_FIELDS = [
   'currentModel',
   'currentAgent',
   'currentMode',
+  'currentServiceTier',
   'createdAt',
   'updatedAt',
   'terminalSyncHint',

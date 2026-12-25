@@ -602,6 +602,7 @@ export class CodexAdapter implements AgentBackend {
         ? String(started.model)
         : opts.model?.modelID,
       currentMode: codexModeFromSettings(started?.approvalPolicy, started?.approvalsReviewer, started?.sandbox),
+      currentServiceTier: firstMetadataString([started], ['serviceTier']) ?? opts.model?.serviceTier,
       currentModel: started?.model || opts.model
         ? {
             providerID: String(
@@ -722,6 +723,7 @@ export class CodexAdapter implements AgentBackend {
         model: surface.model,
         currentModel: surface.currentModel,
         currentMode: surface.currentMode,
+        currentServiceTier: surface.currentServiceTier,
         // Observe cannot infer needs-input from a file alone, but rollout task markers do expose
         // active-vs-idle for terminal-owned sessions.
         status,
@@ -942,6 +944,7 @@ export class CodexAdapter implements AgentBackend {
         model: surface.model,
         currentModel: surface.currentModel,
         currentMode: surface.currentMode,
+        currentServiceTier: surface.currentServiceTier,
         status,
         attachMode: agentOwned ? 'observe' : codexAttachMode(canResume, status, liveLoaded),
         updatedAt: st.mtimeMs,
@@ -1270,6 +1273,7 @@ export class CodexAdapter implements AgentBackend {
       model: surface.model,
       currentModel: surface.currentModel,
       currentMode: surface.currentMode,
+      currentServiceTier: surface.currentServiceTier,
       status: qualifiedRolloutStatus,
       attachMode: observe ? 'observe' : liveEligible ? 'live' : 'resume',
       // The SAME timestamp discovery publishes for this rollout, from the stat already taken above.
@@ -2195,7 +2199,7 @@ function codexTerminalSyncHint(
   };
 }
 
-type CodexSessionSurface = Pick<SessionInfo, 'model' | 'currentModel' | 'currentMode'>;
+type CodexSessionSurface = Pick<SessionInfo, 'model' | 'currentModel' | 'currentMode' | 'currentServiceTier'>;
 
 function canonicalizePathForPresence(cwd?: string): string | undefined {
   if (!cwd) return undefined;
@@ -2411,6 +2415,9 @@ function codexSessionSurface(path: string, meta: any): CodexSessionSurface {
   if (approvalPolicy !== undefined || approvalsReviewer !== undefined || sandboxPolicy !== undefined) {
     surface.currentMode = codexModeFromSettings(approvalPolicy, approvalsReviewer, sandboxPolicy);
   } else if (explicitMode) surface.currentMode = explicitMode;
+  // Only the newest record: an older speed is not the one the thread runs at now.
+  const serviceTier = firstMetadataString([lastContext], ['service_tier', 'serviceTier']);
+  if (serviceTier) surface.currentServiceTier = serviceTier;
   return surface;
 }
 
@@ -2460,15 +2467,20 @@ function readRolloutTurnContext(path: string, side: 'head' | 'tail'): any | unde
   const length = Math.min(st.size, ROLLOUT_SURFACE_SCAN_BYTES);
   const offset = side === 'tail' ? Math.max(0, st.size - length) : 0;
   let latest: any | undefined;
+  let serviceTier: unknown;
   try {
     for (const raw of splitRolloutLines(readBytesFrom(path, offset, length).toString('utf8'))) {
       const line = parseLineOrNull(raw);
       if (line?.type === 'turn_context' && line.payload && typeof line.payload === 'object') latest = line.payload;
+      // The turn context carries no speed; the settings record beside it does.
+      else if (line?.type === 'event_msg' && line.payload?.type === 'thread_settings_applied') {
+        serviceTier = line.payload.thread_settings?.service_tier;
+      }
     }
   } catch {
     return undefined;
   }
-  return latest;
+  return latest && typeof serviceTier === 'string' ? { ...latest, service_tier: serviceTier } : latest;
 }
 
 function codexCurrentModelOption(current: NonNullable<SessionInfo['currentModel']>, label?: string): ModelOption {
@@ -3262,6 +3274,7 @@ async function createCodexThread(
             model: model.modelID,
             modelProvider: model.providerID,
             allowProviderModelFallback: false,
+            ...(model.serviceTier ? { serviceTier: model.serviceTier } : {}),
           }
         : {}),
       // The delivery leaf rides the same per-thread override: it reaches only this thread's shell.
@@ -4980,6 +4993,10 @@ class CodexResumeConnection implements SessionConnection {
         reasoningEffort: resumed?.reasoningEffort ? String(resumed.reasoningEffort) : undefined,
       };
     }
+    // Codex keeps a thread's speed across a cold load and through the settings restored below.
+    const serviceTier = firstMetadataString([resumed], ['serviceTier']);
+    if (serviceTier) this.info.currentServiceTier = serviceTier;
+    else delete this.info.currentServiceTier;
     let approvalPolicy: unknown = resumed?.approvalPolicy;
     let approvalsReviewer: unknown = resumed?.approvalsReviewer;
     let sandboxPolicy: unknown = resumed?.sandbox;
@@ -5846,6 +5863,8 @@ class CodexResumeConnection implements SessionConnection {
         model: model?.modelID,
         modelProvider: model?.providerID,
         effort: model?.reasoningEffort,
+        // Holds for this turn and later ones on this thread; Codex writes it to no config file.
+        serviceTier: model?.serviceTier,
       }, 15000);
       if (mode) this.info.currentMode = mode.value;
       const startedTurnId = started?.turn?.id ? String(started.turn.id) : undefined;
@@ -6050,6 +6069,15 @@ class CodexResumeConnection implements SessionConnection {
     if (params?.threadId && String(params.threadId) !== this.threadId) return;
     const settings = params?.threadSettings;
     if (!settings || typeof settings !== 'object') return;
+    // An app pick lands here too, once a new turn applies it. A prompt that steers a running turn
+    // does not change the speed, so a pick is never reported before Codex confirms it.
+    if ('serviceTier' in settings) {
+      const serviceTier = firstMetadataString([settings], ['serviceTier']) ?? 'default';
+      if (serviceTier !== this.info.currentServiceTier) {
+        this.info.currentServiceTier = serviceTier;
+        this.emit({ type: 'metadata-update', key: 'sessionInfo', value: { currentServiceTier: serviceTier } });
+      }
+    }
     this.baselineSandboxPolicy = safeCodexSandboxPolicy(settings.sandboxPolicy, this.cwd);
     const mode = codexModeFromSettings(settings.approvalPolicy, settings.approvalsReviewer, settings.sandboxPolicy);
     if (mode !== this.info.currentMode) {
@@ -8994,6 +9022,22 @@ const CODEX_STALE_MODEL_REFRESH_DEADLINE_MS = 5000;
  *  (offline, signed out) pays for one attempt, not one per picker open. */
 const CODEX_MODEL_REFRESH_RETRY_MS = 5 * 60 * 1000;
 export const CODEX_MAX_REASONING_EFFORTS = 16;
+const CODEX_MAX_SERVICE_TIERS = 8;
+
+/** The faster speeds a catalog row offers, in Codex's order and words. */
+function codexServiceTiers(model: any): Pick<ModelOption, 'serviceTiers' | 'defaultServiceTier'> {
+  const rows = model.serviceTiers ?? model.service_tiers;
+  const serviceTiers = (Array.isArray(rows) ? rows.slice(0, CODEX_MAX_SERVICE_TIERS) : []).flatMap((tier: any) => {
+    const id = firstMetadataString([tier], ['id']);
+    // `default` is Codex's word for standard speed, never a catalog tier.
+    if (!id || id === 'default') return [];
+    const description = firstMetadataString([tier], ['description']);
+    return [{ id, label: firstMetadataString([tier], ['name']) ?? id, ...(description ? { description } : {}) }];
+  });
+  if (!serviceTiers.length) return {};
+  const defaultServiceTier = firstMetadataString([model], ['defaultServiceTier', 'default_service_tier']);
+  return { serviceTiers, ...(defaultServiceTier ? { defaultServiceTier } : {}) };
+}
 
 function codexModelOptions(
   response: any,
@@ -9065,6 +9109,7 @@ function codexModelOptions(
             model.defaultReasoningEffort ?? model.default_reasoning_level,
           )
         : undefined,
+      ...codexServiceTiers(model),
     };
     const key = `${option.providerID}\0${option.modelID}\0${option.variant ?? ''}`;
     if (!unique.has(key)) unique.set(key, option);
