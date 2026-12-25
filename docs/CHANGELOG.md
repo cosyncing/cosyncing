@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.15.0 — 2026-12-25
+
 ### Added
 
 - Choose a Codex session's speed, such as Fast, under the reasoning effort or
