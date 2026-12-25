@@ -5,45 +5,34 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-0.14.0 changes both the app and the Server. Update the app on each device, and
+0.15.0 changes both the app and the Server. Update the app on each device, and
 update the Server with `cosy update`. The web client ships with the Server and
 always matches it. For desktops placed by the all-in-one installer,
-`cosy update` updates the app too.
+`cosy update` updates the app too. Choosing a session's speed needs both.
 
 The broker contract revision stays at 35, the minimum accepted client revision
-stays at 17, and Bun stays at 1.4.3, so a 0.13 app or Server works with either
-side of 0.14.0.
+stays at 17, and Bun stays at 1.4.3, so a 0.13 or 0.14 app or Server works with
+either side of 0.15.0.
 
-If you paired with `cosy pair --broker-url` before this update, pair with that
-address once more after updating both sides. The app can then recognize it as
-the same server.
+## What's changed in 0.15.0
 
-## What's changed in 0.14.0
+- **Choose a session's speed.** Codex and Claude sessions can run faster on the
+  models that offer it, for example Fast. The choice is under the reasoning
+  effort and in New session, and a mark on the model button shows when a faster
+  speed is on. Faster speeds cost more. With a Claude subscription, Fast is paid
+  for with usage credits.
+- **Swipe to hide.** Swipe a session or a whole project to the right in the
+  session list to hide it, with Undo. Where the list is a sidebar, swiping left
+  works too. A new session in a hidden project brings the project back.
+- **Undo in reach on phones.** The notice after hiding or renaming a session now
+  appears inside the session drawer instead of behind it.
+- **The current model is marked.** The model picker marks the model a Claude
+  session is running and opens at it, and the model button shows its effort.
+- **Safer Server updates.** An update that was interrupted no longer undoes a
+  newer version installed after it, and the installer can repair a computer left
+  in that state.
 
-- **One entry per server.** Installing again or pairing a device again no longer
-  adds another copy of a server you already saved. Existing copies are joined,
-  keeping the name, icon, drafts and open sessions.
-- **Status at a glance.** Working sessions show moving dots and sessions that
-  need you show a question mark, in the session list, on tabs and in Overview.
-  Long session and project names scroll while you point at or hold them.
-- **Easier-to-read replies.** Task lists show checkboxes, nested lists are
-  indented, links match the text size, and Chinese, Japanese and Korean text
-  uses one font.
-- **Clearer notifications.** The page is more compact and opens the session or
-  page a row is about. Low quota notices say which limit and when it resets.
-  You can be told when a day passes 200M, 500M or 1B tokens.
-- **Answer from the keyboard.** On a question, 1–9 picks an option and Enter
-  sends the answer.
-- **Notices close by themselves.** Notices with a button, such as "Tabs closed",
-  no longer stay at the bottom of the screen.
-- **Readable token counts.** Server details and the Usage report show 1.2B
-  instead of every digit.
-- **One theme.** The theme picker is gone. The app uses Flat White Minimalist,
-  and you still choose System, Light or Dark.
-- **Ctrl/Cmd+K** no longer searches sessions. Use `/` or Ctrl/Cmd+F
-  (Ctrl+Alt+F or Cmd+Option+F on the web).
-
-For the full list, see the [0.14.0 changelog](../CHANGELOG.md#0140--2026-12-25).
+For the full list, see the [0.15.0 changelog](../CHANGELOG.md#0150--2026-12-25).
 
 ## Downloads
 
