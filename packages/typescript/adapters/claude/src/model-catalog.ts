@@ -20,6 +20,8 @@ export interface ClaudeCatalogModel {
   displayName?: string;
   /** The accepted effort levels; empty when the model takes none. */
   efforts: string[];
+  /** Whether Claude offers fast mode for it to this account. */
+  fast?: true;
 }
 
 export interface ClaudeModelQuery {
@@ -42,12 +44,19 @@ const EFFORT = /^[a-z][a-z0-9_-]{0,31}$/;
 
 export const CLAUDE_MODEL_QUERY_ARGS: readonly string[] = [
   '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-  '--no-session-persistence', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}',
+  '--no-session-persistence', '--strict-mcp-config', '--settings', '{"disableAllHooks":true,"fastMode":true}',
 ];
 
-/** Read the `models` of an `initialize` answer. Undefined when it holds no usable entry. */
-export function parseClaudeModels(raw: unknown): ClaudeCatalogModel[] | undefined {
+/**
+ * Read the `models` of an `initialize` answer. Undefined when it holds no usable entry.
+ *
+ * The query asks for fast mode, which no turn uses, because Claude otherwise answers only that nobody
+ * asked for it. A reason beside the models then means it cannot serve fast mode here at all: another
+ * provider, or a setting. An account without usage credits is not known yet, and gives none.
+ */
+export function parseClaudeModels(raw: unknown, fastModeDisabledReason?: unknown): ClaudeCatalogModel[] | undefined {
   if (!Array.isArray(raw)) return undefined;
+  const fastMode = !fastModeDisabledReason || fastModeDisabledReason === 'pending';
   const out: ClaudeCatalogModel[] = [];
   const seen = new Set<string>();
   for (const entry of raw.slice(0, MAX_MODELS)) {
@@ -63,6 +72,7 @@ export function parseClaudeModels(raw: unknown): ClaudeCatalogModel[] | undefine
       efforts: entry.supportsEffort === true && Array.isArray(entry.supportedEffortLevels)
         ? entry.supportedEffortLevels.filter((level: unknown): level is string => typeof level === 'string' && EFFORT.test(level)).slice(0, 16)
         : [],
+      ...(fastMode && entry.supportsFastMode === true ? { fast: true as const } : {}),
     });
   }
   return out.length ? out : undefined;
@@ -103,7 +113,8 @@ function queryModels({ bin, env }: ClaudeModelQuery): Promise<ClaudeCatalogModel
       try {
         const frame = JSON.parse(line);
         if (frame?.type !== 'control_response' || frame.response?.request_id !== REQUEST_ID) return;
-        answer(frame.response.subtype === 'success' ? parseClaudeModels(frame.response.response?.models) : undefined);
+        const { models, fast_mode_disabled_reason: reason } = frame.response.response ?? {};
+        answer(frame.response.subtype === 'success' ? parseClaudeModels(models, reason) : undefined);
       } catch {
         // Not a frame: the answer may still follow.
       }

@@ -965,7 +965,7 @@ export function claudeControl(opts: {
  * always resume IN PLACE (issue 15a — demote, never fork): `--fork-session` is never emitted, so the
  * driven turns stay on the SAME uuid the terminal and the roster see.
  */
-export function resumeArgs(uuid: string, opts: { model?: string; mode?: string; effort?: string; isDefault: boolean; fresh?: boolean }): string[] {
+export function resumeArgs(uuid: string, opts: { model?: string; mode?: string; effort?: string; fast?: boolean; isDefault: boolean; fresh?: boolean }): string[] {
   // A brand-new (broker-created) session has no transcript yet: START it with `--session-id <uuid>`
   // (Claude creates the conversation under that exact id), NOT `--resume` (which needs an existing one).
   // Verified on a free wrapper: `--session-id <new-uuid>` creates the transcript, `--resume` then
@@ -988,13 +988,20 @@ export function resumeArgs(uuid: string, opts: { model?: string; mode?: string; 
   // on minimax) — it's xhigh + a session orchestration flag enabled via the `--settings {ultracode:true}`
   // launch flag (belt-and-suspenders with `--effort xhigh`, which ultracode implies). A model without xhigh
   // (Sonnet 4.6, Haiku 4.5) rejects ultracode → clamped out (neither flag emitted). Cost-safety is unaffected (it lives in resumeEnv).
+  const settings: Record<string, true> = {};
   if (opts.effort) {
     if (opts.effort === 'ultracode') {
-      if (modelSupportsEffort(opts.model ?? 'opus', 'ultracode')) args.push('--settings', JSON.stringify({ ultracode: true }), '--effort', 'xhigh');
+      if (modelSupportsEffort(opts.model ?? 'opus', 'ultracode')) {
+        settings.ultracode = true;
+        args.push('--effort', 'xhigh');
+      }
     } else if (modelSupportsEffort(opts.model ?? 'opus', opts.effort)) {
       args.push('--effort', opts.effort);
     }
   }
+  // Only beside an explicit model: with none, fast mode moves the session off the account's default one.
+  if (opts.fast && opts.model) settings.fastMode = true;
+  if (Object.keys(settings).length) args.push('--settings', JSON.stringify(settings));
   if (opts.mode) args.push('--permission-mode', opts.mode);
   return args;
 }
@@ -1490,6 +1497,7 @@ export class ClaudeAdapter implements AgentBackend {
               providerID: opts.model.providerID,
               modelID: opts.model.modelID,
               ...(opts.model.reasoningEffort ? { reasoningEffort: opts.model.reasoningEffort } : {}),
+              ...(opts.model.serviceTier ? { serviceTier: opts.model.serviceTier } : {}),
             },
           }
         : {}),
@@ -1516,6 +1524,7 @@ export class ClaudeAdapter implements AgentBackend {
               ...labelOf(opts.model.modelID),
               ...(opts.model.reasoningEffort ? { reasoningEffort: opts.model.reasoningEffort } : {}),
             },
+            ...(opts.model.serviceTier ? { currentServiceTier: opts.model.serviceTier } : {}),
           }
         : {}),
       status: 'idle',
@@ -1893,6 +1902,7 @@ export class ClaudeAdapter implements AgentBackend {
               : {}),
           }
         : undefined,
+      ...(pending?.model?.serviceTier ? { currentServiceTier: pending.model.serviceTier } : {}),
       status: 'idle',
       attachMode: mode === 'resume' ? 'resume' : 'observe',
       // The SAME timestamp discovery publishes for this transcript. The broker overlays an attached
@@ -2250,7 +2260,7 @@ export class ClaudeObserveConnection implements SessionConnection {
   // the UI gates actionability on control). Surfacing the catalogs lets the bar render + preselect the
   // session's current model/effort even before you Drive.
   async listModels(): Promise<ModelOption[]> {
-    return claudeLiveModelOptions(storeForPath(this.path));
+    return withoutServiceTiers(await claudeLiveModelOptions(storeForPath(this.path)));
   }
   async listModes(): Promise<ModeOption[]> {
     return CLAUDE_PERMISSION_MODES;
@@ -2855,7 +2865,7 @@ export class ClaudeLiveConnection implements SessionConnection {
   // Model/effort selectors stay ACTIONABLE in sync: the terminal owns the launch flags, but `/model` and
   // `/effort` are real mid-session slash commands we inject over the channel (see applyModelEffortSwitch).
   async listModels(): Promise<ModelOption[]> {
-    return claudeLiveModelOptions(this.store);
+    return withoutServiceTiers(await claudeLiveModelOptions(this.store));
   }
   // Permission mode is NOT actionable in True-Sync, so expose NO mode options. Claude changes the permission
   // mode only via Shift+Tab in its own TUI or the `--permission-mode` launch flag — neither is reachable over
@@ -3342,6 +3352,32 @@ const CLAUDE_DEFAULT_EFFORTS: ReadonlyMap<string, string> = new Map([
   ['claude-fable-5-2', 'medium'], ['claude-fable-5-1', 'high'], ['claude-fable-5', 'high'],
 ]);
 
+/** The one faster speed Claude has. It states no name or price for it, so both are given here. */
+const CLAUDE_FAST_TIER = {
+  id: 'fast',
+  label: 'Fast',
+  description: 'up to 2.5x faster at a higher price. A Claude subscription pays for it with usage credits, not the plan.',
+};
+
+/** Claude Code still lists fast mode for this model, but the API has refused it since 2026-11-30. */
+const CLAUDE_FAST_REFUSED_MODEL = 'claude-opus-4-8';
+
+/** Why Claude turned fast mode off, for the reasons somebody can act on. */
+const CLAUDE_FAST_OFF_REASONS: Readonly<Record<string, string>> = {
+  extra_usage_disabled: 'it is paid for with usage credits, which are off for this account. Turn them on at claude.ai/settings/usage (an organization admin does this for a team), then choose Fast again.',
+  free: 'this account has no paid plan or credits.',
+  preference: 'your organization has not enabled it.',
+  model_not_allowed: 'your organization does not allow it for this model.',
+  not_first_party: 'this provider does not offer it.',
+  disabled_by_env: 'CLAUDE_CODE_DISABLE_FAST_MODE is set on this computer.',
+  network_error: 'Claude Code could not check whether this account can use it.',
+};
+
+/** The options for a session cosyncing does not run: it can neither read nor change that one's speed. */
+function withoutServiceTiers(options: ModelOption[]): ModelOption[] {
+  return options.map(({ serviceTiers: _tiers, ...option }) => option);
+}
+
 /** A listed model's label: family and version of the id it runs, or Claude's own name for a family this
  *  adapter does not know. A `[1m]` spelling is a separate choice, so its label says so. */
 function claudeCatalogLabel(model: ClaudeCatalogModel): string {
@@ -3381,6 +3417,7 @@ export function claudeCatalogOptions(models: readonly ClaudeCatalogModel[], bloc
       label: claudeCatalogLabel(model),
       ...(efforts.length ? { reasoningEfforts: effortsWithDefaultNote(efforts, defaultEffort) } : {}),
       ...(defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}),
+      ...(model.fast && id !== CLAUDE_FAST_REFUSED_MODEL ? { serviceTiers: [CLAUDE_FAST_TIER] } : {}),
     };
   });
 }
@@ -3453,6 +3490,8 @@ export class ClaudeResumeConnection implements SessionConnection {
   private launchModel?: string;
   private launchMode?: string;
   private launchEffort?: string;
+  /** Fast mode was asked for and Claude has not said yet whether it is on. */
+  private fastModeUnconfirmed = false;
   private running = false;
   /** Live autonomous continuation lifecycle. Consecutive notifications coalesce
    *  only until this continuation emits assistant content. */
@@ -4191,13 +4230,15 @@ export class ClaudeResumeConnection implements SessionConnection {
     const explicitModel = input.model?.modelID;
     const explicitMode = input.permissionMode;
     const explicitEffort = input.model?.reasoningEffort;
+    const explicitTier = input.model?.serviceTier;
     let launch = !this.proc;
     const change = {
       model: explicitModel && explicitModel !== this.launchModel ? explicitModel : undefined,
       mode: explicitMode && explicitMode !== this.launchMode ? explicitMode : undefined,
       effort: explicitEffort && explicitEffort !== this.launchEffort ? explicitEffort : undefined,
+      serviceTier: explicitTier !== this.info.currentServiceTier ? explicitTier : undefined,
     };
-    if (!launch && (change.model || change.mode || change.effort)) {
+    if (!launch && (change.model || change.mode || change.effort || change.serviceTier)) {
       const applied = await this.applyLiveSettings(change);
       if (this.demoted) {
         this.emit({ type: 'error', message: CLAUDE_DEMOTED_REFUSAL });
@@ -4215,7 +4256,9 @@ export class ClaudeResumeConnection implements SessionConnection {
         explicitModel ?? this.info.currentModel?.modelID,
         explicitMode ?? this.info.currentMode,
         explicitEffort ?? this.info.currentModel?.reasoningEffort,
+        (explicitTier ?? this.info.currentServiceTier) === CLAUDE_FAST_TIER.id,
       );
+      if (this.proc && explicitTier) this.publishServiceTier(explicitTier);
     }
     // P1c: a failed (re)launch leaves NO child — killProc() already nulled `proc` and spawn threw. Refuse
     // the send BEFORE any state mutation: writeLine's `this.proc?.stdin` is a SILENT no-op without one, so
@@ -4312,7 +4355,7 @@ export class ClaudeResumeConnection implements SessionConnection {
   /** (Re)launch the drive child. Returns TRUE only when a child was actually installed: killProc() nulls
    *  `proc` first, so a spawn throw leaves the connection with no process at all and the caller must not
    *  treat the turn as started (P1c). */
-  private relaunch(model?: string, mode?: string, effort?: string): boolean {
+  private relaunch(model?: string, mode?: string, effort?: string, fast = false): boolean {
     this.killProc();
     this.stdoutBuf = ''; // drop any partial fragment from the prior child so it can't bleed into the new stream
     this.blockAccum.clear();
@@ -4323,7 +4366,7 @@ export class ClaudeResumeConnection implements SessionConnection {
     const targetPath = this.liveTranscriptPath();
     // Issue 15a: always resume IN PLACE — no fork decision. A mid-turn terminal owner is refused at
     // attach; a later terminal write demotes this connection instead of forking it.
-    const args = resumeArgs(targetUuid, { model, mode, effort, isDefault: this.store.isDefault, fresh: !existsSync(targetPath) });
+    const args = resumeArgs(targetUuid, { model, mode, effort, fast, isDefault: this.store.isDefault, fresh: !existsSync(targetPath) });
     let proc: ChildProcessWithoutNullStreams;
     try {
       const env = resumeEnv(this.store);
@@ -4351,6 +4394,7 @@ export class ClaudeResumeConnection implements SessionConnection {
     this.launchModel = model;
     this.launchMode = mode;
     this.launchEffort = effort;
+    this.fastModeUnconfirmed = fast;
     proc.stdout.on('data', (b: Buffer) => this.onStdout(b));
     proc.stderr.on('data', () => {/* surfaced via result/exit */});
     proc.on('error', (e) => this.emit({ type: 'error', message: 'Claude process error: ' + String(e) }));
@@ -4414,12 +4458,43 @@ export class ClaudeResumeConnection implements SessionConnection {
     });
   }
 
-  /** Apply a model, permission-mode or effort change to the warm child through its control channel.
+  private publishServiceTier(tier: string): void {
+    if (this.info.currentServiceTier === tier) return;
+    this.info.currentServiceTier = tier;
+    this.emit({ type: 'metadata-update', key: 'sessionInfo', value: { currentServiceTier: tier } });
+  }
+
+  /**
+   * Follow the fast mode state Claude reports as a turn starts and ends. It can refuse fast mode, or end
+   * it later: no usage credits, an organization's setting, a model without it. A rate limit only pauses it
+   * (`cooldown`).
+   */
+  private readFastMode(frame: any): void {
+    const state = frame.fast_mode_state;
+    if (state === 'on' || state === 'cooldown') {
+      this.fastModeUnconfirmed = false;
+      this.publishServiceTier(CLAUDE_FAST_TIER.id);
+      return;
+    }
+    const reason = frame.fast_mode_disabled_reason;
+    if (state !== 'off' || reason === 'pending' || this.info.currentServiceTier !== CLAUDE_FAST_TIER.id) return;
+    // Left on, fast mode would come back by itself, and bill, once the cause is gone or the model changes
+    // back. It ends here instead, and somebody chooses it again.
+    void this.requestControl({ subtype: 'apply_flag_settings', settings: { fastMode: false } });
+    this.publishServiceTier('default');
+    if (reason || this.fastModeUnconfirmed) {
+      const why = CLAUDE_FAST_OFF_REASONS[String(reason)] ?? 'Claude Code did not turn it on.';
+      this.emit({ type: 'notice', message: `This session runs at standard speed. Fast mode is not available: ${why}` });
+    }
+    this.fastModeUnconfirmed = false;
+  }
+
+  /** Apply a model, permission-mode, effort or speed change to the warm child through its control channel.
    *  Verified on Claude Code 2.1.310: each reaches the next API request, including an effort the
    *  child was launched with, and the child's background tasks keep running. Each accepted value is
    *  recorded, so a later cold launch reasserts it, and published like the launch's own `init`.
    *  Stops at the first value not accepted and returns false. */
-  private async applyLiveSettings(change: { model?: string; mode?: string; effort?: string }): Promise<boolean> {
+  private async applyLiveSettings(change: { model?: string; mode?: string; effort?: string; serviceTier?: string }): Promise<boolean> {
     const patch: Partial<SessionInfo> = {};
     const publish = (): void => {
       if (Object.keys(patch).length) this.emit({ type: 'metadata-update', key: 'sessionInfo', value: patch });
@@ -4464,7 +4539,12 @@ export class ClaudeResumeConnection implements SessionConnection {
       patch.currentMode = change.mode;
     }
     const effort = change.effort ?? this.launchEffort;
-    const settings = claudeLiveEffortSettings(effortBefore, claudeEffortState(this.launchModel, effort));
+    const effortSettings = claudeLiveEffortSettings(effortBefore, claudeEffortState(this.launchModel, effort));
+    const fast = change.serviceTier === CLAUDE_FAST_TIER.id;
+    const speedChanges = change.serviceTier !== undefined && fast !== (this.info.currentServiceTier === CLAUDE_FAST_TIER.id);
+    const settings = effortSettings || speedChanges
+      ? { ...effortSettings, ...(speedChanges ? { fastMode: fast } : {}) }
+      : undefined;
     if (settings && (await this.requestControl({ subtype: 'apply_flag_settings', settings })).outcome !== 'accepted') {
       publish();
       return false;
@@ -4475,6 +4555,11 @@ export class ClaudeResumeConnection implements SessionConnection {
         this.info.currentModel = { ...this.info.currentModel, reasoningEffort: change.effort };
         patch.currentModel = this.info.currentModel;
       }
+    }
+    if (change.serviceTier) {
+      this.fastModeUnconfirmed = fast;
+      this.info.currentServiceTier = change.serviceTier;
+      patch.currentServiceTier = change.serviceTier;
     }
     publish();
     return true;
@@ -4690,6 +4775,7 @@ export class ClaudeResumeConnection implements SessionConnection {
       case 'result': {
         this.resultsCounted++;
         this.drainUserEcho();
+        this.readFastMode(o);
         // The turn a Stop interrupted ends here. A turn that completed before the interrupt reached
         // the child keeps its own outcome.
         const aborted = o.terminal_reason === undefined || String(o.terminal_reason).startsWith('aborted');
@@ -4946,6 +5032,7 @@ export class ClaudeResumeConnection implements SessionConnection {
   }
 
   private ingestInit(o: any): void {
+    this.readFastMode(o);
     const sc = Array.isArray(o.slash_commands) ? o.slash_commands : [];
     const builtin = new Set(CLAUDE_BUILTIN_COMMANDS.filter((c) => c.kind === 'action').map((c) => c.name));
     this.initCommands = [
