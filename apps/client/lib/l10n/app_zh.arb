@@ -1117,6 +1117,7 @@
   "foregroundAttentionSessionFinished": "{sessionName} 已可供审阅。",
   "foregroundAttentionSessionFailed": "{sessionName} 运行失败。",
   "foregroundAttentionSessionDegraded": "{sessionName} 同步已降级。",
+  "sessionSelectionQuote": "引用",
   "sessionSelectionReadAloud": "朗读",
   "sessionSelectionForkFromHere": "从此处 Fork",
   "sessionSelectionDetails": "详情",

@@ -337,6 +337,13 @@ void main() {
     expect(copiedText, contains('Tool output inside visual range'));
     expect(copiedText, contains('Beta visual range'));
     expect(
+      copiedText,
+      startsWith(
+        'Alpha visual range\n\nNotice inside visual range\n\nTool output',
+      ),
+      reason: 'a blank line separates copied messages',
+    );
+    expect(
       copiedText!.indexOf('Alpha visual range'),
       lessThan(copiedText!.indexOf('Notice inside visual range')),
     );
@@ -352,7 +359,9 @@ void main() {
     await selectAcrossMessages();
     await tester.tap(find.text('Read aloud'));
     await tester.pump();
-    expect(speechOutput.spokenTexts, [copiedText]);
+    expect(speechOutput.spokenTexts, [
+      copiedText!.replaceAll(RegExp(r'\s+'), ' '),
+    ]);
   });
 
   testWidgets('live OpenCode retry detail renders once and replacement wins', (

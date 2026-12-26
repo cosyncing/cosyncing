@@ -15,6 +15,7 @@ import 'package:cosyncing_client/src/features/sessions/renderers/transcript_rend
 import 'package:cosyncing_client/src/features/sessions/transcript/file_reference.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_diff_body_loader.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_file_link_scope.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/session_quote.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_transcript_display.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_display_mode.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_presentation.dart';

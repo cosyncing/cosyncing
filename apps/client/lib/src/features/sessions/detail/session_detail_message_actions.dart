@@ -377,6 +377,7 @@ class _MessageContextRegionState extends ConsumerState<_MessageContextRegion> {
   AgentMessage get message => widget.message;
   final SelectionListenerNotifier _selectionNotifier =
       SelectionListenerNotifier();
+  final _lines = MessageSelectionDelegate();
   _TranscriptSelectionRegistry? _selectionRegistry;
 
   /// Whether this message can be spoken right now — eligibility is
@@ -521,6 +522,7 @@ class _MessageContextRegionState extends ConsumerState<_MessageContextRegion> {
     _selectionNotifier
       ..removeListener(_onSelectionChanged)
       ..dispose();
+    _lines.dispose();
     super.dispose();
   }
 
@@ -554,7 +556,7 @@ class _MessageContextRegionState extends ConsumerState<_MessageContextRegion> {
                     unawaited(_showMenu(context, details.globalPosition)),
           child: child,
         ),
-        child: widget.child,
+        child: SelectionContainer(delegate: _lines, child: widget.child),
       ),
     );
   }

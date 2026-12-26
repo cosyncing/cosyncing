@@ -323,6 +323,12 @@ Adapter support claims and evidence live in the [adapter support matrix](../prot
 
 ## Selection and transcript preferences
 
+Text selected in the transcript, including expanded tool output, can be quoted:
+**Quote** in the selection menu adds it to the end of the draft as a Markdown
+quote and puts the caret under it. It only drafts, so it works while observing.
+Copied and quoted text keeps the line breaks between paragraphs, list items and
+messages.
+
 The shared adaptive picker anchors its popup to the triggering control on all
 screen sizes. Settings use a quiet label/value row on phones, and a value
 button on desktop. Popup width follows the trigger; a bounded list scrolls,

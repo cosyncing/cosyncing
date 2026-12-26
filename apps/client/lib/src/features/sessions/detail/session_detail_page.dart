@@ -73,6 +73,7 @@ import 'package:cosyncing_client/src/features/sessions/transcript/file_reference
 import 'package:cosyncing_client/src/features/sessions/transcript/session_conversation_turns.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_draft_store.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_file_link_scope.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/session_quote.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_transcript_display.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_transcript_progress.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_display_mode.dart';
@@ -1257,6 +1258,15 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   }
 
   void _focusPromptComposer() {
+    _promptFocusNode.requestFocus();
+  }
+
+  /// Adds [text] to the draft as a quote, ready for the reply under it.
+  ///
+  /// Like typing, this only drafts, so an observed session can quote too.
+  void _quoteInComposer(String text) {
+    if (_handoffLockedText != null) return;
+    _promptController.value = quoteInDraft(_promptController.value, text);
     _promptFocusNode.requestFocus();
   }
 
@@ -2929,67 +2939,71 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                             onFind: _onFindFileReference,
                             onFindParent: _onFindFileParentReference,
                             onProbeNeeded: _probeFileLinkGate,
-                            child: _ChatPanel(
-                              key: const Key('session-detail-tab-panel-chat'),
-                              showPageError: narrowFiles && !isSubView,
-                              sessionKey: _key,
-                              sessionLabel: '${_key.tool} · $visibleTitle',
-                              state: state,
-                              controller: controller,
-                              commands: commands,
-                              models: models,
-                              modes: state.modes,
-                              effectiveModel: effectiveModel,
-                              effectiveServiceTier:
-                                  _selectedServiceTierOverride ??
-                                  state.sessionInfo?.currentServiceTier,
-                              selectedPermissionMode:
-                                  _selectedPermissionModeOverride ??
-                                  state.sessionInfo?.currentMode,
-                              selectedCommand: selectedCommand,
-                              isConnected: isConnected,
-                              hasActiveBrokerClient: hasActiveBrokerClient,
-                              commandArgsController: _commandArgsController,
-                              hasModelOverride: _outgoingModel() != null,
-                              isSendingPrompt: _isSendingPrompt,
-                              isPickingAttachments: _isPickingAttachments,
-                              isAttachmentIntakeBusy:
-                                  _attachmentIntakeLeases.isNotEmpty,
-                              promptController: _promptController,
-                              promptFocusNode: _promptFocusNode,
-                              transcriptFocusNode: _transcriptFocusNode,
-                              stagedAttachments: state.stagedAttachments,
-                              archivedLiveState: archivedLiveState,
-                              onArchiveLiveState: _archiveLiveStateItems,
-                              archiveTargetKey: _statusTabFlightTargetKey,
-                              reportView: reportView,
-                              toolsExpanded: _toolsExpanded,
-                              toolExpansionRevision: _toolExpansionRevision,
-                              onSendCommand: () => _sendCommand(commands),
-                              onCommandSelected: (name) {
-                                setState(() {
-                                  _selectedCommandName = name;
-                                  _setCommandArgsFromSelection(
-                                    _resolveSelectedCommand(commands),
-                                  );
-                                });
-                              },
-                              onSessionDetails: () =>
-                                  _selectView(_SessionDetailView.status),
-                              onAttachFiles: _pickAttachments,
-                              onBeginAttachmentIntake: _beginAttachmentIntake,
-                              onReplaceAttachment: _replaceAttachment,
-                              onRemoveAttachment: _removeAttachment,
-                              onSendPrompt: _sendPrompt,
-                              onInterrupt: _interruptCurrentTurn,
-                              bootstrapRetrying: _isRetryingBootstrap,
-                              onRetryBootstrap: _retryBootstrap,
-                              onAttach: () => unawaited(controller.attach()),
-                              onForkFromMessage: (messageId) =>
-                                  unawaited(_forkSession(messageId: messageId)),
-                              onModelAndEffortSelected: _selectModelAndEffort,
-                              onServiceTierSelected: _selectServiceTier,
-                              onPermissionModeSelected: _selectPermissionMode,
+                            child: SessionQuoteScope(
+                              onQuote: _quoteInComposer,
+                              child: _ChatPanel(
+                                key: const Key('session-detail-tab-panel-chat'),
+                                showPageError: narrowFiles && !isSubView,
+                                sessionKey: _key,
+                                sessionLabel: '${_key.tool} · $visibleTitle',
+                                state: state,
+                                controller: controller,
+                                commands: commands,
+                                models: models,
+                                modes: state.modes,
+                                effectiveModel: effectiveModel,
+                                effectiveServiceTier:
+                                    _selectedServiceTierOverride ??
+                                    state.sessionInfo?.currentServiceTier,
+                                selectedPermissionMode:
+                                    _selectedPermissionModeOverride ??
+                                    state.sessionInfo?.currentMode,
+                                selectedCommand: selectedCommand,
+                                isConnected: isConnected,
+                                hasActiveBrokerClient: hasActiveBrokerClient,
+                                commandArgsController: _commandArgsController,
+                                hasModelOverride: _outgoingModel() != null,
+                                isSendingPrompt: _isSendingPrompt,
+                                isPickingAttachments: _isPickingAttachments,
+                                isAttachmentIntakeBusy:
+                                    _attachmentIntakeLeases.isNotEmpty,
+                                promptController: _promptController,
+                                promptFocusNode: _promptFocusNode,
+                                transcriptFocusNode: _transcriptFocusNode,
+                                stagedAttachments: state.stagedAttachments,
+                                archivedLiveState: archivedLiveState,
+                                onArchiveLiveState: _archiveLiveStateItems,
+                                archiveTargetKey: _statusTabFlightTargetKey,
+                                reportView: reportView,
+                                toolsExpanded: _toolsExpanded,
+                                toolExpansionRevision: _toolExpansionRevision,
+                                onSendCommand: () => _sendCommand(commands),
+                                onCommandSelected: (name) {
+                                  setState(() {
+                                    _selectedCommandName = name;
+                                    _setCommandArgsFromSelection(
+                                      _resolveSelectedCommand(commands),
+                                    );
+                                  });
+                                },
+                                onSessionDetails: () =>
+                                    _selectView(_SessionDetailView.status),
+                                onAttachFiles: _pickAttachments,
+                                onBeginAttachmentIntake: _beginAttachmentIntake,
+                                onReplaceAttachment: _replaceAttachment,
+                                onRemoveAttachment: _removeAttachment,
+                                onSendPrompt: _sendPrompt,
+                                onInterrupt: _interruptCurrentTurn,
+                                bootstrapRetrying: _isRetryingBootstrap,
+                                onRetryBootstrap: _retryBootstrap,
+                                onAttach: () => unawaited(controller.attach()),
+                                onForkFromMessage: (messageId) => unawaited(
+                                  _forkSession(messageId: messageId),
+                                ),
+                                onModelAndEffortSelected: _selectModelAndEffort,
+                                onServiceTierSelected: _selectServiceTier,
+                                onPermissionModeSelected: _selectPermissionMode,
+                              ),
                             ),
                           ),
                         ),
