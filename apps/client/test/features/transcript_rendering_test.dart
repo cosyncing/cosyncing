@@ -437,6 +437,35 @@ void main() {
       );
     });
 
+    featureTest('a message sent to another session has the message icon, and '
+        'the error icon when it was not delivered', (f) async {
+      final app = await openTranscript(f, [
+        userRow('Tell the builder', key: 'u1'),
+        for (final (id, failed) in [('sent', false), ('lost', true)]) ...[
+          toolCallRow(id, toolClass: 'message', toolName: 'send'),
+          toolResultRow(
+            id,
+            toolClass: 'message',
+            toolName: 'send',
+            extra: {'title': 'Message to Builder', 'isError': failed},
+          ),
+        ],
+        toolCallRow('exec-1'),
+      ]);
+      expect(app.shown('Message to Builder'), 2);
+      for (final (id, icon) in [
+        ('sent', Icons.forum_outlined),
+        ('lost', Icons.error_outline),
+        ('exec-1', Icons.handyman_outlined),
+      ]) {
+        expect(
+          find.descendant(of: toolRow(id), matching: find.byIcon(icon)),
+          findsOneWidget,
+          reason: id,
+        );
+      }
+    });
+
     for (final viewport in [
       FeatureViewport.phoneTall,
       FeatureViewport.desktopTall,

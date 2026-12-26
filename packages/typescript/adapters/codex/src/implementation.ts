@@ -7480,6 +7480,7 @@ function codexToolOutputDurationMs(output: unknown): number | undefined {
 function codexToolDisplayClass(toolName: string): ToolDisplayClass {
   const name = String(toolName || '').toLowerCase();
   if (/^(exec|exec_command|shell|shell_command|write_stdin|wait)$/.test(name)) return 'execute';
+  if (name === 'codex_tui.send_message_to_thread') return 'message';
   if (/(^|__|[_-])(edit|write|patch|create|delete|move|rename)([_-]|$)/.test(name)) return 'edit';
   if (
     /^(view_image|web_search|read_mcp_resource|list_mcp_resources|list_mcp_resource_templates)$/.test(name)

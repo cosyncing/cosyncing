@@ -102,6 +102,7 @@ class _ToolMessageCardState extends State<_ToolMessageCard> {
     final isError =
         widget.result?.raw['isError'] == true ||
         (exitCode != null && exitCode != 0);
+    final displayClass = message.toolDisplayClass;
     final rawDiff = widget.result?.raw['diff'];
     final diffText = rawDiff is String && rawDiff.trim().isNotEmpty
         ? rawDiff
@@ -169,7 +170,11 @@ class _ToolMessageCardState extends State<_ToolMessageCard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  isError ? Icons.error_outline : Icons.handyman_outlined,
+                  isError
+                      ? Icons.error_outline
+                      : displayClass == ToolDisplayClass.message
+                      ? Icons.forum_outlined
+                      : Icons.handyman_outlined,
                   size: 18,
                   color: isError
                       ? theme.colorScheme.error
