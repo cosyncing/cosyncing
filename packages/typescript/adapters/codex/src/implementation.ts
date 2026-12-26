@@ -47,7 +47,7 @@ import {
   type FSWatcher,
   type Stats,
 } from 'node:fs';
-import { join, basename, dirname, extname, resolve } from 'node:path';
+import { join, sep, basename, dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createJsonlSplitter,
@@ -158,10 +158,28 @@ import {
   isAsyncQuestionRequestId,
 } from './async-user-input.ts';
 
-const CODEX_HOME = process.env.CODEX_HOME?.trim() || join(homedir(), '.codex');
-const SESSIONS_ROOT = join(CODEX_HOME, 'sessions');
-const SESSION_INDEX = join(CODEX_HOME, 'session_index.jsonl');
-const DEFAULT_APP_SERVER_CONTROL_SOCK = join(CODEX_HOME, 'app-server-control', 'app-server-control.sock');
+const configuredHome = process.env.CODEX_HOME?.trim();
+const CODEX_HOME = configuredHome || join(homedir(), '.codex');
+const controlSocket = (home: string) => join(home, 'app-server-control', 'app-server-control.sock');
+const DEFAULT_APP_SERVER_CONTROL_SOCK = controlSocket(CODEX_HOME);
+
+// Only the default installation enumerates siblings. An explicit CODEX_HOME isolates the broker.
+// Never execute shell aliases or admit a symlink to a different store as another account.
+function additionalCodexHomes(): string[] {
+  if (configuredHome) return [];
+  const root = homedir();
+  let names: string[];
+  try { names = readdirSync(root); } catch { return []; }
+  const homes: string[] = [];
+  for (const name of names) {
+    if (!/^\.codex[a-zA-Z0-9_-]+$/.test(name)) continue;
+    const home = join(root, name);
+    try {
+      if (lstatSync(home).isDirectory() && lstatSync(join(home, 'sessions')).isDirectory()) homes.push(home);
+    } catch { /* missing or unreadable account */ }
+  }
+  return homes;
+}
 const ROLLOUT_STATUS_CHUNK_BYTES = 128 * 1024;
 const ROLLOUT_STATUS_MAX_RECORD_BYTES = 1024 * 1024;
 const ROLLOUT_STATUS_MAX_SOURCE_BYTES = 64 * 1024 * 1024;
@@ -262,11 +280,11 @@ const ROLLOUT_FILE_NAME = /^rollout-.*\.jsonl$/;
  * under a rollout name. Returns the decoded path exactly as the id spells it, so a valid id behaves
  * as it always did.
  */
-function codexRolloutPathOf(sessionId: string): string {
+function codexRolloutPathOf(sessionId: string, root: string): string {
   const path = dec(sessionId);
   if (
     !ROLLOUT_FILE_NAME.test(basename(path))
-    || !containedStorePath([SESSIONS_ROOT], path, { allowMissing: true, regularFile: true })
+    || !containedStorePath([root], path, { allowMissing: root === join(CODEX_HOME, 'sessions'), regularFile: true })
   ) {
     throw new SessionNotFoundError('This Codex session id does not name a rollout in the Codex session store.');
   }
@@ -276,7 +294,8 @@ function codexRolloutPathOf(sessionId: string): string {
 type CodexTitle = { title: string; titlePending?: boolean };
 type CodexTitleIndex = Map<string, string> & { complete?: boolean };
 
-export class CodexAdapter implements AgentBackend {
+class CodexHomeAdapter implements AgentBackend {
+  get sessionsRoot(): string { return join(this.home, 'sessions'); }
   readonly id = 'codex';
   readonly displayName = 'Codex';
   readonly capabilities = codexCapabilities();
@@ -352,7 +371,7 @@ export class CodexAdapter implements AgentBackend {
         return this.resolvedTitle(path, nativeId, names, signal);
       }
     }
-    const work = this.serializeName(nativeId, async () => this.resolveAutomaticTitle(path, nativeId, names ?? await readSessionIndexTitles(signal), signal));
+    const work = this.serializeName(nativeId, async () => this.resolveAutomaticTitle(path, nativeId, names ?? await readSessionIndexTitles(this.home, signal), signal));
     this.namingInFlight.set(nativeId, work);
     try { return await work; } finally { this.namingInFlight.delete(nativeId); }
   }
@@ -367,7 +386,7 @@ export class CodexAdapter implements AgentBackend {
     // rename's lock. Re-read an apparent replacement inside that lock before
     // allowing it to settle the newly written provisional provenance.
     if (names.complete !== false && names.has(nativeId) && names.get(nativeId) !== provisional) {
-      names = await readSessionIndexTitles(signal);
+      names = await readSessionIndexTitles(this.home, signal);
     }
     const display: CodexTitle = { title: firstPrompt ?? '', titlePending: !prompt.complete || names.complete === false || undefined };
     const indexed = names.get(nativeId);
@@ -388,7 +407,7 @@ export class CodexAdapter implements AgentBackend {
           + Math.min(15 * 60_000, 60_000 * 2 ** Math.min(failures - 1, 4)) });
         if (this.namingFailures.size > 2048) this.namingFailures.delete(this.namingFailures.keys().next().value!);
       };
-      const socket = codexAppServerSock();
+      const socket = codexAppServerSock(this.home);
       if (!socket || inspectCodexRuntimeSocket(socket).state !== 'socket') { fail(); return; }
       try {
         await withCodexDaemonRpc(socket, async (rpc) => {
@@ -419,7 +438,7 @@ export class CodexAdapter implements AgentBackend {
     return { title: prompt.facts.firstPrompt ?? '', titlePending: !prompt.complete || undefined };
   }
 
-  constructor(private readonly options: {
+  constructor(protected readonly options: {
     /** Issues the per-thread delivery directory a thread this broker configures is started with. */
     sessionOutbox?: CodexSessionOutboxIssuer;
     namingNow?: () => number;
@@ -452,7 +471,7 @@ export class CodexAdapter implements AgentBackend {
     /** Test seam, never set by the broker runtime: the clock a failed daemon read's memory ages on
      *  (default `Date.now`). */
     daemonReadClock?: () => number;
-  } = {}) {}
+  } = {}, private readonly home = CODEX_HOME) {}
 
   private reportAttachDiagnostic(diagnostic: CodexAttachDiagnostic): void {
     try {
@@ -463,7 +482,7 @@ export class CodexAdapter implements AgentBackend {
   }
 
   async isAvailable(): Promise<boolean> {
-    return existsSync(SESSIONS_ROOT) || resolveBin('codex') !== null;
+    return existsSync(this.sessionsRoot) || resolveBin('codex') !== null;
   }
 
   async diagnoseSetup(context: SetupDiagnosisContext): Promise<AgentSetupDiagnosis> {
@@ -637,10 +656,10 @@ export class CodexAdapter implements AgentBackend {
   }
 
   async discoverSessions(options?: SessionDiscoveryOptions): Promise<SessionInfo[]> {
-    if (!existsSync(SESSIONS_ROOT)) return [];
-    const titles = await readSessionIndexTitles(options?.signal); // id → thread_name (best-effort)
+    if (!existsSync(this.sessionsRoot)) return [];
+    const titles = await readSessionIndexTitles(this.home, options?.signal); // id → thread_name (best-effort)
     const canResume = resolveBin('codex') !== null;
-    ensureCodexDaemon(
+    if (this.home === CODEX_HOME) ensureCodexDaemon(
       canResume ? resolveBin('codex') : null,
       this.options.reportManagedStart,
       this.options.reportDaemonOwnership,
@@ -655,7 +674,7 @@ export class CodexAdapter implements AgentBackend {
     ]);
     const out: SessionInfo[] = [];
     let scannedFiles = 0;
-    for (const full of findRollouts(SESSIONS_ROOT)) {
+    for (const full of findRollouts(this.sessionsRoot)) {
       // Cold authority recovery yields every 128 KiB. This outer yield still bounds the metadata/
       // surface work across many small rollouts that resolve without entering a long authority scan.
       if (++scannedFiles % 25 === 0) await new Promise((r) => setTimeout(r, 0));
@@ -676,8 +695,8 @@ export class CodexAdapter implements AgentBackend {
       }
       // Only a rollout inside the store is a session: a symlink (or a symlinked directory) named
       // like one that resolves elsewhere is never decoded or listed, because attach refuses it.
-      if (!containedStorePath([SESSIONS_ROOT], full)) continue;
-      const facts = await rolloutFacts(full, st); // meta (line 1: cwd + id) + surface + exact status, stat-cached
+      if (!containedStorePath([this.sessionsRoot], full)) continue;
+      const facts = await rolloutFacts(this.home, full, st); // meta (line 1: cwd + id) + surface + exact status, stat-cached
       const meta = facts.meta;
       const id = meta?.id ? String(meta.id) : pathId;
       options?.onWork?.({ kind: 'decode-file', source: full });
@@ -766,7 +785,7 @@ export class CodexAdapter implements AgentBackend {
     // included because downgrade safety depends on not losing a live shared candidate.
     const presenceKey = (scan: CodexTuiScan): string => codexPresenceFingerprint(scan);
     const poll = async () => {
-      if (pollInFlight || stopped || !existsSync(SESSIONS_ROOT)) return;
+      if (pollInFlight || stopped || !existsSync(this.sessionsRoot)) return;
       pollInFlight = true;
       const observationStartedAt = performance.now();
       try {
@@ -896,14 +915,15 @@ export class CodexAdapter implements AgentBackend {
     scan: CodexTuiScan = emptyCodexTuiScan(),
     activities: Map<string, CodexThreadActivityStatus> = new Map(),
   ): Promise<SessionInfo[]> {
-    if (!existsSync(SESSIONS_ROOT)) return [];
-    const titles = await readSessionIndexTitles();
+    if (!existsSync(this.sessionsRoot)) return [];
+    const titles = await readSessionIndexTitles(this.home);
     const canResume = resolveBin('codex') !== null;
     const out: SessionInfo[] = [];
-    for (const full of findRollouts(SESSIONS_ROOT)) {
+    for (const full of findRollouts(this.sessionsRoot)) {
       const st = statSafe(full);
       if (!st?.isFile()) continue; // a FIFO, socket or directory under a rollout name is no session
-      const facts = await rolloutFacts(full, st);
+      if (!containedStorePath([this.sessionsRoot], full)) continue;
+      const facts = await rolloutFacts(this.home, full, st);
       const meta = facts.meta;
       const originTag = codexSessionOrigin(meta); // tag-not-drop (same contract as discoverSessions)
       const id = meta?.id ? String(meta.id) : rolloutUuid(full);
@@ -986,13 +1006,13 @@ export class CodexAdapter implements AgentBackend {
   /** Native rename via `thread/name/set` — propagates to the codex TUI/session index, not just our
    *  roster alias (issues-part2 rename check). Short-lived app-server RPC; the rollout stays put. */
   async renameSession(sessionId: string, title: string | null): Promise<SessionInfo> {
-    const path = codexRolloutPathOf(sessionId);
+    const path = codexRolloutPathOf(sessionId, this.sessionsRoot);
     const threadId = String(readSessionMeta(path)?.id ?? rolloutUuid(path));
     return this.serializeName(threadId, () => this.renameSessionUnlocked(sessionId, title));
   }
 
   private async renameSessionUnlocked(sessionId: string, title: string | null): Promise<SessionInfo> {
-    const path = codexRolloutPathOf(sessionId);
+    const path = codexRolloutPathOf(sessionId, this.sessionsRoot);
     const meta = readSessionMeta(path);
     const threadId = meta?.id ? String(meta.id) : rolloutUuid(path);
     const cwd = meta?.cwd ? String(meta.cwd) : process.cwd();
@@ -1005,7 +1025,7 @@ export class CodexAdapter implements AgentBackend {
     if (!title?.trim() && !preview) this.recordName(identity, name, 'automatic');
     await withCodexAppServerRpc(cwd, async (rpc) => {
       await rpc('thread/name/set', { threadId, name }, 10000);
-    });
+    }, { home: this.home });
     if (title?.trim() || preview) this.recordName(identity, undefined, title?.trim() ? 'explicit' : 'automatic');
     const st = statSafe(path);
     const originTag = codexSessionOrigin(meta);
@@ -1047,7 +1067,7 @@ export class CodexAdapter implements AgentBackend {
    *  therefore ignored. The forked rollout is forced to disk before we return so the immediate attach can
    *  find it. Command-surface action (maintainer §4.6): no button, honest evidence D,L0. */
   async forkSession(sessionId: string, _opts: { messageId?: string | null } = {}): Promise<SessionInfo> {
-    const path = codexRolloutPathOf(sessionId);
+    const path = codexRolloutPathOf(sessionId, this.sessionsRoot);
     const meta = readSessionMeta(path);
     const threadId = meta?.id ? String(meta.id) : rolloutUuid(path);
     const cwd = meta?.cwd ? String(meta.cwd) : process.cwd();
@@ -1142,11 +1162,11 @@ export class CodexAdapter implements AgentBackend {
   }
 
   async attach(sessionId: string, mode?: AttachMode, opts?: AttachOptions): Promise<SessionConnection> {
-    const path = codexRolloutPathOf(sessionId);
+    const path = codexRolloutPathOf(sessionId, this.sessionsRoot);
     const meta = readSessionMeta(path);
     const cwd = meta?.cwd ? String(meta.cwd) : undefined;
     const threadId = meta?.id ? String(meta.id) : rolloutUuid(path);
-    const surface = codexSessionSurface(path, meta);
+    const surface = codexSessionSurface(path, meta, this.home);
     const launchSurface = codexRolloutLaunchSurface(meta);
     const originTag = codexSessionOrigin(meta);
     const agentOwned = codexAgentOwned(originTag.origin);
@@ -1196,8 +1216,8 @@ export class CodexAdapter implements AgentBackend {
     // is daemon-loaded (the roster's sync-upgrade reattach takes exactly that route), which would drive
     // a child thread without any caller asking for Drive. It stays a read-only Observe conn instead.
     const providerReason = codexSharedProviderReason(surface.currentModel?.providerID
-      ?? firstMetadataString([meta], ['modelProvider', 'model_provider', 'provider']));
-    const daemonSocket = codexAppServerSock();
+      ?? firstMetadataString([meta], ['modelProvider', 'model_provider', 'provider']), this.home);
+    const daemonSocket = codexAppServerSock(this.home);
     const daemonSocketPresent = inspectCodexRuntimeSocket(daemonSocket).state === 'socket';
     let daemonGone = loadedProbe.daemon === 'gone';
     if (!loadedProbe.daemon && mode === 'resume' && loadedDecision === 'absent' && daemonSocketPresent && daemonSocket) {
@@ -1234,7 +1254,7 @@ export class CodexAdapter implements AgentBackend {
     const liveActivities = await this.liveLoadedThreadActivities();
     const parentThreadId = originTag.parentThreadId;
     const st = statSafe(path);
-    const rolloutStatus = st ? (await rolloutFacts(path, st)).rawStatus : 'idle';
+    const rolloutStatus = st ? (await rolloutFacts(this.home, path, st)).rawStatus : 'idle';
     const qualification: CodexRolloutQualificationContext = {
       liveLoaded,
       nativeActivity: liveActivities.get(threadId),
@@ -1340,6 +1360,7 @@ export class CodexAdapter implements AgentBackend {
       this.options.goalPauseTurnWaitMs,
       (name) => this.resumeTitle(path, threadId, name),
       (issue) => this.outboxes.forThread(threadId, cwd, issue),
+      this.home,
     );
     await conn.start();
     return this.trackOwner(conn);
@@ -1464,7 +1485,7 @@ export class CodexAdapter implements AgentBackend {
     const epoch = this.createEpoch;
     let ids: Set<string>;
     try {
-      ids = await (this.options.queryLoadedThreadIds ?? (() => queryCodexLoadedThreadIds(this.options.daemonProbeTimeoutMs)))();
+      ids = await (this.options.queryLoadedThreadIds ?? (() => queryCodexLoadedThreadIds(this.options.daemonProbeTimeoutMs, this.home)))();
     } catch (error) {
       this.noteDaemonReadFailure();
       throw error;
@@ -1517,7 +1538,7 @@ export class CodexAdapter implements AgentBackend {
     const epoch = this.createEpoch;
     let rows: CodexLoadedThreadActivity[];
     try {
-      rows = await (this.options.queryLoadedThreadActivities ?? (() => queryCodexLoadedThreadActivitiesStrict(this.options.daemonProbeTimeoutMs)))();
+      rows = await (this.options.queryLoadedThreadActivities ?? (() => queryCodexLoadedThreadActivitiesStrict(this.options.daemonProbeTimeoutMs, this.home)))();
     } catch (error) {
       this.noteDaemonReadFailure();
       throw error;
@@ -1544,7 +1565,7 @@ export class CodexAdapter implements AgentBackend {
 
   /** A loaded-thread or activity read went unanswered (refused, timed out, or the socket is gone). */
   private noteDaemonReadFailure(): void {
-    const socket = codexDaemonSocketPath();
+    const socket = codexDaemonSocketPath(this.home);
     this.daemonReadFailure = { socket, key: codexSocketObservationKey(socket), at: this.daemonReadNow() };
   }
 
@@ -1557,7 +1578,7 @@ export class CodexAdapter implements AgentBackend {
   private recentDaemonReadFailure(): boolean {
     const failure = this.daemonReadFailure;
     if (!failure) return false;
-    const socket = codexDaemonSocketPath();
+    const socket = codexDaemonSocketPath(this.home);
     if (failure.socket !== socket || failure.key !== codexSocketObservationKey(socket)) return false;
     const age = this.daemonReadNow() - failure.at;
     return age >= 0 && age < CODEX_DAEMON_READ_FAILURE_RETRY_MS;
@@ -1573,7 +1594,7 @@ export class CodexAdapter implements AgentBackend {
    */
   private async daemonGoneAfter(errors: unknown[]): Promise<boolean> {
     if (this.options.queryLoadedThreadIds || errors.some((error) => error instanceof CodexUnsettledDaemonRead)) return false;
-    const socket = codexDaemonSocketPath();
+    const socket = codexDaemonSocketPath(this.home);
     const key = codexSocketObservationKey(socket);
     const known = this.daemonListener;
     if (known && known.socket === socket && known.key === key && Date.now() - known.at < CODEX_SYNC_WATCH_MS) {
@@ -1599,12 +1620,12 @@ export class CodexAdapter implements AgentBackend {
   private daemonProvenGone(): boolean {
     const known = this.daemonListener;
     if (known?.verdict !== 'dead') return false;
-    const socket = codexDaemonSocketPath();
+    const socket = codexDaemonSocketPath(this.home);
     return known.socket === socket && known.key === codexSocketObservationKey(socket);
   }
 
   private async liveLoadedDecision(threadId: string, requireCurrentProof = false): Promise<CodexLoadedThreadProbe> {
-    const socket = codexAppServerSock();
+    const socket = codexAppServerSock(this.home);
     const nativeDaemon = !this.options.queryLoadedThreadIds;
     // Only positive evidence that nothing can listen there turns an unanswered socket into "no daemon";
     // an unresponsive listener, a timeout, or a host that cannot tell stays unknown.
@@ -1652,21 +1673,99 @@ export class CodexAdapter implements AgentBackend {
     const privateOwner = [...this.openOwners].find((owner) => owner.info.nativeId === threadId && owner.info.attachMode === 'resume');
     // A socket a crashed daemon left behind is no daemon to join: the hint names it only while
     // something may still listen there.
-    const reason = codexSharedProviderReason(provider)
-      ?? (inspectCodexRuntimeSocket(codexAppServerSock()).state !== 'socket' || this.daemonProvenGone()
+    const reason = codexSharedProviderReason(provider, this.home)
+      ?? (inspectCodexRuntimeSocket(codexAppServerSock(this.home)).state !== 'socket' || this.daemonProvenGone()
         ? CODEX_DAEMON_UNAVAILABLE_REASON : undefined)
       ?? (privateOwner ? privateOwner.info.control?.terminalSync.reason ?? CODEX_DAEMON_UNAVAILABLE_REASON : undefined);
-    return unavailableCodexSyncHint(codexTerminalSyncHint(threadId, cwd, model, provider, profile), reason);
+    return unavailableCodexSyncHint(codexTerminalSyncHint(threadId, cwd, model, provider, profile, this.home), reason);
   }
 
   /** Attach-time presence evidence. Honors the injected test scanner so restore
    *  arbitration is deterministic under the fake-codex harness. */
   private async presenceScan(fresh = false): Promise<CodexTuiScan> {
-    const sock = codexAppServerSock();
+    const sock = codexAppServerSock(this.home);
     if (this.options.scanCodexTuiPresence) return this.options.scanCodexTuiPresence(sock, fresh);
-    return codexPresenceScanAsync(sock, fresh);
+    return codexPresenceScanAsync(this.home, sock, fresh);
   }
 
+}
+
+/** Keep the primary account's create, fork, setup and daemon lifecycle. Existing sessions
+ * use the home containing the rollout, including when attached before the first roster scan.
+ * Each home owns its own loaded-thread caches, watcher, naming locks and open connections. */
+export class CodexAdapter extends CodexHomeAdapter {
+  private readonly accounts = new Map<string, CodexHomeAdapter>();
+  private readonly subscriptions = new Set<() => void>();
+
+  constructor(options: ConstructorParameters<typeof CodexHomeAdapter>[0] = {}) {
+    super(options);
+  }
+
+  private refreshAccounts(): CodexHomeAdapter[] {
+    const homes = new Set(additionalCodexHomes());
+    for (const home of this.accounts.keys()) {
+      if (!homes.has(home)) this.accounts.delete(home);
+    }
+    for (const home of homes) {
+      if (!this.accounts.has(home)) this.accounts.set(home, new CodexHomeAdapter(this.options, home));
+    }
+    for (const reconcile of this.subscriptions) reconcile();
+    return [...this.accounts.values()];
+  }
+
+  private accountFor(sessionId: string): CodexHomeAdapter | undefined {
+    const path = resolve(dec(sessionId));
+    if (path.startsWith(resolve(this.sessionsRoot) + sep)) return undefined;
+    // The selected adapter still validates the real path and file type before any RPC.
+    return this.refreshAccounts().find((account) => path.startsWith(account.sessionsRoot + sep));
+  }
+
+  override async isAvailable(): Promise<boolean> {
+    return await super.isAvailable() || additionalCodexHomes().length > 0;
+  }
+
+  override async discoverSessions(options?: SessionDiscoveryOptions): Promise<SessionInfo[]> {
+    const accounts = this.refreshAccounts();
+    if (!accounts.length) return super.discoverSessions(options);
+    const rows = await Promise.all([
+      super.discoverSessions(options),
+      ...accounts.map((account) => account.discoverSessions(options)),
+    ]);
+    return rows.flat();
+  }
+
+  override watchSessionInfo(onChange: (info: SessionInfo, observationStartedAt?: number) => void): Unsubscribe {
+    const primary = super.watchSessionInfo(onChange);
+    const watching = new Map<CodexHomeAdapter, Unsubscribe>();
+    const reconcile = () => {
+      const current = new Set(this.accounts.values());
+      for (const [account, stop] of watching) {
+        if (!current.has(account)) {
+          stop();
+          watching.delete(account);
+        }
+      }
+      for (const account of current) {
+        if (!watching.has(account)) watching.set(account, account.watchSessionInfo(onChange));
+      }
+    };
+    this.subscriptions.add(reconcile);
+    this.refreshAccounts();
+    return () => {
+      this.subscriptions.delete(reconcile);
+      primary();
+      for (const stop of watching.values()) stop();
+      watching.clear();
+    };
+  }
+
+  override async attach(sessionId: string, mode?: AttachMode, opts?: AttachOptions): Promise<SessionConnection> {
+    return this.accountFor(sessionId)?.attach(sessionId, mode, opts) ?? super.attach(sessionId, mode, opts);
+  }
+
+  override async renameSession(sessionId: string, title: string | null): Promise<SessionInfo> {
+    return this.accountFor(sessionId)?.renameSession(sessionId, title) ?? super.renameSession(sessionId, title);
+  }
 }
 
 function codexCapabilities(): AgentCapabilities {
@@ -1956,16 +2055,18 @@ function truthyEnv(v: string | undefined): boolean {
   return /^(1|true|yes|on)$/i.test(String(v ?? '').trim());
 }
 
-function codexAppServerSock(): string | undefined {
+function codexAppServerSock(home = CODEX_HOME): string | undefined {
   const explicit = process.env.COSYNCING_CODEX_APP_SERVER_SOCK?.trim();
-  if (explicit) return explicit;
-  return inspectCodexRuntimeSocket(DEFAULT_APP_SERVER_CONTROL_SOCK).state === 'absent'
-    ? undefined : DEFAULT_APP_SERVER_CONTROL_SOCK;
+  if (home === CODEX_HOME && explicit) return explicit;
+  const socket = controlSocket(home);
+  return inspectCodexRuntimeSocket(socket).state === 'absent' ? undefined : socket;
 }
 
-/** The control socket the daemon listens on, named even when it is absent (absence is evidence too). */
-function codexDaemonSocketPath(): string {
-  return codexAppServerSock() ?? DEFAULT_APP_SERVER_CONTROL_SOCK;
+/** Keep an explicitly configured primary socket even while absent. */
+function codexDaemonSocketPath(home: string): string {
+  if (home !== CODEX_HOME) return controlSocket(home);
+  const explicit = process.env.COSYNCING_CODEX_APP_SERVER_SOCK?.trim();
+  return explicit || DEFAULT_APP_SERVER_CONTROL_SOCK;
 }
 
 /** Identity of what sits at the socket path: a daemon that starts again binds a new file. */
@@ -1995,16 +2096,16 @@ const readCodexNewThreadFolders = createCodexNewThreadFolderScan();
 /** Async presence scan for discovery/create/open paths: the socket probe must never run a
  *  synchronous `ss` on the broker event loop (same rule as the watch poll). Shares the sync
  *  variant's TTL cache, so cached results stay consistent across both paths. */
-async function codexPresenceScanAsync(sockPath?: string, fresh = false): Promise<CodexTuiScan> {
+async function codexPresenceScanAsync(home: string, sockPath?: string, fresh = false): Promise<CodexTuiScan> {
   // No daemon socket on disk is not "no evidence": terminals are scanned all the same. None of them can
   // share a daemon that does not exist, so a `--remote` one is private and a plain one unknown, and a host
   // with no Codex terminal at all proves absence. Skipping the scan refused every automatic restore.
-  const sock = (sockPath?.trim() ? sockPath : codexAppServerSock()) ?? '';
+  const sock = sockPath ?? '';
   const scan = await codexAttachedTuisAsync(sock, undefined, {
     fresh,
     macConfiguredExecutable: macConfiguredCodexExecutableIdentity(),
   });
-  return readCodexNewThreadFolders(scan, sock, CODEX_HOME, resolveBin('codex') ?? undefined);
+  return readCodexNewThreadFolders(scan, sock, home, resolveBin('codex') ?? undefined);
 }
 
 /** Resolve an explicit Codex override to both the invocation path and canonical executable target.
@@ -2071,7 +2172,8 @@ function sessionInfoKeys(infos: SessionInfo[]): Map<string, string> {
   return new Map(infos.map((info) => [sessionInfoThreadId(info), JSON.stringify(info) ?? '']));
 }
 
-function codexRemoteAddr(): string {
+function codexRemoteAddr(home: string): string {
+  if (home !== CODEX_HOME) return `unix://${controlSocket(home)}`;
   const explicit = process.env.COSYNCING_CODEX_REMOTE_ADDR?.trim();
   if (explicit) return explicit;
   return `unix://${process.env.COSYNCING_CODEX_APP_SERVER_SOCK?.trim() || DEFAULT_APP_SERVER_CONTROL_SOCK}`;
@@ -2154,10 +2256,12 @@ function codexTerminalSyncHint(
   model?: string,
   provider?: string,
   profile?: string,
+  home = CODEX_HOME,
 ): SessionInfo['terminalSyncHint'] {
-  const remote = codexRemoteAddr();
+  const remote = codexRemoteAddr(home);
+  const env = home === CODEX_HOME ? '' : `CODEX_HOME=${shellQuote(home)} `;
   const cd = cwd ? `cd ${shellQuote(cwd)} && ` : '';
-  const resolvedProfile = profile ?? resolveCodexProfile(provider, model)?.name;
+  const resolvedProfile = profile ?? resolveCodexProfile(provider, model, undefined, { codexHome: home })?.name;
   let profileArg = resolvedProfile ? ` -p ${shellQuote(resolvedProfile)}` : '';
   // Rollouts never record the profile name, so the profile is inferred (resolveCodexProfile). When the
   // inference finds nothing but the provider is known and non-default, branch on WHERE the provider is
@@ -2167,7 +2271,7 @@ function codexTerminalSyncHint(
   const carriedProvider = !resolvedProfile && provider && provider !== 'openai' && provider !== 'default' ? provider : undefined;
   let carriedNote: string | undefined;
   if (carriedProvider) {
-    const where = resolveCodexModelProvider(carriedProvider);
+    const where = resolveCodexModelProvider(carriedProvider, { codexHome: home });
     if (where?.source === 'base') {
       // A `-c` value is TOML-parsed, so quote the name as a string — a provider literally named
       // `true` or `123` must not arrive as a boolean or integer.
@@ -2194,7 +2298,7 @@ function codexTerminalSyncHint(
   const baseNote = `Optional — this joins the same Codex app-server daemon as ${PRODUCT_IDENTITY.productName}. Plain Codex sessions on the same machine can auto-connect after daemon startup; use this exact command when you need manual fallback behavior.`;
   return {
     label: 'Sync with your terminal (optional)',
-    command: `${cd}codex${profileArg} resume --remote ${shellQuote(remote)}${modelArg} ${shellQuote(threadId)}`,
+    command: `${cd}${env}codex${profileArg} resume --remote ${shellQuote(remote)}${modelArg} ${shellQuote(threadId)}`,
     note: carriedNote ? `${baseNote}${carriedNote}` : baseNote,
   };
 }
@@ -2394,7 +2498,7 @@ export function codexRolloutLaunchSurface(meta: any): SessionLaunchSurface {
   return 'unknown';
 }
 
-function codexSessionSurface(path: string, meta: any): CodexSessionSurface {
+function codexSessionSurface(path: string, meta: any, home: string): CodexSessionSurface {
   const firstContext = readRolloutTurnContext(path, 'head');
   const lastContext = readRolloutTurnContext(path, 'tail');
   const candidates = [lastContext, firstContext, meta, lastContext?.config, firstContext?.config, meta?.config, meta?.settings].filter(Boolean);
@@ -2408,7 +2512,7 @@ function codexSessionSurface(path: string, meta: any): CodexSessionSurface {
   const surface: CodexSessionSurface = {};
   if (modelID) surface.model = modelID;
   if (modelID && providerID) {
-    const profile = resolveCodexProfile(providerID, modelID)?.name;
+    const profile = resolveCodexProfile(providerID, modelID, undefined, { codexHome: home })?.name;
     surface.currentModel = { providerID, modelID, ...(profile ? { variant: profile } : {}) };
     if (reasoningEffort) surface.currentModel.reasoningEffort = reasoningEffort;
   }
@@ -2421,7 +2525,7 @@ function codexSessionSurface(path: string, meta: any): CodexSessionSurface {
   return surface;
 }
 
-function codexCurrentModelFromNative(value: any, fallbackProvider?: string): SessionInfo['currentModel'] | undefined {
+function codexCurrentModelFromNative(value: any, home: string, fallbackProvider?: string): SessionInfo['currentModel'] | undefined {
   const candidates = [value, value?.threadSettings, value?.turn, value?.thread, value?.status, value?.config, value?.settings].filter(Boolean);
   const modelID = firstMetadataString(candidates, ['model', 'modelID', 'modelId', 'model_id', 'modelName', 'model_name']);
   if (!modelID) return undefined;
@@ -2430,7 +2534,7 @@ function codexCurrentModelFromNative(value: any, fallbackProvider?: string): Ses
     fallbackProvider;
   if (!providerID) return undefined;
   const reasoningEffort = firstMetadataString(candidates, ['reasoningEffort', 'reasoning_effort', 'model_reasoning_effort', 'effort']);
-  const profile = resolveCodexProfile(providerID, modelID)?.name;
+  const profile = resolveCodexProfile(providerID, modelID, undefined, { codexHome: home })?.name;
   return {
     providerID,
     modelID,
@@ -2515,10 +2619,10 @@ function shellQuote(s: string): string {
 type CodexRpc = <R = any>(method: string, params: unknown, timeoutMs?: number) => Promise<R>;
 const CODEX_DAEMON_UNAVAILABLE_REASON = 'The shared Codex daemon is not running or reachable. Start it to enable terminal sync; the app can still Drive privately.';
 
-function codexSharedProviderReason(providerID?: string): string | undefined {
-  const provider = providerID ?? codexDefaultProvider();
+function codexSharedProviderReason(providerID?: string, home = CODEX_HOME): string | undefined {
+  const provider = providerID ?? codexDefaultProvider({ codexHome: home });
   if (provider === 'openai' || provider === 'default') return undefined;
-  const resolution = resolveCodexModelProvider(provider);
+  const resolution = resolveCodexModelProvider(provider, { codexHome: home });
   if (resolution?.source === 'base') return undefined;
   return `Provider ${provider} ${resolution ? `is defined only in ${resolution.file}. Define it` : 'must be defined'} in base config.toml and restart Codex to enable terminal sync; the app can still Drive privately.`;
 }
@@ -2591,8 +2695,8 @@ async function loadedCodexThreadIds(rpc: <R = any>(method: string, params: unkno
   return ids;
 }
 
-export async function queryCodexLoadedThreadIds(rpcTimeoutMs?: number): Promise<Set<string>> {
-  const sock = codexAppServerSock();
+export async function queryCodexLoadedThreadIds(rpcTimeoutMs?: number, home = CODEX_HOME): Promise<Set<string>> {
+  const sock = codexAppServerSock(home);
   if (!sock) return new Set();
   return withCodexDaemonRpc(sock, loadedCodexThreadIds, rpcTimeoutMs);
 }
@@ -2630,8 +2734,8 @@ export function codexThreadActivityFromNative(id: string, response: any): CodexL
  * `thread/read` is point-in-time native state, so no rollout recency/staleness heuristic is involved.
  * Individual read failures remain visible unknown blockers instead of collapsing the whole list.
  */
-export async function queryCodexLoadedThreadActivitiesStrict(rpcTimeoutMs?: number): Promise<CodexLoadedThreadActivity[]> {
-  const sock = codexAppServerSock();
+export async function queryCodexLoadedThreadActivitiesStrict(rpcTimeoutMs?: number, home = CODEX_HOME): Promise<CodexLoadedThreadActivity[]> {
+  const sock = codexAppServerSock(home);
   if (!sock) throw new Error('Codex managed daemon socket is unavailable.');
   return withCodexDaemonRpc(sock, async (rpc) => {
     const ids = [...await loadedCodexThreadIds(rpc)];
@@ -3146,7 +3250,7 @@ export async function stopCodexDaemon(timeoutMs = 15_000): Promise<void> {
 async function withCodexAppServerRpc<T>(
   cwd: string,
   fn: (rpc: <R = any>(method: string, params: unknown, timeoutMs?: number) => Promise<R>, write: (obj: unknown) => void) => Promise<T>,
-  options: { deadlineMs?: number } = {},
+  options: { deadlineMs?: number; home?: string } = {},
 ): Promise<T> {
   const bin = resolveBin('codex');
   if (!bin) throw new Error('Codex CLI is not available on PATH.');
@@ -3155,7 +3259,7 @@ async function withCodexAppServerRpc<T>(
     stdout: 'pipe',
     stderr: 'pipe',
     cwd,
-    env: { ...process.env },
+    env: { ...process.env, CODEX_HOME: options.home ?? CODEX_HOME },
   });
   const pending = new Map<string, PendingRpc>();
   let reqId = 0;
@@ -4775,6 +4879,7 @@ class CodexResumeConnection implements SessionConnection {
     private readonly resolveTitle?: (nativeName: unknown) => Promise<CodexTitle>,
     /** The thread's delivery capability: the remembered one, or (`issue`) a new one for a cold load. */
     private readonly outboxRoute?: (issue: boolean) => CodexSessionOutboxCapability | undefined,
+    private readonly home = CODEX_HOME,
   ) {}
 
   private diagnostic(diagnostic: Omit<CodexAttachDiagnostic, 'threadId'>): void {
@@ -4824,7 +4929,7 @@ class CodexResumeConnection implements SessionConnection {
     if (rolloutActiveTurnId && !this.recentlyCompletedTurnIds.has(rolloutActiveTurnId)) this.markRunning(rolloutActiveTurnId);
     const bin = resolveBin('codex') ?? 'codex';
     if (this.transport === 'daemon-proxy') {
-      const sock = codexAppServerSock();
+      const sock = codexAppServerSock(this.home);
       if (!sock) throw new Error('Codex sync server mode is enabled, but the app-server daemon socket is not configured or present.');
       const daemon = new CodexUnixSocketTransport(sock,
         (line) => { if (this.daemon === daemon) this.onLine(line); },
@@ -4839,7 +4944,7 @@ class CodexResumeConnection implements SessionConnection {
         stdout: 'pipe',
         stderr: 'pipe',
         cwd: this.cwd && existsSync(this.cwd) ? this.cwd : undefined,
-        env: { ...process.env },
+        env: { ...process.env, CODEX_HOME: this.home },
       });
       this.diagnostic({
         event: 'child-lifecycle',
@@ -4924,6 +5029,7 @@ class CodexResumeConnection implements SessionConnection {
       rolloutProvider,
       rolloutModel,
       this.info.currentModel?.variant,
+      { codexHome: this.home },
     );
     // A cold load takes the thread's delivery leaf with its config; a loaded thread keeps whatever it
     // was loaded with (a new `config` is ignored there), so only a capability it already carries applies.
@@ -4985,7 +5091,7 @@ class CodexResumeConnection implements SessionConnection {
     if (resumed?.model) {
       const providerID = String(resumed.modelProvider ?? 'openai');
       const modelID = String(resumed.model);
-      const profile = resolveCodexProfile(providerID, modelID)?.name;
+      const profile = resolveCodexProfile(providerID, modelID, undefined, { codexHome: this.home })?.name;
       this.info.currentModel = {
         providerID,
         modelID,
@@ -5018,7 +5124,7 @@ class CodexResumeConnection implements SessionConnection {
           // provider anywhere (codex's own default).
           const providerID =
             restored.modelProvider ?? this.info.currentModel?.providerID ?? 'openai';
-          const profile = resolveCodexProfile(providerID, restored.model)?.name;
+          const profile = resolveCodexProfile(providerID, restored.model, undefined, { codexHome: this.home })?.name;
           this.info.currentModel = {
             providerID,
             modelID: restored.model,
@@ -5086,7 +5192,7 @@ class CodexResumeConnection implements SessionConnection {
       });
       this.emit({ type: 'metadata-update', key: 'sessionInfo', value: { control: this.info.control, terminalSyncHint: this.info.terminalSyncHint } });
     }
-    const backgroundRuntime = this.daemon ? inspectCodexRuntimeSocket(codexAppServerSock()).fingerprint : undefined;
+    const backgroundRuntime = this.daemon ? inspectCodexRuntimeSocket(codexAppServerSock(this.home)).fingerprint : undefined;
     this.backgroundCommands = new CodexBackgroundCommands(this.threadId,
       JSON.stringify([this.threadId, backgroundRuntime ?? this.waitingPlaceholderEpoch]),
       (method, params, timeout) => this.rpc(method, params, timeout), (message) => this.emit(message));
@@ -5173,6 +5279,7 @@ class CodexResumeConnection implements SessionConnection {
       this.info.currentModel?.modelID ?? this.info.model,
       this.info.currentModel?.providerID,
       this.info.currentModel?.variant,
+      this.home,
     ), this.transport === 'stdio' || this.daemonDisconnected ? this.info.control?.terminalSync.reason ?? CODEX_DAEMON_UNAVAILABLE_REASON : undefined);
     if (!hint) return;
     this.info.terminalSyncHint = hint;
@@ -5250,7 +5357,7 @@ class CodexResumeConnection implements SessionConnection {
 
   async reconcileDaemonTransport(): Promise<void> {
     if (this.transport !== 'daemon-proxy' || this.closeFlight) return;
-    if (this.daemon && JSON.stringify(inspectCodexRuntimeSocket(codexAppServerSock()).fingerprint) !== this.daemonRuntimeFingerprint) {
+    if (this.daemon && JSON.stringify(inspectCodexRuntimeSocket(codexAppServerSock(this.home)).fingerprint) !== this.daemonRuntimeFingerprint) {
       this.daemon.close();
       this.daemonLost();
     }
@@ -5903,7 +6010,7 @@ class CodexResumeConnection implements SessionConnection {
   }
 
   private updateCurrentModelFromNative(params: any): void {
-    const currentModel = codexCurrentModelFromNative(params, this.info.currentModel?.providerID);
+    const currentModel = codexCurrentModelFromNative(params, this.home, this.info.currentModel?.providerID);
     if (!currentModel) return;
     const previous = this.info.currentModel;
     // Native notifications are not all complete thread snapshots. A settings/turn update can repeat
@@ -6770,8 +6877,8 @@ class CodexResumeConnection implements SessionConnection {
     const current = this.info.currentModel;
     const providerID = current?.providerID?.trim() || 'openai';
     const profile = current?.variant?.trim()
-      || resolveCodexProfile(providerID, current?.modelID)?.name;
-    const sources = codexModelCatalogSources().filter((source) =>
+      || resolveCodexProfile(providerID, current?.modelID, undefined, { codexHome: this.home })?.name;
+    const sources = codexModelCatalogSources({ codexHome: this.home }).filter((source) =>
       source.providerID === providerID
       && (profile ? source.profile === profile : !source.profile));
     const configured = sources.flatMap((source) => codexModelOptions(
@@ -6786,8 +6893,8 @@ class CodexResumeConnection implements SessionConnection {
     const refreshSnapshot = configured.length > 0
       && providerID === 'openai'
       && !profile
-      && !codexBaseHasCustomModelCatalog()
-      && !codexOfficialModelCacheIsFresh({ installedVersion: codexInstalledVersion() })
+      && !codexBaseHasCustomModelCatalog({ codexHome: this.home })
+      && !codexOfficialModelCacheIsFresh({ codexHome: this.home, installedVersion: codexInstalledVersion() })
       && Date.now() - this.modelCatalogRefreshAt >= CODEX_MODEL_REFRESH_RETRY_MS;
     if (configured.length && !refreshSnapshot) return configured;
 
@@ -6800,8 +6907,8 @@ class CodexResumeConnection implements SessionConnection {
     // for it would just be refused. A snapshot refresh is unscoped when OpenAI is the default
     // provider: Codex serves a named provider from a cacheless manager, so only the unscoped list
     // rewrites `models_cache.json` for every other picker.
-    const scope = (refreshSnapshot && codexDefaultProvider() === 'openai') || !current?.providerID?.trim()
-      || resolveCodexModelProvider(providerID)?.source === 'profile'
+    const scope = (refreshSnapshot && codexDefaultProvider({ codexHome: this.home }) === 'openai') || !current?.providerID?.trim()
+      || resolveCodexModelProvider(providerID, { codexHome: this.home })?.source === 'profile'
       ? {}
       : { modelProvider: providerID };
     if (refreshSnapshot) this.modelCatalogRefreshAt = Date.now();
@@ -9648,9 +9755,10 @@ const codexIndexTitles = new SessionTitleCache<{ names: Map<string, string> }>(
     if (typeof row?.id === 'string' && typeof row.thread_name === 'string') facts.names.set(row.id, row.thread_name);
   },
 );
-async function readSessionIndexTitles(signal?: AbortSignal): Promise<CodexTitleIndex> {
-  const result = await codexIndexTitles.readResult(SESSION_INDEX, signal);
-  return Object.assign(new Map(result.facts.names), { complete: result.complete || !existsSync(SESSION_INDEX) });
+async function readSessionIndexTitles(home: string, signal?: AbortSignal): Promise<CodexTitleIndex> {
+  const index = join(home, 'session_index.jsonl');
+  const result = await codexIndexTitles.readResult(index, signal);
+  return Object.assign(new Map(result.facts.names), { complete: result.complete || !existsSync(index) });
 }
 
 const codexTitleCache = new SessionTitleCache<{ firstPrompt?: string }>(() => ({}), (row, facts) => {
@@ -9666,8 +9774,7 @@ const codexTitleCache = new SessionTitleCache<{ firstPrompt?: string }>(() => ({
   }
   if (text && !isSessionInstruction(text)) facts.firstPrompt = sessionPromptPreview(text);
 }, undefined, { stopWhen: (facts) => !!facts.firstPrompt });
-async function readCodexTitle(path: string, id: string, names?: CodexTitleIndex, signal?: AbortSignal): Promise<CodexTitle> {
-  names ??= await readSessionIndexTitles(signal);
+async function readCodexTitle(path: string, id: string, names: CodexTitleIndex, signal?: AbortSignal): Promise<CodexTitle> {
   const indexed = names.get(id);
   if (indexed) return { title: indexed, titlePending: names.complete === false || undefined };
   const meta = readSessionMeta(path);
@@ -10397,7 +10504,7 @@ interface RolloutFacts {
 }
 const ROLLOUT_FACTS_MAX = 8192;
 const rolloutFactsCache = new Map<string, RolloutFacts>();
-async function rolloutFacts(path: string, st: { size: number; mtimeMs: number }): Promise<RolloutFacts> {
+async function rolloutFacts(home: string, path: string, st: { size: number; mtimeMs: number }): Promise<RolloutFacts> {
   const hit = rolloutFactsCache.get(path);
   if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit;
   if (rolloutFactsCache.size >= ROLLOUT_FACTS_MAX) rolloutFactsCache.clear();
@@ -10406,7 +10513,7 @@ async function rolloutFacts(path: string, st: { size: number; mtimeMs: number })
     size: st.size,
     mtimeMs: st.mtimeMs,
     meta,
-    surface: codexSessionSurface(path, meta),
+    surface: codexSessionSurface(path, meta, home),
     launchSurface: codexRolloutLaunchSurface(meta),
     rawStatus: (await inferRolloutRawStatus(path, st)).status,
   };

@@ -751,6 +751,18 @@ describe.skipIf(process.platform !== 'linux')('Restoring Drive on a host with no
     await broker?.stop();
   });
 
+  test('private Drive starts in the account that owns a hyphenated home', async () => {
+    const session = codex.rollout('second-account', {}, '.codex-2');
+    const stream = await client.attach('codex', session.id, { mode: 'resume', reason: 'takeover' });
+    try {
+      await driving(stream);
+      const resume = codex.requests('thread/resume').find((entry) => entry.params?.threadId === session.threadId);
+      expect(resume?.codexHome).toBe(join(broker.paths.home, '.codex-2'));
+    } finally {
+      stream.close();
+    }
+  });
+
   test('with no terminal running the session, the saved Drive preference is restored', async () => {
     const session = codex.rollout('no-daemon-socket');
     const restored = await client.attach('codex', session.id, { mode: 'resume', reason: 'app-restore' });
