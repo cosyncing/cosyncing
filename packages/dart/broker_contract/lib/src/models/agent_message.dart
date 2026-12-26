@@ -165,6 +165,10 @@ enum ToolDisplayClass {
   /// A message sent to another session or agent.
   message('message'),
 
+  /// A script whose work is the calls it makes. Those calls have rows of their
+  /// own, so a client may leave this one out when they do.
+  script('script'),
+
   /// A known tool that does not fit another display class.
   other('other'),
 
@@ -183,6 +187,7 @@ enum ToolDisplayClass {
       'edit' => ToolDisplayClass.edit,
       'lookup' => ToolDisplayClass.lookup,
       'message' => ToolDisplayClass.message,
+      'script' => ToolDisplayClass.script,
       'other' => ToolDisplayClass.other,
       _ => ToolDisplayClass.unknown,
     };

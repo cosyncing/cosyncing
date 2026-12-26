@@ -526,6 +526,37 @@ const APP_SERVER_TOOL_ITEMS: Array<[any, any, any]> = [
       && search?.toolName === 'web_search',
     JSON.stringify({ title: quoted?.title, cwd: quoted?.args?.cwd, moved: moved?.fileChanges?.map((c: any) => c.path), mcp: mcp?.result, search: search?.toolName }),
   );
+  const ran = (command: string) => {
+    const id = APP_SERVER_TOOL_ITEMS.find(([record]) => record.command?.[2] === command)![0].id;
+    return ['tool-call', 'tool-result'].map((type) => byId(id, type));
+  };
+  const said = ['ls sub', 'rg -n old a.txt', 'cat ./a.txt', 'pwd'].map(ran);
+  check(
+    'tool items: a command Codex fully recognized says what it did, any other keeps its command, and a script is its own class',
+    JSON.stringify(said.map(([call, result]) => [call.title, call.toolClass, result.title === call.title, result.toolClass, result.path])) === JSON.stringify([
+      ['List files in sub', 'lookup', true, 'lookup', undefined],
+      ['Search for "old" in a.txt', 'lookup', true, 'lookup', undefined],
+      ['Read a.txt', 'lookup', true, 'lookup', '/work/proj/a.txt'],
+      ['/bin/bash -lc pwd', 'execute', true, 'execute', undefined],
+    ]) && byId('call_cell1', 'tool-call')?.toolClass === 'script' && byId('call_cell1', 'tool-result')?.toolClass === 'script',
+    JSON.stringify(said.map(([call, result]) => [call.title, call.toolClass, result.path])),
+  );
+  const sent = mapRollout(['/root', '/root/tests', 'worker'].map((target, index) => ({
+    type: 'response_item',
+    payload: {
+      type: 'function_call', name: 'send_message', call_id: `call_send${index}`,
+      arguments: JSON.stringify({ target, message: index ? 'Tests pass' : `gAAAA${'x'.repeat(96)}==` }),
+    },
+  }))) as any[];
+  check(
+    'tool items: a message to one of the thread\'s agents names it, and says so when Codex saved the text encrypted',
+    JSON.stringify(sent.map((m) => [m.toolClass, m.title, m.args.message])) === JSON.stringify([
+      ['message', 'Message to the main agent', 'Encrypted by Codex'],
+      ['message', 'Message to tests', 'Tests pass'],
+      ['message', 'Message to worker', 'Tests pass'],
+    ]),
+    JSON.stringify(sent),
+  );
   const view = byId(APP_SERVER_TOOL_ITEMS.find(([record]) => record.type === 'ImageView')![0].id, 'tool-result');
   check(
     'tool items: a nested file change and web search take their duration from the record\'s lifecycle times; an image view takes none',

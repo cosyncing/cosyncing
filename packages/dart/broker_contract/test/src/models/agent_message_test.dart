@@ -942,6 +942,7 @@ void main() {
         'edit': ToolDisplayClass.edit,
         'lookup': ToolDisplayClass.lookup,
         'message': ToolDisplayClass.message,
+        'script': ToolDisplayClass.script,
         'other': ToolDisplayClass.other,
       }.entries) {
         final message = AgentMessage.fromJson({

@@ -7281,7 +7281,7 @@ export function accumulateEnrich(ln: any, m: Map<string, CodexEnrich>): void {
       if (p.name) e.name = String(p.name);
       // An exec tool's argv/cwd are the ONLY command evidence when a rollout has no
       // exec_command_begin (older builds, or an app-server-authored history).
-      if (e.name && codexToolDisplayClass(e.name) === 'execute') {
+      if (codexToolRunsProcess(e.name)) {
         const exec = codexExecArgs(parseArgs(p.arguments));
         if (exec.command && !e.command) e.command = clipEnrichChars(exec.command, COMMAND_MAX_CHARS);
         if (exec.cwd && !e.cwd) e.cwd = clipEnrichChars(exec.cwd, PATH_MAX_CHARS);
@@ -7316,7 +7316,7 @@ export function accumulateEnrich(ln: any, m: Map<string, CodexEnrich>): void {
       m.set(id, e);
     } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
       const e = m.get(id) ?? {};
-      if (e.name && codexToolDisplayClass(e.name) === 'execute') {
+      if (codexToolRunsProcess(e.name)) {
         const outcome = codexUnifiedExecOutcome(p.output);
         if (outcome) {
           // Rich native exec events remain authoritative when both forms exist.
@@ -7479,8 +7479,10 @@ function codexToolOutputDurationMs(output: unknown): number | undefined {
 /** Codex owns this native-name mapping; clients consume only the canonical semantic class. */
 function codexToolDisplayClass(toolName: string): ToolDisplayClass {
   const name = String(toolName || '').toLowerCase();
-  if (/^(exec|exec_command|shell|shell_command|write_stdin|wait)$/.test(name)) return 'execute';
-  if (name === 'codex_tui.send_message_to_thread') return 'message';
+  // Code Mode's `exec` runs a script that calls the other tools; each of those has its own row.
+  if (name === 'exec') return 'script';
+  if (/^(exec_command|shell|shell_command|write_stdin|wait)$/.test(name)) return 'execute';
+  if (/^(codex_tui\.send_message_to_thread|send_message|followup_task)$/.test(name)) return 'message';
   if (/(^|__|[_-])(edit|write|patch|create|delete|move|rename)([_-]|$)/.test(name)) return 'edit';
   if (
     /^(view_image|web_search|read_mcp_resource|list_mcp_resources|list_mcp_resource_templates)$/.test(name)
@@ -7488,6 +7490,13 @@ function codexToolDisplayClass(toolName: string): ToolDisplayClass {
     || /directory_tree/.test(name)
   ) return 'lookup';
   return 'other';
+}
+
+/** Whether a tool's output reports how a process it ran ended. */
+function codexToolRunsProcess(toolName: string | undefined): boolean {
+  if (!toolName) return false;
+  const displayClass = codexToolDisplayClass(toolName);
+  return displayClass === 'execute' || displayClass === 'script';
 }
 
 type RunStatus = 'running' | 'done' | 'error' | 'cancelled';
@@ -7521,12 +7530,7 @@ function isAutomaticApprovalReviewDenial(
   toolName: string | undefined,
   output: unknown,
 ): boolean {
-  if (
-    toolName === undefined
-    || codexToolDisplayClass(toolName) !== 'execute'
-  ) {
-    return false;
-  }
+  if (!codexToolRunsProcess(toolName)) return false;
   const text = (
     typeof output === 'string' ? output : codexToolOutputText(output)
   ).slice(0, 8192).toLowerCase();
@@ -8418,13 +8422,16 @@ export function mapLine(
         // item_completed event — never as a raw-JSON tool card.
         if (isAsyncQuestionToolCall(p.name)) return [];
         const callId = String(p.call_id ?? '');
-        const semantic = codexCallSemantic(String(p.name ?? 'tool'), enrich.get(callId), parseArgs(p.arguments));
+        const args = parseArgs(p.arguments);
+        const semantic = codexCallSemantic(String(p.name ?? 'tool'), enrich.get(callId), args);
+        const title = codexAgentMessageTitle(p.name, args);
         return [{
           type: 'tool-call',
           callId,
           toolName: String(p.name ?? 'tool'),
           toolClass: codexToolDisplayClass(String(p.name ?? 'tool')),
-          args: parseArgs(p.arguments),
+          ...(title ? { title } : {}),
+          args: codexAgentMessageArgs(p.name, args),
           ...(semantic ? { semantic } : {}),
         }];
       }
@@ -8793,16 +8800,80 @@ function codexMcpToolTitle(item: any): { title?: string } {
   return { title: `Message to ${codexThreadName(item.arguments?.threadId) ?? 'another session'}` };
 }
 
+const CODEX_COMMAND_TITLE_MAX = 160;
+
+/**
+ * What a command did, when Codex recognized every part of it as a read, a search or a listing.
+ *
+ * Codex writes no description for a command, but it parses each one into actions. A command with a
+ * part it did not recognize did something else as well, so it keeps its command line. `path` is
+ * the file of a command that only read that one.
+ */
+function codexCommandLookup(item: any): { title: string; path?: string } | undefined {
+  const actions: any[] = Array.isArray(item.commandActions) ? item.commandActions : [];
+  const paths = new Set<string>();
+  const names = new Set<string>();
+  const others = new Set<string>();
+  const nameOf = (path: unknown) => (typeof path === 'string' && path ? basename(path) || path : '');
+  for (const action of actions) {
+    const folder = nameOf(action?.path);
+    switch (action?.type) {
+      case 'read': {
+        const name = nameOf(action.path) || String(action.name ?? '');
+        if (!name) return undefined;
+        names.add(name);
+        if (action.path) paths.add(String(action.path));
+        break;
+      }
+      case 'search':
+        others.add(`${action.query ? `search for "${String(action.query)}"` : 'search files'}${folder ? ` in ${folder}` : ''}`);
+        break;
+      case 'listFiles':
+        others.add(`list files${folder ? ` in ${folder}` : ''}`);
+        break;
+      default:
+        return undefined;
+    }
+  }
+  const read = names.size > 3 ? `read ${names.size} files` : names.size ? `read ${[...names].join(', ')}` : '';
+  const words = [read, ...others].filter(Boolean).join(', ').replace(/\s+/g, ' ');
+  if (!words) return undefined;
+  return {
+    title: clipEnrichChars(words[0]!.toUpperCase() + words.slice(1), CODEX_COMMAND_TITLE_MAX),
+    ...(paths.size === 1 && names.size === 1 && !others.size ? { path: [...paths][0]! } : {}),
+  };
+}
+
+/**
+ * The arguments of a message to one of the thread's own agents. Codex saves the text between its agents encrypted (a Fernet token),
+ * which says nothing to a reader; the row says that instead.
+ */
+function codexAgentMessageArgs(toolName: string | undefined, args: any): any {
+  if (toolName !== 'send_message' && toolName !== 'followup_task') return args;
+  if (typeof args?.message !== 'string' || !/^gAAAA[\w-]{40,}={0,2}$/.test(args.message)) return args;
+  return { ...args, message: 'Encrypted by Codex' };
+}
+
+/** Name the thread's own agent a message or task goes to, given by its name or path. */
+function codexAgentMessageTitle(toolName: string | undefined, args: any): string | undefined {
+  if (toolName !== 'send_message' && toolName !== 'followup_task') return undefined;
+  const target = typeof args?.target === 'string' ? args.target.trim() : '';
+  if (!target) return undefined;
+  const name = target === '/root' ? 'the main agent' : target.slice(target.lastIndexOf('/') + 1) || target;
+  return `Message to ${clipEnrichChars(name, CODEX_COMMAND_TITLE_MAX)}`;
+}
+
 function codexToolCallFromItem(item: any, turnId: string): AgentMessage | null {
   switch (item.type) {
     case 'commandExecution': {
       const semantic = codexItemCommandSemantic(item, false);
+      const lookup = codexCommandLookup(item);
       return {
         type: 'tool-call',
         callId: String(item.id ?? ''),
         toolName: 'exec_command',
-        toolClass: 'execute',
-        title: item.command ? String(item.command) : 'Run command',
+        toolClass: lookup ? 'lookup' : 'execute',
+        title: lookup?.title ?? (item.command ? String(item.command) : 'Run command'),
         args: { cmd: item.command, cwd: item.cwd },
         ...(semantic ? { semantic } : {}),
       };
@@ -8869,13 +8940,15 @@ function codexToolResultFromItem(item: any): AgentMessage | null {
     case 'commandExecution': {
       const exitCode = typeof item.exitCode === 'number' ? item.exitCode : undefined;
       const semantic = codexItemCommandSemantic(item, true);
+      const lookup = codexCommandLookup(item);
       return {
         type: 'tool-result',
         callId: String(item.id ?? ''),
         toolName: 'exec_command',
-        toolClass: 'execute',
+        toolClass: lookup ? 'lookup' : 'execute',
         ...(semantic ? { semantic } : {}),
-        title: item.command ? String(item.command) : 'Run command',
+        title: lookup?.title ?? (item.command ? String(item.command) : 'Run command'),
+        ...(lookup?.path ? { path: lookup.path } : {}),
         isError: item.status === 'failed' || item.status === 'declined' || (exitCode != null && exitCode !== 0),
         result: item.aggregatedOutput ?? '',
         exitCode,
