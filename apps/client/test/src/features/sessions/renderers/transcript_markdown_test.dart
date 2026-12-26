@@ -1,3 +1,4 @@
+import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 

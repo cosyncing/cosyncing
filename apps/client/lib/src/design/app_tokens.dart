@@ -49,6 +49,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
     required this.syntaxNumber,
     required this.syntaxComment,
     required this.syntaxLiteral,
+    required this.syntaxName,
+    required this.syntaxType,
     required this.radiusXs,
     required this.radiusSm,
     required this.radiusMd,
@@ -194,6 +196,14 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// failure signal.
   final Color syntaxLiteral;
 
+  /// Names with a role in code and data files: a key, an attribute, a
+  /// function, a variable. Contrast-verified per theme.
+  final Color syntaxName;
+
+  /// Types, annotations and section headers in code and data files,
+  /// contrast-verified per theme.
+  final Color syntaxType;
+
   /// Corner radius — badges / status indicators.
   final double radiusXs;
 
@@ -262,6 +272,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
     Color? syntaxNumber,
     Color? syntaxComment,
     Color? syntaxLiteral,
+    Color? syntaxName,
+    Color? syntaxType,
     double? radiusXs,
     double? radiusSm,
     double? radiusMd,
@@ -303,6 +315,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
       syntaxNumber: syntaxNumber ?? this.syntaxNumber,
       syntaxComment: syntaxComment ?? this.syntaxComment,
       syntaxLiteral: syntaxLiteral ?? this.syntaxLiteral,
+      syntaxName: syntaxName ?? this.syntaxName,
+      syntaxType: syntaxType ?? this.syntaxType,
       radiusXs: radiusXs ?? this.radiusXs,
       radiusSm: radiusSm ?? this.radiusSm,
       radiusMd: radiusMd ?? this.radiusMd,
@@ -359,6 +373,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
       syntaxNumber: Color.lerp(syntaxNumber, other.syntaxNumber, t)!,
       syntaxComment: Color.lerp(syntaxComment, other.syntaxComment, t)!,
       syntaxLiteral: Color.lerp(syntaxLiteral, other.syntaxLiteral, t)!,
+      syntaxName: Color.lerp(syntaxName, other.syntaxName, t)!,
+      syntaxType: Color.lerp(syntaxType, other.syntaxType, t)!,
       radiusXs: _lerpDouble(radiusXs, other.radiusXs, t),
       radiusSm: _lerpDouble(radiusSm, other.radiusSm, t),
       radiusMd: _lerpDouble(radiusMd, other.radiusMd, t),

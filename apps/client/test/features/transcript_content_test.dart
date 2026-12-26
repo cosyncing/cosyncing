@@ -5,7 +5,7 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
-import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
+import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
