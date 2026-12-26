@@ -11,12 +11,26 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
-- Codex now discovers existing sessions in additional account homes such as
-  `~/.codex2` and `~/.codex-work` and connects to each account's own daemon.
-  New sessions still use the primary account.
+### Fixed
+
+- A Codex conversation that was rewound, for example by editing an earlier
+  message in the terminal, is one session again. It showed up several times under
+  the same name: the older entries could not be opened, and the newest was
+  missing everything before the rewind. A session that is open while its
+  conversation is rewound now reloads.
+- A Codex session that is working or waiting for you stays in the session list
+  when its last activity is older than the period the list covers.
 - Notices at the bottom of the window, such as "Tabs closed", follow the light or
   dark theme. They were white in dark mode and black in light mode, and the text
   of their buttons, such as Undo, was the same color as the notice.
+
+## 0.15.1 — 2026-12-26
+
+### Added
+
+- Codex now discovers existing sessions in additional account homes such as
+  `~/.codex2` and `~/.codex-work` and connects to each account's own daemon.
+  New sessions still use the primary account.
 
 ## 0.15.0 — 2026-12-25
 

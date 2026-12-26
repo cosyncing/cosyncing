@@ -48,6 +48,13 @@ and control socket. New sessions and automatic daemon management stay with
 the primary account. To restrict discovery to one account, set `CODEX_HOME`
 for the broker itself.
 
+## Rewound conversations
+
+Editing an earlier message in a Codex terminal makes Codex continue the same
+thread in a new file. cosyncing shows such a thread as one session with the
+history Codex kept; the turns that were rewound are not shown. The earlier files
+hold the start of that history, so do not delete them.
+
 ## Session control boundaries
 
 Codex permits one active writer for a thread. Codex Desktop uses its own

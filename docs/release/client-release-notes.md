@@ -5,16 +5,23 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-0.15.0 changes both the app and the Server. Update the app on each device, and
+0.15.1 changes both the app and the Server. Update the app on each device, and
 update the Server with `cosy update`. The web client ships with the Server and
 always matches it. For desktops placed by the all-in-one installer,
 `cosy update` updates the app too. Choosing a session's speed needs both.
 
 The broker contract revision stays at 35, the minimum accepted client revision
 stays at 17, and Bun stays at 1.4.3, so a 0.13 or 0.14 app or Server works with
-either side of 0.15.0.
+either side of 0.15.1.
 
-## What's changed in 0.15.0
+## What's changed in 0.15.1
+
+- **See sessions from multiple Codex accounts.** Update the Server to discover
+  existing sessions under homes such as `~/.codex2` and `~/.codex-work`. Each
+  account uses its own running daemon for terminal sync. New sessions use the
+  primary account. Set `CODEX_HOME` on the Server to limit discovery to one home.
+
+## Also included since 0.14.0
 
 - **Choose a session's speed.** Codex and Claude sessions can run faster on the
   models that offer it, for example Fast. The choice is under the reasoning
@@ -32,7 +39,7 @@ either side of 0.15.0.
   newer version installed after it, and the installer can repair a computer left
   in that state.
 
-For the full list, see the [0.15.0 changelog](../CHANGELOG.md#0150--2026-12-25).
+For the full list, see the [0.15.1 changelog](../CHANGELOG.md#0151--2026-12-26).
 
 ## Downloads
 
