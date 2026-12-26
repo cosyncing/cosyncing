@@ -71,8 +71,10 @@ final _directive = RegExp(r'#\s*[a-z]+');
 final _includePath = RegExp('<[^>]*>');
 final _tagName = RegExp(r'[A-Za-z][\w.:-]*');
 final _charOrLifetime = RegExp(r"'(?:\\.[^']*|[^'\\])'");
+
+/// Bounded, because one that never closes is looked for again at the next `/`.
 final _regexLiteral = RegExp(
-  r'/(?![*/>])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\[])+/[a-z]*',
+  r'/(?![*/>])(?:\\.|\[(?:\\.|[^\]\\]){0,200}\]|[^/\\\[]){1,400}/[a-z]*',
 );
 
 /// Programming languages: words, quotes, numbers and comments.
@@ -349,7 +351,7 @@ final class _CodeLexer extends _Lexer {
     if ('(,=:[!&|?{};+*%~^>'.codeUnits.contains(c.text.codeUnitAt(at))) {
       return true;
     }
-    return c.text.substring(0, at + 1).endsWith('return');
+    return at >= 5 && c.text.startsWith('return', at - 5);
   }
 }
 
