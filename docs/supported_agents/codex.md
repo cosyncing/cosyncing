@@ -60,7 +60,8 @@ hold the start of that history, so do not delete them.
 A Codex session can send a message to another one with Codex's own
 `send_message_to_thread` tool, or start one with `create_thread`. The receiving
 session shows it as **Message from** the sender, by the sender's Codex name. In
-the sending session the tool row reads **Message to** the recipient.
+the sending session the tool row has the message icon and reads **Message to**
+the recipient.
 
 ## Session control boundaries
 

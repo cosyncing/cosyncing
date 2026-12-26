@@ -17,6 +17,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   session shows "Message from" and the sender's name, like messages between
   Claude sessions, instead of a tool result with the raw envelope. The sending
   session's tool row says "Message to" and the recipient's name.
+- A message an agent sends to another session or subagent has the message icon in
+  the sending session too, for Codex and Claude Code. It needs both the broker
+  and the app from this release; otherwise the row keeps the tool icon.
 
 ### Fixed
 

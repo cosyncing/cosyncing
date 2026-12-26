@@ -535,9 +535,10 @@ export interface ModelSelection {
 
 /**
  * Adapter-owned semantic class for a tool call. Clients use this generic value for display policy
- * (responsive expansion and lookup grouping) and never branch on an agent or native tool name.
+ * (icon, responsive expansion and lookup grouping) and never branch on an agent or native tool name.
+ * `message` sends text to another session or agent. A client that predates it treats it as `other`.
  */
-export type ToolDisplayClass = 'execute' | 'edit' | 'lookup' | 'other';
+export type ToolDisplayClass = 'execute' | 'edit' | 'lookup' | 'message' | 'other';
 
 /**
  * Normalized semantic family for one tool invocation.

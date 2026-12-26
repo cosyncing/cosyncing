@@ -257,7 +257,7 @@ describe.skipIf(!posix)('Codex run state', () => {
       senderKind: 'session', from: 'Planner', body: 'Use <b> &amp; go', key, ...(turnId ? { turnId } : {}),
     });
     const peers = (messages: any[]): any[] => messages.filter((message) => message.name === 'peer.message').map((message) => message.payload);
-    const tools = (messages: any[]): any[] => messages.filter((message) => message.type.startsWith('tool-')).map((message) => [message.type, message.title]);
+    const tools = (messages: any[]): any[] => messages.filter((message) => message.type.startsWith('tool-')).map((message) => [message.type, message.toolClass, message.title]);
 
     // One message opens the turn; the next reaches the same turn while it runs.
     const received = await open(codex.writeRollout(receiver, [
@@ -285,7 +285,7 @@ describe.skipIf(!posix)('Codex run state', () => {
       item('t1', { type: 'McpToolCall', id: 'exec-1', ...send, status: 'completed', result: { content: [] } }),
       codexComplete('t1'),
     ]), { mode: 'live' });
-    const rows = [['tool-call', 'Message to Builder'], ['tool-result', 'Message to Builder']];
+    const rows = [['tool-call', 'message', 'Message to Builder'], ['tool-result', 'message', 'Message to Builder']];
     expect(tools(sent.ofKind('history')[0]!.messages as any[])).toEqual(rows);
     codex.notify('turn/started', { threadId: sender, turn: { id: 't2' } });
     for (const [method, status] of [['item/started', 'inProgress'], ['item/completed', 'completed']] as const) {
