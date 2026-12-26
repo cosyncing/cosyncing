@@ -364,6 +364,17 @@ quote and puts the caret under it. It only drafts, so it works while observing.
 Copied and quoted text keeps the line breaks between paragraphs, list items and
 messages.
 
+Copied and quoted text is the Markdown behind what is selected, so a link keeps
+its address. A block, list item or table selected whole is copied as it was
+written. A partly selected one is written again from its runs: its marks stay in
+pairs, and a table keeps its columns. A selection inside one place is only its
+words: part of a link's label, inline code, the code of one block, or the text of
+one heading or list item. If the drawn text and the selection Flutter reports do
+not match, the drawn text is copied. Read aloud and "Find file in workspace" use
+the drawn text. The file view of rendered Markdown copies the same way. The code
+is in `renderers/transcript_markdown_copy.dart` and the selection delegates in
+`transcript/session_quote.dart`.
+
 The shared adaptive picker anchors its popup to the triggering control on all
 screen sizes. Settings use a quiet label/value row on phones, and a value
 button on desktop. Popup width follows the trigger; a bounded list scrolls,

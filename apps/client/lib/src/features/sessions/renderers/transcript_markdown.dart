@@ -84,15 +84,22 @@ class MarkdownInline {
   }
 }
 
+/// The lines a block or list item was parsed from: offsets into its source as
+/// [normalizeMarkdownNewlines] returns it, without the last line's newline.
+typedef MarkdownSourceRange = ({int start, int end});
+
 /// Base type for a block-level markdown node.
 sealed class MarkdownBlock {
-  const MarkdownBlock();
+  const MarkdownBlock({this.source});
+
+  /// Where this block was written. Null for one not parsed from a source.
+  final MarkdownSourceRange? source;
 }
 
 /// A run of body text.
 class MarkdownParagraph extends MarkdownBlock {
   /// Creates a paragraph.
-  const MarkdownParagraph(this.spans);
+  const MarkdownParagraph(this.spans, {super.source});
 
   /// Inline runs making up the paragraph.
   final List<MarkdownInline> spans;
@@ -101,7 +108,7 @@ class MarkdownParagraph extends MarkdownBlock {
 /// An ATX heading (`#` through `######`).
 class MarkdownHeading extends MarkdownBlock {
   /// Creates a heading of [level] 1-6.
-  const MarkdownHeading(this.level, this.spans);
+  const MarkdownHeading(this.level, this.spans, {super.source});
 
   /// Heading level as authored, clamped to 1-6.
   final int level;
@@ -113,7 +120,7 @@ class MarkdownHeading extends MarkdownBlock {
 /// A list, with nested items kept in reading order.
 class MarkdownList extends MarkdownBlock {
   /// Creates a list.
-  const MarkdownList(this.items);
+  const MarkdownList(this.items, {super.source});
 
   /// Every item, nested ones included; [MarkdownListItem.depth] nests them.
   final List<MarkdownListItem> items;
@@ -128,6 +135,7 @@ class MarkdownListItem {
     this.depth = 0,
     this.ordinal,
     this.checked,
+    this.source,
   });
 
   /// Inline runs making up the item. A `\n` separates authored lines.
@@ -141,6 +149,18 @@ class MarkdownListItem {
 
   /// Whether a task item (`- [ ]` or `- [x]`) is done; null for other items.
   final bool? checked;
+
+  /// Where this item was written, nested items not included. Not part of
+  /// equality: an item that only moved still draws the same.
+  final MarkdownSourceRange? source;
+
+  /// The text drawn in the marker column. Empty where a checkbox is drawn in
+  /// place of the bullet.
+  String get marker => ordinal != null
+      ? '$ordinal.'
+      : checked == null
+      ? '•'
+      : '';
 
   @override
   bool operator ==(Object other) =>
@@ -158,7 +178,12 @@ class MarkdownListItem {
 /// A fenced code block rendered as a monospace box.
 class MarkdownCodeBlock extends MarkdownBlock {
   /// Creates a code block.
-  const MarkdownCodeBlock(this.code, {this.language = '', this.closed = true});
+  const MarkdownCodeBlock(
+    this.code, {
+    this.language = '',
+    this.closed = true,
+    super.source,
+  });
 
   /// Raw code text with the trailing newline trimmed.
   final String code;
@@ -173,7 +198,7 @@ class MarkdownCodeBlock extends MarkdownBlock {
 /// A `>` quoted block.
 class MarkdownBlockquote extends MarkdownBlock {
   /// Creates a blockquote.
-  const MarkdownBlockquote(this.spans);
+  const MarkdownBlockquote(this.spans, {super.source});
 
   /// Inline runs making up the quoted text.
   final List<MarkdownInline> spans;
@@ -182,7 +207,7 @@ class MarkdownBlockquote extends MarkdownBlock {
 /// A horizontal rule.
 class MarkdownThematicBreak extends MarkdownBlock {
   /// Creates a thematic break.
-  const MarkdownThematicBreak();
+  const MarkdownThematicBreak({super.source});
 }
 
 /// Per-column horizontal alignment for a [MarkdownTable], read from the
@@ -210,7 +235,12 @@ enum MarkdownTableAlignment {
 /// a ragged table never throws and never renders a jagged grid.
 class MarkdownTable extends MarkdownBlock {
   /// Creates a table from its header, per-column alignments, and body rows.
-  const MarkdownTable(this.header, this.alignments, this.rows);
+  const MarkdownTable(
+    this.header,
+    this.alignments,
+    this.rows, {
+    super.source,
+  });
 
   /// Header cells, one inline run list per column.
   final List<List<MarkdownInline>> header;
@@ -249,6 +279,26 @@ final RegExp _taskPattern = RegExp(r'^\[([ xX])\](?:\s+|$)');
 /// One delimiter cell: at least one dash, with optional alignment colons.
 final RegExp _tableDelimiterCellPattern = RegExp(r'^:?-+:?$');
 
+/// [source] with every line end as `\n`, which is what the parser reads.
+String normalizeMarkdownNewlines(String source) => source.contains('\r')
+    ? source.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+    : source;
+
+/// Offsets of the lines from [first] up to [next] in the text whose [lines]
+/// start at [starts], without the blank lines that end them.
+MarkdownSourceRange _sourceOf(
+  List<String> lines,
+  List<int> starts,
+  int first,
+  int next,
+) {
+  var last = next - 1;
+  while (last > first && _blankPattern.hasMatch(lines[last])) {
+    last--;
+  }
+  return (start: starts[first], end: starts[last] + lines[last].length);
+}
+
 /// Parses [source] into block nodes.
 ///
 /// Returns an empty list for null, empty, or whitespace-only input. Input with
@@ -260,8 +310,11 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
     return const [];
   }
 
-  final normalized = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-  final lines = normalized.split('\n');
+  final lines = normalizeMarkdownNewlines(text).split('\n');
+  final starts = List.filled(lines.length, 0);
+  for (var line = 1; line < lines.length; line++) {
+    starts[line] = starts[line - 1] + lines[line - 1].length + 1;
+  }
   final blocks = <MarkdownBlock>[];
   var i = 0;
   // Whether only code blocks separate this line from a list above it.
@@ -269,6 +322,7 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
 
   while (i < lines.length) {
     final line = lines[i];
+    final first = i;
 
     if (blocks.isNotEmpty && blocks.last is! MarkdownCodeBlock) {
       underList = blocks.last is MarkdownList;
@@ -304,6 +358,7 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
           body.join('\n'),
           language: language,
           closed: closed,
+          source: _sourceOf(lines, starts, first, i),
         ),
       );
       continue;
@@ -315,8 +370,10 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
     }
 
     if (_thematicBreakPattern.hasMatch(line)) {
-      blocks.add(const MarkdownThematicBreak());
       i++;
+      blocks.add(
+        MarkdownThematicBreak(source: _sourceOf(lines, starts, first, i)),
+      );
       continue;
     }
 
@@ -324,8 +381,14 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
     if (heading != null) {
       final level = heading.group(1)!.length;
       final spans = parseTranscriptMarkdownInline(heading.group(2));
-      blocks.add(MarkdownHeading(level, spans));
       i++;
+      blocks.add(
+        MarkdownHeading(
+          level,
+          spans,
+          source: _sourceOf(lines, starts, first, i),
+        ),
+      );
       continue;
     }
 
@@ -336,13 +399,16 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
         i++;
       }
       blocks.add(
-        MarkdownBlockquote(parseTranscriptMarkdownInline(buffer.join('\n'))),
+        MarkdownBlockquote(
+          parseTranscriptMarkdownInline(buffer.join('\n')),
+          source: _sourceOf(lines, starts, first, i),
+        ),
       );
       continue;
     }
 
     if (_bulletPattern.hasMatch(line) || _orderedPattern.hasMatch(line)) {
-      final parsed = _parseList(lines, i);
+      final parsed = _parseList(lines, starts, i);
       blocks.add(parsed.list);
       i = parsed.next;
       continue;
@@ -365,7 +431,14 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
         ]);
         i++;
       }
-      blocks.add(MarkdownTable(headerCells, alignments, rows));
+      blocks.add(
+        MarkdownTable(
+          headerCells,
+          alignments,
+          rows,
+          source: _sourceOf(lines, starts, first, i),
+        ),
+      );
       continue;
     }
 
@@ -383,7 +456,10 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
       i++;
     }
     blocks.add(
-      MarkdownParagraph(parseTranscriptMarkdownInline(buffer.join('\n'))),
+      MarkdownParagraph(
+        parseTranscriptMarkdownInline(buffer.join('\n')),
+        source: _sourceOf(lines, starts, first, i),
+      ),
     );
   }
 
@@ -395,7 +471,11 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
 ///
 /// Nesting is read leniently, from two columns past the parent's marker:
 /// agents indent a child of `1.` by two spaces as often as by three.
-({MarkdownList list, int next}) _parseList(List<String> lines, int start) {
+({MarkdownList list, int next}) _parseList(
+  List<String> lines,
+  List<int> starts,
+  int start,
+) {
   final items = <MarkdownListItem>[];
   // The open levels, outermost first.
   final levels = <({int indent, int? ordinal})>[];
@@ -403,6 +483,9 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
   var depth = 0;
   int? ordinal;
   bool? checked;
+  // The open item's lines.
+  var first = start;
+  var next = start;
 
   void close() {
     if (levels.isEmpty) return;
@@ -412,6 +495,7 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
         depth: depth,
         ordinal: ordinal,
         checked: checked,
+        source: _sourceOf(lines, starts, first, next),
       ),
     );
     text.clear();
@@ -425,12 +509,12 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
     if (_blankPattern.hasMatch(line)) {
       // A blank line ends the list unless the text after it is still indented
       // under an item.
-      var next = i + 1;
-      while (next < lines.length && _blankPattern.hasMatch(lines[next])) {
-        next++;
+      var after = i + 1;
+      while (after < lines.length && _blankPattern.hasMatch(lines[after])) {
+        after++;
       }
-      if (next == lines.length || !belongs(lines[next])) break;
-      i = next;
+      if (after == lines.length || !belongs(lines[after])) break;
+      i = after;
       continue;
     }
     if (_thematicBreakPattern.hasMatch(line) ||
@@ -445,6 +529,7 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
       }
       text.add(line.trimLeft());
       i++;
+      next = i;
       continue;
     }
 
@@ -477,10 +562,15 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
     checked = task == null ? null : task.group(1) != ' ';
     if (task != null) content = content.substring(task.end);
     text.add(content);
+    first = i;
     i++;
+    next = i;
   }
   close();
-  return (list: MarkdownList(items), next: i);
+  return (
+    list: MarkdownList(items, source: _sourceOf(lines, starts, start, i)),
+    next: i,
+  );
 }
 
 /// Columns of leading whitespace in [line], with tabs stopping every four.
