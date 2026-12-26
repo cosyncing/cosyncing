@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const root = join(import.meta.dir, '../..');
@@ -8,8 +8,8 @@ const web = join(root, 'apps/web/dist');
 async function bundle(entry: string, dir: string, host = false) {
   const result = await Bun.build({
     entrypoints: [join(root, entry)], outdir: dir, target: host ? 'node' : 'browser',
-    format: host ? 'cjs' : 'esm', external: host ? ['electron'] : [],
-    naming: host ? '[name].cjs' : '[name].[ext]', minify: !host,
+    format: host ? 'cjs' : 'iife', external: host ? ['electron'] : [],
+    naming: host ? '[name].cjs' : 'app.js', minify: !host,
     define: { 'process.env.NODE_ENV': '"production"' },
   });
   if (!result.success) throw new AggregateError(result.logs, entry);
@@ -23,13 +23,14 @@ for (const [dir, entry] of [
 ] as const) {
   await mkdir(dir, { recursive: true });
   await bundle(entry, dir);
+  await copyFile(join(root, 'packages/typescript/client-ui/src/app.css'), join(dir, 'app.css'));
   const connect = dir === web ? "'self' https: wss: http: ws:" : "'none'";
   await writeFile(join(dir, 'index.html'), `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src 'self'; connect-src ${connect}; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>cosyncing</title><link rel="stylesheet" href="./app.css"></head>
-<body><div id="root"></div><script type="module" src="./app.js"></script></body></html>`);
+<body><div id="root">Starting workspace…</div><script defer src="./app.js"></script></body></html>`);
   // Separate opaque, unprivileged wrapper. Document bytes only reach the
   // nested sandbox. Its policy precedes every byte of untrusted markup.
   await writeFile(join(dir, 'preview.html'), `<!doctype html>

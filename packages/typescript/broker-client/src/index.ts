@@ -8,6 +8,11 @@ import {
 } from '@cosyncing/protocol';
 
 export type Ref = Pick<SessionInfo, 'id' | 'tool'>;
+// Insecure LAN browser contexts lack randomUUID but still support getRandomValues.
+export function newId(): string {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+}
 export type Profile = { origin: string; peer?: boolean; token?: string };
 export type Attach = { mode?: 'observe' | 'live' | 'resume'; reason?: 'join-existing' | 'app-restore' | 'takeover' | 'create'; owner?: SessionOwnerRevision };
 export type Frame =
@@ -178,7 +183,7 @@ export function connect(profile: Profile): Client {
           }
           receive(frame);
           if (frame.kind === 'history' && frame.attachTicket && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ kind: 'ack', attachTicket: frame.attachTicket, clientMessageId: crypto.randomUUID() }));
+            ws.send(JSON.stringify({ kind: 'ack', attachTicket: frame.attachTicket, clientMessageId: newId() }));
           }
         };
       }

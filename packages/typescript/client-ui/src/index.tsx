@@ -10,7 +10,6 @@ import { Dialog, Busy, Resource, Splitter, load, useSaved } from './common';
 import { Panel, Files, Changes, Diagnostics } from './panels';
 import { Composer, Transcript } from './conversation';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Action } from './tools';
-import './app.css';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
@@ -20,24 +19,31 @@ const empty: Layout = { name: '', tabs: [], active: '', sidebar: 258, width: 402
 function initialWindow(): [string, string] | undefined {
   try {
     const target = JSON.parse(decodeURIComponent(location.hash.slice(1)));
-    if (Array.isArray(target) && target.length === 2 && target.every(t => typeof t === 'string')) return [target[0], target[1]];
+    if (Array.isArray(target) && target.length === 2 &&
+        typeof target[0] === 'string' && typeof target[1] === 'string') {
+      const ref = JSON.parse(target[1]);
+      if (Array.isArray(ref) && ref.length === 2 && ref.every(s => typeof s === 'string' && !!s)) {
+        return [target[0], target[1]];
+      }
+    }
   } catch { /* Standard workspace */ }
 }
-const initial = initialWindow();
+const initial = location.protocol === 'file:' ? initialWindow() : undefined;
 export function mount(host: Host) {
   createRoot(document.getElementById('root')!).render(<App host={host}/>);
 }
 function App({ host }: { host: Host }) {
   const [accounts, list] = useState<Account[]>();
-  const [active, pick] = useSaved('active', initial?.[0] ?? '');
+  const [active, pick] = useState(initial?.[0] ?? load('active', ''));
   const [servers, show] = useState(false);
   const [epoch, reload] = useState(0);
   const [error, fail] = useState('');
   useEffect(() => { void host.list().then(list, err => fail(errorText(err))); }, []);
-  const account = accounts?.find(a => a.id === (initial?.[0] ?? active)) ?? accounts?.[0];
+  const account = accounts?.find(a => a.id === active) ?? (initial ? undefined : accounts?.[0]);
   const choose = (a: Account) => {
     list(prev => [...(prev ?? []).filter(x => x.id !== a.id), a]);
     pick(a.id);
+    if (!initial) localStorage.setItem('cosy:active', JSON.stringify(a.id));
     reload(n => n + 1);
     show(false);
   };
@@ -69,6 +75,7 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
   const [events, setEvents] = useState<AttentionEventView[]>([]);
   const [latency, setLatency] = useState(0);
   const [loading, pending] = useState(true);
+  const [authorized, authorize] = useState(false);
   const [error, fail] = useState('');
   const [pop, modal] = useState<Pop>();
   const [page, visit] = useState<Page>();
@@ -106,12 +113,20 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
       const result = await client.request('roster', force);
       if (closing.current) return;
       setLatency(performance.now() - start);
+      authorize(true);
       setSessions(result.sessions);
       fail(result.complete === false ? 'Some sessions are unavailable.' : '');
       const attention = await client.request('attention', { clientId });
       if (!closing.current) setEvents(attention.events.filter(e => !e.dismissedAt).reverse());
-    } catch (e) { fail(errorText(e)); }
-    finally { pending(false); inFlight.current = false; }
+    } catch (e) {
+      if (errorText(e).includes('rejected the credential')) {
+        authorize(false);
+        setSessions([]);
+        setEvents([]);
+        cache.current.clear();
+      }
+      fail(errorText(e));
+    } finally { pending(false); inFlight.current = false; }
   }
   useEffect(() => {
     void refresh();
@@ -128,10 +143,10 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
     };
   }, []);
   useEffect(() => {
-    if (!active) return;
+    if (!active || !authorized) return;
     conversation.open(intent);
     return () => { conversation.close(); window.speechSynthesis?.cancel(); };
-  }, [conversation]);
+  }, [conversation, authorized]);
   useEffect(() => {
     if (!active || !state.rows.length) return;
     cache.current.delete(active);
@@ -235,6 +250,8 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   });
+  if (!authorized) return loading ? <Busy/> : <div className="empty"><p role="alert">{error}</p>
+    <button onClick={() => refresh(true)}>Retry</button><button onClick={servers}>Servers</button></div>;
   const sidebar = narrow ? drawer : !layout.collapsed;
   const style = { '--sidebar': layout.sidebar + 'px', '--panel': layout.width + 'px' } as CSSProperties;
   const status = state.session?.authority?.prompt === 'full' ? 'Drive' : state.session?.authority?.prompt === 'answer-only' ? 'Answer only' : 'Observe';

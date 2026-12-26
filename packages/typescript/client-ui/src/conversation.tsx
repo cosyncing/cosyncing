@@ -110,7 +110,7 @@ export function Transcript({ state, conversation, jump, openFile, quote, hideToo
     getItemKey: i => rows[i]!.key, overscan: 5,
   });
   const total = list.getTotalSize();
-  const lastJump = useRef(jump);
+  const lastJump = useRef<{ key: string }>(undefined);
   useLayoutEffect(() => {
     if (jump && lastJump.current !== jump) {
       const i = rows.findIndex(r => r.key === jump.key);
@@ -174,7 +174,7 @@ export function Composer({ account, conversation, client, state, quoted }: {
   const picker = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pending = useRef(new Set<string>());
-  const editing = useRef(false);
+  const editing = useRef(!!text);
   const allowed = state.compatible && state.session?.authority?.prompt === 'full';
   const rev = useRef(0);
   const lastQuote = useRef(quoted);
@@ -209,7 +209,7 @@ export function Composer({ account, conversation, client, state, quoted }: {
       if (draft.text === current.current) editing.current = false;
       return;
     }
-    if (draft.text === current.current) return;
+    if (draft.text === current.current) { editing.current = false; setConflict(false); return; }
     if (editing.current || current.current && !draft.text) { clearTimeout(timer.current); setConflict(true); }
     else edit(draft.text, false);
   }, [state.draft]);
@@ -238,7 +238,7 @@ export function Composer({ account, conversation, client, state, quoted }: {
           permissionMode: mode || undefined, draftRevision: rev.current,
           model: model && { providerID: model.providerID, modelID: model.modelID, variant: model.variant,
             reasoningEffort: effort || undefined, serviceTier: speed || undefined } });
-      if (current.current === text && reply.draftCleared !== false) edit('', false);
+      if (current.current === text && reply.draftCleared !== false) { edit('', false); setConflict(false); }
       setFiles([]);
     } catch (e) { fail(errorText(e)); }
     finally { update(''); setBusy(false); prompt.current?.focus(); }

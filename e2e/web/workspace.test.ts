@@ -20,6 +20,9 @@ test('review a live change, chat, inspect an isolated document and return throug
       const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
       page.setDefaultTimeout(12000);
       page.on('pageerror', err => console.error(err.message));
+      page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 320)); });
+      page.on('response', r => { if (!r.ok()) console.error(r.status(), new URL(r.url()).pathname); });
+      try {
       await page.goto(broker.url + '/cosy/');
       const roster = page.getByRole('navigation');
       await roster.getByText('Release notes', { exact: true }).click();
@@ -62,6 +65,10 @@ test('review a live change, chat, inspect an isolated document and return throug
       await page.getByText('Retained messages').waitFor();
       await page.getByText('Ready to review', { exact: true }).waitFor();
       expect(await editor.inputValue()).toBe('Unsent next step');
+      } catch (error) {
+        console.error('Browser workspace', (await page.locator('body').innerText()).slice(0, 700));
+        throw error;
+      }
     } finally { await browser.close(); }
   } finally { await broker.stop(); }
 });

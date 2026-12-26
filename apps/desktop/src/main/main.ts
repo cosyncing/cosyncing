@@ -76,7 +76,7 @@ ipcMain.handle('add', async (event, profile: Profile, remember: boolean) => {
   const origin = originOf(profile.origin);
   const access = { origin, peer: profile.peer === true, token: profile.token };
   const connection = connect(access);
-  await connection.request('health', null);
+  await connection.request('roster', false);
   const id = randomUUID();
   if (remember) {
     if (access.token && !await vaultAvailable()) throw Error('Unlock OS credential storage or uncheck Remember.');

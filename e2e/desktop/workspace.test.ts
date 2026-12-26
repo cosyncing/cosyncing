@@ -15,8 +15,8 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       env: { ...process.env, HOME: broker.paths.home, XDG_CONFIG_HOME: join(broker.paths.home, 'config') },
       timeout: 20000,
     });
+    const first = await app.firstWindow();
     try {
-      const first = await app.firstWindow();
       first.setDefaultTimeout(12000);
       await first.getByLabel('Server address').fill(broker.url);
       await first.getByLabel('Access token').fill(broker.token!);
@@ -33,6 +33,11 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await second.getByRole('button', { name: 'Send prompt' }).click();
       expect((await pi.nextCommand(c => c.kind === 'prompt')).text).toBe('Continue on desktop');
       await first.getByRole('heading', { name: 'Overview' }).waitFor();
+    } catch (error) {
+      console.error('Desktop workspace', (await first.locator('body').innerText()).slice(0, 500),
+        await first.evaluate(() => typeof (window as any).workspace),
+        (await first.pageErrors()).map(e => e.message.slice(0, 200)));
+      throw error;
     } finally { await app.close(); }
   } finally { await broker.stop(); }
 });

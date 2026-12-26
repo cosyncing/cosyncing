@@ -14,7 +14,8 @@ export const sessionKey = ({ tool, id }: Ref) => JSON.stringify([tool, id]);
 export const project = (s: SessionInfo) => s.projectName || s.cwd?.split(/[\\/]/).filter(Boolean).pop() || s.tool;
 export const words = (m: AgentMessage) => m.type === 'user-message' ? m.text :
   m.type === 'model-output' || m.type === 'thinking' ? m.text ?? m.delta ?? '' : '';
-export const newId = () => crypto.randomUUID();
+import { newId } from '@cosyncing/broker-client';
+export { newId };
 export type Row = { key: string; message: AgentMessage; bytes: number };
 export type Snapshot = {
   rows: Row[]; older?: string; newer?: string; paging?: string;
