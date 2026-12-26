@@ -7,6 +7,7 @@ import { connect, originOf, type Client, type Profile, type Ref, type Stream, ty
   type Operation, type Arguments, type Outgoing } from '@cosyncing/broker-client';
 import { sessionKey, type Account, type Alert } from '@cosyncing/client-core';
 import { redeem } from './pairing';
+import { downloadsFor } from './downloads';
 
 const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
 app.setPath('userData', home);
@@ -92,7 +93,7 @@ async function restore() {
         JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(record.sealed, 'base64'))).result) as Profile :
         { origin: record.origin };
       if (credentials.origin !== record.origin) continue;
-      clients.set(record.id, connect(credentials, record.id));
+      clients.set(record.id, connect(credentials, record.id, downloadsFor()));
     } catch { /* Leave inaccessible credentials locked until the user signs in again. */ }
   }
 }
@@ -111,7 +112,7 @@ ipcMain.handle('add', async (event, profile: Profile, remember: boolean) => {
     { origin, peer: profile.peer === true, token: profile.token };
   const identity = randomUUID();
   const id = remember ? identity : 'temporary-' + identity;
-  const connection = connect(access, identity);
+  const connection = connect(access, identity, downloadsFor());
   await connection.request('roster', false);
   if (remember) {
     const sealed = access.token ? (await safeStorage.encryptStringAsync(JSON.stringify(access))).toString('base64') : undefined;

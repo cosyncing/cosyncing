@@ -45,7 +45,7 @@ export function Resource<T>({ query, children }: { query: () => Promise<T>; chil
   useEffect(() => {
     let current = true;
     set(undefined);
-    void query().then(value => { if (current) set({ value }); }, err => { if (current) set({ error: errorText(err) }); });
+    void Promise.resolve().then(query).then(value => { if (current) set({ value }); }, err => { if (current) set({ error: errorText(err) }); });
     return () => { current = false; };
   }, [epoch]);
   return result ? 'error' in result ? <div role="alert">{result.error} <button onClick={retry}>{t('Retry')}</button></div> :

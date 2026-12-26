@@ -77,6 +77,9 @@ i.needs-input {background:#ed9c36;border:0}
 .splitter:hover {background:var(--focus)}
 .tabs {padding:5px 9px;border-bottom:1px solid var(--line);background:var(--nav)}
 .tab {max-width:180px;flex:none;gap:0}
+.tab.marked {box-shadow:inset 0 -2px var(--focus);background:var(--hover)}
+.binding {padding:8px 0;border-bottom:1px solid var(--line);font-size:.92rem}
+kbd {font: .85rem ui-monospace,monospace;padding:3px 6px;border:1px solid var(--line);border-radius:5px;background:var(--nav)}
 .tab button:last-child {padding:6px}
 .tab button:last-child svg {width:14px}
 .strip {scrollbar-width:none;gap:3px}

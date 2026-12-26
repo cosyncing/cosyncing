@@ -64,7 +64,8 @@ export type Operations = {
   visibility: [Ref & { hidden: boolean }, unknown];
   files: [Ref & { path: string }, Directory];
   read: [Ref & { path: string }, BrowserFile];
-  download: [Ref & { path: string; transfer?: string }, Uint8Array];
+  download: [Ref & { path: string; transfer?: string }, Uint8Array | { size: number; saved: string }];
+  revealDownload: [string, void];
   cancelDownload: [string, void];
   downloadProgress: [string, { received: number; total: number } | undefined];
   artifact: [Ref & { url: string }, Uint8Array];
@@ -119,7 +120,11 @@ export function originOf(value: string) {
       url.search || url.hash || url.pathname !== '/') throw Error('Enter a server origin without a path or credentials.');
   return url.origin;
 }
-export function connect(profile: Profile, profileId?: string): Client {
+export type DownloadHost = {
+  write(path: string, chunks: AsyncIterable<Uint8Array>, signal: AbortSignal): Promise<{ size: number; saved: string }>;
+  reveal(ticket: string): void;
+};
+export function connect(profile: Profile, profileId?: string, files?: DownloadHost): Client {
   const origin = originOf(profile.origin);
   const revision = String(BROKER_CONTRACT_REVISION);
   const headers: Record<string, string> = profile.token ?
@@ -129,10 +134,10 @@ export function connect(profile: Profile, profileId?: string): Client {
     headers['x-cosyncing-client-incarnation'] = profileId;
   }
   const downloads = new Map<string, { abort: AbortController; received: number; total: number }>();
-  async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false, transfer?: string) {
+  async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false, transfer?: string, name?: string) {
     const active = transfer && downloads.get(transfer);
     const timeout = AbortSignal.timeout(path === '/api/broker/updates/jobs' ? 600000 :
-      binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000);
+      files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000);
     const response = await fetch(origin + path, {
       method, redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
@@ -147,6 +152,20 @@ export function connect(profile: Profile, profileId?: string): Client {
     if (binary) {
       if (active) active.total = Number(response.headers.get('content-length')) || 0;
       const reader = response.body?.getReader();
+      if (files && active && name && reader) {
+        const progress = active;
+        const stream = reader;
+        async function* chunks() {
+          while (true) {
+            const { done, value } = await stream.read();
+            if (done) return;
+            progress.received += value.byteLength;
+            yield value;
+          }
+        }
+        try { return await files.write(name, chunks(), active.abort.signal); }
+        finally { await reader.cancel().catch(() => {}); }
+      }
       const parts: Uint8Array[] = [];
       let size = 0;
       while (reader) {
@@ -193,9 +212,10 @@ export function connect(profile: Profile, profileId?: string): Client {
         const id = args.transfer ?? newId();
         if (downloads.has(id)) throw Error('Already downloading.');
         downloads.set(id, { abort: new AbortController(), received: 0, total: 0 });
-        try { return await fetchBroker(path, 'GET', undefined, true, id); }
+        try { return await fetchBroker(path, 'GET', undefined, true, id, args.path); }
         finally { downloads.delete(id); }
       }
+      case 'revealDownload': return files?.reveal(args);
       case 'cancelDownload': return downloads.get(args)?.abort.abort();
       case 'downloadProgress': {
         const value = downloads.get(args);

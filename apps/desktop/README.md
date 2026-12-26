@@ -41,10 +41,14 @@ window on the selected server. Choose sessions or clear that history in the
 search dialog. Changes shows the diffs available in the current history
 window. Diagnostics exports only the counters shown. Frame percentiles cover
 the last 600 visible frames. A full desktop performance comparison is pending.
-Ctrl/Cmd+5 shows transfers. File downloads are bounded to 64 MiB. Voice in
+Ctrl/Cmd+5 shows transfers. Desktop workspace files stream into Downloads,
+keeping existing copies intact. Use Show in folder to find a saved file.
+Each window remembers its last 100 transfer entries for the profile.
+Clearing an entry leaves the file in Downloads. F1 opens keyboard help.
+Browser downloads and in-memory attachments are bounded to 64 MiB. Voice in
 Settings selects an installed voice and speed. Compatible secure browsers
 can dictate on device or ask permission to use a recognition service. On
 desktop the message field accepts OS dictation. Keep using Flutter for
-signed installation and updates, advanced routing and larger transfers.
+signed installation and app updates, advanced routing and larger browser transfers.
 This preview cannot replace the production clients yet. The release
 installers do not package it.

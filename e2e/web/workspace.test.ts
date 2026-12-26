@@ -100,6 +100,16 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByText('Check pending approval', { exact: true }).waitFor();
         await other.emit({ t: 'permission-resolved', requestId: 'review', decision: 'reject' });
         await page.getByText('Permission · reject', { exact: true }).waitFor();
+        await other.emit({ t: 'question-request', requestId: 'target', questions: [
+          { question: 'Where should the report go?', options: ['Archive', 'Inbox'] },
+        ] });
+        await page.getByLabel('Inbox', { exact: true }).check();
+        await page.getByRole('button', { name: 'Send answer' }).click();
+        expect((await other.commands()).find(c => c.kind === 'answer')).toMatchObject({
+          requestId: 'target', answers: [['Inbox']],
+        });
+        await other.emit({ t: 'question-resolved', requestId: 'target' });
+        await page.getByText('Question resolved', { exact: true }).waitFor();
         await roster.getByText('Search conversations').click();
         await page.getByText('Clear local search history').click();
         await roster.getByText('Search conversations').click();

@@ -1,5 +1,5 @@
 import { t } from './i18n';
-import { useEffect, useState, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useEffect, useState, useMemo, useRef, type ReactNode } from 'react';
 import { ArrowLeft, ChevronRight, Download, FileText, Folder, SquareArrowOutUpRight, X } from 'lucide-react';
 import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
@@ -183,56 +183,71 @@ export function Files({ client, target, initial, opened, artifact, openHtml, tra
 }
 
 function turns(rows: Row[]) {
-  const groups: { title: string; rows: Row[] }[] = [];
+  const groups: { key: string; title: string; rows: Row[] }[] = [];
+  let turn: string | undefined;
   for (const item of rows) {
-    if (!groups.length || item.message.type === 'user-message') {
-      groups.push({ title: words(item.message).slice(0, 100) || 'Earlier turn', rows: [] });
+    const m = item.message;
+    if (!groups.length || m.type === 'user-message' && !m.queued && !m.steeringId && (!m.turnId || m.turnId !== turn)) {
+      turn = m.type === 'user-message' ? m.turnId : undefined;
+      groups.push({ key: item.key, title: words(item.message).slice(0, 100) || 'Earlier turn', rows: [] });
     }
     groups.at(-1)!.rows.push(item);
   }
   return groups;
 }
-function Lines({ diff }: { diff: string }) {
-  const unified = diff.includes('@@');
-  return <pre>{diff.split('\n').map((line, n) => <div key={n}
+const Lines = memo(function Lines({ diff }: { diff: string }) {
+  const rows = useMemo(() => diff.split('\n'), [diff]);
+  const [limit, set] = useState(500);
+  const unified = /^@@/m.test(diff);
+  return <><pre>{rows.slice(0, limit).map((line, n) => <div key={n}
     className={line.startsWith('+') ? 'addition' : line.startsWith('-') ? 'deletion' : ''}
-    data-hunk={line.startsWith('@@') || n === 0 && !unified ? true : undefined}>{line || ' '}</div>)}</pre>;
+    data-hunk={line.startsWith('@@') || n === 0 && !unified ? true : undefined}>{line || ' '}</div>)}</pre>
+    {rows.length > limit && <button onClick={() => set(limit + 500)}>More lines · {limit} of {rows.length} shown</button>}</>;
+});
+function DiffReference({ body, client, target }: { body: DiffBodyRef; client: Client; target: Ref }) {
+  const [opened, show] = useState(false);
+  if (!opened) return <button onClick={() => show(true)}>Load full tool diff · {Math.ceil(body.byteSize / 1024)} KiB</button>;
+  return <Resource query={() => client.request('artifact', { ...target, url: body.fetchUrl })}>{bytes =>
+    <>{body.truncated && <p>Diff truncated</p>}<Lines diff={new TextDecoder().decode(bytes)}/></>}</Resource>;
 }
 export function Changes({ rows, jump, client, target }: {
   rows: Row[]; jump: (key: string) => void; client: Client; target: Ref;
 }) {
   const groups = useMemo(() => turns(rows).reverse(), [rows]);
-  const [index, select] = useState(0);
-  const [hunk, go] = useState(0);
+  const [selection, select] = useState('');
+  const index = Math.max(0, groups.findIndex(g => g.key === selection));
+  const [hunk, go] = useState(-1);
   const panel = useRef<HTMLDivElement>(null);
-  const files = new Map<string, { key: string; diff?: string; ref?: DiffBodyRef }[]>();
+  const files = new Map<string, { key: string; diff?: string; ref?: DiffBodyRef; truncated?: boolean; binary?: boolean }[]>();
   for (const { message: m, key } of groups[index]?.rows ?? []) {
     if (m.type !== 'tool-result' && m.type !== 'fs-edit') continue;
     const changes = m.type === 'tool-result' && m.fileChanges?.length ? m.fileChanges :
       m.diff || (m.type === 'tool-result' && m.diffRef) ? [{ path: m.path ?? 'Changes', diff: m.diff }] : [];
     for (const file of changes) {
       const list = files.get(file.path) ?? [];
-      list.push({ key, diff: file.diff, ref: m.type === 'tool-result' ? m.diffRef : undefined });
+      list.push({ key, diff: file.diff, ref: m.type === 'tool-result' ? m.diffRef : undefined,
+        truncated: 'truncated' in file && !!file.truncated, binary: 'binary' in file && !!file.binary });
       files.set(file.path, list);
     }
   }
   function step(by: number) {
     const hunks = panel.current!.querySelectorAll('[data-hunk]');
     if (!hunks.length) return;
-    const i = (hunk + by + hunks.length) % hunks.length;
+    const i = (hunk < 0 && by < 0 ? hunks.length - 1 : (hunk + by + hunks.length) % hunks.length);
     go(i);
     hunks[i]?.scrollIntoView({ block: 'center' });
   }
   return <div className="changes" ref={panel}>
-    <select aria-label="Conversation turn" value={index} onChange={e => { select(+e.target.value); go(0); }}>
-      {groups.map((group, i) => <option key={i} value={i}>{group.title}</option>)}</select>
+    <select aria-label="Conversation turn" value={groups[index]?.key ?? ''} onChange={e => { select(e.target.value); go(-1); }}>
+      {groups.map(group => <option key={group.key} value={group.key}>{group.title}</option>)}</select>
     <p>Changes in loaded messages only</p>
     {!files.size ? <p>No changes in this turn.</p> : <div className="bar"><button onClick={() => step(-1)}>Previous hunk</button>
       <button onClick={() => step(1)}>Next hunk</button></div>}
     {[...files].map(([path, items]) => <section key={path}><h3>{path}</h3>
-      {items.map(({ key, diff, ref }, i) => <div key={key + i}><button onClick={() => jump(key)}><SquareArrowOutUpRight/>Show in chat</button>
-        {diff ? <Lines diff={diff}/> : ref ? <Resource key={ref.contentHash} query={() => client.request('artifact', { ...target, url: ref.fetchUrl })}>
-          {bytes => <>{ref.truncated && <p>Diff truncated</p>}<Lines diff={new TextDecoder().decode(bytes)}/></>}</Resource> :
+      {items.map(({ key, diff, ref, truncated, binary }, i) => <div key={key + i}><button onClick={() => jump(key)}><SquareArrowOutUpRight/>Show in chat</button>
+        {truncated && <p>Partial diff</p>}
+        {binary ? <p>Binary change</p> : diff ? <Lines diff={diff}/> : ref ?
+          <DiffReference key={ref.contentHash} body={ref} client={client} target={target}/> :
           <p>Diff body unavailable in this window.</p>}</div>)}</section>)}
   </div>;
 }

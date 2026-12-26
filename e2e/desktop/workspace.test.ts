@@ -1,16 +1,21 @@
 import { test, expect } from 'bun:test';
 import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { _electron } from 'playwright-core';
 import { REPO_ROOT, startBroker } from '../harness/index.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 import { createOffer } from '../harness/pairing.ts';
 
 test('sign in to a protected broker and move the session to its own sandboxed window', async () => {
-  const broker = await startBroker({ name: 'workspace-electron', token: true });
+  const broker = await startBroker({ name: 'workspace-electron', token: true, env: { COSYNCING_FS_REMOTE_ENABLED: '1' } });
   try {
     const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'queue', { title: 'Review queue',
       history: [{ t: 'user', key: 'first', text: 'Inspect the queue' }] });
     await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
+    const downloads = join(broker.paths.root, 'downloads');
+    mkdirSync(downloads);
+    writeFileSync(join(downloads, '记录.txt'), 'Keep the earlier copy');
+    writeFileSync(join(pi.cwd, '记录.txt'), 'Review the queue');
     const runtime = join(REPO_ROOT, 'apps/desktop/node_modules/electron/dist', process.platform === 'win32' ?
       'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron');
     const app = await _electron.launch({
@@ -21,6 +26,7 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
     });
     try {
       const first = await app.firstWindow({ timeout: 12000 });
+      await app.evaluate(({ app }, path) => app.setPath('downloads', path), downloads);
       first.setDefaultTimeout(12000);
       await first.getByLabel('Server address').fill(broker.url);
       await first.getByLabel('Access token').fill(broker.token!);
@@ -32,6 +38,13 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       expect(await first.evaluate(() => ['require', 'process', 'module', 'Buffer']
         .filter(name => Reflect.has(globalThis, name)))).toEqual([]);
       expect(await first.evaluate(() => Reflect.get(globalThis, 'workspace').isolated)).toBe(true);
+      await first.getByTitle('Browse files').click();
+      await first.getByRole('button', { name: '记录.txt' }).click();
+      await first.getByRole('button', { name: 'Download', exact: true }).click();
+      await first.getByText('Sent to downloads', { exact: true }).waitFor();
+      expect(readFileSync(join(downloads, '记录.txt'), 'utf8')).toBe('Keep the earlier copy');
+      expect(readFileSync(join(downloads, '记录 (1).txt'), 'utf8')).toBe('Review the queue');
+      await first.getByRole('button', { name: 'Close panel' }).click();
       const other = app.waitForEvent('window', { timeout: 12000 });
       await first.getByTitle('Open in separate window').click();
       const second = await other;

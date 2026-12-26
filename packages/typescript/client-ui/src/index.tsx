@@ -15,9 +15,11 @@ import { forgetFiles } from './uploads';
 import { Transfers, useTransfers } from './transfers';
 import { Playback, stopReading, VoiceSettings } from './voice';
 import { Updates } from './updates';
+import { AllServers, ShortcutHelp } from './navigation';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, Devices, type Action } from './tools';
 
-type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage' | 'Transfers' | 'Updates';
+type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage' | 'Transfers' | 'Updates' |
+  'Keyboard shortcuts' | 'All servers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Side = 'Files' | 'Changes' | 'Diagnostics' | 'Terminal' | 'Status';
 type Layout = { name: string; tabs: string[]; active: string; sidebar: number; width: number; collapsed: boolean;
@@ -99,8 +101,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
 }) {
   const { id } = account;
   const client = useMemo(() => host.client(id), [host, id]);
-  const transfers = useTransfers(client);
   const detached = initial?.[0] === id ? initial[1] : '';
+  const transfers = useTransfers(client, id, detached || 'main');
   const [layout, update] = useSaved<Layout>(id + (detached ? ':window:' + detached : ':layout'),
     detached ? { ...empty, tabs: [detached], active: detached, collapsed: true } : empty);
   const [layouts, setLayouts] = useSaved<Layout[]>(id + ':saved', []);
@@ -131,6 +133,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const [delivered, view] = useState<Attachment>();
   const [intent, attach] = useState<Attach>();
   const [undo, backup] = useState<Layout>();
+  const [selected, select] = useState<string[]>([]);
   const [narrow, resize] = useState(window.innerWidth < 810);
   const [drawer, toggle] = useState(false);
   const { active, tabs, side } = layout;
@@ -241,6 +244,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   }, [theme, scale, compact]);
   const quote = useCallback((text: string) => addQuote({ text }), []);
   function open(key: string, options?: Attach) {
+    select([]);
     attach(options);
     if (key !== active) { inspect(undefined); locate(undefined); view(undefined); }
     set({ active: key, tabs: tabs.includes(key) ? tabs : [...tabs, key] });
@@ -248,12 +252,14 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     modal(undefined);
     toggle(false);
   }
-  function closeTab(key: string) {
-    if (key === active) { view(undefined); inspect(undefined); locate(undefined); }
-    const rest = tabs.filter(t => t !== key);
+  function closeTab(key: string, together = false) {
+    const removing = together && selected.length ? selected : [key];
+    if (removing.includes(active)) { view(undefined); inspect(undefined); locate(undefined); }
+    const rest = tabs.filter(t => !removing.includes(t));
+    select([]);
     backup(layout);
     attach(undefined);
-    set({ tabs: rest, active: key === active ? rest.at(-1) ?? '' : active });
+    set({ tabs: rest, active: removing.includes(active) ? rest.at(-1) ?? '' : active });
   }
   function navigate(where: Page) {
     modal(undefined); toggle(false); visit(where);
@@ -357,7 +363,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     ...recent.map(f => ({ label: f.path, hint: 'Recent file', icon: <FilesIcon/>, run: () => { open(f.key); openFile(f.path); } })),
   ];
   const commands: Action[] = pop !== 'Commands' ? [] : [
-    { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl N', run: () => modal('New') },
+    { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl Alt N', run: () => modal('New') },
     ...(!ready ? [{ label: 'Find in session', disabled: 'Open a session first', run: () => {} }] : []),
     { label: 'Next pending decision', hint: 'Alt N', run: next },
     { label: 'Search conversations', run: () => modal('Search') },
@@ -367,7 +373,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       visit(undefined); attach(undefined); view(undefined); inspect(l.file); update(l);
       if (l.bounds) void host.placement?.(l.bounds).catch(e => fail(errorText(e)));
     } })),
-    ...(['Overview', 'Notifications', 'Scheduled sends', 'Transfers', 'Usage', 'Settings', 'Updates'] as Page[])
+    ...(['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Usage', 'Settings', 'Updates', 'Keyboard shortcuts'] as Page[])
       .map(p => ({ label: p, run: () => navigate(p) })),
     ...(ready ? [
       { label: 'Find in session', hint: 'Ctrl F', run: () => modal('Find') },
@@ -391,6 +397,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       const k = e.key.toLowerCase();
       const bare = !mod && !e.altKey && !(e.target as Element)?.closest('input,textarea,select,[contenteditable],[data-decision]');
       if (mod && k === 'p') modal(e.shiftKey ? 'Commands' : 'Switch session');
+      else if (k === 'f1') navigate('Keyboard shortcuts');
       else if (mod && (k === '=' || k === '+' || k === '-' || k === '0') && host.desktop) {
         setScale(k === '0' ? 15 : Math.max(13, Math.min(22, scale + (k === '-' ? -1 : 1))));
       }
@@ -406,7 +413,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         toggle(true); set({ collapsed: false }); requestAnimationFrame(() => searchBox.current?.focus());
       } else if (mod && k === 'k') { visit(undefined); requestAnimationFrame(() => document.getElementById('prompt')?.focus()); }
       else if (mod && (k === 'n' || host.desktop && k === 't')) modal('New');
-      else if (mod && k === 'w' && active) closeTab(active);
+      else if (mod && k === 'w' && active) closeTab(active, true);
       else if (mod && k === 'b') set({ collapsed: !layout.collapsed });
       else if (e.altKey && !mod && k === 'n') next();
       else if (bare && k === '9' && tabs.length) open(tabs.at(-1)!);
@@ -416,7 +423,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         open(tabs[(tabs.indexOf(active) + by + tabs.length) % tabs.length]!);
       }
       else if (k === 'escape') {
-        if (drawer) toggle(false); else if (page) visit(undefined); else set({ side: undefined });
+        if (drawer) toggle(false); else if (page) visit(undefined); else if (selected.length) select([]); else set({ side: undefined });
       } else return;
       e.preventDefault();
     }
@@ -467,9 +474,16 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
             const moved = tabs.filter(t => t !== from);
             moved.splice(tabs.indexOf(key), 0, from);
             set({ tabs: moved });
-          }} className={!page && key === active ? 'tab selected' : 'tab'}>
-          <button onClick={() => open(key)}><span className="truncate">{byKey.get(key)?.title || 'Session'}</span></button>
-          <button title="Close session" onClick={() => closeTab(key)}><X/></button></div>)}</div>
+          }} className={'tab' + (!page && key === active ? ' selected' : '') + (selected.includes(key) ? ' marked' : '')}
+          onAuxClick={e => { if (e.button === 1) closeTab(key); }}>
+          <button aria-pressed={selected.includes(key)} onClick={e => {
+            if (e.ctrlKey || e.metaKey) select(selected.includes(key) ? selected.filter(t => t !== key) : [...selected, key]);
+            else if (e.shiftKey && active) {
+              const from = tabs.indexOf(active), to = tabs.indexOf(key);
+              select(tabs.slice(Math.min(from, to), Math.max(from, to) + 1));
+            } else open(key);
+          }}><span className="truncate">{byKey.get(key)?.title || 'Session'}</span></button>
+          <button title="Close session" onClick={() => closeTab(key, selected.includes(key))}><X/></button></div>)}</div>
         <button onClick={() => modal('Commands')} title={t('Command palette')} aria-label={t('Command palette')}><Command/></button>
         <button onClick={() => modal('Save layout')} title={t('Save layout')}><LayoutPanelLeft/></button>
       </header>
@@ -485,6 +499,10 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
             .then(() => refresh(), e => fail(errorText(e)))}/></> :
         page === 'Transfers' ? <Transfers manager={transfers}/> :
         page === 'Updates' ? <Updates accounts={accounts} host={host}/> :
+        page === 'Keyboard shortcuts' ? <ShortcutHelp desktop={host.desktop}/> :
+        page === 'All servers' ? <section className="overview"><header><h2>{t(page)}</h2>
+          <button onClick={() => navigate('Overview')}>This server</button></header>
+          <AllServers accounts={accounts} host={host} open={go}/></section> :
         page === 'Scheduled sends' ? <><h2>{t(page)}</h2><Schedules client={client} add={() => modal('Schedule new')}/></> :
         page === 'Settings' ? <><h2>{t('Settings')}</h2><div className="form">
           <label>{t('Language')}<select value={locale} onChange={e => { changeLanguage(e.target.value); setLocale(e.target.value); }}>
@@ -512,11 +530,13 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           <RuntimeSettings client={client}/>
           <Devices client={client} origin={account.origin}/>
           <button onClick={() => navigate('Updates')}>{t('Updates')}</button>
+          <button onClick={() => navigate('Keyboard shortcuts')}>Keyboard shortcuts</button>
           <details><summary>Server health</summary>
             <Resource query={() => client.request('health', null)}>{data => <pre>{JSON.stringify(data, null, 2)}</pre>}</Resource></details>
         </div></> :
         page === 'Usage' ? <Usage account={account} accounts={accounts} host={host}/> :
-        <section className="overview"><small>Workspace / {new URL(account.origin).host}</small><h1>{t('Overview')}</h1>
+        <section className="overview"><header><small>Workspace / {new URL(account.origin).host}</small>
+          <button onClick={() => navigate('All servers')}>{t('All servers')}</button></header><h1>{t('Overview')}</h1>
           <div className="metrics"><button onClick={next}><b>{waiting.length}</b>{t('Waiting for you')} <ArrowRight/></button>
             <button onClick={() => search('working')}><b>{working.length}</b>{t('Working')}</button>
             <button onClick={() => modal('Switch session')}><b>{sessions.length}</b>{t('Sessions')}</button></div>

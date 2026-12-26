@@ -32,13 +32,14 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
     if (answers.some(a => !a.length)) { fail('Complete each answer before sending.'); return; }
     void submit({ kind: 'answer', answers });
   }
-  const disabled = !enabled || busy || message.readOnly;
+  const disabled = !enabled || busy || message.readOnly || message.blocking === false;
   return <section className="decision" tabIndex={-1} data-decision={message.requestId}>
     <small>{disabled && !busy ? 'Read only' : busy ? 'Waiting for confirmation' : 'Needs your input'}</small>
     {message.type === 'permission-request' ? <>
       <h3>{message.title}</h3>{message.detail && <p>{message.detail}</p>}
       {message.inputPreview && <pre>{message.inputPreview}</pre>}
       {message.permissionMode && <small>{message.permissionMode}</small>}
+      {message.releaseReason && <p>{message.releaseReason}</p>}
       <div className="bar">{(message.options?.length ? message.options : ['reject', 'approve']).map(decision =>
         <button key={decision} disabled={disabled} className={decision === 'approve' ? 'primary' : undefined}
           onClick={() => submit({ kind: 'approve', decision })}>
@@ -46,7 +47,7 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
             'Allow for this session' : decision === 'reject' ? 'Reject' : decision}</button>)}</div>
     </> : <form onSubmit={answer} onKeyDown={e => {
       if (e.nativeEvent.isComposing) return;
-      if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.requestSubmit(); }
+      if (e.key === 'Enter' && !disabled) { e.preventDefault(); e.currentTarget.requestSubmit(); }
       if (/^[1-9]$/.test(e.key) && !(e.target instanceof HTMLTextAreaElement) &&
         !(e.target instanceof HTMLInputElement && ['text', 'number'].includes(e.target.type))) {
         e.currentTarget.querySelectorAll<HTMLInputElement>('input[type=radio], input[type=checkbox]')[+e.key - 1]?.click();
@@ -113,6 +114,9 @@ function displayRows(rows: Row[], hideTools: boolean) {
   const settled = new Set(rows.flatMap(({ message: m }) => m.type === 'permission-resolved' ||
     m.type === 'question-resolved' ? [m.requestId] : []));
   return rows.filter(({ message: m }) => {
+    if (m.type === 'goal-state' && (m.status === 'active' || m.status === 'cleared') ||
+        m.type === 'task-list-state' && m.status === 'cleared' ||
+        m.type === 'agent-activity' && m.status === 'retired') return false;
     if (m.type === 'permission-request' || m.type === 'question-request') return !settled.has(m.requestId);
     if (m.type === 'status' || m.type === 'metadata-update' || m.type === 'token-count' || m.type === 'terminal-output') return false;
     if (m.type === 'tool-result' && m.pending) return false;
@@ -144,8 +148,10 @@ export function Transcript({ state, conversation, jump, openFile, quote, hideToo
         lastJump.current = jump;
         follow.current = false;
         list.scrollToIndex(i, { align: 'center' });
-        requestAnimationFrame(() => container.current?.querySelector<HTMLElement>(
-          '[data-index="' + i + '"] [data-decision]')?.focus({ preventScroll: true }));
+        requestAnimationFrame(() => {
+          const decision = container.current?.querySelector<HTMLElement>('[data-index="' + i + '"] [data-decision]');
+          (decision?.querySelector<HTMLInputElement>('input:enabled') ?? decision)?.focus({ preventScroll: true });
+        });
       }
     } else if (follow.current && rows.length) list.scrollToIndex(rows.length - 1, { align: 'end' });
   }, [total, rows, jump, list]);
