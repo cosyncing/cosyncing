@@ -397,7 +397,8 @@ void main() {
     // live delivery, every recovered tool row appended behind it.
     final malformed = [turn[0], turn[1], turn[6], ...turn.sublist(2, 6)];
 
-    void expectTurn(AppDriver app) {
+    Future<void> expectTurn(AppDriver app) async {
+      await app.openSteps();
       final screen = transcriptText(app);
       var from = 0;
       for (final text in const [
@@ -437,14 +438,14 @@ void main() {
         (_) => [historyFrame(const [], reset: true, cursor: 'c0')],
       ]);
       await app.liveAll(studio, turn);
-      expectTurn(app);
+      await expectTurn(app);
     });
 
     featureTest('rows in the attach history alone', (f) async {
       final (app, _) = await openTurn(f, [
         (_) => [historyFrame(turn, reset: true, cursor: 'c1')],
       ]);
-      expectTurn(app);
+      await expectTurn(app);
     });
 
     featureTest('tool rows that never came live are recovered before the '
@@ -461,7 +462,7 @@ void main() {
       expect(transcriptText(app), isNot(contains('step one')));
       studio.socketsFor('s1').last.emit(historyFrame(turn, cursor: 'c2'));
       await app.settle();
-      expectTurn(app);
+      await expectTurn(app);
     });
 
     featureTest('rows seen live and again in the next history are held '
@@ -477,7 +478,7 @@ void main() {
             historyFrame(turn.sublist(1), cursor: 'c2'),
           );
       await app.settle();
-      expectTurn(app);
+      await expectTurn(app);
     });
 
     featureTest('a reset replay replaces what live delivery left', (f) async {
@@ -492,7 +493,7 @@ void main() {
             historyFrame(turn, reset: true, cursor: 'c3'),
           );
       await app.settle();
-      expectTurn(app);
+      await expectTurn(app);
     });
 
     featureTest('a saved copy in the old, wrong order is repaired by the '
@@ -501,6 +502,7 @@ void main() {
         (_) => [historyFrame(malformed, reset: true, cursor: 'cached')],
         (_) => [historyFrame(turn, cursor: 'c4')],
       ]);
+      await first.openSteps();
       expect(
         transcriptText(first).indexOf('final response'),
         lessThan(transcriptText(first).indexOf('step one')),
@@ -512,7 +514,7 @@ void main() {
       final app = await f.restart();
       await app.go('/sessions/codex/s1');
       expect(studio.socketsFor('s1').last.attachParams['ticket'], 'cached');
-      expectTurn(app);
+      await expectTurn(app);
     });
   });
 

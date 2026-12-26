@@ -444,10 +444,13 @@ void main() {
 
     featureTest('pages of nothing but tool calls neither hold the reader back '
         'nor show until the tool calls do', (f) async {
-      // Turns of 400 rows: most pages hold only tool calls.
+      // Turns of 400 rows: most pages hold only tool calls. The first reply
+      // fills the screen, since the calls after it are one line.
       final (app, broker) = await openPaging(
         f,
-        row: (index) => commandHeavyRow(index, turn: 400),
+        row: (index) => index == 1
+            ? answerRow('Row 1. ${markedProse(1, 30)}', key: 'm1')
+            : commandHeavyRow(index, turn: 400),
       );
       await app.hideToolCalls();
       for (

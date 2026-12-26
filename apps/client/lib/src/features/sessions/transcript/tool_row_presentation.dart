@@ -381,7 +381,7 @@ String plainToolCommand(String command) {
 
 final RegExp _leadIn = RegExp(
   r'(?:cd\s+(?:"[^"\n]*"|'
-  "'[^'\\n]*'"
+  r"'[^'\n]*'"
   r'|[^\s;&|]+)|set\s+[-+][A-Za-z]+(?:\s+pipefail)?|#[^\n]*)'
   r'[ \t]*(?:&&|;|\n)\s*',
 );

@@ -905,7 +905,10 @@ void main() {
       });
       expect(presentation.truncated, isTrue);
       for (final row in presentation.rows) {
-        expect(row.value.length, lessThanOrEqualTo(201));
+        expect(
+          row.value.length,
+          lessThanOrEqualTo(ToolPresentationBounds.fallbackStringChars + 1),
+        );
       }
     });
 

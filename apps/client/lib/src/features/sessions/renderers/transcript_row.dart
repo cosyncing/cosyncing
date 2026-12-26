@@ -237,7 +237,6 @@ class _DisclosureRow extends StatefulWidget {
     this.tone = _TranscriptRowTone.strong,
     this.titleLines = 2,
     this.tapKey,
-    super.key,
   });
 
   final IconData icon;

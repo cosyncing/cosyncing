@@ -332,7 +332,7 @@ class _ConversationThinkingRow extends StatelessWidget {
 
 /// The opened body of a background row: gray like the row it belongs to.
 class _QuietBody extends StatelessWidget {
-  const _QuietBody({required this.children, super.key});
+  const _QuietBody({required this.children});
 
   final List<Widget> children;
 

@@ -15,7 +15,6 @@ class _TranscriptBubble extends StatelessWidget {
     required this.title,
     required this.summary,
     required this.payloadRows,
-    this.detailContent,
     this.isUserMessage = false,
     this.isQueued = false,
   });
@@ -24,7 +23,6 @@ class _TranscriptBubble extends StatelessWidget {
   final String title;
   final String summary;
   final List<MapEntry<String, Object?>> payloadRows;
-  final Widget? detailContent;
   final bool isUserMessage;
   final bool isQueued;
 
@@ -98,10 +96,6 @@ class _TranscriptBubble extends StatelessWidget {
                         padding: const EdgeInsets.only(bottom: 4),
                         child: _TranscriptDetailRow(row: row),
                       ),
-                  ],
-                  if (detailContent != null) ...[
-                    const SizedBox(height: 8),
-                    detailContent!,
                   ],
                 ],
               ),
