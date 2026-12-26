@@ -5,41 +5,37 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-0.15.1 changes both the app and the Server. Update the app on each device, and
-update the Server with `cosy update`. The web client ships with the Server and
-always matches it. For desktops placed by the all-in-one installer,
-`cosy update` updates the app too. Choosing a session's speed needs both.
+Update the app on each device and run `cosy update` on the Server. The web
+client ships with the Server. If you used the all-in-one installer,
+`cosy update` also updates the desktop app. Update both sides to see the new
+message icons and the shorter summaries of Codex scripts.
 
-The broker contract revision stays at 35, the minimum accepted client revision
-stays at 17, and Bun stays at 1.4.3, so a 0.13 or 0.14 app or Server works with
-either side of 0.15.1.
+The broker contract stays at revision 35, the minimum client revision stays
+at 17, and the bundled Bun runtime stays at 1.4.3.
 
-## What's changed in 0.15.1
+## What's changed in 0.16.0
 
-- **See sessions from multiple Codex accounts.** Update the Server to discover
-  existing sessions under homes such as `~/.codex2` and `~/.codex-work`. Each
-  account uses its own running daemon for terminal sync. New sessions use the
-  primary account. Set `CODEX_HOME` on the Server to limit discovery to one home.
+- **Find a message in a conversation.** Press Ctrl/Cmd+F or open Chat’s ⋮
+  menu and choose **Find in session**. Use ↑ and ↓ to select a match,
+  Enter to jump and Esc to close. If the browser takes the shortcut, try
+  Ctrl+Alt+F or Cmd+Option+F. Ctrl/Cmd+Shift+F searches the session list.
+- **Look further back.** If the loaded messages have no matches, Find
+  automatically checks older history. You can cancel, continue, or choose
+  **Search older messages** even when there are local matches.
+- **Quote and copy text.** Select part of a conversation and choose **Quote**
+  to add it to your draft. Copied and quoted text keeps Markdown links,
+  formatting and line breaks. Code copied on its own stays plain.
+- **Read long conversations more easily.** Finished tool calls collapse
+  into a summary you can expand. Failures stay visible. Messages between
+  sessions show who sent or received them.
+- **Read code and data files.** More languages have syntax highlighting.
+  Single-line JSON opens with indentation. Choose **Source** to see the
+  original, which is also what Copy and Download give you.
+- **Pick up where you left off.** Rewound Codex conversations keep their
+  history in one session. Messages delivered while Claude Code is working
+  stay in the right turn when you reopen the conversation.
 
-## Also included since 0.14.0
-
-- **Choose a session's speed.** Codex and Claude sessions can run faster on the
-  models that offer it, for example Fast. The choice is under the reasoning
-  effort and in New session, and a mark on the model button shows when a faster
-  speed is on. Faster speeds cost more. With a Claude subscription, Fast is paid
-  for with usage credits.
-- **Swipe to hide.** Swipe a session or a whole project to the right in the
-  session list to hide it, with Undo. Where the list is a sidebar, swiping left
-  works too. A new session in a hidden project brings the project back.
-- **Undo in reach on phones.** The notice after hiding or renaming a session now
-  appears inside the session drawer instead of behind it.
-- **The current model is marked.** The model picker marks the model a Claude
-  session is running and opens at it, and the model button shows its effort.
-- **Safer Server updates.** An update that was interrupted no longer undoes a
-  newer version installed after it, and the installer can repair a computer left
-  in that state.
-
-For the full list, see the [0.15.1 changelog](../CHANGELOG.md#0151--2026-12-26).
+See the [full 0.16.0 changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.0/docs/CHANGELOG.md#0160--2026-12-27).
 
 ## Downloads
 
