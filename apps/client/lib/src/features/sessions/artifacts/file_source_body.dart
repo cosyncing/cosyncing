@@ -4,6 +4,7 @@ import 'package:cosyncing_client/src/design/app_fonts.dart';
 
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
+import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:flutter/material.dart';
 
 /// The monospace style every line-oriented renderer shares.
@@ -207,6 +208,20 @@ bool _needsMeasuring(String line) {
 /// highlighter declines.
 typedef FileSourceSpanBuilder =
     List<InlineSpan>? Function(int index, TextStyle base);
+
+/// Styles lines as [highlighter] reads them, or null when it declined.
+FileSourceSpanBuilder? codeSpanBuilder(
+  TranscriptCodeLineHighlighter? highlighter,
+  AppTokens tokens,
+) => highlighter == null || highlighter.declined != null
+    ? null
+    : (index, base) => [
+        for (final token in highlighter.tokensFor(index))
+          TextSpan(
+            text: token.text,
+            style: transcriptCodeStyle(base, token.kind, tokens),
+          ),
+      ];
 
 /// The host's line body: absolute gutter, one horizontal axis, optional wrap.
 ///

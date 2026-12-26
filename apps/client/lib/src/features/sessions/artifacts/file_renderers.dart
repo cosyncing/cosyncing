@@ -278,6 +278,7 @@ final class FileRendererDescriptor {
     this.defaultMode = FileViewMode.source,
     this.granted = const {},
     this.prepare,
+    this.wrapsRendered = false,
   });
 
   /// Stable identifier, shown in the header as the renderer name.
@@ -310,77 +311,117 @@ final class FileRendererDescriptor {
 
   /// Per-file work done once, when the file or the mode changes.
   final FileRendererPreparer? prepare;
+
+  /// Whether the rendered face is lines of text, and so may wrap too.
+  final bool wrapsRendered;
 }
 
-/// Resolves the highlighter language id for [path], or null when the extension
-/// maps to no lexical profile.
+/// Resolves the highlighter language id for [path], or null when the name maps
+/// to no reader.
 ///
-/// Kept as an explicit table rather than passing the extension straight to the
+/// The longest known extension wins, as it does for the renderer. Kept as an
+/// explicit table rather than passing the extension straight to the
 /// highlighter: several of its aliases happen to look like extensions (`py`,
 /// `rs`, `kt`), so identity would appear to work and then silently mis-lex
 /// everything it does not cover.
 String? fileLanguageIdFor(String path) {
   final name = path.split('/').last.toLowerCase();
-  final dot = name.lastIndexOf('.');
-  final extension = dot <= 0 ? '' : name.substring(dot + 1);
-  return _languageIdByExtension[extension] ?? _languageIdByBasename[name];
+  var dot = name.indexOf('.');
+  while (dot >= 0) {
+    final language = _languageIdByExtension[name.substring(dot + 1)];
+    if (language != null) return language;
+    dot = name.indexOf('.', dot + 1);
+  }
+  return _languageIdByBasename[name];
 }
 
-const Map<String, String> _languageIdByExtension = {
-  'c': 'c',
-  'h': 'c',
-  'cc': 'cpp',
-  'cpp': 'cpp',
-  'cxx': 'cpp',
-  'hpp': 'cpp',
-  'hh': 'cpp',
-  'cs': 'csharp',
-  'dart': 'dart',
-  'go': 'go',
-  'java': 'java',
-  'js': 'js',
-  'mjs': 'js',
-  'cjs': 'js',
-  'jsx': 'jsx',
-  'kt': 'kotlin',
-  'kts': 'kotlin',
-  'rs': 'rust',
-  'swift': 'swift',
-  'ts': 'ts',
-  'mts': 'ts',
-  'cts': 'ts',
-  'tsx': 'tsx',
-  'py': 'python',
-  'pyi': 'python',
-  'pyw': 'python',
-  'rb': 'ruby',
-  'sh': 'bash',
-  'bash': 'bash',
-  'zsh': 'zsh',
-  'json': 'json',
-  'jsonc': 'jsonc',
-  'yaml': 'yaml',
-  'yml': 'yml',
-  'toml': 'toml',
-  'sql': 'sql',
-  'html': 'html',
-  'htm': 'htm',
-  'xml': 'xml',
-  'svg': 'svg',
-  'css': 'css',
+/// Language ids by what follows a dot in the lowercase file name. A dotfile is
+/// an extension with nothing in front of it.
+final Map<String, String> _languageIdByExtension = {
+  for (final MapEntry(key: language, value: extensions) in const {
+    'json': 'json webmanifest geojson ipynb arb har map code-workspace',
+    'jsonc': 'jsonc json5',
+    'jsonl': 'jsonl ndjson',
+    'yaml': 'yaml yml clang-format',
+    'toml': 'toml',
+    'ini':
+        'ini cfg conf cnf editorconfig gitconfig gitmodules npmrc desktop '
+        'service socket timer',
+    'properties': 'properties',
+    'env':
+        'env env.local env.example env.sample env.development env.production '
+        'env.test envrc',
+    'ignore':
+        'gitignore dockerignore npmignore ignore gitattributes eslintignore '
+        'prettierignore',
+    'xml':
+        'xml plist xsd xsl xslt csproj props targets rss atom resx '
+        'storyboard xib entitlements',
+    'svg': 'svg',
+    'html': 'html htm xhtml',
+    'vue': 'vue',
+    'svelte': 'svelte',
+    'css': 'css',
+    'scss': 'scss sass',
+    'less': 'less',
+    'c': 'c h',
+    'cpp': 'cc cpp cxx hpp hh hxx ino',
+    'objc': 'm mm',
+    'csharp': 'cs',
+    'dart': 'dart',
+    'go': 'go',
+    'java': 'java',
+    'js': 'js mjs cjs',
+    'jsx': 'jsx',
+    'ts': 'ts mts cts',
+    'tsx': 'tsx',
+    'kotlin': 'kt kts',
+    'rust': 'rs',
+    'swift': 'swift',
+    'scala': 'scala sbt',
+    'groovy': 'groovy gradle',
+    'python': 'py pyi pyw',
+    'ruby': 'rb rake gemspec podspec',
+    'php': 'php',
+    'lua': 'lua',
+    'r': 'r',
+    'powershell': 'ps1 psm1 psd1',
+    'bash': 'sh bash bashrc bash_profile profile',
+    'zsh': 'zsh zshrc zshenv zprofile',
+    'fish': 'fish',
+    'dockerfile': 'dockerfile',
+    'makefile': 'mk',
+    'sql': 'sql',
+    'proto': 'proto',
+    'graphql': 'graphql gql',
+    'hcl': 'tf tfvars hcl',
+  }.entries)
+    for (final extension in extensions.split(' ')) extension: language,
 };
 
-/// Extensions the code renderer claims — exactly those with a lexical profile.
+/// Extensions the code renderer claims — exactly those with a reader.
 Set<String> get highlightableFileExtensions =>
     _languageIdByExtension.keys.toSet();
 
 const Map<String, String> _languageIdByBasename = {
-  'dockerfile': 'bash',
-  'makefile': 'bash',
-  '.bashrc': 'bash',
-  '.zshrc': 'zsh',
-  '.gitignore': 'bash',
+  'dockerfile': 'dockerfile',
+  'containerfile': 'dockerfile',
+  'makefile': 'makefile',
+  'gnumakefile': 'makefile',
+  'jenkinsfile': 'groovy',
+  'gemfile': 'ruby',
+  'rakefile': 'ruby',
+  'podfile': 'ruby',
+  'pipfile': 'toml',
+  'cargo.lock': 'toml',
+  'poetry.lock': 'toml',
+  'uv.lock': 'toml',
+  'pubspec.lock': 'yaml',
 };
+
+/// Whole file names the code renderer claims, where the extension says nothing.
+Set<String> get highlightableFileBasenames =>
+    _languageIdByBasename.keys.toSet();
 
 /// Picks the renderer for one file, in the order a user can predict.
 ///

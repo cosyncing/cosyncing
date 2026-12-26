@@ -82,8 +82,18 @@ void main() {
 
       expect(find.byKey(const Key('file-viewer-lines')), findsOneWidget);
       expect(find.byKey(const Key('file-viewer-html')), findsNothing);
-      // Markup read literally: highlighting belongs to the code renderer.
-      expect(find.textContaining('<h1>Coverage</h1>'), findsOneWidget);
+      final markup = find.textContaining('<h1>Coverage</h1>');
+      expect(markup, findsOneWidget);
+      // Read literally, and colored like any other source.
+      final runs = tester.widget<Text>(markup).textSpan! as TextSpan;
+      expect(
+        runs.children!.cast<TextSpan>().firstWhere((run) => run.text == 'h1'),
+        isA<TextSpan>().having(
+          (run) => run.style?.color,
+          'color',
+          kAppPalette.light.syntaxKeyword,
+        ),
+      );
     });
 
     testWidgets('the toggle and the notice follow the platform', (

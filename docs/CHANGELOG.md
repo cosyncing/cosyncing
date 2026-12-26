@@ -22,6 +22,15 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   and the app from this release; otherwise the row keeps the tool icon.
 - A message Claude Code sends says who it went to: "Message to" and the name of
   the session or subagent. It said "SendMessage".
+- Files and code blocks are easier to read. Keys and values have different colors
+  in JSON, YAML, TOML, INI, `.env` and CSS. HTML and Markdown source is colored,
+  including the scripts, styles and code blocks inside it. Functions, types,
+  attributes, variables and command options have colors of their own, each
+  language has its own keywords, and strings that span lines keep their color.
+  JSONL, SCSS, PowerShell, PHP, Lua and other files that were plain text are
+  colored too.
+- JSON written on one line opens with one value per line. **Source** shows the
+  file as it is, and Copy and Download still give the original.
 
 ### Fixed
 

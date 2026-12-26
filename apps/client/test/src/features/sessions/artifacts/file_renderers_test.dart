@@ -92,11 +92,17 @@ void main() {
       expect(fileLanguageIdFor('src/main.rs'), 'rust');
       expect(fileLanguageIdFor('a/b/c.pyi'), 'python');
       expect(fileLanguageIdFor('web/index.html'), 'html');
+      expect(fileLanguageIdFor('logs/run.jsonl'), 'jsonl');
+      expect(fileLanguageIdFor('types/a.d.ts'), 'ts');
+      // A dotfile is all extension, and may have a longer one than its last.
+      expect(fileLanguageIdFor('.env'), 'env');
+      expect(fileLanguageIdFor('.env.local'), 'env');
     });
 
     test('handles extensionless files by basename', () {
-      expect(fileLanguageIdFor('Dockerfile'), 'bash');
-      expect(fileLanguageIdFor('build/Makefile'), 'bash');
+      expect(fileLanguageIdFor('Dockerfile'), 'dockerfile');
+      expect(fileLanguageIdFor('build/Makefile'), 'makefile');
+      expect(fileLanguageIdFor('Cargo.lock'), 'toml');
     });
 
     test('returns null rather than guessing', () {
@@ -126,6 +132,20 @@ void main() {
       expect(markdown.modes, {FileViewMode.source, FileViewMode.rendered});
       expect(markdown.defaultMode, FileViewMode.source);
       expect(code.modes, {FileViewMode.source});
+    });
+
+    test('a file with a known language reaches the code renderer', () {
+      for (final path in ['a.ini', '.env.local', '.gitignore', 'Cargo.lock']) {
+        expect(
+          resolveFileRenderer(
+            builtInFileRenderers(),
+            path: path,
+            fallbackId: plainFileRendererId,
+          ).id,
+          codeFileRendererId,
+          reason: path,
+        );
+      }
     });
 
     test('every source file the browser admits reaches a renderer', () {
