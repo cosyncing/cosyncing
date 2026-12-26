@@ -805,8 +805,6 @@ class _TranscriptSurface extends ConsumerStatefulWidget {
   ConsumerState<_TranscriptSurface> createState() => _TranscriptSurfaceState();
 }
 
-class _FileSelectionDelegate extends StaticSelectionContainerDelegate {}
-
 class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   /// Owned so the list is not the `primary` view (which would add a second,
   /// pixel-estimate-driven scrollbar on desktop), and so tail/paging behavior
@@ -822,7 +820,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   String? _selectedTranscriptText;
   SessionFileReference? _pointerSelectedFile;
   Offset? _fileSelectionPointerOrigin;
-  final _fileSelectionDelegate = _FileSelectionDelegate();
+  final _fileSelectionDelegate = LaidOutSelectionDelegate(lineBreak: '\n\n');
 
   /// How close to the end counts as "at the bottom", in logical pixels.
   ///
@@ -2739,6 +2737,13 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       buttonItems: [
         for (final item in selection.contextMenuButtonItems)
           if (item.type != ContextMenuButtonType.selectAll) item,
+        if (SessionQuoteScope.menuItem(
+              this.context,
+              selection,
+              _selectedTranscriptText,
+            )
+            case final quote?)
+          quote,
         if (selectedFile != null &&
             fileScope?.onFind != null &&
             (fileScope!.linksEnabled ||

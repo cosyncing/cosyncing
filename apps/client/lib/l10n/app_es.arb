@@ -1071,6 +1071,7 @@
   "foregroundAttentionSessionFinished": "{sessionName} está lista para revisar.",
   "foregroundAttentionSessionFailed": "{sessionName} falló.",
   "foregroundAttentionSessionDegraded": "La sincronización de {sessionName} está degradada.",
+  "sessionSelectionQuote": "Citar",
   "sessionSelectionReadAloud": "Leer en voz alta",
   "sessionSelectionForkFromHere": "Bifurcar desde aquí",
   "sessionSelectionDetails": "Detalles",

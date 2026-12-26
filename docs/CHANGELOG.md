@@ -11,6 +11,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- Select text in a conversation and choose Quote to put it in the message box as
+  a quote, with the caret under it for your reply. It works for messages and for
+  expanded tool output.
+
 ### Changed
 
 - A message one Codex session sends to another reads as one. The receiving
@@ -30,6 +36,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Notices at the bottom of the window, such as "Tabs closed", follow the light or
   dark theme. They were white in dark mode and black in light mode, and the text
   of their buttons, such as Undo, was the same color as the notice.
+- Copying text across several paragraphs, list items or messages keeps the line
+  breaks between them. They ran together.
 
 ## 0.15.1 — 2026-12-26
 

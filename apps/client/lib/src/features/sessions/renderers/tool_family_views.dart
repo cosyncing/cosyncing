@@ -20,7 +20,7 @@ class _ToolCommandSection extends StatelessWidget {
       key: const Key('tool-command-section'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SelectionArea(
+        QuotableSelectionArea(
           child: Text(
             presentation.command,
             key: const Key('tool-command-line'),
@@ -33,7 +33,7 @@ class _ToolCommandSection extends StatelessWidget {
         ),
         if (presentation.cwd case final String cwd) ...[
           const SizedBox(height: 4),
-          SelectionArea(
+          QuotableSelectionArea(
             child: Text(
               l10n.toolCommandWorkingDirectory(cwd),
               key: const Key('tool-command-cwd'),
@@ -139,7 +139,7 @@ class _ToolOutputBlock extends StatelessWidget {
               color: tokens.surface2,
               borderRadius: BorderRadius.circular(tokens.radiusSm),
             ),
-            child: SelectionArea(
+            child: QuotableSelectionArea(
               child: Text(
                 body.text,
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -203,7 +203,7 @@ class _ToolFileReadSection extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: SelectionArea(
+              child: QuotableSelectionArea(
                 // The reference is carried as data beside the display string:
                 // never re-parsed from what is on screen.
                 child: presentation.reference == null
@@ -241,7 +241,7 @@ class _ToolFileReadSection extends StatelessWidget {
             color: tokens.surface2,
             borderRadius: BorderRadius.circular(tokens.radiusSm),
           ),
-          child: SelectionArea(
+          child: QuotableSelectionArea(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -350,7 +350,7 @@ class _ToolSearchSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (presentation.scope case final String scope)
-          SelectionArea(
+          QuotableSelectionArea(
             child: Text(
               l10n.toolSearchScope(scope),
               key: const Key('tool-search-scope'),
@@ -365,7 +365,7 @@ class _ToolSearchSection extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SelectionArea(
+                QuotableSelectionArea(
                   // The header is one localized message (`{path} ({count})`,
                   // full-width parentheses in zh), so the link spans the whole
                   // run rather than splitting a composed string. The reference,
@@ -384,7 +384,7 @@ class _ToolSearchSection extends StatelessWidget {
                 for (final match in group.matches)
                   Padding(
                     padding: const EdgeInsets.only(left: 8, top: 2),
-                    child: SelectionArea(
+                    child: QuotableSelectionArea(
                       child: _ToolNumberedLine(
                         line: match,
                         gutterSample: match.number == null
@@ -455,7 +455,7 @@ class _ToolWebSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (presentation.url case final String url)
-          SelectionArea(
+          QuotableSelectionArea(
             child: Text(
               url,
               key: const Key('tool-web-url'),
@@ -476,7 +476,7 @@ class _ToolWebSection extends StatelessWidget {
         for (final result in presentation.results)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: SelectionArea(
+            child: QuotableSelectionArea(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -599,7 +599,7 @@ class _ToolFallbackBlock extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 4),
-          SelectionArea(
+          QuotableSelectionArea(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

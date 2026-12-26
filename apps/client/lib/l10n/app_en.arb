@@ -3704,6 +3704,10 @@
       }
     }
   },
+  "sessionSelectionQuote": "Quote",
+  "@sessionSelectionQuote": {
+    "description": "Selection-menu action that puts the selected text in the message box as a quote. A verb."
+  },
   "sessionSelectionReadAloud": "Read aloud",
   "sessionSelectionForkFromHere": "Fork from here",
   "@sessionSelectionForkFromHere": {

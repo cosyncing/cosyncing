@@ -1071,6 +1071,7 @@
   "foregroundAttentionSessionFinished": "{sessionName} を確認できます。",
   "foregroundAttentionSessionFailed": "{sessionName} が失敗しました。",
   "foregroundAttentionSessionDegraded": "{sessionName} の同期が不安定です。",
+  "sessionSelectionQuote": "引用",
   "sessionSelectionReadAloud": "読み上げる",
   "sessionSelectionForkFromHere": "ここから分岐",
   "sessionSelectionDetails": "詳細",

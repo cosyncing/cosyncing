@@ -1071,6 +1071,7 @@
   "foregroundAttentionSessionFinished": "{sessionName}을(를) 검토할 수 있습니다.",
   "foregroundAttentionSessionFailed": "{sessionName}이(가) 실패했습니다.",
   "foregroundAttentionSessionDegraded": "{sessionName}의 동기화 상태가 저하되었습니다.",
+  "sessionSelectionQuote": "인용",
   "sessionSelectionReadAloud": "소리 내어 읽기",
   "sessionSelectionForkFromHere": "여기서 분기",
   "sessionSelectionDetails": "세부 정보",
