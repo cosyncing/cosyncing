@@ -141,8 +141,7 @@ final class _ArtifactRunIndex {
         AgentMessageType.userMessage => message.raw['key'],
         _ => null,
       };
-      if (message.type == AgentMessageType.userMessage &&
-          !message.userMessageQueued) {
+      if (message.userMessageOpensTurn) {
         final sentAt = message.raw['sentAt'];
         prompts.add((row, sentAt is num ? sentAt : null));
       }

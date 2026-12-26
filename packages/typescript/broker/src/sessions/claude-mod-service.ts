@@ -107,6 +107,8 @@ export interface ModHubConnection {
    * is settled.
    */
   noteModTurnEnded?: (ended: { turnId: string; aborted: boolean; endedAt?: number }) => void;
+  /** A successful append bound this command to a specific native transcript row. */
+  noteSteerAppend?: (requestId: string, uuid: string) => void;
   /** The terminal's main turn started; publish Working before its transcript catches up. */
   noteModTurnStarted?: () => void;
   /** Claude's own reading of the session's context window and the last call's count. */
@@ -458,6 +460,12 @@ export class ClaudeModService {
     if (event.kind === 'turn.start') {
       const key = this.sessionKeyFor(event.sessionId);
       if (this.appAborts.has(key) && this.appAborts.get(key) !== event.detail?.turnId) this.appAborts.delete(key);
+    }
+    if (event.kind === 'steer.appended' && event.requestId) {
+      const uuid = modWireId(event.detail?.uuid);
+      if (uuid) for (const row of this.seats(event.sessionId)) {
+        (row.conn as ModHubConnection).noteSteerAppend?.(event.requestId, uuid);
+      }
     }
     if (event.kind === 'command.refused' && event.detail?.op === 'abort') {
       this.appAborts.delete(this.sessionKeyFor(event.sessionId));

@@ -934,6 +934,9 @@ async function runCommand($, command) {
           // Not the refusal's reason: a plugin that refuses an append may quote the words back.
           log($, 'append refused (' + (appended && appended.deny ? 'a plugin refused it' : 'no row id') + '): submitting as a prompt instead');
           await $.prompt.submit({ text: command.text, asUser: true });
+        } else {
+          // Correlate only a successful append. The transcript owns the text and position.
+          report($, 'steer.appended', id, { uuid: appended.uuid });
         }
       } else {
         // Steering off in this terminal, or no turn to steer: the words still go to Claude, one

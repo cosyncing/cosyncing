@@ -58,6 +58,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- A message Claude Code takes while working stays in the same turn, where
+  Claude received it. Reopening the conversation no longer loses the message
+  or brings back its queued badge.
+
 - A Codex conversation that was rewound, for example by editing an earlier
   message in the terminal, is one session again. It showed up several times under
   the same name: the older entries could not be opened, and the newest was

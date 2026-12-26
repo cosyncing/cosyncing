@@ -748,6 +748,9 @@ async function steerFallbackSection(): Promise<void> {
     await until(() => mod.record.prompts.length + mod.record.appends.length > 0);
     check('steer fallback: mid-turn, a steer is an in-turn append', mod.record.appends.length === 1 && mod.record.prompts.length === 0,
       `prompts ${mod.record.prompts.length}, appends ${mod.record.appends.length}`);
+    check('steer: only the successful append reports its command and native row',
+      await until(() => mod.record.requests.some(({ body }) => body.kind === 'steer.appended'
+        && body.requestId === 'mid-steer' && JSON.stringify(body.detail) === '{"uuid":"stored-row"}')));
     await mod.fire('turn.complete', { turnId: 'steer-t2' });
   });
   await run('refused', {}, async (mod, sessionId) => {

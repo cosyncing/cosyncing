@@ -231,8 +231,14 @@ void main() {
               'path': '/work/studio/reports/legacy.md',
             },
           ),
-          97 => answerRow('Original file completed', key: 'original-completed'),
-          98 => userRow(
+          // Delivered after the write, typed before its creation timestamp.
+          97 => userRow(
+            'Also include a summary',
+            key: 'queued-later',
+            extra: {'sentAt': 4500, 'steeringId': 'one'},
+          ),
+          98 => answerRow('Original file completed', key: 'original-completed'),
+          99 => userRow(
             'Following request',
             key: 'following-request',
             extra: {'sentAt': 6000},

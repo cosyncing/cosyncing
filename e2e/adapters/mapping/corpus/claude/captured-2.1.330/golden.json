@@ -1,9 +1,6 @@
 {
   "history": [
-    {"type":"user-message","text":"Use the Bash tool to run `echo one`. Then use the Bash tool again to run `echo two`. Then reply with the single word DONE.","key":"queued:2026-11-27T06:54:18.781Z:122","queued":true,"sentAt":1795762458781},
-    {"type":"run-summary","key":"54ac4a6e-ce4b-4285-a9f7-7e5d4bac8dba:run:queued:2026-11-27T06:54:18.781Z:122","turnId":"queued:2026-11-27T06:54:18.781Z:122","userMessageKey":"queued:2026-11-27T06:54:18.781Z:122","status":"running","startedAt":1795762458781,"source":"claude-transcript"},
     {"type":"user-message","text":"Use the Bash tool to run `echo one`. Then use the Bash tool again to run `echo two`. Then reply with the single word DONE.","key":"queued:2026-11-27T06:54:18.781Z:122","turnId":"198455b4-6e8d-46ec-8ef2-af6976e5863b","sentAt":1795762459762},
-    {"type":"run-summary","key":"54ac4a6e-ce4b-4285-a9f7-7e5d4bac8dba:run:queued:2026-11-27T06:54:18.781Z:122","turnId":"queued:2026-11-27T06:54:18.781Z:122","userMessageKey":"queued:2026-11-27T06:54:18.781Z:122","status":"cancelled","startedAt":1795762458781,"source":"claude-transcript"},
     {"type":"run-summary","key":"54ac4a6e-ce4b-4285-a9f7-7e5d4bac8dba:run:198455b4-6e8d-46ec-8ef2-af6976e5863b","turnId":"198455b4-6e8d-46ec-8ef2-af6976e5863b","userMessageKey":"queued:2026-11-27T06:54:18.781Z:122","status":"running","startedAt":1795762459762,"source":"claude-transcript"}
   ],
   "live": [
@@ -24,10 +21,7 @@
     {"type":"metadata-update","key":"runtimeTotals","value":{"totalRuntimeMs":3546,"turnCount":1,"updatedAt":1795762463308,"source":"claude-transcript"}}
   ],
   "replay": [
-    {"type":"user-message","text":"Use the Bash tool to run `echo one`. Then use the Bash tool again to run `echo two`. Then reply with the single word DONE.","key":"queued:2026-11-27T06:54:18.781Z:122","queued":true,"sentAt":1795762458781},
-    {"type":"run-summary","key":"54ac4a6e-ce4b-4285-a9f7-7e5d4bac8dba:run:queued:2026-11-27T06:54:18.781Z:122","turnId":"queued:2026-11-27T06:54:18.781Z:122","userMessageKey":"queued:2026-11-27T06:54:18.781Z:122","status":"running","startedAt":1795762458781,"source":"claude-transcript"},
     {"type":"user-message","text":"Use the Bash tool to run `echo one`. Then use the Bash tool again to run `echo two`. Then reply with the single word DONE.","key":"queued:2026-11-27T06:54:18.781Z:122","turnId":"198455b4-6e8d-46ec-8ef2-af6976e5863b","sentAt":1795762459762},
-    {"type":"run-summary","key":"54ac4a6e-ce4b-4285-a9f7-7e5d4bac8dba:run:queued:2026-11-27T06:54:18.781Z:122","turnId":"queued:2026-11-27T06:54:18.781Z:122","userMessageKey":"queued:2026-11-27T06:54:18.781Z:122","status":"cancelled","startedAt":1795762458781,"source":"claude-transcript"},
     {"type":"run-summary","key":"54ac4a6e-ce4b-4285-a9f7-7e5d4bac8dba:run:198455b4-6e8d-46ec-8ef2-af6976e5863b","turnId":"198455b4-6e8d-46ec-8ef2-af6976e5863b","userMessageKey":"queued:2026-11-27T06:54:18.781Z:122","status":"running","startedAt":1795762459762,"source":"claude-transcript"},
     {"type":"tool-call","callId":"toolu_012zJiPTMfjPZzCGZU3QfH6W","toolName":"Bash","toolClass":"execute","args":{"command":"echo one","description":"Print one"},"semantic":{"kind":"command","command":"echo one","state":"running"}},
     {"type":"token-count","input":2,"output":72,"cacheRead":13392,"cacheWrite":6377},
