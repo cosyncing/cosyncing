@@ -1,15 +1,22 @@
 declare const WORKSPACE_CATALOGS: Record<string, Record<string, string>>;
 const catalogs = WORKSPACE_CATALOGS;
 export const languages = { en: 'English', zh: '简体中文', ja: '日本語', ko: '한국어', es: 'Español' };
-export const language = localStorage.getItem('cosy:language') || '';
-const locale = (language || navigator.language).split('-')[0]!;
-const selected = catalogs[locale] ?? catalogs.en!;
-document.documentElement.lang = catalogs[locale] ? locale : 'en';
+export let language = localStorage.getItem('cosy:language') || '';
+const translations = new Map<string, string>();
+let position: number;
+function select(value: string) {
+  const locale = (value || navigator.language).split('-')[0]!;
+  const selected = catalogs[locale] ?? catalogs.en!;
+  document.documentElement.lang = catalogs[locale] ? locale : 'en';
+  for (const [id, english] of Object.entries(catalogs.en!)) translations.set(english, selected[id] || english);
+  position = ['zh', 'ja', 'ko', 'es'].indexOf(locale);
+  language = value;
+}
+select(language);
 export function changeLanguage(value: string) {
   localStorage.setItem('cosy:language', value);
-  location.reload();
+  select(value);
 }
-const translations = new Map(Object.entries(catalogs.en!).map(([id, english]) => [english, selected[id] || english]));
 const extra: Record<string, string[]> = {
   'Command palette': ['命令面板', 'コマンドパレット', '명령 팔레트', 'Paleta de comandos'],
   'Commands': ['命令', 'コマンド', '명령', 'Comandos'],
@@ -31,5 +38,4 @@ const extra: Record<string, string[]> = {
   'All commands': ['所有命令', 'すべてのコマンド', '모든 명령', 'Todos los comandos'],
   'New': ['新建', '新規', '새로 만들기', 'Nuevo'],
 };
-const position = ['zh', 'ja', 'ko', 'es'].indexOf(locale);
 export const t = (text: string) => extra[text]?.[position] ?? translations.get(text) ?? text;

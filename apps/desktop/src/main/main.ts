@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { connect, originOf, type Client, type Profile, type Ref, type Stream, type Attach,
   type Operation, type Arguments, type Outgoing } from '@cosyncing/broker-client';
 import { sessionKey, type Account } from '@cosyncing/client-core';
+import { redeem } from './pairing';
 
 const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
 app.setPath('userData', home);
@@ -102,12 +103,15 @@ ipcMain.handle('profiles', event => {
 ipcMain.handle('add', async (event, profile: Profile, remember: boolean) => {
   verify(event);
   const origin = originOf(profile.origin);
-  const access = { origin, peer: profile.peer === true, token: profile.token };
+  if (remember && (profile.token || profile.offer) && !await vaultAvailable()) {
+    throw Error('Unlock OS credential storage or uncheck Remember.');
+  }
+  const access = profile.offer ? await redeem(origin, profile.offer) :
+    { origin, peer: profile.peer === true, token: profile.token };
   const connection = connect(access);
   await connection.request('roster', false);
   const id = randomUUID();
   if (remember) {
-    if (access.token && !await vaultAvailable()) throw Error('Unlock OS credential storage or uncheck Remember.');
     const sealed = access.token ? (await safeStorage.encryptStringAsync(JSON.stringify(access))).toString('base64') : undefined;
     saved.set(id, { id, origin, sealed });
     try { await persist(); } catch (error) { saved.delete(id); throw error; }

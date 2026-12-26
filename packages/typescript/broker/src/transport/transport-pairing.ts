@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { PairingErrorCode } from '@cosyncing/protocol';
 import {
   createQrPairingPayload,
+  pairingAcceptanceProofBytes,
   generateDataKey,
   loadOrCreateLocalKeyStore,
   signBytes,
@@ -701,35 +702,7 @@ function publicKeyHasType(encoded: string, expected: 'ed25519' | 'x25519'): bool
   }
 }
 
-export function pairingAcceptanceProofBytes(input: {
-  pairingId: string;
-  client: { peerId: string; identityPublicKey: string; exchangePublicKey: string };
-  broker: { peerId: string; peerToken: string; identityPublicKey: string };
-  wrappedDataKey: WrappedDataKey;
-}): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({
-    version: 1,
-    pairingId: input.pairingId,
-    client: {
-      peerId: input.client.peerId,
-      identityPublicKey: input.client.identityPublicKey,
-      exchangePublicKey: input.client.exchangePublicKey,
-    },
-    broker: {
-      peerId: input.broker.peerId,
-      peerToken: input.broker.peerToken,
-      identityPublicKey: input.broker.identityPublicKey,
-    },
-    wrappedDataKey: {
-      version: input.wrappedDataKey.version,
-      algorithm: input.wrappedDataKey.algorithm,
-      ephemeralPublicKey: input.wrappedDataKey.ephemeralPublicKey,
-      nonce: input.wrappedDataKey.nonce,
-      ciphertext: input.wrappedDataKey.ciphertext,
-      tag: input.wrappedDataKey.tag,
-    },
-  }));
-}
+export { pairingAcceptanceProofBytes };
 
 export function tokenHash(token: string): string {
   return createHash('sha256').update(token).digest('base64url');

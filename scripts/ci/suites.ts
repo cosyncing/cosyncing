@@ -324,6 +324,7 @@ export const suites: Suite[] = [
       ...(process.platform === 'linux' ? [{
         id: 'desktop-workspace',
         run: ['xvfb-run', '-a', 'bun', 'test', '--timeout', '60000', './e2e/desktop/workspace.test.ts'],
+        retry: false,
       }] : []),
     ],
   },
@@ -331,7 +332,9 @@ export const suites: Suite[] = [
     id: 'windows',
     title: 'Broker on Windows: host primitives, secure files, service, installer',
     platforms: ['win32'],
+    prepare: [{ id: 'build-workspace', run: ['bun', 'run', 'workspace:build'] }],
     tasks: [
+      { id: 'desktop-workspace', run: ['bun', 'test', '--timeout', '60000', './e2e/desktop/workspace.test.ts'], retry: false },
       ...pick([
         'windows-process', 'windows-dacl', 'windows-service', 'lifecycle', 'state-security',
         'zero-agent-doctor', 'transactional-setup', 'kimi-cross-client-join', 'control-boundaries',

@@ -11,11 +11,13 @@ export function Servers({ host, accounts, active, choose, forget, close }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
+  const [pairing, pair] = useState(false);
   async function add(form: FormData) {
     setBusy(true);
     fail('');
     try {
-      const input: Profile = { origin: String(form.get('origin')).trim(), token: String(form.get('token')).trim(), peer: form.has('peer') };
+      const input: Profile = { origin: String(form.get('origin')).trim(), token: String(form.get('token') || '').trim(),
+        offer: String(form.get('offer') || '').trim(), peer: form.has('peer') };
       choose(await host.add(input, form.has('remember')));
     } catch (e) { fail(errorText(e)); }
     finally { setBusy(false); }
@@ -27,14 +29,44 @@ export function Servers({ host, accounts, active, choose, forget, close }: {
     </div>)}
     <form className="form" onSubmit={e => { e.preventDefault(); void add(new FormData(e.currentTarget)); }}>
       <label>{t('Server address')}<input type="url" required name="origin" defaultValue={host.desktop ? 'http://127.0.0.1:7734' : location.origin}/></label>
-      <label>{t('Access token')}<input type="password" autoComplete="off" name="token" placeholder="If required"/></label>
-      <label><input type="checkbox" name="peer"/>Paired device credential</label>
+      {host.desktop && <label><input type="checkbox" checked={pairing} onChange={e => pair(e.target.checked)}/>Use a one-time pairing link</label>}
+      {pairing ? <label>Pairing link<input name="offer" type="password" autoComplete="off" placeholder="cosyncing://pair…" required/></label> : <>
+        <label>{t('Access token')}<input type="password" autoComplete="off" name="token" placeholder="If required"/></label>
+        <label><input type="checkbox" name="peer"/>Paired device credential</label></>}
       {host.desktop && <label><input type="checkbox" name="remember"/>Remember on this computer</label>}
       {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{busy ? 'Connecting…' : 'Connect'}</button>
     </form>
   </Dialog>;
 }
 export type Action = { label: string; hint?: string; run: () => void; icon?: ReactNode };
+export function Devices({ client, origin }: { client: Client; origin: string }) {
+  const [error, fail] = useState('');
+  const [offer, show] = useState<{ qr: string; expiresAt: string }>();
+  const [busy, pending] = useState(false);
+  useEffect(() => {
+    if (!offer) return;
+    const timer = setTimeout(() => show(undefined), Math.max(0, Date.parse(offer.expiresAt) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [offer]);
+  return <section><h3>Paired devices</h3>
+    <Resource query={() => client.request('peers', null)}>{({ peers }, refresh) => <>
+      {peers.map(p => <div key={p.peerId} className="bar"><span className="truncate">{p.label || p.peerId}</span>
+        <small>{p.roles.join(', ')}</small><button onClick={() => {
+          if (!confirm('Revoke access for ' + (p.label || p.peerId) + '?')) return;
+          void client.request('revoke', p.peerId).then(refresh, e => fail(errorText(e)));
+        }}>Revoke</button></div>)}
+      <form className="bar" onSubmit={e => {
+        e.preventDefault(); fail(''); pending(true);
+        const clientLabel = String(new FormData(e.currentTarget).get('name'));
+        void client.request('offer', { clientLabel, brokerUrl: origin }).then(show, e => fail(errorText(e))).finally(() => pending(false));
+      }}><input name="name" aria-label="Device name" required placeholder="Device name"/>
+        <button disabled={busy}>Create pairing link</button></form>
+      {offer && <><p>Share only with the intended device. Expires {new Date(offer.expiresAt).toLocaleTimeString()}.</p>
+        <input aria-label="One-time pairing link" value={offer.qr} readOnly type="password"/>
+        <button onClick={() => navigator.clipboard.writeText(offer.qr).catch(e => fail(errorText(e)))}>Copy link</button>
+        <button onClick={() => { show(undefined); refresh(); }}>Done</button></>}
+    </>}</Resource>{error && <p role="alert">{error}</p>}</section>;
+}
 export function Palette({ actions, close, title, find, changed }: {
   actions: Action[]; close: () => void; title: string; find?: boolean; changed?: (query: string) => void;
 }) {

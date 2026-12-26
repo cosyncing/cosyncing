@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { _electron } from 'playwright-core';
 import { REPO_ROOT, startBroker } from '../harness/index.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
+import { createOffer } from '../harness/pairing.ts';
 
 test('sign in to a protected broker and move the session to its own sandboxed window', async () => {
   const broker = await startBroker({ name: 'workspace-electron', token: true });
@@ -10,10 +11,12 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
     const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'queue', { title: 'Review queue',
       history: [{ t: 'user', key: 'first', text: 'Inspect the queue' }] });
     await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
-    const runtime = join(REPO_ROOT, 'apps/desktop/node_modules/electron/dist/electron');
+    const runtime = join(REPO_ROOT, 'apps/desktop/node_modules/electron/dist', process.platform === 'win32' ?
+      'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron');
     const app = await _electron.launch({
-      executablePath: runtime, args: ['--disable-gpu', join(REPO_ROOT, 'apps/desktop')],
-      env: { ...process.env, HOME: broker.paths.home, XDG_CONFIG_HOME: join(broker.paths.home, 'config') },
+      executablePath: runtime, args: ['--disable-gpu', '--lang=en-US', join(REPO_ROOT, 'apps/desktop')],
+      env: { ...process.env, HOME: broker.paths.home, XDG_CONFIG_HOME: join(broker.paths.home, 'config'),
+        APPDATA: join(broker.paths.home, 'roaming'), LOCALAPPDATA: join(broker.paths.home, 'local') },
       timeout: 20000,
     });
     try {
@@ -38,6 +41,17 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await second.getByRole('button', { name: 'Send prompt' }).click();
       expect((await pi.commands()).find(c => c.kind === 'prompt')?.text).toBe('Continue on desktop');
       await first.getByRole('heading', { name: 'Overview' }).waitFor();
+      const { qr } = await createOffer(pi.client, { clientLabel: 'Companion' });
+      await first.getByTitle(broker.url, { exact: true }).click();
+      await first.getByLabel('Server address').fill(broker.url);
+      await first.getByLabel('Use a one-time pairing link').check();
+      await first.getByLabel('Pairing link', { exact: true }).fill(qr);
+      await first.getByRole('button', { name: 'Connect', exact: true }).click();
+      await first.getByRole('dialog').waitFor({ state: 'hidden' });
+      await first.getByRole('navigation').getByText(pi.title, { exact: true }).waitFor();
+      const paired = await pi.client.get('/api/transport/peers');
+      expect(paired.body.peers.some((p: { label?: string }) => p.label === 'Companion')).toBe(true);
+      expect(await first.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
     } catch (error) {
       console.error('Desktop windows', await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().map((w: { webContents: { getURL(): string; isLoading(): boolean; isCrashed(): boolean } }) => ({ url: w.webContents.getURL().split('#')[0],

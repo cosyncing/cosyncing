@@ -13,7 +13,7 @@ export function newId(): string {
   if (crypto.randomUUID) return crypto.randomUUID();
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
 }
-export type Profile = { origin: string; peer?: boolean; token?: string };
+export type Profile = { origin: string; peer?: boolean; token?: string; offer?: string };
 export type Attach = { mode?: 'observe' | 'live' | 'resume'; reason?: 'join-existing' | 'app-restore' | 'takeover' | 'create'; owner?: SessionOwnerRevision };
 export type Frame =
   | { kind: 'hello'; compatibility: BrokerClientCompatibility }
@@ -44,6 +44,9 @@ export type Agent = { id: string; displayName: string; canCreateSession?: boolea
   canFork?: boolean; canClone?: boolean; canTranscriptExport?: boolean };
 export type Operations = {
   roster: [boolean, { sessions: SessionInfo[]; complete?: boolean }];
+  peers: [null, { peers: { peerId: string; label?: string; acceptedAt: string; roles: string[] }[] }];
+  revoke: [string, unknown];
+  offer: [{ clientLabel: string; brokerUrl: string }, { qr: string; expiresAt: string }];
   agents: [null, { agents: Agent[] }];
   models: [string, { models: ModelOption[] }];
   modes: [string, { modes: ModeOption[] }];
@@ -135,6 +138,9 @@ export function connect(profile: Profile): Client {
   async function request(...[op, args]: Call) {
     switch (op) {
       case 'health': return fetchBroker('/api/broker/health');
+      case 'peers': return fetchBroker('/api/transport/peers');
+      case 'revoke': return fetchBroker('/api/transport/peers/' + encode(args), 'DELETE');
+      case 'offer': return fetchBroker('/api/transport/pairings', 'POST', { clientLabel: args.clientLabel, brokerUrl: origin });
       case 'roster': {
         const data = await fetchBroker('/api/sessions?contractRevision=' + revision + (args ? '&refresh=1' : ''));
         if (!Array.isArray(data?.sessions)) throw Error('Invalid session list.');

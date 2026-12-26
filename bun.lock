@@ -22,6 +22,7 @@
         "@cosyncing/broker-client": "workspace:*",
         "@cosyncing/client-core": "workspace:*",
         "@cosyncing/client-ui": "workspace:*",
+        "@cosyncing/crypto": "workspace:*",
         "@cosyncing/protocol": "workspace:*",
       },
       "devDependencies": {

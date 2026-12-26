@@ -11,7 +11,7 @@ import { Dialog, Busy, Resource, Splitter, load, save, useSaved } from './common
 import { Panel, Files, Changes, Diagnostics, type Attachment } from './panels';
 import { Composer, Transcript } from './conversation';
 import { RuntimeSettings, Usage } from './reports';
-import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Action } from './tools';
+import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, Devices, type Action } from './tools';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
@@ -85,6 +85,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     detached ? { ...empty, tabs: [detached], active: detached, collapsed: true } : empty);
   const [layouts, setLayouts] = useSaved<Layout[]>(id + ':saved', []);
   const [theme, setTheme] = useSaved('theme', 'system');
+  const [locale, setLocale] = useState(language);
   const [scale, setScale] = useSaved('scale', 15);
   const [compact, density] = useSaved('compact', false);
   const [hideTools, tools] = useSaved('hideTools', false);
@@ -103,7 +104,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const [jump, locate] = useState<{ key: string; text?: string }>();
   const [quoted, addQuote] = useState<{ text: string }>();
   const [file, inspect] = useState<string>();
-  const [delivery, view] = useState<Attachment>();
+  const [delivered, view] = useState<Attachment>();
   const [intent, attach] = useState<Attach>();
   const [undo, backup] = useState<Layout>();
   const [narrow, resize] = useState(window.innerWidth < 810);
@@ -118,6 +119,9 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     return new Conversation(client, { tool, id: session });
   }, [active, client]);
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot);
+  const delivery = delivered && state.rows.find(({ message }) =>
+    message.type === 'file-artifact' && message.artifactKey === delivered.artifactKey &&
+    message.name === delivered.name)?.message as Attachment | undefined;
   const session = state.session?.info ?? activeSession;
   const actionsAllowed = state.compatible && state.session?.authority?.canMutate;
   const ready = !!active && !!session;
@@ -192,6 +196,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     toggle(false);
   }
   function closeTab(key: string) {
+    if (key === active) { view(undefined); inspect(undefined); locate(undefined); }
     const rest = tabs.filter(t => t !== key);
     backup(layout);
     attach(undefined);
@@ -277,7 +282,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     { label: 'Manage servers', run: servers },
     { label: 'Save layout', run: () => modal('Save layout') },
     ...layouts.map(l => ({ label: 'Restore ' + l.name, run: () => {
-      visit(undefined); attach(undefined); inspect(l.file); update(l);
+      visit(undefined); attach(undefined); view(undefined); inspect(l.file); update(l);
       if (l.bounds) void host.placement?.(l.bounds).catch(e => fail(errorText(e)));
     } })),
     ...(['Overview', 'Notifications', 'Scheduled sends', 'Usage', 'Settings'] as Page[])
@@ -386,7 +391,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
             .then(() => refresh(), e => fail(errorText(e)))}/> :
         page === 'Scheduled sends' ? <><h2>{t(page)}</h2><Schedules client={client} add={() => modal('Schedule new')}/></> :
         page === 'Settings' ? <><h2>{t('Settings')}</h2><div className="form">
-          <label>{t('Language')}<select value={language} onChange={e => changeLanguage(e.target.value)}>
+          <label>{t('Language')}<select value={locale} onChange={e => { changeLanguage(e.target.value); setLocale(e.target.value); }}>
             <option value="">{t('System')}</option>{Object.entries(languages).map(([id, name]) =>
               <option key={id} value={id}>{name}</option>)}</select></label>
           <label>{t('Appearance')}<select value={theme} onChange={e => setTheme(e.target.value)}>
@@ -397,6 +402,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           <label><input type="checkbox" checked={showHidden} onChange={e => hidden(e.target.checked)}/>Include hidden sessions</label>
           <button onClick={servers}>{t('Manage servers')}</button><button onClick={() => navigate('Usage')}>{t('Usage and quota')}</button>
           <RuntimeSettings client={client}/>
+          <Devices client={client} origin={account.origin}/>
           {(['health', 'updates'] as const).map(op => <details key={op}><summary>{op}</summary>
             <Resource query={() => client.request(op, null)}>{data => <pre>{JSON.stringify(data, null, 2)}</pre>}</Resource></details>)}
         </div></> :
@@ -470,7 +476,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         if (!name) return;
         if (pop === 'Rename') void client.request('rename', { ...conversation.ref, title: name }).then(() => refresh(true), e => fail(errorText(e)));
         else void Promise.resolve(host.placement?.()).then(bounds =>
-          setLayouts([{ ...layout, file, name, bounds }, ...layouts.filter(l => l.name !== name)].slice(0, 20)),
+          setLayouts([{ ...layout, file: delivery ? undefined : file, name, bounds }, ...layouts.filter(l => l.name !== name)].slice(0, 20)),
           e => fail(errorText(e)));
         modal(undefined);
       }}><label>Name<input name="name" autoFocus defaultValue={pop === 'Rename' ? session?.title : ''} required/></label><button className="primary">{t('Save')}</button></form>
