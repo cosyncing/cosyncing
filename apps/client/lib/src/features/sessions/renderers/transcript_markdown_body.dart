@@ -115,7 +115,7 @@ class _MarkdownBodyState extends State<_MarkdownBody>
       final block = blocks[i];
       if (block is MarkdownCodeBlock) {
         blockWidgets.add(
-          _selectableBlock(
+          _copyable(
             i,
             _MonospaceDetailSection(
               sourceId: '$codeBlockIndex',
@@ -131,11 +131,7 @@ class _MarkdownBodyState extends State<_MarkdownBody>
         continue;
       }
       blockWidgets.add(
-        _selectableBlock(
-          i,
-          _buildBlock(context, theme, baseStyle, block),
-          scrolls: block is MarkdownTable,
-        ),
+        _copyable(i, _buildBlock(context, theme, baseStyle, block)),
       );
     }
 
@@ -165,18 +161,19 @@ class _MarkdownBodyState extends State<_MarkdownBody>
     return built;
   }
 
-  /// [child], the block at [index]. Reads the block when it is copied: a kept
-  /// widget outlives the block it was built from.
-  Widget _selectableBlock(
-    int index,
-    Widget child, {
-    bool scrolls = false,
-  }) => _MarkdownBlockSelection(
-    owner: this,
-    read: () => index < _blocks.length
-        ? (block: _blocks[index], source: _source ?? '')
-        : null,
-    scrolls: scrolls,
+  /// [child], the block at [index], copied as Markdown. The block is looked up
+  /// when it is copied: a kept widget outlives the block it was built from.
+  Widget _copyable(int index, Widget child) => SelectedBlockScope(
+    write: (selected, pieces) => mounted && index < _blocks.length
+        ? _writeSelected(
+            context,
+            owner: this,
+            block: _blocks[index],
+            source: _source ?? '',
+            selected: selected,
+            pieces: pieces,
+          )
+        : selected,
     child: child,
   );
 
@@ -216,8 +213,6 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
     };
   }
 
-  /// Everything but the scroller around a table and the copying of a
-  /// selection, both of which [_MarkdownBlockSelection] adds.
   Widget _buildBlock(
     BuildContext context,
     ThemeData theme,
@@ -287,6 +282,8 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
     }
   }
 
+  /// Builds a pipe table inside a horizontal scroller so a wide table scrolls
+  /// rather than overflowing the transcript width.
   Widget _buildTable(
     ThemeData theme,
     TextStyle baseStyle,
@@ -296,27 +293,30 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
   ) {
     final headerStyle = baseStyle.copyWith(fontWeight: FontWeight.w700);
     final columns = header.length;
-    return Table(
-      defaultColumnWidth: const IntrinsicColumnWidth(),
-      border: TableBorder.all(color: theme.colorScheme.outlineVariant),
-      children: [
-        TableRow(
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest,
-          ),
-          children: [
-            for (var c = 0; c < columns; c++)
-              _tableCell(theme, headerStyle, header[c], alignments[c]),
-          ],
-        ),
-        for (final row in rows)
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Table(
+        defaultColumnWidth: const IntrinsicColumnWidth(),
+        border: TableBorder.all(color: theme.colorScheme.outlineVariant),
+        children: [
           TableRow(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest,
+            ),
             children: [
               for (var c = 0; c < columns; c++)
-                _tableCell(theme, baseStyle, row[c], alignments[c]),
+                _tableCell(theme, headerStyle, header[c], alignments[c]),
             ],
           ),
-      ],
+          for (final row in rows)
+            TableRow(
+              children: [
+                for (var c = 0; c < columns; c++)
+                  _tableCell(theme, baseStyle, row[c], alignments[c]),
+              ],
+            ),
+        ],
+      ),
     );
   }
 
@@ -481,203 +481,115 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
   }
 }
 
-/// A block, with the text it was parsed from.
-typedef _WrittenBlock = ({MarkdownBlock block, String source});
-
-/// Makes a selection in one block copy as Markdown rather than as the words
-/// that are drawn: a link keeps its address, a heading its level.
+/// What is [selected] of [block] as Markdown, so that a link keeps its address
+/// and a heading its level.
 ///
-/// A table scrolls sideways when it is wider than its row. The scroller is
-/// added here because the selection has to be read inside it: from outside,
-/// the cells are one run of text.
-class _MarkdownBlockSelection extends StatefulWidget {
-  const _MarkdownBlockSelection({
-    required this.owner,
-    required this.read,
-    required this.child,
-    this.scrolls = false,
-  });
+/// Flutter knows a selection by the text that is drawn, here in [pieces]. That
+/// text is the block's runs one after another, so the selected part of it says
+/// which runs, and which part of them, to write. Returns [selected] when the
+/// two do not match.
+SelectedMarkdown _writeSelected(
+  BuildContext context, {
+  required Object owner,
+  required MarkdownBlock block,
+  required String source,
+  required SelectedMarkdown selected,
+  required List<Selectable> pieces,
+}) {
+  final text = normalizeMarkdownNewlines(source);
+  final range = block.source;
+  if (range == null || range.end > text.length) return selected;
 
-  /// What draws the block together with the ones around it.
-  final Object owner;
-
-  /// The block as it is now, or null once it is gone.
-  final _WrittenBlock? Function() read;
-
-  /// The block as it is drawn.
-  final Widget child;
-
-  /// Whether the block scrolls sideways, as a table does.
-  final bool scrolls;
-
-  @override
-  State<_MarkdownBlockSelection> createState() =>
-      _MarkdownBlockSelectionState();
-}
-
-class _MarkdownBlockSelectionState extends State<_MarkdownBlockSelection> {
-  late final _MarkdownBlockDelegate _delegate = _MarkdownBlockDelegate(this);
-  late final _ScrolledBlockDelegate _scrolled = _ScrolledBlockDelegate(
-    _delegate,
+  final MarkdownCopy? copy;
+  if (block is MarkdownCodeBlock) {
+    copy = copyMarkdownCode(
+      block,
+      source: text,
+      code: selected.drawn,
+      whole: selected.drawn.length == _lengthOf(pieces),
+    );
+  } else {
+    final linksOpen =
+        context
+            .getInheritedWidgetOfExactType<SessionFileLinkScope>()
+            ?.linksEnabled ??
+        false;
+    bool opens(String href) =>
+        linksOpen && transcriptMarkdownFileReference(href) != null;
+    final part = _selectedPart(
+      pieces,
+      drawnMarkdownText(block, opens: opens),
+    );
+    copy = part == null
+        ? null
+        : copyMarkdownBlock(
+            block,
+            source: text,
+            start: part.start,
+            end: part.end,
+            opens: opens,
+          );
+  }
+  if (copy == null) return selected;
+  return SelectedMarkdown(
+    drawn: selected.drawn,
+    alone: copy.alone,
+    joined: copy.joined,
+    place: (owner: owner, source: text, start: range.start, end: range.end),
   );
-  bool _linksOpen = false;
-
-  /// Whether a link to [href] opens a file here, and so hides its address.
-  bool _opens(String href) =>
-      _linksOpen && transcriptMarkdownFileReference(href) != null;
-
-  @override
-  void dispose() {
-    _scrolled.dispose();
-    _delegate.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    _linksOpen = SessionFileLinkScope.maybeOf(context)?.linksEnabled ?? false;
-    // Outside a selection area there is nothing to copy, and text in a
-    // container of its own would still offer to be selected.
-    final selectable = SelectionContainer.maybeOf(context) != null;
-    final block = selectable
-        ? SelectionContainer(delegate: _delegate, child: widget.child)
-        : widget.child;
-    if (!widget.scrolls) return block;
-    final scroller = SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: block,
-    );
-    return selectable
-        ? SelectionContainer(delegate: _scrolled, child: scroller)
-        : scroller;
-  }
 }
 
-/// Answers for the block inside a scroller, which passes on text alone.
-class _ScrolledBlockDelegate extends StaticSelectionContainerDelegate {
-  _ScrolledBlockDelegate(this._block);
+int _lengthOf(List<Selectable> pieces) =>
+    pieces.fold(0, (sum, piece) => sum + piece.contentLength);
 
-  final _MarkdownBlockDelegate _block;
-
-  @override
-  SelectedContent? getSelectedContent() => _block.getSelectedContent();
+/// Which part of [drawn], the text of all [pieces], is selected. Null when what
+/// Flutter reports is not that text.
+({int start, int end})? _selectedPart(List<Selectable> pieces, String drawn) {
+  if (_lengthOf(pieces) != drawn.length) return null;
+  final picked = <({Selectable piece, int offset, String text})>[];
+  var offset = 0;
+  for (final piece in pieces) {
+    final text = piece.getSelectedContent()?.plainText ?? '';
+    if (text.isNotEmpty) {
+      picked.add((piece: piece, offset: offset, text: text));
+    }
+    offset += piece.contentLength;
+  }
+  if (picked.isEmpty) return null;
+  final (:piece, offset: before, text: first) = picked.first;
+  // A selection that goes on in the next piece reaches the end of this one.
+  final within = picked.length > 1
+      ? piece.contentLength - first.length
+      : _selectedOffset(
+          piece,
+          drawn.substring(before, before + piece.contentLength),
+          first,
+        );
+  if (within < 0) return null;
+  final start = before + within;
+  final text = picked.map((each) => each.text).join();
+  return drawn.startsWith(text, start)
+      ? (start: start, end: start + text.length)
+      : null;
 }
 
-/// Reads what is selected of one block as Markdown.
-///
-/// Flutter knows the selection by the text that is drawn. That text is the
-/// block's runs one after another, so the selected part of it says which runs,
-/// and which part of them, to write.
-class _MarkdownBlockDelegate extends LaidOutSelectionDelegate {
-  _MarkdownBlockDelegate(this._state);
-
-  final _MarkdownBlockSelectionState _state;
-
-  @override
-  SelectedContent? getSelectedContent() {
-    final selected = joinSelected();
-    final written = _state.widget.read();
-    if (selected == null || written == null) return selected;
-    final block = written.block;
-    final source = normalizeMarkdownNewlines(written.source);
-    final range = block.source;
-    // The text changed under a selection that has not caught up with it.
-    if (range == null || range.end > source.length) return selected;
-
-    final MarkdownCopy? copy;
-    if (block is MarkdownCodeBlock) {
-      copy = copyMarkdownCode(
-        block,
-        source: source,
-        code: selected.drawn,
-        whole: selected.drawn.length == contentLength,
-      );
-    } else {
-      final drawn = drawnMarkdownText(block, opens: _state._opens);
-      final part = _selectedPart(drawn);
-      copy = part == null
-          ? null
-          : copyMarkdownBlock(
-              block,
-              source: source,
-              start: part.start,
-              end: part.end,
-              opens: _state._opens,
-            );
-    }
-    if (copy == null) return selected;
-    return SelectedMarkdown(
-      drawn: selected.drawn,
-      alone: copy.alone,
-      joined: copy.joined,
-      place: (
-        owner: _state.widget.owner,
-        source: source,
-        start: range.start,
-        end: range.end,
-      ),
-    );
-  }
-
-  /// Which part of [drawn], all the text under this delegate, is selected.
-  /// Null when what Flutter reports is not that text.
-  ({int start, int end})? _selectedPart(String drawn) {
-    if (contentLength != drawn.length) return null;
-    final picked =
-        <({Selectable selectable, int offset, int length, String text})>[];
-    var offset = 0;
-    for (final selectable in selectables) {
-      final length = selectable.contentLength;
-      final text = selectable.getSelectedContent()?.plainText ?? '';
-      if (text.isNotEmpty) {
-        picked.add((
-          selectable: selectable,
-          offset: offset,
-          length: length,
-          text: text,
-        ));
-      }
-      offset += length;
-    }
-    if (picked.isEmpty) return null;
-    final first = picked.first;
-    // A selection that goes on in the next piece reaches the end of this one.
-    final start = picked.length > 1
-        ? first.offset + first.length - first.text.length
-        : first.offset +
-              _selectedOffset(
-                first.selectable,
-                drawn.substring(first.offset, first.offset + first.length),
-                first.text,
-              );
-    final text = picked.map((piece) => piece.text).join();
-    return start >= 0 && drawn.startsWith(text, start)
-        ? (start: start, end: start + text.length)
-        : null;
-  }
-
-  /// Where [text], selected in [selectable], starts in its text [drawn].
-  static int _selectedOffset(
-    Selectable selectable,
-    String drawn,
-    String text,
-  ) {
-    final first = drawn.indexOf(text);
-    if (first == -1 || drawn.indexOf(text, first + 1) == -1) return first;
-    // The same words more than once. The range tells which, but counts an
-    // icon before a link's label as text, so take the words closest to it.
-    final range = selectable.getSelection();
-    if (range == null) return first;
-    final near = math.min(
-      math.min(range.startOffset, range.endOffset),
-      drawn.length,
-    );
-    final before = drawn.lastIndexOf(text, near);
-    final after = drawn.indexOf(text, near);
-    if (before == -1) return after;
-    if (after == -1) return before;
-    return near - before <= after - near ? before : after;
-  }
+/// Where [text], selected in [piece], starts in its text [drawn], or -1.
+int _selectedOffset(Selectable piece, String drawn, String text) {
+  final first = drawn.indexOf(text);
+  if (first == -1 || drawn.indexOf(text, first + 1) == -1) return first;
+  // The same words more than once. The range tells which, but counts an icon
+  // before a link's label as text, so take the words closest to it.
+  final range = piece.getSelection();
+  if (range == null) return first;
+  final near = math.min(
+    math.min(range.startOffset, range.endOffset),
+    drawn.length,
+  );
+  final before = drawn.lastIndexOf(text, near);
+  final after = drawn.indexOf(text, near);
+  if (before == -1) return after;
+  if (after == -1) return before;
+  return near - before <= after - near ? before : after;
 }
 
 /// Above this many code units a document builds its blocks lazily.
@@ -746,21 +658,26 @@ class _MarkdownDocumentState extends State<_MarkdownDocument>
               padding: EdgeInsets.only(top: item.spacing),
               child: SizedBox(
                 width: double.infinity,
-                child: JoinedSelection.row(
-                  child: _MarkdownBlockSelection(
-                    owner: this,
-                    read: () => (block: block, source: source),
-                    scrolls: block is MarkdownTable,
-                    child: block is MarkdownCodeBlock
-                        ? _MonospaceDetailSection(
-                            sourceId: '${item.codeIndex}',
-                            keyPrefix: _MarkdownBody.codeBlockKeyPrefix,
-                            text: block.code,
-                            codeLanguage: block.language,
-                            cacheHighlight: block.closed,
-                          )
-                        : _buildBlock(context, theme, baseStyle, block),
-                  ),
+                child: SelectedBlockScope(
+                  write: (selected, pieces) => mounted
+                      ? _writeSelected(
+                          this.context,
+                          owner: this,
+                          block: block,
+                          source: source,
+                          selected: selected,
+                          pieces: pieces,
+                        )
+                      : selected,
+                  child: block is MarkdownCodeBlock
+                      ? _MonospaceDetailSection(
+                          sourceId: '${item.codeIndex}',
+                          keyPrefix: _MarkdownBody.codeBlockKeyPrefix,
+                          text: block.code,
+                          codeLanguage: block.language,
+                          cacheHighlight: block.closed,
+                        )
+                      : _buildBlock(context, theme, baseStyle, block),
                 ),
               ),
             ),

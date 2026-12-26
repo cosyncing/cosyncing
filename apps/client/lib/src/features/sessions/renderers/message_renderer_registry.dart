@@ -194,7 +194,7 @@ Widget buildTranscriptMarkdownDocument(
   ScrollController? controller,
   Key? listKey,
 }) {
-  return JoinedSelection.list(
+  return MarkdownDocumentSelection(
     child: source.length <= _lazyDocumentCodeUnits
         ? ListView(
             key: listKey,
@@ -204,9 +204,7 @@ Widget buildTranscriptMarkdownDocument(
               Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: maxWidth),
-                  child: JoinedSelection.row(
-                    child: _MarkdownBody(source: source),
-                  ),
+                  child: _MarkdownBody(source: source),
                 ),
               ),
             ],
