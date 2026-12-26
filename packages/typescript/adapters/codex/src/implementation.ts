@@ -85,6 +85,7 @@ import {
   type ModeOption,
   type ManagedRuntimeStartReporter,
   type ModelOption,
+  type PeerMessagePayload,
   type PermissionDecision,
   type PlanSemantic,
   type PromptInput,
@@ -102,6 +103,7 @@ import {
   type ToolDisplayClass,
   type ToolSemantic,
   type Unsubscribe,
+  boundContextBody,
   boundToolSemantic,
   boundedStream,
   bunSpawnResolvedInvocation,
@@ -111,6 +113,8 @@ import {
   COMMAND_MAX_CHARS,
   COMMAND_STREAM_MAX_BYTES,
   PATH_MAX_CHARS,
+  PEER_MESSAGE_BODY_MAX_UNITS,
+  PEER_MESSAGE_EVENT,
   HostProcessProvider,
   resolveInvocation,
 } from '@cosyncing/adapter-api';
@@ -6620,7 +6624,7 @@ class CodexResumeConnection implements SessionConnection {
       if (text) this.emit({ type: 'thinking', text, key: codexItemTextKey(turnId, String(item.id ?? 'unknown'), 'r') });
       return;
     }
-    const result = codexToolResultFromItem(item);
+    const result = codexThreadDelivery(item, turnId) ?? codexToolResultFromItem(item);
     if (result) this.emit(result);
   }
 
@@ -8241,6 +8245,8 @@ export function mapLine(
         // rows from `response_item/{function_call,custom_tool_call}`, written before this record
         // (measured locally: 21,999 of 21,999 such pairs, at most 694 other calls apart).
         if (item?.type !== 'UserMessage') {
+          const delivery = codexThreadDelivery(item, String(p.turn_id ?? runtime.currentTurnId ?? ''));
+          if (delivery) return [delivery];
           const id = typeof item?.id === 'string' ? item.id : '';
           if (!id || runtime.isModelCall(id) || id.startsWith('call_')) return [];
           const converted = codexRolloutToolItem(item, p);
@@ -8433,6 +8439,8 @@ export function mapLine(
       case 'custom_tool_call_output': {
         const callId = String(p.call_id ?? '');
         const text = typeof p.output === 'string' ? p.output : safeStringify(p.output);
+        // Another thread's message answers no call; its `item_completed` record makes its row.
+        if (!callId && CODEX_DELEGATION.test(text)) return [];
         const e = enrich.get(callId) ?? {};
         runtime.recordAutomaticApprovalDenial(e.name, p.output);
         if (e.name === 'update_plan') return [];
@@ -8751,6 +8759,39 @@ function codexTextKey(params: any, kind: 't' | 'r'): string {
   return codexItemTextKey(String(params?.turnId ?? ''), String(params?.itemId ?? 'unknown'), kind);
 }
 
+/** What Codex wraps a message in when one thread sends it to another (`send_message_to_thread`), or
+ *  creates another with it (`create_thread`). `&`, `<` and `>` are escaped inside. */
+const CODEX_DELEGATION =
+  /^\s*<codex_delegation>\s*<source_thread_id>([^<]*)<\/source_thread_id>\s*<input>([^<]*)<\/input>\s*<\/codex_delegation>\s*$/;
+
+/**
+ * The message another thread sent to this one, from the item Codex delivers it as: a tool output
+ * that answers no call. `item` is the app-server's or the rollout's form. It opened its turn unless
+ * Codex marks it as a steer, delivered into a turn that was already running.
+ */
+function codexThreadDelivery(item: any, turnId: string): AgentMessage | undefined {
+  if (item?.type !== 'functionCallOutput' && item?.type !== 'FunctionCallOutput') return undefined;
+  const [, source, input] = (typeof item.output === 'string' && CODEX_DELEGATION.exec(item.output)) || [];
+  const text = input?.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+  if (!text?.trim()) return undefined;
+  const from = codexThreadName(source);
+  const steer = item.isSteer === true || item.is_steer === true;
+  const payload: PeerMessagePayload = {
+    senderKind: 'session',
+    ...boundContextBody(text, PEER_MESSAGE_BODY_MAX_UNITS),
+    ...(from ? { from } : {}),
+    ...(item.id ? { key: String(item.id) } : {}),
+    ...(turnId && !steer ? { turnId } : {}),
+  };
+  return { type: 'event', name: PEER_MESSAGE_EVENT, payload };
+}
+
+/** Name the thread a message goes to, where the row would otherwise show the tool's own name. */
+function codexMcpToolTitle(item: any): { title?: string } {
+  if (item.server !== 'codex_tui' || item.tool !== 'send_message_to_thread') return {};
+  return { title: `Message to ${codexThreadName(item.arguments?.threadId) ?? 'another session'}` };
+}
+
 function codexToolCallFromItem(item: any, turnId: string): AgentMessage | null {
   switch (item.type) {
     case 'commandExecution': {
@@ -8780,6 +8821,7 @@ function codexToolCallFromItem(item: any, turnId: string): AgentMessage | null {
         callId: String(item.id ?? ''),
         toolName: [item.server, item.tool].filter(Boolean).join('.') || 'mcp_tool',
         toolClass: codexToolDisplayClass([item.server, item.tool].filter(Boolean).join('.') || 'mcp_tool'),
+        ...codexMcpToolTitle(item),
         args: item.arguments,
       };
     case 'dynamicToolCall':
@@ -8880,6 +8922,7 @@ function codexToolResultFromItem(item: any): AgentMessage | null {
         callId: String(item.id ?? ''),
         toolName: [item.server, item.tool].filter(Boolean).join('.') || 'mcp_tool',
         toolClass: codexToolDisplayClass([item.server, item.tool].filter(Boolean).join('.') || 'mcp_tool'),
+        ...codexMcpToolTitle(item),
         isError: item.status === 'failed' || !!item.error,
         result: item.error ?? item.result ?? '',
         durationMs: nativeDurationMs(item),
@@ -10052,7 +10095,21 @@ const codexIndexTitles = new SessionTitleCache<{ names: Map<string, string> }>(
 async function readSessionIndexTitles(home: string, signal?: AbortSignal): Promise<CodexTitleIndex> {
   const index = join(home, 'session_index.jsonl');
   const result = await codexIndexTitles.readResult(index, signal);
-  return Object.assign(new Map(result.facts.names), { complete: result.complete || !existsSync(index) });
+  const names = new Map(result.facts.names);
+  codexThreadNames.set(home, names);
+  return Object.assign(names, { complete: result.complete || !existsSync(index) });
+}
+
+/** Thread names as last read from each home's index, by home. Every discovery and attach reads the
+ *  index, so a message to or from another thread can name it without a read of its own. */
+const codexThreadNames = new Map<string, ReadonlyMap<string, string>>();
+
+function codexThreadName(threadId: unknown): string | undefined {
+  for (const names of codexThreadNames.values()) {
+    const name = names.get(String(threadId))?.trim();
+    if (name) return name;
+  }
+  return undefined;
 }
 
 const codexTitleCache = new SessionTitleCache<{ firstPrompt?: string }>(() => ({}), (row, facts) => {
