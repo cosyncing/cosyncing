@@ -163,6 +163,16 @@ const CODEX_HOME = configuredHome || join(homedir(), '.codex');
 const controlSocket = (home: string) => join(home, 'app-server-control', 'app-server-control.sock');
 const DEFAULT_APP_SERVER_CONTROL_SOCK = controlSocket(CODEX_HOME);
 
+// The primary provider resolver and child processes read the current environment per call.
+// Pin only secondary accounts, without mutating the broker's shared environment.
+function providerOptions(home: string) {
+  return home === CODEX_HOME ? {} : { codexHome: home };
+}
+
+function codexProcessEnv(home = CODEX_HOME) {
+  return home === CODEX_HOME ? { ...process.env } : { ...process.env, CODEX_HOME: home };
+}
+
 // Only the default installation enumerates siblings. An explicit CODEX_HOME isolates the broker.
 // Never execute shell aliases or admit a symlink to a different store as another account.
 function additionalCodexHomes(): string[] {
@@ -2261,7 +2271,7 @@ function codexTerminalSyncHint(
   const remote = codexRemoteAddr(home);
   const env = home === CODEX_HOME ? '' : `CODEX_HOME=${shellQuote(home)} `;
   const cd = cwd ? `cd ${shellQuote(cwd)} && ` : '';
-  const resolvedProfile = profile ?? resolveCodexProfile(provider, model, undefined, { codexHome: home })?.name;
+  const resolvedProfile = profile ?? resolveCodexProfile(provider, model, undefined, providerOptions(home))?.name;
   let profileArg = resolvedProfile ? ` -p ${shellQuote(resolvedProfile)}` : '';
   // Rollouts never record the profile name, so the profile is inferred (resolveCodexProfile). When the
   // inference finds nothing but the provider is known and non-default, branch on WHERE the provider is
@@ -2271,7 +2281,7 @@ function codexTerminalSyncHint(
   const carriedProvider = !resolvedProfile && provider && provider !== 'openai' && provider !== 'default' ? provider : undefined;
   let carriedNote: string | undefined;
   if (carriedProvider) {
-    const where = resolveCodexModelProvider(carriedProvider, { codexHome: home });
+    const where = resolveCodexModelProvider(carriedProvider, providerOptions(home));
     if (where?.source === 'base') {
       // A `-c` value is TOML-parsed, so quote the name as a string — a provider literally named
       // `true` or `123` must not arrive as a boolean or integer.
@@ -2512,7 +2522,7 @@ function codexSessionSurface(path: string, meta: any, home: string): CodexSessio
   const surface: CodexSessionSurface = {};
   if (modelID) surface.model = modelID;
   if (modelID && providerID) {
-    const profile = resolveCodexProfile(providerID, modelID, undefined, { codexHome: home })?.name;
+    const profile = resolveCodexProfile(providerID, modelID, undefined, providerOptions(home))?.name;
     surface.currentModel = { providerID, modelID, ...(profile ? { variant: profile } : {}) };
     if (reasoningEffort) surface.currentModel.reasoningEffort = reasoningEffort;
   }
@@ -2534,7 +2544,7 @@ function codexCurrentModelFromNative(value: any, home: string, fallbackProvider?
     fallbackProvider;
   if (!providerID) return undefined;
   const reasoningEffort = firstMetadataString(candidates, ['reasoningEffort', 'reasoning_effort', 'model_reasoning_effort', 'effort']);
-  const profile = resolveCodexProfile(providerID, modelID, undefined, { codexHome: home })?.name;
+  const profile = resolveCodexProfile(providerID, modelID, undefined, providerOptions(home))?.name;
   return {
     providerID,
     modelID,
@@ -2620,9 +2630,9 @@ type CodexRpc = <R = any>(method: string, params: unknown, timeoutMs?: number) =
 const CODEX_DAEMON_UNAVAILABLE_REASON = 'The shared Codex daemon is not running or reachable. Start it to enable terminal sync; the app can still Drive privately.';
 
 function codexSharedProviderReason(providerID?: string, home = CODEX_HOME): string | undefined {
-  const provider = providerID ?? codexDefaultProvider({ codexHome: home });
+  const provider = providerID ?? codexDefaultProvider(providerOptions(home));
   if (provider === 'openai' || provider === 'default') return undefined;
-  const resolution = resolveCodexModelProvider(provider, { codexHome: home });
+  const resolution = resolveCodexModelProvider(provider, providerOptions(home));
   if (resolution?.source === 'base') return undefined;
   return `Provider ${provider} ${resolution ? `is defined only in ${resolution.file}. Define it` : 'must be defined'} in base config.toml and restart Codex to enable terminal sync; the app can still Drive privately.`;
 }
@@ -3259,7 +3269,7 @@ async function withCodexAppServerRpc<T>(
     stdout: 'pipe',
     stderr: 'pipe',
     cwd,
-    env: { ...process.env, CODEX_HOME: options.home ?? CODEX_HOME },
+    env: codexProcessEnv(options.home),
   });
   const pending = new Map<string, PendingRpc>();
   let reqId = 0;
@@ -4944,7 +4954,7 @@ class CodexResumeConnection implements SessionConnection {
         stdout: 'pipe',
         stderr: 'pipe',
         cwd: this.cwd && existsSync(this.cwd) ? this.cwd : undefined,
-        env: { ...process.env, CODEX_HOME: this.home },
+        env: codexProcessEnv(this.home),
       });
       this.diagnostic({
         event: 'child-lifecycle',
@@ -5029,7 +5039,7 @@ class CodexResumeConnection implements SessionConnection {
       rolloutProvider,
       rolloutModel,
       this.info.currentModel?.variant,
-      { codexHome: this.home },
+      providerOptions(this.home),
     );
     // A cold load takes the thread's delivery leaf with its config; a loaded thread keeps whatever it
     // was loaded with (a new `config` is ignored there), so only a capability it already carries applies.
@@ -5091,7 +5101,7 @@ class CodexResumeConnection implements SessionConnection {
     if (resumed?.model) {
       const providerID = String(resumed.modelProvider ?? 'openai');
       const modelID = String(resumed.model);
-      const profile = resolveCodexProfile(providerID, modelID, undefined, { codexHome: this.home })?.name;
+      const profile = resolveCodexProfile(providerID, modelID, undefined, providerOptions(this.home))?.name;
       this.info.currentModel = {
         providerID,
         modelID,
@@ -5124,7 +5134,7 @@ class CodexResumeConnection implements SessionConnection {
           // provider anywhere (codex's own default).
           const providerID =
             restored.modelProvider ?? this.info.currentModel?.providerID ?? 'openai';
-          const profile = resolveCodexProfile(providerID, restored.model, undefined, { codexHome: this.home })?.name;
+          const profile = resolveCodexProfile(providerID, restored.model, undefined, providerOptions(this.home))?.name;
           this.info.currentModel = {
             providerID,
             modelID: restored.model,
@@ -6877,8 +6887,8 @@ class CodexResumeConnection implements SessionConnection {
     const current = this.info.currentModel;
     const providerID = current?.providerID?.trim() || 'openai';
     const profile = current?.variant?.trim()
-      || resolveCodexProfile(providerID, current?.modelID, undefined, { codexHome: this.home })?.name;
-    const sources = codexModelCatalogSources({ codexHome: this.home }).filter((source) =>
+      || resolveCodexProfile(providerID, current?.modelID, undefined, providerOptions(this.home))?.name;
+    const sources = codexModelCatalogSources(providerOptions(this.home)).filter((source) =>
       source.providerID === providerID
       && (profile ? source.profile === profile : !source.profile));
     const configured = sources.flatMap((source) => codexModelOptions(
@@ -6893,8 +6903,8 @@ class CodexResumeConnection implements SessionConnection {
     const refreshSnapshot = configured.length > 0
       && providerID === 'openai'
       && !profile
-      && !codexBaseHasCustomModelCatalog({ codexHome: this.home })
-      && !codexOfficialModelCacheIsFresh({ codexHome: this.home, installedVersion: codexInstalledVersion() })
+      && !codexBaseHasCustomModelCatalog(providerOptions(this.home))
+      && !codexOfficialModelCacheIsFresh({ ...providerOptions(this.home), installedVersion: codexInstalledVersion() })
       && Date.now() - this.modelCatalogRefreshAt >= CODEX_MODEL_REFRESH_RETRY_MS;
     if (configured.length && !refreshSnapshot) return configured;
 
@@ -6907,8 +6917,8 @@ class CodexResumeConnection implements SessionConnection {
     // for it would just be refused. A snapshot refresh is unscoped when OpenAI is the default
     // provider: Codex serves a named provider from a cacheless manager, so only the unscoped list
     // rewrites `models_cache.json` for every other picker.
-    const scope = (refreshSnapshot && codexDefaultProvider({ codexHome: this.home }) === 'openai') || !current?.providerID?.trim()
-      || resolveCodexModelProvider(providerID, { codexHome: this.home })?.source === 'profile'
+    const scope = (refreshSnapshot && codexDefaultProvider(providerOptions(this.home)) === 'openai') || !current?.providerID?.trim()
+      || resolveCodexModelProvider(providerID, providerOptions(this.home))?.source === 'profile'
       ? {}
       : { modelProvider: providerID };
     if (refreshSnapshot) this.modelCatalogRefreshAt = Date.now();
