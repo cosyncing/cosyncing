@@ -26,6 +26,16 @@ SessionFilePreview _preview({
   anchorLine: anchorLine,
 );
 
+SessionFilePreview _json(String text) => SessionFilePreview(
+  path: 'out/result.json',
+  displayName: 'result.json',
+  mimeType: 'application/json',
+  size: text.length,
+  limit: 1024 * 1024,
+  truncated: false,
+  text: text,
+);
+
 SessionFilePreview _markdown({required String text}) => SessionFilePreview(
   path: 'docs/notes.md',
   displayName: 'notes.md',
@@ -699,15 +709,12 @@ void main() {
     testWidgets('a declined line says so, and shows no syntax spans', (
       tester,
     ) async {
-      // One line of ~5,200 alternating runs: past the token bound, far under
-      // the 128 KB units bound. D-10's case -- the text is complete and must
+      // One line past the 128 KB units bound. The text is complete and must
       // say so, rather than arriving as undifferentiated grey with no signal.
-      // Identifier/string alternation, because digits are identifier-part
-      // characters, so `a1a1...` would lex as one run and decline nothing.
       await tester.pumpWidget(
         _host(
           FileViewerSource(
-            preview: _preview(text: 'final a = 1;\n${'a"x"' * 2600}'),
+            preview: _preview(text: 'final a = 1;\n${'a"x"' * 40000}'),
           ),
         ),
       );
@@ -727,6 +734,90 @@ void main() {
           )
           .where((text) => text.textSpan != null);
       expect(rich, isEmpty);
+    });
+
+    testWidgets('JSON on one line opens laid out, with the file under Source', (
+      tester,
+    ) async {
+      final clipboard = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            clipboard.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      const source =
+          r'{"id":1.0,"id":"a,\"{","none":{},"list":[1,2],'
+          '"deep":[{"on":true,"text":"a value long enough to need its line"}]}';
+      await tester.pumpWidget(
+        _host(FileViewerSource(preview: _json(source)), width: 800),
+      );
+      await tester.pump();
+
+      List<String> shown() => [
+        for (final text in tester.widgetList<Text>(
+          find.descendant(
+            of: find.byKey(const Key('file-viewer-lines')),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is Text && widget.textSpan != null,
+            ),
+          ),
+        ))
+          text.textSpan!.toPlainText(),
+      ];
+      // Every token as written: `1.0`, the repeated key and the escape.
+      expect(shown(), [
+        '{',
+        '  "id": 1.0,',
+        r'  "id": "a,\"{",',
+        '  "none": {},',
+        '  "list": [1, 2],',
+        '  "deep": [',
+        '    {',
+        '      "on": true,',
+        '      "text": "a value long enough to need its line"',
+        '    }',
+        '  ]',
+        '}',
+      ]);
+      expect(find.byKey(const Key('file-viewer-wrap')), findsOneWidget);
+
+      final tokens = kAppPalette.light;
+      final entry = tester
+          .widgetList<Text>(find.byType(Text))
+          .map((text) => text.textSpan)
+          .whereType<TextSpan>()
+          .singleWhere((span) => span.toPlainText() == '      "on": true,');
+      Color? colorOf(String text) => entry.children!
+          .cast<TextSpan>()
+          .singleWhere((span) => span.text == text)
+          .style
+          ?.color;
+      expect(colorOf('"on"'), tokens.syntaxName);
+      expect(colorOf('true'), tokens.syntaxLiteral);
+
+      await tester.tap(find.byKey(const Key('file-viewer-mode-source')));
+      await tester.pump();
+      expect(shown(), [source]);
+      await tester.tap(find.byKey(const Key('file-viewer-copy')));
+      await tester.pump();
+      expect(clipboard, [source]);
+
+      // One that already has its lines is shown as it is.
+      await tester.pumpWidget(
+        _host(FileViewerSource(preview: _json('{\n$source\n}')), width: 800),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('file-viewer-mode-source')), findsNothing);
     });
 
     testWidgets('markdown offers both faces and code offers one', (

@@ -6,6 +6,7 @@ import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_html_renderer.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/file_json_renderer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_media_view.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers_builtin.dart';
@@ -465,12 +466,7 @@ class _FileViewerPaneState extends State<FileViewerPane> {
   ) {
     final theme = Theme.of(context);
     final preview = content is FileViewerSource ? content.preview : null;
-    // Wrap is a source-view affordance only. A rendered view reflows on its
-    // own, and a wrapped diff is a broken diff.
-    final wrappable =
-        preview != null &&
-        preview.media == null &&
-        _mode == FileViewMode.source;
+    final wrappable = descriptor != null && _wraps(descriptor);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: tokens.surface,
@@ -1001,6 +997,11 @@ class _FileViewerPaneState extends State<FileViewerPane> {
         prepare: descriptor.prepare,
       );
     }
+    if (descriptor.id == codeFileRendererId &&
+        fileLanguageIdFor(preview.path) == 'json' &&
+        isCompactJson(preview.text)) {
+      descriptor = compactJsonFileRenderer();
+    }
     final key =
         '${preview.path}\u0000${descriptor.id}\u0000${preview.truncated}';
     if (_preparedKey != key || _preparedText != preview.text) {
@@ -1059,9 +1060,7 @@ class _FileViewerPaneState extends State<FileViewerPane> {
         vertical: _vertical,
         gutter: _gutter,
         horizontal: _horizontal,
-        // Wrap is a source-view affordance only: a rendered view reflows on
-        // its own, and a wrapped diff is a broken diff.
-        wrap: _wrap && _mode == FileViewMode.source,
+        wrap: _wrap && _wraps(descriptor),
       ),
       prepared: prepared,
       anchorLine:
@@ -1089,6 +1088,11 @@ class _FileViewerPaneState extends State<FileViewerPane> {
       },
     );
   }
+
+  /// Whether the face on screen may wrap. A rendered view reflows on its own,
+  /// and a wrapped diff is a broken diff.
+  bool _wraps(FileRendererDescriptor descriptor) =>
+      _mode == FileViewMode.source || descriptor.wrapsRendered;
 
   /// Names what is rendering the file.
   ///
