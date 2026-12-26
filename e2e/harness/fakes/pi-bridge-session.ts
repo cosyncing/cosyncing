@@ -31,7 +31,7 @@ export class PiBridgeSession {
     client: BrokerClient,
     root: string,
     name: string,
-    options: { title?: string } = {},
+    options: { title?: string; history?: PiBridgeEvent[] } = {},
   ): Promise<PiBridgeSession> {
     const cwd = join(root, 'work', name);
     mkdirSync(cwd, { recursive: true });
@@ -43,16 +43,17 @@ export class PiBridgeSession {
       { type: 'session', version: 3, id: name, cwd, timestamp },
       { type: 'session_info', id: 'name', parentId: null, name: session.title, timestamp },
     ].map((row) => JSON.stringify(row)).join('\n') + '\n');
-    await session.hello();
+    await session.hello(options.history);
     return session;
   }
 
   /** (Re)announce the session, as the extension does on start and after a reload. */
-  async hello(): Promise<void> {
+  async hello(history?: PiBridgeEvent[]): Promise<void> {
     const response = await this.client.post('/pi/bridge/hello', {
       sessionFile: this.sessionFile,
       cwd: this.cwd,
       title: this.title,
+      history,
     });
     if (response.status !== 200) throw new Error(`pi hello refused (${response.status}): ${response.text.slice(0, 300)}`);
     this.id = String(response.body.id);

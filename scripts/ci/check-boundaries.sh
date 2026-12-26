@@ -110,6 +110,9 @@ for path in packages/typescript/core packages/typescript/wire; do
   [[ ! -e "$path" ]] || fail "legacy package remains: $path"
 done
 
+reject_match "from ['\"](@cosyncing/(broker['\"]|adapter-)|electron|node:|bun['\"])" \
+  packages/typescript/{broker-client,client-core,client-ui}/src apps/web/src apps/desktop/src/renderer
+
 reject_match '@cosyncing/(core|wire)' \
   packages scripts apps/client/lib apps/client/test --glob '!contracts/generated/**' \
   --glob '!scripts/ci/check-boundaries.sh'

@@ -341,3 +341,34 @@ function b64(bytes: Uint8Array | Buffer): string {
 function unb64(value: string): Buffer {
   return Buffer.from(value, 'base64url');
 }
+
+/** Canonical serialization signed by the broker and verified by a pairing client. */
+export function pairingAcceptanceProofBytes(input: {
+  pairingId: string;
+  client: { peerId: string; identityPublicKey: string; exchangePublicKey: string };
+  broker: { peerId: string; peerToken: string; identityPublicKey: string };
+  wrappedDataKey: WrappedDataKey;
+}): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify({
+    version: 1,
+    pairingId: input.pairingId,
+    client: {
+      peerId: input.client.peerId,
+      identityPublicKey: input.client.identityPublicKey,
+      exchangePublicKey: input.client.exchangePublicKey,
+    },
+    broker: {
+      peerId: input.broker.peerId,
+      peerToken: input.broker.peerToken,
+      identityPublicKey: input.broker.identityPublicKey,
+    },
+    wrappedDataKey: {
+      version: input.wrappedDataKey.version,
+      algorithm: input.wrappedDataKey.algorithm,
+      ephemeralPublicKey: input.wrappedDataKey.ephemeralPublicKey,
+      nonce: input.wrappedDataKey.nonce,
+      ciphertext: input.wrappedDataKey.ciphertext,
+      tag: input.wrappedDataKey.tag,
+    },
+  }));
+}

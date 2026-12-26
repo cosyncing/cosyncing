@@ -1,0 +1,12 @@
+{
+  "name": "@cosyncing/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cosyncing/broker-client": "workspace:*",
+    "@cosyncing/client-core": "workspace:*",
+    "@cosyncing/client-ui": "workspace:*",
+    "@cosyncing/protocol": "workspace:*"
+  }
+}

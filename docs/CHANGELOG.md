@@ -11,6 +11,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- An experimental React workspace for source contributors runs in a browser
+  or Electron. It includes a command palette, conversation search, a turn
+  diff view, desktop pairing, usage reports, saved layouts and separate
+  session windows. Desktop downloads and the browser app served by
+  installed brokers still use Flutter.
+
 ## 0.16.0 — 2026-12-27
 
 ### Added

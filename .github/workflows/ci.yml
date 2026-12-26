@@ -122,6 +122,13 @@ jobs:
       - name: Install the browser
         if: ${{ matrix.browser }}
         run: bash scripts/ci/install-browser.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: ${{ matrix.browser }}
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install the pinned Electron runtime for the desktop journey
+        if: ${{ matrix.browser }}
+        run: node apps/desktop/node_modules/electron/install.js
       - run: bun run check ${{ matrix.suite }}${{ matrix.shard && format(' --shard {0}', matrix.shard) || '' }}
       - name: Keep the check report
         if: ${{ always() }}
@@ -224,6 +231,18 @@ jobs:
         if: matrix.target == 'macos'
         working-directory: .
         run: bun run scripts/broker/tests/release/installer-shell-locale-regressions.ts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.target == 'macos'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Exercise the macOS session window
+        if: matrix.target == 'macos'
+        working-directory: .
+        run: |
+          bun install --frozen-lockfile
+          node apps/desktop/node_modules/electron/install.js
+          bun run workspace:build
+          bun test --timeout 60000 ./e2e/desktop/workspace.test.ts
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -288,6 +307,8 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
       - run: bun install --frozen-lockfile
+      - name: Install the pinned Electron runtime for the Windows journey
+        run: node apps/desktop/node_modules/electron/install.js
       - run: bun run check windows
       - name: Keep the check report
         if: ${{ always() }}

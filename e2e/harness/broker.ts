@@ -11,7 +11,7 @@
  *   afterAll(() => broker.stop());
  *   const client = broker.client();
  */
-import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import {
@@ -285,7 +285,10 @@ function bunOnlyDirectory(bin: string): string {
 
 export async function startBroker(options: BrokerOptions = {}): Promise<Broker> {
   const ownsRoot = !options.root;
-  const root = options.root ?? mkdtempSync(join(tmpdir(), `cosyncing-e2e-${options.name ?? 'broker'}-`));
+  // macOS commonly returns /var/folders via a symlink. Create fixtures under
+  // its physical directory so the broker can enforce its usual path policy.
+  const root = options.root ?? mkdtempSync(join(process.platform === 'darwin' ? realpathSync(tmpdir()) : tmpdir(),
+    `cosyncing-e2e-${options.name ?? 'broker'}-`));
   // Under `bun run check`, anything still running under this root once the test is over is a leak.
   recordHarnessRoot(root);
   const paths = fixturePaths(root);

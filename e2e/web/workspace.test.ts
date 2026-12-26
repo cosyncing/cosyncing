@@ -1,0 +1,157 @@
+import { test, expect } from 'bun:test';
+import { join } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { REPO_ROOT, startBroker } from '../harness/index.ts';
+import { launchBrowser, newScenarioContext } from '../harness/browser.ts';
+import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
+
+test('review a live change, chat, inspect an isolated document and return through local search', async () => {
+  const broker = await startBroker({ name: 'workspace-browser', env: {
+    COSYNCING_WEB_DIR: join(REPO_ROOT, 'apps/web/dist'), COSYNCING_FS_REMOTE_ENABLED: '1',
+  } });
+  try {
+    const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'notes', { title: 'Release notes',
+      history: [{ t: 'user', text: 'Write the release notes', key: 'first' }] });
+    const other = await PiBridgeSession.open(broker.client(), broker.paths.root, 'other', { title: 'Other work',
+      history: Array.from({ length: 135 }, (_, n) => ({
+        t: 'user', text: n ? 'Follow-up ' + n : 'Original planning request', key: 'note-' + n,
+      })) });
+    await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
+    await other.client.waitForSession(s => s.id === other.id && s.title === other.title);
+    writeFileSync(join(pi.cwd, 'report.html'),
+      '<button onclick="this.textContent=typeof window.workspace">Check preview</button>');
+    const browser = await launchBrowser();
+    try {
+      const context = await newScenarioContext(browser, { viewport: { width: 1400, height: 900 } });
+      const page = await context.newPage();
+      page.setDefaultTimeout(12000);
+      page.on('pageerror', err => console.error(err.message));
+      page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 320)); });
+      page.on('response', r => { if (!r.ok()) console.error(r.status(), new URL(r.url()).pathname); });
+      try {
+        await page.goto(broker.url + '/cosy/');
+        const roster = page.getByRole('navigation');
+        await roster.getByText('Release notes', { exact: true }).click();
+        await page.getByText('Write the release notes', { exact: true }).waitFor();
+        const duplicate = await context.newPage();
+        try {
+          await duplicate.goto(broker.url + '/cosy/');
+          await duplicate.getByText('Close this session in the other tab before reconnecting.').waitFor({ timeout: 12000 });
+          expect(await duplicate.locator('#prompt').count()).toBe(0);
+        } finally { await duplicate.close(); }
+        await pi.emit({ t: 'tool-result', callId: 'update', name: 'edit', args: { path: 'notes.md' },
+          result: 'ok', details: { diff: '@@ -1 +1 @@\n-old headline\n+new headline' } },
+          { t: 'delta', key: 'last', delta: 'Ready to ' },
+          { t: 'delta', key: 'last', delta: 'review' },
+          { t: 'final', text: 'Ready to review', key: 'last' });
+        await page.getByText('Ready to review', { exact: true }).waitFor();
+        await page.getByTitle('Review changes').click();
+        await page.getByText('+new headline', { exact: true }).waitFor();
+        await page.getByText('Show in chat').click();
+        await page.getByTitle('Browse files').click();
+        await page.getByRole('button', { name: 'report.html' }).click();
+        const preview = page.frameLocator('iframe[title="HTML preview"]').frameLocator('iframe');
+        await preview.getByRole('button', { name: 'Check preview' }).click();
+        await preview.getByText('undefined', { exact: true }).waitFor();
+        const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download', exact: true }).click()]);
+        expect(file.suggestedFilename()).toBe('report.html');
+        expect(readFileSync((await file.path())!, 'utf8')).toContain('typeof window.workspace');
+        await page.getByRole('button', { name: 'Close panel' }).click();
+        const editor = page.getByRole('textbox', { name: 'Message', exact: true });
+        const payload = Buffer.from('Meeting notes · 文字\n'.repeat(32000));
+        const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.getByTitle('Attach files').click()]);
+        await picker.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: payload });
+        await page.getByRole('button', { name: 'notes.txt' }).waitFor();
+        await page.reload();
+        await page.getByRole('button', { name: 'notes.txt' }).waitFor();
+        await page.getByText('Ready to review', { exact: true }).waitFor();
+        await editor.fill('Please publish a draft');
+        await editor.press('Enter');
+        const sent = (await pi.commands()).find(c => c.kind === 'prompt');
+        expect(sent.text).toStartWith('Please publish a draft');
+        expect(sent.text).toContain('notes.txt');
+        expect(readFileSync(join(pi.cwd, '.cosyncing', 'inbox', 'notes.txt')).equals(payload)).toBe(true);
+        await page.waitForFunction(() => (document.querySelector('#prompt') as HTMLTextAreaElement)?.value === '');
+        await editor.fill('Unsent next step');
+        await page.keyboard.press('Control+p');
+        await page.getByRole('dialog').getByText('Other work', { exact: true }).click();
+        await page.locator('.toolbar').getByText('Other work', { exact: true }).waitFor();
+        await page.getByText('Follow-up 134', { exact: true }).waitFor();
+        await page.keyboard.press('Control+f');
+        await page.getByLabel('Search messages').fill('Original planning request');
+        await page.getByRole('dialog').getByText('Original planning request', { exact: true }).click();
+        await page.locator('.transcript').getByText('Original planning request', { exact: true }).waitFor();
+        await roster.getByText('Search conversations').click();
+        await page.getByLabel('Search messages').fill('ready to review');
+        await page.getByLabel('Search messages').press('Enter');
+        await page.getByText('Ready to review', { exact: true }).waitFor();
+        expect(await editor.inputValue()).toBe('Unsent next step');
+        await page.keyboard.press('Control+Shift+p');
+        await page.getByRole('dialog').getByText('Diagnostics', { exact: true }).click();
+        await page.getByText('Retained messages').waitFor();
+        const [report] = await Promise.all([page.waitForEvent('download'), page.getByText('Export measurements').click()]);
+        const fields = JSON.parse(readFileSync((await report.path())!, 'utf8'));
+        expect(fields['Retained messages']).toBeGreaterThan(0);
+        expect(Object.values(fields).every(value => typeof value === 'number')).toBe(true);
+        expect(JSON.stringify(fields)).not.toContain('Release notes');
+        await page.getByTitle('Save layout').click();
+        await page.getByLabel('Name', { exact: true }).fill('Morning');
+        await page.getByRole('button', { name: 'Save', exact: true }).click();
+        await page.reload();
+        await page.getByText('Retained messages').waitFor();
+        await page.getByText('Ready to review', { exact: true }).waitFor();
+        expect(await editor.inputValue()).toBe('Unsent next step');
+        await other.emit({ t: 'permission-request', requestId: 'review', title: 'Check pending approval' });
+        await other.client.waitForSession(s => s.id === other.id && s.status === 'needs-input');
+        await page.keyboard.press('Alt+n');
+        await page.getByText('Check pending approval', { exact: true }).waitFor();
+        await other.emit({ t: 'permission-resolved', requestId: 'review', decision: 'reject' });
+        await page.getByText('Permission · reject', { exact: true }).waitFor();
+        await other.emit({ t: 'question-request', requestId: 'target', questions: [
+          { question: 'Where should the report go?', options: ['Archive', 'Inbox'] },
+        ] });
+        await page.getByLabel('Inbox', { exact: true }).check();
+        await page.getByRole('button', { name: 'Send answer' }).click();
+        expect((await other.commands()).find(c => c.kind === 'answer')).toMatchObject({
+          requestId: 'target', answers: [['Inbox']],
+        });
+        await other.emit({ t: 'question-resolved', requestId: 'target' });
+        await page.getByText('Question resolved', { exact: true }).waitFor();
+        await roster.getByText('Search conversations').click();
+        await page.getByText('Clear local search history').click();
+        await roster.getByText('Search conversations').click();
+        await page.getByText(/0 recently opened sessions/).waitFor();
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Control+5');
+        await page.getByText('report.html', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Select all', exact: true }).click();
+        await page.getByRole('button', { name: 'Clear finished', exact: true }).click();
+        await page.getByText('No matching downloads in this window.').waitFor();
+        await page.keyboard.press('Control+Shift+p');
+        await page.getByRole('dialog').getByText('Schedule message', { exact: true }).click();
+        const schedule = page.getByRole('dialog');
+        await schedule.locator('textarea').fill('Review again tomorrow');
+        const tomorrow = await page.evaluate(() => {
+          const date = new Date(Date.now() + 86400000);
+          return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        });
+        await schedule.locator('input[type=datetime-local]').fill(tomorrow);
+        await schedule.getByRole('button', { name: 'Schedule', exact: true }).click();
+        await schedule.waitFor({ state: 'hidden' });
+        await roster.getByText('Scheduled sends', { exact: true }).click();
+        await page.getByText('Review again tomorrow', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'pause', exact: true }).click();
+        await page.getByRole('button', { name: 'resume', exact: true }).waitFor();
+        const scheduled = (await other.client.get('/api/schedules')).body.schedules;
+        expect(scheduled).toHaveLength(1);
+        expect(scheduled[0]).toMatchObject({ state: 'paused', sessionId: other.id, text: 'Review again tomorrow' });
+        await page.getByTitle('Settings', { exact: true }).click();
+        await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('zh');
+        await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+      } catch (error) {
+        console.error('Browser workspace', (await page.locator('body').innerText()).slice(0, 700));
+        throw error;
+      } finally { await context.close(); }
+    } finally { await browser.close(); }
+  } finally { await broker.stop(); }
+});
