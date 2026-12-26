@@ -5,11 +5,16 @@ import { mount } from '@cosyncing/client-ui';
 const profiles = new Map([[location.origin, { origin: location.origin, client: connect({ origin: location.origin }) }]]);
 mount({
   desktop: false,
+  notify({ title, body, silent, id, tag }, clicked) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const n = new Notification(title, { body, silent, tag: id + ':' + tag });
+    n.onclick = () => { window.focus(); clicked(); n.close(); };
+  },
   async list() { return [...profiles].map(([id, { origin }]) => ({ id, origin })); },
   async add(input) {
     const origin = originOf(input.origin);
     const id = input.token ? newId() : origin;
-    const client = connect(input);
+    const client = connect(input, id);
     await client.request('roster', false);
     profiles.set(id, { client, origin });
     return { id, origin };

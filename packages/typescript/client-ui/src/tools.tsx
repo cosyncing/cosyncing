@@ -38,7 +38,7 @@ export function Servers({ host, accounts, active, choose, forget, close }: {
     </form>
   </Dialog>;
 }
-export type Action = { label: string; hint?: string; run: () => void; icon?: ReactNode };
+export type Action = { label: string; hint?: string; disabled?: string; run: () => void; icon?: ReactNode };
 export function Devices({ client, origin }: { client: Client; origin: string }) {
   const [error, fail] = useState('');
   const [offer, show] = useState<{ qr: string; expiresAt: string }>();
@@ -75,7 +75,7 @@ export function Palette({ actions, close, title, find, changed }: {
   const current = useRef<HTMLButtonElement>(null);
   const filtered = actions.filter(a => (t(a.label) + ' ' + (a.hint ?? '')).toLowerCase().includes(query.trim().toLowerCase())).slice(0, 100);
   const active = Math.min(index, filtered.length - 1);
-  function run(action?: Action) { if (action) { close(); action.run(); } }
+  function run(action?: Action) { if (action && !action.disabled) { close(); action.run(); } }
   useEffect(() => current.current?.scrollIntoView({ block: 'nearest' }), [active]);
   return <Dialog title={title} close={close}>
     <div className="search">{find ? <Search/> : <Command/>}
@@ -90,7 +90,8 @@ export function Palette({ actions, close, title, find, changed }: {
           }
         }}/></div>
     <div className="choices">{filtered.map((a, i) => <button key={i} ref={i === active ? current : undefined}
-      className={i === active ? 'selected' : ''} onClick={() => run(a)}>{a.icon}<span>{t(a.label)}</span><small>{a.hint}</small></button>)}
+      disabled={!!a.disabled} className={i === active ? 'selected' : ''} onClick={() => run(a)}>{a.icon}<span>{a.icon ? a.label : t(a.label)}</span>
+      <small>{a.disabled ?? a.hint}</small></button>)}
       {!filtered.length && <p>No matches in the available results.</p>}</div>
   </Dialog>;
 }
@@ -103,8 +104,9 @@ export function SearchHistory({ entries, go, close, more, clear }: {
   const [composing, compose] = useState(false);
   const [selected, select] = useState(0);
   const [auto, setAuto] = useState(true);
+  const [excluded, exclude] = useState<string[]>([]);
   const needle = query.trim().toLowerCase();
-  const hits = entries.flatMap(([id, entry]) => entry.rows.slice().reverse().flatMap(({ key, message }) => {
+  const hits = entries.filter(([id]) => !excluded.includes(id)).flatMap(([id, entry]) => entry.rows.slice().reverse().flatMap(({ key, message }) => {
     if (!needle || (message.type !== 'model-output' && message.type !== 'user-message')) return [];
     const text = words(message);
     const at = text.toLowerCase().indexOf(needle);
@@ -135,7 +137,12 @@ export function SearchHistory({ entries, go, close, more, clear }: {
         }
       }}/></div>
     <p>{more ? 'Loaded prompts and replies' : 'Local history from ' + entries.length + ' recently opened sessions on this server'} · {hits.length} matches</p>
-    {clear && <button onClick={clear}>Clear local search history</button>}
+    {clear && <><details><summary>Choose sessions</summary>
+      {entries.map(([id, { title, rows }]) => <label key={id} style={{ display: 'block' }}>
+        <input type="checkbox" checked={!excluded.includes(id)} onChange={e => {
+          exclude(e.target.checked ? excluded.filter(k => k !== id) : [...excluded, id]); select(0);
+        }}/>{title} · {rows.length} messages</label>)}</details>
+      <button onClick={clear}>Clear local search history</button></>}
     <div className="choices">{hits.map(({ title, text, at }, i) => <button key={i}
       className={i === active ? 'selected' : ''} onClick={() => open(i)}><span>{text.slice(Math.max(at - 30, 0), at)}
       <mark>{text.slice(at, at + needle.length)}</mark>{text.slice(at + needle.length, at + needle.length + 60)}</span><small>{title}</small></button>)}</div>

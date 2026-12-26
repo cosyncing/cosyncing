@@ -1,19 +1,21 @@
 import { languages, language, changeLanguage, t } from './i18n';
 import { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, ArrowRight, Bell, CalendarClock, ChevronDown, Command, Files as FilesIcon,
+import { Activity, ArrowDownToLine, ArrowRight, Bell, CalendarClock, ChevronDown, Command, Files as FilesIcon,
   Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal, PanelLeft, PanelsTopLeft,
   Plus, Search, Settings, Sparkle, SquareArrowOutUpRight, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach } from '@cosyncing/broker-client';
 import { type Account, type Host, type Row, Conversation, sessionKey, project, errorText, newId } from '@cosyncing/client-core';
 import { Dialog, Busy, Resource, Splitter, load, save, useSaved } from './common';
-import { Panel, Files, Changes, Diagnostics, type Attachment } from './panels';
+import { Panel, Files, Changes, Diagnostics, SessionActions, TerminalOutput, type Attachment } from './panels';
 import { Composer, Transcript } from './conversation';
 import { RuntimeSettings, Usage } from './reports';
+import { forgetFiles } from './uploads';
+import { Transfers, useTransfers } from './transfers';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, Devices, type Action } from './tools';
 
-type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage';
+type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage' | 'Transfers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Side = 'Files' | 'Changes' | 'Diagnostics' | 'Terminal' | 'Status';
 type Layout = { name: string; tabs: string[]; active: string; sidebar: number; width: number; collapsed: boolean;
@@ -62,9 +64,11 @@ function App({ host }: { host: Host }) {
     show(false);
   };
   async function forget(id: string) {
+    const cleanup = forgetFiles(id).catch(() => false);
     for (const key of Object.keys(localStorage)) if (key.startsWith('cosy:' + id + ':')) localStorage.removeItem(key);
     await host.remove(id);
     list(await host.list());
+    if (await cleanup === false) alert('Server removed. Local attachment cleanup failed. Clear application storage before sharing this device.');
   }
   if (error) return <p role="alert">{error}</p>;
   if (!accounts) return <Busy/>;
@@ -80,6 +84,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
 }) {
   const { id } = account;
   const client = useMemo(() => host.client(id), [host, id]);
+  const transfers = useTransfers(client);
   const detached = initial?.[0] === id ? initial[1] : '';
   const [layout, update] = useSaved<Layout>(id + (detached ? ':window:' + detached : ':layout'),
     detached ? { ...empty, tabs: [detached], active: detached, collapsed: true } : empty);
@@ -92,6 +97,10 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const [clientId] = useState(() => deviceId(id));
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [events, setEvents] = useState<AttentionEventView[]>([]);
+  const [alerts, setAlerts] = useSaved(id + ':alerts', { enabled: false, sound: true, preview: false, requestsOnly: false });
+  const [clearing, clear] = useState<AttentionEventView[]>([]);
+  const deliveredEvents = useRef<Set<string>>(undefined);
+  const clickEvent = useRef<(e: AttentionEventView) => void>(() => {});
   const [latency, setLatency] = useState(0);
   const [loading, pending] = useState(true);
   const [authorized, authorize] = useState(false);
@@ -110,6 +119,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const [narrow, resize] = useState(window.innerWidth < 810);
   const [drawer, toggle] = useState(false);
   const { active, tabs, side } = layout;
+  const previousRoute = useRef('');
+  const restoringRoute = useRef(false);
   const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
   const [recent, remember] = useState<{ path: string; key: string }[]>([]);
   const searchBox = useRef<HTMLInputElement>(null);
@@ -129,6 +140,29 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const inFlight = useRef(false);
   const looking = useRef(false);
   const set = (patch: Partial<Layout>) => update(l => ({ ...l, ...patch }));
+  useEffect(() => {
+    if (!authorized) return;
+    const route = { id, active, page, side, file: delivery ? undefined : file };
+    const key = JSON.stringify(route);
+    if (previousRoute.current !== key) {
+      if (!previousRoute.current || restoringRoute.current) history.replaceState(route, '');
+      else history.pushState(route, '');
+      previousRoute.current = key;
+      restoringRoute.current = false;
+    }
+    function popstate(event: PopStateEvent) {
+      const state = event.state;
+      if (state?.id !== id || typeof state.active !== 'string') return;
+      if (state.active && !sessions.some(s => sessionKey(s) === state.active)) return;
+      restoringRoute.current = true;
+      modal(undefined); view(undefined); locate(undefined); attach(undefined); inspect(state.file);
+      visit(state.page);
+      set({ active: state.active, side: state.side,
+        tabs: !state.active || tabs.includes(state.active) ? tabs : [...tabs, state.active] });
+    }
+    window.addEventListener('popstate', popstate);
+    return () => window.removeEventListener('popstate', popstate);
+  }, [authorized, active, page, side, file, delivery, sessions, tabs]);
   async function refresh(force = false) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -158,7 +192,9 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       if (destination.row) locate({ key: destination.row });
     }
     void refresh();
-    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
+    const timer = setInterval(() => {
+      if (!document.hidden || !detached && load(id + ':alerts', { enabled: false }).enabled) void refresh();
+    }, 15000);
     const onFocus = () => void refresh();
     const onResize = () => resize(window.innerWidth < 810);
     window.addEventListener('focus', onFocus);
@@ -178,7 +214,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   useEffect(() => {
     if (!active || !state.rows.length) return;
     cache.current.delete(active);
-    cache.current.set(active, { title: session?.title || 'Session', rows: state.rows });
+    const searchable = state.rows.filter(({ message: m }) => m.type === 'user-message' || m.type === 'model-output');
+    cache.current.set(active, { title: session?.title || 'Session', rows: searchable });
     if (cache.current.size > 10) cache.current.delete(cache.current.keys().next().value!);
   }, [active, state.rows]);
   useEffect(() => {
@@ -216,6 +253,34 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     if (action.kind === 'open-session') open(sessionKey({ id: action.sessionId, tool: action.tool }));
     else navigate(action.kind === 'open-usage-report' || action.kind === 'open-quota-settings' ? 'Usage' : 'Settings');
   }
+  clickEvent.current = chooseEvent;
+  useEffect(() => {
+    if (detached || loading) return;
+    const last = deliveredEvents.current;
+    const identity = (e: AttentionEventView) => e.id + ':' + e.presentationRevision;
+    deliveredEvents.current = new Set(events.map(identity));
+    if (!last || !alerts.enabled || document.hasFocus()) return;
+    const sent = new Set<string>();
+    for (const e of events) {
+      const tag = e.collapseKey || e.dedupeKey;
+      if (last.has(identity(e)) || sent.has(tag) || e.seenAt || e.readAt || !e.notificationType ||
+          alerts.requestsOnly && e.severity !== 'action-required') continue;
+      sent.add(tag);
+      host.notify({ id, tag, title: 'cosyncing', silent: !alerts.sound,
+        body: alerts.preview ? e.title + ' · ' + (e.sessionTitle ?? e.summary ?? '') : 'New activity in your workspace' }, () => {
+        if (!closing.current) clickEvent.current(e);
+      });
+      if (sent.size >= 3) break;
+    }
+  }, [events, loading]);
+  useEffect(() => {
+    if (!clearing.length) return;
+    const timer = setTimeout(() => {
+      void client.request('clearEvents', { clientId, events: clearing.map(e => ({ eventId: e.id, revision: e.revision })) })
+        .then(async () => { await refresh(); clear([]); }, e => { fail(errorText(e)); clear([]); });
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, [clearing]);
   const waiting = sessions.filter(s => s.status === 'needs-input');
   const working = sessions.filter(s => s.status === 'working');
   function go(to: Destination) {
@@ -276,7 +341,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     ...recent.map(f => ({ label: f.path, hint: 'Recent file', icon: <FilesIcon/>, run: () => { open(f.key); openFile(f.path); } })),
   ];
   const commands: Action[] = [
-    { label: 'New session', hint: 'Ctrl N', run: () => modal('New') },
+    { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl Alt N', run: () => modal('New') },
+    ...(!ready ? [{ label: 'Find in session', disabled: 'Open a session first', run: () => {} }] : []),
     { label: 'Next pending decision', hint: 'Alt N', run: next },
     { label: 'Search conversations', run: () => modal('Search') },
     { label: 'Manage servers', run: servers },
@@ -285,10 +351,14 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       visit(undefined); attach(undefined); view(undefined); inspect(l.file); update(l);
       if (l.bounds) void host.placement?.(l.bounds).catch(e => fail(errorText(e)));
     } })),
-    ...(['Overview', 'Notifications', 'Scheduled sends', 'Usage', 'Settings'] as Page[])
+    ...(['Overview', 'Notifications', 'Scheduled sends', 'Transfers', 'Usage', 'Settings'] as Page[])
       .map(p => ({ label: p, run: () => navigate(p) })),
     ...(ready ? [
       { label: 'Find in session', hint: 'Ctrl F', run: () => modal('Find') },
+      { label: 'Focus composer', hint: 'Ctrl K', run: () => { visit(undefined); requestAnimationFrame(() => document.getElementById('prompt')?.focus()); } },
+      { label: 'Hand back to terminal', disabled: actionsAllowed && session.control?.drive.state === 'driving' &&
+        session.control.drive.handoffAvailable !== false ? undefined : 'Requires an active, supported Drive session',
+        run: () => { if (confirm('Hand control back to the terminal?')) void conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e))); } },
       { label: 'Rename session', run: () => modal('Rename') },
       { label: 'Schedule message', run: () => modal('Schedule') },
       { label: session.appHidden ? 'Unhide session' : 'Hide session', run: () => {
@@ -309,9 +379,11 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         setScale(k === '0' ? 15 : Math.max(13, Math.min(22, scale + (k === '-' ? -1 : 1))));
       }
       else if (k === 'f5' || mod && k === 'r') void refresh(true);
+      else if (e.altKey && !mod && (k === 'arrowleft' || k === 'arrowright')) history.go(k === 'arrowleft' ? -1 : 1);
       else if (mod && k === '1') visit(undefined);
       else if (mod && k === '2') navigate('Notifications');
       else if (mod && k === '3') servers();
+      else if (mod && k === '5') navigate('Transfers');
       else if (mod && (k === '4' || k === ',')) navigate('Settings');
       else if (mod && k === 'f' && !e.shiftKey && ready) modal('Find');
       else if (mod && k === 'f' || bare && k === '/') {
@@ -354,6 +426,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       <button onClick={() => modal('Search')}><MessageSquare/>{t('Search conversations')}</button>
       <button onClick={() => navigate('Notifications')}><Bell/>{t('Notifications')} <small>{events.filter(e => !e.readAt).length || ''}</small></button>
       <button onClick={() => navigate('Scheduled sends')}><CalendarClock/>{t('Scheduled sends')}</button>
+      <button onClick={() => navigate('Transfers')}><ArrowDownToLine/>{t('Transfers')}<small>{transfers.pending || (transfers.list.some(j => j.status === 'Failed') ? '!' : '')}</small></button>
       <div className="bar section-label"><small>{t('Projects')}</small><button title={t('Quick switch')} onClick={() => modal('Switch session')}><PanelsTopLeft/></button></div>
       <div className="roster">{[...grouped].map(([key, group]) => <section key={key}>
         <button className="folder" title={key} onClick={() => fold(folded.includes(key) ? folded.filter(n => n !== key) : [...folded, key])}>
@@ -386,9 +459,12 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         <button title={t('Dismiss')} onClick={() => backup(undefined)}><X/></button></div>}
       {page || !active ? <div className="page">
         {page && <button className="back" onClick={() => visit(undefined)}>{t('Back to workspace')}</button>}
-        {page === 'Notifications' ? <Inbox events={events} refresh={() => refresh(true)} open={chooseEvent}
+        {page === 'Notifications' ? <>{clearing.length ? <button onClick={() => clear([])}>Undo clear · {clearing.length}</button> :
+          <button onClick={() => clear(events.filter(e => e.state !== 'active'))} disabled={!events.some(e => e.state !== 'active')}>Clear resolved notifications</button>}
+          <Inbox events={events.filter(e => !clearing.some(c => c.id === e.id && c.revision === e.revision))} refresh={() => refresh(true)} open={chooseEvent}
           act={(event, dismiss) => void client.request('event', { clientId, id: event.id, revision: event.revision, dismiss })
-            .then(() => refresh(), e => fail(errorText(e)))}/> :
+            .then(() => refresh(), e => fail(errorText(e)))}/></> :
+        page === 'Transfers' ? <Transfers manager={transfers}/> :
         page === 'Scheduled sends' ? <><h2>{t(page)}</h2><Schedules client={client} add={() => modal('Schedule new')}/></> :
         page === 'Settings' ? <><h2>{t('Settings')}</h2><div className="form">
           <label>{t('Language')}<select value={locale} onChange={e => { changeLanguage(e.target.value); setLocale(e.target.value); }}>
@@ -401,6 +477,17 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           <label><input type="checkbox" checked={hideTools} onChange={e => tools(e.target.checked)}/>Hide routine tool calls</label>
           <label><input type="checkbox" checked={showHidden} onChange={e => hidden(e.target.checked)}/>Include hidden sessions</label>
           <button onClick={servers}>{t('Manage servers')}</button><button onClick={() => navigate('Usage')}>{t('Usage and quota')}</button>
+          <h3>{t('Notifications')}</h3>
+          <label><input type="checkbox" checked={alerts.enabled} onChange={async e => {
+            const enabled = e.target.checked;
+            if (enabled && !host.desktop && (!('Notification' in window) || await Notification.requestPermission() !== 'granted')) {
+              fail('Notification permission unavailable.'); return;
+            }
+            setAlerts({ ...alerts, enabled });
+          }}/>Notify while the workspace is in the background</label>
+          {alerts.enabled && (['sound', 'preview', 'requestsOnly'] as const).map(key =>
+            <label key={key}><input type="checkbox" checked={alerts[key]} onChange={() => setAlerts({ ...alerts, [key]: !alerts[key] })}/>
+              {{ sound: 'Sound', preview: 'Include message previews', requestsOnly: 'Only when action is required' }[key]}</label>)}
           <RuntimeSettings client={client}/>
           <Devices client={client} origin={account.origin}/>
           {(['health', 'updates'] as const).map(op => <details key={op}><summary>{op}</summary>
@@ -447,11 +534,13 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         {side && <><Splitter value={layout.width} set={width => set({ width })}/>
           <Panel title={t(side)} close={() => set({ side: undefined })}>
             {side === 'Diagnostics' ? <Diagnostics state={state} latency={latency}/> :
-              side === 'Files' ? <Files key={active + (delivery?.artifactKey ?? file)} artifact={delivery} target={conversation.ref} initial={file} client={client}
+              side === 'Files' ? <Files key={active + (delivery?.artifactKey ?? file)} artifact={delivery} target={conversation.ref} initial={file} client={client} openHtml={host.openHtml} transfers={transfers}
                 opened={path => { inspect(path); remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20)); }}/> :
               side === 'Changes' ? <Changes key={active} client={client} target={conversation.ref} rows={state.rows} jump={key => { tools(false); locate({ key }); }}/> :
-              side === 'Terminal' ? <pre>{state.rows.flatMap(({ message }) => message.type === 'terminal-output' ? [message.data] : []).join('\n') || 'No output'}</pre> :
+              side === 'Terminal' ? <TerminalOutput rows={state.rows}/> :
               <><p>{status} · {state.status}</p><p>{session?.cwd}</p><p>{session?.model}</p>
+                {session && <SessionActions key={active} client={client} conversation={conversation} session={session}
+                  enabled={!!actionsAllowed} opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
                 {session?.terminalSyncHint && <pre>{session.terminalSyncHint.command}</pre>}
                 {actionsAllowed && session?.control?.drive.state === 'driving' && session.control.drive.handoffAvailable !== false &&
                   <button onClick={() => conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e)))}>Hand back to terminal</button>}</>}

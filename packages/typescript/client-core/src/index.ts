@@ -1,11 +1,15 @@
 import type { AgentMessage, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Client, Frame, Outgoing, Profile, Ref, Stream } from '@cosyncing/broker-client';
+import { newId } from '@cosyncing/broker-client';
 
 export type Account = { origin: string; id: string };
 export type Bounds = { x: number; y: number; width: number; height: number };
+export type Alert = { id: string; tag: string; title: string; body: string; silent: boolean };
 export interface Host {
   desktop: boolean;
+  notify(alert: Alert, clicked: () => void): void;
   placement?(rect?: Bounds): Promise<Bounds>;
+  openHtml?(text: string): Promise<void>;
   list(): Promise<Account[]>;
   add(profile: Profile, remember: boolean): Promise<Account>;
   remove(id: string): Promise<void>;
@@ -16,7 +20,6 @@ export const sessionKey = ({ tool, id }: Ref) => JSON.stringify([tool, id]);
 export const project = (s: SessionInfo) => s.projectName || s.cwd?.split(/[\\/]/).filter(Boolean).pop() || s.tool;
 export const words = (m: AgentMessage) => m.type === 'user-message' ? m.text :
   m.type === 'model-output' || m.type === 'thinking' ? m.text ?? m.delta ?? '' : '';
-import { newId } from '@cosyncing/broker-client';
 export { newId };
 export type Row = { key: string; message: AgentMessage; bytes: number };
 export type Snapshot = {

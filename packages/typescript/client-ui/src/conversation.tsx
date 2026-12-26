@@ -7,6 +7,7 @@ import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { RichText, type Attachment } from './panels';
 import { load, save } from './common';
+import { restoreFiles, retainFiles, attachFiles, stageFiles, type PendingFile } from './uploads';
 
 type Request = Extract<AgentMessage, { type: 'permission-request' | 'question-request' }>;
 function Decision({ message, conversation, enabled }: { message: Request; conversation: Conversation; enabled: boolean }) {
@@ -63,7 +64,7 @@ const TextMessage = memo(function TextMessage({ message, quote }: { message: Age
   const text = words(message);
   const getText = () => window.getSelection()?.toString() || text;
   return <article className={message.type === 'user-message' ? 'mine' : 'reply'}>
-    {message.type === 'user-message' ? <div>{text}</div> : <RichText source={text}/>}
+    {message.type === 'user-message' ? <div>{message.queued && <small>Queued · </small>}{text}</div> : <RichText source={text}/>}
     {'bodyTruncated' in message && message.bodyTruncated && <small>Message shortened by server</small>}
     <div className="row-actions">
       <button title="Copy Markdown" onClick={() => navigator.clipboard.writeText(getText())}><Copy/></button>
@@ -182,7 +183,9 @@ export function Composer({ account, conversation, client, state, quoted }: {
 }) {
   const key = account + ':draft:' + sessionKey(conversation.ref);
   const [text, setText] = useState(() => load(key, ''));
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const [restoring, restore] = useState(true);
+  const upload = useRef<AbortController>(undefined);
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
   const [model, setModel] = useState<ModelOption>();
@@ -213,7 +216,12 @@ export function Composer({ account, conversation, client, state, quoted }: {
       catch (e) { fail(errorText(e)); }
     }, 350);
   }
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    let active = true;
+    void restoreFiles(key).then(files => { if (active) setFiles(files); }, e => fail(errorText(e)))
+      .finally(() => { if (active) restore(false); });
+    return () => { active = false; clearTimeout(timer.current); upload.current?.abort(); };
+  }, []);
   useEffect(() => {
     if (quoted && lastQuote.current !== quoted) {
       lastQuote.current = quoted;
@@ -235,41 +243,33 @@ export function Composer({ account, conversation, client, state, quoted }: {
   }, [state.draft]);
   const [progress, update] = useState('');
   async function submit() {
-    if (busy || !allowed || conflict || !(text.trim() || files.length)) return;
+    if (busy || restoring || !allowed || conflict || !(text.trim() || files.length)) return;
     setBusy(true);
     fail('');
     clearTimeout(timer.current);
     try {
-      const staged = [];
-      for (const file of files) {
-        update('Uploading ' + file.name);
-        const info = { ...conversation.ref, name: file.name, size: file.size, mimeType: file.type || 'application/octet-stream' };
-        const { uploadId } = await client.request('upload', info);
-        for (let offset = 0; offset < file.size; offset += 256 * 1024) {
-          const chunk = await file.slice(offset, offset + 256 * 1024).arrayBuffer();
-          await client.request('chunk', { ...conversation.ref, uploadId, offset, chunk: new Uint8Array(chunk) });
-          update(file.name + ' · ' + Math.round(100 * (offset + chunk.byteLength) / file.size) + '%');
-        }
-        staged.push(await client.request('complete', { ...conversation.ref, uploadId }));
-      }
+      upload.current = new AbortController();
+      const staged = await stageFiles(key, client, conversation.ref, files, upload.current.signal, update);
+      update('');
       const command = state.commands.find(c => '/' + c.name === text.trim());
       const overrides = { permissionMode: mode || undefined,
         model: model && { providerID: model.providerID, modelID: model.modelID, variant: model.variant,
           reasoningEffort: effort || undefined, serviceTier: speed || undefined } };
       const reply = await conversation.act(command && !files.length ? { kind: 'command', name: command.name, ...overrides } :
-        { kind: 'prompt', text, files: staged.length ? staged.map(s => ({ stagedRef: s.stagedRef })) : undefined,
+        { kind: 'prompt', text, files: staged.length ? staged : undefined,
           ...overrides, draftRevision: rev.current });
       if (current.current === text && reply.draftCleared !== false) { edit('', false); setConflict(false); }
-      setFiles([]);
+      if (files.length) replace([]);
     } catch (e) { fail(errorText(e)); }
     finally { update(''); setBusy(false); prompt.current?.focus(); }
   }
-  function attach(list: FileList | null) {
-    const next = [...files, ...Array.from(list ?? [])];
-    if (next.length > 8 || next.reduce((n, file) => n + file.size, 0) > 64 * 1024 * 1024) {
-      fail('Use up to eight files and 64 MiB total.'); return;
-    }
+  function replace(next: PendingFile[]) {
     setFiles(next);
+    void retainFiles(key, next).catch(e => fail(errorText(e)));
+  }
+  function attach(list: FileList | null) {
+    if (restoring || busy) return;
+    try { replace(attachFiles(files, list)); } catch (e) { fail(errorText(e)); }
   }
   const stop = state.commands.find(c => c.name === 'stop' || c.name === 'interrupt');
   const models = state.options?.models ?? [];
@@ -279,8 +279,11 @@ export function Composer({ account, conversation, client, state, quoted }: {
       <button onClick={() => { setConflict(false); edit(text); }}>Keep mine</button>
       <button onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>Use remote draft</button></div>}
     {error && <div role="alert">{error}<button onClick={() => fail('')}><X/></button></div>}
-    {progress && <small>{progress}</small>}
-    {files.map((file, i) => <button key={i} disabled={busy} onClick={() => setFiles(files.filter((_, n) => n !== i))}>{file.name}<X/></button>)}
+    {progress && <small>{progress}<button onClick={() => upload.current?.abort(Error('Upload paused. Send to resume.'))}>Pause upload</button></small>}
+    {files.map(({ file, uploadId }, i) => <button key={i} disabled={busy} onClick={() => {
+      replace(files.filter((_, n) => n !== i));
+      if (uploadId) void client.request('discard', { ...conversation.ref, uploadId }).catch(e => fail(errorText(e)));
+    }}>{file.name}<X/></button>)}
     {text.startsWith('/') && state.commands.filter(c => c.name.startsWith(text.slice(1)) && text !== '/' + c.name).slice(0, 5)
       .map(command => <button key={command.name} onClick={() => edit('/' + command.name)}>/{command.name}</button>)}
     <textarea id="prompt" ref={prompt} value={text} rows={2} placeholder={allowed ? 'Message the agent…' : 'Draft a reply while observing…'} aria-label={t('Message')}
@@ -289,7 +292,7 @@ export function Composer({ account, conversation, client, state, quoted }: {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
       }}/>
     <div className="bar"><input hidden multiple type="file" ref={picker} onChange={e => { attach(e.target.files); e.target.value = ''; }}/>
-      <button title="Attach files" disabled={busy} onClick={() => picker.current?.click()}><Paperclip/></button>
+      <button title="Attach files" disabled={busy || restoring} onClick={() => picker.current?.click()}><Paperclip/></button>
       {state.options?.agents?.length ? <select aria-label="Agent mode" disabled={!allowed || busy} defaultValue="" onChange={e =>
         conversation.act({ kind: 'set-agent', agent: e.target.value }).catch(err => fail(errorText(err)))}>
         <option value="" disabled>{t('Agent')}</option>{state.options.agents.map(a => <option key={a.name}>{a.name}</option>)}</select> : null}
@@ -306,7 +309,7 @@ export function Composer({ account, conversation, client, state, quoted }: {
       <span className="spacer"/>
       {stop && state.session?.info.status === 'working' && <button title={t('Stop')} onClick={() =>
         conversation.act({ kind: 'command', name: stop.name }).catch(e => fail(errorText(e)))}><Square/></button>}
-      <button className="primary" disabled={!allowed || busy || conflict || !(files.length || text.trim())}
+      <button className="primary" disabled={!allowed || restoring || busy || conflict || !(files.length || text.trim())}
         onClick={submit} title="Send prompt" aria-label="Send prompt"><Send/></button>
     </div></section></footer>;
 }

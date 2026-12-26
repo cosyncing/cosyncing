@@ -1,11 +1,21 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Attach, Frame, Operation, Outgoing, Profile, Ref } from '@cosyncing/broker-client';
+import type { Alert } from '@cosyncing/client-core';
 
 if (process.isMainFrame) {
   contextBridge.exposeInMainWorld('workspace', {
     isolated: process.contextIsolated && process.sandboxed,
+    notify(input: Alert, clicked: () => void) {
+      const ticket = crypto.randomUUID();
+      const channel = 'notification-' + ticket;
+      const clear = () => ipcRenderer.removeAllListeners(channel);
+      const timer = setTimeout(clear, 300000);
+      ipcRenderer.once(channel, (_event, open) => { clearTimeout(timer); if (open) clicked(); });
+      void ipcRenderer.invoke('notify', input, ticket).catch(clear);
+    },
     list: () => ipcRenderer.invoke('profiles'),
     placement: (rect?: Electron.Rectangle) => ipcRenderer.invoke('placement', rect),
+    openHtml: (text: string) => ipcRenderer.invoke('open-html', text),
     add: (profile: Profile, remember: boolean) => ipcRenderer.invoke('add', profile, remember),
     remove: (id: string) => ipcRenderer.invoke('forget', id),
     request: (id: string, operation: Operation, input: unknown) => ipcRenderer.invoke('request', id, operation, input),

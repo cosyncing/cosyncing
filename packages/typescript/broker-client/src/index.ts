@@ -52,17 +52,29 @@ export type Operations = {
   modes: [string, { modes: ModeOption[] }];
   create: [{ tool: string; options: CreateSessionRequest }, { session: SessionInfo; attachMode: 'live' | 'resume' }];
   rename: [Ref & { title: string }, unknown];
+  fork: [Ref, { session?: SessionInfo }];
+  clone: [Ref, { session?: SessionInfo }];
+  prepareExport: [Ref, { nonce: string; confirm: {
+    sessionId: string; tool: string; sessionTitle?: string; format: string; redactionMode: string;
+    retentionMinutes: number; sizeCapBytes: number; tier: string;
+  } }];
+  exportTranscript: [Ref & { nonce: string }, { artifact: Extract<AgentMessage, { type: 'file-artifact' }> }];
   visibility: [Ref & { hidden: boolean }, unknown];
   files: [Ref & { path: string }, Directory];
   read: [Ref & { path: string }, BrowserFile];
-  download: [Ref & { path: string }, Uint8Array];
+  download: [Ref & { path: string; transfer?: string }, Uint8Array];
+  cancelDownload: [string, void];
+  downloadProgress: [string, { received: number; total: number } | undefined];
   artifact: [Ref & { url: string }, Uint8Array];
   findFiles: [Ref & { query: string }, { matches: { path: string }[] }];
   upload: [Ref & { name: string; size: number; mimeType: string }, { uploadId: string }];
   chunk: [Ref & { uploadId: string; offset: number; chunk: Uint8Array }, { offset: number }];
   complete: [Ref & { uploadId: string }, { stagedRef: string }];
+  uploadStatus: [Ref & { uploadId: string }, { offset: number }];
+  discard: [Ref & { uploadId: string }, unknown];
   attention: [{ clientId: string; after?: number }, AttentionEventsPage];
   event: [{ id: string; clientId: string; revision: number; dismiss: boolean }, unknown];
+  clearEvents: [{ clientId: string; events: { eventId: string; revision: number }[] }, { stale: unknown[] }];
   schedules: [null, ScheduleListResponse];
   schedule: [ScheduleCreate, unknown];
   editSchedule: [{ id: string; changes: ScheduleUpdate }, unknown];
@@ -98,16 +110,24 @@ export function originOf(value: string) {
       url.search || url.hash || url.pathname !== '/') throw Error('Enter a server origin without a path or credentials.');
   return url.origin;
 }
-export function connect(profile: Profile): Client {
+export function connect(profile: Profile, profileId?: string): Client {
   const origin = originOf(profile.origin);
   const revision = String(BROKER_CONTRACT_REVISION);
   const headers: Record<string, string> = profile.token ?
     { [profile.peer ? 'x-cosyncing-peer-token' : PRODUCT_IDENTITY.tokenHeader]: profile.token } : {};
-  async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false) {
+  if (profileId && profile.token) {
+    headers['x-cosyncing-client-profile'] = profileId;
+    headers['x-cosyncing-client-incarnation'] = profileId;
+  }
+  const downloads = new Map<string, { abort: AbortController; received: number; total: number }>();
+  async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false, transfer?: string) {
+    const active = transfer && downloads.get(transfer);
+    const timeout = AbortSignal.timeout(binary ? 120000 : 20000);
     const response = await fetch(origin + path, {
       method, redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000),
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: active ? AbortSignal.any([timeout, active.abort.signal]) : timeout,
     });
     if (!response.ok) {
       await response.body?.cancel();
@@ -115,6 +135,7 @@ export function connect(profile: Profile): Client {
       throw Error('Server declined this request (' + response.status + ').');
     }
     if (binary) {
+      if (active) active.total = Number(response.headers.get('content-length')) || 0;
       const reader = response.body?.getReader();
       const parts: Uint8Array[] = [];
       let size = 0;
@@ -122,6 +143,7 @@ export function connect(profile: Profile): Client {
         const { done, value } = await reader.read();
         if (done) break;
         size += value.byteLength;
+        if (active) active.received = size;
         if (size > 64 * 1024 * 1024) { await reader.cancel(); throw Error('Download exceeds the 64 MiB preview limit.'); }
         parts.push(value);
       }
@@ -150,10 +172,25 @@ export function connect(profile: Profile): Client {
       case 'models': case 'modes': return fetchBroker('/api/agents/' + encode(args) + '/' + op);
       case 'create': return fetchBroker('/api/sessions/' + encode(args.tool), 'POST', args.options);
       case 'rename': return fetchBroker(pathOf(args) + '/rename', 'PATCH', { title: args.title });
+      case 'fork': case 'clone': return fetchBroker(pathOf(args) + '/' + op, 'POST', {});
+      case 'prepareExport': return fetchBroker(pathOf(args) + '/export/preflight', 'POST', {});
+      case 'exportTranscript': return fetchBroker(pathOf(args) + '/export', 'POST', { nonce: args.nonce });
       case 'visibility': return fetchBroker(pathOf(args) + '/visibility', 'PATCH', { hidden: args.hidden });
       case 'files': return fetchBroker(pathOf(args) + '/fs?path=' + encodeURIComponent(args.path));
       case 'read': return fetchBroker(pathOf(args) + '/fs/read?path=' + encodeURIComponent(args.path) + '&maxBytes=8388608');
-      case 'download': return fetchBroker(pathOf(args) + '/fs/download?path=' + encodeURIComponent(args.path), 'GET', undefined, true);
+      case 'download': {
+        const path = pathOf(args) + '/fs/download?path=' + encodeURIComponent(args.path);
+        const id = args.transfer ?? newId();
+        if (downloads.has(id)) throw Error('Already downloading.');
+        downloads.set(id, { abort: new AbortController(), received: 0, total: 0 });
+        try { return await fetchBroker(path, 'GET', undefined, true, id); }
+        finally { downloads.delete(id); }
+      }
+      case 'cancelDownload': return downloads.get(args)?.abort.abort();
+      case 'downloadProgress': {
+        const value = downloads.get(args);
+        return value && { received: value.received, total: value.total };
+      }
       case 'findFiles': return fetchBroker(pathOf(args) + '/fs/search?query=' + encodeURIComponent(args.query));
       case 'artifact': {
         const url = new URL(args.url, origin);
@@ -174,10 +211,13 @@ export function connect(profile: Profile): Client {
         return response.json();
       }
       case 'complete': return fetchBroker(pathOf(args) + '/uploads/' + encode(args.uploadId) + '/complete', 'POST', {});
+      case 'uploadStatus': return fetchBroker(pathOf(args) + '/uploads/' + encode(args.uploadId));
+      case 'discard': return fetchBroker(pathOf(args) + '/uploads/' + encode(args.uploadId), 'DELETE');
       case 'attention': return fetchBroker('/api/attention-events?clientId=' + encode(args.clientId) +
         (args.after === undefined ? '' : '&after=' + encodeURIComponent(String(args.after))));
       case 'event': return fetchBroker('/api/attention-events/' + encode(args.id) + (args.dismiss ? '/dismiss' : '/ack'),
         'POST', { clientId: args.clientId, revision: args.revision });
+      case 'clearEvents': return fetchBroker('/api/attention-events/dismiss-batch', 'POST', args);
       case 'schedules': return fetchBroker('/api/schedules');
       case 'schedule': return fetchBroker('/api/schedules', 'POST', args);
       case 'editSchedule': return fetchBroker('/api/schedules/' + encode(args.id), 'PATCH', args.changes);

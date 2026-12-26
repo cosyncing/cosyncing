@@ -1,11 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, screen, shell, type IpcMainInvokeEvent, type Rectangle } from 'electron';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { app, BrowserWindow, dialog, ipcMain, Notification, safeStorage, session, screen, shell, type IpcMainInvokeEvent, type Rectangle } from 'electron';
+import { mkdir, mkdtemp, readFile, rename, writeFile, unlink, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { connect, originOf, type Client, type Profile, type Ref, type Stream, type Attach,
   type Operation, type Arguments, type Outgoing } from '@cosyncing/broker-client';
-import { sessionKey, type Account } from '@cosyncing/client-core';
+import { sessionKey, type Account, type Alert } from '@cosyncing/client-core';
 import { redeem } from './pairing';
 
 const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
@@ -20,6 +20,7 @@ const clients = new Map<string, Client>();
 const windows = new Set<BrowserWindow>();
 const streams = new Map<number, { key: string; id: string; target: string; socket: Stream }>();
 const detached = new Map<string, BrowserWindow>();
+const alerts = new Map<string, Notification>();
 const positions = new Map<string, Rectangle>();
 const boundsFile = join(home, 'positions.json');
 let positionWrite = Promise.resolve();
@@ -91,7 +92,7 @@ async function restore() {
         JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(record.sealed, 'base64'))).result) as Profile :
         { origin: record.origin };
       if (credentials.origin !== record.origin) continue;
-      clients.set(record.id, connect(credentials));
+      clients.set(record.id, connect(credentials, record.id));
     } catch { /* Leave inaccessible credentials locked until the user signs in again. */ }
   }
 }
@@ -108,9 +109,9 @@ ipcMain.handle('add', async (event, profile: Profile, remember: boolean) => {
   }
   const access = profile.offer ? await redeem(origin, profile.offer) :
     { origin, peer: profile.peer === true, token: profile.token };
-  const connection = connect(access);
-  await connection.request('roster', false);
   const id = randomUUID();
+  const connection = connect(access, id);
+  await connection.request('roster', false);
   if (remember) {
     const sealed = access.token ? (await safeStorage.encryptStringAsync(JSON.stringify(access))).toString('base64') : undefined;
     saved.set(id, { id, origin, sealed });
@@ -121,6 +122,7 @@ ipcMain.handle('add', async (event, profile: Profile, remember: boolean) => {
 });
 ipcMain.handle('forget', async (event, id: string) => {
   verify(event);
+  for (const [key, alert] of alerts) if (key.startsWith(id + ':')) { alert.close(); alerts.delete(key); }
   for (const [windowId, stream] of streams) if (stream.id === id) disconnect(windowId);
   clients.delete(id);
   temporary.delete(id);
@@ -153,6 +155,60 @@ ipcMain.handle('close', (event, key: string) => {
   if (streams.get(id)?.key === key) disconnect(id);
 });
 
+ipcMain.handle('notify', (event, input: Alert, ticket: string) => {
+  verify(event);
+  if (!Notification.isSupported() || !clients.has(input.id) || !/^[a-f0-9-]{36}$/.test(ticket) ||
+      typeof input.tag !== 'string' || typeof input.title !== 'string' || typeof input.body !== 'string') return;
+  const window = BrowserWindow.fromWebContents(event.sender)!;
+  const key = input.id + ':' + input.tag.slice(0, 512);
+  alerts.get(key)?.close();
+  const alert = new Notification({ title: input.title.slice(0, 100), body: input.body.slice(0, 200), silent: input.silent === true });
+  const done = (clicked: boolean) => {
+    if (alerts.get(key) === alert) alerts.delete(key);
+    if (window.isDestroyed()) return;
+    if (clicked) { window.show(); window.focus(); }
+    window.webContents.send('notification-' + ticket, clicked);
+  };
+  alerts.set(key, alert);
+  alert.once('click', () => done(true));
+  alert.once('close', () => done(false));
+  alert.once('failed', () => done(false));
+  if (alerts.size > 20) {
+    const first = alerts.keys().next().value!;
+    alerts.get(first)?.close(); alerts.delete(first);
+  }
+  alert.show();
+});
+ipcMain.handle('open-html', async (event, text: string) => {
+  verify(event);
+  if (typeof text !== 'string' || Buffer.byteLength(text) > 8 * 1024 * 1024) throw Error('Preview is too large.');
+  const window = BrowserWindow.fromWebContents(event.sender)!;
+  const result = await dialog.showMessageBox(window, { type: 'question', buttons: ['Cancel', 'Open in browser'],
+    defaultId: 0, cancelId: 0, message: 'Open this document in your default browser?',
+    detail: 'A temporary local copy will be removed after five minutes. Only open documents you trust.' });
+  if (result.response !== 1) return;
+  const folder = await mkdtemp(join(app.getPath('temp'), 'cosyncing-preview-'));
+  const file = join(folder, 'preview.html');
+  const discard = async () => {
+    await unlink(file).catch(() => {});
+    await rmdir(folder).catch(() => {});
+  };
+  try {
+    const body = text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+    const page = `<!doctype html><meta charset="utf-8"><title>Document preview</title>
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; frame-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'">
+      <iframe title="Document" sandbox="allow-scripts" referrerpolicy="no-referrer"
+       style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="${body}"></iframe>`;
+    await writeFile(file, page, { mode: 0o600, flag: 'wx' });
+    await shell.openExternal(pathToFileURL(file).href);
+    const cleanup = () => { void discard(); };
+    app.once('before-quit', cleanup);
+    setTimeout(() => { app.off('before-quit', cleanup); cleanup(); }, 300000).unref();
+  } catch {
+    await discard();
+    throw Error('Unable to open the preview.');
+  }
+});
 ipcMain.handle('placement', (event, rect?: Rectangle) => {
   verify(event);
   const window = BrowserWindow.fromWebContents(event.sender)!;
