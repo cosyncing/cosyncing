@@ -55,3 +55,67 @@ test('stored history drains notifications received during indexing without anoth
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('stored terminal queue is transient and delivery follows the intervening work', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cosyncing-steer-tail-'));
+  const previousHome = process.env.COSYNCING_HOME;
+  process.env.COSYNCING_HOME = root;
+  const path = join(root, 'fixture.jsonl');
+  const append = (row: unknown) => appendFileSync(path, JSON.stringify(row) + '\n');
+  append({ type: 'user', uuid: 'opener', message: { content: 'build' } });
+  const open = () => new ClaudeObserveConnection(path, {
+    id: 'fixture', title: 'fixture', tool: 'claude', status: 'idle', attachMode: 'observe',
+  });
+  let connection = open();
+  const read = async () => {
+    const snapshot = await connection.openHistorySnapshot();
+    assert(snapshot);
+    const rows = await snapshot.reader.read(Array.from({ length: snapshot.count }, (_, i) => i));
+    assert(rows && !('refusal' in rows));
+    return { stable: snapshot.stableCount, rows: rows.messages };
+  };
+  try {
+    const before = await read();
+    append({ type: 'queue-operation', operation: 'enqueue', content: 'lint', timestamp: '2026-10-10T10:00:00Z' });
+    const waiting = await read();
+    assert.equal(waiting.stable, before.stable);
+    const queued = waiting.rows.at(-1);
+    assert(queued?.type === 'user-message' && queued.queued);
+    await connection.close();
+    connection = open();
+    assert.deepEqual((await read()).rows, waiting.rows);
+    append({ type: 'assistant', uuid: 'work', message: { id: 'work', content: [{ type: 'text', text: 'still building' }] } });
+    const delivery = { type: 'attachment', isSidechain: false, uuid: 'native',
+      attachment: { type: 'queued_command', origin: { kind: 'human' }, commandMode: 'prompt', delivery_id: 'one', prompt: 'lint' } };
+    append(delivery);
+    append({ ...delivery, uuid: 'duplicate' });
+    const delivered = await read();
+    const users = delivered.rows.filter((m) => m.type === 'user-message');
+    assert.equal(users.length, 2);
+    assert.equal(users[1]?.key, queued.key);
+    assert.equal(users[1]?.steeringId, 'one');
+    assert.equal(users[1]?.turnId, 'opener');
+    assert(!users[1]?.queued);
+    assert.equal(delivered.rows.at(-1), users[1]);
+    assert(delivered.rows.some((m) => m.type === 'model-output' && m.text === 'still building'));
+    assert.equal(delivered.rows.filter((m) => m.type === 'run-summary').length, 1);
+    append({ ...delivery, uuid: 'other', attachment: { ...delivery.attachment, delivery_id: 'another' } });
+    const cold = await read();
+    assert(cold.rows.some((m) => m.type === 'user-message' && m.steeringId === 'another' && m.turnId === 'opener'));
+    append({ type: 'queue-operation', operation: 'enqueue', content: 'draft', timestamp: '2026-10-10T10:01:00Z' });
+    append({ type: 'queue-operation', operation: 'remove', content: 'draft' });
+    append({ type: 'user', uuid: 'later', message: { content: 'next turn' } });
+    await read();
+    await connection.close();
+    connection = open();
+    const reopened = await read();
+    const prompts = reopened.rows.filter((m) => m.type === 'user-message');
+    assert.deepEqual(prompts.slice(-2).map((m) => [m.text, Boolean(m.queued)]), [['draft', true], ['next turn', false]]);
+    assert.equal(reopened.stable, reopened.rows.length);
+  } finally {
+    await connection.close();
+    if (previousHome === undefined) delete process.env.COSYNCING_HOME;
+    else process.env.COSYNCING_HOME = previousHome;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

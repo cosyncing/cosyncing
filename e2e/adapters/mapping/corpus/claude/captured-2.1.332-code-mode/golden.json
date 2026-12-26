@@ -1,9 +1,6 @@
 {
   "history": [
-    {"type":"user-message","text":"Use the REPL tool to run one short script that prints the result of 2+2 and lists the files in the current directory. Then reply with the single word DONE.","key":"queued:2026-12-02T13:58:48.109Z:155","queued":true,"sentAt":1796219928109},
-    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:queued:2026-12-02T13:58:48.109Z:155","turnId":"queued:2026-12-02T13:58:48.109Z:155","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"running","startedAt":1796219928109,"source":"claude-transcript"},
     {"type":"user-message","text":"Use the REPL tool to run one short script that prints the result of 2+2 and lists the files in the current directory. Then reply with the single word DONE.","key":"queued:2026-12-02T13:58:48.109Z:155","turnId":"5b754d41-b4c3-4850-8dc9-93c70d96150b","sentAt":1796219928185},
-    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:queued:2026-12-02T13:58:48.109Z:155","turnId":"queued:2026-12-02T13:58:48.109Z:155","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"cancelled","startedAt":1796219928109,"source":"claude-transcript"},
     {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:5b754d41-b4c3-4850-8dc9-93c70d96150b","turnId":"5b754d41-b4c3-4850-8dc9-93c70d96150b","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"running","startedAt":1796219928185,"source":"claude-transcript"}
   ],
   "live": [
@@ -22,10 +19,7 @@
     {"type":"metadata-update","key":"runtimeTotals","value":{"totalRuntimeMs":3280,"turnCount":1,"updatedAt":1796219931465,"source":"claude-transcript"}}
   ],
   "replay": [
-    {"type":"user-message","text":"Use the REPL tool to run one short script that prints the result of 2+2 and lists the files in the current directory. Then reply with the single word DONE.","key":"queued:2026-12-02T13:58:48.109Z:155","queued":true,"sentAt":1796219928109},
-    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:queued:2026-12-02T13:58:48.109Z:155","turnId":"queued:2026-12-02T13:58:48.109Z:155","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"running","startedAt":1796219928109,"source":"claude-transcript"},
     {"type":"user-message","text":"Use the REPL tool to run one short script that prints the result of 2+2 and lists the files in the current directory. Then reply with the single word DONE.","key":"queued:2026-12-02T13:58:48.109Z:155","turnId":"5b754d41-b4c3-4850-8dc9-93c70d96150b","sentAt":1796219928185},
-    {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:queued:2026-12-02T13:58:48.109Z:155","turnId":"queued:2026-12-02T13:58:48.109Z:155","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"cancelled","startedAt":1796219928109,"source":"claude-transcript"},
     {"type":"run-summary","key":"3f8b11d6-b8d5-41ff-a980-8ccb7d22f76c:run:5b754d41-b4c3-4850-8dc9-93c70d96150b","turnId":"5b754d41-b4c3-4850-8dc9-93c70d96150b","userMessageKey":"queued:2026-12-02T13:58:48.109Z:155","status":"running","startedAt":1796219928185,"source":"claude-transcript"},
     {"type":"tool-call","callId":"toolu_01Fwsc69QFspup6yA1Pt7URo","toolName":"REPL","title":"Print 2+2 and list directory files","toolClass":"execute","args":{"code":"log(2+2); (await $`ls -la`.text())","description":"Print 2+2 and list directory files"}},
     {"type":"token-count","input":2,"output":96,"cacheRead":0,"cacheWrite":15230},

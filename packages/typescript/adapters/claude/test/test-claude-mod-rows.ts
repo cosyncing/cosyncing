@@ -77,7 +77,7 @@ const { isOwnershipConflictError } = await import('@cosyncing/adapter-api');
 // ── the injected registry ────────────────────────────────────────────────────
 type ModState = { live: boolean; present: boolean; reasons: string[] };
 const registry = new Map<string, ModState>();
-const sent: { sessionId: string; command: { op: string; text?: string } }[] = [];
+const sent: { sessionId: string; command: { requestId: string; op: string; text?: string } }[] = [];
 let refuseNext = false;
 /** Refuse the next send with a specific code, so the words each refusal produces are pinned. */
 let refuseWith: string | undefined;
@@ -196,12 +196,31 @@ check('a prompt becomes one prompt command', sent.length === 1 && sent[0]?.comma
 check('the command carries the text and the session', sent[0]?.command.text === 'do the thing' && sent[0]?.sessionId === UUID, JSON.stringify(sent[0]));
 
 live.info.status = 'working';
-await live.sendPrompt({ text: 'and also this' } as never);
+await live.sendPrompt({ text: 'and also this', clientMessageId: 'send-2' } as never);
 check(
   'a prompt typed mid-turn becomes steering',
   sent[1]?.command.op === 'steer',
   JSON.stringify(sent[1]?.command),
 );
+const steerEvents: { key?: string; clientKey?: string }[] = [];
+const unsubscribe = live.subscribe((m) => {
+  if (m.type === 'event' && m.name === 'steering.message') steerEvents.push(m.payload as { key?: string; clientKey?: string });
+});
+const modSeat = live as ClaudeModConnection;
+const emitSteer = (key: string) => (modSeat as any).fanContent({
+  type: 'event', name: 'steering.message', payload: { text: 'and also this', key, source: 'cosyncing-claude' },
+});
+modSeat.noteSteerAppend(sent[1]!.command.requestId, 'row-2');
+check('a receipt alone creates no transcript event', steerEvents.length === 0);
+emitSteer('row-2');
+check('a receipt binds the confirmed row to its client', steerEvents[0]?.clientKey === 'send-2');
+await live.sendPrompt({ text: 'and also this', clientMessageId: 'send-3' } as never);
+emitSteer('row-3');
+modSeat.noteSteerAppend(sent.at(-1)!.command.requestId, 'row-3');
+check('a late receipt restates the exact row even for identical prompts',
+  steerEvents[1]?.key === 'row-3' && !steerEvents[1].clientKey
+    && steerEvents[2]?.key === 'row-3' && steerEvents[2].clientKey === 'send-3');
+unsubscribe();
 live.info.status = 'idle';
 
 const seen: { type?: string; name?: string; message?: string }[] = [];

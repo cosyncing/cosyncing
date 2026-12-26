@@ -698,7 +698,7 @@ final class TranscriptHistoryWindow {
       telemetry: SessionTelemetry.fromMessages(tailMessages),
       questionState: questionState,
       releasedRanges: const {},
-    );
+    )._retireSteeredQueues(event.messages);
   }
 
   /// Legacy fixture adapter. Production controller state never reduces its
@@ -1344,9 +1344,10 @@ final class TranscriptHistoryWindow {
       final kept = replaced.questionState.withdrawing(
         attached.withdrawnRequestIds,
       );
-      return identical(kept, replaced.questionState)
-          ? replaced
-          : replaced._with(questionState: kept);
+      return (identical(kept, replaced.questionState)
+              ? replaced
+              : replaced._with(questionState: kept))
+          ._retireSteeredQueues(event.messages);
     }
     var next = base;
     if (event.messages.isNotEmpty || event.endCursor != null) {
@@ -1383,6 +1384,7 @@ final class TranscriptHistoryWindow {
           latestHistoryTruncation:
               event.truncated ?? next.latestHistoryTruncation,
         )
+        ._retireSteeredQueues(event.messages)
         ._fitted(protectedKey: preserveMessageKey);
   }
 
@@ -1524,6 +1526,60 @@ final class TranscriptHistoryWindow {
     );
   }
 
+  // A queued copy and its delivery have different reduction identities.
+  // Remove only the placeholder, wherever it was sealed. Also handle an old
+  // page or a delayed live enqueue arriving after the native delivery.
+  TranscriptHistoryWindow _retireSteeredQueues(List<AgentMessage> incoming) {
+    // Drive can send while idle, just as an autonomous turn starts. Its
+    // app-owned provisional row then has no queued flag.
+    bool provisional(AgentMessage m) =>
+        m.userMessageQueued ||
+        (m.userMessageSteeringId == null && m.userMessageClientKey != null);
+    if (!incoming.any(
+      (m) => provisional(m) || m.userMessageSteeringId != null,
+    )) {
+      return this;
+    }
+    final delivered = <String>{
+      for (final page in pages)
+        for (final m in page.messages)
+          if (m.userMessageSteeringId != null && m.userMessageKey != null)
+            m.userMessageKey!,
+    };
+    if (delivered.isEmpty) return this;
+    bool retired(AgentMessage m) =>
+        provisional(m) && delivered.contains(m.userMessageKey);
+    final next = <TranscriptHistoryPage>[];
+    for (final page in pages) {
+      if (!page.messages.any(retired)) {
+        next.add(page);
+        continue;
+      }
+      final keep = [
+        for (var i = 0; i < page.messages.length; i++)
+          if (!retired(page.messages[i])) i,
+      ];
+      if (keep.isEmpty && page.isResidue) continue;
+      if (!page.isTail) {
+        next.add(_keepingRows(page, keep));
+        continue;
+      }
+      final block = page.blockRows;
+      final live = page.blockLiveOnlyRows.toSet();
+      next.add(
+        page._copyWith(
+          messages: [for (final i in keep) page.messages[i]],
+          blockRows: block == null ? null : keep.where((i) => i < block).length,
+          blockLiveOnlyRows: [
+            for (var i = 0; i < keep.length; i++)
+              if (live.contains(keep[i])) i,
+          ],
+        ),
+      );
+    }
+    return _with(pages: next);
+  }
+
   /// Applies one live message: an upsert of the row wherever the window holds
   /// it (the open tail, a block a frame sealed, the reader's split, a page
   /// read back), else an append to the open tail; then the budget.
@@ -1616,6 +1672,7 @@ final class TranscriptHistoryWindow {
           telemetry: base.telemetry.applyMessage(message),
           questionState: nextQuestionState,
         )
+        ._retireSteeredQueues([message])
         ._fitted(protectedKey: protectedKey, work: work);
   }
 
@@ -2220,7 +2277,7 @@ final class TranscriptHistoryWindow {
         // one older page is present. Explicit gaps carry the truthful scope.
         latestHistoryTruncation: null,
         releasedRanges: fitted.released,
-      ),
+      )._retireSteeredQueues(event.messages),
       adoptedSessionStart: exactReload && released!.olderCursor == null,
     );
   }

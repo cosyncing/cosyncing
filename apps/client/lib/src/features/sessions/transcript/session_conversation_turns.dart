@@ -10,7 +10,7 @@ import 'package:flutter/foundation.dart';
 /// actions, and telemetry continue to read the untouched message list. A turn
 /// is a display grouping only.
 ///
-/// A turn opens on each *delivered* user message. A queued optimistic prompt
+/// A turn opens on a delivered new prompt. A queued optimistic prompt
 /// stays a visible user row inside the current turn but never opens one, so a
 /// prompt typed while a turn is still running cannot steal that turn's output.
 /// `status` and `run-summary` frames leave Chat here — status keeps driving the
@@ -366,7 +366,7 @@ List<ConversationTurn> buildConversationTurns({
           }
         }
         continue;
-      case AgentMessageType.userMessage when !message.userMessageQueued:
+      case AgentMessageType.userMessage when message.userMessageOpensTurn:
         current = openTurn(userMessage: message);
       case AgentMessageType.event when message.peerMessage?.turnId != null:
         if (!placedOpeners.add(message)) continue;
@@ -542,9 +542,7 @@ List<AgentMessage> _reorderDeliveredPrompts(List<AgentMessage> messages) {
   final userByTurnId = <String, String>{};
   final sourcePromptKeys = <String>{
     for (final message in messages)
-      if (message.type == AgentMessageType.userMessage &&
-          !message.userMessageQueued &&
-          message.userMessageKey != null)
+      if (message.userMessageOpensTurn && message.userMessageKey != null)
         message.userMessageKey!,
   };
   for (final message in messages) {
@@ -572,16 +570,12 @@ List<AgentMessage> _reorderDeliveredPrompts(List<AgentMessage> messages) {
     if (ownerKey == null) continue;
     final ownerIndex = result.indexWhere(
       (message) =>
-          message.type == AgentMessageType.userMessage &&
-          !message.userMessageQueued &&
-          message.userMessageKey == ownerKey,
+          message.userMessageOpensTurn && message.userMessageKey == ownerKey,
     );
     if (ownerIndex < 0 || ownerIndex >= markerIndex) continue;
 
     final firstDisplacedIndex = result.indexWhere(
-      (message) =>
-          message.type == AgentMessageType.userMessage &&
-          !message.userMessageQueued,
+      (message) => message.userMessageOpensTurn,
       ownerIndex + 1,
     );
     if (firstDisplacedIndex < 0 || firstDisplacedIndex >= markerIndex) continue;
@@ -601,7 +595,7 @@ List<AgentMessage> _reorderDeliveredPrompts(List<AgentMessage> messages) {
   final presentAssistantKeys = <String>{};
   for (final message in result) {
     switch (message.type) {
-      case AgentMessageType.userMessage when !message.userMessageQueued:
+      case AgentMessageType.userMessage when message.userMessageOpensTurn:
         final key = message.userMessageKey;
         if (key != null) {
           presentPromptKeys.add(key);
@@ -655,8 +649,7 @@ List<AgentMessage> _reorderDeliveredPrompts(List<AgentMessage> messages) {
   }
   for (var i = 0; i < result.length; i++) {
     final prompt = result[i];
-    if (prompt.type != AgentMessageType.userMessage ||
-        prompt.userMessageQueued) {
+    if (!prompt.userMessageOpensTurn) {
       continue;
     }
     final promptKey = prompt.userMessageKey;

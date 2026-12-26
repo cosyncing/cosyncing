@@ -1273,6 +1273,10 @@ export type AgentMessage =
        *  "queued" badge). A later user-message with the SAME key and no queued flag means the agent
        *  actually received it — clients clear the queued styling in place. */
       queued?: boolean;
+      /** Native identity of a message delivered inside a running turn. Its key may also
+       * identify a provisional queue row. Replace that row at the delivery position
+       * and keep the original turn open. */
+      steeringId?: string;
       /** Stable id for the native/user turn this message starts or belongs to. */
       turnId?: string;
       /** Authoritative user send time, ms since Unix epoch. Prefer the native transcript timestamp. */
@@ -1527,6 +1531,8 @@ export interface PeerMessagePayload {
 
 /** Payload carried by a {@link STEERING_MESSAGE_EVENT} event. */
 export interface SteeringMessagePayload {
+  /** App send bound to this exact row by the terminal's append receipt. */
+  clientKey?: string;
   /** What the user sent. */
   text: string;
   /** Who inserted it, named for the reader. */
