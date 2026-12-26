@@ -2,7 +2,9 @@ import 'package:broker_contract/broker_contract.dart';
 // The canonical registry import exceeds the style line width; keep the stable
 // package path for boundary-safe package import resolution.
 // ignore: lines_longer_than_80_chars
+import 'package:cosyncing_client/src/features/sessions/transcript/tool_answer.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_presentation.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/tool_row_presentation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 AgentMessage _call(Map<String, dynamic> raw) => AgentMessage(
@@ -623,26 +625,41 @@ void main() {
     });
   });
 
-  group('collapsed summary', () {
-    test('a command summary carries the command and cwd, no body', () {
-      final summary = resolveToolSummary(
-        result: _result({
-          'semantic': {
-            'kind': 'command',
-            'command': 'make test',
-            'cwd': '/repo',
-            'state': 'failed',
-            'stdout': {'text': 'x' * 100000},
-          },
-        }),
-      )!;
-      expect(summary.family, ToolPresentationFamily.command);
-      expect(summary.primary, 'make test');
-      expect(summary.secondary, '/repo');
+  group('collapsed row', () {
+    test('a command says what it is for, over the command itself', () {
+      final result = _result({
+        'semantic': {
+          'kind': 'command',
+          'command': '/bin/bash -lc "cd /repo && make test"',
+          'cwd': '/repo',
+          'state': 'failed',
+          'stdout': {'text': 'x' * 100000},
+        },
+      });
+      final plain = resolveToolRow(result: result);
+      expect(plain.kind, ToolRowKind.command);
+      expect(plain.outcome, ToolRowOutcome.failed);
+      expect(plain.words, 'make test');
+      expect(plain.detail, isNull);
+
+      // The adapter's title, or the argument the agent described it in.
+      for (final described in [
+        resolveToolRow(
+          call: _call({
+            'args': {'command': 'make test', 'description': 'Run the tests'},
+          }),
+          result: result,
+        ),
+        resolveToolRow(call: _call({'title': 'Run the tests'}), result: result),
+      ]) {
+        expect(described.words, 'Run the tests');
+        expect(described.detail, 'make test');
+        expect(described.detailIsCode, isTrue);
+      }
     });
 
-    test('a search summary carries query, scope, and authoritative counts', () {
-      final summary = resolveToolSummary(
+    test('a search row carries query, scope, and counts', () {
+      final counted = resolveToolRow(
         result: _result({
           'semantic': {
             'kind': 'search',
@@ -652,15 +669,15 @@ void main() {
             'fileCount': 3,
           },
         }),
-      )!;
-      expect(summary.primary, 'TODO');
-      expect(summary.secondary, 'lib/');
-      expect(summary.matchCount, 12);
-      expect(summary.fileCount, 3);
-    });
+      );
+      expect(counted.kind, ToolRowKind.search);
+      expect(counted.subject, 'TODO');
+      expect(counted.detail, 'lib/');
+      expect(counted.matchCount, 12);
+      expect(counted.fileCount, 3);
 
-    test('a search without an authoritative file count uses its groups', () {
-      final summary = resolveToolSummary(
+      // Without a count from the source, its groups are the files.
+      final grouped = resolveToolRow(
         result: _result({
           'semantic': {
             'kind': 'search',
@@ -671,27 +688,42 @@ void main() {
             ],
           },
         }),
-      )!;
-      expect(summary.fileCount, 2);
-      expect(summary.matchCount, isNull);
+      );
+      expect(grouped.fileCount, 2);
+      expect(grouped.matchCount, isNull);
     });
 
-    test('a file-read summary is the path', () {
-      final summary = resolveToolSummary(
+    test('a file row carries the name and its folder', () {
+      final read = resolveToolRow(
         result: _result({
           'semantic': {
             'kind': 'file-read',
-            'path': 'lib/main.dart',
+            'path': '/work/app/lib/src/main.dart',
             'preview': 'void main() {}',
           },
         }),
-      )!;
-      expect(summary.family, ToolPresentationFamily.fileRead);
-      expect(summary.primary, 'lib/main.dart');
+      );
+      expect(read.kind, ToolRowKind.read);
+      expect(read.subject, 'main.dart');
+      expect(read.detail, '…/work/app/lib/src');
+
+      final edited = resolveToolRow(
+        result: _result({
+          'toolClass': 'edit',
+          'fileChanges': [
+            {'path': 'lib/new.dart', 'operation': 'create', 'diff': '+a'},
+          ],
+          'additions': 1,
+        }),
+      );
+      expect(edited.kind, ToolRowKind.edit);
+      expect(edited.editAction, ToolEditAction.created);
+      expect(edited.subject, 'new.dart');
+      expect(edited.additions, 1);
     });
 
-    test('a web summary prefers the query and adds the domain', () {
-      final summary = resolveToolSummary(
+    test('a web row carries the query, or the site it opened', () {
+      final searched = resolveToolRow(
         result: _result({
           'semantic': {
             'kind': 'web',
@@ -701,28 +733,65 @@ void main() {
             ],
           },
         }),
-      )!;
-      expect(summary.primary, 'dart isolates');
-      expect(summary.secondary, 'example.com');
-      expect(summary.resultCount, 1);
-    });
+      );
+      expect(searched.subject, 'dart isolates');
+      expect(searched.detail, isNull);
+      expect(searched.resultCount, 1);
 
-    test('a fetch with no query summarizes as its domain', () {
-      final summary = resolveToolSummary(
+      final opened = resolveToolRow(
         result: _result({
           'semantic': {'kind': 'web', 'url': 'https://docs.example.com/page'},
         }),
-      )!;
-      expect(summary.primary, 'docs.example.com');
+      );
+      expect(opened.subject, 'docs.example.com');
+      expect(opened.detail, 'https://docs.example.com/page');
     });
 
-    test('a row with no semantic resolves to no summary', () {
-      expect(
-        resolveToolSummary(
-          result: _result({'toolClass': 'execute', 'title': 'make test'}),
-        ),
-        isNull,
+    test('a call without a semantic is named from its own fields', () {
+      final titled = resolveToolRow(
+        result: _result({'toolClass': 'execute', 'title': 'make test'}),
       );
+      expect(titled.kind, ToolRowKind.command);
+      expect(titled.words, 'make test');
+
+      final other = resolveToolRow(
+        call: _call({
+          'toolName': 'mcp__tracker__search_issues',
+          'toolClass': 'other',
+          'args': {'limit': 5, 'query': 'cart total rounding'},
+        }),
+      );
+      expect(other.kind, ToolRowKind.other);
+      expect(other.words, 'Search issues: cart total rounding');
+      expect(other.detail, 'tracker');
+
+      // A lookup is told by the names of its arguments, never by its tool's.
+      ToolRowPresentation lookup(Map<String, Object?> args) => resolveToolRow(
+        call: _call({'toolName': 'x', 'toolClass': 'lookup', 'args': args}),
+      );
+      final file = lookup({'file_path': '/repo/a.ts'});
+      expect((file.kind, file.subject), (ToolRowKind.read, 'a.ts'));
+      final query = lookup({'pattern': 'round', 'path': 'src'});
+      expect((query.kind, query.subject), (ToolRowKind.search, 'round'));
+      final page = lookup({'url': 'https://example.com/a'});
+      expect((page.kind, page.subject), (ToolRowKind.web, 'example.com'));
+    });
+
+    test('an answer keeps the shape it came in', () {
+      ToolAnswer? answer(Object? payload) =>
+          buildToolAnswer(payload, hidden: 'hidden');
+      final table = answer(
+        '{"issues":[{"id":"A-1","token":"s3cret"},{"id":"A-2"}]}',
+      );
+      expect((table! as ToolAnswerTable).columns, ['id', 'token']);
+      expect((table as ToolAnswerTable).rows, [
+        ['A-1', 'hidden'],
+        ['A-2', 'hidden'],
+      ]);
+      final json = answer('{"a":{"b":[1,2]},"password":"s3cret"}');
+      expect((json! as ToolAnswerJson).source, isNot(contains('s3cret')));
+      expect(answer('Two issues match.'), isA<ToolAnswerText>());
+      expect(answer(const <Object?>[]), isNull);
     });
   });
 

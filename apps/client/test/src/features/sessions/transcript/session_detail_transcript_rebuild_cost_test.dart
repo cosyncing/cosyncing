@@ -138,8 +138,7 @@ void main() {
     );
     for (final row in [
       '_ConversationUserBubble',
-      '_ToolMessageCard',
-      '_LookupToolGroup',
+      '_StepsRow',
       '_ConversationTurnFooter',
     ]) {
       expect(

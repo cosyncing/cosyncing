@@ -42,16 +42,12 @@ void main() {
                           key: const Key('transcript-box-golden'),
                           child: SelectionArea(
                             child: Builder(
-                              builder: (context) =>
-                                  kind == _GoldenBoxKind.permission ||
-                                      kind == _GoldenBoxKind.question
-                                  ? ColoredBox(
-                                      color: Theme.of(
-                                        context,
-                                      ).scaffoldBackgroundColor,
-                                      child: _buildBox(context, kind),
-                                    )
-                                  : _buildBox(context, kind),
+                              builder: (context) => ColoredBox(
+                                color: Theme.of(
+                                  context,
+                                ).scaffoldBackgroundColor,
+                                child: _buildBox(context, kind),
+                              ),
                             ),
                           ),
                         ),
@@ -206,12 +202,12 @@ Widget _buildBox(BuildContext context, _GoldenBoxKind kind) {
           'name': 'report.md',
           'size': 1240,
           'artifactKey': 'report',
+          'proactive': true,
         },
       ),
-      fileArtifactAction: TextButton.icon(
+      fileArtifactAction: IconButton(
         onPressed: () {},
-        icon: const Icon(Icons.download_outlined, size: 14),
-        label: Text(l10n.download),
+        icon: const Icon(Icons.download_outlined, size: 16),
       ),
     ),
   };

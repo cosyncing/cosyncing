@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:broker_contract/broker_contract.dart';
@@ -29,6 +28,15 @@ void main() {
     for (final fixture in _renderedFixtures) {
       testWidgets('renders ${fixture.caseName} payload fields', (tester) async {
         await _pumpRenderer(tester, fixture.message);
+        // A row says the rest once it is open.
+        final closed = find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics && widget.properties.expanded == false,
+        );
+        if (closed.evaluate().isNotEmpty) {
+          await tester.tap(closed.first);
+          await tester.pumpAndSettle();
+        }
 
         for (final expectedText in fixture.expectedText) {
           expect(find.textContaining(expectedText), findsAtLeastNWidgets(1));
@@ -313,7 +321,7 @@ void main() {
       });
     }
 
-    testWidgets('renders token counts as a slim caption, not a card', (
+    testWidgets('renders token counts as a quiet row, not a card', (
       tester,
     ) async {
       await _pumpRenderer(
@@ -332,7 +340,7 @@ void main() {
       expect(find.text('Token count'), findsNothing);
     });
 
-    testWidgets('renders status events as a slim caption, not a card', (
+    testWidgets('renders status events as a quiet row, not a card', (
       tester,
     ) async {
       await _pumpRenderer(
@@ -390,7 +398,6 @@ void main() {
               : kAppPalette.dark;
           expect(text.style?.color, tokens.textSecondary);
           expect(find.byType(Card), findsNothing);
-          expect(find.byType(Icon), findsNothing);
         }
       },
     );
@@ -494,10 +501,10 @@ void main() {
         });
 
         await _pumpRendererAtWidth(tester, message, width: 699);
-        expect(find.byKey(const ValueKey('tool-detail-args')), findsNothing);
+        expect(find.byKey(const ValueKey('tool-fallback-input')), findsNothing);
 
         await _pumpRendererAtWidth(tester, message, width: 700);
-        expect(find.byKey(const ValueKey('tool-detail-args')), findsNothing);
+        expect(find.byKey(const ValueKey('tool-fallback-input')), findsNothing);
       });
 
       testWidgets('Tier-1 and missing classes start collapsed but expand', (
@@ -515,12 +522,15 @@ void main() {
           width: 900,
           mode: ToolDisplayMode.tier1Only,
         );
-        expect(find.byKey(const ValueKey('tool-detail-args')), findsNothing);
+        expect(find.byKey(const ValueKey('tool-fallback-input')), findsNothing);
         await tester.tap(
           find.byKey(const ValueKey('tool-execute-tier1-details')),
         );
         await tester.pump();
-        expect(find.byKey(const ValueKey('tool-detail-args')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('tool-fallback-input')),
+          findsOneWidget,
+        );
 
         final missingClass = AgentMessage.fromJson({
           'type': 'tool-call',
@@ -528,7 +538,7 @@ void main() {
           'args': {'path': 'README.md'},
         });
         await _pumpRendererAtWidth(tester, missingClass, width: 900);
-        expect(find.byKey(const ValueKey('tool-detail-args')), findsNothing);
+        expect(find.byKey(const ValueKey('tool-fallback-input')), findsNothing);
       });
 
       testWidgets('lookup stays collapsed on wide layouts', (tester) async {
@@ -541,49 +551,60 @@ void main() {
 
         await _pumpRendererAtWidth(tester, lookup, width: 1200);
 
-        expect(find.byKey(const ValueKey('tool-detail-args')), findsNothing);
+        expect(find.byKey(const ValueKey('tool-fallback-input')), findsNothing);
       });
 
-      testWidgets('lookup group keeps each child timestamp', (tester) async {
-        AgentMessage lookup(String id, DateTime timestamp) =>
-            AgentMessage.fromJson({
-              'type': 'tool-call',
-              'callId': id,
-              'toolClass': 'lookup',
-              'timestamp': timestamp.millisecondsSinceEpoch,
-              'args': {'path': '$id.md'},
-            });
-        final first = lookup('lookup-a', DateTime(2026, 7, 18, 10, 15));
-        final second = lookup('lookup-b', DateTime(2026, 7, 18, 10, 16));
-        final group = LookupGroupTranscriptDisplayEntry(
-          tools: [
+      testWidgets('folded calls are one line, and each keeps its own time', (
+        tester,
+      ) async {
+        ToolTranscriptDisplayEntry read(String id, DateTime timestamp) =>
             ToolTranscriptDisplayEntry(
-              call: first,
+              call: AgentMessage.fromJson({
+                'type': 'tool-call',
+                'callId': id,
+                'toolClass': 'lookup',
+                'timestamp': timestamp.millisecondsSinceEpoch,
+                'args': {'path': '$id.md'},
+              }),
               result: null,
               sourceIndices: const [0],
-            ),
-            ToolTranscriptDisplayEntry(
-              call: second,
-              result: null,
-              sourceIndices: const [1],
-            ),
+            );
+        final steps = StepsTranscriptDisplayEntry(
+          steps: [
+            read('a', DateTime(2026, 7, 18, 10, 15)),
+            read('b', DateTime(2026, 7, 18, 10, 16)),
           ],
         );
+        var toggles = 0;
 
         await tester.pumpWidget(
           MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
-            // An expanded lookup row renders token-consuming surfaces, so the
-            // theme extension must be attached (design/README.md).
             theme: buildAppTheme(kAppPalette.light, Brightness.light),
             home: Scaffold(
               body: SingleChildScrollView(
                 child: Builder(
-                  builder: (context) => buildLookupGroupRenderer(
-                    context,
-                    group,
-                    toolsExpanded: true,
+                  builder: (context) => Column(
+                    children: [
+                      buildStepsRenderer(
+                        context,
+                        steps,
+                        open: true,
+                        onToggle: () => toggles++,
+                      ),
+                      for (final tool in steps.tools)
+                        TranscriptMessageMetadataScope(
+                          timestamp: tool.call!.raw['timestamp'] as int,
+                          child: Builder(
+                            builder: (context) => buildToolTranscriptRenderer(
+                              context,
+                              tool,
+                              toolsExpanded: true,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -592,11 +613,15 @@ void main() {
         );
         await tester.pump();
 
+        expect(find.text('Read 2 files'), findsOneWidget);
+        expect(find.text('Read a.md'), findsOneWidget);
         expect(find.text('10:15'), findsOneWidget);
         expect(find.text('10:16'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('transcript-steps-toggle')));
+        expect(toggles, 1);
       });
 
-      testWidgets('shows only finite authoritative duration metadata', (
+      testWidgets('shows how long a call took, when that was long', (
         tester,
       ) async {
         final timed = AgentMessage.fromJson({
@@ -604,20 +629,25 @@ void main() {
           'callId': 'timed-1',
           'toolClass': 'execute',
           'result': 'ok',
-          'durationMs': 1540,
+          'durationMs': 4200,
         });
         await _pumpRendererAtWidth(tester, timed, width: 700);
-        expect(find.byKey(const Key('tool-duration-chip')), findsOneWidget);
-        expect(find.text('1.5s'), findsOneWidget);
+        expect(find.byKey(const Key('tool-row-fact')), findsOneWidget);
+        expect(find.text('4.2s'), findsOneWidget);
 
-        final untimed = AgentMessage.fromJson({
+        // A quick call says so only once it is open.
+        final quick = AgentMessage.fromJson({
           'type': 'tool-result',
-          'callId': 'untimed-1',
+          'callId': 'quick-1',
           'toolClass': 'execute',
           'result': 'ok',
+          'durationMs': 1540,
         });
-        await _pumpRendererAtWidth(tester, untimed, width: 700);
-        expect(find.byKey(const Key('tool-duration-chip')), findsNothing);
+        await _pumpRendererAtWidth(tester, quick, width: 700);
+        expect(find.byKey(const Key('tool-row-fact')), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('tool-quick-1-details')));
+        await tester.pump();
+        expect(find.text('1.5s'), findsOneWidget);
       });
 
       group('message bodies are not duplicated by payload rows', () {
@@ -778,25 +808,6 @@ void main() {
 
         expect(find.byType(SelectableText), findsNothing);
       });
-
-      test('preview obeys both caps and preserves the requested edge', () {
-        final output = List.generate(
-          60,
-          (index) => 'line-$index ${List<String>.filled(80, '界').join()}',
-        ).join('\n');
-
-        final tail = buildToolTextPreview(output, keepTail: true);
-        final head = buildToolTextPreview(output, keepTail: false);
-
-        expect(tail.text.split('\n'), hasLength(lessThanOrEqualTo(40)));
-        expect(utf8.encode(tail.text), hasLength(lessThanOrEqualTo(4096)));
-        expect(tail.text, contains('line-59'));
-        expect(tail.text, isNot(contains('line-0 ')));
-        expect(head.text, contains('line-0 '));
-        expect(head.text, isNot(contains('line-59')));
-        expect(tail.isTruncated, isTrue);
-        expect(head.isTruncated, isTrue);
-      });
     });
 
     test('does not branch on tool names in renderer source', () {
@@ -844,19 +855,19 @@ void main() {
 
       testWidgets('renders for a file the agent sent', (tester) async {
         await _pumpRenderer(tester, artifact(proactive: true));
-        expect(find.text('Sent to you'), findsOneWidget);
+        expect(find.textContaining('Sent to you'), findsOneWidget);
         expect(find.text('report.pdf'), findsOneWidget);
       });
 
       testWidgets('is absent when the field is missing', (tester) async {
         await _pumpRenderer(tester, artifact());
-        expect(find.text('Sent to you'), findsNothing);
+        expect(find.textContaining('Sent to you'), findsNothing);
         expect(find.text('report.pdf'), findsOneWidget);
       });
 
       testWidgets('is absent when the field is false', (tester) async {
         await _pumpRenderer(tester, artifact(proactive: false));
-        expect(find.text('Sent to you'), findsNothing);
+        expect(find.textContaining('Sent to you'), findsNothing);
       });
 
       testWidgets('is absent on a user attachment', (tester) async {
@@ -864,7 +875,7 @@ void main() {
           tester,
           artifact(proactive: true, userMessageKey: 'user-1'),
         );
-        expect(find.text('Sent to you'), findsNothing);
+        expect(find.textContaining('Sent to you'), findsNothing);
       });
     });
 
@@ -900,20 +911,17 @@ void main() {
           ),
         );
 
-        final align = tester.widget<Align>(
-          find
-              .ancestor(
-                of: find.byType(FractionallySizedBox),
-                matching: find.byType(Align),
-              )
-              .first,
+        final surface = find.byWidgetPredicate(
+          (widget) =>
+              widget is Container &&
+              switch (widget.decoration) {
+                BoxDecoration(:final color) =>
+                  color == kAppPalette.light.surface2,
+                _ => false,
+              },
         );
-        expect(align.alignment, Alignment.centerRight);
-        final theme = Theme.of(tester.element(find.byType(Card)));
-        expect(
-          tester.widget<Card>(find.byType(Card)).color,
-          theme.colorScheme.primaryContainer.withValues(alpha: 0.75),
-        );
+        expect(tester.getTopRight(surface).dx, 800);
+        expect(find.byKey(const Key('transcript-file-row')), findsNothing);
       });
 
       testWidgets('an unlinked artifact still renders as an agent row', (
@@ -928,20 +936,10 @@ void main() {
           ),
         );
 
-        final align = tester.widget<Align>(
-          find
-              .ancestor(
-                of: find.byType(FractionallySizedBox),
-                matching: find.byType(Align),
-              )
-              .first,
-        );
-        expect(align.alignment, Alignment.centerLeft);
-        final theme = Theme.of(tester.element(find.byType(Card)));
-        expect(
-          tester.widget<Card>(find.byType(Card)).color,
-          theme.colorScheme.surfaceContainerHighest,
-        );
+        final row = find.byKey(const Key('transcript-file-row'));
+        expect(row, findsOneWidget);
+        expect(tester.getTopLeft(row).dx, 0);
+        expect(find.byType(Card), findsNothing);
       });
     });
 
@@ -1131,14 +1129,14 @@ void main() {
 
       const toggle = Key('transcript-steering-toggle');
 
-      testWidgets('is labelled and collapsed', (tester) async {
-        await _pumpRenderer(tester, steered());
+      testWidgets('is labelled and shows how the message starts', (
+        tester,
+      ) async {
+        await _pumpRenderer(tester, steered(text: 'use staging\nnot prod'));
 
         expect(find.text('Sent from the app mid-turn'), findsOneWidget);
-        expect(
-          find.textContaining('use the staging database'),
-          findsNothing,
-        );
+        expect(find.text('use staging'), findsOneWidget);
+        expect(find.textContaining('not prod'), findsNothing);
       });
 
       testWidgets('opens to the message and the route it came by', (
@@ -1153,10 +1151,7 @@ void main() {
 
         await tester.tap(find.byKey(toggle));
         await tester.pumpAndSettle();
-        expect(
-          find.textContaining('use the staging database'),
-          findsNothing,
-        );
+        expect(find.text('cosyncing-claude'), findsNothing);
       });
 
       testWidgets('is not presented as a message typed at the terminal', (
@@ -1170,8 +1165,7 @@ void main() {
           find.byKey(const Key('transcript-steering-toggle')),
           findsOneWidget,
         );
-        final align = tester.widget<Align>(find.byType(Align).first);
-        expect(align.alignment, Alignment.centerLeft);
+        expect(tester.getTopLeft(find.byKey(toggle)).dx, 0);
       });
 
       testWidgets('an empty steer falls back to the generic event card', (
@@ -1291,9 +1285,9 @@ List<_TypedMessageFixture> get _renderedFixtures => const [
     caseName: 'tool call',
     message: AgentMessage(
       type: AgentMessageType.toolCall,
-      raw: {'type': 'tool-call', 'name': 'search-files'},
+      raw: {'type': 'tool-call', 'toolName': 'search-files'},
     ),
-    expectedText: ['search-files'],
+    expectedText: ['Search files'],
   ),
   _TypedMessageFixture(
     caseName: 'tool result',

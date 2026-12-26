@@ -730,7 +730,7 @@ void main() {
         );
         await tester.tap(toolDetails);
         await tester.pumpAndSettle();
-        expect(richTextFinder('query: history anchor'), findsOneWidget);
+        expect(richTextFinder('Query'), findsOneWidget);
 
         final anchorBefore = _findInViewportTop(tester, questionOption);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
@@ -818,7 +818,7 @@ void main() {
           tester.widget<FilterChip>(questionOption).selected,
           isTrue,
         );
-        expect(richTextFinder('query: history anchor'), findsOneWidget);
+        expect(richTextFinder('Query'), findsOneWidget);
 
         final state = container.read(
           sessionDetailControllerProvider(
@@ -875,7 +875,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('tool-stable-call-details')));
       await tester.pumpAndSettle();
-      expect(richTextFinder('query: docs'), findsOneWidget);
+      expect(richTextFinder('Query'), findsOneWidget);
 
       connection.emitEvent(
         const MessageWireEvent(
@@ -898,7 +898,7 @@ void main() {
         find.byKey(const Key('tool-stable-call-details')),
         findsOneWidget,
       );
-      expect(richTextFinder('query: docs'), findsOneWidget);
+      expect(richTextFinder('Query'), findsOneWidget);
       expect(richTextFinder('two matches'), findsOneWidget);
     });
   });

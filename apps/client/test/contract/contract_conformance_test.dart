@@ -198,7 +198,7 @@ void main() {
     for (final pattern in <RegExp>[
       RegExp(
         r"type\s+ToolDisplayClass\s*=\s*'execute'\s*\|\s*'edit'"
-        r"\s*\|\s*'lookup'\s*\|\s*'message'\s*\|\s*'other'",
+        r"\s*\|\s*'lookup'\s*\|\s*'message'\s*\|\s*'script'\s*\|\s*'other'",
       ),
       RegExp(r'toolClass\?:\s*ToolDisplayClass'),
       RegExp(r'durationMs\?:\s*number'),

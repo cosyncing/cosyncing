@@ -74,6 +74,12 @@ Finder get _waitingInTerminal =>
 Finder get _outcome =>
     find.byKey(const Key('session-detail-question-outcome-$_id'));
 
+/// An answered question is a row, which opens to its card.
+Future<void> _openSettled(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('transcript-request-toggle')));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   final l10n = lookupAppLocalizations(const Locale('en'));
 
@@ -177,6 +183,7 @@ void main() {
 
       connection.emitEvent(const MessageWireEvent(seq: 3, message: _answered));
       await tester.pumpAndSettle();
+      await _openSettled(tester);
       expect(
         find.descendant(
           of: _outcome,
@@ -246,6 +253,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await _openSettled(tester);
       expect(
         find.descendant(
           of: _outcome,

@@ -85,9 +85,12 @@ void main() {
         );
         expect(download, findsOneWidget);
         expect(
-          find.ancestor(of: download, matching: find.byType(Card)),
+          find.ancestor(
+            of: download,
+            matching: find.byKey(const Key('transcript-file-row')),
+          ),
           findsOneWidget,
-          reason: 'Download belongs to the file-artifact card action region',
+          reason: 'Download belongs to the row of its file',
         );
         expect(find.text('View in Files'), findsNothing);
         expect(tester.takeException(), isNull);
@@ -118,10 +121,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final artifactCard = find.widgetWithText(Card, 'legacy-report.txt');
-      expect(artifactCard, findsOneWidget);
+      final artifactRow = find.byKey(const Key('transcript-file-row'));
+      expect(artifactRow, findsOneWidget);
+      expect(find.text('legacy-report.txt'), findsOneWidget);
       expect(
-        find.descendant(of: artifactCard, matching: find.text('Download')),
+        find.descendant(of: artifactRow, matching: find.byType(IconButton)),
         findsNothing,
       );
       expect(find.text('View in Files'), findsNothing);
@@ -504,7 +508,7 @@ void main() {
     });
 
     testWidgets(
-      'Chat artifact card exposes Download and saves exact reference',
+      'Chat file row exposes Download and saves exact reference',
       (tester) async {
         final fileService = FakeSessionArtifactFileService()
           ..mockCachedFile = const SessionArtifactCachedFile(
@@ -546,15 +550,9 @@ void main() {
         const actionKey = Key(
           'session-detail-chat-artifact-download-chat-artifact-key',
         );
-        final action = tester.widget<TextButton>(find.byKey(actionKey));
+        final action = tester.widget<IconButton>(find.byKey(actionKey));
         expect(action.onPressed, isNotNull);
-        expect(
-          find.descendant(
-            of: find.byKey(actionKey),
-            matching: find.text('Download'),
-          ),
-          findsOneWidget,
-        );
+        expect(action.tooltip, 'Download');
 
         await tester.tap(find.byKey(actionKey));
         await tester.pumpAndSettle();
@@ -594,7 +592,7 @@ void main() {
           'session-detail-chat-artifact-download-inline.txt',
         );
         expect(
-          tester.widget<TextButton>(find.byKey(actionKey)).onPressed,
+          tester.widget<IconButton>(find.byKey(actionKey)).onPressed,
           isNotNull,
         );
         await tester.tap(find.byKey(actionKey));
@@ -652,7 +650,7 @@ void main() {
           'session-detail-chat-artifact-download-retry-artifact',
         );
         expect(
-          tester.widget<TextButton>(find.byKey(actionKey)).onPressed,
+          tester.widget<IconButton>(find.byKey(actionKey)).onPressed,
           isNotNull,
         );
         await tester.tap(find.byKey(actionKey));
@@ -704,10 +702,7 @@ void main() {
       await tester.pumpAndSettle();
 
       const actionKey = Key('session-detail-chat-artifact-download-zh.txt');
-      expect(
-        find.descendant(of: find.byKey(actionKey), matching: find.text('下载')),
-        findsOneWidget,
-      );
+      expect(tester.widget<IconButton>(find.byKey(actionKey)).tooltip, '下载');
       await tester.tap(find.byKey(actionKey));
       await tester.pumpAndSettle();
       expect(find.text('文件操作失败。请重试。'), findsOneWidget);

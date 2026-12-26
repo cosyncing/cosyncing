@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:broker_contract/broker_contract.dart';
@@ -7,7 +6,6 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
-import 'package:cosyncing_client/src/design/derived_theme.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_descriptor.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
@@ -17,9 +15,12 @@ import 'package:cosyncing_client/src/features/sessions/transcript/session_diff_b
 import 'package:cosyncing_client/src/features/sessions/transcript/session_file_link_scope.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_quote.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_transcript_display.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/tool_answer.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_display_mode.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_presentation.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/tool_row_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_file_resolution.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/transcript_steps.dart';
 import 'package:cosyncing_client/src/formatting/file_size.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -36,6 +37,7 @@ part 'transcript_code_block.dart';
 part 'transcript_file_link.dart';
 part 'transcript_markdown_body.dart';
 part 'transcript_message_widgets.dart';
+part 'transcript_row.dart';
 
 /// Render callback for one `AgentMessage`.
 typedef AgentMessageRenderer =
@@ -80,19 +82,28 @@ final Map<AgentMessageType, AgentMessageRenderer> agentMessageRendererRegistry =
 ///
 /// [requestSettled] says a request card's request is over: answered,
 /// dismissed, or withdrawn. Only the session knows that, and the card has to
-/// stop saying it is waiting.
+/// stop saying it is waiting. It becomes a row then, and [requestOutcome] is
+/// how it ended, in the reader's words.
+///
+/// [onFileArtifactTap] opens a delivered file from its row, and
+/// [fileArtifactStatus] says how an open or download of it is going.
 Widget buildAgentMessageRenderer(
   BuildContext context,
   AgentMessage message, {
   Widget? fileArtifactAction,
+  VoidCallback? onFileArtifactTap,
+  Widget? fileArtifactStatus,
   Widget? requestAction,
   bool requestSettled = false,
+  String? requestOutcome,
 }) {
   if (message.type == AgentMessageType.fileArtifact) {
     return _fileArtifactMessageRenderer(
       context,
       message,
       action: fileArtifactAction,
+      onTap: onFileArtifactTap,
+      status: fileArtifactStatus,
     );
   }
   if (message.type == AgentMessageType.permissionRequest) {
@@ -101,6 +112,7 @@ Widget buildAgentMessageRenderer(
       message,
       action: requestAction,
       settled: requestSettled,
+      outcome: requestOutcome,
     );
   }
   if (message.type == AgentMessageType.questionRequest) {
@@ -109,6 +121,7 @@ Widget buildAgentMessageRenderer(
       message,
       action: requestAction,
       settled: requestSettled,
+      outcome: requestOutcome,
     );
   }
   return (agentMessageRendererRegistry[message.type] ??
@@ -328,18 +341,13 @@ Widget buildConversationThinkingRow(
   AgentMessage message,
 ) => _ConversationThinkingRow(message: message);
 
-/// Builds one collapsed group for two or more consecutive lookups.
-Widget buildLookupGroupRenderer(
+/// Builds the one line that stands for a run of finished calls.
+///
+/// The caller owns [open] and draws the rows of the run itself, so an open run
+/// stays as cheap to scroll as any other rows.
+Widget buildStepsRenderer(
   BuildContext context,
-  LookupGroupTranscriptDisplayEntry entry, {
-  bool? toolsExpanded,
-  int? expansionRevision,
-}) {
-  return _LookupToolGroup(
-    tools: entry.tools,
-    toolsExpanded:
-        toolsExpanded ?? ToolDisplayModeScope.toolsExpandedOf(context) ?? false,
-    expansionRevision:
-        expansionRevision ?? ToolDisplayModeScope.expansionRevisionOf(context),
-  );
-}
+  StepsTranscriptDisplayEntry entry, {
+  required bool open,
+  required VoidCallback onToggle,
+}) => _StepsRow(steps: entry, open: open, onToggle: onToggle);

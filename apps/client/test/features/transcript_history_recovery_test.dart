@@ -722,12 +722,13 @@ void main() {
         1,
         reason: 'p2 was not restated: the broker no longer offers it',
       );
-      expect(answerable('p2'), isFalse);
       expect(
         app.shown('Resolved.'),
         1,
         reason: 'p3 was answered while the stream was down',
       );
+      await app.openSettledRequests();
+      expect(answerable('p2'), isFalse);
       expect(answerable('p3'), isFalse);
 
       // A flood of large rows: the card the broker still offers is pinned

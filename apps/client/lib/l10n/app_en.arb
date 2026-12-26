@@ -2864,8 +2864,160 @@
   "renderedForVisibilityOnly": "Shown for visibility only",
   "unsupportedMessageType": "Unsupported message type",
   "noSummaryAvailable": "No summary is available.",
-  "lookupsCount": "{count} lookups",
-  "@lookupsCount": {
+  "toolRowRead": "Read {name}",
+  "@toolRowRead": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRowSearch": "Search for \"{query}\"",
+  "@toolRowSearch": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRowSearchFiles": "Search files",
+  "toolRowWebSearch": "Search the web for \"{query}\"",
+  "@toolRowWebSearch": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRowWebLookup": "Search the web",
+  "toolRowOpenPage": "Open {site}",
+  "@toolRowOpenPage": {
+    "placeholders": {
+      "site": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRowEdit": "Edit {name}",
+  "@toolRowEdit": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRowEdited": "Edited {name}",
+  "@toolRowEdited": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRowCreated": "Created {name}",
+  "@toolRowCreated": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRowDeleted": "Deleted {name}",
+  "@toolRowDeleted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRowRenamed": "Renamed {name}",
+  "@toolRowRenamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRowChangedFiles": "Changed {count} files",
+  "@toolRowChangedFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolRowScript": "Run a script",
+  "stepsCommands": "ran {count, plural, =1{1 command} other{{count} commands}}",
+  "@stepsCommands": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stepsFilesRead": "read {count, plural, =1{1 file} other{{count} files}}",
+  "@stepsFilesRead": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stepsFilesEdited": "edited {count, plural, =1{1 file} other{{count} files}}",
+  "@stepsFilesEdited": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stepsSearches": "searched {count, plural, =1{once} other{{count} times}}",
+  "@stepsSearches": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stepsPages": "looked up {count, plural, =1{1 web page} other{{count} web pages}}",
+  "@stepsPages": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stepsTools": "used {count, plural, =1{1 tool} other{{count} tools}}",
+  "@stepsTools": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stepsOtherTools": "used {count, plural, =1{1 other tool} other{{count} other tools}}",
+  "@stepsOtherTools": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stepsJoin": "{first}, {rest}",
+  "@stepsJoin": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "rest": {
+        "type": "String"
+      }
+    }
+  },
+  "toolAsked": "Asked",
+  "toolAnswer": "Answer",
+  "toolAnswerCount": "Answer: {count, plural, =1{1 result} other{{count} results}}",
+  "@toolAnswerCount": {
     "placeholders": {
       "count": {
         "type": "int"
@@ -2895,14 +3047,12 @@
   },
   "toolCommandStdout": "stdout",
   "toolCommandStderr": "stderr",
-  "toolCommandCombinedOutput": "Combined output",
+  "toolCommandCombinedOutput": "Output",
   "toolCommandNoOutput": "The command produced no output.",
   "toolCommandRunningNoOutput": "No output yet.",
-  "toolCommandStateRunning": "running",
-  "toolCommandStateCompleted": "completed",
-  "toolCommandStateFailed": "failed",
-  "toolCommandStateInterrupted": "interrupted",
-  "toolCommandStateUnknown": "state unknown",
+  "toolCommandStateRunning": "Running",
+  "toolCommandStateFailed": "Failed",
+  "toolCommandStateInterrupted": "Stopped",
   "toolOutputTruncated": "Output truncated.",
   "toolOutputTruncatedLines": "Output truncated; {count} earlier lines hidden.",
   "@toolOutputTruncatedLines": {
@@ -3013,8 +3163,6 @@
   },
   "toolSearchMatchTruncated": "This match line is truncated.",
   "toolWebResultTruncated": "This result's text is truncated.",
-  "toolFallbackInput": "Input",
-  "toolFallbackOutput": "Output",
   "toolFallbackRedacted": "hidden",
   "toolFallbackRedactedSemantics": "{field}: value hidden because it may contain a secret",
   "@toolFallbackRedactedSemantics": {

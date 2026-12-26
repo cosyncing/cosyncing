@@ -49,6 +49,9 @@ abstract final class ToolPresentationBounds {
   /// Characters of the collapsed one-line title.
   static const int collapsedTitleChars = 160;
 
+  /// Characters of a command line in its opened row.
+  static const int commandChars = 8 * 1024;
+
   /// Lines rendered in a collapsed output preview.
   static const int collapsedOutputLines = 12;
 
@@ -86,7 +89,7 @@ abstract final class ToolPresentationBounds {
   static const int fallbackEntriesPerLevel = 32;
 
   /// Characters rendered per scalar in the structured fallback.
-  static const int fallbackStringChars = 200;
+  static const int fallbackStringChars = 1000;
 
   /// Total characters the whole structured fallback may render.
   static const int fallbackTotalChars = 8192;
@@ -552,120 +555,6 @@ ToolCommandState? resolveToolCommandState({
   return exitCode == 0 ? ToolCommandState.completed : ToolCommandState.failed;
 }
 
-/// A collapsed row's semantic identity: what the tool acted *on*.
-///
-/// Every field is a scalar read straight off the decoded envelope, plus at most
-/// the length of a list the decoder already bounded. Nothing here touches
-/// stdout, stderr, a preview, a snippet, or a result body, so a collapsed row
-/// costs the same whether the command printed one line or a gigabyte.
-final class ToolSummaryPresentation {
-  /// Creates a collapsed-row summary.
-  const ToolSummaryPresentation({
-    required this.family,
-    this.primary,
-    this.secondary,
-    this.matchCount,
-    this.fileCount,
-    this.resultCount,
-  });
-
-  /// Family this summary was resolved from.
-  final ToolPresentationFamily family;
-
-  /// The identifying string: command line, file path, search query, or web
-  /// query/domain. Null when the source published none.
-  final String? primary;
-
-  /// Supporting context: working directory, search scope, or fetched domain.
-  final String? secondary;
-
-  /// Authoritative match count, when the source reported one.
-  final int? matchCount;
-
-  /// Count of files carrying a match, authoritative or observed.
-  final int? fileCount;
-
-  /// Count of web results carried by this row.
-  final int? resultCount;
-
-  /// Whether anything at all was resolved.
-  bool get isEmpty =>
-      primary == null &&
-      secondary == null &&
-      matchCount == null &&
-      fileCount == null &&
-      resultCount == null;
-}
-
-/// Resolves the collapsed row's summary from the canonical semantic.
-///
-/// Returns null when there is no semantic, or when the semantic carried nothing
-/// worth summarizing — the caller then falls back to the generic canonical
-/// fields, which is what a revision-8 broker's rows use.
-ToolSummaryPresentation? resolveToolSummary({
-  AgentMessage? call,
-  AgentMessage? result,
-}) {
-  final semantic = result?.toolSemantic ?? call?.toolSemantic;
-  if (semantic == null) return null;
-  final summary = switch (semantic.kind) {
-    ToolSemanticKind.command => _commandSummary(semantic.command),
-    ToolSemanticKind.fileRead => _fileReadSummary(semantic.fileRead),
-    ToolSemanticKind.search => _searchSummary(semantic.search),
-    ToolSemanticKind.web => _webSummary(semantic.web),
-    ToolSemanticKind.unknown => null,
-  };
-  if (summary == null || summary.isEmpty) return null;
-  return summary;
-}
-
-ToolSummaryPresentation? _commandSummary(ToolCommandSemantic? semantic) {
-  if (semantic == null) return null;
-  return ToolSummaryPresentation(
-    family: ToolPresentationFamily.command,
-    primary: _clipTitle(semantic.command),
-    secondary: semantic.cwd == null ? null : _clipTitle(semantic.cwd!),
-  );
-}
-
-ToolSummaryPresentation? _fileReadSummary(ToolFileReadSemantic? semantic) {
-  if (semantic == null) return null;
-  return ToolSummaryPresentation(
-    family: ToolPresentationFamily.fileRead,
-    primary: _clipTitle(semantic.path),
-  );
-}
-
-ToolSummaryPresentation? _searchSummary(ToolSearchSemantic? semantic) {
-  if (semantic == null) return null;
-  // `groups.length` is bounded by the decoder, so this stays constant work.
-  final observedFiles = semantic.groups.isEmpty ? null : semantic.groups.length;
-  return ToolSummaryPresentation(
-    family: ToolPresentationFamily.search,
-    primary: semantic.query == null ? null : _clipTitle(semantic.query!),
-    secondary: semantic.scope == null ? null : _clipTitle(semantic.scope!),
-    matchCount: semantic.matchCount,
-    fileCount: semantic.fileCount ?? observedFiles,
-  );
-}
-
-ToolSummaryPresentation? _webSummary(ToolWebSemantic? semantic) {
-  if (semantic == null) return null;
-  final url = semantic.url;
-  final firstResult = semantic.results.isEmpty ? null : semantic.results.first;
-  final domain = url != null
-      ? toolWebDomain(url)
-      : firstResult == null
-      ? null
-      : toolWebDomain(firstResult.url);
-  return ToolSummaryPresentation(
-    family: ToolPresentationFamily.web,
-    primary: semantic.query == null ? domain : _clipTitle(semantic.query!),
-    secondary: semantic.query == null ? null : domain,
-    resultCount: semantic.results.isEmpty ? null : semantic.results.length,
-  );
-}
-
 /// Builds the bounded command presentation for one tool row.
 ///
 /// When the broker published no semantic (revision 8), the command line falls
@@ -690,7 +579,7 @@ ToolCommandPresentation? buildToolCommandPresentation({
     final stderr = semantic.stderr;
     final separated = stdout != null || stderr != null;
     return ToolCommandPresentation(
-      command: _clipTitle(semantic.command),
+      command: _commandLine(semantic.command),
       cwd: semantic.cwd,
       state: semantic.state,
       exitCode: exitCode,
@@ -726,7 +615,7 @@ ToolCommandPresentation? buildToolCommandPresentation({
       _stringOrNull(result?.raw['title']) ?? _stringOrNull(call?.raw['title']);
   if (command == null) return null;
   return ToolCommandPresentation(
-    command: _clipTitle(command),
+    command: _commandLine(command),
     state: result == null
         ? ToolCommandState.running
         : exitCode == null
@@ -908,12 +797,55 @@ String? _stringOrNull(Object? value) {
   return trimmed.isEmpty ? null : trimmed;
 }
 
-String _clipTitle(String value) {
-  final sanitized = sanitizeControlSequences(value);
-  const limit = ToolPresentationBounds.collapsedTitleChars;
-  return sanitized.length <= limit
-      ? sanitized
-      : '${sanitized.substring(0, limit)}…';
+/// The whole command as it ran, without the shell it was handed to.
+String _commandLine(String value) => boundToolBody(
+  unwrapShellCommand(value),
+  keepTail: false,
+  maxLines: ToolPresentationBounds.expandedOutputLines,
+  maxChars: ToolPresentationBounds.commandChars,
+).text;
+
+final RegExp _shellCall = RegExp(r'(?:\S*/)?(?:ba|z|da)?sh\s+-l?c\s+');
+
+/// The command inside `bash -lc '…'`, or [command] when it is not one.
+///
+/// Reads one quoted shell word. A command with further words after it is
+/// returned as it is; one cut off inside its quotes gives what is there.
+String unwrapShellCommand(String command) {
+  final lead = _shellCall.matchAsPrefix(command);
+  if (lead == null) return command;
+  final word = StringBuffer();
+  var index = lead.end;
+  while (index < command.length) {
+    final unit = command[index];
+    if (unit == "'") {
+      final close = command.indexOf("'", index + 1);
+      final end = close < 0 ? command.length : close;
+      word.write(command.substring(index + 1, end));
+      index = end + 1;
+    } else if (unit == '"') {
+      index += 1;
+      while (index < command.length && command[index] != '"') {
+        final escaped =
+            command[index] == r'\' &&
+            index + 1 < command.length &&
+            r'\"$`'.contains(command[index + 1]);
+        word.write(command[escaped ? index + 1 : index]);
+        index += escaped ? 2 : 1;
+      }
+      index += 1;
+    } else if (unit == r'\' && index + 1 < command.length) {
+      word.write(command[index + 1]);
+      index += 2;
+    } else if (unit.trim().isEmpty) {
+      return command;
+    } else {
+      word.write(unit);
+      index += 1;
+    }
+  }
+  final inner = word.toString().trim();
+  return inner.isEmpty ? command : inner;
 }
 
 /// The canonical result body as text, never stringifying a structured payload.
@@ -1148,7 +1080,7 @@ _FallbackScalar _fallbackScalar(Object? value) {
     // A non-JSON object still has to render as something bounded.
     return _clipScalar(value.toString());
   }
-  if (_looksBinary(value)) {
+  if (looksBinaryToolText(value)) {
     return _FallbackScalar(
       _binaryMarker(utf8.encode(value).length),
       truncated: true,
@@ -1173,7 +1105,7 @@ String _binaryMarker(int bytes) => '<binary $bytes B>';
 ///
 /// Sampling is bounded to the first 256 code units, so this costs the same for
 /// a 1 KiB payload and a 10 MiB one.
-bool _looksBinary(String value) {
+bool looksBinaryToolText(String value) {
   if (value.isEmpty) return false;
   final sample = value.length < 256 ? value.length : 256;
   var control = 0;

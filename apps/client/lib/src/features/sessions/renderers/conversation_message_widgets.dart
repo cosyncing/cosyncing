@@ -297,87 +297,91 @@ class _ConversationModelOutput extends StatelessWidget {
 }
 
 /// Quiet expandable thinking row for a conversation turn.
-class _ConversationThinkingRow extends StatefulWidget {
+class _ConversationThinkingRow extends StatelessWidget {
   const _ConversationThinkingRow({required this.message});
 
   final AgentMessage message;
 
   @override
-  State<_ConversationThinkingRow> createState() =>
-      _ConversationThinkingRowState();
-}
-
-class _ConversationThinkingRowState extends State<_ConversationThinkingRow> {
-  bool _expanded = false;
-
-  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
     final content =
         _firstPayloadValue(
-          message: widget.message,
+          message: message,
           preferredKeys: const ['content', 'thought', 'text', 'status'],
         ) ??
         '';
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InkWell(
-            key: const Key('conversation-thinking-toggle'),
-            borderRadius: BorderRadius.circular(context.tokens.radiusMd),
-            onTap: () => setState(() => _expanded = !_expanded),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.psychology_outlined,
-                    size: 16,
-                    color: theme.colorScheme.onSurfaceVariant,
+    return _DisclosureRow(
+      icon: Icons.psychology_outlined,
+      title: AppLocalizations.of(context).sessionTurnThinkingLabel,
+      tone: _TranscriptRowTone.quiet,
+      tapKey: const Key('conversation-thinking-toggle'),
+      body: content.trim().isEmpty
+          ? null
+          : (context) => _QuietBody(
+              children: [
+                _MarkdownBody(source: content),
+                if (message.bodyTruncated)
+                  const _BodyTruncatedNote(
+                    key: Key('thinking-body-truncated'),
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    l10n.sessionTurnThinkingLabel,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    _expanded ? Icons.expand_less : Icons.expand_more,
-                    size: 18,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ],
-              ),
+              ],
             ),
-          ),
-          if (_expanded && content.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 2, bottom: 4),
-              child: DefaultTextStyle.merge(
-                style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _MarkdownBody(source: content),
-                    if (widget.message.bodyTruncated)
-                      const _BodyTruncatedNote(
-                        key: Key('thinking-body-truncated'),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
     );
   }
+}
+
+/// The opened body of a background row: gray like the row it belongs to.
+class _QuietBody extends StatelessWidget {
+  const _QuietBody({required this.children, super.key});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => DefaultTextStyle.merge(
+    style: TextStyle(color: context.tokens.textSecondary),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: children,
+    ),
+  );
+}
+
+/// Where a row's text came from, over that text.
+class _RowOrigin extends StatelessWidget {
+  const _RowOrigin(this.origin, {super.key});
+
+  final String origin;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Text(
+      origin,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: context.tokens.textSecondary,
+      ),
+    ),
+  );
+}
+
+/// Says that the adapter clipped the text above it.
+class _ShortenedNote extends StatelessWidget {
+  const _ShortenedNote({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Text(
+      AppLocalizations.of(context).transcriptContextTruncated,
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: context.tokens.textSecondary,
+        fontStyle: FontStyle.italic,
+      ),
+    ),
+  );
 }
 
 /// Localized note under a body the broker shortened to fit bounded history.
@@ -442,84 +446,38 @@ class _ReadOnlyHint extends StatelessWidget {
 ///
 /// Quiet by default and expandable on demand: this material is background the
 /// agent was handed, not something the reader has to act on, and at session
-/// open there can be several of them in a row. Rendered literally they were
-/// the loudest thing on screen — centred walls of prose quoting plugin ids and
-/// raw `<system-reminder>` tags — while carrying nothing a reader needs at a
-/// glance.
+/// open there can be several of them in a row. So the closed row is a plain
+/// word and shows no line of the material, which is often raw markup.
 ///
-/// Collapsed, the row is a plain human word and nothing else. The origin is an
-/// unedited provider identifier — `@deepseek-ai/dsh-system-prompt` — and
-/// putting
-/// it in the always-visible header made the resting transcript read as internal
-/// plumbing, which is the raw-identifier leakage this presentation exists to
-/// keep out. It belongs to the reader who opened the block and asked where the
-/// material came from, so it appears above the body once expanded.
+/// The origin is an unedited provider identifier such as
+/// `@deepseek-ai/dsh-system-prompt`. It belongs to the reader who opened the
+/// row and asked where the material came from, so it appears above the body.
 ///
 /// The material itself is kept whole, and when the adapter had to clip it the
-/// block says so in words instead of just stopping.
-class _ContextInjectionRow extends StatefulWidget {
+/// row says so in words instead of just stopping.
+class _ContextInjectionRow extends StatelessWidget {
   const _ContextInjectionRow({required this.message});
 
   final AgentMessage message;
 
   @override
-  State<_ContextInjectionRow> createState() => _ContextInjectionRowState();
-}
-
-class _ContextInjectionRowState extends State<_ContextInjectionRow> {
-  bool _expanded = false;
-
-  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
-    final injected = widget.message.contextInjection;
+    final injected = message.contextInjection;
     if (injected == null) return const SizedBox.shrink();
-    final quiet = theme.colorScheme.onSurfaceVariant;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return _DisclosureRow(
+      icon: Icons.article_outlined,
+      title: AppLocalizations.of(context).transcriptContextLabel,
+      tone: _TranscriptRowTone.quiet,
+      tapKey: const Key('transcript-context-toggle'),
+      body: (context) => _QuietBody(
         children: [
-          _TranscriptDisclosure(
-            icon: Icons.article_outlined,
-            label: l10n.transcriptContextLabel,
-            toggleKey: const Key('transcript-context-toggle'),
-            expanded: _expanded,
-            onTap: () => setState(() => _expanded = !_expanded),
+          _RowOrigin(
+            injected.source,
+            key: const Key('transcript-context-source'),
           ),
-          if (_expanded)
-            Padding(
-              padding: const EdgeInsets.only(left: 8, top: 4, bottom: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    injected.source,
-                    key: const Key('transcript-context-source'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(color: quiet),
-                  ),
-                  const SizedBox(height: 4),
-                  DefaultTextStyle.merge(
-                    style: TextStyle(color: quiet),
-                    child: _MarkdownBody(source: injected.body),
-                  ),
-                  if (injected.truncated) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      l10n.transcriptContextTruncated,
-                      key: const Key('transcript-context-truncated'),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: quiet,
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+          _MarkdownBody(source: injected.body),
+          if (injected.truncated)
+            const _ShortenedNote(key: Key('transcript-context-truncated')),
         ],
       ),
     );
@@ -528,220 +486,86 @@ class _ContextInjectionRowState extends State<_ContextInjectionRow> {
 
 /// A message the user sent from the app into a turn that was already running.
 ///
-/// A steering row is the reader's own words, so it gets a row of its own rather
-/// than
-/// the generic event card. Two presentations are wrong here and both were
-/// tempting: as
-/// a user bubble it claims the text was typed at the terminal that is running
-/// the
-/// session, and as an ordinary event row it hides that the message arrived at
-/// all,
-/// which is the fact a reader looking at a long turn needs.
+/// It gets a row of its own. As a user bubble it would claim the text was typed
+/// at the terminal that runs the session, and as an ordinary event it would
+/// hide that the message arrived at all, which is what a reader of a long turn
+/// needs to know.
 ///
-/// Collapsed it is one quiet line — what was sent is below the fold on purpose,
-/// because
-/// the resting transcript should not be interrupted by its own history.
-/// Expanded it
-/// shows the text whole, the route it came by, and a note when the adapter had
-/// to clip
-/// it, since a steering message that silently stops is a different instruction
-/// than
-/// the one the user wrote.
-class _SteeringRow extends StatefulWidget {
+/// The closed row shows the first line of what was sent. Opened, it shows the
+/// text whole and the route it came by.
+class _SteeringRow extends StatelessWidget {
   const _SteeringRow({required this.message});
 
   final AgentMessage message;
 
   @override
-  State<_SteeringRow> createState() => _SteeringRowState();
-}
-
-class _SteeringRowState extends State<_SteeringRow> {
-  bool _expanded = false;
-
-  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
-    final steered = widget.message.steeringMessage;
+    final steered = message.steeringMessage;
     if (steered == null) return const SizedBox.shrink();
-    final quiet = theme.colorScheme.onSurfaceVariant;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Column(
+    return _DisclosureRow(
+      icon: Icons.subdirectory_arrow_right_outlined,
+      title: AppLocalizations.of(context).transcriptSteeringLabel,
+      detail: _rowPreview(steered.text),
+      detailIsPreview: true,
+      tapKey: const Key('transcript-steering-toggle'),
+      body: (context) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _TranscriptDisclosure(
-            icon: Icons.subdirectory_arrow_right_outlined,
-            label: l10n.transcriptSteeringLabel,
-            toggleKey: const Key('transcript-steering-toggle'),
-            expanded: _expanded,
-            onTap: () => setState(() => _expanded = !_expanded),
+          _RowOrigin(
+            steered.source,
+            key: const Key('transcript-steering-source'),
           ),
-          if (_expanded)
-            Padding(
-              padding: const EdgeInsets.only(left: 8, top: 4, bottom: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    steered.source,
-                    key: const Key('transcript-steering-source'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(color: quiet),
-                  ),
-                  const SizedBox(height: 4),
-                  DefaultTextStyle.merge(
-                    style: TextStyle(color: quiet),
-                    child: _MarkdownBody(source: steered.text),
-                  ),
-                ],
-              ),
-            ),
+          _MarkdownBody(source: steered.text),
+          const _RowFacts(),
         ],
       ),
     );
   }
 }
 
-/// Shared quiet disclosure. MergeSemantics combines the Text label, InkWell tap
-/// and explicit expanded state so a screen reader announces one operable row.
-/// The 40 dp floor keeps material reliably tappable on a phone (unlike a 36 dp
-/// quiet affordance), while staying below primary controls' 48 dp to preserve
-/// transcript density.
-class _TranscriptDisclosure extends StatelessWidget {
-  const _TranscriptDisclosure({
-    required this.icon,
-    required this.label,
-    required this.toggleKey,
-    required this.expanded,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String label;
-  final Key toggleKey;
-  final bool expanded;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final quiet = theme.colorScheme.onSurfaceVariant;
-    return MergeSemantics(
-      child: Semantics(
-        button: true,
-        expanded: expanded,
-        child: InkWell(
-          key: toggleKey,
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(context.tokens.radiusMd),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 40),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 16, color: quiet),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: quiet,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    expanded ? Icons.expand_less : Icons.expand_more,
-                    size: 18,
-                    color: quiet,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Provenance-stamped peer material is neither a prompt nor a queued send.
-/// Collapse long reports by default; origin and report text belong inside.
-class _PeerMessageRow extends StatefulWidget {
+/// A message or report from another session or from a subagent.
+///
+/// It is neither a prompt nor a queued send, so it is no bubble. The closed row
+/// names the sender and shows the first line; long reports open on demand.
+class _PeerMessageRow extends StatelessWidget {
   const _PeerMessageRow({required this.message});
-  final AgentMessage message;
-  @override
-  State<_PeerMessageRow> createState() => _PeerMessageRowState();
-}
 
-class _PeerMessageRowState extends State<_PeerMessageRow> {
-  bool _expanded = false;
+  final AgentMessage message;
+
   @override
   Widget build(BuildContext context) {
-    final peer = widget.message.peerMessage;
+    final peer = message.peerMessage;
     if (peer == null) return const SizedBox.shrink();
     final l10n = AppLocalizations.of(context);
-    final theme = Theme.of(context);
-    final quiet = theme.colorScheme.onSurfaceVariant;
+    final fromSession = peer.senderKind == 'session';
     final name =
         peer.from ??
-        (peer.senderKind == 'session'
+        (fromSession
             ? l10n.transcriptPeerAnotherSession
             : l10n.transcriptPeerSubagent);
-    final label = peer.handback
-        ? l10n.transcriptPeerReportFrom(name)
-        : l10n.transcriptPeerMessageFrom(name);
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Column(
+    return _DisclosureRow(
+      icon: Icons.forum_outlined,
+      title: peer.handback
+          ? l10n.transcriptPeerReportFrom(name)
+          : l10n.transcriptPeerMessageFrom(name),
+      detail: _rowPreview(peer.body),
+      detailIsPreview: true,
+      tapKey: const Key('transcript-peer-toggle'),
+      body: (context) => Column(
+        key: const Key('transcript-peer-body'),
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _TranscriptDisclosure(
-            icon: Icons.forum_outlined,
-            label: label,
-            toggleKey: const Key('transcript-peer-toggle'),
-            expanded: _expanded,
-            onTap: () => setState(() => _expanded = !_expanded),
+          _RowOrigin(
+            fromSession
+                ? l10n.transcriptPeerSessionOrigin
+                : l10n.transcriptPeerAgentOrigin,
           ),
-          if (_expanded)
-            Padding(
-              padding: const EdgeInsets.only(left: 8, top: 4, bottom: 8),
-              child: Column(
-                key: const Key('transcript-peer-body'),
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    peer.senderKind == 'session'
-                        ? l10n.transcriptPeerSessionOrigin
-                        : l10n.transcriptPeerAgentOrigin,
-                    style: theme.textTheme.labelSmall?.copyWith(color: quiet),
-                  ),
-                  const SizedBox(height: 4),
-                  DefaultTextStyle.merge(
-                    style: TextStyle(color: quiet),
-                    child: peer.body.trim().isEmpty
-                        ? Text(l10n.transcriptPeerEmptyReport)
-                        : _MarkdownBody(source: peer.body),
-                  ),
-                  if (peer.truncated) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      l10n.transcriptContextTruncated,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: quiet,
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+          if (peer.body.trim().isEmpty)
+            Text(l10n.transcriptPeerEmptyReport)
+          else
+            _MarkdownBody(source: peer.body),
+          if (peer.truncated) const _ShortenedNote(),
+          const _RowFacts(),
         ],
       ),
     );

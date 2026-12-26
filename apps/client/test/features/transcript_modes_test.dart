@@ -207,7 +207,7 @@ void main() {
     featureTest('Show all restores the exact tool payload and can return', (
       f,
     ) async {
-      final output = List.filled(5000, 'x').join();
+      final output = List.filled(9000, 'x').join();
       final app = await openTranscript(f, [
         toolCallRow('long-result'),
         toolResultRow('long-result', extra: {'result': output}),
@@ -215,13 +215,13 @@ void main() {
       await app.toggleTool('long-result');
 
       Text detail() => app.tester.widget<Text>(
-        find.byKey(const ValueKey('tool-detail-result')),
+        find.byKey(const Key('tool-fallback-output-text')),
       );
       expect(detail().data, isNot(contains(output)));
       await app.tap(find.text('Show all'));
-      expect(detail().data, 'result: $output');
+      expect(detail().data, output);
       await app.tap(find.text('Show preview'));
-      expect(detail().data, isNot('result: $output'));
+      expect(detail().data, isNot(contains(output)));
     });
   });
 

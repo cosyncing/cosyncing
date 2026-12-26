@@ -314,21 +314,23 @@ void main() {
           semantic: commandSemantic('sleep 60', state: 'running'),
         ),
       ]);
+      await app.openSteps();
       for (final id in ['exec-a', 'exec-b', 'exec-lost', 'exec-live']) {
         expect(toolRow(id), findsOneWidget, reason: id);
       }
       app.expectInOrder(['make a', 'make b', 'lost cmd', 'sleep 60']);
-      // Each card carries its own state: a failed, b and lost completed, live running.
+      // Each row says how it went, and nothing when it simply ended.
       String stateOf(String id) => app.textOf(
         find.ancestor(
           of: toolRow(id),
           matching: find.byKey(ValueKey('tool-card-$id')),
         ),
       );
-      expect(stateOf('exec-a'), contains('failed'));
-      expect(stateOf('exec-b'), contains('completed'));
-      expect(stateOf('exec-lost'), contains('completed'));
-      expect(stateOf('exec-live'), contains('running'));
+      expect(stateOf('exec-a'), contains('Failed'));
+      final silent = allOf(isNot(contains('Failed')), isNot(contains('Runn')));
+      expect(stateOf('exec-b'), silent);
+      expect(stateOf('exec-lost'), silent);
+      expect(stateOf('exec-live'), contains('Running'));
     });
 
     featureTest('a repeated call id pairs each call with its own result', (
@@ -362,83 +364,109 @@ void main() {
       expect(cards, findsNWidgets(2));
       expect(
         app.textOf(cards.at(0)),
-        allOf(contains('first run'), contains('failed')),
+        allOf(contains('first run'), contains('Failed')),
       );
       expect(
         app.textOf(cards.at(1)),
-        allOf(contains('second run'), contains('completed')),
+        allOf(contains('second run'), isNot(contains('Failed'))),
       );
     });
 
-    featureTest('consecutive lookups group, keep their own times, and an '
-        'execute or answer row ends the group', (f) async {
+    featureTest('finished calls fold into one line that opens to the calls, '
+        'and a failure or a running call stays out of it', (f) async {
+      final studio = f.network.add('http://studio.test:7734');
+      List<Map<String, Object?>> call(
+        String id,
+        int timestamp, {
+        required Map<String, Object?> semantic,
+        String toolClass = 'execute',
+      }) => [
+        toolCallRow(
+          id,
+          toolClass: toolClass,
+          extra: {'timestamp': timestamp},
+        ),
+        toolResultRow(
+          id,
+          toolClass: toolClass,
+          semantic: semantic,
+          extra: {'timestamp': timestamp, 'durationMs': 2000},
+        ),
+      ];
       final app = await openTranscript(f, [
         userRow('Inspect it', key: 'u1'),
-        toolCallRow(
+        ...call(
           'read-1',
+          1791971336000,
           toolClass: 'lookup',
-          toolName: 'Read',
-          extra: {'timestamp': 1791971336000},
+          semantic: {'kind': 'file-read', 'path': 'lib/a.dart', 'preview': 'x'},
         ),
-        toolResultRow(
-          'read-1',
+        ...call(
+          'grep-1',
+          1791971399000,
           toolClass: 'lookup',
-          toolName: 'Read',
-          extra: {'timestamp': 1791971336000},
+          semantic: {'kind': 'search', 'query': 'TODO', 'matchCount': 0},
         ),
+        row('thinking', {'text': 'Now build it', 'key': 'th1'}),
+        ...call('make-1', 1791971400000, semantic: commandSemantic('make')),
+        ...call(
+          'make-2',
+          1791971401000,
+          semantic: commandSemantic('make test', state: 'failed'),
+        ),
+        answerRow('One test fails.', key: 'm1', final_: false),
         toolCallRow(
-          'grep-1',
-          toolClass: 'lookup',
-          toolName: 'Grep',
-          extra: {'timestamp': 1791971399000},
+          'fix-1',
+          semantic: commandSemantic('sed', state: 'running'),
         ),
-        toolResultRow(
-          'grep-1',
-          toolClass: 'lookup',
-          toolName: 'Grep',
-          extra: {'timestamp': 1791971399000},
-        ),
-        toolCallRow('exec-1'),
-        toolCallRow('read-2', toolClass: 'lookup'),
-        answerRow('Looked', key: 'm1', final_: false),
-        toolCallRow('read-3', toolClass: 'lookup'),
-        // A missing or unknown class is never grouped.
-        row('tool-call', {'callId': 'no-class'}),
-        toolCallRow('future-1', toolClass: 'future-class'),
-        row('tool-call', {'callId': 'future-2', 'toolClass': 'future-class'}),
+      ], broker: studio);
+      const line = 'Ran 1 command, read 1 file, searched once';
+      app.expectInOrder([
+        line,
+        'make test',
+        'Failed',
+        'One test fails.',
+        'sed',
       ]);
-      expect(find.byKey(const ValueKey('lookup-group-read-1')), findsOneWidget);
-      expect(find.text(en.lookupsCount(2)), findsOneWidget);
-      // Only the first group exists: read-2 and read-3 are lone rows.
-      expect(
-        find.textContaining(en.lookupsCount(2).replaceAll('2', '')),
-        findsOneWidget,
-      );
-      for (final lone in [
-        'exec-1',
-        'read-2',
-        'read-3',
-        'no-class',
-        'future-1',
-        'future-2',
-      ]) {
-        expect(toolRow(lone), findsOneWidget, reason: lone);
+      expect(app.visibleText, contains('6s'));
+      for (final hidden in ['read-1', 'grep-1', 'make-1']) {
+        expect(toolRow(hidden), findsNothing, reason: hidden);
       }
-      // The group opens to its children, each with its own time.
-      await app.tap(find.byKey(const ValueKey('lookup-group-details-0')));
-      expect(toolRow('read-1'), findsOneWidget);
-      expect(toolRow('grep-1'), findsOneWidget);
-      final times = find.byKey(const Key('transcript-message-time'));
-      expect(times, findsNWidgets(2));
+
+      // It opens to the rows it stood for, in place.
+      await app.openSteps();
+      app.expectInOrder([
+        line,
+        'Read a.dart',
+        'Search for "TODO"',
+        'Thinking',
+        'make',
+        'make test',
+      ]);
+      await app.toggleTool('read-1');
+      await app.toggleTool('grep-1');
+      final facts = find.byKey(const Key('transcript-row-facts'));
+      expect(facts, findsNWidgets(2));
       expect(
-        app.textOf(times.at(0)) == app.textOf(times.at(1)),
+        app.textOf(facts.at(0)) == app.textOf(facts.at(1)),
         isFalse,
-        reason: 'each child keeps its own timestamp',
+        reason: 'each call keeps its own time',
       );
+
+      // New work folds on its own; what the reader opened stays open.
+      await app.liveAll(studio, [
+        toolResultRow('fix-1', semantic: commandSemantic('sed')),
+        ...call('make-3', 1791971402000, semantic: commandSemantic('make all')),
+      ]);
+      expect(find.text('Ran 2 commands'), findsOneWidget);
+      expect(toolRow('fix-1'), findsNothing);
+      expect(toolRow('read-1'), findsOneWidget);
+      await app.tap(find.byKey(const Key('transcript-steps-toggle')).first);
+      expect(toolRow('read-1'), findsNothing);
     });
 
     featureTest('a message sent to another session has the message icon, and '
-        'the error icon when it was not delivered', (f) async {
+        'says so when it was not delivered', (f) async {
       final app = await openTranscript(f, [
         userRow('Tell the builder', key: 'u1'),
         for (final (id, failed) in [('sent', false), ('lost', true)]) ...[
@@ -455,12 +483,19 @@ void main() {
       expect(app.shown('Message to Builder'), 2);
       for (final (id, icon) in [
         ('sent', Icons.forum_outlined),
-        ('lost', Icons.error_outline),
+        ('lost', Icons.forum_outlined),
         ('exec-1', Icons.handyman_outlined),
       ]) {
         expect(
           find.descendant(of: toolRow(id), matching: find.byIcon(icon)),
           findsOneWidget,
+          reason: id,
+        );
+      }
+      for (final (id, failed) in [('sent', findsNothing), ('lost', findsOne)]) {
+        expect(
+          find.descendant(of: toolRow(id), matching: find.text('Failed')),
+          failed,
           reason: id,
         );
       }
@@ -478,14 +513,13 @@ void main() {
             toolResultRow(
               'c1',
               semantic: commandSemantic('echo hi', stdout: 'hello from stdout'),
-              extra: {'durationMs': 1500},
+              extra: {'durationMs': 4200},
             ),
           ],
           viewport: viewport,
         );
         expect(app.visibleText, isNot(contains('hello from stdout')));
-        // Only a finite authoritative duration is shown.
-        expect(find.byKey(const Key('tool-duration-chip')), findsOneWidget);
+        expect(find.text('4.2s'), findsOneWidget);
         await app.toggleTool('c1');
         expect(app.visibleText, contains('hello from stdout'));
         await app.toggleTool('c1');
@@ -531,7 +565,7 @@ void main() {
       await app.inspect('c-fail', (card) {
         Finder it(Finder finder) => inside(card, finder);
         expect(it(find.byKey(const Key('tool-command-line'))), findsOneWidget);
-        expect(it(find.text('make test · in /repo/app')), findsOneWidget);
+        expect(it(find.text('in /repo/app')), findsOneWidget);
         expect(
           it(find.byKey(const Key('tool-command-stdout'))),
           findsOneWidget,
@@ -544,26 +578,29 @@ void main() {
         expect(it(find.text('FAILED tests/test_x.py')), findsOneWidget);
         expect(it(find.textContaining('exit 2')), findsOneWidget);
         expect(it(find.textContaining('1.5s')), findsOneWidget);
-        expect(it(find.text('failed')), findsOneWidget);
+        expect(it(find.text('Failed')), findsOneWidget);
       });
       await app.inspect('c-run', (card) {
-        expect(inside(card, find.text('running')), findsOneWidget);
+        expect(inside(card, find.text('Running')), findsOneWidget);
         expect(inside(card, find.text('No output yet.')), findsOneWidget);
       });
       await app.inspect('c-int', (card) {
-        expect(inside(card, find.text('interrupted')), findsOneWidget);
+        expect(inside(card, find.text('Stopped')), findsOneWidget);
         expect(inside(card, find.textContaining('exit ')), findsNothing);
       });
       await app.inspect('c-unk', (card) {
-        expect(inside(card, find.text('state unknown')), findsOneWidget);
-        expect(inside(card, find.text('completed')), findsNothing);
+        // How it ended is not known, so the row claims nothing.
+        expect(
+          inside(card, find.byKey(const Key('tool-row-fact'))),
+          findsNothing,
+        );
         expect(
           inside(card, find.text('The command produced no output.')),
           findsOneWidget,
         );
       });
       await app.inspect('c-comb', (card) {
-        expect(inside(card, find.text('Combined output')), findsOneWidget);
+        expect(inside(card, find.text('Output')), findsOneWidget);
         expect(
           inside(card, find.byKey(const Key('tool-command-stdout'))),
           findsNothing,
@@ -758,7 +795,6 @@ void main() {
             },
           ),
       ]);
-      await app.openLookupGroup();
       await app.inspect('r-num', (card) {
         expect(
           inside(card, find.byKey(const Key('tool-read-section'))),
@@ -899,11 +935,8 @@ void main() {
           },
         ),
       ]);
-      await app.openLookupGroup();
-      expect(
-        find.text('TODO · in lib/ · 3 matches in 2 files'),
-        findsOneWidget,
-      );
+      await app.openSteps();
+      app.expectInOrder(['Search for "TODO"', 'lib/ · 3 matches in 2 files']);
       await app.inspect('s-groups', (card) {
         expect(inside(card, find.textContaining('lib/a.dart')), findsOneWidget);
         expect(inside(card, find.textContaining('lib/b.dart')), findsOneWidget);
@@ -988,11 +1021,13 @@ void main() {
           },
         ),
       ]);
-      await app.openLookupGroup();
-      expect(
-        find.text('dart isolates · example.com · 1 result'),
-        findsOneWidget,
-      );
+      await app.openSteps();
+      app.expectInOrder([
+        'Search the web for "dart isolates"',
+        '1 result',
+        'Open example.com',
+        'https://example.com/page',
+      ]);
       await app.inspect('w-search', (card) {
         expect(
           inside(card, find.text('Understanding isolates')),
@@ -1060,6 +1095,20 @@ void main() {
             },
           },
         ),
+        toolCallRow(
+          'm-asked',
+          toolClass: 'other',
+          toolName: 'mcp__vendor__login',
+          extra: {
+            'args': {'user': 'ada', 'password': 'hunter2'},
+          },
+        ),
+        toolResultRow(
+          'm-asked',
+          toolClass: 'other',
+          toolName: 'mcp__vendor__login',
+          extra: {'result': 'ok'},
+        ),
         toolResultRow(
           'm-huge',
           toolClass: 'other',
@@ -1088,13 +1137,13 @@ void main() {
           inside(card, find.byKey(const Key('tool-fallback-output'))),
           findsOneWidget,
         );
-        expect(inside(card, find.textContaining('alpha')), findsOneWidget);
+        expect(inside(card, find.text('Alpha')), findsOneWidget);
         expect(inside(card, find.textContaining('status')), findsOneWidget);
         // Fields keep a stable order, not the payload's.
         final input = app.textOf(
           inside(card, find.byKey(const Key('tool-fallback-input'))),
         );
-        expect(input.indexOf('alpha'), lessThan(input.indexOf('zeta')));
+        expect(input.indexOf('Alpha'), lessThan(input.indexOf('Zeta')));
       });
       await app.inspect('m-secret', (card) {
         expect(app.visibleText, isNot(contains('SUPERSECRET')));
@@ -1104,6 +1153,9 @@ void main() {
           inside(card, find.textContaining('https://api.example.com')),
           findsOneWidget,
         );
+      });
+      await app.inspect('m-asked', (card) {
+        expect(app.visibleText, isNot(contains('hunter2')));
         expect(
           find.bySemanticsLabel(
             'password: value hidden because it may contain a secret',

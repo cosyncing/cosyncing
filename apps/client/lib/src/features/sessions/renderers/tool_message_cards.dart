@@ -1,67 +1,59 @@
 part of 'message_renderer_registry.dart';
 
-class _LookupToolGroup extends StatelessWidget {
-  const _LookupToolGroup({
-    required this.tools,
-    required this.toolsExpanded,
-    required this.expansionRevision,
+/// Several finished calls as one line: "Ran 2 commands, read 3 files".
+///
+/// The line is only a header. The rows it stands for are rows of the list, so
+/// opening a run of hundreds of calls builds the ones on screen and no more.
+class _StepsRow extends StatelessWidget {
+  const _StepsRow({
+    required this.steps,
+    required this.open,
+    required this.onToggle,
   });
 
-  /// The group's theme: the ambient one without divider lines (see
-  /// [DerivedTheme]).
-  static final DerivedTheme<void> _dividerless = DerivedTheme(
-    (base, _) => base.copyWith(dividerColor: Colors.transparent),
-  );
-
-  final List<ToolTranscriptDisplayEntry> tools;
-  final bool toolsExpanded;
-  final int expansionRevision;
+  final StepsTranscriptDisplayEntry steps;
+  final bool open;
+  final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context);
-    final previews = tools
-        .take(2)
-        .map((entry) => _toolSummaryForEntry(l10n, entry))
-        .where((value) => value.isNotEmpty)
-        .join(' · ');
-    // A flat expandable row, not a Card or shaded box, matching the single
-    // tool row's low-chrome treatment.
-    return Theme(
-      key: ValueKey('lookup-group-${tools.first.callId ?? tools.length}'),
-      data: _dividerless.of(theme, null),
-      child: ExpansionTile(
-        key: ValueKey('lookup-group-details-$expansionRevision'),
-        shape: const Border(),
-        collapsedShape: const Border(),
-        tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-        initiallyExpanded: toolsExpanded,
-        leading: Icon(
-          Icons.search,
-          size: 18,
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-        title: Text(l10n.lookupsCount(tools.length)),
-        subtitle: previews.isEmpty ? null : Text(previews),
-        childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-        children: [
-          for (final tool in tools)
-            TranscriptMessageMetadataScope(
-              timestamp: tool.primaryMessage.timestamp,
-              child: buildToolTranscriptRenderer(
-                context,
-                tool,
-                toolsExpanded: toolsExpanded,
-                expansionRevision: expansionRevision,
-              ),
-            ),
-        ],
+    final summary = TranscriptStepsSummary.of(steps.tools);
+    // A summary of other rows is no part of what was said, so copying across
+    // it leaves it out.
+    return SelectionContainer.disabled(
+      child: _TranscriptRow(
+        icon: Icons.checklist,
+        title: _stepsTitle(AppLocalizations.of(context), summary),
+        tone: _TranscriptRowTone.plain,
+        trailing: _rowDuration(summary.durationMs),
+        tapKey: const Key('transcript-steps-toggle'),
+        expanded: open,
+        onTap: onToggle,
       ),
     );
   }
 }
 
+String _stepsTitle(AppLocalizations l10n, TranscriptStepsSummary summary) {
+  final parts = [
+    if (summary.commands > 0) l10n.stepsCommands(summary.commands),
+    if (summary.filesRead > 0) l10n.stepsFilesRead(summary.filesRead),
+    if (summary.filesEdited > 0) l10n.stepsFilesEdited(summary.filesEdited),
+    if (summary.searches > 0) l10n.stepsSearches(summary.searches),
+    if (summary.pages > 0) l10n.stepsPages(summary.pages),
+  ];
+  if (summary.otherTools > 0) {
+    parts.add(
+      parts.isEmpty
+          ? l10n.stepsTools(summary.otherTools)
+          : l10n.stepsOtherTools(summary.otherTools),
+    );
+  }
+  final title = parts.reduce(l10n.stepsJoin);
+  return title.substring(0, 1).toUpperCase() + title.substring(1);
+}
+
+/// One call, with what it was in the row and the exact call one tap away.
 class _ToolMessageCard extends StatefulWidget {
   const _ToolMessageCard({
     required this.call,
@@ -94,318 +86,199 @@ class _ToolMessageCardState extends State<_ToolMessageCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final message = widget.result ?? widget.call!;
-    final summary = _toolSummary(l10n, widget.call, widget.result);
-    final exitCode = _intValue(widget.result?.raw['exitCode']);
-    final isError =
-        widget.result?.raw['isError'] == true ||
-        (exitCode != null && exitCode != 0);
-    final displayClass = message.toolDisplayClass;
-    final rawDiff = widget.result?.raw['diff'];
-    final diffText = rawDiff is String && rawDiff.trim().isNotEmpty
-        ? rawDiff
-        : null;
-    // Optional multi-file change set and oversized-diff fetch reference. Either
-    // means there is diff content to render even when inline `diff` is absent.
-    final fileChanges = _FileChangeView.fromRaw(
-      widget.result?.raw['fileChanges'],
-    );
-    final diffRef = _DiffBodyRefView.fromRaw(widget.result?.raw['diffRef']);
-    final hasDiff = diffText != null || fileChanges != null || diffRef != null;
-    // One provider-independent family decision per row. Resolving is O(1) —
-    // it reads a decoded envelope and a display class, never a payload body —
-    // so a collapsed card stays constant-cost.
-    final family = resolveToolPresentationFamily(
-      call: widget.call,
-      result: widget.result,
-    );
-    // The expanded body is built ONLY when expanded, so a collapsed transcript
-    // never derives a stream, preview, match set, or fallback walk.
-    final familyBody = _expanded
-        ? _buildToolFamilyBody(family, widget.call, widget.result)
-        : null;
-    // Generic key/value details remain the last resort, and only for rows the
-    // registry did not claim.
-    final details = _expanded && familyBody == null
-        ? _toolDetails(widget.call, widget.result, includeDiff: false)
-        : const <_ToolDetail>[];
-    final diffPath = hasDiff
-        ? _stringifyPayloadValue(widget.result?.raw['path'])
-        : '';
+    // Constant work: a collapsed row reads the decoded envelope and never a
+    // payload body, however much the call printed.
+    final row = resolveToolRow(call: widget.call, result: widget.result);
     final callId = message.toolCallId;
-    final detailsKey = callId != null
-        ? ValueKey('tool-$callId-details')
-        : widget.call != null
-        ? const ValueKey('tool-call-details')
-        : const ValueKey('tool-result-details');
-    final stateLabel = _toolStateLabel(
-      l10n,
-      family,
-      widget.call,
-      widget.result,
-    );
-    final duration = _formatToolDuration(widget.result?.toolDurationMs);
-    final additions = _intValue(widget.result?.raw['additions']);
-    final deletions = _intValue(widget.result?.raw['deletions']);
-    final truncated = widget.result?.raw['truncated'] == true;
-    final timestamp = TranscriptMessageMetadataScope.timestampOf(context);
-
-    // A tool call is a flat, low-chrome row inside the turn — no card, no
-    // shaded box, no `Tool call/result details` title. The human summary leads,
-    // with compact plain metadata on the same line and an expansion chevron.
-    return Column(
+    return _TranscriptRow(
       key: ValueKey(
         'tool-card-${callId ?? message.id ?? identityHashCode(message)}',
       ),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          key: detailsKey,
-          onTap: () => setState(() => _expanded = !_expanded),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  isError
-                      ? Icons.error_outline
-                      : displayClass == ToolDisplayClass.message
-                      ? Icons.forum_outlined
-                      : Icons.handyman_outlined,
-                  size: 18,
-                  color: isError
-                      ? theme.colorScheme.error
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 8),
-                // Summary and compact metadata share the first line
-                // (`Edited foo.dart  +24 −7  1.2s`), wrapping only when the
-                // row is too narrow to hold them.
-                Expanded(
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        summary,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: isError ? theme.colorScheme.error : null,
-                        ),
-                      ),
-                      if (stateLabel != null)
-                        _ToolMetadataChip(
-                          key: const Key('tool-command-state-chip'),
-                          label: stateLabel,
-                        ),
-                      if (duration != null)
-                        _ToolMetadataChip(
-                          key: const Key('tool-duration-chip'),
-                          label: duration,
-                        ),
-                      if (exitCode != null)
-                        _ToolMetadataChip(
-                          label: l10n.exitCodeMetadata(exitCode),
-                        ),
-                      if (additions != null || deletions != null)
-                        _ToolMetadataChip(
-                          label: '+${additions ?? 0} −${deletions ?? 0}',
-                        ),
-                      if (truncated) _ToolMetadataChip(label: l10n.truncated),
-                    ],
-                  ),
-                ),
-                if (timestamp != null) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    _formatTranscriptTime(timestamp),
-                    key: const Key('transcript-message-time'),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-                Icon(
-                  _expanded ? Icons.expand_less : Icons.expand_more,
-                  size: 18,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (_expanded)
-          // Expanded details indent under the icon; no surrounding box.
-          Padding(
-            padding: const EdgeInsets.fromLTRB(28, 0, 4, 8),
-            child: !hasDiff && familyBody == null && details.isEmpty
-                ? Text(l10n.noDetails, style: theme.textTheme.bodySmall)
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // T1's diff renderer keeps ownership of edit results; the
-                      // family body never re-renders a diff.
-                      if (hasDiff)
-                        _ToolDiffSection(
-                          diff: diffText,
-                          path: diffPath.isEmpty ? null : diffPath,
-                          fileChanges: fileChanges,
-                          diffRef: diffRef,
-                        ),
-                      if (familyBody != null) ...[
-                        if (hasDiff) const SizedBox(height: 8),
-                        familyBody,
-                      ],
-                      for (var index = 0; index < details.length; index++) ...[
-                        if (index > 0 || hasDiff) const SizedBox(height: 8),
-                        _BoundedToolText(detail: details[index]),
-                      ],
-                    ],
-                  ),
-          ),
-      ],
+      icon: _toolRowIcon(row.kind),
+      title:
+          _toolRowTitle(l10n, row) ??
+          (widget.result == null
+              ? l10n.toolCallRequested
+              : l10n.toolReturnedOutput),
+      // The open row shows the whole command right below.
+      detail: _expanded && row.detailIsCode ? null : _toolRowDetail(l10n, row),
+      detailIsCode: row.detailIsCode,
+      tone: row.outcome == ToolRowOutcome.failed
+          ? _TranscriptRowTone.error
+          : _TranscriptRowTone.strong,
+      trailing: _toolRowFact(l10n, row, widget.result?.toolDurationMs),
+      trailingKey: const Key('tool-row-fact'),
+      tapKey: callId != null
+          ? ValueKey('tool-$callId-details')
+          : widget.call != null
+          ? const ValueKey('tool-call-details')
+          : const ValueKey('tool-result-details'),
+      expanded: _expanded,
+      onTap: () => setState(() => _expanded = !_expanded),
+      // Built only while open, so a closed row never derives a stream, a
+      // preview or a match set.
+      body: _expanded
+          ? _ToolRowBody(call: widget.call, result: widget.result)
+          : null,
     );
   }
 }
 
-class _ToolMetadataChip extends StatelessWidget {
-  const _ToolMetadataChip({required this.label, super.key});
+IconData _toolRowIcon(ToolRowKind kind) => switch (kind) {
+  ToolRowKind.command => Icons.terminal_outlined,
+  ToolRowKind.read => Icons.description_outlined,
+  ToolRowKind.edit => Icons.edit_outlined,
+  ToolRowKind.search => Icons.search,
+  ToolRowKind.web => Icons.language_outlined,
+  ToolRowKind.message => Icons.forum_outlined,
+  ToolRowKind.script => Icons.code,
+  ToolRowKind.other => Icons.handyman_outlined,
+};
 
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    // Plain inline metadata, not a bordered pill: the row stays low-chrome.
-    return Text(
-      label,
-      style: theme.textTheme.labelSmall?.copyWith(
-        color: theme.colorScheme.onSurfaceVariant,
-      ),
-    );
+/// The row's title in the reader's words, or null when nothing names the call.
+String? _toolRowTitle(AppLocalizations l10n, ToolRowPresentation row) {
+  if (row.words case final String words when words.isNotEmpty) return words;
+  final subject = row.subject;
+  switch (row.kind) {
+    case ToolRowKind.read:
+      return subject == null ? null : l10n.toolRowRead(subject);
+    case ToolRowKind.search:
+      return subject == null
+          ? l10n.toolRowSearchFiles
+          : l10n.toolRowSearch(subject);
+    case ToolRowKind.web:
+      if (subject == null) return l10n.toolRowWebLookup;
+      return row.detail == null
+          ? l10n.toolRowWebSearch(subject)
+          : l10n.toolRowOpenPage(subject);
+    case ToolRowKind.edit:
+      if (subject == null) return l10n.toolRowChangedFiles(row.editedFiles);
+      // An edit that failed or is still going has not edited anything.
+      if (row.outcome != ToolRowOutcome.done) return l10n.toolRowEdit(subject);
+      return switch (row.editAction) {
+        ToolEditAction.created => l10n.toolRowCreated(subject),
+        ToolEditAction.deleted => l10n.toolRowDeleted(subject),
+        ToolEditAction.renamed => l10n.toolRowRenamed(subject),
+        ToolEditAction.edited || null => l10n.toolRowEdited(subject),
+      };
+    case ToolRowKind.script:
+      return l10n.toolRowScript;
+    case ToolRowKind.command:
+    case ToolRowKind.message:
+    case ToolRowKind.other:
+      return null;
   }
 }
 
-class _BoundedToolText extends StatefulWidget {
-  const _BoundedToolText({required this.detail});
-
-  final _ToolDetail detail;
-
-  @override
-  State<_BoundedToolText> createState() => _BoundedToolTextState();
+String? _toolRowDetail(AppLocalizations l10n, ToolRowPresentation row) {
+  final matches = row.matchCount;
+  final files = row.fileCount;
+  final counts = row.resultCount != null
+      ? l10n.toolSummaryResults(row.resultCount!)
+      : matches != null && files != null
+      ? l10n.toolSummaryMatchesInFiles(matches, files)
+      : matches != null
+      ? l10n.toolSummaryMatches(matches)
+      : files != null
+      ? l10n.toolSummaryFiles(files)
+      : null;
+  final detail = row.detail;
+  if (detail == null || counts == null) return detail ?? counts;
+  return l10n.toolSummarySeparator(detail, counts);
 }
 
-class _BoundedToolTextState extends State<_BoundedToolText> {
-  bool _showAll = false;
+/// The one fact worth a glance: a problem, the size of an edit, or a long wait.
+String? _toolRowFact(
+  AppLocalizations l10n,
+  ToolRowPresentation row,
+  double? durationMs,
+) {
+  switch (row.outcome) {
+    case ToolRowOutcome.running:
+      return l10n.toolCommandStateRunning;
+    case ToolRowOutcome.failed:
+      return l10n.toolCommandStateFailed;
+    case ToolRowOutcome.interrupted:
+      return l10n.toolCommandStateInterrupted;
+    case ToolRowOutcome.done:
+      break;
+  }
+  final additions = row.additions ?? 0;
+  final deletions = row.deletions ?? 0;
+  if (additions > 0 || deletions > 0) return '+$additions −$deletions';
+  return _rowDuration(durationMs);
+}
+
+/// A run time long enough to be worth a word.
+String? _rowDuration(double? milliseconds) =>
+    milliseconds == null || milliseconds < 3000
+    ? null
+    : _formatToolDuration(milliseconds);
+
+/// What an open call shows: what ran or was asked, then what came back.
+class _ToolRowBody extends StatelessWidget {
+  const _ToolRowBody({required this.call, required this.result});
+
+  final AgentMessage? call;
+  final AgentMessage? result;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final preview = buildToolTextPreview(
-      widget.detail.text,
-      keepTail: widget.detail.keepTail,
+    final rawDiff = result?.raw['diff'];
+    final diff = rawDiff is String && rawDiff.trim().isNotEmpty
+        ? rawDiff
+        : null;
+    // A change set or a reference to fetch a large diff by stands for a diff
+    // the message does not carry inline.
+    final fileChanges = _FileChangeView.fromRaw(result?.raw['fileChanges']);
+    final diffRef = _DiffBodyRefView.fromRaw(result?.raw['diffRef']);
+    final hasDiff = diff != null || fileChanges != null || diffRef != null;
+    final path = hasDiff ? _stringifyPayloadValue(result?.raw['path']) : '';
+    final family = _buildToolFamilyBody(
+      resolveToolPresentationFamily(call: call, result: result),
+      call,
+      result,
     );
-    final visibleText = _showAll ? widget.detail.text : preview.text;
+    final exitCode = _intValue(result?.raw['exitCode']);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '${widget.detail.label}: $visibleText',
-          key: ValueKey('tool-detail-${widget.detail.label}'),
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            fontFamily: widget.detail.monospace ? kMonoFontFamily : null,
-            fontFamilyFallback: widget.detail.monospace
-                ? kMonoFontFallback
-                : null,
+        if (hasDiff)
+          _ToolDiffSection(
+            diff: diff,
+            path: path.isEmpty ? null : path,
+            fileChanges: fileChanges,
+            diffRef: diffRef,
           ),
+        if (family != null) ...[
+          if (hasDiff) const SizedBox(height: 8),
+          family,
+        ] else if (!hasDiff)
+          _ToolExchangeSection(
+            asked: _toolPayload(call, _toolInputKeys),
+            answered: _toolPayload(result, _toolOutputKeys),
+          ),
+        _RowFacts(
+          facts: [
+            _formatToolDuration(result?.toolDurationMs),
+            if (exitCode != null && exitCode != 0)
+              l10n.exitCodeMetadata(exitCode),
+            if (result?.raw['truncated'] == true) l10n.truncated,
+          ],
         ),
-        if (preview.isTruncated)
-          TextButton(
-            key: ValueKey('tool-show-all-${widget.detail.label}'),
-            onPressed: () => setState(() => _showAll = !_showAll),
-            child: Text(_showAll ? l10n.showPreview : l10n.showAll),
-          ),
       ],
     );
   }
 }
 
-final class _ToolDetail {
-  const _ToolDetail({
-    required this.label,
-    required this.text,
-    required this.keepTail,
-    this.monospace = false,
-  });
-
-  final String label;
-  final String text;
-  final bool keepTail;
-  final bool monospace;
-}
-
-List<_ToolDetail> _toolDetails(
-  AgentMessage? call,
-  AgentMessage? result, {
-  bool includeDiff = true,
-}) {
-  final details = <_ToolDetail>[];
-  if (call != null) {
-    for (final key in const ['args', 'arguments', 'input']) {
-      final value = call.raw[key];
-      if (value != null) {
-        details.add(
-          _ToolDetail(
-            label: key,
-            text: _stringifyPayloadValue(value),
-            keepTail: false,
-            monospace: true,
-          ),
-        );
-        break;
-      }
-    }
-  }
-  if (result != null) {
-    final diff = result.raw['diff'];
-    if (includeDiff && diff != null) {
-      details.add(
-        _ToolDetail(
-          label: 'diff',
-          text: _stringifyPayloadValue(diff),
-          keepTail: false,
-          monospace: true,
-        ),
-      );
-    }
-    for (final key in const ['result', 'output', 'error']) {
-      final value = result.raw[key];
-      if (value != null && value != diff) {
-        details.add(
-          _ToolDetail(
-            label: key,
-            text: _stringifyPayloadValue(value),
-            keepTail: true,
-            monospace: true,
-          ),
-        );
-        break;
-      }
-    }
-  }
-  return details;
-}
-
-/// Builds the dedicated expanded body for [family], or null when no dedicated
-/// renderer applies and the generic detail rows should be used instead.
+/// Builds the dedicated open body for [family], or null when the call is shown
+/// as what was asked and what came back.
 ///
-/// Called only from an expanded row: every builder below derives bounded text,
-/// so nothing here walks an unbounded payload and nothing is retained after the
-/// row collapses.
+/// Called only from an open row: every builder below derives bounded text, so
+/// nothing here walks an unbounded payload and nothing is kept once it closes.
 Widget? _buildToolFamilyBody(
   ToolPresentationFamily family,
   AgentMessage? call,
@@ -443,13 +316,28 @@ Widget? _buildToolFamilyBody(
           ? null
           : _ToolWebSection(presentation: presentation);
     case ToolPresentationFamily.edit:
-      // Owned by the T1 diff renderer, which the card already placed.
-      return null;
     case ToolPresentationFamily.generic:
-      final input = _toolFallbackPayload(call, _toolInputKeys);
-      final output = _toolFallbackPayload(result, _toolOutputKeys);
-      if (input == null && output == null) return null;
-      return _ToolFallbackSection(input: input, output: output);
+      // An edit's diff is drawn by the row body; one without a diff failed or
+      // has not run, and its request and reply say why.
+      return null;
+  }
+}
+
+class _ToolMetadataChip extends StatelessWidget {
+  const _ToolMetadataChip({required this.label, super.key});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    // Plain inline metadata, not a bordered pill: the row stays low-chrome.
+    return Text(
+      label,
+      style: theme.textTheme.labelSmall?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    );
   }
 }
 
@@ -459,151 +347,14 @@ const List<String> _toolInputKeys = ['args', 'arguments', 'input'];
 /// Canonical field names that carry a tool's structured output.
 const List<String> _toolOutputKeys = ['result', 'output', 'error'];
 
-/// Builds the bounded fallback for the first present canonical payload field.
-///
-/// The lookup is by canonical contract field only; no provider-specific key is
-/// consulted, and an absent payload yields null rather than an empty block.
-ToolFallbackPresentation? _toolFallbackPayload(
-  AgentMessage? message,
-  List<String> keys,
-) {
+/// The first canonical payload field [message] carries.
+Object? _toolPayload(AgentMessage? message, List<String> keys) {
   if (message == null) return null;
   for (final key in keys) {
     final value = message.raw[key];
-    if (value == null) continue;
-    final presentation = buildToolFallbackPresentation(value);
-    return presentation.isEmpty ? null : presentation;
+    if (value != null) return value;
   }
   return null;
-}
-
-/// The canonical status chip label for a command row, or null for other rows.
-///
-/// Exit code and lifecycle are distinct facts: a command can be `interrupted`
-/// with no code, and `unknown` means the native source published neither.
-///
-/// Resolves the state WITHOUT deriving a body, so a collapsed row costs the
-/// same whether the command emitted one line or a gigabyte.
-String? _toolStateLabel(
-  AppLocalizations l10n,
-  ToolPresentationFamily family,
-  AgentMessage? call,
-  AgentMessage? result,
-) {
-  if (family != ToolPresentationFamily.command) return null;
-  return switch (resolveToolCommandState(call: call, result: result)) {
-    ToolCommandState.running => l10n.toolCommandStateRunning,
-    ToolCommandState.completed => l10n.toolCommandStateCompleted,
-    ToolCommandState.failed => l10n.toolCommandStateFailed,
-    ToolCommandState.interrupted => l10n.toolCommandStateInterrupted,
-    ToolCommandState.unknown => l10n.toolCommandStateUnknown,
-    null => null,
-  };
-}
-
-String _toolSummaryForEntry(
-  AppLocalizations l10n,
-  ToolTranscriptDisplayEntry entry,
-) => _toolSummary(l10n, entry.call, entry.result);
-
-/// The collapsed row's line, composed from the canonical semantic identity.
-///
-/// Returns null when no semantic was published (a revision-8 broker), leaving
-/// the generic canonical-field summary in place.
-String? _toolSemanticSummary(
-  AppLocalizations l10n,
-  AgentMessage? call,
-  AgentMessage? result,
-) {
-  final summary = resolveToolSummary(call: call, result: result);
-  if (summary == null) return null;
-  final counts = _toolSummaryCounts(l10n, summary);
-  final parts = [
-    summary.primary,
-    switch (summary.family) {
-      ToolPresentationFamily.command =>
-        summary.secondary == null
-            ? null
-            : l10n.toolCommandWorkingDirectory(summary.secondary!),
-      ToolPresentationFamily.search =>
-        summary.secondary == null
-            ? null
-            : l10n.toolSearchScope(summary.secondary!),
-      _ => summary.secondary,
-    },
-    counts,
-  ].whereType<String>().where((part) => part.isNotEmpty).toList();
-  if (parts.isEmpty) return null;
-  return parts.reduce((left, right) => l10n.toolSummarySeparator(left, right));
-}
-
-/// The count clause for a collapsed row, or null when none was published.
-String? _toolSummaryCounts(
-  AppLocalizations l10n,
-  ToolSummaryPresentation summary,
-) {
-  if (summary.resultCount != null) {
-    return l10n.toolSummaryResults(summary.resultCount!);
-  }
-  final matches = summary.matchCount;
-  final files = summary.fileCount;
-  if (matches != null && files != null) {
-    return l10n.toolSummaryMatchesInFiles(matches, files);
-  }
-  if (matches != null) return l10n.toolSummaryMatches(matches);
-  if (files != null) return l10n.toolSummaryFiles(files);
-  return null;
-}
-
-String _toolSummary(
-  AppLocalizations l10n,
-  AgentMessage? call,
-  AgentMessage? result,
-) {
-  // The canonical semantic answers "what did this tool act on?" directly, so
-  // a collapsed row shows the command, the path, the query and its match
-  // count, or the domain — without the reader expanding the card to find out.
-  final semantic = _toolSemanticSummary(l10n, call, result);
-  if (semantic != null) return semantic;
-  for (final message in [result, call].whereType<AgentMessage>()) {
-    final summary = _firstPayloadValue(
-      message: message,
-      preferredKeys: const [
-        'title',
-        'path',
-        'command',
-        'toolName',
-        'name',
-        'tool',
-        'result',
-        'output',
-        'status',
-      ],
-    );
-    if (summary != null && summary.isNotEmpty) {
-      final humanized = _humanizeToolLabel(summary);
-      return humanized.length <= 160
-          ? humanized
-          : '${humanized.substring(0, 160)}…';
-    }
-  }
-  return result != null ? l10n.toolReturnedOutput : l10n.toolCallRequested;
-}
-
-/// Turns a machine tool identifier into a compact human label.
-///
-/// Purely lexical and provider-independent: it recognizes the `namespace__tool`
-/// and `snake_case` shapes that machine identifiers share, never a particular
-/// vendor. Anything that already reads as a sentence (an adapter-authored
-/// title, a path, a command line) is returned untouched.
-String _humanizeToolLabel(String value) {
-  if (value.contains(' ') || value.contains('/')) return value;
-  final segments = value.split('__').where((part) => part.isNotEmpty).toList();
-  if (segments.length < 2 && !value.contains('_')) return value;
-  final tail = segments.length > 2
-      ? segments.sublist(segments.length - 2)
-      : segments;
-  return tail.map((part) => part.replaceAll('_', ' ')).join(' · ');
 }
 
 String? _formatToolDuration(double? milliseconds) {

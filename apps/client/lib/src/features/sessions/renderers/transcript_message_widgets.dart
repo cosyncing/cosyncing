@@ -113,11 +113,7 @@ class _TranscriptBubble extends StatelessWidget {
   }
 }
 
-/// Compact shared shell for error, permission, and question messages.
-///
-/// These families are structurally boxed content rather than conversational
-/// bubbles. Keeping this adapter beside [_TranscriptBubble] preserves the same
-/// readable width and alignment while [TranscriptBox] owns the common chrome.
+/// Compact shared shell for an open permission request or question.
 class _TranscriptBoxMessage extends StatelessWidget {
   const _TranscriptBoxMessage({
     required this.icon,
@@ -127,9 +123,6 @@ class _TranscriptBoxMessage extends StatelessWidget {
     this.readOnlyHint,
     this.note,
     this.detailContent,
-    this.noDetailText,
-    this.isError = false,
-    this.plain = false,
     this.payloadAsChips = false,
   });
 
@@ -146,9 +139,6 @@ class _TranscriptBoxMessage extends StatelessWidget {
   /// mode line and a read-only badge must not be confused for each other.
   final String? note;
   final Widget? detailContent;
-  final String? noDetailText;
-  final bool isError;
-  final bool plain;
   final bool payloadAsChips;
 
   @override
@@ -165,16 +155,15 @@ class _TranscriptBoxMessage extends StatelessWidget {
         visibleRows.isNotEmpty ||
         readOnlyHint != null ||
         note != null ||
-        detailContent != null ||
-        noDetailText != null;
+        detailContent != null;
 
     return Align(
       alignment: Alignment.centerLeft,
       child: FractionallySizedBox(
-        widthFactor: plain ? 1 : _transcriptBubbleWidthFactor,
+        widthFactor: 1,
         child: TranscriptBox(
-          plain: plain,
-          tone: isError ? TranscriptBoxTone.error : TranscriptBoxTone.neutral,
+          plain: true,
+          tone: TranscriptBoxTone.neutral,
           icon: icon,
           title: title,
           trailing: timestamp == null
@@ -246,12 +235,6 @@ class _TranscriptBoxMessage extends StatelessWidget {
                         const SizedBox(height: 8),
                       detailContent!,
                     ],
-                    if (!hasSummary &&
-                        visibleRows.isEmpty &&
-                        readOnlyHint == null &&
-                        detailContent == null &&
-                        noDetailText != null)
-                      Text(noDetailText!),
                   ],
                 )
               : null,
@@ -323,225 +306,77 @@ class _PermissionRequestDetailState extends State<_PermissionRequestDetail> {
   }
 }
 
-/// Responsive file-artifact presentation with the existing action widgets.
+/// One delivered or sent file.
 ///
-/// An artifact the user SENT (one carrying a `userMessageKey`) reads user-side
-/// here too: right-aligned on the user surface colour. This is the fallback for
-/// a linked artifact whose owning row is outside the retained window, and for
-/// the non-turn display modes that render artifacts as standalone rows.
+/// A file from the agent is a row like its other work, opened by tapping it. A
+/// file the user SENT (one carrying a `userMessageKey`) reads user-side:
+/// right-aligned on the user surface color. That is the fallback for a linked
+/// file whose prompt is outside the retained window, and for the display modes
+/// that draw files as rows of their own.
 class _TranscriptArtifactRow extends StatelessWidget {
-  const _TranscriptArtifactRow({required this.message, this.action});
+  const _TranscriptArtifactRow({
+    required this.message,
+    this.action,
+    this.onTap,
+    this.status,
+  });
 
   final AgentMessage message;
   final Widget? action;
 
+  /// Opens the file, when it can be opened now.
+  final VoidCallback? onTap;
+
+  /// How an open or download of the file is going.
+  final Widget? status;
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tokens = context.tokens;
-    final l10n = AppLocalizations.of(context);
-    final descriptor = SessionArtifactDescriptor.fromMessage(message);
-    final descriptorName = descriptor?.name?.trim();
-    final descriptorPath = descriptor?.path?.trim();
-    final name = (descriptorName?.isNotEmpty ?? false)
-        ? descriptorName!
-        : (descriptorPath?.isNotEmpty ?? false)
-        ? descriptorPath!
-        : l10n.sessionArtifactUntitled;
-    final size = descriptor?.size;
-    final userSent = message.isUserAttachment;
-    // Only a file the AGENT handed over is badged. A file it merely wrote and
-    // the broker surfaced carries the same actions but makes no such claim,
-    // and a user's own attachment is already right-aligned as theirs.
-    final sentToYou = !userSent && (descriptor?.proactive ?? false);
-    final alignment = userSent ? Alignment.centerRight : Alignment.centerLeft;
-
-    return Align(
-      alignment: alignment,
-      child: FractionallySizedBox(
-        alignment: alignment,
-        widthFactor: _transcriptBubbleWidthFactor,
-        child: Card(
-          color: userSent
-              ? theme.colorScheme.primaryContainer.withValues(alpha: 0.75)
-              : theme.colorScheme.surfaceContainerHighest,
-          margin: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(tokens.radiusLg),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final nameStyle = theme.textTheme.bodySmall?.copyWith(
-                  color: tokens.textPrimary,
-                  fontWeight: FontWeight.w600,
-                );
-                final compact =
-                    constraints.maxWidth <
-                    520 * MediaQuery.textScalerOf(context).scale(1);
-                if (compact) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            Icons.insert_drive_file_outlined,
-                            size: 16,
-                            color: tokens.textSecondary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: nameStyle,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (sentToYou || size != null) ...[
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (sentToYou)
-                              MetadataChip(
-                                label: l10n.sessionArtifactSentToYou,
-                              ),
-                            if (size != null)
-                              Text(
-                                formatFileSize(l10n, size),
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: tokens.textTertiary,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                      if (action != null) ...[
-                        const SizedBox(height: 8),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: action,
-                        ),
-                      ],
-                    ],
-                  );
-                }
-                return Row(
-                  children: [
-                    Icon(
-                      Icons.insert_drive_file_outlined,
-                      size: 16,
-                      color: tokens.textSecondary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      // Name and badge share one flex child so the badge hugs
-                      // the name's right edge instead of drifting across to
-                      // the size, and a long name still ellipsizes rather than
-                      // pushing the badge out of the row.
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: nameStyle,
-                            ),
-                          ),
-                          if (sentToYou) ...[
-                            const SizedBox(width: 8),
-                            MetadataChip(
-                              label: l10n.sessionArtifactSentToYou,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (size != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        formatFileSize(l10n, size),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: tokens.textTertiary,
-                        ),
-                      ),
-                    ],
-                    if (action != null) ...[
-                      const SizedBox(width: 8),
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: constraints.maxWidth * 0.45,
-                        ),
-                        child: action,
-                      ),
-                    ],
-                  ],
-                );
-              },
+    if (message.isUserAttachment) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: _BubbleMeasure(
+          child: Container(
+            decoration: BoxDecoration(
+              color: context.tokens.surface2,
+              borderRadius: BorderRadius.circular(context.tokens.radiusLg),
             ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: _UserAttachmentView(message: message, action: action),
           ),
         ),
+      );
+    }
+    final l10n = AppLocalizations.of(context);
+    final descriptor = SessionArtifactDescriptor.fromMessage(message);
+    final name = _text(descriptor?.name) ?? _text(descriptor?.path);
+    // Only a file the AGENT handed over says so. A file it merely wrote and
+    // the broker surfaced has the same actions but makes no such claim.
+    final facts = [
+      if (descriptor?.proactive ?? false) l10n.sessionArtifactSentToYou,
+      if (descriptor?.size case final int size) formatFileSize(l10n, size),
+    ];
+    final mime = descriptor?.mimeType?.toLowerCase() ?? '';
+    return _TranscriptRow(
+      key: const Key('transcript-file-row'),
+      icon: mime.startsWith('image/')
+          ? Icons.image_outlined
+          : Icons.insert_drive_file_outlined,
+      iconLabel: onTap == null ? null : l10n.openFile,
+      title: name ?? l10n.sessionArtifactUntitled,
+      detail: facts.isEmpty ? null : facts.reduce(l10n.toolSummarySeparator),
+      onTap: onTap,
+      tapKey: ValueKey(
+        'session-detail-chat-artifact-open-${descriptor?.actionStateKey}',
       ),
+      action: action,
+      body: status,
     );
   }
-}
 
-/// A one-line muted caption for low-signal metadata events (token counts,
-/// status ticks).
-///
-/// These carry no conversational content, so they get a caption row instead of
-/// a [_TranscriptBubble] card. Full payload stays reachable through the
-/// per-message context menu's Details entry. Registry-driven like every other
-/// renderer — nothing here branches on an agent or tool name.
-class _TranscriptMetaLine extends StatelessWidget {
-  const _TranscriptMetaLine({
-    required this.icon,
-    required this.text,
-    super.key,
-  });
-
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = theme.colorScheme.onSurfaceVariant;
-    final timestamp = TranscriptMessageMetadataScope.timestampOf(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-      child: Row(
-        children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              text,
-              style: theme.textTheme.bodySmall?.copyWith(color: color),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          if (timestamp != null) ...[
-            const SizedBox(width: 8),
-            Text(
-              _formatTranscriptTime(timestamp),
-              key: const Key('transcript-message-time'),
-              style: theme.textTheme.labelSmall?.copyWith(color: color),
-            ),
-          ],
-        ],
-      ),
-    );
+  static String? _text(String? value) {
+    final trimmed = value?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 }
 
@@ -704,7 +539,7 @@ class _TranscriptDetailRow extends StatelessWidget {
         TextSpan(
           children: [
             TextSpan(
-              text: '${row.key}: ',
+              text: '${toolFieldWords(row.key)}: ',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

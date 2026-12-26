@@ -414,7 +414,13 @@ void main() {
           findsOneWidget,
         );
 
-        // Request plus resolution is one disabled card with its outcome, no
+        // An answered request is one row that says how it ended.
+        expect(find.text('Approved'), findsOneWidget);
+        expect(find.text('Rejected'), findsOneWidget);
+        expect(app.permissionButtons('p-settled'), findsNothing);
+        await app.openSettledRequests();
+
+        // It opens to its disabled card with the outcome. There is no
         // standalone resolution row, and nothing beside it says "Pending".
         expect(find.text('Permission resolved'), findsNothing);
         expect(find.text('Question resolved'), findsNothing);
@@ -513,6 +519,7 @@ void main() {
             releaseReason: 'mode:bypassPermissions',
           ),
         ]);
+        await app.openSettledRequests();
         for (final id in const [
           'p-ext',
           'p-codex',
@@ -691,16 +698,19 @@ void main() {
 
         // The reconnect sends again only the cards still waiting.
         await reconnect('the stream reconnects');
-        await app.waitFor(
+        await app.waitFor(find.text('No longer waiting for an answer.'));
+        expect(find.text('No longer waiting for an answer.'), findsNWidgets(2));
+        await app.openSettledRequests();
+        expect(
           find.byKey(
             const Key('session-detail-permission-withdrawn-perm-gone'),
           ),
+          findsOneWidget,
         );
         expect(
           find.byKey(const Key('session-detail-question-withdrawn-q-gone')),
           findsOneWidget,
         );
-        expect(find.text('No longer waiting for an answer.'), findsNWidgets(2));
         expect(find.text('Resolved in another client.'), findsNothing);
         expect(app.permissionAnswerable('perm-gone'), isFalse);
         expect(app.canPress(app.questionControl('reject', 'q-gone')), isFalse);
@@ -1531,6 +1541,9 @@ void main() {
           questionResolved('h-settled'),
         ]);
 
+        // The row of an answered question is the question and its answer.
+        expect(find.text('a dark green · Lint, Small, cheap'), findsOneWidget);
+        await app.openSettledRequests();
         await expectSentences(en);
         expect(outcome('a-app'), en.sessionRequestDecidedByApp);
         expect(app.optionChecked('a-app', 0, 1), isTrue);
@@ -1598,6 +1611,7 @@ void main() {
           'cursor': 'reset-1',
         });
         await app.settle();
+        await app.openSettledRequests();
         await expectSentences(en);
         expect(outcome('a-app'), en.sessionRequestDecidedByApp);
         expect(app.optionChecked('a-app', 0, 1), isTrue);

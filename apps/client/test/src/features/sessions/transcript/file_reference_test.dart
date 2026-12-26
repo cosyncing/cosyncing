@@ -5,6 +5,7 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/file_reference.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_presentation.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/tool_row_presentation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -268,22 +269,22 @@ void main() {
   });
 
   group('presentation round-trip', () {
-    test('the carried reference is the unclipped path the summary clipped', () {
-      final path = '/repo/${'deeply-nested/' * 20}leaf.dart';
+    test('the carried reference is the unclipped path the row clipped', () {
+      final path = '/repo/${'deeply-nested-' * 20}leaf.dart';
       final result = _result({
         'callId': 'r2',
         'semantic': {'kind': 'file-read', 'path': path, 'preview': 'x'},
       });
 
-      final summary = resolveToolSummary(result: result);
+      final row = resolveToolRow(result: result);
       final presentation = buildToolFileReadPresentation(result: result);
 
       expect(
         path.length,
         greaterThan(ToolPresentationBounds.collapsedTitleChars),
       );
-      expect(summary!.primary, isNot(path));
-      expect(summary.primary, endsWith('…'));
+      expect(row.subject, isNot(path));
+      expect(row.subject, endsWith('…'));
       expect(presentation!.reference!.rawPath, path);
     });
 

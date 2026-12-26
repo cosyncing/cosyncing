@@ -51,25 +51,32 @@ final class ToolTranscriptDisplayEntry extends SessionTranscriptDisplayEntry {
   AgentMessage get primaryMessage => result ?? call!;
 }
 
-/// Two or more consecutive lookup tool cards.
-final class LookupGroupTranscriptDisplayEntry
-    extends SessionTranscriptDisplayEntry {
-  /// Creates a collapsed lookup run.
-  LookupGroupTranscriptDisplayEntry({required this.tools})
+/// Two or more finished calls in a row, drawn as one line until it is opened.
+///
+/// Built when a turn becomes list rows, never by the projection below: a run
+/// may cross a history page.
+final class StepsTranscriptDisplayEntry extends SessionTranscriptDisplayEntry {
+  /// Creates a folded run.
+  StepsTranscriptDisplayEntry({required this.steps})
     : super(
         sourceIndices: List<int>.unmodifiable(
-          tools.expand((tool) => tool.sourceIndices),
+          steps.expand((step) => step.sourceIndices),
         ),
       );
 
-  /// Lookup cards in canonical transcript order.
-  final List<ToolTranscriptDisplayEntry> tools;
+  /// The rows the line stands for, in transcript order: the calls, and the
+  /// thinking between them.
+  final List<SessionTranscriptDisplayEntry> steps;
+
+  /// The calls among [steps].
+  Iterable<ToolTranscriptDisplayEntry> get tools =>
+      steps.whereType<ToolTranscriptDisplayEntry>();
 }
 
 /// Projects canonical messages into D9 display rows.
 ///
-/// The canonical list remains untouched. Final-only selection and lookup
-/// grouping are display policy, not protocol decoding.
+/// The canonical list remains untouched. Final-only selection is display
+/// policy, not protocol decoding.
 List<SessionTranscriptDisplayEntry> buildSessionTranscriptDisplayEntries({
   required List<AgentMessage> messages,
   required ToolDisplayMode mode,
@@ -120,39 +127,11 @@ List<SessionTranscriptDisplayEntry> buildSessionTranscriptDisplayEntries({
       continue;
     }
 
-    final first = _consumeToolCard(messages, index, pairing);
-    if (first.entry.displayClass != ToolDisplayClass.lookup) {
-      entries.add(first.entry);
-      index = first.nextIndex;
-      continue;
+    final card = _consumeToolCard(messages, index, pairing);
+    if (!_isScriptWithOwnCalls(messages, index, pairing)) {
+      entries.add(card.entry);
     }
-
-    final run = <ToolTranscriptDisplayEntry>[first.entry];
-    index = first.nextIndex;
-    while (index < messages.length && _isToolMessage(messages[index])) {
-      if (isInternalBookkeepingMessage(messages[index])) {
-        index += 1;
-        continue;
-      }
-      if (pairing.isClaimedResult(index)) {
-        index += 1;
-        continue;
-      }
-      final next = _consumeToolCard(messages, index, pairing);
-      if (next.entry.displayClass != ToolDisplayClass.lookup) break;
-      run.add(next.entry);
-      index = next.nextIndex;
-    }
-
-    if (run.length >= 2) {
-      entries.add(
-        LookupGroupTranscriptDisplayEntry(
-          tools: List<ToolTranscriptDisplayEntry>.unmodifiable(run),
-        ),
-      );
-    } else {
-      entries.add(run.single);
-    }
+    index = card.nextIndex;
   }
 
   return List<SessionTranscriptDisplayEntry>.unmodifiable(entries);
@@ -267,6 +246,31 @@ bool _isDeliveredUserMessage(AgentMessage message) =>
 bool _isToolMessage(AgentMessage message) =>
     message.type == AgentMessageType.toolCall ||
     message.type == AgentMessageType.toolResult;
+
+/// Whether the call at [index] is a finished script that made calls of its own.
+///
+/// Those calls sit between the script's call and its result and each has a
+/// row, so the script's row would only say that a script ran. One that failed
+/// keeps its row, and so does one that made no call.
+bool _isScriptWithOwnCalls(
+  List<AgentMessage> messages,
+  int index,
+  _ToolPairing pairing,
+) {
+  final call = messages[index];
+  if (call.toolDisplayClass != ToolDisplayClass.script) return false;
+  final end = pairing.resultIndexFor(index);
+  if (end == null || messages[end].raw['isError'] == true) return false;
+  for (var inner = index + 1; inner < end; inner++) {
+    final message = messages[inner];
+    if (_isToolMessage(message) &&
+        !isInternalBookkeepingMessage(message) &&
+        message.toolDisplayClass != ToolDisplayClass.script) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// Resolves which tool-result frame belongs to which tool-call frame.
 ///
