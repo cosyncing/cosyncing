@@ -105,6 +105,11 @@ test('review a live change, chat, inspect an isolated document and return throug
         await roster.getByText('Search conversations').click();
         await page.getByText(/0 recently opened sessions/).waitFor();
         await page.keyboard.press('Escape');
+        await page.keyboard.press('Control+5');
+        await page.getByText('report.html', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Select all', exact: true }).click();
+        await page.getByRole('button', { name: 'Clear finished', exact: true }).click();
+        await page.getByText('No matching downloads in this window.').waitFor();
         await page.getByTitle('Settings', { exact: true }).click();
         await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('zh');
         await page.getByRole('heading', { name: '设置', exact: true }).waitFor();

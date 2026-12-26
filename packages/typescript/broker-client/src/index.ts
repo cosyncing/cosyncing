@@ -5,6 +5,8 @@ import {
   type ScheduleCreate, type ScheduleUpdate, type ScheduleListResponse, type ScheduleAction, type CreateSessionRequest,
   type SessionConnectionAuthority, type ModelOption, type ModeOption, type SessionOwnerRevision,
   type BrokerClientCompatibility, type ClientMessageKind, type AgentRuntimeUpdateStatus, type CodexRuntimeUpdatePolicy,
+  type UpdateInventory, type UpdateCheckResponse, type UpdatePlan, type UpdatePlanRequest, type UpdateJob,
+  type UpdateJobSubmission, type UpdateHistoryEntry,
 } from '@cosyncing/protocol';
 
 export type Ref = Pick<SessionInfo, 'id' | 'tool'>;
@@ -88,7 +90,14 @@ export type Operations = {
   runtimes: [null, { updates: AgentRuntimeUpdateStatus[] }];
   restart: [string, unknown];
   policy: [CodexRuntimeUpdatePolicy | null, { codexUpdatePolicy: CodexRuntimeUpdatePolicy }];
-  updates: [null, unknown];
+  updates: [boolean, { inventory: UpdateInventory }];
+  checkUpdates: [null, { check: UpdateCheckResponse }];
+  updateHistory: [null, { history: UpdateHistoryEntry[] }];
+  updatePlan: [Pick<UpdatePlanRequest, 'releaseId' | 'expected' | 'acknowledgements'>, { plan: UpdatePlan }];
+  prepareUpdate: [UpdateJobSubmission, { job: UpdateJob }];
+  applyUpdate: [{ id: string; idempotencyKey: string }, { job: UpdateJob }];
+  cancelUpdate: [string, { job: UpdateJob }];
+  updateJob: [string, { job: UpdateJob }];
 };
 export type Operation = keyof Operations;
 export type Arguments<K extends Operation> = Operations[K][0];
@@ -122,7 +131,8 @@ export function connect(profile: Profile, profileId?: string): Client {
   const downloads = new Map<string, { abort: AbortController; received: number; total: number }>();
   async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false, transfer?: string) {
     const active = transfer && downloads.get(transfer);
-    const timeout = AbortSignal.timeout(binary ? 120000 : 20000);
+    const timeout = AbortSignal.timeout(path === '/api/broker/updates/jobs' ? 600000 :
+      binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000);
     const response = await fetch(origin + path, {
       method, redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
@@ -232,7 +242,18 @@ export function connect(profile: Profile, profileId?: string): Client {
       case 'restart': return fetchBroker('/api/agent-runtime-updates/' + encode(args) + '/restart', 'POST', { confirmRestart: true });
       case 'policy': return args === null ? fetchBroker('/api/agent-runtime-update-policy') :
         fetchBroker('/api/agent-runtime-update-policy', 'POST', { codexUpdatePolicy: args });
-      case 'updates': return fetchBroker('/api/broker/updates');
+      case 'updates': return fetchBroker('/api/broker/updates' + (args ? '?refresh=1' : ''));
+      case 'checkUpdates': return fetchBroker('/api/broker/updates/check');
+      case 'updateHistory': return fetchBroker('/api/broker/updates/history');
+      case 'updatePlan': return fetchBroker('/api/broker/updates/plans', 'POST', {
+        releaseId: args.releaseId, expected: args.expected, acknowledgements: args.acknowledgements ?? [],
+        components: ['broker'], clientContract: { revision: BROKER_CONTRACT_REVISION,
+          minimumPeerRevision: CLIENT_MINIMUM_BROKER_CONTRACT_REVISION, surfaceHash: BROKER_CONTRACT_SURFACE_HASH },
+      });
+      case 'prepareUpdate': return fetchBroker('/api/broker/updates/jobs', 'POST', args);
+      case 'applyUpdate': return fetchBroker('/api/broker/updates/jobs/' + encode(args.id) + '/apply', 'POST', { idempotencyKey: args.idempotencyKey });
+      case 'cancelUpdate': return fetchBroker('/api/broker/updates/jobs/' + encode(args) + '/cancel', 'POST', {});
+      case 'updateJob': return fetchBroker('/api/broker/updates/jobs/' + encode(args));
       default: throw Error('Unknown operation');
     }
   }

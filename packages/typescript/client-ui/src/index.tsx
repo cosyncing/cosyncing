@@ -14,9 +14,10 @@ import { RuntimeSettings, Usage } from './reports';
 import { forgetFiles } from './uploads';
 import { Transfers, useTransfers } from './transfers';
 import { Playback, stopReading, VoiceSettings } from './voice';
+import { Updates } from './updates';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, Devices, type Action } from './tools';
 
-type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage' | 'Transfers';
+type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage' | 'Transfers' | 'Updates';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Side = 'Files' | 'Changes' | 'Diagnostics' | 'Terminal' | 'Status';
 type Layout = { name: string; tabs: string[]; active: string; sidebar: number; width: number; collapsed: boolean;
@@ -366,7 +367,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       visit(undefined); attach(undefined); view(undefined); inspect(l.file); update(l);
       if (l.bounds) void host.placement?.(l.bounds).catch(e => fail(errorText(e)));
     } })),
-    ...(['Overview', 'Notifications', 'Scheduled sends', 'Transfers', 'Usage', 'Settings'] as Page[])
+    ...(['Overview', 'Notifications', 'Scheduled sends', 'Transfers', 'Usage', 'Settings', 'Updates'] as Page[])
       .map(p => ({ label: p, run: () => navigate(p) })),
     ...(ready ? [
       { label: 'Find in session', hint: 'Ctrl F', run: () => modal('Find') },
@@ -483,6 +484,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           act={(event, dismiss) => void client.request('event', { clientId, id: event.id, revision: event.revision, dismiss })
             .then(() => refresh(), e => fail(errorText(e)))}/></> :
         page === 'Transfers' ? <Transfers manager={transfers}/> :
+        page === 'Updates' ? <Updates accounts={accounts} host={host}/> :
         page === 'Scheduled sends' ? <><h2>{t(page)}</h2><Schedules client={client} add={() => modal('Schedule new')}/></> :
         page === 'Settings' ? <><h2>{t('Settings')}</h2><div className="form">
           <label>{t('Language')}<select value={locale} onChange={e => { changeLanguage(e.target.value); setLocale(e.target.value); }}>
@@ -509,8 +511,9 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           <VoiceSettings/>
           <RuntimeSettings client={client}/>
           <Devices client={client} origin={account.origin}/>
-          {(['health', 'updates'] as const).map(op => <details key={op}><summary>{op}</summary>
-            <Resource query={() => client.request(op, null)}>{data => <pre>{JSON.stringify(data, null, 2)}</pre>}</Resource></details>)}
+          <button onClick={() => navigate('Updates')}>{t('Updates')}</button>
+          <details><summary>Server health</summary>
+            <Resource query={() => client.request('health', null)}>{data => <pre>{JSON.stringify(data, null, 2)}</pre>}</Resource></details>
         </div></> :
         page === 'Usage' ? <Usage account={account} accounts={accounts} host={host}/> :
         <section className="overview"><small>Workspace / {new URL(account.origin).host}</small><h1>{t('Overview')}</h1>
