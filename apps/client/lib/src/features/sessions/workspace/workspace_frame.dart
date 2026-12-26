@@ -10,6 +10,7 @@ import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_inbox_controller.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/view/add_server_sheet.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_launch.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_launch_controller.dart';
@@ -19,6 +20,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_control
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_prefs_store.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_sidebar.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_split_sash.dart';
@@ -299,6 +301,16 @@ class _WorkspaceFrameState extends ConsumerState<WorkspaceFrame>
 
   void _closeDrawer() => _scaffoldKey.currentState?.closeDrawer();
 
+  void _findInActiveSession() {
+    if (ref.read(workspaceOverviewVisibleProvider)) return;
+    final open = ref.read(openSessionsControllerProvider);
+    if (open.isLoading || open.hasError) return;
+    final active = open.valueOrNull?.active;
+    if (active == null) return;
+    final key = SessionDetailKey(tool: active.tool, sessionId: active.id);
+    ref.read(sessionNavigationProvider(key)).findInSession?.call();
+  }
+
   /// Puts the caret in the roster's search field, opening the sidebar first.
   void _focusSearch() {
     if (!mounted) return;
@@ -446,6 +458,11 @@ class _WorkspaceFrameState extends ConsumerState<WorkspaceFrame>
       specs: appShortcutsForScope(AppShortcutScope.sessionList),
       handlers: {AppShortcutId.focusRosterSearch: _focusSearch},
     ),
+    if (_onSessions && !_drawerOpen && !_overviewShowing())
+      ...appShortcutBindings(
+        specs: appShortcutsForScope(AppShortcutScope.sessionDetail),
+        handlers: {AppShortcutId.findInSession: _findInActiveSession},
+      ),
     // AppShortcutId.refreshSessions and refreshSessionsChord: the same
     // explicit Refresh the roster's status slot offers. Neither fits a guarded
     // registry family, so they are bound here, unconditionally: F5 and

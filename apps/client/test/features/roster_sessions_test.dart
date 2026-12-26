@@ -582,7 +582,7 @@ void main() {
         expect(studio.requestsTo(path), hasLength(2));
         expect(hidden(studio, 'one'), isFalse);
 
-        await app.pressCtrlF();
+        await app.pressFind(roster: true);
         expect(find.byType(Drawer), findsOneWidget);
         await app.tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await app.waitForAbsent(find.byType(Drawer));
@@ -904,36 +904,48 @@ void main() {
       },
     );
 
-    featureTest('the slash key and Ctrl+F jump to the roster search', (
-      f,
-    ) async {
-      final studio = f.network.add('http://studio.test:7734')
-        ..addSession('a1', 'Fix login');
-      await f.storage.seedServer(studio);
-      final app = await f.launch();
-      bool searchFocused() => app.tester
-          .widget<EditableText>(
-            find.descendant(
-              of: find.byKey(const Key('session-roster-search')),
-              matching: find.byType(EditableText),
-            ),
-          )
-          .focusNode
-          .hasFocus;
+    featureTest(
+      'slash and Shift+Find search the list, Find opens chat search',
+      (
+        f,
+      ) async {
+        final studio = f.network.add('http://studio.test:7734')
+          ..addSession('a1', 'Fix login');
+        await f.storage.seedServer(studio);
+        final app = await f.launch();
+        bool searchFocused() => app.tester
+            .widget<EditableText>(
+              find.descendant(
+                of: find.byKey(const Key('session-roster-search')),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .focusNode
+            .hasFocus;
 
-      expect(searchFocused(), isFalse);
-      // Keys go to whatever has focus: the user has just used the roster.
-      await app.expandProject('/work/studio');
-      await app.tester.sendKeyEvent(LogicalKeyboardKey.slash);
-      await app.settle();
-      expect(searchFocused(), isTrue);
+        expect(searchFocused(), isFalse);
+        // Keys go to whatever has focus: the user has just used the roster.
+        await app.expandProject('/work/studio');
+        await app.tester.sendKeyEvent(LogicalKeyboardKey.slash);
+        await app.settle();
+        expect(searchFocused(), isTrue);
 
-      await app.tester.tap(app.row('a1'));
-      await app.settle();
-      expect(searchFocused(), isFalse);
-      await app.pressCtrlF();
-      expect(searchFocused(), isTrue);
-    });
+        await app.tester.tap(app.row('a1'));
+        await app.settle();
+        await app.waitFor(find.byKey(const Key('session-detail-view-menu')));
+        expect(searchFocused(), isFalse);
+        await app.pressFind(roster: true);
+        expect(searchFocused(), isTrue);
+        final input = find.byKey(const Key('session-find-input'));
+        expect(input, findsNothing);
+        await app.pressFind(command: true);
+        await app.waitFor(input);
+        await app.tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await app.waitForAbsent(input);
+        await app.pressFind(roster: true, command: true);
+        expect(searchFocused(), isTrue);
+      },
+    );
 
     featureTest(
       'F5, Ctrl+R and Cmd+R refresh the roster, from the search field too',

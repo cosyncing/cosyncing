@@ -42,6 +42,9 @@ sessionNavigationProvider = Provider.autoDispose
 /// The detail page and the split each contribute their current Back step.
 /// None of this transient state participates in session persistence.
 final class SessionNavigation {
+  /// Opens Find in the visible chat even if the sidebar has keyboard focus.
+  VoidCallback? findInSession;
+
   /// A tool or document occupying the chat area.
   SessionLayer? detail;
 

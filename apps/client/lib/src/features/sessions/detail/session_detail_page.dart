@@ -151,6 +151,7 @@ part 'session_detail_file_search.dart';
 part 'session_detail_files_terminal.dart';
 part 'session_detail_live_cards.dart';
 part 'session_detail_message_actions.dart';
+part 'session_detail_message_search.dart';
 part 'session_detail_model_label.dart';
 part 'session_detail_slash_palette.dart';
 part 'session_detail_transcript.dart';
@@ -229,6 +230,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   late final TextEditingController _promptController;
   late final TextEditingController _commandArgsController;
   late final FocusNode _promptFocusNode;
+  final _transcriptKey = GlobalKey<_TranscriptSurfaceState>();
   final _transcriptFocusNode = FocusNode(
     debugLabel: 'session-detail-transcript',
     canRequestFocus: false,
@@ -1260,6 +1262,13 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
 
   void _focusPromptComposer() {
     _promptFocusNode.requestFocus();
+  }
+
+  void _openSessionSearch() {
+    if (!mounted || !_sessionTabShortcutAllowed()) return;
+    final transcript = _transcriptKey.currentState;
+    if (transcript == null || !transcript._hostVisible) return;
+    unawaited(transcript._findInSession(_key));
   }
 
   /// Adds [text] to the draft as a quote, ready for the reply under it.
@@ -2760,8 +2769,19 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
         .valueOrNull;
     final toolPreferenceKey = ref.watch(toolVisibilityKeyProvider(_key));
     final toolOverride = toolPreferences?.overrides[toolPreferenceKey];
+    final findInSession =
+        !readingFile &&
+            effectiveView == _SessionDetailView.chat &&
+            !_bootstrapBlocksChat(state)
+        ? _openSessionSearch
+        : null;
     final page = AppCallbackShortcuts(
       bindings: {
+        if (findInSession != null)
+          ...appShortcutBindings(
+            specs: appShortcutsForScope(AppShortcutScope.sessionDetail),
+            handlers: {AppShortcutId.findInSession: findInSession},
+          ),
         const SingleActivator(LogicalKeyboardKey.keyK, control: true):
             appShortcutAlways(_focusPromptComposer),
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
@@ -2850,6 +2870,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                       terminalFresh: _terminalFresh,
                       backgroundCommandCount: backgroundCommandCount,
                       onSelectView: _selectView,
+                      onFind: findInSession,
                       toolVisibility: toolOverride == null
                           ? ToolVisibility.inherit
                           : toolOverride
@@ -2971,6 +2992,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                                 promptController: _promptController,
                                 promptFocusNode: _promptFocusNode,
                                 transcriptFocusNode: _transcriptFocusNode,
+                                transcriptKey: _transcriptKey,
                                 stagedAttachments: state.stagedAttachments,
                                 archivedLiveState: archivedLiveState,
                                 onArchiveLiveState: _archiveLiveStateItems,
@@ -3103,29 +3125,33 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     );
     if (widget.embedded) {
       final document = readingFile ? fileState?.activeFor(_key) : null;
-      ref.watch(sessionNavigationProvider(_key)).detail = !isSubView
-          ? null
-          : (
-              id: document ?? effectiveView,
-              back: back,
-              forward: () {
-                if (!mounted) return;
-                if (document != null) {
-                  if (ref
-                              .read(filePanesControllerProvider)
-                              .valueOrNull
-                              ?.activeFor(_key) ==
-                          document &&
-                      !(SidePaneScope.maybeOf(context)?.available ?? false)) {
-                    ref.read(compactFileSelectedProvider(_key).notifier).state =
-                        true;
+      ref.watch(sessionNavigationProvider(_key))
+        ..findInSession = findInSession
+        ..detail = !isSubView
+            ? null
+            : (
+                id: document ?? effectiveView,
+                back: back,
+                forward: () {
+                  if (!mounted) return;
+                  if (document != null) {
+                    if (ref
+                                .read(filePanesControllerProvider)
+                                .valueOrNull
+                                ?.activeFor(_key) ==
+                            document &&
+                        !(SidePaneScope.maybeOf(context)?.available ?? false)) {
+                      ref
+                              .read(compactFileSelectedProvider(_key).notifier)
+                              .state =
+                          true;
+                    }
+                  } else if (effectiveView != _SessionDetailView.terminal ||
+                      _terminalTabVisible) {
+                    _selectView(effectiveView);
                   }
-                } else if (effectiveView != _SessionDetailView.terminal ||
-                    _terminalTabVisible) {
-                  _selectView(effectiveView);
-                }
-              },
-            );
+                },
+              );
     }
     return VisibleAttentionSessionScope(
       tool: widget.tool,

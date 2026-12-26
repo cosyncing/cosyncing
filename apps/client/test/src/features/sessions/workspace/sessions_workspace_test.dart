@@ -418,7 +418,7 @@ void main() {
     expect(projectOpen(), isFalse);
   });
 
-  testWidgets('Ctrl F opens the phone drawer and focuses roster search', (
+  testWidgets('Ctrl Shift F opens the drawer and focuses roster search', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -432,7 +432,9 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
     await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsNothing);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsOneWidget);

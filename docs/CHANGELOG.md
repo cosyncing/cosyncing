@@ -13,6 +13,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- Press Ctrl/Cmd+F or choose Find in session from Chat's ⋮ menu to search
+  your messages and agent replies. If nothing matches locally, search looks
+  through older messages automatically. Use ↑ and ↓ to select a match,
+  Enter to jump and Esc to close. Ctrl/Cmd+Shift+F searches the session list.
 - Select text in a conversation and choose Quote to put it in the message box as
   a quote, with the caret under it for your reply. It works for messages and for
   expanded tool output.

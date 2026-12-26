@@ -1050,7 +1050,8 @@
   "@shortcutRefreshSessions": {
     "description": "Description of the session list refresh shortcut."
   },
-  "shortcutFocusRosterSearch": "Focus the session search box. Bare / is not live while typing.",
+  "shortcutFindInSession": "Find in the current chat. Use ↑ and ↓ to select a match, Enter to jump and Esc to close.",
+  "shortcutFocusRosterSearch": "Search the session list. You can also press / when you’re not typing.",
   "@shortcutFocusRosterSearch": {
     "description": "Description of the roster search focus shortcut."
   },
@@ -6603,7 +6604,16 @@
   "sessionFileSearchLoading": "Finding matching files…",
   "sessionFileSearchNoMatches": "No matching files found.",
   "sessionFileSearchChoose": "Choose a file to open.",
-  "sessionFileSearchPartial": "Search reached its limit. More matches may exist; use a more specific path to narrow the search.",
+  "sessionFileSearchPartial": "File search stopped early. More matches may exist. Try the full path from the workspace root.",
+  "sessionFind": "Find in session",
+  "sessionFindHint": "Search your messages and agent replies.",
+  "sessionFindNoLoaded": "No matches in loaded messages.",
+  "sessionFindNone": "No matching messages.",
+  "sessionFindPartial": "Some earlier messages could not be searched.",
+  "sessionFindOlder": "Search older messages",
+  "sessionFindContinue": "Continue searching older messages",
+  "sessionFindYou": "You",
+  "sessionFindAgent": "Agent",
   "fileSizeKilobytes": "{value} KB",
   "@fileSizeKilobytes": {
     "placeholders": {

@@ -135,6 +135,7 @@ String _shortcutDescription(AppLocalizations l10n, AppShortcutId id) =>
       AppShortcutId.refreshSessions ||
       AppShortcutId.refreshSessionsChord => l10n.shortcutRefreshSessions,
       AppShortcutId.focusRosterSearch => l10n.shortcutFocusRosterSearch,
+      AppShortcutId.findInSession => l10n.shortcutFindInSession,
       AppShortcutId.jumpToSession => l10n.shortcutJumpToSession,
       AppShortcutId.jumpToLastSession => l10n.shortcutJumpToLastSession,
       AppShortcutId.nextSession => l10n.shortcutNextSession,
