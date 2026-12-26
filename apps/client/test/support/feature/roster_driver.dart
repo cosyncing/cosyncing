@@ -236,11 +236,16 @@ extension RosterDriver on AppDriver {
       SessionRef.fromSession(s),
   ];
 
-  /// Sends Ctrl+F (the roster search chord on desktop).
-  Future<void> pressCtrlF() async {
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  /// Opens Find in the current chat, or Shift+Find for the session list.
+  Future<void> pressFind({bool roster = false, bool command = false}) async {
+    final modifier = command
+        ? LogicalKeyboardKey.metaLeft
+        : LogicalKeyboardKey.controlLeft;
+    await tester.sendKeyDownEvent(modifier);
+    if (roster) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    if (roster) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(modifier);
     await settle();
   }
 }

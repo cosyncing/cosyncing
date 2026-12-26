@@ -1050,7 +1050,8 @@
   "@shortcutRefreshSessions": {
     "description": "Description of the session list refresh shortcut."
   },
-  "shortcutFocusRosterSearch": "Focus the session search box. Bare / is not live while typing.",
+  "shortcutFindInSession": "Find in the current chat. Use ↑ and ↓ to select a match, Enter to jump and Esc to close.",
+  "shortcutFocusRosterSearch": "Search the session list. You can also press / when you’re not typing.",
   "@shortcutFocusRosterSearch": {
     "description": "Description of the roster search focus shortcut."
   },

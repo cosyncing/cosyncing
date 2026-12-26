@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/feature/cosyncing_app.dart';
 import '../support/feature/history_frames.dart';
+import '../support/feature/roster_driver.dart';
 import '../support/feature/session_driver.dart';
 import '../support/feature/transcript_reader.dart';
 import '../support/feature/transcript_wire.dart';
@@ -52,10 +53,12 @@ void main() {
         find.byKey(const Key('session-detail-prompt-input')),
         'Unsent draft',
       );
-      await app.tapKey('session-detail-view-menu');
-      await app.tapKey('session-find');
+      await app.pressFind();
+      await app.waitFor(input);
       await app.enterText(input, 'tag.[x]');
       await app.waitFor(second);
+      // Cross the automatic history lookup deadline with local hits.
+      await app.elapse(const Duration(milliseconds: 500));
       expect(
         find.descendant(of: first, matching: find.text('Agent')),
         findsOneWidget,
@@ -65,15 +68,24 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const Key('session-find-result-2')), findsNothing);
-      expect(broker.requests, isEmpty);
       await app.captureReview('find-in-session-desktop-light');
-      await app.tap(second);
+      await f.tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await app.settle();
+      expect(f.tester.widget<ListTile>(second).selected, isTrue);
+      await f.tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await app.settle();
+      expect(f.tester.widget<ListTile>(first).selected, isTrue);
+      await f.tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await app.settle();
+      expect(broker.requests, isEmpty);
+      await f.tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await app.settle();
       expect(app.reading.index, 215);
       expect(app.visibleText, contains('Unsent draft'));
       expect(input, findsNothing);
     });
 
-    featureTest('search older skips nonmatching pages and opens the reply', (
+    featureTest('a local miss automatically finds an older reply', (
       f,
     ) async {
       await f.storage.preferences.setThemeMode('dark');
@@ -88,9 +100,7 @@ void main() {
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-find');
       await app.enterText(input, '关键词');
-      await app.waitFor(older);
       expect(broker.requests, isEmpty);
-      await app.tap(older);
       await app.waitFor(first);
       expect(broker.older.map((request) => request.cursor), ['b200', 'b100']);
       expect(older, findsNothing);
@@ -113,8 +123,6 @@ void main() {
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-find');
       await app.enterText(input, 'needle');
-      await app.waitFor(older);
-      await app.tap(older);
       await app.waitFor(find.text('Continue searching older messages'));
       expect(broker.older, hasLength(20));
       await app.tap(older);
@@ -131,6 +139,35 @@ void main() {
       expect(app.reading.index, 0);
     });
 
+    featureTest('cancel stops automatic paging until explicitly resumed', (
+      f,
+    ) async {
+      final (app, broker) = await openPaging(
+        f,
+        total: 300,
+        row: (index) => index == 40
+            ? userRow('Row 40. Old phrase', key: 'u40')
+            : answerRow('Row $index. Output', key: 'm$index'),
+      );
+      broker.holding = true;
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-find');
+      await app.enterText(input, 'old phrase');
+      final cancel = find.byKey(const Key('session-find-cancel'));
+      await app.waitFor(cancel);
+      await app.tap(cancel);
+      broker
+        ..holding = false
+        ..release();
+      await app.waitFor(older);
+      expect(broker.older, hasLength(1));
+      expect(first, findsNothing);
+      await app.tap(older);
+      await app.waitFor(first);
+      await app.tap(first);
+      expect(app.reading.index, 40);
+    });
+
     featureTest('editing cancels a held search and a miss preserves Up', (
       f,
     ) async {
@@ -145,16 +182,13 @@ void main() {
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-find');
       await app.enterText(input, 'old phrase');
-      await app.waitFor(older);
-      await app.tap(older);
+      await app.waitFor(find.byKey(const Key('session-find-cancel')));
       expect(broker.hasHeld, isTrue);
       await app.enterText(input, 'absent phrase');
       broker
         ..holding = false
         ..release();
-      await app.waitFor(older);
       expect(first, findsNothing);
-      await app.tap(older);
       await app.waitFor(find.text('No matching messages.'));
       await app.tapKey('session-find-close');
       await app.tapKey('session-history-previous-prompt');

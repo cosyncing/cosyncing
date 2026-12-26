@@ -34,17 +34,22 @@ History uses bounded client windows with backward and forward cursors. The
 pageable without requiring the broker or client to retain the complete session.
 
 **Find in session** in Chat's ⋮ menu searches the Markdown source of displayed
-prompts and replies. A query matches literal text without regard to case. The
-client waits 180 ms after an edit, then searches the loaded window locally and
-shows one preview per matching message, newest first. Selecting a preview
-centers that row in the transcript. Tool output and file contents are excluded.
+prompts and replies. Ctrl/Cmd+F opens it for the active chat. On the web,
+Ctrl+Alt+F or Cmd+Option+F also works when the browser takes Find. Search
+matches literal text regardless of case. After 180 ms the client searches
+loaded messages locally and shows one preview per matching message, newest
+first. Use ↑ and ↓ to select a match, Enter to jump and Esc to close.
+Tool output and file contents are excluded.
 
-**Search older messages** uses the same backward reader as Previous user
-message. It stops at a matching page, the start of history, 20 requests or
-30 seconds. Continue resumes at the last boundary. The query stays on the
-device. Only the matching page joins the bounded window, so results from a
-page that leaves the window leave the list too. A keyword miss never tells
-Previous user message to skip a range.
+If there are no local matches after 500 ms without edits, the client searches
+one batch of older messages automatically. Cancel stops the scan and leaves
+the query in place. **Search older messages** also works when there are local
+matches. Each batch uses the same backward reader as Previous user message.
+It stops at a matching page, the start of history, 20 requests or 30 seconds.
+Continue resumes at the last boundary. The query stays on the device. Only
+the matching page joins the bounded window, so results from a page that
+leaves the window leave the list too. A keyword miss never tells Previous
+user message to skip a range.
 
 Markdown is rendered by an in-repo parser rather than a package, so the subset
 and its escaping rules stay reviewable alongside the renderers that depend on
@@ -252,8 +257,8 @@ its hover tooltip rather than a line of its own. Long-press or right-click (or
 the context-menu key) opens its menu to rename it or start a session in it; on
 a pointer device the `+` also appears on hover. Search opens every matching
 project. Status, agent, and activity-time filters live in one menu beside the
-search field. `/` or Ctrl/Cmd F (Ctrl+Alt+F or Cmd+Option+F on the web) opens
-and focuses roster search. Ctrl/Cmd K belongs to the open session's composer.
+search field. Ctrl/Cmd+Shift+F opens and focuses roster search. The `/` key
+also works outside text fields. Ctrl/Cmd+K focuses the open session's composer.
 
 ## View scale
 

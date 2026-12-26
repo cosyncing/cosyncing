@@ -87,6 +87,9 @@ enum AppShortcutId {
 
   /// Send the answer of the open question.
   sendQuestionAnswer,
+
+  /// Find messages in the active chat.
+  findInSession,
 }
 
 /// Which surface owns a shortcut's handler.
@@ -144,9 +147,9 @@ enum AppShortcutGroup {
 /// * [nativeActivators] — plain `Ctrl/Cmd+<key>`, Chrome parity. Bound only on
 ///   native desktop; on web the browser consumes these before Flutter sees
 ///   them.
-/// * [webSafeActivators] — the `Ctrl/Cmd+Alt+<key>` family, bound on every
-///   surface. `Ctrl+Alt` is AltGr on Windows and on European Linux layouts, so
-///   these carry the [appShortcutAltGrChordAllowed] guard.
+/// * [webSafeActivators] — chords bound on every surface. `Ctrl+Alt` is
+///   AltGr on Windows and on European Linux layouts, so chords with Alt
+///   carry the [appShortcutAltGrChordAllowed] guard.
 /// * [bareActivators] — unmodified keys, bound on every surface and live only
 ///   outside a text field ([appShortcutBareKeyAllowed]). No browser reserves an
 ///   unmodified key, which is what makes this the primary web answer.
@@ -177,7 +180,7 @@ class AppShortcutSpec {
   /// Plain `Ctrl/Cmd` activators, bound on native desktop only.
   final List<SingleActivator> nativeActivators;
 
-  /// `Ctrl/Cmd+Alt` activators, bound on every surface.
+  /// Modifier chords bound on every surface.
   final List<SingleActivator> webSafeActivators;
 
   /// Unmodified activators, bound on every surface behind the focus guard.
@@ -330,7 +333,7 @@ Map<ShortcutActivator, AppShortcutHandler> appShortcutBindings({
     }
     for (final activator in spec.webSafeActivators) {
       bindings[activator] = () {
-        if (!appShortcutAltGrChordAllowed()) {
+        if (activator.alt && !appShortcutAltGrChordAllowed()) {
           return false;
         }
         if (appShortcutCompositionActive()) {
@@ -554,26 +557,17 @@ const List<AppShortcutSpec> kAppShortcuts = [
     nativeChord: 'Ctrl+R / ⌘R',
     webChord: 'Ctrl+R / ⌘R',
   ),
-  // Bare `/` is the primary form and the one web convention already teaches;
-  // it needs no fallback, which is why the Safari gap on ⌘⌥F stops mattering.
-  // The plain Ctrl/Cmd+F form is bound on native only — on web the browser
-  // takes it for find-in-page before Flutter sees it. Ctrl/Cmd+K is not here:
-  // an open session binds it to its composer.
   AppShortcutSpec(
     id: AppShortcutId.focusRosterSearch,
     scope: AppShortcutScope.sessionList,
     group: AppShortcutGroup.sessionList,
-    nativeActivators: [
-      SingleActivator(LogicalKeyboardKey.keyF, control: true),
-      SingleActivator(LogicalKeyboardKey.keyF, meta: true),
-    ],
     webSafeActivators: [
-      SingleActivator(LogicalKeyboardKey.keyF, control: true, alt: true),
-      SingleActivator(LogicalKeyboardKey.keyF, meta: true, alt: true),
+      SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true),
+      SingleActivator(LogicalKeyboardKey.keyF, meta: true, shift: true),
     ],
     bareActivators: [SingleActivator(LogicalKeyboardKey.slash)],
-    nativeChord: 'Ctrl+F / ⌘F or /',
-    webChord: 'Ctrl+Alt+F / ⌘⌥F or /',
+    nativeChord: 'Ctrl+Shift+F / ⌘⇧F or /',
+    webChord: 'Ctrl+Shift+F / ⌘⇧F or /',
   ),
 
   // The opened-sessions working set. Closing removes the tab, never the
@@ -648,6 +642,21 @@ const List<AppShortcutSpec> kAppShortcuts = [
   ),
 
   // Session detail.
+  AppShortcutSpec(
+    id: AppShortcutId.findInSession,
+    scope: AppShortcutScope.sessionDetail,
+    group: AppShortcutGroup.sessionDetail,
+    webSafeActivators: [
+      SingleActivator(LogicalKeyboardKey.keyF, control: true),
+      SingleActivator(LogicalKeyboardKey.keyF, meta: true),
+      // Some browsers take Find before Flutter sees it. Advertise the
+      // alternate chord there and honor plain Find wherever delivered.
+      SingleActivator(LogicalKeyboardKey.keyF, control: true, alt: true),
+      SingleActivator(LogicalKeyboardKey.keyF, meta: true, alt: true),
+    ],
+    nativeChord: 'Ctrl+F / ⌘F',
+    webChord: 'Ctrl+Alt+F / ⌘⌥F',
+  ),
   AppShortcutSpec(
     id: AppShortcutId.focusComposer,
     scope: AppShortcutScope.sessionDetail,
