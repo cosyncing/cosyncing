@@ -820,7 +820,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   String? _selectedTranscriptText;
   SessionFileReference? _pointerSelectedFile;
   Offset? _fileSelectionPointerOrigin;
-  final _fileSelectionDelegate = LaidOutSelectionDelegate(lineBreak: '\n\n');
+  final _fileSelectionDelegate = TranscriptSelectionDelegate();
 
   /// How close to the end counts as "at the bottom", in logical pixels.
   ///

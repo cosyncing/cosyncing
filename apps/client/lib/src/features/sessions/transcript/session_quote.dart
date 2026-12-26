@@ -113,13 +113,6 @@ class _QuotableSelectionAreaState extends State<QuotableSelectionArea> {
 ///
 /// Flutter joins them with nothing in between.
 class LaidOutSelectionDelegate extends StaticSelectionContainerDelegate {
-  /// Starts a piece on a line of its own with [lineBreak], or with a blank line
-  /// where a paragraph's space sets it apart.
-  LaidOutSelectionDelegate({this.lineBreak = '\n'});
-
-  /// What separates two pieces on different lines.
-  final String lineBreak;
-
   /// The least space above a paragraph. Rows of one list are closer.
   static const double _paragraphGap = 7.5;
 
@@ -165,13 +158,47 @@ class LaidOutSelectionDelegate extends StaticSelectionContainerDelegate {
     return SelectedContent(plainText: joined.toString());
   }
 
-  String _between(String a, Rect end, String b, Rect start) {
+  static String _between(String a, Rect end, String b, Rect start) {
     final spaced = a.trimRight() != a || b.trimLeft() != b;
     if (start.top < end.bottom - 1) {
       return !spaced && start.left - end.right >= _columnGap ? ' ' : '';
     }
     if (start.top - end.bottom >= _paragraphGap) return '\n\n';
     // Only a link that ends its paragraph follows a space here: it wrapped.
-    return spaced ? '' : lineBreak;
+    return spaced ? '' : '\n';
+  }
+}
+
+/// Marks where a message's text starts and ends, up to the
+/// [TranscriptSelectionDelegate] that turns it into a blank line. The scroll
+/// view between the two joins its rows with nothing and takes no other way.
+const String _messageEdge = '\u2029';
+
+/// The selected text of one message row.
+class MessageSelectionDelegate extends LaidOutSelectionDelegate {
+  @override
+  SelectedContent? getSelectedContent() {
+    final text = super.getSelectedContent()?.plainText;
+    return text == null
+        ? null
+        : SelectedContent(plainText: '$_messageEdge$text$_messageEdge');
+  }
+}
+
+/// The selected text of a whole transcript, a blank line between messages.
+class TranscriptSelectionDelegate extends LaidOutSelectionDelegate {
+  static final RegExp _edges = RegExp('^$_messageEdge+|$_messageEdge+\$');
+  static final RegExp _joints = RegExp('$_messageEdge+');
+
+  @override
+  SelectedContent? getSelectedContent() {
+    final text = super
+        .getSelectedContent()
+        ?.plainText
+        .replaceAll(_edges, '')
+        .replaceAll(_joints, '\n\n');
+    return text == null || text.isEmpty
+        ? null
+        : SelectedContent(plainText: text);
   }
 }

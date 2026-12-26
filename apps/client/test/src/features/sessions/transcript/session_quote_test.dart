@@ -1,4 +1,3 @@
-import 'package:broker_client/broker_client.dart';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_quote.dart';
 import 'package:flutter/gestures.dart';
@@ -44,16 +43,17 @@ void main() {
     final start = tester.getTopLeft(
       find.textContaining('First paragraph', findRichText: true).first,
     );
-    final end = tester.getBottomRight(find.text('two'));
+    // The row's text widget is wider than its word: past the word, on its line.
+    final end = tester.getTopLeft(find.text('two')) + const Offset(80, 8);
     final gesture = await tester.startGesture(
       start + const Offset(1, 4),
       kind: PointerDeviceKind.mouse,
     );
-    await gesture.moveTo(end - const Offset(1, 4));
+    await gesture.moveTo(end);
     await gesture.up();
     await tester.pumpAndSettle();
     await tester.tapAt(
-      end - const Offset(4, 6),
+      tester.getTopLeft(find.text('two')) + const Offset(8, 10),
       buttons: kSecondaryMouseButton,
     );
     await tester.pumpAndSettle();
@@ -169,7 +169,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('tool-quote-tool-details')));
     await tester.pumpAndSettle();
 
-    await tester.longPress(find.text('missing separator').last);
+    await tester.longPressAt(
+      tester.getTopLeft(find.text('missing separator').last) +
+          const Offset(8, 8),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Quote'));
     await tester.pumpAndSettle();

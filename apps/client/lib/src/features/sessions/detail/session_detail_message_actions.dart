@@ -377,7 +377,7 @@ class _MessageContextRegionState extends ConsumerState<_MessageContextRegion> {
   AgentMessage get message => widget.message;
   final SelectionListenerNotifier _selectionNotifier =
       SelectionListenerNotifier();
-  final _lines = LaidOutSelectionDelegate();
+  final _lines = MessageSelectionDelegate();
   _TranscriptSelectionRegistry? _selectionRegistry;
 
   /// Whether this message can be spoken right now — eligibility is
