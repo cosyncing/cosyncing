@@ -88,9 +88,25 @@ ThemeData buildAppTheme(
     ),
     dividerTheme: DividerThemeData(color: t.separator, space: 1, thickness: 1),
   );
+  final textTheme = _untracked(theme.textTheme);
   return theme.copyWith(
-    textTheme: _untracked(theme.textTheme),
+    textTheme: textTheme,
     primaryTextTheme: _untracked(theme.primaryTextTheme),
+    // Material draws a notice as an inverse bar: white in dark mode, with its
+    // button in the accent, which here is the bar's own color. It is a raised
+    // plane of the active brightness instead, like a menu. The hairline marks
+    // its edge where a dark theme hides the shadow.
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: t.surface2,
+      shape: Border(top: BorderSide(color: t.separator)),
+      // Sizes join a theme's text styles only once it is localized, so the
+      // notice's style brings the body geometry itself.
+      contentTextStyle: Typography.englishLike2021.bodyMedium!
+          .merge(textTheme.bodyMedium)
+          .copyWith(color: t.textPrimary),
+      actionTextColor: t.accent,
+      closeIconColor: t.textSecondary,
+    ),
   );
 }
 

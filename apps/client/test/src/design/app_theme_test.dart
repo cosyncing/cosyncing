@@ -1,7 +1,15 @@
 import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+/// WCAG contrast ratio between [foreground] and [background].
+double _contrast(Color foreground, Color background) {
+  final a = foreground.computeLuminance();
+  final b = background.computeLuminance();
+  return a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
+}
 
 void main() {
   // MaterialApp's Theme notifies every dependent when its data compares
@@ -44,6 +52,66 @@ void main() {
         expect(
           track,
           isNot(Theme.of(context).colorScheme.secondaryContainer),
+        );
+      });
+    }
+
+    // Material's default is an inverse bar: white in dark mode, with its
+    // button in the bar's own color.
+    for (final brightness in Brightness.values) {
+      final tokens = kAppPalette.of(brightness);
+      testWidgets('${brightness.name} notice keeps to its brightness and '
+          'everything on it is readable', (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(tokens, brightness),
+            home: const Scaffold(),
+          ),
+        );
+        tester
+            .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+            .showSnackBar(
+              SnackBar(
+                content: const Text('Tabs closed'),
+                showCloseIcon: true,
+                action: SnackBarAction(label: 'Undo', onPressed: () {}),
+              ),
+            );
+        await tester.pumpAndSettle();
+
+        final bar = tester
+            .widget<Material>(
+              find
+                  .descendant(
+                    of: find.byType(SnackBar),
+                    matching: find.byType(Material),
+                  )
+                  .first,
+            )
+            .color!;
+        expect(bar, tokens.surface2);
+        expect(ThemeData.estimateBrightnessForColor(bar), brightness);
+
+        TextStyle drawn(Finder finder) => tester
+            .renderObject<RenderParagraph>(
+              find.descendant(of: finder, matching: find.byType(RichText)),
+            )
+            .text
+            .style!;
+        final message = drawn(find.text('Tabs closed'));
+        final body = Theme.of(
+          tester.element(find.byType(Scaffold)),
+        ).textTheme.bodyMedium!;
+        expect(message.fontSize, body.fontSize);
+        expect(message.height, body.height);
+        expect(_contrast(message.color!, bar), greaterThanOrEqualTo(4.5));
+        expect(
+          _contrast(drawn(find.text('Undo')).color!, bar),
+          greaterThanOrEqualTo(4.5),
+        );
+        expect(
+          _contrast(drawn(find.byIcon(Icons.close)).color!, bar),
+          greaterThanOrEqualTo(3),
         );
       });
     }

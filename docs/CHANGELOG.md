@@ -27,6 +27,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   conversation is rewound now reloads.
 - A Codex session that is working or waiting for you stays in the session list
   when its last activity is older than the period the list covers.
+- Notices at the bottom of the window, such as "Tabs closed", follow the light or
+  dark theme. They were white in dark mode and black in light mode, and the text
+  of their buttons, such as Undo, was the same color as the notice.
 
 ## 0.15.1 — 2026-12-26
 
