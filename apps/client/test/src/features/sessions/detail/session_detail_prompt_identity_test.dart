@@ -317,6 +317,17 @@ void main() {
           isNotEmpty,
         );
         expect(turns[1].modelText, isEmpty, reason: 'b1/b2 not final yet');
+        emitMessage(const {
+          'type': 'user-message',
+          'key': 'absorption',
+          'steeringId': 'native',
+          'text': 'third ask',
+          'turnId': 'uB',
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(read().optimisticPrompts, isEmpty);
+        expect(projectedRows().last, 'user-message:$clientMessageId');
+        expect(turnKeys(), hasLength(2));
       },
     );
 
@@ -489,16 +500,38 @@ void main() {
         },
       });
       await Future<void>.delayed(Duration.zero);
-      // The bubble is delivered, not pending forever: the authoritative row
-      // carries these words now. A keyed steering row holds the bubble's place
-      // the way a keyed echo does, and is drawn once, in that place.
-      expect(read().optimisticPrompts.where((p) => !p.isDelivered), isEmpty);
+      // A steer retires its placeholder and renders where the terminal appended it.
+      expect(read().optimisticPrompts, isEmpty);
       final steeringRows = [
         for (final m in read().transcriptMessageEvents)
           if (m.steeringMessage?.text == 'use the staging database') m,
       ];
       expect(steeringRows, hasLength(1));
     });
+
+    test(
+      'an append receipt identifies the second of two identical sends',
+      () async {
+        final controller = await attach();
+        await seedEarlierTurn();
+        await controller.sendPrompt('same words');
+        final firstId = fakeConnection.lastPromptClientMessageId!;
+        await controller.sendPrompt('same words');
+        final secondId = fakeConnection.lastPromptClientMessageId!;
+        emitMessage({
+          'type': 'event',
+          'name': 'steering.message',
+          'payload': {
+            'text': 'same words',
+            'source': 'cosyncing-claude',
+            'key': 'row-2',
+            'clientKey': secondId,
+          },
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(read().optimisticPrompts.single.clientMessageId, firstId);
+      },
+    );
 
     // A replayed frame carries a steering row the app has already reconciled.
     // Two steers with the same words are two sends, so the replay must not
@@ -1151,6 +1184,89 @@ void main() {
       expect(holding, hasLength(1));
     });
   });
+
+  test(
+    'an absorbed send replaces a sealed queue at delivery, live and on reconnect',
+    () {
+      final queued = message(const {
+        'type': 'user-message',
+        'key': 'q',
+        'text': 'also lint',
+        'queued': true,
+      });
+      final delivery = message(const {
+        'type': 'user-message',
+        'key': 'q',
+        'text': 'also lint',
+        'turnId': 'a',
+        'steeringId': 'native',
+      });
+      final initial =
+          TranscriptHistoryWindow.fromHistory(
+                HistoryWireEvent(
+                  reset: true,
+                  olderCursor: 'prior',
+                  hasEarlier: true,
+                  messages: [
+                    message(const {
+                      'type': 'model-output',
+                      'key': 'work',
+                      'text': 'before',
+                    }),
+                  ],
+                ),
+              )
+              .prependPage(
+                HistoryPageWireEvent(
+                  messages: [
+                    message(const {
+                      'type': 'user-message',
+                      'key': 'a',
+                      'text': 'build',
+                      'turnId': 'a',
+                    }),
+                    queued,
+                  ],
+                  hasMore: false,
+                  endOfHistory: true,
+                ),
+                requestedCursor: 'prior',
+              )
+              .window;
+      for (final window in [
+        initial.applyLiveMessage(delivery),
+        initial.applyHistory(HistoryWireEvent(messages: [delivery])),
+        initial.applyLiveMessage(delivery).applyLiveMessage(queued),
+      ]) {
+        expect(window.transcriptMessages.map((m) => m.raw['key']), [
+          'a',
+          'work',
+          'q',
+        ]);
+        expect(window.transcriptMessages.last.userMessageQueued, isFalse);
+        for (final mode in [
+          ToolDisplayMode.responsive,
+          ToolDisplayMode.finalMessagesOnly,
+        ]) {
+          final turns = buildConversationTurns(
+            messages: window.transcriptMessages,
+            mode: mode,
+          );
+          expect(turns.single.userMessage?.userMessageKey, 'a');
+          expect(
+            turns.single.content.last,
+            isA<MessageTranscriptDisplayEntry>(),
+          );
+          expect(
+            (turns.single.content.last as MessageTranscriptDisplayEntry)
+                .message
+                .userMessageSteeringId,
+            'native',
+          );
+        }
+      }
+    },
+  );
 
   group('optimistic prompt run bucketing', () {
     test('a delivered holder whose echo left the window claims no run and '

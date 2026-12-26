@@ -27,6 +27,7 @@ function check(name: string, ok: boolean, detail = ''): void {
 }
 
 const DIR = mkdtempSync(join(tmpdir(), 'ca-driven-'));
+process.env.COSYNCING_HOME = DIR;
 const store: ClaudeStore = { configDir: DIR, projectsRoot: join(DIR, 'projects'), bin: 'claude', isDefault: true };
 let seq = 0;
 
@@ -183,6 +184,48 @@ async function main(): Promise<void> {
     check(`absorbed, ${order}: the replay closes no run as cancelled (the turn carried on)`,
       !history.some((m: any) => m.type === 'run-summary' && m.status === 'cancelled'), JSON.stringify(history.filter((m: any) => m.type === 'run-summary')));
     await h.conn.close();
+  }
+
+  // Both the echo poll and the disk reader can encounter the delivery first.
+  // A fresh cache has neither the app key nor the original in-memory queue.
+  for (const echoFirst of [true, false]) {
+    const h = newConn();
+    const stored = async (conn: ClaudeResumeConnection) => {
+      const snapshot = await conn.openHistorySnapshot();
+      if (!snapshot) throw new Error('missing snapshot');
+      const read = await snapshot.reader.read(Array.from({ length: snapshot.count }, (_, i) => i));
+      if (!read || 'refusal' in read) throw new Error('missing stored rows');
+      return read.messages.filter((m) => m.type === 'user-message');
+    };
+    await stored(h.conn);
+    await h.conn.sendPrompt({ text: 'build' });
+    const opener = userLine('open', 'build', nowIso());
+    h.append(opener);
+    h.drain();
+    await h.conn.sendPrompt({ text: 'lint', clientMessageId: 'send-lint' });
+    const pending = h.um().find((u) => u.text === 'lint');
+    const enqueue = { type: 'queue-operation', operation: 'enqueue', timestamp: nowIso() };
+    h.append(enqueue);
+    const { remove, attachment } = absorbedLines('lint', 's');
+    h.append(echoFirst ? remove : attachment);
+    if (echoFirst) h.drain();
+    await stored(h.conn);
+    h.append(echoFirst ? attachment : remove);
+    if (echoFirst) h.drain();
+    const rows = await stored(h.conn);
+    h.drain();
+    check(`stored Drive (echo first: ${echoFirst}): one delivery on the first run, same key as live`,
+      pending?.clientKey === 'send-lint' && rows.length === 2 && rows[1]?.key === pending.key
+        && rows[1]?.turnId === 'open' && rows[1]?.steeringId === 'dlv-s' && !rows[1]?.queued
+        && h.um().filter((u) => u.steeringId === 'dlv-s' && u.key === pending.key).length === 1,
+      JSON.stringify(rows));
+    await h.conn.close();
+    const cold = newConn(true, [opener, enqueue, attachment, remove]);
+    const rebuilt = await stored(cold.conn);
+    check('cold SDK replay recovers the delivered steer without a queued link',
+      rebuilt.length === 2 && rebuilt[1]?.steeringId === 'dlv-s' && rebuilt[1]?.turnId === 'open'
+        && !rebuilt[1]?.queued && rebuilt[1]?.text === 'lint', JSON.stringify(rebuilt));
+    await cold.conn.close();
   }
 
   // ── (b3) the reload race for an absorbed send: the replay meets the attachment before the tail ───

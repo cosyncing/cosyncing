@@ -2,7 +2,7 @@
  * Claude Code transcript mapping corpus: each `corpus/claude/<case>/` is a native transcript (history.jsonl at
  * attach, tail.jsonl appended while attached) read through the adapter's public attach path.
  */
-import { afterAll, describe } from 'bun:test';
+import { afterAll, describe, expect } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,12 +30,25 @@ describe('claude transcript mapping corpus', () => {
   for (const cs of loadCases('claude')) {
     defineCase(cs, async () => {
       const file = join(projects, `${cs.meta.sessionId}.jsonl`);
-      return runFileCase({
+      const streams = await runFileCase({
         cs,
         file,
         attach: (f) => new ClaudeAdapter().attach(Buffer.from(f, 'utf8').toString('base64url'), 'observe') as any,
         sentinel,
       });
+      if (cs.name === 'queue-absorbed-mid-turn') {
+        for (const stream of [[...streams.history, ...streams.live], streams.replay]) {
+          const runs = stream.filter((m) => m.type === 'run-summary');
+          expect(runs.map((r) => [r.turnId, r.status])).toEqual([
+            ['u1', 'running'], ['u1', 'done'], ['u2', 'running'], ['u2', 'done'],
+          ]);
+          const delivered = stream.filter((m) => m.steeringId);
+          expect(delivered.map((m) => m.turnId)).toEqual(['u1', 'u2']);
+          for (const row of delivered) expect(stream[stream.indexOf(row) - 1]?.type).toBe('tool-result');
+        }
+        expect(streams.replay.some((m) => m.queued)).toBe(false);
+      }
+      return streams;
     });
   }
 });

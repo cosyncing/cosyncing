@@ -241,7 +241,7 @@ bool _isFinalOnlyAlwaysVisible(AgentMessage message) {
 }
 
 bool _isDeliveredUserMessage(AgentMessage message) =>
-    message.type == AgentMessageType.userMessage && !message.userMessageQueued;
+    message.userMessageOpensTurn;
 
 bool _isToolMessage(AgentMessage message) =>
     message.type == AgentMessageType.toolCall ||

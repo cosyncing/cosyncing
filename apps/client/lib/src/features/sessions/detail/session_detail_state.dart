@@ -2017,6 +2017,10 @@ String? stableTranscriptMessageKey(AgentMessage message) {
   // every future type to `unknown` would otherwise merge unrelated messages
   // that happen to reuse the same key/id namespace.
   final typeKey = nonEmpty(message.raw['type']) ?? message.type.wireValue;
+  // A Drive connection can supply a provisional key that a cold replay
+  // cannot recover. The native delivery identity is common to both.
+  final steeringId = message.userMessageSteeringId;
+  if (steeringId != null) return '$typeKey:steer:$steeringId';
   final rawKey = nonEmpty(message.raw['key']);
   if (rawKey != null) return '$typeKey:key:$rawKey';
   // A steering event names its native row inside its payload (the wire's

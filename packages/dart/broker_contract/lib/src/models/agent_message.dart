@@ -1407,7 +1407,7 @@ extension ToolAgentMessage on AgentMessage {
   ///
   /// No clip flag, because there is nothing to clip it. The payload is
   /// `SteeringMessagePayload` in the wire contract: `text`, `source`, an
-  /// optional dedupe `key`, and nothing beside them. This read used to look for
+  /// optional dedupe `key`, and an optional `clientKey`. This read used to look for
   /// a `truncated` the producer never writes, which meant a note about text the
   /// adapter had cut could never appear -- and if it ever had, it would have
   /// appeared over text that was in fact whole. Long steering is the row's own
@@ -1493,6 +1493,22 @@ extension UserAgentMessage on AgentMessage {
     final value = raw['clientKey'];
     return value is String && value.isNotEmpty ? value : null;
   }
+
+  /// Native identity for a user message delivered inside the running turn.
+  String? get userMessageSteeringId {
+    final value = raw['steeringId'];
+    return type == AgentMessageType.userMessage &&
+            value is String &&
+            value.isNotEmpty
+        ? value
+        : null;
+  }
+
+  /// A steer belongs to the existing turn, even after its queue badge clears.
+  bool get userMessageOpensTurn =>
+      type == AgentMessageType.userMessage &&
+      !userMessageQueued &&
+      userMessageSteeringId == null;
 
   /// Whether this user message is waiting to be delivered to the agent.
   bool get userMessageQueued =>

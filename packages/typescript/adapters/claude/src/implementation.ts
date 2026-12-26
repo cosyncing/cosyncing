@@ -2110,6 +2110,7 @@ export class ClaudeObserveConnection implements SessionConnection {
   private storedTailFlight?: Promise<void>;
   private storedTailPending = false;
   private storedLivePosition?: number;
+  private storedWaitingKeys = new Set<string>();
   private storedLiveGeneration?: string;
   /** Content-free counters for direct acceptance tests and local profiling. */
   get historyReadWork(): Readonly<ClaudeHistoryStore['lastWork']> | undefined { return this.storedHistory && { ...this.storedHistory.lastWork }; }
@@ -2195,6 +2196,7 @@ export class ClaudeObserveConnection implements SessionConnection {
       /** Drive-owned prompt identities are correlated before a native row is
        * committed to the disk index, just as in full replay. */
       replayQueued?: () => ClaudeQueuedSendEntry[];
+      liveKeyForUuid?: (uuid: string) => string | undefined;
       onReplayQueued?: (line: any, key: string) => void;
     } = {},
   ) {
@@ -2339,6 +2341,9 @@ export class ClaudeObserveConnection implements SessionConnection {
         }
         if (rebuild && append) { store.resetMapping(); store.newGeneration(); start = 0; }
         const replay = new StoredClaudeReplay(store, basename(this.path).replace(/\.jsonl$/, ''), this.options.replayQueued?.());
+        // Provisional rows have no permanent cursor position. Reconnect sees only
+        // outstanding sends. Keep dropped words recoverable, bounded like the live queue.
+        const waiting = new Map((store.get<ClaudeWaitingRow[]>('waiting') ?? []).map(row => [row.key, row]));
         for await (const record of historyRecords(this.path, start, boundary)) {
           store.lastWork.sourceBytes += record.bytes; store.lastWork.sourceRecords += 1;
           if (!record.line) continue;
@@ -2349,7 +2354,18 @@ export class ClaudeObserveConnection implements SessionConnection {
               store.db.query('INSERT OR IGNORE INTO dependencies VALUES (?,?)').run(String(block.tool_use_id), record.offset);
             }
           }
+          const liveKey = typeof record.line.uuid === 'string' && (record.line.type === 'user' || record.line.type === 'attachment')
+            ? this.options.liveKeyForUuid?.(record.line.uuid) : undefined;
+          if (liveKey) store.map<string>('queuedUuid').set(record.line.uuid, liveKey);
           for (const message of replay.feed(record.line)) {
+            if (message.type === 'user-message' && message.key) {
+              if (message.queued) {
+                waiting.set(message.key, message);
+                if (waiting.size > CLAUDE_SUBMITTED_TEXTS_LIMIT) waiting.delete(waiting.keys().next().value!);
+                continue;
+              }
+              waiting.delete(message.key);
+            }
             store.append(message);
             if (message.type === 'user-message' && message.key) this.options.onReplayQueued?.(record.line, message.key);
           }
@@ -2369,6 +2385,7 @@ export class ClaudeObserveConnection implements SessionConnection {
             }
           }
         }
+        store.set('waiting', [...waiting.values()]);
         replay.checkpoint();
         const after = fileHistorySourceIdentity(this.path);
         if (!after || after.sourceId !== identity.sourceId || (after.appendPosition ?? 0) < size
@@ -2402,7 +2419,9 @@ export class ClaudeObserveConnection implements SessionConnection {
     const settled = openKey && (this.settledRunKeys.has(openKey) || this.openRunEndedOnModWord())
       ? new ClaudeRuntimeTracker(basename(this.path).replace(/\.jsonl$/, ''), 'claude-transcript', store).cancelOpen() : [];
     if (this.watcher && firstStoredAttach) setTimeout(() => this.drainTail(), 0);
-    return store.snapshot(source, [...settled, ...activity]);
+    const waiting = store.get<ClaudeWaitingRow[]>('waiting') ?? [];
+    if (firstStoredAttach) this.storedWaitingKeys = new Set(waiting.map(row => row.key!));
+    return store.snapshot(source, [...settled, ...activity, ...waiting]);
   }
 
   private async readHistory(): Promise<AgentMessage[]> {
@@ -2457,7 +2476,7 @@ export class ClaudeObserveConnection implements SessionConnection {
       ? this.runtime.cancelOpen()
       : [];
     return [
-      ...mapped,
+      ...withoutDeliveredEnqueues(mapped),
       ...this.runtime.flush(),
       ...settled,
       ...buildActivitySnapshot(claudeActivityDir(this.path), this.resolvedToolUseIds, Date.now(), this.parentActivity()).map((f) => f.msg),
@@ -2577,6 +2596,9 @@ export class ClaudeObserveConnection implements SessionConnection {
     await this.openHistorySnapshot();
     const count = store.get<number>('count') ?? 0;
     const generation = store.get<string>('generation');
+    const waiting = store.get<ClaudeWaitingRow[]>('waiting') ?? [];
+    const previousWaiting = this.storedWaitingKeys;
+    this.storedWaitingKeys = new Set(waiting.map(row => row.key!));
     if (generation !== this.storedLiveGeneration) {
       this.storedLiveGeneration = generation; this.storedLivePosition = count;
       this.emit({ type: 'history-reset' });
@@ -2593,6 +2615,7 @@ export class ClaudeObserveConnection implements SessionConnection {
       await new Promise<void>((done) => setImmediate(done));
     }
     this.storedLivePosition = count;
+    for (const row of waiting) if (!previousWaiting.has(row.key!)) this.emit(row);
   }
 
   /**
@@ -2767,6 +2790,7 @@ export class ClaudeObserveConnection implements SessionConnection {
     this.seenTokenIds.clear();
     this.queuedSends.pending.length = 0;
     this.queuedSends.byUuid.clear();
+    this.queuedSends.seenSteers?.clear();
     this.blockOrdinals.next.clear();
     this.blockOrdinals.byUuid.clear();
     this.resolvedToolUseIds.clear();
@@ -3623,7 +3647,7 @@ export class ClaudeResumeConnection implements SessionConnection {
    *  send and delivery, the user's words live only in the client's memory — a page reload lost them.
    *  getHistory() replays these rows, so the pending prompt has an owner that survives a reload.
    *  Bounded like submittedTexts. */
-  private readonly pendingDriven: { key: string; text: string; sentAt: number; queued: boolean; sentAtPath: string; sentAtOffset: number }[] = [];
+  private readonly pendingDriven: { clientKey?: string; key: string; text: string; sentAt: number; queued: boolean; sentAtPath: string; sentAtOffset: number }[] = [];
   private drivenSendSeq = 0; // with connNonce, namespaces app keys apart from transcript `queued:<ts>:<len>` keys
   /** Wall clock of the last turn end OUR child produced (result or exit). The child's final transcript
    *  writes can land a moment after its stdout result, so assistant rows inside this grace window are
@@ -3940,6 +3964,7 @@ export class ClaudeResumeConnection implements SessionConnection {
       type: 'user-message' as const,
       text: p.text,
       key: p.key,
+      ...(p.clientKey ? { clientKey: p.clientKey } : {}),
       queued: true,
       sentAt: p.sentAt,
     }));
@@ -4092,7 +4117,7 @@ export class ClaudeResumeConnection implements SessionConnection {
         .map(({ text, key }) => ({ text, key }));
       if (leftovers.length) live.pending.splice(0, 0, ...leftovers);
       return [
-        ...mapped,
+        ...withoutDeliveredEnqueues(mapped),
         ...this.runtime.flush(),
         ...buildActivitySnapshot(claudeActivityDir(historyPath), this.resolvedToolUseIds, Date.now(), this.parentActivity()).map((f) => f.msg),
         // Driven prompts still awaiting their transcript line: the CLI's content-less enqueue leaves no
@@ -4122,6 +4147,9 @@ export class ClaudeResumeConnection implements SessionConnection {
           return driven ? [{ ...entry, seeded: true, notBefore: driven.sentAt,
             ...(driven.sentAtPath === path ? { notBeforeOffset: driven.sentAtOffset } : {}) }] : [];
         }),
+        // The echo poll can win the race with indexing and retire the pending
+        // link. Copy its exact UUID binding before replay tries to match text.
+        liveKeyForUuid: (uuid) => this.queuedSends.byUuid.get(uuid),
         onReplayQueued: (line, key) => {
           if (typeof line.uuid === 'string' && key.startsWith('queued:app:')) this.queuedSends.byUuid.set(line.uuid, key);
         },
@@ -4282,12 +4310,12 @@ export class ClaudeResumeConnection implements SessionConnection {
       this.emit(this.runtime.startLive(`live${this.connNonce}.${++this.liveTurnSeq}`, Date.now()));
     }
     // The child rewrites this send as a transcript user line with no id we control, so the echo
-    // stays unstamped (clientMessageId unused); the client's narrow legacy reconcile converges it.
+    // stays unstamped. Only the provisional row we create can carry the exact client key.
     // Record the exact text FIRST so the echo tail's foreign-write detection exonerates our own echo
     // (mapUser renders the echo as the joined, trimmed block texts — the same string).
     this.submittedTexts.push(text.trim());
     while (this.submittedTexts.length > CLAUDE_SUBMITTED_TEXTS_LIMIT) this.submittedTexts.shift();
-    if (!fromCommand) this.registerPendingDriven(text.trim(), wasRunning);
+    if (!fromCommand) this.registerPendingDriven(text.trim(), wasRunning, input.clientMessageId);
     this.writeLine({ type: 'user', message: { role: 'user', content } });
   }
 
@@ -4296,7 +4324,7 @@ export class ClaudeResumeConnection implements SessionConnection {
    *  registered in `queuedSends.pending` so the delivering user line takes it over on the echo tail
    *  (P1b) and the queued styling clears in place. `text` is the TRIMMED send: mapUser renders the echo
    *  as the joined trimmed block text, and the client's legacy reconcile matches exact text. */
-  private registerPendingDriven(text: string, queued: boolean): void {
+  private registerPendingDriven(text: string, queued: boolean, clientKey?: string): void {
     const key = `queued:app:${this.connNonce}.${++this.drivenSendSeq}`;
     const sentAt = Date.now();
     // The replay's ordering fence: the line that delivers THIS prompt is appended after the file's
@@ -4306,7 +4334,7 @@ export class ClaudeResumeConnection implements SessionConnection {
     const sentAtPath = this.liveTranscriptPath();
     const sentAtOffset = statSafe(sentAtPath)?.size ?? 0;
     this.queuedSends.pending.push({ text, key, driven: true });
-    this.pendingDriven.push({ key, text, sentAt, queued, sentAtPath, sentAtOffset });
+    this.pendingDriven.push({ key, text, sentAt, queued, sentAtPath, sentAtOffset, ...(clientKey ? { clientKey } : {}) });
     while (this.pendingDriven.length > CLAUDE_SUBMITTED_TEXTS_LIMIT) {
       // Bounded TOGETHER with its correlation link: a link whose row is gone could only lend its key to
       // a later repeat of the same words.
@@ -4314,7 +4342,7 @@ export class ClaudeResumeConnection implements SessionConnection {
       const i = this.queuedSends.pending.findIndex((p) => p.key === gone.key);
       if (i >= 0) this.queuedSends.pending.splice(i, 1);
     }
-    this.emit({ type: 'user-message', text, key, ...(queued ? { queued: true } : {}), sentAt });
+    this.emit({ type: 'user-message', text, key, ...(clientKey ? { clientKey } : {}), ...(queued ? { queued: true } : {}), sentAt });
   }
 
   /** Deliver a standalone uploaded file to the driven session (no accompanying text). */
@@ -5242,6 +5270,7 @@ export class ClaudeResumeConnection implements SessionConnection {
     this.pendingDriven.length = 0;
     this.queuedSends.pending.length = 0;
     this.queuedSends.byUuid.clear();
+    this.queuedSends.seenSteers?.clear();
   }
 
   private killProc(): void {
@@ -5434,6 +5463,16 @@ function claimBlockOrdinals(state: ClaudeBlockOrdinals | undefined, messageId: s
   return base;
 }
 
+/** Full-array history has no live updates to replay. Emit a settled row
+ * only where it was delivered, just like the disk-backed snapshot. */
+function withoutDeliveredEnqueues(rows: AgentMessage[]): AgentMessage[] {
+  const delivered = new Set<string>();
+  for (const m of rows) if (m.type === 'user-message' && m.key && !m.queued) delivered.add(m.key);
+  return rows.filter(m => !(m.type === 'user-message' && m.queued && m.key && delivered.has(m.key)));
+}
+
+type ClaudeWaitingRow = Extract<AgentMessage, { type: 'user-message' }>;
+
 /** Mid-run queued sends awaiting delivery. An `enqueue` registers text→key; the later REAL user line
  *  with the same text TAKES OVER that key, so the app upserts the dimmed "queued" bubble into a normal
  *  one in place (issues-part2 item-12 follow-up: the queued identifier must clear once the message is
@@ -5493,7 +5532,12 @@ function pushTerminalLink(state: ClaudeQueuedSends, text: string, key: string): 
     }
   }
 }
-export type ClaudeQueuedSends = { pending: ClaudeQueuedSendEntry[]; byUuid: Map<string, string> };
+export type ClaudeQueuedSends = {
+  pending: ClaudeQueuedSendEntry[];
+  byUuid: Map<string, string>;
+  // One set per reader. Live and replay share bindings, never emission state.
+  seenSteers?: Set<string>;
+};
 export function newClaudeQueuedSends(): ClaudeQueuedSends {
   return { pending: [], byUuid: new Map() };
 }
@@ -5522,11 +5566,11 @@ export function feedQueuedSends(state: ClaudeQueuedSends, ln: any): void {
     else if (ln.operation === 'remove') retireRemovedSend(state, ln); // dropped or retracted (an absorbed one is not)
     return;
   }
-  if (ln.type === 'attachment' && state.pending.length) {
+  if (ln.type === 'attachment') {
     mapAbsorbedDelivery(ln, state); // delivered into the running turn: the link is spent
     return;
   }
-  if (ln.type === 'user' && state.pending.length) {
+  if (ln.type === 'user' && !claudeInjectedUserRow(ln) && state.pending.length) {
     const c = ln.message?.content;
     const text = (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text ?? '')).join('\n') : '').trim();
     if (text) takeQueuedSendKey(state, String(ln.uuid ?? ''), text, timestampToMs(ln.timestamp), lineOffsetOf(ln));
@@ -5544,25 +5588,38 @@ export function feedQueuedSends(state: ClaudeQueuedSends, ln: any): void {
  *  blocks from a Drive send. */
 function claudeAbsorbedPromptText(ln: any): string | undefined {
   const att = ln?.type === 'attachment' ? ln.attachment : undefined;
-  if (att?.type !== 'queued_command' || att.commandMode === 'task-notification' || att.origin?.kind === 'peer') return undefined;
+  if (ln.isSidechain || att?.type !== 'queued_command' || att.commandMode !== 'prompt'
+    || (att.origin != null && att.origin.kind !== 'human')) return undefined;
   const p = att.prompt;
   const text = (typeof p === 'string' ? p : Array.isArray(p) ? p.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text ?? '')).join('\n') : '').trim();
   return text && !isWrapper(text) && !isPeerWrapper(text) ? text : undefined;
 }
 
-/** A queued prompt Claude absorbed into the running turn, delivered: it claims its row's key exactly as a
- *  delivering user line does ({@link takeQueuedSendKey}: a driven link first, the same replay fences) and
- *  re-emits that row without `queued`, so the badge clears in place. Nothing is emitted when no row is
- *  waiting for the text — a coordinator's message to a subagent, or an attachment with no enqueue before
- *  it, keeps showing nothing. No `turnId` here: the message belongs to the turn already running, which
- *  only the run tracker knows ({@link ClaudeRuntimeTracker.feed} and the Drive echo tail stamp it). */
-function mapAbsorbedDelivery(ln: any, queuedSends?: ClaudeQueuedSends): Extract<AgentMessage, { type: 'user-message' }> | undefined {
-  if (!queuedSends) return undefined;
+/** The attachment is the delivery. A remove may precede or follow it and
+ * carries no extra proof of who sent the message. Native identity survives a
+ * cold replay even when Drive's content-less enqueue cannot recreate a link. */
+function mapAbsorbedDelivery(ln: any, queuedSends?: ClaudeQueuedSends): ClaudeWaitingRow | undefined {
   const text = claudeAbsorbedPromptText(ln);
-  if (text === undefined) return undefined;
+  if (!text) return undefined;
+  const att = ln.attachment;
+  const uuid = typeof ln.uuid === 'string' ? ln.uuid : '';
+  const steeringId = typeof att.delivery_id === 'string' && att.delivery_id ? att.delivery_id : uuid;
+  if (!steeringId || queuedSends?.seenSteers?.has(steeringId)) return undefined;
   const sentAt = timestampToMs(ln.timestamp);
-  const key = takeQueuedSendKey(queuedSends, String(ln.uuid ?? ''), text, sentAt, lineOffsetOf(ln));
-  return key === undefined ? undefined : { type: 'user-message', text, key, ...(sentAt !== undefined ? { sentAt } : {}) };
+  const deliveryKey = `delivery:${steeringId}`;
+  // A repeated delivery must never claim another send with identical words.
+  const prior = queuedSends?.byUuid.get(deliveryKey);
+  if (prior && uuid && queuedSends) queuedSends.byUuid.set(uuid, prior);
+  const link = takeQueuedSendKey(queuedSends, uuid, text, sentAt, lineOffsetOf(ln)) ?? prior;
+  if (!link && !(ln.isSidechain === false && (att.origin?.kind === 'human' ||
+    (ln.entrypoint === 'sdk-cli' && att.rowSource === 'local' && att.hostsOwnTurn === true)))) return undefined;
+  const key = link ?? deliveryKey;
+  if (queuedSends) {
+    (queuedSends.seenSteers ??= new Set()).add(steeringId);
+    queuedSends.byUuid.set(deliveryKey, key);
+  }
+  if (uuid) queuedSends?.byUuid.set(uuid, key);
+  return { type: 'user-message', text, key, steeringId, ...(sentAt !== undefined ? { sentAt } : {}) };
 }
 
 /** Apply a `queue-operation: remove` to the pending links. WHICH entry the CLI dropped is read from the
@@ -5608,7 +5665,7 @@ function takeQueuedSendKey(state: ClaudeQueuedSends | undefined, uuid: string, t
     // Idempotent re-key. A link under that key is stale — the replay already resolved this line before
     // the tail reached the enqueue and re-registered it — and would otherwise wait to lend the key to a
     // later repeat of the same words.
-    const stale = state.pending.findIndex((p) => p.key === key && !p.seeded);
+    const stale = state.pending.findIndex((p) => p.key === key);
     if (stale >= 0) state.pending.splice(stale, 1);
     return key;
   }
@@ -7096,7 +7153,8 @@ export class ClaudeRuntimeTracker {
     // cancelled. The row takes the open turn's id instead — the contract's "turn this message belongs
     // to" — so the client keeps it in place inside that turn, as it keeps a Codex steer. The mapper's
     // own object is stamped: every caller emits it only after this feed.
-    if (userMsg && ln?.type === 'attachment') {
+    if (userMsg?.queued) return [];
+    if (userMsg?.steeringId) {
       if (this.current && userMsg.turnId === undefined) userMsg.turnId = this.current.turnId;
       return [];
     }
@@ -7405,7 +7463,7 @@ class StoredClaudeReplay {
     this.tasks = new ClaudeTaskLedger(store);
     this.blocks = { next: store.map('blockNext'), byUuid: store.map('blockUuid') };
     const saved = store.get<{ pending: ClaudeQueuedSendEntry[]; context: Omit<ClaudeContextWindowState, 'oneMillionModels'> }>('mapper');
-    this.queued = { pending: saved?.pending ?? [], byUuid: store.map('queuedUuid') };
+    this.queued = { pending: saved?.pending ?? [], byUuid: store.map('queuedUuid'), seenSteers: store.setOf('seenSteers') };
     if (driven) this.queued.pending = [...this.queued.pending.filter((entry) => !entry.driven), ...driven];
     this.context = { ...saved?.context, oneMillionModels: store.setOf('millionModels') };
   }
