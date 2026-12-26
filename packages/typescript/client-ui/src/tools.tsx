@@ -1,7 +1,7 @@
 import { t } from './i18n';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { ArrowUpRight, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
-import type { AttentionEventView, SessionInfo, ScheduleCreate, ScheduleRecord, ScheduleRetryPolicy } from '@cosyncing/protocol';
+import type { AttentionEventView, SessionInfo, ScheduleCreate, ScheduleRecord, ScheduleRetryPolicy, ModelOption } from '@cosyncing/protocol';
 import type { Client, Profile, Agent } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host, type Row, words } from '@cosyncing/client-core';
 import { Dialog, Resource } from './common';
@@ -171,32 +171,35 @@ function retries(data: FormData): ScheduleRetryPolicy | undefined {
     backoff: data.has('double') ? 'exponential' : 'fixed', retryOn: data.has('quota') ? ['delivery', 'quota'] : ['delivery'] } : undefined;
 }
 export function Launch({ client, session, schedule, created, close }: {
-  client: Client; session?: SessionInfo; schedule?: boolean; created: (s: SessionInfo, mode: 'resume' | 'live') => void; close: () => void;
+  client: Client; session?: SessionInfo; schedule?: boolean; created: (s: SessionInfo, mode: 'resume' | 'live', draft: string) => void; close: () => void;
 }) {
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
   const [repeat, change] = useState('');
   const [selected, select] = useState<Agent>();
+  const [model, choose] = useState<ModelOption>();
   const existing = !!session && schedule;
   async function submit(data: FormData) {
     setBusy(true);
     const field = (name: string) => String(data.get(name) || '').trim();
     const tool = existing ? session.tool : field('tool');
     const options = { title: field('title') || undefined, directory: field('directory') || undefined,
-      model: field('model') ? JSON.parse(field('model')) : undefined, permissionMode: field('mode') || undefined };
+      model: model && { providerID: model.providerID, modelID: model.modelID, variant: model.variant,
+        reasoningEffort: field('effort') || undefined, serviceTier: field('tier') || undefined },
+      permissionMode: field('mode') || undefined };
     try {
       if (schedule) {
         const at = new Date(field('at')).getTime();
         const text = field('message');
         const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        const body: ScheduleCreate = existing ? { kind: 'message', tool, text, sessionId: session.id, at } :
+        const body: ScheduleCreate = existing ? { kind: 'message', tool, text, sessionId: session.id, sessionTitle: session.title, at } :
           { kind: 'new-session', tool, text, ...options, ...(repeat === 'cron' ?
             { cron: { expression: field('cron'), timeZone } } : { at, timeZone, repeat: repeat === 'daily' || repeat === 'weekdays' ? repeat : undefined }) };
         await client.request('schedule', { ...body, retryPolicy: retries(data) });
         close();
       } else {
         const result = await client.request('create', { tool, options });
-        created(result.session, result.attachMode);
+        created(result.session, result.attachMode, field('message'));
       }
     } catch (e) { fail(errorText(e)); }
     finally { setBusy(false); }
@@ -205,19 +208,30 @@ export function Launch({ client, session, schedule, created, close }: {
     <form className="form" onSubmit={e => { e.preventDefault(); void submit(new FormData(e.currentTarget)); }}>
       {existing ? <h3>{session.title}</h3> : <>
         <Resource query={() => client.request('agents', null)}>{data =>
-          <label>{t('Agent')}<select required name="tool" value={selected?.id ?? ''} onChange={e => select(data.agents.find(a => a.id === e.target.value))}>
+          <label>{t('Agent')}<select required name="tool" value={selected?.id ?? ''} onChange={e => {
+            choose(undefined); select(data.agents.find(a => a.id === e.target.value));
+          }}>
             <option value="">Select an agent</option>{data.agents.map(a =>
               <option key={a.id} value={a.id} disabled={!a.canCreateSession}>{a.displayName || a.id}{a.canCreateSession ? '' : ' · Unavailable'}</option>)}
           </select></label>}</Resource>
         {selected?.canSelectModelAtCreation && <Resource key={'models' + selected.id} query={() => client.request('models', selected.id)}>
-          {({ models }) => <label>{t('Model')}<select name="model"><option value="">Agent default</option>
-            {models.map(({ providerID, modelID, label, variant }, i) => <option key={i}
-              value={JSON.stringify({ providerID, modelID, variant })}>{label}</option>)}</select></label>}</Resource>}
+          {({ models }) => <label>{t('Model')}<select name="model" defaultValue="-1" onChange={e => choose(models[+e.target.value])}>
+            <option value="-1">Agent default</option>
+            {models.map((m, i) => <option key={i} value={i}>{m.label}</option>)}</select></label>}</Resource>}
+        {model && <div className="bar" key={model.providerID + model.modelID + model.variant}>
+          {!!model.reasoningEfforts?.length && <label>Effort<select name="effort">
+            <option value="">Default</option>{model.reasoningEfforts.map(e => <option key={e.effort} value={e.effort}>{e.label}</option>)}
+          </select></label>}
+          {!!model.serviceTiers?.length && <label>{t('Speed')}<select name="tier">
+            <option value="">Default</option>{model.serviceTiers.map(tier => <option key={tier.id} value={tier.id}>{tier.label}</option>)}
+          </select></label>}
+        </div>}
         {!schedule && selected?.canSelectPermissionModeAtCreation && <Resource key={'modes' + selected.id} query={() => client.request('modes', selected.id)}>
           {({ modes }) => <label>{t('Permission mode')}<select name="mode"><option value="">Agent default</option>
             {modes.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>}</Resource>}
         <label>Project directory<input name="directory" defaultValue={session?.cwd}/></label>
         <label>Session name<input name="title"/></label>
+        {!schedule && <label>First message · review before sending<textarea name="message" rows={3}/></label>}
       </>}
       {schedule && <><label>{t('Message')}<textarea name="message" rows={4} required/></label>
         {!existing && <label>Repeat<select value={repeat} onChange={e => change(e.target.value)}>
@@ -227,7 +241,7 @@ export function Launch({ client, session, schedule, created, close }: {
           <label>Send at · {Intl.DateTimeFormat().resolvedOptions().timeZone}<input name="at" type="datetime-local" required/></label>}</>}
       {schedule && <RetryFields/>}
       {error && <p role="alert">{error}</p>}
-      <button className="primary" disabled={busy}>{schedule ? 'Schedule' : 'Create session'}</button>
+      <button className="primary" disabled={busy || (!existing && !selected?.canCreateSession)}>{schedule ? 'Schedule' : 'Create session'}</button>
     </form>
   </Dialog>;
 }

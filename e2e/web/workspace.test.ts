@@ -32,6 +32,12 @@ test('review a live change, chat, inspect an isolated document and return throug
         const roster = page.getByRole('navigation');
         await roster.getByText('Release notes', { exact: true }).click();
         await page.getByText('Write the release notes', { exact: true }).waitFor();
+        const duplicate = await page.context().newPage();
+        try {
+          await duplicate.goto(broker.url + '/cosy/');
+          await duplicate.getByText('Close this session in the other tab before reconnecting.').waitFor({ timeout: 12000 });
+          expect(await duplicate.locator('#prompt').count()).toBe(0);
+        } finally { await duplicate.close(); }
         await pi.emit({ t: 'tool-result', callId: 'update', name: 'edit', args: { path: 'notes.md' },
           result: 'ok', details: { diff: '@@ -1 +1 @@\n-old headline\n+new headline' } },
           { t: 'delta', key: 'last', delta: 'Ready to ' },
@@ -120,6 +126,24 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByRole('button', { name: 'Select all', exact: true }).click();
         await page.getByRole('button', { name: 'Clear finished', exact: true }).click();
         await page.getByText('No matching downloads in this window.').waitFor();
+        await page.keyboard.press('Control+Shift+p');
+        await page.getByRole('dialog').getByText('Schedule message', { exact: true }).click();
+        const schedule = page.getByRole('dialog');
+        await schedule.locator('textarea').fill('Review again tomorrow');
+        const tomorrow = await page.evaluate(() => {
+          const date = new Date(Date.now() + 86400000);
+          return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        });
+        await schedule.locator('input[type=datetime-local]').fill(tomorrow);
+        await schedule.getByRole('button', { name: 'Schedule', exact: true }).click();
+        await schedule.waitFor({ state: 'hidden' });
+        await roster.getByText('Scheduled sends', { exact: true }).click();
+        await page.getByText('Review again tomorrow', { exact: true }).waitFor();
+        await page.getByRole('button', { name: 'pause', exact: true }).click();
+        await page.getByRole('button', { name: 'resume', exact: true }).waitFor();
+        const scheduled = (await other.client.get('/api/schedules')).body.schedules;
+        expect(scheduled).toHaveLength(1);
+        expect(scheduled[0]).toMatchObject({ state: 'paused', sessionId: other.id, text: 'Review again tomorrow' });
         await page.getByTitle('Settings', { exact: true }).click();
         await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('zh');
         await page.getByRole('heading', { name: '设置', exact: true }).waitFor();

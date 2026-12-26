@@ -2,7 +2,7 @@ import { t } from './i18n';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Paperclip, Quote, Send, Square, Volume2, X } from 'lucide-react';
-import type { AgentMessage, ModelOption } from '@cosyncing/protocol';
+import type { AgentMessage, ModelOption, PlanSemantic, PlanAction } from '@cosyncing/protocol';
 import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { RichText, type Attachment } from './panels';
@@ -15,7 +15,7 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
   async function submit(action: Outgoing) {
-    if (busy) return;
+    if (disabled) return;
     setBusy(true);
     try { await conversation.act({ ...action, requestId: message.requestId }); }
     catch (e) { setBusy(false); fail(errorText(e)); }
@@ -32,7 +32,8 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
     if (answers.some(a => !a.length)) { fail('Complete each answer before sending.'); return; }
     void submit({ kind: 'answer', answers });
   }
-  const disabled = !enabled || busy || message.readOnly || message.blocking === false;
+  const disabled = !enabled || busy || message.readOnly || message.blocking === false ||
+    (message.type === 'question-request' && message.answerInTerminal);
   return <section className="decision" tabIndex={-1} data-decision={message.requestId}>
     <small>{disabled && !busy ? 'Read only' : busy ? 'Waiting for confirmation' : 'Needs your input'}</small>
     {message.type === 'permission-request' ? <>
@@ -44,7 +45,8 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
         <button key={decision} disabled={disabled} className={decision === 'approve' ? 'primary' : undefined}
           onClick={() => submit({ kind: 'approve', decision })}>
           {decision === 'approve' ? <><Check/>Approve once</> : decision === 'approve-session' ?
-            'Allow for this session' : decision === 'reject' ? 'Reject' : decision}</button>)}</div>
+            'Allow for this session' : decision === 'reject' ? 'Reject' :
+            decision === 'approve-rule' ? 'Allow by rule' : decision}</button>)}</div>
     </> : <form onSubmit={answer} onKeyDown={e => {
       if (e.nativeEvent.isComposing) return;
       if (e.key === 'Enter' && !disabled) { e.preventDefault(); e.currentTarget.requestSubmit(); }
@@ -58,7 +60,8 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
         {o.label} {o.description}</label>)}
       {q.freeText !== false && <input aria-label="Your answer" name={'text-' + i} placeholder="Your answer"
         type={q.kind === 'number' ? 'number' : 'text'} min={q.min} max={q.max} step={q.step}/>}
-    </fieldset>)}<button disabled={disabled} className="primary">Send answer</button></form>}
+    </fieldset>)}<button disabled={disabled} className="primary">Send answer</button>
+      {message.answerInTerminal && <p>Answer this question in the terminal.</p>}</form>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }
@@ -78,10 +81,33 @@ const TextMessage = memo(function TextMessage({ message, quote }: { message: Age
     </div>
   </article>;
 });
-function Detail({ m, openFile }: { m: AgentMessage; openFile: (path: string, file?: Attachment) => void }) {
+function PlanControls({ plan, conversation }: { plan: PlanSemantic; conversation: Conversation }) {
+  const [busy, setBusy] = useState(false);
+  const [comment, edit] = useState('');
+  const [result, say] = useState('');
+  async function act(action: PlanAction) {
+    if (busy || !plan.actions[action] || (action === 'edit' && !comment.trim())) return;
+    if (action !== 'edit' && !confirm(action === 'approve' ? 'Approve this plan and continue?' : 'Exit this plan?')) return;
+    setBusy(true);
+    try {
+      await conversation.act({ kind: 'plan-action', action, planKey: plan.planKey, planRevision: plan.revision,
+        ...(action === 'edit' && { text: comment.trim() }) });
+      say('Sent. Waiting for the agent to update this plan.');
+    } catch (e) { say(errorText(e)); setBusy(false); }
+  }
+  if (plan.state === 'completed' || plan.state === 'exited') return null;
+  return <section>{plan.actions.edit && <textarea aria-label="Plan feedback" value={comment} disabled={busy}
+    maxLength={20000} onChange={e => edit(e.target.value)}/>}
+    <div className="bar">{(['edit', 'exit', 'approve'] as const).map(action => plan.actions[action] &&
+      <button key={action} disabled={busy || action === 'edit' && !comment.trim()} onClick={() => act(action)}>
+        {{ approve: 'Approve plan', exit: 'Exit plan', edit: 'Request changes' }[action]}</button>)}</div>
+    {result && <p role="status">{result}</p>}</section>;
+}
+function Detail({ m, openFile, writer }: { m: AgentMessage; openFile: (path: string, file?: Attachment) => void; writer?: Conversation }) {
   switch (m.type) {
-    case 'permission-resolved': return <small>Permission · {m.decision}</small>;
-    case 'question-resolved': return <small>Question resolved</small>;
+    case 'permission-resolved': return <><small>Permission · {m.decision}</small> <small>{m.decidedBy} {m.releaseReason}</small></>;
+    case 'question-resolved': return <><small>Question resolved</small> <small>{m.decidedBy} {m.releaseReason}</small>
+      {m.answers?.map((row, i) => <p key={i}>{row.join(', ')}</p>)}</>;
     case 'agent-activity': return m.status === 'retired' ? null : <details>
       <summary>{m.title} · {m.status}{m.agentsTotal !== undefined && ` · ${m.agentsDone ?? 0}/${m.agentsTotal}`}</summary>
       {m.subtitle && <p>{m.subtitle}</p>}
@@ -95,7 +121,8 @@ function Detail({ m, openFile }: { m: AgentMessage; openFile: (path: string, fil
       {m.tokens?.output !== undefined && ' · ' + m.tokens.output.toLocaleString() + ' tokens'}</small>;
     case 'task-list-state': return m.status === 'cleared' ? null : <details open={m.status === 'running'}>
       <summary>{m.title ?? 'Tasks'} · {m.items.filter(i => i.status === 'done').length}/{m.items.length}</summary>
-      {m.items.map((item, i) => <p key={item.id ?? i}><small>{item.status} </small>{item.title} {item.detail}</p>)}</details>;
+      {m.items.map((item, i) => <p key={item.id ?? i}><small>{item.status} </small>{item.title} {item.detail}</p>)}
+      {writer && m.semantic && <PlanControls key={m.semantic.revision} conversation={writer} plan={m.semantic}/>}</details>;
     case 'notice': case 'error': return <p role="status">{m.message}</p>;
     case 'fs-edit': return <details><summary>{m.path}</summary><pre>{m.diff ?? m.description}</pre></details>;
     case 'file-artifact': return <button disabled={!!m.removedAt || !m.fetchUrl}
@@ -110,28 +137,45 @@ function Detail({ m, openFile }: { m: AgentMessage; openFile: (path: string, fil
     default: return <details><summary>{m.type.replaceAll('-', ' ')}</summary><pre>{JSON.stringify(m, null, 2)}</pre></details>;
   }
 }
-function displayRows(rows: Row[], hideTools: boolean) {
+type Mode = 'full' | 'concise' | 'answers';
+function displayRows(rows: Row[], mode: Mode, target?: string) {
+  const answers = new Set<string>();
+  if (mode === 'answers') {
+    let tail: string | undefined;
+    for (const { key, message: m } of rows) {
+      if (m.type === 'user-message' && !m.queued && !m.steeringId) {
+        if (tail) answers.add(tail);
+        tail = undefined;
+      } else if (m.type === 'model-output') tail = key;
+      else if (m.type === 'run-summary' && m.assistantMessageKey) {
+        answers.add(JSON.stringify(['model-output', m.assistantMessageKey]));
+      }
+    }
+    if (tail) answers.add(tail);
+  }
   const settled = new Set(rows.flatMap(({ message: m }) => m.type === 'permission-resolved' ||
     m.type === 'question-resolved' ? [m.requestId] : []));
-  return rows.filter(({ message: m }) => {
+  return rows.filter(({ message: m, key }) => {
     if (m.type === 'goal-state' && (m.status === 'active' || m.status === 'cleared') ||
         m.type === 'task-list-state' && m.status === 'cleared' ||
         m.type === 'agent-activity' && m.status === 'retired') return false;
     if (m.type === 'permission-request' || m.type === 'question-request') return !settled.has(m.requestId);
     if (m.type === 'status' || m.type === 'metadata-update' || m.type === 'token-count' || m.type === 'terminal-output') return false;
     if (m.type === 'tool-result' && m.pending) return false;
-    if (hideTools && (m.type === 'tool-call' || m.type === 'thinking' || m.type === 'tool-result' && !m.isError)) return false;
+    if (key === target) return true;
+    if (mode === 'answers' && m.type === 'model-output' && !answers.has(key)) return false;
+    if (mode !== 'full' && (m.type === 'tool-call' || m.type === 'thinking' || m.type === 'tool-result' && !m.isError)) return false;
     return true;
   });
 }
-export function Transcript({ state, conversation, jump, openFile, quote, hideTools }: {
+export function Transcript({ state, conversation, jump, openFile, quote, mode }: {
   state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment) => void;
-  quote: (text: string) => void; hideTools: boolean;
+  quote: (text: string) => void; mode: Mode;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [away, setAway] = useState(false);
-  const rows = useMemo(() => displayRows(state.rows, hideTools), [state.rows, hideTools]);
+  const rows = useMemo(() => displayRows(state.rows, mode, jump?.key), [state.rows, mode, jump?.key]);
   const goals = state.rows.flatMap(({ message }) =>
     message.type === 'goal-state' && message.status === 'active' ? [message] : []);
   const list = useVirtualizer({
@@ -200,7 +244,8 @@ export function Transcript({ state, conversation, jump, openFile, quote, hideToo
           className={'row' + (jump?.key === key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>
           {m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} quote={quote}/> :
             m.type === 'question-request' || m.type === 'permission-request' ? <Decision message={m} conversation={conversation}
-              enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}/>}
+              enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}
+                writer={state.compatible && state.session?.authority?.prompt === 'full' ? conversation : undefined}/>}
         </div>;
       })}</div>
     </div>
@@ -245,6 +290,7 @@ export function Composer({ account, conversation, client, state, quoted }: {
     if (!allowed || !local) return;
     timer.current = setTimeout(() => {
       const updateId = newId();
+      if (pending.current.size >= 32) pending.current.delete(pending.current.values().next().value!);
       pending.current.add(updateId);
       try { conversation.send({ kind: 'draft', text: value, baseRevision: rev.current, updateId }); }
       catch (e) { fail(errorText(e)); }
@@ -285,14 +331,29 @@ export function Composer({ account, conversation, client, state, quoted }: {
       upload.current = new AbortController();
       const staged = await stageFiles(key, client, conversation.ref, files, upload.current.signal, update);
       update('');
-      const command = state.commands.find(c => '/' + c.name === text.trim());
+      const [token, ...args] = text.trim().split(/\s+/);
+      const command = state.commands.find(c => '/' + c.name === token);
       const overrides = { permissionMode: mode || undefined,
         model: model && { providerID: model.providerID, modelID: model.modelID, variant: model.variant,
           reasoningEffort: effort || undefined, serviceTier: speed || undefined } };
-      const reply = await conversation.act(command && !files.length ? { kind: 'command', name: command.name, ...overrides } :
+      const reply = await conversation.act(command && !files.length ? { kind: 'command', name: command.name,
+        args: args.length ? text.trim().slice(command.name.length + 1).trimStart() : undefined, ...overrides } :
         { kind: 'prompt', text, files: staged.length ? staged : undefined,
           ...overrides, draftRevision: rev.current });
-      if (current.current === text && reply.draftCleared !== false) { edit('', false); setConflict(false); }
+      if (current.current === text) {
+        edit('', false);
+        setConflict(false);
+        if (reply.draftCleared === false || command && !files.length) {
+          const baseRevision = reply.draftCleared === false ? reply.draftRevision :
+            state.draft?.text === text ? state.draft.revision : undefined;
+          if (baseRevision !== undefined) {
+            const updateId = newId();
+            pending.current.add(updateId);
+            try { conversation.send({ kind: 'draft', text: '', baseRevision, updateId }); }
+            catch { fail('Sent. Check the remote draft before sending anything else.'); }
+          } else if (reply.draftCleared === false) fail('Sent. The remote draft is still present.');
+        }
+      }
       if (files.length) replace([]);
     } catch (e) { fail(errorText(e)); }
     finally { update(''); setBusy(false); prompt.current?.focus(); }

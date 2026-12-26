@@ -28,7 +28,7 @@ export type Frame =
   | { kind: 'commands'; commands: Array<{ name: string; description?: string }> }
   | { kind: 'options'; models: ModelOption[]; modes?: ModeOption[]; agents: { name: string }[] }
   | { kind: 'draft'; text: string; revision: number; updateId?: string }
-  | { kind: 'ack'; clientMessageId?: string; pending?: boolean; draftCleared?: boolean }
+  | { kind: 'ack'; clientMessageId?: string; pending?: boolean; draftCleared?: boolean; draftRevision?: number }
   | { kind: 'nack' | 'error' | 'notice' | 'attach-conflict'; clientMessageId?: string; message: string }
   | { kind: 'ended' | 'disconnected'; reason?: string; occupied?: boolean };
 export type Outgoing = { kind: ClientMessageKind; clientMessageId?: string; [key: string]: unknown };

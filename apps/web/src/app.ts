@@ -1,5 +1,36 @@
-import { connect, newId, originOf } from '@cosyncing/broker-client';
+import { connect, newId, originOf, type Client, type Stream } from '@cosyncing/broker-client';
 import { mount } from '@cosyncing/client-ui';
+
+// A duplicated tab must not become a second editor for the same draft.
+// The broker still makes all control and authorization decisions.
+function withOwnership(client: Client, origin: string): Client {
+  if (!navigator.locks) return client;
+  return {
+    request: client.request,
+    attach(ref, options, receive) {
+      const name = JSON.stringify(['cosyncing', origin, ref.tool, ref.id]);
+      let stream: Stream | undefined;
+      let done = false;
+      let release: (() => void) | undefined;
+      void navigator.locks.request(name, { ifAvailable: true }, lock => {
+        if (done) return;
+        if (!lock) {
+          receive({ kind: 'disconnected', occupied: true, reason: 'Close this session in the other tab before reconnecting.' });
+          return;
+        }
+        stream = client.attach(ref, options, receive);
+        return new Promise<void>(resolve => { release = resolve; });
+      }).catch(() => { if (!done) receive({ kind: 'disconnected', reason: 'Cannot lock this tab.' }); });
+      return {
+        send(frame) {
+          if (done || !stream) throw Error('Session is not connected.');
+          stream.send(frame);
+        },
+        close() { done = true; stream?.close(); release?.(); },
+      };
+    },
+  };
+}
 
 // Access stays in memory. Reloading an authenticated browser asks for access again.
 const profiles = new Map([[location.origin, { origin: location.origin, client: connect({ origin: location.origin }) }]]);
@@ -24,6 +55,6 @@ mount({
   client(id) {
     const client = profiles.get(id);
     if (!client) throw Error('Sign in again.');
-    return client.client;
+    return withOwnership(client.client, client.origin);
   },
 });

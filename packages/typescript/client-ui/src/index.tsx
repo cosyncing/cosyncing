@@ -111,6 +111,9 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const [scale, setScale] = useSaved('scale', 15);
   const [compact, density] = useSaved('compact', false);
   const [hideTools, tools] = useSaved('hideTools', false);
+  const [filters, setFilters] = useSaved<Record<string, 'full' | 'concise' | 'answers'>>(id + ':filters', {});
+  const [background, showBackground] = useSaved('showBackground', false);
+  const [ide, showIde] = useSaved('showIde', true);
   const [clientId] = useState(() => deviceId(id));
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [events, setEvents] = useState<AttentionEventView[]>([]);
@@ -345,6 +348,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     const groups = new Map<string, SessionInfo[]>();
     for (const s of sessions) {
       if (!showHidden && (s.appHidden || s.appHiddenByAncestor)) continue;
+      if (!background && (s.origin === 'subagent' || s.origin === 'exec') && s.status !== 'needs-input') continue;
+      if (!ide && s.origin === 'vscode' && s.status !== 'needs-input') continue;
       if (lower && ![s.title, s.cwd, project(s), s.tool, s.status].some(term => term?.toLowerCase().includes(lower))) continue;
       const name = s.cwd || project(s);
       const group = groups.get(name) ?? [];
@@ -352,7 +357,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       groups.set(name, group);
     }
     return groups;
-  }, [filter, showHidden, sessions]);
+  }, [filter, showHidden, sessions, background, ide]);
   const sessionActions: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...grouped.values()].flatMap(group => group.map(s => ({
     label: s.title || s.id, hint: project(s) + ' · ' + s.tool, icon: <MessageSquare/>, run: () => open(sessionKey(s)),
   })));
@@ -514,6 +519,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           <label><input type="checkbox" checked={compact} onChange={e => density(e.target.checked)}/>Compact sidebar</label>
           <label><input type="checkbox" checked={hideTools} onChange={e => tools(e.target.checked)}/>Hide routine tool calls</label>
           <label><input type="checkbox" checked={showHidden} onChange={e => hidden(e.target.checked)}/>Include hidden sessions</label>
+          <label><input type="checkbox" checked={background} onChange={e => showBackground(e.target.checked)}/>Show background sessions</label>
+          <label><input type="checkbox" checked={ide} onChange={e => showIde(e.target.checked)}/>Show IDE sessions</label>
           <button onClick={servers}>{t('Manage servers')}</button><button onClick={() => navigate('Usage')}>{t('Usage and quota')}</button>
           <h3>{t('Notifications')}</h3>
           <label><input type="checkbox" checked={alerts.enabled} onChange={async e => {
@@ -549,8 +556,10 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         </section>}
       </div> : <div className="body">
         <section className="chat"><header className="toolbar">
-          <div className="truncate"><strong>{session?.title || 'Opening session…'}</strong>
-            <small>{session?.tool} · {state.status === 'Online' ? status : state.status} · {new URL(account.origin).host} · {session && project(session)}</small></div>
+          <button className="session-heading truncate" title="Session status" onClick={() => panel('Status')}>
+            <strong className="truncate">{session?.title || 'Opening session…'}</strong>
+            <small className="truncate">{session?.tool} · {state.status === 'Online' ? status : state.status} · {new URL(account.origin).host} · {session && project(session)}</small>
+          </button>
           <div className="spacer"/>
           {state.session?.joinExisting && <button onClick={() => conversation.open({ mode: 'resume', reason: 'join-existing',
             owner: state.session?.joinExisting?.ownerRevision })}>Join</button>}
@@ -571,7 +580,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         </header>
         {state.feedback && <div role="status">{state.feedback}</div>}
         <Playback/>
-        <Transcript key={active} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote} hideTools={hideTools}/>
+        <Transcript key={active} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote}
+          mode={filters[active] ?? (hideTools ? 'concise' : 'full')}/>
         {authorized && !state.occupied && state.status !== 'Connecting' &&
           <Composer key={'composer' + active} account={id} state={state} conversation={conversation} client={client} quoted={quoted}/>}
         </section>
@@ -580,9 +590,33 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
             {side === 'Diagnostics' ? <Diagnostics state={state} latency={latency}/> :
               side === 'Files' ? <Files key={active + (delivery?.artifactKey ?? file)} artifact={delivery} target={conversation.ref} initial={file} client={client} openHtml={host.openHtml} transfers={transfers}
                 opened={path => { inspect(path); remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20)); }}/> :
-              side === 'Changes' ? <Changes key={active} client={client} target={conversation.ref} rows={state.rows} jump={key => { tools(false); locate({ key }); }}/> :
+              side === 'Changes' ? <Changes key={active} client={client} target={conversation.ref} rows={state.rows} jump={key => locate({ key })}/> :
               side === 'Terminal' ? <TerminalOutput rows={state.rows}/> :
-              <><p>{status} · {state.status}</p><p>{session?.cwd}</p><p>{session?.model}</p>
+              <><p>{status} · {state.status}</p><p>{session?.cwd}</p>
+                <p>{[session?.currentModel?.label || session?.model, session?.currentModel?.reasoningEffort,
+                  session?.currentServiceTier, session?.currentAgent, session?.currentMode].filter(Boolean).join(' · ')}</p>
+                <p>{[session?.launchSurface, session?.attachMode, session?.status].filter(Boolean).join(' · ')}</p>
+                {state.rows.slice().reverse().flatMap(({ message }) =>
+                  message.type === 'token-count' ? [message] :
+                    message.type === 'run-summary' && message.tokens ? [message.tokens] : []
+                ).slice(0, 1).map(usage => <section key="latest"><h3>Latest token report</h3>
+                  {(['input', 'output', 'cacheRead', 'cacheWrite', 'cost'] as const).map(field =>
+                    usage[field] !== undefined && <div className="bar" key={field}>
+                      <span>{{ input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write',
+                        cost: 'Estimated cost' }[field]}</span><b>{usage[field].toLocaleString(undefined, { maximumFractionDigits: 6 })}</b></div>)}
+                </section>)}
+                <label>Transcript<select value={filters[active] ?? ''} onChange={e => {
+                  const next = { ...filters };
+                  const value = e.target.value;
+                  if (value === 'full' || value === 'answers' || value === 'concise') next[active] = value;
+                  else delete next[active];
+                  setFilters(next);
+                }}><option value="">Use global setting</option><option value="full">Full detail</option>
+                  <option value="concise">Hide routine tools</option><option value="answers">Final answers</option>
+                </select></label>
+                {session && sessions.filter(s => s.tool === session.tool && (s.parentThreadId && s.parentThreadId === session.nativeId ||
+                  session.parentThreadId && s.nativeId === session.parentThreadId)).map(s =>
+                    <button key={sessionKey(s)} onClick={() => open(sessionKey(s))}>{s.nativeId === session.parentThreadId ? 'Parent' : 'Child'} · {s.title || s.id}</button>)}
                 {session && <SessionActions key={active} client={client} conversation={conversation} session={session}
                   enabled={!!actionsAllowed} opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
                 {session?.terminalSyncHint && <pre>{session.terminalSyncHint.command}</pre>}
@@ -599,7 +633,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       clear={pop === 'Search' ? () => { cache.current.clear(); modal(undefined); } : undefined}
       go={(key, row, text) => { open(key); locate({ key: row, text }); }}/> }
     {(pop === 'New' || pop === 'Schedule' || pop === 'Schedule new') && <Launch client={client} session={pop === 'Schedule new' ? undefined : session}
-      schedule={pop !== 'New'} close={() => modal(undefined)} created={(s, mode) => {
+      schedule={pop !== 'New'} close={() => modal(undefined)} created={(s, mode, draft) => {
+        if (draft) save(id + ':draft:' + sessionKey(s), draft);
         setSessions(list => [s, ...list]); open(sessionKey(s), mode === 'resume' ? { mode, reason: 'create' } : { mode });
       }}/>}
     {(pop === 'Rename' || pop === 'Save layout') && <Dialog title={t(pop)} close={() => modal(undefined)}>

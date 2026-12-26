@@ -86,6 +86,8 @@ kbd {font: .85rem ui-monospace,monospace;padding:3px 6px;border:1px solid var(--
 .toolbar {padding:8px 18px;min-height:58px;gap:2px}
 .toolbar small,.notice small {display:block}
 .toolbar strong {font-weight:590;font-size:.95rem}
+.toolbar .session-heading {display:block;text-align:left;padding-block:4px}
+.session-heading strong {display:block}
 .transcript-wrap {position:relative}
 .transcript {position:absolute;inset:0;overflow:auto;overflow-anchor:none;padding:26px 26px 10px}
 .paper,.composer {width:min(100%,760px);margin:auto;position:relative}

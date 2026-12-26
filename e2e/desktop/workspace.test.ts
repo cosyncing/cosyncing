@@ -16,6 +16,8 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
     mkdirSync(downloads);
     writeFileSync(join(downloads, '记录.txt'), 'Keep the earlier copy');
     writeFileSync(join(pi.cwd, '记录.txt'), 'Review the queue');
+    writeFileSync(join(pi.cwd, 'example.html'),
+      '<button onclick="this.textContent=typeof window.workspace + typeof window.require">Inspect context</button>');
     const runtime = join(REPO_ROOT, 'apps/desktop/node_modules/electron/dist', process.platform === 'win32' ?
       'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron');
     const app = await _electron.launch({
@@ -39,6 +41,13 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
         .filter(name => Reflect.has(globalThis, name)))).toEqual([]);
       expect(await first.evaluate(() => Reflect.get(globalThis, 'workspace').isolated)).toBe(true);
       await first.getByTitle('Browse files').click();
+      await first.getByRole('button', { name: 'example.html' }).click();
+      const document = first.frameLocator('iframe[title="HTML preview"]').frameLocator('iframe');
+      await document.getByRole('button', { name: 'Inspect context' }).click();
+      await document.getByText('undefinedundefined', { exact: true }).waitFor();
+      await first.getByRole('button', { name: 'Source', exact: true }).click();
+      await first.locator('.files pre').filter({ hasText: 'typeof window.workspace' }).waitFor();
+      await first.getByRole('button', { name: 'Up one folder' }).click();
       await first.getByRole('button', { name: '记录.txt' }).click();
       await first.getByRole('button', { name: 'Download', exact: true }).click();
       await first.getByText('Sent to downloads', { exact: true }).waitFor();
