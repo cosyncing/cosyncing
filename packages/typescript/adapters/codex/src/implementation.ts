@@ -31,6 +31,7 @@ import { type CodexRuntimeSocketListener, inspectCodexRuntimeSocket, probeCodexR
 import { codexWindowsTerminalPresence, type CodexWindowsPresenceEvidence } from './windows-presence.ts';
 import { connect, type Socket } from 'node:net';
 import { homedir } from 'node:os';
+import { readdir } from 'node:fs/promises';
 import {
   existsSync,
   fstatSync,
@@ -230,6 +231,8 @@ type CodexQualificationTarget = {
 type CodexRepairableOwner = {
   readonly info: SessionInfo;
   requestRunStateRepair(): Promise<void>;
+  /** The thread's files changed on disk: move to its new one when it was rewound. */
+  followRollout(rollout: CodexThreadRollout): void | Promise<void>;
   reconcileDaemonTransport?(): Promise<void>;
   /** Present on an Observe owner: the thread whose possible owners the watcher checks for it when
    *  the daemon does not report that thread. */
@@ -279,7 +282,7 @@ const CODEX_DEFAULT_SESSION_MODE = ((): string => {
 const enc = (s: string): string => Buffer.from(s, 'utf8').toString('base64url');
 const dec = (s: string): string => Buffer.from(s, 'base64url').toString('utf8');
 
-/** A file name discovery publishes: `rollout-<iso>-<uuid>.jsonl`. */
+/** A file name discovery accepts; {@link codexRolloutName} reads the ids out of it. */
 const ROLLOUT_FILE_NAME = /^rollout-.*\.jsonl$/;
 
 /**
@@ -684,7 +687,10 @@ class CodexHomeAdapter implements AgentBackend {
     ]);
     const out: SessionInfo[] = [];
     let scannedFiles = 0;
-    for (const full of findRollouts(this.sessionsRoot)) {
+    const files = findRollouts(this.sessionsRoot);
+    void this.followRewinds(files);
+    for (const rollout of codexThreadRollouts(this.sessionsRoot, files)) {
+      const full = rollout.path;
       // Cold authority recovery yields every 128 KiB. This outer yield still bounds the metadata/
       // surface work across many small rollouts that resolve without entering a long authority scan.
       if (++scannedFiles % 25 === 0) await new Promise((r) => setTimeout(r, 0));
@@ -714,10 +720,10 @@ class CodexHomeAdapter implements AgentBackend {
       // roster payload with an `origin` tag; the app hides auto origins by default (Settings toggles).
       const originTag = codexSessionOrigin(meta);
       const cwd = meta?.cwd ? String(meta.cwd) : undefined;
-      const surface = facts.surface;
+      const surface = codexThreadSurface(rollout, facts.surface, this.home);
       const launchSurface = facts.launchSurface;
-      const terminalPresence = classifyCodexTerminalPresence(presenceScan, id, cwd, timestampToMs(meta?.timestamp), meta?.thread_source);
-      const name = await this.resolvedTitle(full, id, titles, options?.signal);
+      const terminalPresence = classifyCodexTerminalPresence(presenceScan, id, cwd, codexThreadCreatedAtMs(rollout, meta), meta?.thread_source);
+      const name = await this.resolvedTitle(rollout.idPath, id, titles, options?.signal);
       const liveLoaded = liveThreadIds.has(id);
       const agentOwned = codexAgentOwned(originTag.origin);
       const parentThreadId = originTag.parentThreadId;
@@ -742,7 +748,7 @@ class CodexHomeAdapter implements AgentBackend {
         surface.currentModel?.variant,
       );
       out.push({
-        id: enc(full), // base64url of the rollout path — attach re-opens the exact file (like Pi)
+        id: enc(rollout.idPath), // base64url of the thread's first rollout path, so a rewind keeps the id
         tool: this.id,
         ...name,
         cwd,
@@ -827,6 +833,8 @@ class CodexHomeAdapter implements AgentBackend {
         const daemonGone = this.daemonProvenGone();
         // Exact native evidence for every open owner, on the interval that already exists.
         this.checkOpenOwnerRunStates(activities, observedLive, scan);
+        await this.followRewinds();
+        if (stopped) return;
         if (!initialized) {
           confirmedLive = observedLive;
           lastPresenceKey = presenceKey(scan);
@@ -929,7 +937,8 @@ class CodexHomeAdapter implements AgentBackend {
     const titles = await readSessionIndexTitles(this.home);
     const canResume = resolveBin('codex') !== null;
     const out: SessionInfo[] = [];
-    for (const full of findRollouts(this.sessionsRoot)) {
+    for (const rollout of codexThreadRollouts(this.sessionsRoot)) {
+      const full = rollout.path;
       const st = statSafe(full);
       if (!st?.isFile()) continue; // a FIFO, socket or directory under a rollout name is no session
       if (!containedStorePath([this.sessionsRoot], full)) continue;
@@ -938,9 +947,9 @@ class CodexHomeAdapter implements AgentBackend {
       const originTag = codexSessionOrigin(meta); // tag-not-drop (same contract as discoverSessions)
       const id = meta?.id ? String(meta.id) : rolloutUuid(full);
       const cwd = meta?.cwd ? String(meta.cwd) : undefined;
-      const surface = facts.surface;
+      const surface = codexThreadSurface(rollout, facts.surface, this.home);
       const launchSurface = facts.launchSurface;
-      const terminalPresence = classifyCodexTerminalPresence(scan, id, cwd, timestampToMs(meta?.timestamp), meta?.thread_source);
+      const terminalPresence = classifyCodexTerminalPresence(scan, id, cwd, codexThreadCreatedAtMs(rollout, meta), meta?.thread_source);
       const liveLoaded = liveThreadIds.has(id);
       const agentOwned = codexAgentOwned(originTag.origin);
       const parentThreadId = originTag.parentThreadId;
@@ -964,9 +973,9 @@ class CodexHomeAdapter implements AgentBackend {
         surface.currentModel?.variant,
       );
       out.push({
-        id: enc(full),
+        id: enc(rollout.idPath),
         tool: this.id,
-        ...await this.resolvedTitle(full, id, titles),
+        ...await this.resolvedTitle(rollout.idPath, id, titles),
         cwd,
         ...originTag,
         nativeId: id,
@@ -1037,7 +1046,7 @@ class CodexHomeAdapter implements AgentBackend {
       await rpc('thread/name/set', { threadId, name }, 10000);
     }, { home: this.home });
     if (title?.trim() || preview) this.recordName(identity, undefined, title?.trim() ? 'explicit' : 'automatic');
-    const st = statSafe(path);
+    const st = statSafe(codexThreadRolloutOf(path, this.sessionsRoot).path);
     const originTag = codexSessionOrigin(meta);
     const agentOwned = codexAgentOwned(originTag.origin);
     const canResume = resolveBin('codex') !== null;
@@ -1172,11 +1181,13 @@ class CodexHomeAdapter implements AgentBackend {
   }
 
   async attach(sessionId: string, mode?: AttachMode, opts?: AttachOptions): Promise<SessionConnection> {
-    const path = codexRolloutPathOf(sessionId, this.sessionsRoot);
+    // Any of a thread's files opens the thread, at the file Codex is writing.
+    const rollout = codexThreadRolloutOf(codexRolloutPathOf(sessionId, this.sessionsRoot), this.sessionsRoot);
+    const path = rollout.path;
     const meta = readSessionMeta(path);
     const cwd = meta?.cwd ? String(meta.cwd) : undefined;
     const threadId = meta?.id ? String(meta.id) : rolloutUuid(path);
-    const surface = codexSessionSurface(path, meta, this.home);
+    const surface = codexThreadSurface(rollout, codexSessionSurface(path, meta, this.home), this.home);
     const launchSurface = codexRolloutLaunchSurface(meta);
     const originTag = codexSessionOrigin(meta);
     const agentOwned = codexAgentOwned(originTag.origin);
@@ -1254,7 +1265,7 @@ class CodexHomeAdapter implements AgentBackend {
     // Restoration is a control decision, not a badge refresh. It must bypass a cached absence so a
     // terminal that appeared inside the normal 2-second display TTL cannot be overwritten.
     const presenceScan = await this.presenceScan(restorationAttempt);
-    let terminalPresence = classifyCodexTerminalPresence(presenceScan, threadId, cwd, timestampToMs(meta?.timestamp), meta?.thread_source);
+    let terminalPresence = classifyCodexTerminalPresence(presenceScan, threadId, cwd, codexThreadCreatedAtMs(rollout, meta), meta?.thread_source);
     if (restorationAttempt && presenceScan.source === 'unsupported') {
       // Windows has no terminal scanner. A restore checks this one thread, here and nowhere else:
       // no foreign `codex.exe` is absent, one whose command line names the thread is private, and an
@@ -1295,7 +1306,7 @@ class CodexHomeAdapter implements AgentBackend {
     const info: SessionInfo = {
       id: sessionId,
       tool: this.id,
-      ...await this.resolvedTitle(path, threadId),
+      ...await this.resolvedTitle(rollout.idPath, threadId),
       cwd,
       ...originTag, // an OPEN subagent/exec session keeps its tag on pushed frames
       nativeId: threadId,
@@ -1337,11 +1348,11 @@ class CodexHomeAdapter implements AgentBackend {
         parentThreadId,
         agentOwned,
         cwd,
-        createdAtMs: timestampToMs(meta?.timestamp),
+        createdAtMs: codexThreadCreatedAtMs(rollout, meta),
         threadSource: meta?.thread_source,
       };
       const observeConn = new CodexObserveConnection(
-        path,
+        rollout,
         info,
         qualification,
         () => this.freshQualification(target),
@@ -1354,7 +1365,7 @@ class CodexHomeAdapter implements AgentBackend {
     const transport = liveEligible ? 'daemon-proxy' : 'stdio';
     this.reportAttachDiagnostic({ event: 'transport-selected', threadId, transport });
     const conn = new CodexResumeConnection(
-      path,
+      rollout,
       threadId,
       cwd,
       info,
@@ -1368,7 +1379,7 @@ class CodexHomeAdapter implements AgentBackend {
         this.daemonReadFailure = undefined;
       },
       this.options.goalPauseTurnWaitMs,
-      (name) => this.resumeTitle(path, threadId, name),
+      (name) => this.resumeTitle(rollout.idPath, threadId, name),
       (issue) => this.outboxes.forThread(threadId, cwd, issue),
       this.home,
     );
@@ -1460,6 +1471,25 @@ class CodexHomeAdapter implements AgentBackend {
       const context = codexQualificationFromEvidence(target, loadedIds, activities, scan);
       if (qualifyCodexRolloutStatus('working', context) !== 'idle') continue;
       void owner.requestRunStateRepair().catch(() => {});
+    }
+  }
+
+  /** Hand every open owner whose thread was rewound the files it now consists of. A live owner also
+   *  hears of it from the daemon; an Observe owner, or one that missed that, learns it only here. */
+  private async followRewinds(files?: string[]): Promise<void> {
+    if (this.openOwners.size === 0) return;
+    const open = new Map<string, CodexRepairableOwner[]>();
+    for (const owner of this.openOwners) {
+      const threadId = owner.info.nativeId?.toLowerCase();
+      if (threadId) open.set(threadId, [...open.get(threadId) ?? [], owner]);
+    }
+    const theirs = (files ?? await findRolloutsAsync(this.sessionsRoot))
+      .filter((path) => open.has(codexRolloutName(path)?.threadId ?? ''));
+    for (const rollout of codexThreadRollouts(this.sessionsRoot, theirs)) {
+      if (!rollout.rewound) continue;
+      for (const owner of open.get(codexRolloutName(rollout.path)?.threadId ?? '') ?? []) {
+        void Promise.resolve(owner.followRollout(rollout)).catch(() => {});
+      }
     }
   }
 
@@ -3836,11 +3866,11 @@ type ObserveTailBaseline = {
  * last synchronous whole-source scan, and a 256 MiB rollout being observed for
  * the first time held the broker's event loop for the whole read.
  */
-async function readObserveTailBaseline(path: string): Promise<ObserveTailBaseline | undefined> {
-  let fd: number | undefined;
+async function readObserveTailBaseline(rollout: CodexThreadRollout): Promise<ObserveTailBaseline | undefined> {
+  let source: CodexRolloutSource | undefined;
   try {
-    fd = openRegularFileSync(path);
-    const before = fstatSync(fd);
+    source = CodexRolloutSource.open(rollout);
+    const before = source.stat();
     const size = before.size;
     let startOffset = 0;
     let startRecordIndex = 0;
@@ -3867,7 +3897,7 @@ async function readObserveTailBaseline(path: string): Promise<ObserveTailBaselin
       }
       const prefixProbe = Buffer.alloc(Math.min(watermark.prefixLength, size));
       const prefixProbeBytes = prefixProbe.length > 0
-        ? readSync(fd, prefixProbe, 0, prefixProbe.length, 0)
+        ? source.read(prefixProbe, 0, prefixProbe.length, 0)
         : 0;
       if (
         prefixTokenOver(prefixProbe, prefixProbeBytes, watermark.prefixLength)
@@ -3888,7 +3918,7 @@ async function readObserveTailBaseline(path: string): Promise<ObserveTailBaselin
 
     let lineIndex = startRecordIndex;
     const folder = new ActiveRolloutContextFolder(context);
-    const scan = await scanFileLinesAsync(fd, size, (raw, _start, _end, index) => {
+    const scan = await scanFileLinesAsync(source, size, (raw, _start, _end, index) => {
       lineIndex = index + 1;
       // Folded from the SAME bytes that fix the tail boundary. The observe seed used to come from a
       // stat-cached qualification taken several awaits earlier, so a task_started written inside
@@ -3908,14 +3938,12 @@ async function readObserveTailBaseline(path: string): Promise<ObserveTailBaselin
     if (scan === 'timed-out' || scan.recordOverflow || scan.bytes !== size) return undefined;
     // Source fencing: see {@link codexBaselineSourceIntact} for why the PATH, not the descriptor,
     // is the thing whose identity has to be checked.
-    if (!codexBaselineSourceIntact(before, fstatSync(fd), statSafe(path), size)) return undefined;
+    if (!codexBaselineSourceIntact(before, source.stat(), rollout.stat(), size)) return undefined;
     return { size, lineIndex, context: folder.finish(), scanned: true, ...(openTaskTurnId ? { openTaskTurnId } : {}) };
   } catch {
     return undefined;
   } finally {
-    if (fd !== undefined) {
-      try { closeSync(fd); } catch { /* ignore */ }
-    }
+    source?.close();
   }
 }
 
@@ -3940,14 +3968,14 @@ function endsOnUnpairedAssistant(segs: string[]): boolean {
  *  {@link ASSISTANT_PAIR_WAIT_MS} (the same bound the live tail holds a deferred line for) and gated
  *  on the file still being written. A record that is never paired at all pays the full bound, so that
  *  bound is kept close to the physical window rather than to what a client would tolerate. */
-async function readRolloutSegmentsSettled(path: string, now: () => number = Date.now): Promise<string[]> {
-  let segs = splitRolloutLines(readFileText(path));
+async function readRolloutSegmentsSettled(rollout: CodexThreadRollout, now: () => number = Date.now): Promise<string[]> {
+  let segs = splitRolloutLines(readRolloutText(rollout));
   const deadline = now() + ASSISTANT_PAIR_WAIT_MS;
   while (endsOnUnpairedAssistant(segs) && now() < deadline) {
-    const st = statSafe(path);
+    const st = rollout.stat();
     if (!st || now() - st.mtimeMs > ROLLOUT_ACTIVE_WRITE_MS) break;
     await new Promise((r) => setTimeout(r, ROLLOUT_PAIR_SETTLE_POLL_MS));
-    segs = splitRolloutLines(readFileText(path));
+    segs = splitRolloutLines(readRolloutText(rollout));
   }
   return segs;
 }
@@ -3986,7 +4014,7 @@ function codexObserveNoteDeferredTail(): void {
 class CodexObserveConnection implements SessionConnection {
   private readonly handlers = new Set<AgentMessageHandler>();
   private watcher?: FSWatcher;
-  private offset = 0; // bytes consumed by the live tail
+  private offset = 0; // bytes of the joined history consumed by the live tail
   private lineIndex = 0; // next rollout line number (history sets the base; the tail continues it)
   private tailBuf = '';
   /** The baseline scan was refused (over-ceiling source, no watermark), so live keys sit on the
@@ -4036,11 +4064,16 @@ class CodexObserveConnection implements SessionConnection {
   private deferredTimer?: ReturnType<typeof setTimeout>;
   /** Shared by the tail and every history read on this connection, so a pair split wider than the
    *  wait cannot resolve two ways for one line. */
-  private readonly published = new CodexPublishedIdentities();
+  private published = new CodexPublishedIdentities();
 
   /** Streaming decoder so a line flushed mid-multibyte-character isn't corrupted: partial bytes are
    *  held internally across reads instead of decoding to U+FFFD and advancing past them. */
-  private readonly decoder = new TextDecoder();
+  private decoder = new TextDecoder();
+  private closed = false;
+  /** Moves to a rewound thread's new file, one at a time. */
+  private following: Promise<void> = Promise.resolve();
+  /** Such a move is reading the new file, so the tail has no position to read from yet. */
+  private moving = false;
 
   /** Serializes the repair probe: the watcher self-check and the broker's contradiction hand-off can
    *  both arrive within one interval, and a second probe would only re-read the same source. */
@@ -4051,7 +4084,7 @@ class CodexObserveConnection implements SessionConnection {
   private retirementHoldIdentity?: string;
 
   constructor(
-    private readonly path: string,
+    private rollout: CodexThreadRollout,
     readonly info: SessionInfo,
     /** The exact attach-time qualification for this rollout, reused verbatim so the seed re-derived
      *  in {@link start} is qualified IDENTICALLY to the one `attach` computed — only its raw rollout
@@ -4081,7 +4114,7 @@ class CodexObserveConnection implements SessionConnection {
     // Start the live tail from the CURRENT end of file so we only emit NEW lines. getHistory()
     // replays everything up to here; overlap (if the file grew between) dedupes via line-index keys.
     // The base index MUST match getHistory's segment indexing (splitRolloutLines) so the keys align.
-    const baseline = await readObserveTailBaseline(this.path);
+    const baseline = await readObserveTailBaseline(this.rollout);
     if (baseline) {
       this.offset = baseline.size;
       this.lineIndex = baseline.lineIndex;
@@ -4105,8 +4138,8 @@ class CodexObserveConnection implements SessionConnection {
       }
       this.baselineSynthetic = !baseline.scanned;
     } else {
-      const st = statSafe(this.path);
-      this.offset = st?.size ?? 0;
+      const st = this.rollout.stat();
+      this.offset = st?.size ?? this.rollout.start;
       // A source that moved during the bounded scan has no attachable
       // snapshot. Keep later live-only identities disjoint until retry.
       this.lineIndex = Math.min(
@@ -4137,7 +4170,7 @@ class CodexObserveConnection implements SessionConnection {
   private adoptCaptureWatermark(): void {
     if (!this.baselineSynthetic) return;
     if (this.tailLinesConsumed > 0 || this.tailBuf !== '') return;
-    const st = statSafe(this.path);
+    const st = this.rollout.stat();
     if (!st) return;
     const watermark = codexTailPositions.get(`${st.dev}:${st.ino}`);
     if (!watermark || watermark.size < this.offset) return;
@@ -4210,8 +4243,9 @@ class CodexObserveConnection implements SessionConnection {
       if (!context) return;
       let rollout: { openTurn: boolean; identity: string } | undefined;
       try {
-        const st = statSafe(this.path);
-        const inferred = await inferRolloutRawStatus(this.path, st);
+        const path = this.rollout.path;
+        const st = statSafe(path);
+        const inferred = await inferRolloutRawStatus(path, st);
         // Only an EXACT authority result counts. A typed bounded fallback is a catch-up state, which
         // is precisely the inferred evidence R0c.1 refused to publish. The identity comes from the
         // SAME stat the scan answered about, so it describes those exact bytes.
@@ -4260,7 +4294,7 @@ class CodexObserveConnection implements SessionConnection {
   async getHistory(): Promise<AgentMessage[]> {
     // Position-preserving parse: each newline segment maps to its raw index (blank/malformed → null
     // slot that still occupies its index), so keys match the live tail's per-segment counter.
-    const segs = await readRolloutSegmentsSettled(this.path, this.historyClock);
+    const segs = await readRolloutSegmentsSettled(this.rollout, this.historyClock);
     return [...mapRollout(segs.map(parseLineOrNull), this.published), ...await this.getHistoryOverlays()];
   }
 
@@ -4285,7 +4319,7 @@ class CodexObserveConnection implements SessionConnection {
     }
     try {
       await codexObserveCaptureTestHold();
-      const captured = await captureFileHistoryInto(this.path, sink, this.published);
+      const captured = await captureFileHistoryInto(this.rollout, sink, this.published);
       // A completed bounded-tail capture leaves an exact watermark; a synthetic over-ceiling
       // baseline adopts it so this connection's live keys agree with the history it just served.
       if (captured && !('refusal' in captured)) this.adoptCaptureWatermark();
@@ -4323,7 +4357,7 @@ class CodexObserveConnection implements SessionConnection {
   }
 
   getHistorySourceIdentity(): HistorySourceIdentity | undefined {
-    return fileHistorySourceIdentity(this.path);
+    return fileHistorySourceIdentity(this.rollout);
   }
 
   async listModels(): Promise<ModelOption[]> {
@@ -4338,16 +4372,53 @@ class CodexObserveConnection implements SessionConnection {
 
   private startTail(): void {
     try {
-      this.watcher = watch(this.path, () => setTimeout(() => this.drainTail(), 80));
+      this.watcher = watch(this.rollout.path, () => setTimeout(() => this.drainTail(), 80));
     } catch {
       /* fs.watch unsupported here → history-only (no live follow) */
     }
+  }
+
+  /** The thread was rewound, so the file read so far gets no more records: tail the new one from its
+   *  end and have the clients reload, which is what takes the rewound turns off their screens. */
+  followRollout(rollout: CodexThreadRollout): Promise<void> {
+    this.following = this.following.catch(() => {}).then(async () => {
+      if (this.closed || !rewoundSince(this.rollout, rollout)) return;
+      this.moving = true;
+      try {
+        this.watcher?.close();
+        this.watcher = undefined;
+        for (const timer of [this.deferredTimer, this.deferredFlushTimer]) if (timer) clearTimeout(timer);
+        this.deferredTimer = undefined;
+        this.deferredFlushTimer = undefined;
+        // An answer still held for its paired record is in the reloaded history, or was rewound.
+        this.deferredAssistant = undefined;
+        this.deferredDrainPending = false;
+        this.retirementHoldIdentity = undefined;
+        this.tailBuf = '';
+        this.tailLinesConsumed = 0;
+        this.decoder = new TextDecoder();
+        this.rollout = rollout;
+        // Record numbers after the cut now name other records. Replaced, not cleared: a history read
+        // of the old file may still be adding to it.
+        this.published = new CodexPublishedIdentities();
+        await this.start();
+      } finally {
+        this.moving = false;
+      }
+      if (this.closed) return;
+      if (this.handlers.size > 0 && !this.watcher) this.startTail();
+      this.emit({ type: 'status', status: this.info.status === 'idle' ? 'idle' : 'running' });
+      this.emit(CODEX_REWOUND);
+      this.drainTail(); // records written while the new file was being read
+    });
+    return this.following;
   }
 
   /** Read bytes appended past `offset`, map each newly-completed line, emit. Best-effort enrichment:
    *  a patch_apply_end/exec_command_end/function_call usually precedes the function_call_output, so
    *  the rolling liveEnrich map is populated in time; if not, the result just lacks a chip. */
   private drainTail(): void {
+    if (this.closed || this.moving) return;
     // A synthetic baseline that could still adopt an in-flight capture's watermark must not
     // consume a line yet: doing so pins the synthetic byte base forever (adoptCaptureWatermark
     // refuses once anything is out). Defer — the bytes are still in the file, and the capture's
@@ -4368,9 +4439,10 @@ class CodexObserveConnection implements SessionConnection {
     }
     let bytes: Buffer;
     try {
-      const st = statSafe(this.path);
+      const { path, start } = this.rollout;
+      const st = this.rollout.stat();
       if (!st || st.size <= this.offset) return;
-      bytes = readBytesFrom(this.path, this.offset, st.size - this.offset);
+      bytes = readBytesFrom(path, this.offset - start, st.size - this.offset);
       this.offset = st.size;
     } catch {
       return;
@@ -4453,6 +4525,7 @@ class CodexObserveConnection implements SessionConnection {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     this.watcher?.close();
     this.watcher = undefined;
     if (this.deferredFlushTimer) {
@@ -4813,7 +4886,7 @@ class CodexResumeConnection implements SessionConnection {
     `${Date.now().toString(36)}-${(++codexWaitingEpochCounter).toString(36)}`;
   /** Assistant identities this connection has already published from the rollout, so a re-read for an
    *  older page or a post-compaction refresh reproduces them instead of deciding again. */
-  private readonly published = new CodexPublishedIdentities();
+  private published = new CodexPublishedIdentities();
   private waitingPlaceholderSequence = 0;
   private readonly skills = new Map<string, { name: string; path: string; description?: string }>();
   private readonly turnWaiters = new Set<(turnId: string | undefined) => void>();
@@ -4876,7 +4949,7 @@ class CodexResumeConnection implements SessionConnection {
   private rolloutProviderCache: string | null | undefined;
 
   constructor(
-    private readonly path: string,
+    private rollout: CodexThreadRollout,
     private readonly threadId: string,
     private readonly cwd: string | undefined,
     readonly info: SessionInfo,
@@ -4927,12 +5000,26 @@ class CodexResumeConnection implements SessionConnection {
     }
   }
 
+  /** The thread was rewound: read its new file from here on, and have the clients reload. */
+  followRollout(rollout: CodexThreadRollout): void {
+    if (!rewoundSince(this.rollout, rollout)) return;
+    this.rollout = rollout;
+    // Record numbers after the cut now name other records. Replaced, not cleared: a history read of
+    // the old file may still be adding to it.
+    this.published = new CodexPublishedIdentities();
+    this.emit(CODEX_REWOUND);
+    // The rewind reloaded the thread, so a turn it cut short may never report its end.
+    if (!this.daemonDisconnected) void this.requestRunStateRepair().catch(() => {});
+  }
+
   private async startConnection(): Promise<void> {
+    // A thread rewound while the daemon was gone sent this connection nothing.
+    if (this.daemonDisconnected) this.followRollout(codexThreadRolloutOf(this.rollout.path, join(this.home, 'sessions')));
     // Rollout evidence exists before either app-server transport reconnects. Admit its exact open
     // turn first so a weak thread/resume idle/notLoaded frame cannot manufacture an Idle gap. A
     // later exact matching terminal retires it through the same generic turn-id fence used for
     // main and subagent threads.
-    const rolloutActiveTurnId = await exactActiveRolloutTurnId(this.path);
+    const rolloutActiveTurnId = await exactActiveRolloutTurnId(this.rollout.path);
     const storedCreateModel = this.info.currentModel
       ? { ...this.info.currentModel }
       : undefined;
@@ -5049,7 +5136,8 @@ class CodexResumeConnection implements SessionConnection {
     try {
       resumed = await this.rpc('thread/resume', {
         threadId: this.threadId,
-        path: this.path,
+        // Codex refuses a rewound thread by any file but its current one, and picks that by id.
+        ...(this.rollout.rewound ? {} : { path: this.rollout.path }),
         cwd: this.cwd,
         // A config override rebuilds Codex's loaded thread settings from the base defaults
         // (observed on 0.164.0), replacing a profile's live model with GPT. Loaded threads already
@@ -5073,7 +5161,7 @@ class CodexResumeConnection implements SessionConnection {
       // back inside a rejection message would otherwise put it in an attach diagnostic, so every
       // string leaf of the override joins the redaction set (the provider NAME is a key, not a
       // value, so ``Model provider `vllm-hpc` not found`` stays readable).
-      const facts = nativeRpcDiagnostic(error, [this.threadId, this.path, this.cwd, resumeConfig ?? threadConfig]);
+      const facts = nativeRpcDiagnostic(error, [this.threadId, this.rollout.path, this.cwd, resumeConfig ?? threadConfig]);
       this.diagnostic({
         event: 'rpc-stage',
         transport: this.transport,
@@ -5224,7 +5312,9 @@ class CodexResumeConnection implements SessionConnection {
    *  codex accepts them unvalidated (probed 0.144.3), same trust as the `-m` in the sync hint. Returns
    *  what was restored, or null when the rollout has no turn_context or the server lacks the RPC. */
   private async restoreRolloutThreadSettings(): Promise<{ approvalPolicy?: unknown; approvalsReviewer?: unknown; sandboxPolicy?: unknown; model?: string; modelProvider?: string; effort?: string } | null> {
-    const ctx = readRolloutTurnContext(this.path, 'tail');
+    let ctx = readRolloutTurnContext(this.rollout.path, 'tail');
+    // A rewound thread's new file has no settings until its first turn.
+    for (const { path } of [...this.rollout.earlier].reverse()) ctx ??= readRolloutTurnContext(path, 'tail');
     const approvalPolicy = ctx?.approval_policy ?? ctx?.approvalPolicy;
     const approvalsReviewer = ctx?.approvals_reviewer ?? ctx?.approvalsReviewer;
     const sandboxPolicy = wireSandboxPolicyFromRollout(ctx?.sandbox_policy ?? ctx?.sandboxPolicy);
@@ -5272,7 +5362,7 @@ class CodexResumeConnection implements SessionConnection {
   private rolloutModelProvider(): string | undefined {
     if (this.rolloutProviderCache === undefined) {
       this.rolloutProviderCache =
-        firstMetadataString([readSessionMeta(this.path)], ['modelProvider', 'model_provider', 'provider']) ?? null;
+        firstMetadataString([readSessionMeta(this.rollout.path)], ['modelProvider', 'model_provider', 'provider']) ?? null;
     }
     return this.rolloutProviderCache ?? undefined;
   }
@@ -5548,6 +5638,9 @@ class CodexResumeConnection implements SessionConnection {
         if (u) this.emit({ type: 'token-count', input: u.inputTokens, output: u.outputTokens, cacheRead: u.cachedInputTokens });
         return;
       }
+      case 'thread/reverted':
+        this.followRollout(codexThreadRolloutOf(this.rollout.path, join(this.home, 'sessions')));
+        return;
       case 'thread/compacted':
         this.emit({
           type: 'history-reset',
@@ -5764,7 +5857,7 @@ class CodexResumeConnection implements SessionConnection {
       && evidence.statusType !== 'active'
       && !evidence.terminalTurnIds.has(current.turnId)
       && !this.recentlyCompletedTurnIds.has(current.turnId)
-      && await rolloutHasExactTerminalTurn(this.path, current.turnId)
+      && await rolloutHasExactTerminalTurn(this.rollout.path, current.turnId)
     ) {
       rolloutTerminalTurnId = current.turnId;
     }
@@ -6562,7 +6655,7 @@ class CodexResumeConnection implements SessionConnection {
   }
 
   async getHistory(): Promise<AgentMessage[]> {
-    const segs = await readRolloutSegmentsSettled(this.path);
+    const segs = await readRolloutSegmentsSettled(this.rollout);
     const out = mapRollout(segs.map(parseLineOrNull), this.published);
     const goal = await this.currentGoalMessage();
     if (goal) out.push(goal);
@@ -6588,11 +6681,11 @@ class CodexResumeConnection implements SessionConnection {
   captureHistorySnapshot(
     sink: HistorySnapshotSink,
   ): Promise<HistorySnapshotCapture | HistorySnapshotRefusal | undefined> {
-    return captureFileHistoryInto(this.path, sink, this.published);
+    return captureFileHistoryInto(this.rollout, sink, this.published);
   }
 
   getHistorySourceIdentity(): HistorySourceIdentity | undefined {
-    return fileHistorySourceIdentity(this.path);
+    return fileHistorySourceIdentity(this.rollout);
   }
 
   private async currentGoalMessage(): Promise<AgentMessage | null> {
@@ -9672,17 +9765,208 @@ function safeStringify(v: unknown): string {
 
 /** Recursively find rollout-*.jsonl files under the date-nested sessions tree. */
 function findRollouts(root: string): string[] {
-  const out: string[] = [];
   try {
-    for (const entry of readdirSync(root, { recursive: true }) as string[]) {
-      const name = basename(entry);
-      if (name.startsWith('rollout-') && name.endsWith('.jsonl')) out.push(join(root, entry));
-    }
+    return rolloutPaths(root, readdirSync(root, { recursive: true }) as string[]);
   } catch {
-    /* unreadable */
+    return []; /* unreadable */
   }
+}
+
+/** {@link findRollouts} for a timer, which must not hold the event loop on a slow disk. */
+async function findRolloutsAsync(root: string): Promise<string[]> {
+  try {
+    return rolloutPaths(root, await readdir(root, { recursive: true }));
+  } catch {
+    return [];
+  }
+}
+
+function rolloutPaths(root: string, entries: string[]): string[] {
+  return entries.filter((entry) => ROLLOUT_FILE_NAME.test(basename(entry))).map((entry) => join(root, entry));
+}
+
+const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const ROLLOUT_IDS = new RegExp(`^rollout-(\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2})-(${UUID_PATTERN})(?:_(${UUID_PATTERN}))?\\.jsonl$`, 'i');
+
+type CodexRolloutName = { path: string; time: string; threadId: string; rolloutId: string };
+
+/** What a rollout's name says: `rollout-<time>-<threadId>.jsonl`, or, for a file a rewind continued
+ *  the thread in, `rollout-<time>-<threadId>_<rolloutId>.jsonl`. */
+function codexRolloutName(path: string): CodexRolloutName | undefined {
+  const match = ROLLOUT_IDS.exec(basename(path));
+  if (!match) return undefined;
+  const threadId = match[2]!.toLowerCase();
+  return { path, time: match[1]!, threadId, rolloutId: match[3]?.toLowerCase() ?? threadId };
+}
+
+/**
+ * The files that hold one thread's history.
+ *
+ * Nearly always one. Rewinding a thread (`thread/revert`, an earlier message edited in the terminal)
+ * keeps its id but continues it in a new file, whose `history_base` names the file before it and the
+ * byte its kept history ends at. The history is then a prefix of each earlier file followed by the
+ * whole of the newest. Sizes, offsets and record numbers run through that joined text, which for a
+ * single file is simply its own.
+ */
+class CodexThreadRollout {
+  constructor(
+    /** The file that names the session. A rewind does not change it. */
+    readonly idPath: string,
+    /** The file Codex writes. */
+    readonly path: string = idPath,
+    /** The kept prefix of every file before {@link path}, oldest first. */
+    readonly earlier: readonly { path: string; end: number }[] = [],
+    readonly rewound = false,
+  ) {}
+
+  /** Where {@link path} begins in the joined text. */
+  get start(): number {
+    return this.earlier.reduce((sum, part) => sum + part.end, 0);
+  }
+
+  /** The written file's stat, with the size of the joined text. */
+  stat(): CodexRolloutStat | undefined {
+    const st = statSafe(this.path);
+    return st && joinedRolloutStat(st, this.start);
+  }
+}
+
+type CodexRolloutStat = { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number };
+
+function joinedRolloutStat(st: CodexRolloutStat, start: number): CodexRolloutStat {
+  return { dev: st.dev, ino: st.ino, size: start + st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs };
+}
+
+/** An open {@link CodexThreadRollout}, read as one file. */
+class CodexRolloutSource {
+  private readonly parts: { fd: number; start: number; length: number }[] = [];
+
+  static open(rollout: CodexThreadRollout): CodexRolloutSource {
+    const source = new CodexRolloutSource();
+    try {
+      let start = 0;
+      for (const { path, end } of rollout.earlier) {
+        source.parts.push({ fd: openRegularFileSync(path), start, length: end });
+        start += end;
+      }
+      source.parts.push({ fd: openRegularFileSync(rollout.path), start, length: Infinity });
+      return source;
+    } catch (error) {
+      source.close();
+      throw error;
+    }
+  }
+
+  stat(): CodexRolloutStat {
+    const written = this.parts.at(-1)!;
+    return joinedRolloutStat(fstatSync(written.fd), written.start);
+  }
+
+  /** `readSync` over the joined text: fewer than `length` bytes only at its end. */
+  read(buffer: Buffer, offset: number, length: number, position: number): number {
+    let done = 0;
+    for (const part of this.parts) {
+      while (done < length && position + done < part.start + part.length) {
+        const at = position + done - part.start;
+        const n = readSync(part.fd, buffer, offset + done, Math.min(length - done, part.length - at), at);
+        if (n <= 0) return done;
+        done += n;
+      }
+    }
+    return done;
+  }
+
+  close(): void {
+    for (const { fd } of this.parts) try { closeSync(fd); } catch { /* ignore */ }
+  }
+}
+
+/** Every thread stored under [root], from its rollout [files]. */
+function codexThreadRollouts(root: string, files: string[] = findRollouts(root)): CodexThreadRollout[] {
+  const names = files.map(codexRolloutName);
+  const rewound = new Map<string, CodexRolloutName[]>();
+  for (const name of names) if (name && name.rolloutId !== name.threadId) rewound.set(name.threadId, []);
+  const out: CodexThreadRollout[] = [];
+  for (const [index, path] of files.entries()) {
+    const name = names[index];
+    const group = name && rewound.get(name.threadId);
+    if (!name || !group) out.push(new CodexThreadRollout(path));
+    // The callers check a thread's written file themselves; its other files are checked here.
+    else if (statSafe(path)?.isFile() && containedStorePath([root], path)) group.push(name);
+  }
+  for (const group of rewound.values()) if (group.length > 0) out.push(joinCodexRollouts(group));
   return out;
 }
+
+/** The thread one of whose files is [path]. */
+function codexThreadRolloutOf(path: string, root: string): CodexThreadRollout {
+  const threadId = codexRolloutName(path)?.threadId;
+  const files = threadId ? findRollouts(root).filter((file) => codexRolloutName(file)?.threadId === threadId) : [];
+  return codexThreadRollouts(root, files).find((rollout) => rollout.rewound) ?? new CodexThreadRollout(path);
+}
+
+/** Codex's own order of one thread's files: the time in the name, then the id within one second. */
+const rolloutOrder = (file: CodexRolloutName | undefined): string => (file ? `${file.time} ${file.rolloutId}` : '');
+
+/** Whether [next] is the thread after a rewind [now] does not know of. A listing read just before a
+ *  rewind arrives after it, and must not take an open session back to the old file. */
+function rewoundSince(now: CodexThreadRollout, next: CodexThreadRollout): boolean {
+  return rolloutOrder(codexRolloutName(next.path)) > rolloutOrder(codexRolloutName(now.path));
+}
+
+/** Join one rewound thread's files the way Codex does: it writes the newest by name, and each names
+ *  the one its history continues. Two files can continue the same one, so being continued by none
+ *  does not make a file the current one. */
+function joinCodexRollouts(files: CodexRolloutName[]): CodexThreadRollout {
+  const ordered = [...files].sort((a, b) => (rolloutOrder(a) < rolloutOrder(b) ? -1 : 1));
+  const newest = ordered.at(-1)!;
+  const original = ordered.find((file) => file.rolloutId === file.threadId) ?? ordered[0]!;
+  const earlier: { path: string; end: number }[] = [];
+  const joined = new Set([newest.rolloutId]);
+  for (let file = newest; ;) {
+    const base = readSessionMeta(file.path)?.history_base;
+    const before = ordered.find((other) => other.rolloutId === String(base?.thread_id ?? '').toLowerCase());
+    // A fork's base is its parent's file, which is not this thread's history. A file that is gone or
+    // cut short ends the join too: what remains is still true, only shorter.
+    if (!before || joined.has(before.rolloutId) || !endsRolloutRecord(before.path, base.end_byte_offset)) break;
+    joined.add(before.rolloutId);
+    earlier.unshift({ path: before.path, end: base.end_byte_offset });
+    file = before;
+  }
+  return new CodexThreadRollout(original.path, newest.path, earlier, newest.rolloutId !== newest.threadId);
+}
+
+/** Whether the first [end] bytes of a rollout are whole records. */
+function endsRolloutRecord(path: string, end: unknown): boolean {
+  if (!Number.isSafeInteger(end) || (end as number) < 0) return false;
+  try {
+    return end === 0 || readBytesFrom(path, (end as number) - 1, 1)[0] === 0x0a;
+  } catch {
+    return false;
+  }
+}
+
+/** When the thread was created: a rewind's new file carries its own time. */
+function codexThreadCreatedAtMs(rollout: CodexThreadRollout, meta: any): number | undefined {
+  return timestampToMs((rollout.rewound ? readSessionMeta(rollout.idPath) : meta)?.timestamp);
+}
+
+/** The model and mode a thread runs with. A rewind's new file records none until its first turn. */
+function codexThreadSurface(rollout: CodexThreadRollout, surface: CodexSessionSurface, home: string): CodexSessionSurface {
+  if (surface.currentModel) return surface;
+  for (const { path } of [...rollout.earlier].reverse()) {
+    const before = codexSessionSurface(path, readSessionMeta(path), home);
+    if (before.currentModel) return before;
+  }
+  return surface;
+}
+
+/** What an open session tells its clients when its thread is rewound. */
+const CODEX_REWOUND: AgentMessage = {
+  type: 'history-reset',
+  notice: 'Conversation rolled back.',
+  semantic: { kind: 'rollback' },
+};
 
 /** The session_meta object (rollout line 1) — has the authoritative cwd + id. Bounded read so a
  *  large `base_instructions` field doesn't force reading the whole file per session at discovery. */
@@ -9795,7 +10079,8 @@ async function readCodexTitle(path: string, id: string, names: CodexTitleIndex, 
   return { title: prompt.facts.firstPrompt ?? '', titlePending: !prompt.complete || names.complete === false || undefined };
 }
 
-const rolloutUuid = (path: string): string => basename(path).replace(/^rollout-.*?-([0-9a-f-]+)\.jsonl$/i, '$1');
+const rolloutUuid = (path: string): string =>
+  codexRolloutName(path)?.threadId ?? basename(path).replace(/^rollout-.*?-([0-9a-f-]+)\.jsonl$/i, '$1');
 
 export type RolloutStatusFallbackReason =
   | 'source-limit'
@@ -10582,16 +10867,14 @@ function readBytesFrom(path: string, offset: number, length: number): Buffer {
   }
 }
 
-function readFileText(path: string): string {
-  let fd: number | undefined;
+function readRolloutText(rollout: CodexThreadRollout): string {
+  const source = CodexRolloutSource.open(rollout);
   try {
-    fd = openRegularFileSync(path);
-    const size = statSync(path).size;
+    const size = source.stat().size;
     const buf = Buffer.alloc(size);
-    const n = readSync(fd, buf, 0, size, 0);
-    return buf.toString('utf8', 0, n);
+    return buf.toString('utf8', 0, source.read(buf, 0, size, 0));
   } finally {
-    if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
+    source.close();
   }
 }
 
@@ -11068,7 +11351,7 @@ class CodexHistoryPageReaderBuilder {
   private overflowed = false;
 
   constructor(
-    private readonly path: string,
+    private readonly rollout: CodexThreadRollout,
     private readonly size: number,
     private readonly dev: number,
     private readonly ino: number,
@@ -11092,7 +11375,7 @@ class CodexHistoryPageReaderBuilder {
       recordStarts.length * 8
       + callBytes
       + prefix.byteLength
-      + Buffer.byteLength(path, 'utf8')
+      + [rollout, ...rollout.earlier].reduce((sum, { path }) => sum + Buffer.byteLength(path, 'utf8'), 0)
       + 512;
   }
 
@@ -11149,7 +11432,7 @@ class CodexHistoryPageReaderBuilder {
       compactCallRecords.set(id, Uint32Array.from(records));
     }
     return new CodexHistoryPageReader({
-      path: this.path,
+      rollout: this.rollout,
       size: this.size,
       dev: this.dev,
       ino: this.ino,
@@ -11174,7 +11457,7 @@ type CodexHistoryRecordRead =
 
 class CodexHistoryPageReader implements HistorySnapshotPageReader {
   readonly retainedBytes: number;
-  private readonly path: string;
+  private readonly rollout: CodexThreadRollout;
   private readonly size: number;
   private readonly dev: number;
   private readonly ino: number;
@@ -11189,7 +11472,7 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
   private readonly beforePageRecordReads?: () => void;
 
   constructor(parts: {
-    path: string;
+    rollout: CodexThreadRollout;
     size: number;
     dev: number;
     ino: number;
@@ -11204,7 +11487,7 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
     retainedBytes: number;
     beforePageRecordReads?: () => void;
   }) {
-    this.path = parts.path;
+    this.rollout = parts.rollout;
     this.size = parts.size;
     this.dev = parts.dev;
     this.ino = parts.ino;
@@ -11226,10 +11509,11 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
     if (locations.length > CODEX_HISTORY_PAGE_MAX_RECORDS) {
       return { refusal: 'resource-limit' };
     }
-    let fd: number | undefined;
+    let source: CodexRolloutSource | undefined;
     try {
-      fd = openRegularFileSync(this.path);
-      const before = fstatSync(fd);
+      source = CodexRolloutSource.open(this.rollout);
+      const opened = source;
+      const before = source.stat();
       if (
         before.dev !== this.dev
         || before.ino !== this.ino
@@ -11244,7 +11528,7 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
       ) return undefined;
       const prefixNow = Buffer.alloc(this.prefix.length);
       const prefixBytes = this.prefix.length > 0
-        ? readSync(fd, prefixNow, 0, prefixNow.length, 0)
+        ? source.read(prefixNow, 0, prefixNow.length, 0)
         : 0;
       if (
         prefixBytes !== this.prefix.length
@@ -11269,7 +11553,7 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
           || recordsRead >= CODEX_HISTORY_PAGE_MAX_RECORDS
         ) return { kind: 'resource-limit' };
         const buf = Buffer.alloc(length);
-        if (length > 0 && readSync(fd!, buf, 0, length, start) !== length) {
+        if (length > 0 && opened.read(buf, 0, length, start) !== length) {
           return { kind: 'source-changed' };
         }
         const raw = buf.toString('utf8');
@@ -11365,7 +11649,7 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
         messages.push(message);
       }
 
-      const after = fstatSync(fd);
+      const after = source.stat();
       if (
         after.dev !== this.dev
         || after.ino !== this.ino
@@ -11388,9 +11672,7 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
         ? { refusal: 'resource-limit' }
         : undefined;
     } finally {
-      if (fd !== undefined) {
-        try { closeSync(fd); } catch { /* ignore */ }
-      }
+      source?.close();
     }
   }
 }
@@ -11419,7 +11701,7 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
  * capture passes to disagree about which records they skipped.
  */
 function* scanFileLineChunks(
-  fd: number,
+  source: CodexRolloutSource,
   size: number,
   onLine: (
     raw: string,
@@ -11466,7 +11748,7 @@ function* scanFileLineChunks(
     // source size (H1c round 3, finding 4).
     if (!firstChunk) yield;
     firstChunk = false;
-    const n = readSync(fd, chunk, 0, Math.min(chunk.length, size - read), read);
+    const n = source.read(chunk, 0, Math.min(chunk.length, size - read), read);
     if (n <= 0) break;
     read += n;
     const view = chunk.subarray(0, n);
@@ -11556,7 +11838,7 @@ function yieldToEventLoop(): Promise<void> {
  * pathological record-size distribution cannot stretch one slice.
  */
 async function scanFileLinesAsync(
-  fd: number,
+  source: CodexRolloutSource,
   size: number,
   onLine: (raw: string, start: number, end: number, index: number) => boolean,
   options: {
@@ -11566,7 +11848,7 @@ async function scanFileLinesAsync(
     startRecordIndex?: number;
   } = {},
 ): Promise<ScanOutcome | 'timed-out'> {
-  const scan = scanFileLineChunks(fd, size, onLine, options);
+  const scan = scanFileLineChunks(source, size, onLine, options);
   for (;;) {
     const step = scan.next();
     if (step.done) return step.value;
@@ -11738,15 +12020,16 @@ function codexTailWatermarkValid(
  * passes stop at the captured boundary, and growth explains the metadata movement.
  */
 export async function captureFileHistoryInto(
-  path: string,
+  from: string | CodexThreadRollout,
   sink: HistorySnapshotSink,
   published?: CodexPublishedIdentities,
   hooks?: CaptureFileHistoryHooks,
 ): Promise<HistorySnapshotCapture | HistorySnapshotRefusal | undefined> {
-  let fd: number | undefined;
+  const rollout = typeof from === 'string' ? new CodexThreadRollout(from) : from;
+  let source: CodexRolloutSource | undefined;
   try {
-    fd = openRegularFileSync(path);
-    const stat = fstatSync(fd);
+    source = CodexRolloutSource.open(rollout);
+    const stat = source.stat();
     const size = stat.size;
     // A sink that retains only a bounded newest window does not grow with the
     // source, so the indexing ceiling has nothing left to protect for it; only
@@ -11762,7 +12045,7 @@ export async function captureFileHistoryInto(
       + (hooks?.maxElapsedMs ?? HISTORY_TAIL_READ_MAX_ELAPSED_MS);
 
     const prefix = Buffer.alloc(Math.min(HISTORY_SOURCE_REWRITE_PREFIX_BYTES, size));
-    const prefixBytes = prefix.length > 0 ? readSync(fd, prefix, 0, prefix.length, 0) : 0;
+    const prefixBytes = prefix.length > 0 ? source.read(prefix, 0, prefix.length, 0) : 0;
 
     // Append-only continuation (H1d). A sink this function already streamed a prefix into may
     // come back for the bytes appended since: the resume state frozen for exactly that sink
@@ -11800,7 +12083,7 @@ export async function captureFileHistoryInto(
     const enrichStore = resume?.enrichStore ?? new CodexEnrichStore();
     const enrich = enrichStore.entries;
     let enrichOverflow = false;
-    const enrichScan = await scanFileLinesAsync(fd, size, (
+    const enrichScan = await scanFileLinesAsync(source, size, (
       raw,
       start,
       end,
@@ -11867,7 +12150,7 @@ export async function captureFileHistoryInto(
 
     const readerBuilder = wantsLocations
       ? new CodexHistoryPageReaderBuilder(
-          path,
+          rollout,
           size,
           stat.dev,
           stat.ino,
@@ -11919,7 +12202,7 @@ export async function captureFileHistoryInto(
       }
       return true;
     };
-    const mapScan = await scanFileLinesAsync(fd, size, (raw, _start, _end, at) => {
+    const mapScan = await scanFileLinesAsync(source, size, (raw, _start, _end, at) => {
       if (tailOnly) {
         const marker = rolloutTaskMarker(raw);
         if (marker?.kind === 'start') tailOpenTaskTurnId = marker.turnId;
@@ -11964,7 +12247,7 @@ export async function captureFileHistoryInto(
     if (!enrichScan.digest.equals(mapScan.digest)) return undefined;
     // Revalidate the source itself after the passes: still the same file, not shrunk, prefix
     // intact. An append beyond the captured boundary passes all three.
-    const after = fstatSync(fd);
+    const after = source.stat();
     if (after.dev !== stat.dev || after.ino !== stat.ino || after.size < size) return undefined;
     // The pass digests only prove the two passes agreed with EACH OTHER. A same-size rewrite
     // in the window between the identity stat above and the first pass leaves both passes
@@ -11977,13 +12260,13 @@ export async function captureFileHistoryInto(
       return undefined;
     }
     const prefixAfter = Buffer.alloc(prefix.length);
-    const prefixAfterBytes = prefix.length > 0 ? readSync(fd, prefixAfter, 0, prefixAfter.length, 0) : 0;
+    const prefixAfterBytes = prefix.length > 0 ? source.read(prefixAfter, 0, prefixAfter.length, 0) : 0;
     if (prefixAfterBytes !== prefixBytes || !prefixAfter.subarray(0, prefixAfterBytes).equals(prefix.subarray(0, prefixBytes))) {
       return undefined;
     }
 
     const identity = Object.freeze({
-      sourceId: `${path}:${stat.dev}:${stat.ino}`,
+      sourceId: `${rollout.path}:${stat.dev}:${stat.ino}`,
       revision: `${size}:${stat.mtimeMs}:${stat.ctimeMs}`,
       appendPosition: size,
       rewriteToken: createHash('sha256')
@@ -12035,23 +12318,23 @@ export async function captureFileHistoryInto(
     if (error instanceof RangeError) return { refusal: 'resource-limit' };
     return undefined;
   } finally {
-    if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
+    source?.close();
   }
 }
 
-function fileHistorySourceIdentity(path: string): HistorySourceIdentity | undefined {
-  const stat = statSafe(path);
+function fileHistorySourceIdentity(rollout: CodexThreadRollout): HistorySourceIdentity | undefined {
+  const stat = rollout.stat();
   if (!stat) return undefined;
   const prefix = Buffer.alloc(
     Math.min(HISTORY_SOURCE_REWRITE_PREFIX_BYTES, stat.size),
   );
   let prefixBytes = 0;
   try {
-    const fd = openRegularFileSync(path);
+    const source = CodexRolloutSource.open(rollout);
     try {
-      prefixBytes = readSync(fd, prefix, 0, prefix.length, 0);
+      prefixBytes = source.read(prefix, 0, prefix.length, 0);
     } finally {
-      closeSync(fd);
+      source.close();
     }
   } catch {
     return undefined;
@@ -12060,7 +12343,7 @@ function fileHistorySourceIdentity(path: string): HistorySourceIdentity | undefi
     .update(prefix.subarray(0, prefixBytes))
     .digest('base64url');
   return {
-    sourceId: `${path}:${stat.dev}:${stat.ino}`,
+    sourceId: `${rollout.path}:${stat.dev}:${stat.ino}`,
     revision: `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`,
     appendPosition: stat.size,
     rewriteToken,

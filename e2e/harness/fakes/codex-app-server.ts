@@ -20,8 +20,8 @@
  *   const rollout = codex.writeRollout(THREAD, [codexStart('t1')]);
  *   codex.notify('turn/started', { threadId: THREAD, turn: { id: 't1' } });
  */
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { FakeCodexDaemon } from '../../../packages/typescript/broker/test/helpers/fake-codex-daemon.ts';
 import type { FixturePaths } from '../broker.ts';
 
@@ -77,6 +77,9 @@ export class CodexAppServer {
   readonly workspace: string;
   readonly daemon: FakeCodexDaemon;
   readonly threads = new Map<string, ThreadModel>();
+  /** The file each thread is written to now: the only one the daemon resumes it by. */
+  readonly #written = new Map<string, string>();
+  #rewinds = 0;
   #pid = 40_000;
 
   private constructor(paths: FixturePaths, account: string) {
@@ -88,6 +91,7 @@ export class CodexAppServer {
       mkdirSync(directory, { recursive: true });
     }
     const threads = this.threads;
+    const written = this.#written;
     const model = (params: any): ThreadModel | undefined => threads.get(String(params?.threadId ?? ''));
     this.daemon = new FakeCodexDaemon(this.socketPath, {
       // Read on every `thread/loaded/list`, so the list follows the model.
@@ -96,6 +100,10 @@ export class CodexAppServer {
       },
       resumeResult: (params) => {
         const thread = model(params);
+        const active = written.get(String(params?.threadId ?? ''));
+        if (params?.path && active && params.path !== active) {
+          return Promise.reject(new Error(`cannot resume running thread ${params.threadId} with stale path: requested \`${params.path}\`, active \`${active}\``));
+        }
         return {
           thread: {
             id: String(params?.threadId ?? ''),
@@ -195,7 +203,35 @@ export class CodexAppServer {
         ? { thread_source: 'subagent', source: { subagent: { thread_spawn: { parent_thread_id: options.parent, depth: 1 } } } }
         : {}),
     };
-    writeFileSync(path, [codexRecord('session_meta', meta, 0), ...records].map(line).join(''));
+    return this.#write(threadId, path, [codexRecord('session_meta', meta, 0), ...records]);
+  }
+
+  /**
+   * Rewind a thread, as `thread/revert` does: the first `keep` records of `from` (its header
+   * included) stay the thread's history, and the thread goes on in a new file.
+   */
+  rewind(from: CodexRollout, keep: number, records: Array<Record<string, unknown>> = []): CodexRollout {
+    const serial = String(++this.#rewinds);
+    const kept = readFileSync(from.path, 'utf8').split('\n').slice(0, keep).map((text) => `${text}\n`).join('');
+    const path = join(
+      dirname(from.path),
+      `rollout-${DAY}T00-01-${serial.padStart(2, '0')}-${from.threadId}_019fc900-0000-7000-9000-${serial.padStart(12, '0')}.jsonl`,
+    );
+    return this.#write(from.threadId, path, [codexRecord('session_meta', {
+      id: from.threadId,
+      cwd: this.workspace,
+      history_mode: 'paginated',
+      history_base: {
+        thread_id: /_([0-9a-f-]+)\.jsonl$/.exec(from.path)?.[1] ?? from.threadId,
+        end_ordinal_exclusive: keep,
+        end_byte_offset: Buffer.byteLength(kept),
+      },
+    }, 0), ...records]);
+  }
+
+  #write(threadId: string, path: string, records: Array<Record<string, unknown>>): CodexRollout {
+    writeFileSync(path, records.map(line).join(''));
+    this.#written.set(threadId, path);
     return {
       threadId,
       path,
