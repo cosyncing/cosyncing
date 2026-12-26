@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.16.0 — 2026-12-27
+
 ### Added
 
 - Press Ctrl/Cmd+F or choose Find in session from Chat's ⋮ menu to search
