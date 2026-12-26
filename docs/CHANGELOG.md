@@ -11,6 +11,16 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Fixed
+
+- A Codex conversation that was rewound, for example by editing an earlier
+  message in the terminal, is one session again. It showed up several times under
+  the same name: the older entries could not be opened, and the newest was
+  missing everything before the rewind. A session that is open while its
+  conversation is rewound now reloads.
+- A Codex session that is working or waiting for you stays in the session list
+  when its last activity is older than the period the list covers.
+
 ## 0.15.1 — 2026-12-26
 
 ### Added

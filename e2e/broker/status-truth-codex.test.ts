@@ -38,6 +38,7 @@ import {
   codexToolCall,
   type ThreadModel,
 } from '../harness/fakes/codex-app-server.ts';
+import { codexAgent, codexUser } from '../harness/fakes/codex-rollout.ts';
 import { RosterFeed } from '../harness/roster.ts';
 
 const posix = process.platform !== 'win32';
@@ -65,6 +66,11 @@ const liveMessages = (stream: SessionStream): any[] =>
 const footers = (stream: SessionStream, turnId: string, terminal: boolean): any[] =>
   liveMessages(stream).filter((message) => message.type === 'run-summary' && message.turnId === turnId
     && (terminal ? message.status !== 'running' : message.status === 'running'));
+
+/** The conversation in a history frame. */
+const conversation = (frame: Frame): string[] => (frame.messages as any[])
+  .filter((message) => message.type === 'user-message' || message.type === 'model-output')
+  .map((message) => message.text);
 
 function settlesTo(stream: SessionStream, status: string, what?: string): Promise<Frame> {
   return stream.waitForFrame(() => sessionStatuses(stream).at(-1) === status, { what: what ?? `the session to settle on ${status}` });
@@ -188,6 +194,62 @@ describe.skipIf(!posix)('Codex run state', () => {
     } finally {
       stream.close();
     }
+  });
+
+  test('a thread rewound into a new file is one session, with the history it kept, and any of its files opens it', async () => {
+    const id = thread();
+    const original = codex.writeRollout(id, [
+      codexUser('kept question'), codexAgent('kept answer'), codexUser('rewound question'), codexAgent('rewound answer'),
+    ]);
+    // Two rewinds to the same point: both files continue the original, and only the newer is the thread.
+    const abandoned = codex.rewind(original, 3, [codexUser('abandoned question')]);
+    const current = codex.rewind(original, 3, [codexUser('edited question'), codexAgent('edited answer')]);
+    await hold(id, { status: 'idle' });
+    const rows = (await client.sessions({ refresh: true })).filter((row) => row.nativeId === id);
+    expect(rows.map((row) => row.id)).toEqual([original.id]);
+
+    const mark = codex.mark;
+    for (const rollout of [original, abandoned, current]) {
+      const stream = await open(rollout, { mode: 'live' });
+      expect(conversation(stream.ofKind('history')[0]!)).toEqual(['kept question', 'kept answer', 'edited question', 'edited answer']);
+      stream.close();
+    }
+    const resumes = codex.calls('thread/resume', mark).filter((call) => call.params?.threadId === id);
+    expect(resumes.length).toBeGreaterThan(0);
+    expect(resumes.filter((call) => call.params.path !== undefined)).toEqual([]);
+  });
+
+  for (const mode of ['live', 'observe'] as const) {
+    test(`a session open in ${mode} mode follows its thread through a rewind`, async () => {
+      const id = thread();
+      const original = codex.writeRollout(id, [codexUser('kept question'), codexAgent('kept answer'), codexUser('rewound question')]);
+      await hold(id, { status: 'idle' });
+      const stream = await open(original, { mode });
+      expect(conversation(stream.ofKind('history')[0]!)).toEqual(['kept question', 'kept answer', 'rewound question']);
+      const current = codex.rewind(original, 3, [codexUser('edited question')]);
+      if (mode === 'live') codex.notify('thread/reverted', { threadId: id });
+      const reloaded = await stream.waitForFrame((frame) => frame.kind === 'history' && conversation(frame).includes('edited question'), {
+        what: 'the history to be reloaded after the rewind',
+      });
+      expect(reloaded.reset).toBe(true);
+      expect(conversation(reloaded)).toEqual(['kept question', 'kept answer', 'edited question']);
+      if (mode === 'observe') {
+        // The tail reads the new file on from there.
+        current.append(codexAgent('edited answer'));
+        await stream.waitForMessage((message) => message.type === 'model-output' && message.text === 'edited answer');
+      }
+      stream.close();
+    });
+  }
+
+  test('a bounded roster keeps a session that waits for the user, however long ago it was written', async () => {
+    const [waiting, idle] = [codex.writeRollout(thread()), codex.writeRollout(thread())];
+    for (const { path } of [waiting, idle]) utimesSync(path, 1_780_000_000, 1_780_000_000);
+    await hold(waiting.threadId, { status: 'waiting' });
+    await hold(idle.threadId, { status: 'idle' });
+    const listed = (await client.sessions({ window: '7d', refresh: true })).map((row) => row.nativeId);
+    expect(listed).toContain(waiting.threadId);
+    expect(listed).not.toContain(idle.threadId);
   });
 
   test('a client that only follows the delta feed learns a daemon-held session is Working, without a snapshot or an owner', async () => {
