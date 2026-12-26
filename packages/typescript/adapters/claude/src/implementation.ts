@@ -6733,9 +6733,8 @@ function claudeScriptTitle(toolName: string, input: unknown): string | undefined
 /** Claude owns this native-name mapping; clients consume only the canonical semantic class. */
 function claudeToolDisplayClass(toolName: string): ToolDisplayClass {
   const name = String(toolName || '').toLowerCase();
-  // Code Mode's script tool, which runs code that calls the other tools.
-  if (/^(repl|eval)$/.test(name)) return 'script';
-  if (/^(bash|shell|exec|monitor|agent|workflow)$/.test(name)) return 'execute';
+  // `repl` and `eval`: Code Mode's script tool, which runs code that calls the other tools.
+  if (/^(bash|shell|exec|monitor|agent|workflow|repl|eval)$/.test(name)) return 'execute';
   if (name === 'sendmessage') return 'message';
   if (/(^|__|[_-])(edit|write|patch|create|delete|move|rename)([_-]|$)/.test(name)) return 'edit';
   if (

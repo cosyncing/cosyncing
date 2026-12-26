@@ -31,9 +31,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   questions use the same row as tool calls instead of boxes of their own. An
   answered request shows the outcome and opens to its card. Tap a delivered file
   to open it.
-- A Codex or Claude Code script that only runs other tools has no row of its own
-  when those tools have one. It needs both the broker and the app from this
-  release.
+- A Codex script that only runs other tools has no row of its own when those
+  tools have one. It needs both the broker and the app from this release.
 - A message one Codex session sends to another reads as one. The receiving
   session shows "Message from" and the sender's name, like messages between
   Claude sessions, instead of a tool result with the raw envelope. The sending

@@ -93,8 +93,9 @@ The title says what was done, not which tool did it:
 - Any other tool shows its name and main argument over the server it belongs to.
   An opened call lists what was asked, and draws the answer by its shape: a list
   of records as a table, JSON in color, long text formatted.
-- A tool call of the display class `script` only runs other calls. Its row is
-  left out when a call it made has a row, unless the script failed.
+- A tool call of the display class `script` (Codex `exec`) only runs other calls,
+  which sit between its call and its result. Its row is left out when one of them
+  has a row, unless the script failed.
 
 Two or more finished calls in a row fold into one line that counts them, such as
 "Ran 2 commands, read 1 file", with the thinking between them. Opening the line

@@ -544,12 +544,12 @@ check('a session-owner row maps to nothing at all: its account and organization 
     JSON.stringify(fromHostRows));
 
   const scriptCard = mapLine(script, callMeta, new Set()).find((m) => m.type === 'tool-call') as any;
-  check('a script call is a script card titled with the description the model gave it',
-    scriptCard?.toolName === 'REPL' && scriptCard.toolClass === 'script' && scriptCard.title === 'Print 2+2 and list directory files',
+  check('a script call is an execute card titled with the description the model gave it',
+    scriptCard?.toolName === 'REPL' && scriptCard.toolClass === 'execute' && scriptCard.title === 'Print 2+2 and list directory files',
     JSON.stringify(scriptCard));
   const plainCard = mapLine(interactiveScript, callMeta, new Set()).find((m) => m.type === 'tool-call') as any;
   check('a script call with no description keeps the tool name and no title',
-    plainCard?.toolName === 'REPL' && plainCard.toolClass === 'script' && !('title' in plainCard),
+    plainCard?.toolName === 'REPL' && plainCard.toolClass === 'execute' && !('title' in plainCard),
     JSON.stringify(plainCard));
 
   const fromVirtual = mapLine(virtualCall, callMeta, new Set());
