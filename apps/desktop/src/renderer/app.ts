@@ -7,7 +7,7 @@ const api = (window as unknown as { workspace: Omit<Host, 'client'> & {
   attach: (id: string, ...args: Parameters<Client['attach']>) => ReturnType<Client['attach']>;
 } }).workspace;
 mount({
-  desktop: true, list: api.list, add: api.add, remove: api.remove, detach: api.detach,
+  desktop: true, list: api.list, add: api.add, remove: api.remove, detach: api.detach, placement: api.placement,
   client: id => ({
     request: ((operation, input) => api.request(id, operation, input)) as Api,
     attach: (...args) => api.attach(id, ...args),

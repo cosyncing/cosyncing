@@ -2,8 +2,10 @@ import type { AgentMessage, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Client, Frame, Outgoing, Profile, Ref, Stream } from '@cosyncing/broker-client';
 
 export type Account = { origin: string; id: string };
+export type Bounds = { x: number; y: number; width: number; height: number };
 export interface Host {
   desktop: boolean;
+  placement?(rect?: Bounds): Promise<Bounds>;
   list(): Promise<Account[]>;
   add(profile: Profile, remember: boolean): Promise<Account>;
   remove(id: string): Promise<void>;

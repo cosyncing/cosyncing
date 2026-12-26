@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { ArrowUpRight, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
 import type { AttentionEventView, SessionInfo, ScheduleCreate } from '@cosyncing/protocol';
-import type { Client, Profile } from '@cosyncing/broker-client';
+import type { Client, Profile, Agent } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host, type Row, words } from '@cosyncing/client-core';
 import { Dialog, Resource } from './common';
 
@@ -61,7 +61,8 @@ export function Palette({ actions, close, title, find, changed }: {
       {!filtered.length && <p>No matches in the available results.</p>}</div>
   </Dialog>;
 }
-export function SearchHistory({ entries, go, close, more }: {
+export function SearchHistory({ entries, go, close, more, clear }: {
+  clear?: () => void;
   entries: [string, { title: string; rows: Row[] }][]; go: (session: string, key: string, text: string) => void;
   close: () => void; more?: { cursor?: string; load: () => void; pending: boolean };
 }) {
@@ -101,6 +102,7 @@ export function SearchHistory({ entries, go, close, more }: {
         }
       }}/></div>
     <p>{more ? 'Loaded prompts and replies' : 'Local history from ' + entries.length + ' recently opened sessions on this server'} · {hits.length} matches</p>
+    {clear && <button onClick={clear}>Clear local search history</button>}
     <div className="choices">{hits.map(({ title, text, at }, i) => <button key={i}
       className={i === active ? 'selected' : ''} onClick={() => open(i)}><span>{text.slice(Math.max(at - 30, 0), at)}
       <mark>{text.slice(at, at + needle.length)}</mark>{text.slice(at + needle.length, at + needle.length + 60)}</span><small>{title}</small></button>)}</div>
@@ -121,12 +123,14 @@ export function Launch({ client, session, schedule, created, close }: {
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
   const [repeat, change] = useState('');
+  const [selected, select] = useState<Agent>();
   const existing = !!session && schedule;
   async function submit(data: FormData) {
     setBusy(true);
     const field = (name: string) => String(data.get(name) || '').trim();
     const tool = existing ? session.tool : field('tool');
-    const options = { title: field('title') || undefined, directory: field('directory') || undefined };
+    const options = { title: field('title') || undefined, directory: field('directory') || undefined,
+      model: field('model') ? JSON.parse(field('model')) : undefined, permissionMode: field('mode') || undefined };
     try {
       if (schedule) {
         const at = new Date(field('at')).getTime();
@@ -148,8 +152,17 @@ export function Launch({ client, session, schedule, created, close }: {
     <form className="form" onSubmit={e => { e.preventDefault(); void submit(new FormData(e.currentTarget)); }}>
       {existing ? <h3>{session.title}</h3> : <>
         <Resource query={() => client.request('agents', null)}>{data =>
-          <label>Agent<select required name="tool">{data.agents.filter(a => a.canCreateSession).map(a =>
-            <option key={a.id} value={a.id}>{a.name || a.id}</option>)}</select></label>}</Resource>
+          <label>Agent<select required name="tool" value={selected?.id ?? ''} onChange={e => select(data.agents.find(a => a.id === e.target.value))}>
+            <option value="">Select an agent</option>{data.agents.map(a =>
+              <option key={a.id} value={a.id} disabled={!a.canCreateSession}>{a.displayName || a.id}{a.canCreateSession ? '' : ' · Unavailable'}</option>)}
+          </select></label>}</Resource>
+        {selected?.canSelectModelAtCreation && <Resource key={'models' + selected.id} query={() => client.request('models', selected.id)}>
+          {({ models }) => <label>Model<select name="model"><option value="">Agent default</option>
+            {models.map(({ providerID, modelID, label, variant }, i) => <option key={i}
+              value={JSON.stringify({ providerID, modelID, variant })}>{label}</option>)}</select></label>}</Resource>}
+        {!schedule && selected?.canSelectPermissionModeAtCreation && <Resource key={'modes' + selected.id} query={() => client.request('modes', selected.id)}>
+          {({ modes }) => <label>Permission mode<select name="mode"><option value="">Agent default</option>
+            {modes.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>}</Resource>}
         <label>Project directory<input name="directory" defaultValue={session?.cwd}/></label>
         <label>Session name<input name="title"/></label>
       </>}

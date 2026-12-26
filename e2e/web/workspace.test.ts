@@ -3,17 +3,19 @@ import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { REPO_ROOT, startBroker } from '../harness/index.ts';
 import { launchBrowser } from '../harness/browser.ts';
-import { PiBridgeSession } from '../harness/fakes/pi-bridge-driver.ts';
+import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 
 test('review a live change, chat, inspect an isolated document and return through local search', async () => {
   const broker = await startBroker({ name: 'workspace-browser', env: {
     COSYNCING_WEB_DIR: join(REPO_ROOT, 'apps/web/dist'), COSYNCING_FS_REMOTE_ENABLED: '1',
   } });
   try {
-    const pi = await PiBridgeSession.open(broker.client(), { cwd: broker.paths.home, title: 'Release notes',
-      hello: { history: [{ t: 'user', text: 'Write the release notes', key: 'first' }] } });
-    await PiBridgeSession.open(broker.client(), { cwd: broker.paths.home, title: 'Other work' });
-    writeFileSync(join(broker.paths.home, 'report.html'),
+    const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'notes', { title: 'Release notes',
+      history: [{ t: 'user', text: 'Write the release notes', key: 'first' }] });
+    const other = await PiBridgeSession.open(broker.client(), broker.paths.root, 'other', { title: 'Other work' });
+    await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
+    await other.client.waitForSession(s => s.id === other.id && s.title === other.title);
+    writeFileSync(join(pi.cwd, 'report.html'),
       '<button onclick="this.textContent=typeof window.workspace">Check preview</button>');
     const browser = await launchBrowser();
     try {
@@ -27,7 +29,7 @@ test('review a live change, chat, inspect an isolated document and return throug
       const roster = page.getByRole('navigation');
       await roster.getByText('Release notes', { exact: true }).click();
       await page.getByText('Write the release notes', { exact: true }).waitFor();
-      await pi.events({ t: 'tool-result', callId: 'update', name: 'edit', args: { path: 'notes.md' },
+      await pi.emit({ t: 'tool-result', callId: 'update', name: 'edit', args: { path: 'notes.md' },
         result: 'ok', details: { diff: '@@ -1 +1 @@\n-old headline\n+new headline' } },
         { t: 'final', text: 'Ready to review', key: 'last' });
       await page.getByText('Ready to review', { exact: true }).waitFor();
@@ -43,7 +45,7 @@ test('review a live change, chat, inspect an isolated document and return throug
       const editor = page.getByRole('textbox', { name: 'Message', exact: true });
       await editor.fill('Please publish a draft');
       await editor.press('Enter');
-      const sent = await pi.nextCommand(c => c.kind === 'prompt');
+      const sent = (await pi.commands()).find(c => c.kind === 'prompt');
       expect(sent.text).toBe('Please publish a draft');
       await page.waitForFunction(() => (document.querySelector('#prompt') as HTMLTextAreaElement)?.value === '');
       await editor.fill('Unsent next step');
@@ -65,6 +67,16 @@ test('review a live change, chat, inspect an isolated document and return throug
       await page.getByText('Retained messages').waitFor();
       await page.getByText('Ready to review', { exact: true }).waitFor();
       expect(await editor.inputValue()).toBe('Unsent next step');
+      await other.emit({ t: 'permission-request', requestId: 'review', title: 'Check pending approval' });
+      await other.client.waitForSession(s => s.id === other.id && s.status === 'needs-input');
+      await page.keyboard.press('Alt+n');
+      await page.getByText('Check pending approval', { exact: true }).waitFor();
+      await other.emit({ t: 'permission-resolved', requestId: 'review', decision: 'reject' });
+      await page.getByText('Permission · reject', { exact: true }).waitFor();
+      await roster.getByText('Search conversations').click();
+      await page.getByText('Clear local search history').click();
+      await roster.getByText('Search conversations').click();
+      await page.getByText(/0 recently opened sessions/).waitFor();
       } catch (error) {
         console.error('Browser workspace', (await page.locator('body').innerText()).slice(0, 700));
         throw error;

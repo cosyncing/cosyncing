@@ -2,21 +2,22 @@ import { test, expect } from 'bun:test';
 import { join } from 'node:path';
 import { _electron } from 'playwright-core';
 import { REPO_ROOT, startBroker } from '../harness/index.ts';
-import { PiBridgeSession } from '../harness/fakes/pi-bridge-driver.ts';
+import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 
 test('sign in to a protected broker and move the session to its own sandboxed window', async () => {
   const broker = await startBroker({ name: 'workspace-electron', token: true });
   try {
-    const pi = await PiBridgeSession.open(broker.client(), { title: 'Review queue', cwd: broker.paths.home,
-      hello: { history: [{ t: 'user', key: 'first', text: 'Inspect the queue' }] } });
+    const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'queue', { title: 'Review queue',
+      history: [{ t: 'user', key: 'first', text: 'Inspect the queue' }] });
+    await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
     const runtime = join(REPO_ROOT, 'apps/desktop/node_modules/electron/dist/electron');
     const app = await _electron.launch({
-      executablePath: runtime, args: [join(REPO_ROOT, 'apps/desktop')],
+      executablePath: runtime, args: ['--disable-gpu', join(REPO_ROOT, 'apps/desktop')],
       env: { ...process.env, HOME: broker.paths.home, XDG_CONFIG_HOME: join(broker.paths.home, 'config') },
       timeout: 20000,
     });
-    const first = await app.firstWindow();
     try {
+      const first = await app.firstWindow({ timeout: 12000 });
       first.setDefaultTimeout(12000);
       await first.getByLabel('Server address').fill(broker.url);
       await first.getByLabel('Access token').fill(broker.token!);
@@ -31,12 +32,16 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await second.getByText('Inspect the queue', { exact: true }).waitFor();
       await second.getByLabel('Message', { exact: true }).fill('Continue on desktop');
       await second.getByRole('button', { name: 'Send prompt' }).click();
-      expect((await pi.nextCommand(c => c.kind === 'prompt')).text).toBe('Continue on desktop');
+      expect((await pi.commands()).find(c => c.kind === 'prompt')?.text).toBe('Continue on desktop');
       await first.getByRole('heading', { name: 'Overview' }).waitFor();
     } catch (error) {
-      console.error('Desktop workspace', (await first.locator('body').innerText()).slice(0, 500),
-        await first.evaluate(() => typeof (window as any).workspace),
-        (await first.pageErrors()).map(e => e.message.slice(0, 200)));
+      console.error('Desktop windows', await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((w: { webContents: { getURL(): string; isLoading(): boolean; isCrashed(): boolean } }) => ({ url: w.webContents.getURL().split('#')[0],
+          loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))).catch(() => []));
+      for (const page of app.windows()) {
+        console.error((await page.pageErrors()).map(e => e.message.slice(0, 200)),
+          await page.locator('body').innerText({ timeout: 1000 }).then(s => s.slice(0, 500), () => 'Document unavailable'));
+      }
       throw error;
     } finally { await app.close(); }
   } finally { await broker.stop(); }

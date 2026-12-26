@@ -4,7 +4,7 @@ import {
   BROKER_WIRE_FRAME_KINDS, type AgentMessage, type SessionInfo, type AttentionEventsPage,
   type ScheduleCreate, type ScheduleListResponse, type ScheduleAction, type CreateSessionRequest,
   type SessionConnectionAuthority, type ModelOption, type ModeOption, type SessionOwnerRevision,
-  type BrokerClientCompatibility, type ClientMessageKind,
+  type BrokerClientCompatibility, type ClientMessageKind, type AgentRuntimeUpdateStatus, type CodexRuntimeUpdatePolicy,
 } from '@cosyncing/protocol';
 
 export type Ref = Pick<SessionInfo, 'id' | 'tool'>;
@@ -31,15 +31,29 @@ export type Frame =
 export type Outgoing = { kind: ClientMessageKind; clientMessageId?: string; [key: string]: unknown };
 export type BrowserFile = { path: string; data: string; encoding: string; mimeType: string; truncated: boolean };
 export type Directory = { path: string; entries?: { name: string; type: string }[]; stat: { type: string } };
+export type Totals = { tokens: number; cost: number; requests: number };
+export type Report = {
+  timezone?: string; totals: Totals; activeTime?: { activeMs: number };
+  tools?: (Totals & { label: string })[]; daily?: (Totals & { date: string })[];
+  hourly?: { buckets: (Totals & { hour: number })[] }; sourceErrors?: unknown[];
+  comparison?: { tokensPct?: number; costPct?: number; requestsPct?: number };
+};
+export type Agent = { id: string; displayName: string; canCreateSession?: boolean;
+  canSelectModelAtCreation?: boolean; canSelectPermissionModeAtCreation?: boolean;
+  canFork?: boolean; canClone?: boolean; canTranscriptExport?: boolean };
 export type Operations = {
   roster: [boolean, { sessions: SessionInfo[]; complete?: boolean }];
-  agents: [null, { agents: { id: string; name?: string; canCreateSession?: boolean }[] }];
+  agents: [null, { agents: Agent[] }];
+  models: [string, { models: ModelOption[] }];
+  modes: [string, { modes: ModeOption[] }];
   create: [{ tool: string; options: CreateSessionRequest }, { session: SessionInfo; attachMode: 'live' | 'resume' }];
   rename: [Ref & { title: string }, unknown];
   visibility: [Ref & { hidden: boolean }, unknown];
   files: [Ref & { path: string }, Directory];
   read: [Ref & { path: string }, BrowserFile];
   download: [Ref & { path: string }, Uint8Array];
+  artifact: [Ref & { url: string }, Uint8Array];
+  findFiles: [Ref & { query: string }, { matches: { path: string }[] }];
   upload: [Ref & { name: string; size: number; mimeType: string }, { uploadId: string }];
   chunk: [Ref & { uploadId: string; offset: number; chunk: Uint8Array }, { offset: number }];
   complete: [Ref & { uploadId: string }, { stagedRef: string }];
@@ -48,10 +62,15 @@ export type Operations = {
   schedules: [null, ScheduleListResponse];
   schedule: [ScheduleCreate, unknown];
   scheduleAction: [{ id: string; expectedRevision: number; action: ScheduleAction | 'cancel' }, unknown];
-  usage: [null, unknown];
-  quota: [null, unknown];
+  usage: [{ from: string; to: string }, { data: Report; cachedAt: number; servedFromCache: boolean; recapUrl?: string }];
+  quota: [null, { data: { enabled: boolean; providers?: Record<string, {
+    status: string; buckets?: { bucket: string; bucket_label?: string; remaining_percent?: number; resets_at?: string }[]
+  }> } }];
+  warnings: [boolean | null, { enabled: boolean }];
   health: [null, unknown];
-  runtimes: [null, unknown];
+  runtimes: [null, { updates: AgentRuntimeUpdateStatus[] }];
+  restart: [string, unknown];
+  policy: [CodexRuntimeUpdatePolicy | null, { codexUpdatePolicy: CodexRuntimeUpdatePolicy }];
   updates: [null, unknown];
 };
 export type Operation = keyof Operations;
@@ -90,7 +109,22 @@ export function connect(profile: Profile): Client {
       if (response.status === 401) throw Error('Server rejected the credential. Check access.');
       throw Error('Server declined this request (' + response.status + ').');
     }
-    if (binary) return new Uint8Array(await response.arrayBuffer());
+    if (binary) {
+      const reader = response.body?.getReader();
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      while (reader) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > 64 * 1024 * 1024) { await reader.cancel(); throw Error('Download exceeds the 64 MiB preview limit.'); }
+        parts.push(value);
+      }
+      const result = new Uint8Array(size);
+      let offset = 0;
+      for (const part of parts) { result.set(part, offset); offset += part.length; }
+      return result;
+    }
     if (response.status === 204) return null;
     return response.json();
   }
@@ -105,12 +139,22 @@ export function connect(profile: Profile): Client {
         return data;
       }
       case 'agents': { const rows = await fetchBroker('/api/agents?contractRevision=' + revision); return Array.isArray(rows) ? { agents: rows } : rows; }
+      case 'models': case 'modes': return fetchBroker('/api/agents/' + encode(args) + '/' + op);
       case 'create': return fetchBroker('/api/sessions/' + encode(args.tool), 'POST', args.options);
       case 'rename': return fetchBroker(pathOf(args) + '/rename', 'PATCH', { title: args.title });
       case 'visibility': return fetchBroker(pathOf(args) + '/visibility', 'PATCH', { hidden: args.hidden });
       case 'files': return fetchBroker(pathOf(args) + '/fs?path=' + encodeURIComponent(args.path));
       case 'read': return fetchBroker(pathOf(args) + '/fs/read?path=' + encodeURIComponent(args.path) + '&maxBytes=8388608');
       case 'download': return fetchBroker(pathOf(args) + '/fs/download?path=' + encodeURIComponent(args.path), 'GET', undefined, true);
+      case 'findFiles': return fetchBroker(pathOf(args) + '/fs/search?query=' + encodeURIComponent(args.query));
+      case 'artifact': {
+        const url = new URL(args.url, origin);
+        const prefix = pathOf(args) + '/artifact/';
+        const key = url.pathname.slice(prefix.length);
+        if (url.origin !== origin || !url.pathname.startsWith(prefix) || !key || key.includes('/') ||
+            url.username || url.password || !url.searchParams.has('sig')) throw Error('Invalid attachment reference.');
+        return fetchBroker(url.pathname + url.search, 'GET', undefined, true);
+      }
       case 'upload': return fetchBroker(pathOf(args) + '/uploads', 'POST',
         { name: args.name, size: args.size, mimeType: args.mimeType });
       case 'chunk': {
@@ -131,9 +175,14 @@ export function connect(profile: Profile): Client {
       case 'scheduleAction': return args.action === 'cancel'
         ? fetchBroker('/api/schedules/' + encode(args.id), 'DELETE')
         : fetchBroker('/api/schedules/' + encode(args.id) + '/actions', 'POST', { action: args.action, expectedRevision: args.expectedRevision });
-      case 'usage': return fetchBroker('/api/tokdash/usage');
+      case 'usage': return fetchBroker('/api/tokdash/report?from=' + encode(args.from) + '&to=' + encode(args.to));
       case 'quota': return fetchBroker('/api/tokdash/quota');
+      case 'warnings': return args === null ? fetchBroker('/api/tokdash/quota-preference') :
+        fetchBroker('/api/tokdash/quota-preference', 'POST', { enabled: args });
       case 'runtimes': return fetchBroker('/api/agent-runtime-updates');
+      case 'restart': return fetchBroker('/api/agent-runtime-updates/' + encode(args) + '/restart', 'POST', { confirmRestart: true });
+      case 'policy': return args === null ? fetchBroker('/api/agent-runtime-update-policy') :
+        fetchBroker('/api/agent-runtime-update-policy', 'POST', { codexUpdatePolicy: args });
       case 'updates': return fetchBroker('/api/broker/updates');
       default: throw Error('Unknown operation');
     }
@@ -147,7 +196,7 @@ export function connect(profile: Profile): Client {
       function close() { stopped = true; socket?.close(); }
       async function open() {
         const params: Record<string, string> = {
-          clientVersion: 'desktop-preview', contractRevision: revision, initialHistory: '100',
+          clientVersion: 'desktop-preview', contractRevision: revision, initialHistory: '100', artifactMode: 'reference',
           minimumBrokerRevision: String(CLIENT_MINIMUM_BROKER_CONTRACT_REVISION),
           contractSurfaceHash: BROKER_CONTRACT_SURFACE_HASH,
         };

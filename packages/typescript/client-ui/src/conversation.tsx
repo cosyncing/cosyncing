@@ -30,7 +30,7 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
     void submit({ kind: 'answer', answers });
   }
   const disabled = !enabled || busy || message.readOnly;
-  return <section className="decision" data-decision={message.requestId}>
+  return <section className="decision" tabIndex={-1} data-decision={message.requestId}>
     <small>{disabled && !busy ? 'Read only' : busy ? 'Waiting for confirmation' : 'Needs your input'}</small>
     {message.type === 'permission-request' ? <>
       <h3>{message.title}</h3>{message.detail && <p>{message.detail}</p>}
@@ -98,7 +98,7 @@ function displayRows(rows: Row[], hideTools: boolean) {
   });
 }
 export function Transcript({ state, conversation, jump, openFile, quote, hideTools }: {
-  state: Snapshot; conversation: Conversation; jump?: { key: string }; openFile: (path: string) => void;
+  state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string) => void;
   quote: (text: string) => void; hideTools: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -113,11 +113,14 @@ export function Transcript({ state, conversation, jump, openFile, quote, hideToo
   const lastJump = useRef<{ key: string }>(undefined);
   useLayoutEffect(() => {
     if (jump && lastJump.current !== jump) {
-      const i = rows.findIndex(r => r.key === jump.key);
+      let i = rows.findIndex(r => r.key === jump.key);
+      if (i < 0 && jump.text) i = rows.findIndex(r => words(r.message) === jump.text);
       if (i !== -1) {
         lastJump.current = jump;
         follow.current = false;
         list.scrollToIndex(i, { align: 'center' });
+        requestAnimationFrame(() => container.current?.querySelector<HTMLElement>(
+          '[data-index="' + i + '"] [data-decision]')?.focus({ preventScroll: true }));
       }
     } else if (follow.current && rows.length) list.scrollToIndex(rows.length - 1, { align: 'end' });
   }, [total, rows, jump, list]);

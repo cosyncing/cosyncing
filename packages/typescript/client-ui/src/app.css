@@ -133,11 +133,17 @@ iframe {width:100%;border:0;flex:1;background:white}
 [data-hunk] {color:var(--focus)}
 .page {margin:0 auto;width:min(100%,820px);padding:6vh 30px}
 .page>.back {align-self:flex-start;margin-bottom:24px}
+.page h3 {margin:24px 0 12px}
+.page form.bar {flex-wrap:wrap;margin:16px 0}
+.bars {max-height:300px;overflow:auto;margin-block:16px}
+.bars>div {display:grid;grid-template-columns:25% 1fr 25%;align-items:center;font-size:.86rem;gap:6px;padding:4px 12px}
+.bars span:last-child {text-align:right;font-variant-numeric:tabular-nums}
+.bars meter {width:100%;accent-color:var(--accent)}
 .overview h1 {margin-bottom:26px}
 .metrics {gap:12px;margin:22px 0 40px}
 .metrics button {flex:1;flex-wrap:wrap;min-height:82px;padding:10px 15px;background:var(--nav);border:1px solid var(--line);border-radius:12px}
 .metrics b {display:block;width:100%;font-size:1.6rem;letter-spacing:-.05em;font-weight:570}
-.metrics button:first-child {background:var(--active);color:var(--accent)}
+.overview .metrics button:first-child,.metrics button[aria-pressed=true] {background:var(--active);color:var(--accent)}
 .overview header {margin-bottom:14px}
 .overview-row,.notice {width:100%;border-top:1px solid var(--line);padding:13px 10px;border-radius:0;font-size:.95rem;gap:12px}
 .notice button:first-child {flex:1;white-space:normal}

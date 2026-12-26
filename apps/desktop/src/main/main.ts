@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage, session, screen, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, screen, shell, type IpcMainInvokeEvent, type Rectangle } from 'electron';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,7 +9,8 @@ import { sessionKey, type Account } from '@cosyncing/client-core';
 
 const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
 app.setPath('userData', home);
-const index = join(__dirname, 'index.html');
+const resources = join(app.getAppPath(), 'dist');
+const index = join(resources, 'index.html');
 const trusted = pathToFileURL(index).href;
 const records = join(home, 'servers.json');
 type Saved = Account & { sealed?: string; peer?: boolean };
@@ -18,6 +19,26 @@ const clients = new Map<string, Client>();
 const windows = new Set<BrowserWindow>();
 const streams = new Map<number, { key: string; id: string; target: string; socket: Stream }>();
 const detached = new Map<string, BrowserWindow>();
+const positions = new Map<string, Rectangle>();
+const boundsFile = join(home, 'positions.json');
+let positionWrite = Promise.resolve();
+function recordPosition(key: string, rect: Rectangle) {
+  positions.delete(key);
+  positions.set(key, rect);
+  if (positions.size > 50) positions.delete(positions.keys().next().value!);
+  positionWrite = positionWrite.then(async () => {
+    await writeFile(boundsFile + '.new', JSON.stringify([...positions]), { mode: 0o600 });
+    await rename(boundsFile + '.new', boundsFile);
+  }).catch(() => { console.warn('Could not save window positions.'); });
+}
+function fit(bounds?: Rectangle) {
+  const { workArea: area } = bounds ? screen.getDisplayMatching(bounds) : screen.getPrimaryDisplay();
+  const width = Math.min(Math.max(480, bounds?.width ?? 1320), area.width);
+  const height = Math.min(Math.max(420, bounds?.height ?? 880), area.height);
+  const x = Math.min(area.x + area.width - width, Math.max(area.x, bounds?.x ?? area.x + (area.width - width) / 2));
+  const y = Math.min(area.y + area.height - height, Math.max(area.y, bounds?.y ?? area.y + (area.height - height) / 2));
+  return { width, height, x: Math.round(x), y: Math.round(y) };
+}
 
 function disconnect(windowId: number) {
   const entry = streams.get(windowId);
@@ -50,6 +71,13 @@ function persist() {
 }
 async function restore() {
   await mkdir(home, { recursive: true, mode: 0o700 });
+  try {
+    for (const [key, rect] of JSON.parse(await readFile(boundsFile, 'utf8'))) {
+      if (typeof key === 'string' && rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger)) {
+        positions.set(key, rect);
+      }
+    }
+  } catch { /* Missing or unreadable positions use the primary monitor. */ }
   const data = await readFile(records, 'utf8').catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return '[]';
     throw error;
@@ -121,25 +149,48 @@ ipcMain.handle('close', (event, key: string) => {
   if (streams.get(id)?.key === key) disconnect(id);
 });
 
+ipcMain.handle('placement', (event, rect?: Rectangle) => {
+  verify(event);
+  const window = BrowserWindow.fromWebContents(event.sender)!;
+  if (rect && [rect.x, rect.y, rect.width, rect.height].every(v => Number.isSafeInteger(v) && Math.abs(v) <= 100000)) {
+    if (window.isMaximized()) window.unmaximize();
+    window.setBounds(fit(rect));
+  }
+  return window.getNormalBounds();
+});
 function createWindow(hash = '') {
-  const area = screen.getPrimaryDisplay().workAreaSize;
+  const placement = hash ? 'secondary' : 'primary';
   const window = new BrowserWindow({
-    title: 'cosyncing', width: Math.min(1320, area.width), height: Math.min(880, area.height),
+    title: 'cosyncing', ...fit(positions.get(placement)),
     minWidth: 480, minHeight: 420, backgroundColor: '#f9f9f6', autoHideMenuBar: true,
-    webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true,
+    webPreferences: { preload: join(resources, 'preload.cjs'), sandbox: true,
       contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false },
   });
   windows.add(window);
   const id = window.webContents.id;
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url) && url.length <= 2048) {
+      const link = new URL(url);
+      if (!link.username && !link.password) {
+        void dialog.showMessageBox(window, { type: 'question', buttons: ['Cancel', 'Open in browser'],
+          defaultId: 0, cancelId: 0, message: 'Open ' + link.host + ' in your browser?', detail: link.href })
+          .then(result => result.response === 1 ? shell.openExternal(link.href) : undefined)
+          .catch(() => {});
+      }
+    }
+    return { action: 'deny' };
+  });
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   window.webContents.on('did-start-navigation', (_event, _url, same, main) => {
     if (main && !same) disconnect(id);
   });
   window.webContents.on('render-process-gone', () => disconnect(id));
+  window.on('moved', () => recordPosition(placement, window.getNormalBounds()));
+  window.on('resized', () => recordPosition(placement, window.getNormalBounds()));
+  window.on('close', () => recordPosition(placement, window.getNormalBounds()));
   window.on('closed', () => { disconnect(id); windows.delete(window); });
-  void window.loadFile(index, { hash });
+  void window.loadFile(index, { hash }).catch(() => { console.error('Could not load packaged workspace.'); window.close(); });
   return window;
 }
 ipcMain.handle('detach', (event, id: string, ref: Ref) => {
@@ -167,6 +218,9 @@ else {
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
       (_details, answer) => answer({ cancel: true }));
     await restore();
+    screen.on('display-removed', () => {
+      for (const window of windows) if (!window.isMaximized()) window.setBounds(fit(window.getNormalBounds()));
+    });
     createWindow();
     app.on('activate', () => { if (!windows.size) createWindow(); });
   }).catch(() => { console.error('Could not open the desktop profile.'); app.quit(); });

@@ -6,16 +6,27 @@ import { Activity, ArrowRight, Bell, CalendarClock, ChevronDown, Command, Files 
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach } from '@cosyncing/broker-client';
 import { type Account, type Host, type Row, Conversation, sessionKey, project, errorText, newId } from '@cosyncing/client-core';
-import { Dialog, Busy, Resource, Splitter, load, useSaved } from './common';
+import { Dialog, Busy, Resource, Splitter, load, save, useSaved } from './common';
 import { Panel, Files, Changes, Diagnostics } from './panels';
 import { Composer, Transcript } from './conversation';
+import { RuntimeSettings, Usage } from './reports';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Action } from './tools';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Side = 'Files' | 'Changes' | 'Diagnostics' | 'Terminal' | 'Status';
-type Layout = { name: string; tabs: string[]; active: string; sidebar: number; width: number; collapsed: boolean; side?: Side };
+type Layout = { name: string; tabs: string[]; active: string; sidebar: number; width: number; collapsed: boolean;
+  side?: Side; bounds?: import('@cosyncing/client-core').Bounds; file?: string };
 const empty: Layout = { name: '', tabs: [], active: '', sidebar: 258, width: 402, collapsed: false };
+type Destination = { account: Account; key: string; row?: string };
+function deviceId(id: string) {
+  const key = id + ':client';
+  const existing = load<string>(key, '');
+  if (existing) return existing;
+  const value = newId();
+  save(key, value);
+  return value;
+}
 function initialWindow(): [string, string] | undefined {
   try {
     const target = JSON.parse(decodeURIComponent(location.hash.slice(1)));
@@ -36,12 +47,14 @@ function App({ host }: { host: Host }) {
   const [accounts, list] = useState<Account[]>();
   const [active, pick] = useState(initial?.[0] ?? load('active', ''));
   const [servers, show] = useState(false);
+  const [destination, target] = useState<Destination>();
   const [epoch, reload] = useState(0);
   const [error, fail] = useState('');
   useEffect(() => { void host.list().then(list, err => fail(errorText(err))); }, []);
   const account = accounts?.find(a => a.id === active) ?? (initial ? undefined : accounts?.[0]);
-  const choose = (a: Account) => {
-    list(prev => [...(prev ?? []).filter(x => x.id !== a.id), a]);
+  const choose = (a: Account, next?: Destination) => {
+    target(next);
+    list(prev => prev?.some(x => x.id === a.id) ? prev : [...(prev ?? []), a]);
     pick(a.id);
     if (!initial) localStorage.setItem('cosy:active', JSON.stringify(a.id));
     reload(n => n + 1);
@@ -55,11 +68,15 @@ function App({ host }: { host: Host }) {
   if (error) return <p role="alert">{error}</p>;
   if (!accounts) return <Busy/>;
   return <>{account ? <Workspace key={account.id + ':' + epoch} account={account} host={host}
+    accounts={accounts} transfer={to => choose(to.account, to)} destination={destination}
     servers={() => show(true)}/> : <div className="empty"><button onClick={() => show(true)}>Connect to a server</button></div>}
     {(servers || !account) && <Servers host={host} accounts={accounts} active={account?.id} choose={choose}
       close={() => show(false)} forget={id => void forget(id).catch(e => fail(errorText(e)))}/>}</>;
 }
-function Workspace({ host, account, servers }: { host: Host; account: Account; servers: () => void }) {
+function Workspace({ host, account, servers, accounts, transfer, destination }: {
+  host: Host; account: Account; servers: () => void; accounts: Account[];
+  transfer: (to: Destination) => void; destination?: Destination;
+}) {
   const { id } = account;
   const client = useMemo(() => host.client(id), [host, id]);
   const detached = initial?.[0] === id ? initial[1] : '';
@@ -70,7 +87,7 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
   const [scale, setScale] = useSaved('scale', 15);
   const [compact, density] = useSaved('compact', false);
   const [hideTools, tools] = useSaved('hideTools', false);
-  const [clientId] = useSaved<string>(id + ':client', newId());
+  const [clientId] = useState(() => deviceId(id));
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [events, setEvents] = useState<AttentionEventView[]>([]);
   const [latency, setLatency] = useState(0);
@@ -80,9 +97,9 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
   const [pop, modal] = useState<Pop>();
   const [page, visit] = useState<Page>();
   const [filter, search] = useState('');
-  const [showHidden, hidden] = useState(false);
+  const [showHidden, hidden] = useSaved(id + ':hidden', false);
   const [folded, fold] = useState<string[]>([]);
-  const [jump, locate] = useState<{ key: string }>();
+  const [jump, locate] = useState<{ key: string; text?: string }>();
   const [quoted, addQuote] = useState<{ text: string }>();
   const [file, inspect] = useState<string>();
   const [intent, attach] = useState<Attach>();
@@ -104,6 +121,7 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
   const ready = !!active && !!session;
   const closing = useRef(false);
   const inFlight = useRef(false);
+  const looking = useRef(false);
   const set = (patch: Partial<Layout>) => update(l => ({ ...l, ...patch }));
   async function refresh(force = false) {
     if (inFlight.current) return;
@@ -129,6 +147,10 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
     } finally { pending(false); inFlight.current = false; }
   }
   useEffect(() => {
+    if (destination?.account.id === id) {
+      open(destination.key);
+      if (destination.row) locate({ key: destination.row });
+    }
     void refresh();
     const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
     const onFocus = () => void refresh();
@@ -188,11 +210,41 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
   }
   const waiting = sessions.filter(s => s.status === 'needs-input');
   const working = sessions.filter(s => s.status === 'working');
-  const next = () => {
-    if (!waiting.length) { fail('No sessions are waiting on this server.'); return; }
-    const index = waiting.findIndex(s => sessionKey(s) === active);
-    open(sessionKey(waiting[(index + 1) % waiting.length]!));
-  };
+  function go(to: Destination) {
+    if (to.account.id !== id) { transfer(to); return; }
+    open(to.key);
+    if (to.row) locate({ key: to.row });
+  }
+  async function next() {
+    if (looking.current) return;
+    looking.current = true;
+    try {
+      const results = await Promise.allSettled(accounts.map(async account => {
+        const api = host.client(account.id);
+        const inbox = await api.request('attention', { clientId: deviceId(account.id) });
+        const decisions: Destination[] = [];
+        for (const e of inbox.events) {
+          if (e.action.kind !== 'open-session' || e.state !== 'active' ||
+              !['permission-required', 'question-required'].includes(e.kind)) continue;
+          const type = e.kind === 'permission-required' ? 'permission-request' : 'question-request';
+          decisions.push({ account, key: sessionKey({ id: e.action.sessionId, tool: e.action.tool }),
+            row: e.requestId && JSON.stringify([type, e.requestId]) });
+        }
+        return decisions;
+      }));
+      if (closing.current) return;
+      const queue = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+      for (const s of waiting) {
+        if (!queue.some(t => t.key === sessionKey(s) && t.account.id === id)) queue.push({ account, key: sessionKey(s) });
+      }
+      if (!queue.length) {
+        fail(results.some(r => r.status === 'rejected') ? 'No pending decisions on reachable servers. Check server access.' : 'No pending decisions.');
+        return;
+      }
+      const i = queue.findIndex(t => t.key === active && t.account.id === id && (!jump || t.row === jump.key));
+      go(queue[(i + 1) % queue.length]!);
+    } finally { looking.current = false; }
+  }
   const lower = filter.toLowerCase();
   const grouped = new Map<string, SessionInfo[]>();
   for (const s of sessions) {
@@ -206,13 +258,22 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
   const sessionActions: Action[] = [...grouped.values()].flatMap(group => group.map(s => ({
     label: s.title || s.id, hint: project(s) + ' · ' + s.tool, icon: <MessageSquare/>, run: () => open(sessionKey(s)),
   })));
+  const quick: Action[] = [...sessionActions,
+    ...[...grouped].map(([path, group]) => ({ label: project(group[0]!), hint: path, icon: <Folder/>, run: () => {
+      search(path); fold([]); toggle(true); set({ collapsed: false });
+    } })),
+    ...recent.map(f => ({ label: f.path, hint: 'Recent file', icon: <FilesIcon/>, run: () => { open(f.key); openFile(f.path); } })),
+  ];
   const commands: Action[] = [
     { label: 'New session', hint: 'Ctrl N', run: () => modal('New') },
     { label: 'Next pending decision', hint: 'Alt N', run: next },
     { label: 'Search conversations', run: () => modal('Search') },
     { label: 'Manage servers', run: servers },
     { label: 'Save layout', run: () => modal('Save layout') },
-    ...layouts.map(l => ({ label: 'Restore ' + l.name, run: () => { attach(undefined); update(l); } })),
+    ...layouts.map(l => ({ label: 'Restore ' + l.name, run: () => {
+      visit(undefined); attach(undefined); inspect(l.file); update(l);
+      if (l.bounds) void host.placement?.(l.bounds).catch(e => fail(errorText(e)));
+    } })),
     ...(['Overview', 'Notifications', 'Scheduled sends', 'Usage', 'Settings'] as Page[])
       .map(p => ({ label: p, run: () => navigate(p) })),
     ...(ready ? [
@@ -223,9 +284,8 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
         void client.request('visibility', { ...conversation.ref, hidden: !session.appHidden }).then(() => refresh(), e => fail(errorText(e)));
       } },
       ...(['Files', 'Changes', 'Status', 'Terminal', 'Diagnostics'] as Side[]).map(name => ({ label: name, run: () => panel(name) })),
-      ...recent.filter(f => f.key === active).map(f => ({ label: f.path, hint: 'Recent file', run: () => openFile(f.path) })),
     ] : []),
-    ...sessionActions,
+    ...quick,
   ];
   useEffect(() => {
     function key(e: KeyboardEvent) {
@@ -298,11 +358,11 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
           <label><input type="checkbox" checked={hideTools} onChange={e => tools(e.target.checked)}/>Hide routine tool calls</label>
           <label><input type="checkbox" checked={showHidden} onChange={e => hidden(e.target.checked)}/>Include hidden sessions</label>
           <button onClick={servers}>Manage servers</button><button onClick={() => navigate('Usage')}>Usage and quota</button>
-          {(['health', 'runtimes', 'updates'] as const).map(op => <details key={op}><summary>{op}</summary>
+          <RuntimeSettings client={client}/>
+          {(['health', 'updates'] as const).map(op => <details key={op}><summary>{op}</summary>
             <Resource query={() => client.request(op, null)}>{data => <pre>{JSON.stringify(data, null, 2)}</pre>}</Resource></details>)}
         </div></> :
-        page === 'Usage' ? <><h2>Usage and quota</h2>{(['usage', 'quota'] as const).map(op => <Resource key={op} query={() => client.request(op, null)}>
-          {data => <pre>{JSON.stringify(data, null, 2)}</pre>}</Resource>)}</> :
+        page === 'Usage' ? <Usage account={account} accounts={accounts} host={host}/> :
         <section className="overview"><small>Workspace / {new URL(account.origin).host}</small><h1>Overview</h1>
           <div className="metrics"><button onClick={next}><b>{waiting.length}</b>Waiting for you <ArrowRight/></button>
             <button onClick={() => search('working')}><b>{working.length}</b>Working</button>
@@ -317,7 +377,7 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
       </div> : <div className="body">
         <section className="chat"><header className="toolbar">
           <div className="truncate"><strong>{session?.title || 'Opening session…'}</strong>
-            <small>{session?.tool} · {state.status === 'Online' ? status : state.status}</small></div>
+            <small>{session?.tool} · {state.status === 'Online' ? status : state.status} · {new URL(account.origin).host} · {session && project(session)}</small></div>
           <div className="spacer"/>
           {state.session?.joinExisting && <button onClick={() => conversation.open({ mode: 'resume', reason: 'join-existing',
             owner: state.session?.joinExisting?.ownerRevision })}>Join</button>}
@@ -355,11 +415,12 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
       </div>}
     </main>
     {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={pop}
-      actions={pop === 'Commands' ? commands : sessionActions} close={() => modal(undefined)}/>}
+      actions={pop === 'Commands' ? commands : quick} close={() => modal(undefined)}/>}
     {(pop === 'Find' || pop === 'Search') && <SearchHistory close={() => modal(undefined)}
       more={pop === 'Find' ? { cursor: state.older, pending: !!state.paging, load: () => conversation.page() } : undefined}
       entries={pop === 'Find' ? [[active, { title: session?.title || '', rows: state.rows }]] : [...cache.current].reverse()}
-      go={(key, row) => { open(key); locate({ key: row }); }}/> }
+      clear={pop === 'Search' ? () => { cache.current.clear(); modal(undefined); } : undefined}
+      go={(key, row, text) => { open(key); locate({ key: row, text }); }}/> }
     {(pop === 'New' || pop === 'Schedule' || pop === 'Schedule new') && <Launch client={client} session={pop === 'Schedule new' ? undefined : session}
       schedule={pop !== 'New'} close={() => modal(undefined)} created={(s, mode) => {
         setSessions(list => [s, ...list]); open(sessionKey(s), mode === 'resume' ? { mode, reason: 'create' } : { mode });
@@ -370,7 +431,9 @@ function Workspace({ host, account, servers }: { host: Host; account: Account; s
         const name = String(new FormData(e.currentTarget).get('name')).trim();
         if (!name) return;
         if (pop === 'Rename') void client.request('rename', { ...conversation.ref, title: name }).then(() => refresh(true), e => fail(errorText(e)));
-        else setLayouts([{ ...layout, name }, ...layouts.filter(l => l.name !== name)].slice(0, 20));
+        else void Promise.resolve(host.placement?.()).then(bounds =>
+          setLayouts([{ ...layout, file, name, bounds }, ...layouts.filter(l => l.name !== name)].slice(0, 20)),
+          e => fail(errorText(e)));
         modal(undefined);
       }}><label>Name<input name="name" autoFocus defaultValue={pop === 'Rename' ? session?.title : ''} required/></label><button className="primary">Save</button></form>
     </Dialog>}
