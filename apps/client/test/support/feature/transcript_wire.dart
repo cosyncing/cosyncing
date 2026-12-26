@@ -260,9 +260,32 @@ extension TranscriptDriver on AppDriver {
     await settle();
   }
 
-  /// Expands (or collapses) the tool row [callId].
-  Future<void> toggleTool(String callId) =>
-      tap(find.byKey(ValueKey('tool-$callId-details')));
+  /// Expands (or collapses) the tool row [callId], opening the folded steps
+  /// around it first when that is where it is.
+  Future<void> toggleTool(String callId) async {
+    final row = find.byKey(ValueKey('tool-$callId-details'));
+    if (row.evaluate().isEmpty) await openSteps();
+    await tap(row);
+  }
+
+  /// Opens every line of folded steps on screen.
+  Future<void> openSteps() => _openRows(const Key('transcript-steps-toggle'));
+
+  /// Opens every answered request on screen, back to the card it was.
+  Future<void> openSettledRequests() =>
+      _openRows(const Key('transcript-request-toggle'));
+
+  Future<void> _openRows(Key toggle) async {
+    final closed = find.ancestor(
+      of: find.byKey(toggle),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.expanded == false,
+      ),
+    );
+    while (closed.evaluate().isNotEmpty) {
+      await tap(closed.first);
+    }
+  }
 
   /// The transcript list.
   Finder get transcriptView => find.byWidgetPredicate(
@@ -277,10 +300,6 @@ extension TranscriptDriver on AppDriver {
   /// The card of tool [callId] (the first one when an id repeats).
   Finder toolCard(String callId) =>
       find.byKey(ValueKey('tool-card-$callId')).first;
-
-  /// Opens the lookup group that starts with the tool of `firstCallId`.
-  Future<void> openLookupGroup() =>
-      tap(find.byKey(const ValueKey('lookup-group-details-0')));
 
   /// Expands tool row [callId], runs [check] with its card, collapses it.
   Future<void> inspect(String callId, void Function(Finder card) check) async {

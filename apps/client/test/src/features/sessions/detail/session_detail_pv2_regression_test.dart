@@ -339,7 +339,8 @@ void main() {
     expect(
       copiedText,
       startsWith(
-        'Alpha visual range\n\nNotice inside visual range\n\nTool output',
+        'Alpha visual range\n\nNotice inside visual range\n\n'
+        'Tool returned output.',
       ),
       reason: 'a blank line separates copied messages',
     );

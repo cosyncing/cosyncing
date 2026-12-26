@@ -20,15 +20,11 @@ class _ToolCommandSection extends StatelessWidget {
       key: const Key('tool-command-section'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        QuotableSelectionArea(
+        _ToolCodeBox(
           child: Text(
             presentation.command,
             key: const Key('tool-command-line'),
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: kMonoFontFamily,
-              fontFamilyFallback: kMonoFontFallback,
-              color: tokens.textPrimary,
-            ),
+            style: _toolCodeStyle(context),
           ),
         ),
         if (presentation.cwd case final String cwd) ...[
@@ -47,7 +43,10 @@ class _ToolCommandSection extends StatelessWidget {
           if (!presentation.stdout.isEmpty)
             _ToolOutputBlock(
               keyPrefix: 'tool-command-stdout',
-              label: l10n.toolCommandStdout,
+              // Only two streams need telling apart.
+              label: presentation.stderr.isEmpty
+                  ? l10n.toolCommandCombinedOutput
+                  : l10n.toolCommandStdout,
               body: presentation.stdout,
               sourceTruncated: presentation.stdoutTruncatedBySource,
             ),
@@ -132,23 +131,8 @@ class _ToolOutputBlock extends StatelessWidget {
               ),
             ],
           ),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: tokens.surface2,
-              borderRadius: BorderRadius.circular(tokens.radiusSm),
-            ),
-            child: QuotableSelectionArea(
-              child: Text(
-                body.text,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: kMonoFontFamily,
-                  fontFamilyFallback: kMonoFontFallback,
-                  height: 1.35,
-                ),
-              ),
-            ),
+          _ToolCodeBox(
+            child: Text(body.text, style: _toolCodeStyle(context)),
           ),
           if (body.truncated || sourceTruncated)
             _ToolTruncationNote(
@@ -234,24 +218,16 @@ class _ToolFileReadSection extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 4),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: tokens.surface2,
-            borderRadius: BorderRadius.circular(tokens.radiusSm),
-          ),
-          child: QuotableSelectionArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final line in presentation.lines)
-                  _ToolNumberedLine(
-                    line: line,
-                    gutterSample: gutterText,
-                  ),
-              ],
-            ),
+        _ToolCodeBox(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final line in presentation.lines)
+                _ToolNumberedLine(
+                  line: line,
+                  gutterSample: gutterText,
+                ),
+            ],
           ),
         ),
         if (presentation.truncated)
@@ -520,65 +496,90 @@ class _ToolWebSection extends StatelessWidget {
   }
 }
 
-/// Expanded body for anything without a dedicated family: MCP servers, plugin
-/// tools, and future dynamic tools.
+/// Open body for anything without a dedicated family: MCP servers, plugin
+/// tools, and future dynamic tools. What was asked, then the answer.
 ///
-/// It states the shape it found and nothing more. There is no raw payload dump
-/// and no attempt to infer meaning from field names beyond redaction.
-class _ToolFallbackSection extends StatelessWidget {
-  const _ToolFallbackSection({
-    required this.input,
-    required this.output,
-  });
+/// It states the shape it found and nothing more. Nothing infers meaning from
+/// field names beyond redaction.
+class _ToolExchangeSection extends StatelessWidget {
+  const _ToolExchangeSection({required this.asked, required this.answered});
 
-  final ToolFallbackPresentation? input;
-  final ToolFallbackPresentation? output;
+  /// The call's arguments, as sent.
+  final Object? asked;
+
+  /// The reply, as received.
+  final Object? answered;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final theme = Theme.of(context);
-    final tokens = context.tokens;
+    // Arguments are read as fields; a lone script or prompt is read as text.
+    final request = asked is Map ? buildToolFallbackPresentation(asked) : null;
+    final hidden = l10n.toolFallbackRedacted;
+    final script = asked is Map ? null : buildToolAnswer(asked, hidden: hidden);
+    final answer = buildToolAnswer(answered, hidden: hidden);
     final sections = <Widget>[
-      if (input != null && !input!.isEmpty)
-        _ToolFallbackBlock(
+      if (request != null && !request.isEmpty && (asked! as Map).isNotEmpty)
+        _ToolAskedBlock(presentation: request)
+      else if (script != null)
+        _ToolAnswerBlock(
           keyPrefix: 'tool-fallback-input',
-          label: l10n.toolFallbackInput,
-          presentation: input!,
+          label: l10n.toolAsked,
+          answer: script,
         ),
-      if (output != null && !output!.isEmpty)
-        _ToolFallbackBlock(
+      if (answer != null)
+        _ToolAnswerBlock(
           keyPrefix: 'tool-fallback-output',
-          label: l10n.toolFallbackOutput,
-          presentation: output!,
+          label: answer is ToolAnswerTable
+              ? l10n.toolAnswerCount(answer.total)
+              : l10n.toolAnswer,
+          answer: answer,
         ),
     ];
     if (sections.isEmpty) {
       return Text(
         l10n.noDetails,
         key: const Key('tool-fallback-empty'),
-        style: theme.textTheme.bodySmall?.copyWith(color: tokens.textSecondary),
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: context.tokens.textSecondary,
+        ),
       );
     }
     return Column(
       key: const Key('tool-fallback-section'),
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: sections,
+      children: [
+        for (var index = 0; index < sections.length; index++) ...[
+          if (index > 0) const SizedBox(height: 12),
+          sections[index],
+        ],
+      ],
     );
   }
 }
 
-/// One labeled block of deterministically ordered fallback rows.
-class _ToolFallbackBlock extends StatelessWidget {
-  const _ToolFallbackBlock({
-    required this.keyPrefix,
-    required this.label,
-    required this.presentation,
-  });
+/// The quiet word over a part of an open call.
+class _ToolSectionLabel extends StatelessWidget {
+  const _ToolSectionLabel(this.label);
 
-  /// Stable widget-key stem shared by the block and its truncation note.
-  final String keyPrefix;
   final String label;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Text(
+      label,
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: context.tokens.textSecondary,
+      ),
+    ),
+  );
+}
+
+/// The arguments of a call: the name of each field beside its value.
+class _ToolAskedBlock extends StatelessWidget {
+  const _ToolAskedBlock({required this.presentation});
+
   final ToolFallbackPresentation presentation;
 
   @override
@@ -586,73 +587,250 @@ class _ToolFallbackBlock extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final tokens = context.tokens;
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Column(
-        key: Key(keyPrefix),
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: tokens.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          QuotableSelectionArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final row in presentation.rows)
-                  Padding(
-                    padding: EdgeInsets.only(left: row.depth * 8.0, top: 2),
-                    // A redacted row announces one explanatory label instead of
-                    // reading the placeholder glyphs character by character.
-                    child: Semantics(
-                      container: row.redacted,
-                      excludeSemantics: row.redacted,
-                      label: row.redacted
-                          ? l10n.toolFallbackRedactedSemantics(row.label)
-                          : null,
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            if (row.label.isNotEmpty)
-                              TextSpan(
-                                text: '${row.label}: ',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: tokens.textSecondary,
-                                ),
-                              ),
-                            TextSpan(
-                              text: row.redacted
-                                  ? l10n.toolFallbackRedacted
-                                  : row.value,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                fontFamily: kMonoFontFamily,
-                                fontFamilyFallback: kMonoFontFallback,
-                                color: row.redacted
-                                    ? tokens.textTertiary
-                                    : tokens.textPrimary,
-                              ),
+    final base = theme.textTheme.bodySmall;
+    return Column(
+      key: const Key('tool-fallback-input'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _ToolSectionLabel(l10n.toolAsked),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final row in presentation.rows)
+              Padding(
+                padding: EdgeInsets.only(
+                  left: math.max(0, row.depth - 1) * 8.0,
+                ),
+                // A redacted row announces one explanatory label instead of
+                // reading the placeholder glyphs character by character.
+                child: Semantics(
+                  container: row.redacted,
+                  excludeSemantics: row.redacted,
+                  label: row.redacted
+                      ? l10n.toolFallbackRedactedSemantics(row.label)
+                      : null,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (row.label.isNotEmpty) ...[
+                        SizedBox(
+                          width: MediaQuery.textScalerOf(context).scale(96),
+                          child: Text(
+                            toolFieldWords(row.label),
+                            style: base?.copyWith(
+                              color: tokens.textSecondary,
                             ),
-                          ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: Text(
+                          row.redacted ? l10n.toolFallbackRedacted : row.value,
+                          style: base?.copyWith(
+                            color: row.redacted
+                                ? tokens.textTertiary
+                                : tokens.textPrimary,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
-              ],
-            ),
+                ),
+              ),
+          ],
+        ),
+        if (presentation.truncated)
+          _ToolTruncationNote(
+            noteKey: const Key('tool-fallback-input-truncated'),
+            text: l10n.toolFallbackTruncated,
           ),
-          if (presentation.truncated)
-            _ToolTruncationNote(
-              noteKey: Key('$keyPrefix-truncated'),
-              text: l10n.toolFallbackTruncated,
-            ),
-        ],
-      ),
+      ],
     );
   }
+}
+
+/// A reply in the shape it reads best in: a table, laid out JSON, or text.
+class _ToolAnswerBlock extends StatelessWidget {
+  const _ToolAnswerBlock({
+    required this.keyPrefix,
+    required this.label,
+    required this.answer,
+  });
+
+  /// Stable widget-key stem shared by the block and its truncation note.
+  final String keyPrefix;
+  final String label;
+  final ToolAnswer answer;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Column(
+      key: Key(keyPrefix),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _ToolSectionLabel(label),
+        switch (answer) {
+          final ToolAnswerTable table => _ToolAnswerTableView(table: table),
+          ToolAnswerJson(:final source) => _MonospaceDetailSection(
+            sourceId: 'json',
+            text: source,
+            keyPrefix: keyPrefix,
+            codeLanguage: 'json',
+          ),
+          final ToolAnswerText text => _ToolAnswerTextView(
+            keyPrefix: keyPrefix,
+            answer: text,
+          ),
+        },
+        if (answer.truncated && answer is! ToolAnswerText)
+          _ToolTruncationNote(
+            noteKey: Key('$keyPrefix-truncated'),
+            text: l10n.toolFallbackTruncated,
+          ),
+      ],
+    );
+  }
+}
+
+/// A reply in words or plain output. A long one shows its start, and the rest
+/// on request.
+class _ToolAnswerTextView extends StatefulWidget {
+  const _ToolAnswerTextView({required this.keyPrefix, required this.answer});
+
+  final String keyPrefix;
+  final ToolAnswerText answer;
+
+  @override
+  State<_ToolAnswerTextView> createState() => _ToolAnswerTextViewState();
+}
+
+class _ToolAnswerTextViewState extends State<_ToolAnswerTextView> {
+  bool _showAll = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final answer = widget.answer;
+    final whole = answer.whole;
+    final text = _showAll && whole != null
+        ? sanitizeControlSequences(whole)
+        : answer.text;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (answer.isMarkdown)
+          _MarkdownBody(source: text)
+        else
+          _ToolCodeBox(
+            ownSelection: false,
+            child: Text(
+              text,
+              key: Key('${widget.keyPrefix}-text'),
+              style: _toolCodeStyle(context),
+            ),
+          ),
+        if (whole != null)
+          TextButton(
+            key: Key('${widget.keyPrefix}-show-all'),
+            onPressed: () => setState(() => _showAll = !_showAll),
+            child: Text(_showAll ? l10n.showPreview : l10n.showAll),
+          )
+        else if (answer.truncated)
+          _ToolTruncationNote(
+            noteKey: Key('${widget.keyPrefix}-truncated'),
+            text: l10n.toolOutputTruncated,
+          ),
+      ],
+    );
+  }
+}
+
+/// Records as a table that fits the row: each column is as wide as its text
+/// asks for, against the others.
+class _ToolAnswerTableView extends StatelessWidget {
+  const _ToolAnswerTableView({required this.table});
+
+  final ToolAnswerTable table;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = context.tokens;
+    final line = BorderSide(color: tokens.separator);
+    Widget cell(String text, TextStyle? style) => Padding(
+      padding: const EdgeInsets.fromLTRB(0, 4, 8, 4),
+      child: Text(text, style: style),
+    );
+    return Table(
+      columnWidths: {
+        for (var column = 0; column < table.columns.length; column++)
+          column: FlexColumnWidth(
+            [
+              table.columns[column].length,
+              for (final row in table.rows) row[column].length,
+            ].reduce(math.max).clamp(4, 32).toDouble(),
+          ),
+      },
+      border: TableBorder(horizontalInside: line, bottom: line),
+      children: [
+        TableRow(
+          children: [
+            for (final column in table.columns)
+              cell(
+                toolFieldWords(column),
+                theme.textTheme.labelSmall?.copyWith(
+                  color: tokens.textSecondary,
+                ),
+              ),
+          ],
+        ),
+        for (final row in table.rows)
+          TableRow(
+            children: [
+              for (final value in row)
+                cell(
+                  value,
+                  theme.textTheme.bodySmall?.copyWith(
+                    color: tokens.textPrimary,
+                  ),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+TextStyle? _toolCodeStyle(BuildContext context) =>
+    Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: context.tokens.textPrimary,
+      fontFamily: kMonoFontFamily,
+      fontFamilyFallback: kMonoFontFallback,
+      height: 1.35,
+    );
+
+/// The shaded box that holds a command or its output.
+class _ToolCodeBox extends StatelessWidget {
+  const _ToolCodeBox({required this.child, this.ownSelection = true});
+
+  final Widget child;
+
+  /// Whether selecting starts and ends in this box, as it does for a command's
+  /// output, or runs on through the messages around it.
+  final bool ownSelection;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(8),
+    decoration: BoxDecoration(
+      color: context.tokens.surface2,
+      borderRadius: BorderRadius.circular(context.tokens.radiusSm),
+    ),
+    child: ownSelection ? QuotableSelectionArea(child: child) : child,
+  );
 }
 
 /// An explicit, screen-reader-announced statement that content was withheld.

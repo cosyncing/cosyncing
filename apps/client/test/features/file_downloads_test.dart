@@ -855,7 +855,7 @@ void main() {
           baselineClients,
           reason: 'HTTP pools close before any local save interaction',
         );
-        await app.tap(find.text('Download').last);
+        await app.tap(find.byTooltip('Download').last);
         if (manualWins) {
           try {
             await _nativeUntil(app, () => repository.held);

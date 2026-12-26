@@ -1,6 +1,7 @@
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_transcript_display.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/tool_display_mode.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/transcript_steps.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -18,66 +19,157 @@ void main() {
       ],
       mode: ToolDisplayMode.responsive,
     );
-    final group = entries.single as LookupGroupTranscriptDisplayEntry;
-    expect(group.tools.map((tool) => tool.callId), ['a', 'b']);
-    expect(group.tools.every((tool) => tool.result == null), isTrue);
+    final tools = entries.cast<ToolTranscriptDisplayEntry>();
+    expect(tools.map((tool) => tool.callId), ['a', 'b']);
+    expect(tools.every((tool) => tool.result == null), isTrue);
   });
 
-  group('lookup grouping', () {
-    test('groups two consecutive lookup calls and their results', () {
-      final entries = buildSessionTranscriptDisplayEntries(
-        messages: [
-          _message('user-message', {'key': 'u1', 'text': 'Inspect it'}),
-          _toolCall('read-1', ToolDisplayClass.lookup),
-          _toolResult('read-1', ToolDisplayClass.lookup),
-          _toolCall('grep-1', ToolDisplayClass.lookup),
-          _toolResult('grep-1', ToolDisplayClass.lookup),
-        ],
-        mode: ToolDisplayMode.responsive,
-      );
+  group('folded steps', () {
+    // One turn as its rows: a fold as `[a b]`, a call as its id, any other
+    // row as its type.
+    List<String> fold(List<AgentMessage> messages) {
+      String name(SessionTranscriptDisplayEntry entry) => switch (entry) {
+        ToolTranscriptDisplayEntry(:final callId) => callId ?? '?',
+        MessageTranscriptDisplayEntry(:final message) => message.type.name,
+        StepsTranscriptDisplayEntry(:final steps) =>
+          '[${steps.map(name).join(' ')}]',
+      };
+      return foldTranscriptSteps(
+        buildSessionTranscriptDisplayEntries(
+          messages: messages,
+          mode: ToolDisplayMode.responsive,
+        ),
+      ).map(name).toList();
+    }
 
-      expect(entries, hasLength(2));
-      final group = entries.last as LookupGroupTranscriptDisplayEntry;
-      expect(group.tools, hasLength(2));
-      expect(group.tools.first.callId, 'read-1');
-      expect(group.tools.first.result, isNotNull);
-      expect(group.tools.last.callId, 'grep-1');
-    });
+    List<AgentMessage> done(
+      String id, [
+      ToolDisplayClass displayClass = ToolDisplayClass.execute,
+      Map<String, dynamic> result = const {},
+    ]) => [
+      _toolCall(id, displayClass),
+      _message('tool-result', {
+        'callId': id,
+        'toolClass': displayClass.wireValue,
+        'result': 'ok',
+        ...result,
+      }),
+    ];
+    final thinking = _message('thinking', {'text': 'Checking'});
+    final reply = _message('model-output', {'text': 'Done', 'final': true});
 
-    test('execute and assistant messages end a lookup run', () {
-      final entries = buildSessionTranscriptDisplayEntries(
-        messages: [
-          _toolCall('read-1', ToolDisplayClass.lookup),
-          _toolCall('exec-1', ToolDisplayClass.execute),
-          _toolCall('read-2', ToolDisplayClass.lookup),
-          _message('thinking', {'text': 'Checking'}),
-          _toolCall('read-3', ToolDisplayClass.lookup),
-        ],
-        mode: ToolDisplayMode.responsive,
-      );
-
-      expect(entries, hasLength(5));
-      expect(entries.whereType<LookupGroupTranscriptDisplayEntry>(), isEmpty);
+    test('calls between two messages become one line, a single one stays', () {
       expect(
-        entries.whereType<ToolTranscriptDisplayEntry>().map((e) => e.callId),
-        ['read-1', 'exec-1', 'read-2', 'read-3'],
+        fold([
+          _message('user-message', {'key': 'u1', 'text': 'Inspect it'}),
+          ...done('read', ToolDisplayClass.lookup),
+          thinking,
+          ...done('run'),
+          reply,
+          thinking,
+          ...done('edit', ToolDisplayClass.edit),
+          reply,
+        ]),
+        [
+          'userMessage',
+          '[read thinking run]',
+          'modelOutput',
+          'thinking',
+          'edit',
+          'modelOutput',
+        ],
       );
     });
 
-    test('missing and unknown toolClass stay ungrouped', () {
-      final entries = buildSessionTranscriptDisplayEntries(
-        messages: [
-          _message('tool-call', {'callId': 'missing'}),
-          _message('tool-call', {
-            'callId': 'future',
-            'toolClass': 'future-class',
-          }),
-        ],
-        mode: ToolDisplayMode.responsive,
+    test('a failure, a message sent and current work keep their own rows', () {
+      expect(
+        fold([
+          ...done('a'),
+          ...done('b'),
+          ...done('failed', ToolDisplayClass.execute, {'isError': true}),
+          ...done('exit', ToolDisplayClass.execute, {'exitCode': 2}),
+          ...done('sent', ToolDisplayClass.message),
+          ...done('c'),
+          ...done('d'),
+          _toolCall('now', ToolDisplayClass.execute),
+          thinking,
+        ]),
+        ['[a b]', 'failed', 'exit', 'sent', '[c d]', 'now', 'thinking'],
       );
+      // Once the turn moved on, a call without a result only lost it.
+      expect(
+        fold([_toolCall('lost', ToolDisplayClass.other), ...done('a'), reply]),
+        ['[lost a]', 'modelOutput'],
+      );
+    });
 
-      expect(entries, hasLength(2));
-      expect(entries.whereType<LookupGroupTranscriptDisplayEntry>(), isEmpty);
+    test('a script gives way to the calls it made, unless it failed', () {
+      List<AgentMessage> script(
+        List<AgentMessage> calls, {
+        bool failed = false,
+      }) => [
+        _toolCall('script', ToolDisplayClass.script),
+        ...calls,
+        _message('tool-result', {
+          'callId': 'script',
+          'toolClass': 'script',
+          'result': 'ok',
+          if (failed) 'isError': true,
+        }),
+      ];
+      expect(fold([...script(done('inner')), reply]), ['inner', 'modelOutput']);
+      expect(fold([...script(const []), reply]), ['script', 'modelOutput']);
+      expect(fold([...script(done('inner'), failed: true), reply]), [
+        'script',
+        'inner',
+        'modelOutput',
+      ]);
+      // Still running, so its result cannot say which calls were its own.
+      expect(
+        fold([_toolCall('script', ToolDisplayClass.script), ...done('inner')]),
+        ['inner'],
+      );
+    });
+
+    test('a line counts what its calls did, each file once', () {
+      Map<String, dynamic> read(String path) => {
+        'semantic': {'kind': 'file-read', 'path': path},
+      };
+      final entries = foldTranscriptSteps(
+        buildSessionTranscriptDisplayEntries(
+          messages: [
+            ...done('r1', ToolDisplayClass.lookup, read('/a.ts')),
+            ...done('r2', ToolDisplayClass.lookup, read('/a.ts')),
+            ...done('r3', ToolDisplayClass.lookup, read('/b.ts')),
+            ...done('e1', ToolDisplayClass.edit, {
+              'path': '/a.ts',
+              'diff': '+a',
+              'durationMs': 1500,
+            }),
+            ...done('x1', ToolDisplayClass.execute, {
+              'title': 'bun test',
+              'durationMs': 2500,
+            }),
+            ...done('m1', ToolDisplayClass.other),
+          ],
+          mode: ToolDisplayMode.responsive,
+        ),
+      );
+      final summary = TranscriptStepsSummary.of(
+        (entries.single as StepsTranscriptDisplayEntry).tools,
+      );
+      expect(
+        [
+          summary.commands,
+          summary.filesRead,
+          summary.filesEdited,
+          summary.searches,
+          summary.pages,
+          summary.otherTools,
+          summary.durationMs,
+        ],
+        [1, 2, 1, 0, 0, 1, 4000],
+      );
     });
   });
 

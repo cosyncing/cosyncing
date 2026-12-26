@@ -410,9 +410,10 @@ String _transcriptRowIdentity(SessionTranscriptDisplayEntry entry) =>
         'message:${_messageIdentity(message)}',
       final ToolTranscriptDisplayEntry tool =>
         'tool:${_toolTranscriptIdentity(tool)}',
-      LookupGroupTranscriptDisplayEntry(:final tools) =>
-        'lookup:'
-            '${tools.map(_toolTranscriptIdentity).join(',')}',
+      // Named by its first call: a run grows at its end while the agent works,
+      // and the line has to stay the same row.
+      StepsTranscriptDisplayEntry(:final tools) =>
+        'steps:${_toolTranscriptIdentity(tools.first)}',
     };
 
 /// Test-only counter proving transcript row presentation work is bounded by
@@ -493,16 +494,20 @@ class _ChatUserItem extends _ChatItem {
 
 /// One content row (model output, thinking, tool, request, error, …).
 class _ChatEntryItem extends _ChatItem {
-  _ChatEntryItem(this.entry)
+  _ChatEntryItem(this.entry, {this.ofOpenSteps = false})
     : identity = _transcriptRowIdentity(entry),
       canonicalMessageKey = stableTranscriptMessageKey(switch (entry) {
         MessageTranscriptDisplayEntry(:final message) => message,
         ToolTranscriptDisplayEntry(:final primaryMessage) => primaryMessage,
-        LookupGroupTranscriptDisplayEntry(:final tools) =>
-          tools.first.primaryMessage,
+        StepsTranscriptDisplayEntry(:final tools) => tools.first.primaryMessage,
       });
 
   final SessionTranscriptDisplayEntry entry;
+
+  /// Whether the row belongs to the open run of steps above it. Its identity
+  /// is the same either way, so a call that is open stays open when the run
+  /// around it folds or grows.
+  final bool ofOpenSteps;
 
   @override
   final String identity;
@@ -512,6 +517,23 @@ class _ChatEntryItem extends _ChatItem {
 
   @override
   final String? canonicalMessageKey;
+
+  /// Every message a line of folded steps stands for; none for other rows.
+  late final Set<String> foldedMessageKeys = switch (entry) {
+    StepsTranscriptDisplayEntry(:final steps) => {
+      for (final step in steps)
+        for (final message in switch (step) {
+          ToolTranscriptDisplayEntry(:final call, :final result) => [
+            ?call,
+            ?result,
+          ],
+          MessageTranscriptDisplayEntry(:final message) => [message],
+          StepsTranscriptDisplayEntry() => const <AgentMessage>[],
+        })
+          ?stableTranscriptMessageKey(message),
+    },
+    _ => const {},
+  };
 }
 
 /// The turn's action + runtime footer.
@@ -577,6 +599,9 @@ final Expando<_ChatUserItem> _chatUserRowCache = Expando<_ChatUserItem>(
 final Expando<_ChatEntryItem> _chatEntryRowCache = Expando<_ChatEntryItem>(
   'transcript entry row',
 );
+final Expando<_ChatEntryItem> _chatOpenStepRowCache = Expando<_ChatEntryItem>(
+  'transcript open step row',
+);
 final Expando<_TurnRowCache> _turnRowCache = Expando<_TurnRowCache>(
   'transcript turn rows',
 );
@@ -606,7 +631,8 @@ bool _elidedEntry(SessionTranscriptDisplayEntry entry) => switch (entry) {
   ToolTranscriptDisplayEntry(:final call, :final result) =>
     (call != null && transcriptRowBodyElided(call)) ||
         (result != null && transcriptRowBodyElided(result)),
-  LookupGroupTranscriptDisplayEntry(:final tools) => tools.any(_elidedEntry),
+  // Built from rows that were already filtered.
+  StepsTranscriptDisplayEntry() => false,
 };
 
 _ChatUserItem _chatUserRow(
@@ -634,6 +660,62 @@ _ChatEntryItem _chatEntryRow(
   work?.derivedRows += 1;
   return _chatEntryRowCache[entry] = _ChatEntryItem(entry);
 }
+
+/// The rows of [items] with every open run of steps followed by its own rows.
+///
+/// Which runs are open is the reader's choice and changes without the messages,
+/// so it stays out of the cached rows.
+List<_ChatItem> _withOpenSteps(
+  List<_ChatItem> items,
+  bool Function(StepsTranscriptDisplayEntry steps) isOpen,
+) {
+  if (!items.any((item) => _openStepsOf(item, isOpen) != null)) return items;
+  return [
+    for (final item in items) ...[
+      item,
+      if (_openStepsOf(item, isOpen) case final steps?)
+        for (final step in steps.steps)
+          _chatOpenStepRowCache[step] ??= _ChatEntryItem(
+            step,
+            ofOpenSteps: true,
+          ),
+    ],
+  ];
+}
+
+StepsTranscriptDisplayEntry? _openStepsOf(
+  _ChatItem item,
+  bool Function(StepsTranscriptDisplayEntry steps) isOpen,
+) {
+  if (item is! _ChatEntryItem) return null;
+  final entry = item.entry;
+  return entry is StepsTranscriptDisplayEntry && isOpen(entry) ? entry : null;
+}
+
+/// Whether [item] is a one-line row, which stands close to another one.
+///
+/// Replies, prompts and open requests are text to read and keep the space the
+/// reader chose around them. [isSettled] says whether a request is over, which
+/// is when its card turns into a row.
+bool _isLineRow(
+  _ChatItem item, {
+  required bool Function(String requestId) isSettled,
+}) =>
+    item is _ChatEntryItem &&
+    switch (item.entry) {
+      ToolTranscriptDisplayEntry() || StepsTranscriptDisplayEntry() => true,
+      MessageTranscriptDisplayEntry(:final message) => switch (message.type) {
+        AgentMessageType.modelOutput || AgentMessageType.userMessage => false,
+        AgentMessageType.permissionRequest ||
+        AgentMessageType.questionRequest => switch (extractRequestIdFromMessage(
+          message,
+        )) {
+          final String id => isSettled(id),
+          null => false,
+        },
+        _ => !message.isUserAttachment,
+      },
+    };
 
 /// Rows for one conversation [turn], cached per turn and display filter.
 ///
@@ -666,10 +748,11 @@ List<_ChatItem> _turnRows(
       items.add(_ChatUserItem(userMessage, attachments: turn.userAttachments));
     }
   }
-  for (final entry in turn.content) {
-    if (reportView ? !_reportVisibleEntry(entry) : _elidedEntry(entry)) {
-      continue;
-    }
+  final visible = [
+    for (final entry in turn.content)
+      if (reportView ? _reportVisibleEntry(entry) : !_elidedEntry(entry)) entry,
+  ];
+  for (final entry in reportView ? visible : foldTranscriptSteps(visible)) {
     items.add(_chatEntryRow(entry, work: work));
   }
   if (turn.hasModelText || turn.runSummary != null) {
@@ -896,6 +979,17 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   final Map<GlobalKey<State<StatefulWidget>>, String> _identityByItemKey = {};
   final Map<String, GlobalKey<State<StatefulWidget>>>
   _itemKeyByStableMessageKey = {};
+
+  /// The rows that stand for a closed run of steps in the current build.
+  final Map<GlobalKey<State<StatefulWidget>>, _ChatEntryItem> _closedSteps = {};
+
+  /// The runs of steps the reader opened, by the calls in them: earlier
+  /// history can join a run at its front, and a failed call can split one.
+  final Set<String> _openStepCalls = {};
+
+  /// The row to hold in place through the next build, when the reader just
+  /// changed what is around it.
+  String? _heldRowIdentity;
 
   /// Currently laid-out row contexts, maintained by each row's
   /// [_TranscriptRowGeometryTracker] on mount/unmount, so one progress
@@ -2471,6 +2565,34 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     return drift;
   }
 
+  bool _stepsOpen(StepsTranscriptDisplayEntry steps) =>
+      _openStepCalls.isNotEmpty &&
+      steps.tools.map(_toolTranscriptIdentity).any(_openStepCalls.contains);
+
+  /// Opens or closes a run of steps where its line is.
+  ///
+  /// The line stays under the reader's finger and its rows go below it.
+  /// Following the end instead would push the line off the top by the height
+  /// of everything it opens.
+  void _toggleSteps(StepsTranscriptDisplayEntry steps) {
+    final calls = steps.tools.map(_toolTranscriptIdentity).toList();
+    _heldRowIdentity = _transcriptRowIdentity(steps);
+    _followTail = false;
+    setState(() {
+      if (_stepsOpen(steps)) {
+        _openStepCalls.removeAll(calls);
+      } else {
+        _openStepCalls.addAll(calls);
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // Still at the end once the run is closed, or when it was short.
+      _onScroll();
+      _showJumpLatest.value = !_followTail;
+    });
+  }
+
   void _jumpToLatest() {
     _cancelPromptNavigation(restoreFollow: false);
     _readingLatched = false;
@@ -2854,9 +2976,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     final oldCenter = _centerIdentity;
     final centerIndex = oldCenter == null ? -1 : identities.indexOf(oldCenter);
     final position = _transcriptPosition();
+    final held = _takeHeldRow(identities);
     final reader = position == null || !position.hasContentDimensions
         ? null
-        : _readerRow(position, survivors: identities.toSet());
+        : held ?? _readerRow(position, survivors: identities.toSet());
     if (position == null || reader == null) {
       if (centerIndex >= 0) return centerIndex;
       // Nothing laid out survives to hold the place: start over.
@@ -2866,7 +2989,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _anchorKey = null;
       return start;
     }
-    if (centerIndex >= 0 &&
+    if (held == null &&
+        centerIndex >= 0 &&
         _runUnchanged(previous, identities, oldCenter!, reader.identity)) {
       return centerIndex;
     }
@@ -2883,6 +3007,17 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     _anchorRebased = position.rebased;
     _anchorStart = null;
     return identities.indexOf(reader.identity);
+  }
+
+  /// Where last frame put the row [_heldRowIdentity] names, once.
+  ({GlobalKey<State<StatefulWidget>> key, String identity, _RowGeometry row})?
+  _takeHeldRow(List<String> identities) {
+    final identity = _heldRowIdentity;
+    _heldRowIdentity = null;
+    if (identity == null || !identities.contains(identity)) return null;
+    final key = _itemKeysByIdentity[identity];
+    final row = key == null ? null : _rowGeometry(key);
+    return row == null ? null : (key: key!, identity: identity, row: row);
   }
 
   /// Whether the rows from [from] to [to] (inclusive) are the same rows, in
@@ -2958,6 +3093,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }
 
   /// The canonical keys of the message rows on screen.
+  ///
+  /// A line of folded steps shows all of its messages, which can span pages:
+  /// releasing one of those pages would change the line and leave a range
+  /// beside it that is loaded again at once.
   Set<String> _visibleMessageKeys() {
     final position = _positionOrNull();
     if (position == null || position.viewportDimension <= 0) return const {};
@@ -2972,7 +3111,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       if (row == null) continue;
       final top = row.top - position.pixels;
       if (top + row.height <= 0 || top >= position.viewportDimension) continue;
-      keys.add(stableKey);
+      keys
+        ..add(stableKey)
+        ..addAll(_closedSteps[entry.key]?.foldedMessageKeys ?? const {});
     }
     return keys;
   }
@@ -3148,7 +3289,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _finishSemanticViewportRestore();
       return;
     }
-    final target = _itemKeyByStableMessageKey[stableKey];
+    final target =
+        _itemKeyByStableMessageKey[stableKey] ?? _closedStepsHolding(stableKey);
     if (target != null) {
       _semanticRestoreItemKey = target;
       _scheduleSemanticViewportRestore();
@@ -3187,6 +3329,15 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       membershipGeneration: generation ?? record.membershipGeneration,
     );
     _scheduleSemanticViewportRestore();
+  }
+
+  /// The line of the closed run that holds the message the reader was on. It
+  /// may have had a row of its own when they left.
+  GlobalKey<State<StatefulWidget>>? _closedStepsHolding(String stableKey) {
+    for (final MapEntry(:key, value: item) in _closedSteps.entries) {
+      if (item.foldedMessageKeys.contains(stableKey)) return key;
+    }
+    return null;
   }
 
   void _scheduleSemanticViewportRestore() {
@@ -3345,10 +3496,13 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
         chatItems.add(_ChatHistoryGapItem(gap));
       }
       chatItems.addAll(
-        _flattenConversationTurns(
-          turns: segment.turns,
-          reportView: widget.reportView,
-          work: rowWork,
+        _withOpenSteps(
+          _flattenConversationTurns(
+            turns: segment.turns,
+            reportView: widget.reportView,
+            work: rowWork,
+          ),
+          _stepsOpen,
         ),
       );
     }
@@ -3367,6 +3521,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
         widget.state.resolvedRequestAttributions;
     final resolvedQuestionAnswers = widget.state.resolvedQuestionAnswers;
     final resolvedRequestIds = resolvedRequestDecisions.keys.toSet();
+    bool isSettledRequest(String requestId) =>
+        resolvedRequestIds.contains(requestId) ||
+        widget.state.withdrawnRequestIds.contains(requestId);
     // Permission/question cards are mutating (not prompt-class), so they ride
     // the broader gate: actionable only when the app owns input (driving or
     // active sync, incl. answer-only). On a read-only Observe session the
@@ -3490,18 +3647,12 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
                     ),
                   ),
                 ),
-              LookupGroupTranscriptDisplayEntry(:final tools) =>
-                _MessageContextRegion(
-                  message: tools.first.primaryMessage,
-                  canFork: widget.isConnected && widget.canFork,
-                  onForkFromMessage: _forkFromMessage,
-                  child: buildLookupGroupRenderer(
-                    scopedContext,
-                    entry,
-                    toolsExpanded: widget.toolsExpanded,
-                    expansionRevision: widget.toolExpansionRevision,
-                  ),
-                ),
+              StepsTranscriptDisplayEntry() => buildStepsRenderer(
+                scopedContext,
+                entry,
+                open: _stepsOpen(entry),
+                onToggle: () => _toggleSteps(entry),
+              ),
             };
           }
 
@@ -3659,6 +3810,15 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             messageIndices: messageIndices,
             canonicalMessageKeys: canonicalMessageKeys,
           );
+          _closedSteps.clear();
+          for (var index = 0; index < chatItems.length; index++) {
+            if (chatItems[index] case final _ChatEntryItem item) {
+              if (item.entry case final StepsTranscriptDisplayEntry steps
+                  when !_stepsOpen(steps)) {
+                _closedSteps[_orderedItemKeys[messageOffset + index]] = item;
+              }
+            }
+          }
           _promptKeys.clear();
           _promptGaps.clear();
           _promptStopIndices.clear();
@@ -3765,14 +3925,30 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             final messageIndex = index - messageOffset;
             if (messageIndex >= 0 && messageIndex < messageCount) {
               final item = chatItems[messageIndex];
-              Widget build() => rowShell(
-                key,
-                Padding(
-                  padding: EdgeInsets.only(bottom: display.messageSpacing),
+              final next = messageIndex + 1 < messageCount
+                  ? chatItems[messageIndex + 1]
+                  : null;
+              final close =
+                  next != null &&
+                  _isLineRow(item, isSettled: isSettledRequest) &&
+                  _isLineRow(next, isSettled: isSettledRequest);
+              final open = _openStepsOf(item, _stepsOpen) != null;
+              Widget build() {
+                final row = Padding(
+                  padding: EdgeInsets.only(
+                    bottom: close ? 0 : display.messageSpacing,
+                  ),
                   child: buildChatItem(item),
-                ),
-              );
-              final signature = _rowSignature(item);
+                );
+                return rowShell(
+                  key,
+                  item is _ChatEntryItem && item.ofOpenSteps
+                      ? _OpenStepIndent(child: row)
+                      : row,
+                );
+              }
+
+              final signature = _rowSignature(item, close: close, open: open);
               if (signature == null) return build();
               final kept = _keptRows[key];
               if (kept != null && kept.signature.matches(signature)) {
@@ -4073,22 +4249,34 @@ final class _RowSignature {
 /// A request, artifact or other dedicated row, a prompt carrying attachments
 /// and a history gap all read per-build state (resolved requests, transfer
 /// phases, paging), so they are always built afresh.
-_RowSignature? _rowSignature(_ChatItem item) => switch (item) {
+_RowSignature? _rowSignature(
+  _ChatItem item, {
+  required bool close,
+  required bool open,
+}) => switch (item) {
   _ChatUserItem(:final message, :final attachments) =>
     attachments.isEmpty ? _RowSignature(0, [message]) : null,
-  _ChatEntryItem(:final entry) => switch (entry) {
+  _ChatEntryItem(:final entry, :final ofOpenSteps) => switch (entry) {
     MessageTranscriptDisplayEntry(:final message) => switch (message.type) {
       AgentMessageType.modelOutput ||
       AgentMessageType.thinking ||
-      AgentMessageType.userMessage => _RowSignature(1, [message]),
+      AgentMessageType.userMessage => _RowSignature(1, [
+        message,
+        close,
+        ofOpenSteps,
+      ]),
       _ => null,
     },
     ToolTranscriptDisplayEntry(:final call, :final result) => _RowSignature(2, [
       call,
       result,
+      close,
+      ofOpenSteps,
     ]),
-    LookupGroupTranscriptDisplayEntry(:final tools) => _RowSignature(3, [
+    StepsTranscriptDisplayEntry(:final tools) => _RowSignature(3, [
       for (final tool in tools) ...[tool.call, tool.result],
+      close,
+      open,
     ]),
   },
   // Everything the footer reads from its turn.
@@ -4101,6 +4289,24 @@ _RowSignature? _rowSignature(_ChatItem item) => switch (item) {
   ]),
   _ChatHistoryGapItem() => null,
 };
+
+/// The line down the left of an open run of steps, under its header's icon.
+class _OpenStepIndent extends StatelessWidget {
+  const _OpenStepIndent({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(left: 12),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(left: BorderSide(color: context.tokens.separator)),
+      ),
+      child: Padding(padding: const EdgeInsets.only(left: 8), child: child),
+    ),
+  );
+}
 
 SessionArtifactActionState _artifactActionStateForMessage(
   SessionDetailState state,

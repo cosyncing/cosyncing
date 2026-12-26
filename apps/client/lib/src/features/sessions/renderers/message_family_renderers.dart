@@ -31,30 +31,16 @@ List<MapEntry<String, Object?>> _modelOutputPayloadRows(
   return const [];
 }
 
-Widget _thinkingMessageRenderer(BuildContext context, AgentMessage message) {
-  final l10n = AppLocalizations.of(context);
-  return _TranscriptBubble(
-    icon: Icons.psychology_outlined,
-    title: l10n.thinking,
-    summary:
-        _firstPayloadValue(
-          message: message,
-          preferredKeys: const ['content', 'thought', 'text', 'status'],
-        ) ??
-        l10n.thinkingStep,
-    payloadRows: _collectPayloadRows(
-      message: message,
-      preferredKeys: const ['content', 'thought', 'text', 'status', 'reason'],
-    ),
-  );
-}
+Widget _thinkingMessageRenderer(BuildContext context, AgentMessage message) =>
+    _ConversationThinkingRow(message: message);
 
 Widget _statusMessageRenderer(BuildContext context, AgentMessage message) {
   final l10n = AppLocalizations.of(context);
-  return _TranscriptMetaLine(
+  return _TranscriptRow(
     key: const Key('transcript-status-line'),
     icon: Icons.info_outline,
-    text:
+    tone: _TranscriptRowTone.quiet,
+    title:
         _firstPayloadValue(
           message: message,
           preferredKeys: const ['status', 'state', 'message'],
@@ -89,18 +75,25 @@ Widget _toolResultMessageRenderer(BuildContext context, AgentMessage message) {
 
 Widget _fsEditMessageRenderer(BuildContext context, AgentMessage message) {
   final l10n = AppLocalizations.of(context);
-  return _TranscriptBubble(
-    icon: Icons.edit_note,
-    title: l10n.filesystemEdit,
-    summary:
-        _firstPayloadValue(
-          message: message,
-          preferredKeys: const ['path', 'name', 'patch', 'status'],
-        ) ??
-        l10n.filesystemEditEvent,
-    payloadRows: _collectPayloadRows(
+  final path = _firstPayloadValue(
+    message: message,
+    preferredKeys: const ['path', 'name'],
+  );
+  return _recordRow(
+    icon: Icons.edit_outlined,
+    title: path == null
+        ? l10n.filesystemEdit
+        : l10n.toolRowEdited(toolPathName(path)),
+    summary: path == null
+        ? _firstPayloadValue(
+                message: message,
+                preferredKeys: const ['patch', 'status'],
+              ) ??
+              l10n.filesystemEditEvent
+        : toolPathFolder(path),
+    fields: _collectPayloadRows(
       message: message,
-      preferredKeys: const ['path', 'name', 'status', 'oldValue', 'newValue'],
+      preferredKeys: const ['path', 'status', 'oldValue', 'newValue'],
     ),
   );
 }
@@ -109,8 +102,15 @@ Widget _fileArtifactMessageRenderer(
   BuildContext context,
   AgentMessage message, {
   Widget? action,
+  VoidCallback? onTap,
+  Widget? status,
 }) {
-  return _TranscriptArtifactRow(message: message, action: action);
+  return _TranscriptArtifactRow(
+    message: message,
+    action: action,
+    onTap: onTap,
+    status: status,
+  );
 }
 
 /// One quiet sentence for each reason the broker lets a held call go.
@@ -159,6 +159,7 @@ Widget _permissionRequestMessageRenderer(
   AgentMessage message, {
   Widget? action,
   bool settled = false,
+  String? outcome,
 }) {
   final l10n = AppLocalizations.of(context);
   // A released prompt is not a request this app can answer. The broker let it
@@ -173,24 +174,26 @@ Widget _permissionRequestMessageRenderer(
       : null;
   final released = releaseSummary != null;
   final preview = released ? null : message.permissionRequestInputPreview;
-  return _TranscriptBoxMessage(
-    plain: true,
-    icon: released ? Icons.gpp_maybe_outlined : Icons.gpp_good_outlined,
+  final icon = released ? Icons.gpp_maybe_outlined : Icons.gpp_good_outlined;
+  final title = released
+      ? l10n.sessionRequestLeftToTerminal
+      : l10n.sessionRequestPermissionTitle;
+  final summary = released
+      ? releaseSummary
+      : preview ??
+            message.permissionRequestTitle ??
+            l10n.sessionRequestPermissionFallback;
+  final card = _TranscriptBoxMessage(
+    icon: icon,
     // The title outlives the prompt: the card stays in the transcript once the
     // terminal has settled it, so it says where the approval went, not that
     // anybody is still waiting on it.
-    title: released
-        ? l10n.sessionRequestLeftToTerminal
-        : l10n.sessionRequestPermissionTitle,
+    title: title,
     // What is being approved comes first. A card that names the tool and
     // nothing else asks for agreement to a command the user cannot see, so the
     // broker sends the command, path or URL and the card leads with it. The
     // session title is the fallback for a broker that had nothing to name.
-    summary: released
-        ? releaseSummary
-        : preview ??
-              message.permissionRequestTitle ??
-              l10n.sessionRequestPermissionFallback,
+    summary: summary,
     payloadRows: _collectPayloadRows(
       message: message,
       preferredKeys: const [
@@ -226,6 +229,15 @@ Widget _permissionRequestMessageRenderer(
       action: action,
     ),
   );
+  return _RequestRow(
+    settled: settled,
+    icon: icon,
+    // How it ended, over what was asked. One left to the terminal closed
+    // there, which says nothing about what was decided.
+    title: released ? title : outcome ?? title,
+    detail: summary,
+    card: card,
+  );
 }
 
 /// The card's detail, or null when it says nothing the preview does not.
@@ -260,7 +272,7 @@ Widget _permissionResolvedMessageRenderer(
     PermissionResolutionDecision.external => l10n.sessionRequestResolved,
     PermissionResolutionDecision.unknown || null => null,
   };
-  return _TranscriptBubble(
+  return _recordRow(
     icon: Icons.gpp_maybe_outlined,
     title: l10n.permissionResolved,
     summary:
@@ -270,7 +282,7 @@ Widget _permissionResolvedMessageRenderer(
           preferredKeys: const ['result', 'status'],
         ) ??
         l10n.permissionResponseApplied,
-    payloadRows: _collectPayloadRows(
+    fields: _collectPayloadRows(
       message: message,
       preferredKeys: const [
         'requestId',
@@ -289,6 +301,7 @@ Widget _questionRequestMessageRenderer(
   AgentMessage message, {
   Widget? action,
   bool settled = false,
+  String? outcome,
 }) {
   final l10n = AppLocalizations.of(context);
   final questions = message.questionRequestQuestions;
@@ -298,8 +311,7 @@ Widget _questionRequestMessageRenderer(
       requestId.startsWith('codex:aq:') &&
       message.raw['blocking'] == false &&
       !message.questionRequestAnswerInTerminal;
-  return _TranscriptBoxMessage(
-    plain: true,
+  final card = _TranscriptBoxMessage(
     icon: Icons.quiz_outlined,
     title: questions.length > 1
         ? l10n.sessionRequestQuestionsTitle
@@ -327,6 +339,15 @@ Widget _questionRequestMessageRenderer(
     payloadAsChips: true,
     detailContent: action,
   );
+  return _RequestRow(
+    settled: settled,
+    icon: Icons.quiz_outlined,
+    title: questions.isEmpty
+        ? l10n.sessionRequestQuestionTitle
+        : questions.first.question,
+    detail: outcome,
+    card: card,
+  );
 }
 
 Widget _questionResolvedMessageRenderer(
@@ -334,7 +355,7 @@ Widget _questionResolvedMessageRenderer(
   AgentMessage message,
 ) {
   final l10n = AppLocalizations.of(context);
-  return _TranscriptBubble(
+  return _recordRow(
     icon: Icons.mark_chat_read_outlined,
     title: l10n.questionResolved,
     summary:
@@ -343,7 +364,7 @@ Widget _questionResolvedMessageRenderer(
           preferredKeys: const ['answer', 'status'],
         ) ??
         l10n.questionResolvedSummary,
-    payloadRows: _collectPayloadRows(
+    fields: _collectPayloadRows(
       message: message,
       preferredKeys: const ['answer', 'status', 'reason'],
     ),
@@ -355,35 +376,26 @@ Widget _terminalOutputMessageRenderer(
   AgentMessage message,
 ) {
   final l10n = AppLocalizations.of(context);
-  final detailsRows = _collectPayloadRows(
-    message: message,
-    preferredKeys: const [
-      'command',
-      'output',
-      'text',
-      'stdout',
-      'stderr',
-      'exitCode',
-    ],
-  );
-  final preface = _firstPayloadValue(
+  final command = _firstPayloadValue(
     message: message,
     preferredKeys: const ['command'],
   );
-  final bodyText = _stringifyPayloadValue(
+  final output = _stringifyPayloadValue(
     _firstPayloadValueRaw(message: message),
   );
-
-  return _TranscriptBubble(
+  return _recordRow(
     icon: Icons.terminal_outlined,
     title: l10n.terminalOutput,
-    summary: preface ?? l10n.terminalOutputSummary,
-    payloadRows: detailsRows,
-    detailContent: bodyText.isEmpty
+    summary: command ?? l10n.terminalOutputSummary,
+    fields: _collectPayloadRows(
+      message: message,
+      preferredKeys: const ['exitCode'],
+    ),
+    content: output.isEmpty
         ? null
         : _MonospaceDetailSection(
             sourceId: message.id ?? message.seq?.toString() ?? 'unknown',
-            text: bodyText,
+            text: output,
           ),
   );
 }
@@ -409,7 +421,7 @@ Widget _noticeMessageRenderer(BuildContext context, AgentMessage message) {
       : isInterruption
       ? l10n.sessionTranscriptInterrupted
       : raw;
-  return _InlineTranscriptNotice(
+  return _TranscriptRow(
     key: Key(
       isInterruption
           ? 'session-transcript-interruption-inline'
@@ -417,10 +429,14 @@ Widget _noticeMessageRenderer(BuildContext context, AgentMessage message) {
           ? 'session-transcript-continuation-inline'
           : 'session-transcript-notice-inline',
     ),
-    text: text,
-    color: isInterruption
-        ? context.tokens.statusError
-        : context.tokens.textSecondary,
+    icon: isInterruption
+        ? Icons.stop_circle_outlined
+        : isContinuation
+        ? Icons.notifications_outlined
+        : Icons.info_outline,
+    title: text,
+    titleLines: null,
+    tone: isInterruption ? _TranscriptRowTone.error : _TranscriptRowTone.quiet,
   );
 }
 
@@ -437,7 +453,7 @@ Widget _metadataUpdateMessageRenderer(
     message: message,
     preferredKeys: const ['value'],
   );
-  return _TranscriptBubble(
+  return _recordRow(
     icon: Icons.badge_outlined,
     title: l10n.metadataUpdate,
     summary: switch ((key, value)) {
@@ -445,7 +461,7 @@ Widget _metadataUpdateMessageRenderer(
       (final key?, null) => l10n.metadataUpdatedKey(key),
       _ => l10n.metadataUpdated,
     },
-    payloadRows: _collectPayloadRows(
+    fields: _collectPayloadRows(
       message: message,
       preferredKeys: const ['key', 'value', 'source', 'updatedAt'],
       maxRows: 8,
@@ -455,20 +471,21 @@ Widget _metadataUpdateMessageRenderer(
 
 Widget _tokenCountMessageRenderer(BuildContext context, AgentMessage message) {
   final l10n = AppLocalizations.of(context);
-  return _TranscriptMetaLine(
+  return _TranscriptRow(
     key: const Key('transcript-token-count-line'),
     icon: Icons.numbers_outlined,
-    text: _formatTokenSummary(l10n, message.raw) ?? l10n.tokenUsageUpdated,
+    tone: _TranscriptRowTone.quiet,
+    title: _formatTokenSummary(l10n, message.raw) ?? l10n.tokenUsageUpdated,
   );
 }
 
 Widget _runSummaryMessageRenderer(BuildContext context, AgentMessage message) {
   final l10n = AppLocalizations.of(context);
-  return _TranscriptBubble(
+  return _recordRow(
     icon: Icons.summarize,
     title: l10n.runSummary,
     summary: _formatRunSummary(l10n, message.raw),
-    payloadRows: _collectPayloadRows(
+    fields: _collectPayloadRows(
       message: message,
       preferredKeys: const [
         'status',
@@ -521,7 +538,7 @@ Widget _eventMessageRenderer(BuildContext context, AgentMessage message) {
     return _ContextInjectionRow(message: message);
   }
   final l10n = AppLocalizations.of(context);
-  return _TranscriptBubble(
+  return _recordRow(
     icon: Icons.event_note_outlined,
     title: l10n.event,
     summary:
@@ -530,7 +547,7 @@ Widget _eventMessageRenderer(BuildContext context, AgentMessage message) {
           preferredKeys: const ['status', 'name', 'event'],
         ) ??
         l10n.sessionEvent,
-    payloadRows: _collectPayloadRows(
+    fields: _collectPayloadRows(
       message: message,
       preferredKeys: const ['status', 'name', 'event', 'message'],
     ),
@@ -539,11 +556,11 @@ Widget _eventMessageRenderer(BuildContext context, AgentMessage message) {
 
 Widget _goalStateMessageRenderer(BuildContext context, AgentMessage message) {
   final l10n = AppLocalizations.of(context);
-  return _TranscriptBubble(
+  return _recordRow(
     icon: Icons.track_changes_outlined,
     title: l10n.goalState,
     summary: _formatGoalState(l10n, message.raw),
-    payloadRows: _collectPayloadRows(
+    fields: _collectPayloadRows(
       message: message,
       preferredKeys: const [
         'title',
@@ -560,16 +577,16 @@ Widget _goalStateMessageRenderer(BuildContext context, AgentMessage message) {
 Widget _taskListMessageRenderer(BuildContext context, AgentMessage message) {
   final l10n = AppLocalizations.of(context);
   final items = _taskItems(message.raw['items']);
-  return _TranscriptBubble(
+  return _recordRow(
     icon: Icons.list_alt_outlined,
     title: l10n.taskListState,
     summary: _formatTaskListSummary(l10n, message.raw, items),
-    payloadRows: _collectPayloadRows(
+    fields: _collectPayloadRows(
       message: message,
       preferredKeys: const ['title', 'status', 'source', 'updatedAt', 'key'],
       maxRows: 8,
     ),
-    detailContent: items.isEmpty
+    content: items.isEmpty
         ? null
         : _TaskListDetailSection(
             items: items,
@@ -583,11 +600,11 @@ Widget _agentActivityMessageRenderer(
 ) {
   final l10n = AppLocalizations.of(context);
   final children = _activityChildren(message.raw['children']);
-  return _TranscriptBubble(
+  return _recordRow(
     icon: Icons.psychology,
     title: l10n.agentActivity,
     summary: _formatAgentActivity(l10n, message.raw),
-    payloadRows: _collectPayloadRows(
+    fields: _collectPayloadRows(
       message: message,
       preferredKeys: const [
         'kind',
@@ -602,7 +619,7 @@ Widget _agentActivityMessageRenderer(
       ],
       maxRows: 10,
     ),
-    detailContent: children.isEmpty
+    content: children.isEmpty
         ? null
         : _ActivityChildrenSection(children: children),
   );
@@ -617,64 +634,64 @@ Widget _historyResetMessageRenderer(
     message: message,
     preferredKeys: const ['notice', 'reason'],
   );
-  final text =
-      message.historyResetSemanticKind == HistoryResetSemanticKind.compaction
-      ? l10n.sessionTranscriptCompactionComplete
-      : raw ?? l10n.sessionTranscriptHistoryReloaded;
-  return _InlineTranscriptNotice(
+  final compacted =
+      message.historyResetSemanticKind == HistoryResetSemanticKind.compaction;
+  return _TranscriptRow(
     key: const Key('session-transcript-history-reset-inline'),
-    text: text,
-    color: context.tokens.textSecondary,
+    icon: compacted ? Icons.compress : Icons.history,
+    title: compacted
+        ? l10n.sessionTranscriptCompactionComplete
+        : raw ?? l10n.sessionTranscriptHistoryReloaded,
+    titleLines: null,
+    tone: _TranscriptRowTone.quiet,
   );
 }
 
-/// Transcript control text without card chrome or an invented icon.
-///
-/// A plain [Text] registers with the transcript-level [SelectionArea].
-/// [SelectableText] would create a nested selection island and stop a range
-/// that begins in an adjacent message.
-class _InlineTranscriptNotice extends StatelessWidget {
-  const _InlineTranscriptNotice({
-    required this.text,
-    required this.color,
-    super.key,
-  });
-
-  final String text;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-    child: Text(
-      text,
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-        color: color,
-        fontWeight: FontWeight.w600,
-      ),
-    ),
-  );
-}
-
+/// An error in its own words. What else the broker knows about it, and the rest
+/// of a long message, open on demand.
 Widget _errorMessageRenderer(BuildContext context, AgentMessage message) {
   final l10n = AppLocalizations.of(context);
-
-  return _TranscriptBoxMessage(
-    icon: Icons.error_outline,
-    title: l10n.errorEvent,
-    isError: true,
-    payloadRows: _collectPayloadRows(
+  final text = _firstPayloadValue(
+    message: message,
+    preferredKeys: const ['message', 'details'],
+  )?.trim();
+  final title = _rowPreview(text);
+  final fields = visibleTranscriptPayloadRows(
+    summary: text ?? '',
+    rows: _collectPayloadRows(
       message: message,
-      preferredKeys: const ['message', 'code', 'details', 'stack'],
+      preferredKeys: const ['code', 'details', 'stack'],
       maxRows: 10,
     ),
-    noDetailText: l10n.errorEventNoDetail,
+  );
+  final hasMore = title != null && (text != title || title.length > 200);
+  return _DisclosureRow(
+    icon: Icons.error_outline,
+    iconLabel: title == null ? null : l10n.errorEvent,
+    title: title ?? l10n.errorEvent,
+    titleLines: 4,
+    detail: title == null && fields.isEmpty ? l10n.errorEventNoDetail : null,
+    tone: _TranscriptRowTone.error,
+    tapKey: const Key('transcript-error-toggle'),
+    body: !hasMore && fields.isEmpty
+        ? null
+        : (context) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (hasMore) ...[
+                _MarkdownBody(source: text!),
+                if (fields.isNotEmpty) const SizedBox(height: 8),
+              ],
+              for (final field in fields) _TranscriptDetailRow(row: field),
+              const _RowFacts(),
+            ],
+          ),
   );
 }
 
 Widget _unknownMessageRenderer(BuildContext context, AgentMessage message) {
   final l10n = AppLocalizations.of(context);
-  return _TranscriptBubble(
+  return _recordRow(
     icon: Icons.help_outline,
     title: l10n.unsupportedMessageType,
     summary:
@@ -683,7 +700,7 @@ Widget _unknownMessageRenderer(BuildContext context, AgentMessage message) {
           preferredKeys: const ['payload'],
         ) ??
         l10n.noSummaryAvailable,
-    payloadRows: _collectPayloadRows(
+    fields: _collectPayloadRows(
       message: message,
       preferredKeys: const ['payload', 'message', 'details'],
       maxRows: 10,

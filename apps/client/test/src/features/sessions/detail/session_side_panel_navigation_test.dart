@@ -337,9 +337,16 @@ void main() {
             matching: find.byType(RichText),
           ),
         );
-        expect(name.size.width, greaterThan(100));
+        expect(
+          name.size.width,
+          moreOrLessEquals(
+            name.getMaxIntrinsicWidth(double.infinity),
+            epsilon: 1,
+          ),
+          reason: 'the whole name is on one line',
+        );
         expect(name.didExceedMaxLines, isFalse);
-        expect(find.text('Sent to you'), findsOneWidget);
+        expect(find.textContaining('Sent to you'), findsOneWidget);
         expect(
           find.byKey(const Key('session-detail-chat-artifact-open-sent-file')),
           findsOneWidget,

@@ -420,89 +420,99 @@ void main() {
       ('en', 'No further detail was provided.'),
       ('zh', '未提供更多细节。'),
     ]) {
-      featureTest('an error box shows its payload, or a localized no-detail '
+      featureTest('an error row shows its message, or a localized no-detail '
           'fallback ($locale)', (f) async {
         final app = await openTranscript(f, [
           row('error', {'code': 'E_WRITE', 'message': 'Write failed'}),
           row('error'),
         ], locale: locale);
-        expect(find.text('code: E_WRITE'), findsOneWidget);
-        expect(find.text('message: Write failed'), findsOneWidget);
+        // The row is the error's own words; the code is there on demand.
+        expect(find.text('Write failed'), findsOneWidget);
+        expect(find.textContaining('E_WRITE'), findsNothing);
+        await app.tapKey('transcript-error-toggle');
+        expect(find.textContaining('E_WRITE'), findsOneWidget);
+        expect(find.text('Write failed'), findsOneWidget);
         expect(find.text(noDetail), findsOneWidget);
         expect(app.visibleText, isNot(contains('RAW-LEAK')));
       });
     }
   });
 
-  featureTest('peer reports collapse and dedupe live replays by native key', (
-    f,
-  ) async {
-    final broker = f.network.add('http://peer.test:7734');
-    final peer = row('event', {
-      'name': kPeerMessageEvent,
-      'payload': {
-        'senderKind': 'agent',
-        'from': 'Review transcript lane',
-        'body': 'The transcript review passed.',
-        'handback': true,
-        'turnId': 'peer-turn',
-        'key': 'peer-delivery',
-      },
-    });
-    final app = await openTranscript(
+  featureTest(
+    'peer reports show their first line and dedupe live replays by native key',
+    (
       f,
-      [userRow('Start review', key: 'peer-user'), peer],
-      broker: broker,
-      viewport: FeatureViewport.phoneTall,
-      deepLink: true,
-    );
-    expect(find.text('Report from Review transcript lane'), findsOneWidget);
-    expect(find.textContaining('The transcript review passed.'), findsNothing);
-    await app.live(broker, peer);
-    expect(find.byKey(const Key('transcript-peer-toggle')), findsOneWidget);
-    await app.tapKey('transcript-peer-toggle');
-    expect(
-      find.textContaining('The transcript review passed.'),
-      findsOneWidget,
-    );
-    await app.tapKey('transcript-peer-toggle');
-    expect(find.byKey(const Key('transcript-peer-body')), findsNothing);
-    await app.live(
-      broker,
-      row('event', {
+    ) async {
+      final broker = f.network.add('http://peer.test:7734');
+      final peer = row('event', {
         'name': kPeerMessageEvent,
         'payload': {
           'senderKind': 'agent',
           'from': 'Review transcript lane',
-          'body': 'The transcript review passed.',
+          'body': 'The transcript review passed.\nNo findings are open.',
           'handback': true,
-          'key': 'another-peer-delivery',
+          'turnId': 'peer-turn',
+          'key': 'peer-delivery',
         },
-      }),
-    );
-    expect(find.byKey(const Key('transcript-peer-toggle')), findsNWidgets(2));
-    await app.live(
-      broker,
-      row('event', {
-        'name': kPeerMessageEvent,
-        'payload': {
-          'senderKind': 'agent',
-          'from': 'Empty report',
-          'body': '',
-          'handback': true,
-          'key': 'empty-report',
-          'turnId': 'empty-report',
-        },
-      }),
-    );
-    expect(find.text('Report from Empty report'), findsOneWidget);
-    expect(find.text('Event'), findsNothing);
-    await app.tester.tap(find.text('Report from Empty report'));
-    await app.settle();
-    expect(find.text('No report content.'), findsOneWidget);
+      });
+      final app = await openTranscript(
+        f,
+        [userRow('Start review', key: 'peer-user'), peer],
+        broker: broker,
+        viewport: FeatureViewport.phoneTall,
+        deepLink: true,
+      );
+      expect(find.text('Report from Review transcript lane'), findsOneWidget);
+      expect(find.text('The transcript review passed.'), findsOneWidget);
+      expect(find.textContaining('No findings are open.'), findsNothing);
+      await app.live(broker, peer);
+      expect(find.byKey(const Key('transcript-peer-toggle')), findsOneWidget);
+      await app.tapKey('transcript-peer-toggle');
+      // The opened report replaces its first line; nothing is said twice.
+      expect(
+        find.textContaining('The transcript review passed.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('No findings are open.'), findsOneWidget);
+      await app.tapKey('transcript-peer-toggle');
+      expect(find.byKey(const Key('transcript-peer-body')), findsNothing);
+      await app.live(
+        broker,
+        row('event', {
+          'name': kPeerMessageEvent,
+          'payload': {
+            'senderKind': 'agent',
+            'from': 'Review transcript lane',
+            'body': 'The transcript review passed.',
+            'handback': true,
+            'key': 'another-peer-delivery',
+          },
+        }),
+      );
+      expect(find.byKey(const Key('transcript-peer-toggle')), findsNWidgets(2));
+      await app.live(
+        broker,
+        row('event', {
+          'name': kPeerMessageEvent,
+          'payload': {
+            'senderKind': 'agent',
+            'from': 'Empty report',
+            'body': '',
+            'handback': true,
+            'key': 'empty-report',
+            'turnId': 'empty-report',
+          },
+        }),
+      );
+      expect(find.text('Report from Empty report'), findsOneWidget);
+      expect(find.text('Event'), findsNothing);
+      await app.tester.tap(find.text('Report from Empty report'));
+      await app.settle();
+      expect(find.text('No report content.'), findsOneWidget);
 
-    expect(app.tester.takeException(), isNull);
-  });
+      expect(app.tester.takeException(), isNull);
+    },
+  );
 
   group('injected context and steering', () {
     featureTest('injected context is collapsed with a human label, opens to '
@@ -572,14 +582,14 @@ void main() {
       expect(app.tester.takeException(), isNull);
     });
 
-    featureTest('a steering row is labelled, collapsed, opens to its message '
+    featureTest('a steering row is labelled, opens to its whole message '
         'and route, and an empty steer is a generic event', (f) async {
       final app = await openTranscript(f, [
         userRow('Deploy it', key: 'u1'),
         row('event', {
           'name': kSteeringMessageEvent,
           'payload': {
-            'text': 'use the staging database',
+            'text': 'use the staging database\nnot production',
             'source': 'cosyncing-claude',
           },
         }),
@@ -589,7 +599,8 @@ void main() {
         }),
       ]);
       expect(find.text('Sent from the app mid-turn'), findsOneWidget);
-      expect(find.textContaining('use the staging database'), findsNothing);
+      expect(find.text('use the staging database'), findsOneWidget);
+      expect(find.textContaining('not production'), findsNothing);
       // The empty steer is not a steering row.
       expect(
         find.byKey(const Key('transcript-steering-toggle')),
@@ -598,6 +609,7 @@ void main() {
       expect(find.text('Event'), findsOneWidget);
       await app.tapKey('transcript-steering-toggle');
       expect(find.textContaining('use the staging database'), findsOneWidget);
+      expect(find.textContaining('not production'), findsOneWidget);
       expect(find.text('cosyncing-claude'), findsOneWidget);
       // Left-aligned chrome, not a bubble on the user's side.
       expect(
@@ -607,7 +619,7 @@ void main() {
         lessThan(app.tester.getTopLeft(find.textContaining('Deploy it')).dx),
       );
       await app.tapKey('transcript-steering-toggle');
-      expect(find.textContaining('use the staging database'), findsNothing);
+      expect(find.textContaining('not production'), findsNothing);
     });
   });
 
@@ -683,7 +695,7 @@ void main() {
       ]);
       expect(find.text('sent.pdf'), findsOneWidget);
       expect(find.text('written.pdf'), findsOneWidget);
-      expect(find.text('Sent to you'), findsOneWidget);
+      expect(find.textContaining('Sent to you'), findsOneWidget);
     });
 
     featureTest("a broker-shortened body states it in the app's own words; an "

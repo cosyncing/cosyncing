@@ -1,6 +1,6 @@
 part of 'session_detail_page.dart';
 
-class _MessageRow extends StatelessWidget {
+class _MessageRow extends ConsumerWidget {
   const _MessageRow({
     required this.message,
     required this.controller,
@@ -58,16 +58,55 @@ class _MessageRow extends StatelessWidget {
   final SessionArtifactActionState artifactActionState;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final artifactDescriptor = SessionArtifactDescriptor.fromMessage(message);
-    final artifactAction =
+    final hasArtifactAction =
         artifactDescriptor != null &&
-            (artifactDescriptor.isDownloadable || artifactDescriptor.isRemoved)
+        (artifactDescriptor.isDownloadable || artifactDescriptor.isRemoved);
+    // The row of a file from the agent opens it, so its action only downloads
+    // and its state gets a line under the row. A file the user sent keeps both
+    // beside it.
+    final isFileRow = !message.isUserAttachment;
+    final artifactAction = hasArtifactAction
         ? _TranscriptArtifactDownloadAction(
             descriptor: artifactDescriptor,
             actionState: artifactActionState,
             hasActiveBrokerClient: hasActiveBrokerClient,
             onDownload: () => controller.downloadArtifact(artifactDescriptor),
+            iconOnly: isFileRow,
+          )
+        : null;
+    final artifactStatus =
+        hasArtifactAction &&
+            isFileRow &&
+            _artifactStatusText(
+              AppLocalizations.of(context),
+              artifactDescriptor,
+              artifactActionState,
+            ).isNotEmpty
+        ? _TranscriptArtifactStatus(
+            descriptor: artifactDescriptor,
+            actionState: artifactActionState,
+          )
+        : null;
+    final fileLinks = SessionFileLinkScope.maybeOf(context);
+    final openArtifact =
+        hasArtifactAction &&
+            isFileRow &&
+            fileLinks != null &&
+            artifactDescriptor.isPreviewCandidate &&
+            _canFetchArtifact(
+              artifactDescriptor,
+              artifactActionState,
+              hasActiveBrokerClient: hasActiveBrokerClient,
+            )
+        ? () => unawaited(
+            openSessionArtifact(
+              context,
+              ref,
+              fileLinks.sessionKey,
+              artifactDescriptor,
+            ),
           )
         : null;
     final requestId = onExtractRequestId(message);
@@ -160,8 +199,20 @@ class _MessageRow extends StatelessWidget {
           context,
           message,
           fileArtifactAction: artifactAction,
+          onFileArtifactTap: openArtifact,
+          fileArtifactStatus: artifactStatus,
           requestAction: requestAction,
           requestSettled: isResolved || isWithdrawn,
+          requestOutcome: requestId == null
+              ? null
+              : _requestOutcomeWords(
+                  AppLocalizations.of(context),
+                  message,
+                  isWithdrawn: isWithdrawn,
+                  decision: resolvedRequestDecisions[requestId],
+                  attribution: resolvedRequestAttributions[requestId],
+                  answers: resolvedQuestionAnswers[requestId],
+                ),
         ),
       ),
     );
@@ -186,12 +237,100 @@ class _MessageRow extends StatelessWidget {
   }
 }
 
+/// How a settled request ended, for its row: the decision on an approval, the
+/// answer to a question, or why there is none.
+String? _requestOutcomeWords(
+  AppLocalizations l10n,
+  AgentMessage message, {
+  required bool isWithdrawn,
+  required String? decision,
+  required ResolvedRequestAttribution? attribution,
+  required List<List<String>>? answers,
+}) {
+  if (isWithdrawn) return l10n.sessionRequestNoLongerWaiting;
+  if (message.type == AgentMessageType.permissionRequest) {
+    return _permissionDecisionWords(l10n, decision) ??
+        l10n.sessionRequestResolved;
+  }
+  final given = [
+    for (final row in answers ?? const <List<String>>[])
+      if (row.isNotEmpty) row.join(', '),
+  ].join(' · ');
+  if (given.isNotEmpty) return given;
+  if (message.questionRequestAnswerInTerminal) {
+    return l10n.sessionRequestSettledInTerminal;
+  }
+  return _questionClosedUnansweredLine(l10n, attribution, answers) ??
+      _requestSettledWhereLine(l10n, attribution);
+}
+
+String? _permissionDecisionWords(AppLocalizations l10n, String? decision) =>
+    switch (decision) {
+      'approve' => l10n.sessionRequestOutcomeApproved,
+      'approve-session' => l10n.sessionRequestOutcomeApprovedSession,
+      'approve-rule' => l10n.sessionRequestOutcomeApprovedRule,
+      'reject' => l10n.sessionRequestOutcomeRejected,
+      _ => null,
+    };
+
+bool _canFetchArtifact(
+  SessionArtifactDescriptor descriptor,
+  SessionArtifactActionState actionState, {
+  required bool hasActiveBrokerClient,
+}) =>
+    !descriptor.isRemoved &&
+    !_artifactActionIsBusy(actionState.phase) &&
+    (descriptor.isInlineDataUrl || hasActiveBrokerClient);
+
+String _artifactStatusText(
+  AppLocalizations l10n,
+  SessionArtifactDescriptor descriptor,
+  SessionArtifactActionState actionState,
+) => descriptor.isRemoved
+    ? l10n.fileRemovedFromServer
+    : _artifactActionLabel(l10n, actionState);
+
+/// How an open or download of a file is going, with the cause of a failure one
+/// long press away.
+class _TranscriptArtifactStatus extends StatelessWidget {
+  const _TranscriptArtifactStatus({
+    required this.descriptor,
+    required this.actionState,
+  });
+
+  final SessionArtifactDescriptor descriptor;
+  final SessionArtifactActionState actionState;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = _artifactStatusText(
+      AppLocalizations.of(context),
+      descriptor,
+      actionState,
+    );
+    final failed = actionState.phase == SessionArtifactActionPhase.error;
+    return ContextualDetails(
+      label: label,
+      detail: failed ? (actionState.detail ?? actionState.message) : null,
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: failed
+              ? context.tokens.statusError
+              : context.tokens.textSecondary,
+        ),
+      ),
+    );
+  }
+}
+
 class _TranscriptArtifactDownloadAction extends ConsumerWidget {
   const _TranscriptArtifactDownloadAction({
     required this.descriptor,
     required this.actionState,
     required this.hasActiveBrokerClient,
     required this.onDownload,
+    this.iconOnly = false,
   });
 
   final SessionArtifactDescriptor descriptor;
@@ -199,22 +338,58 @@ class _TranscriptArtifactDownloadAction extends ConsumerWidget {
   final bool hasActiveBrokerClient;
   final Future<bool> Function() onDownload;
 
+  /// Only the download, as an icon: the row around it opens the file and says
+  /// how it is going.
+  final bool iconOnly;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     if (descriptor.isRemoved) {
-      return Text(
-        l10n.fileRemovedFromServer,
-        style: Theme.of(context).textTheme.bodySmall,
+      return iconOnly
+          ? const SizedBox.shrink()
+          : Text(
+              l10n.fileRemovedFromServer,
+              style: Theme.of(context).textTheme.bodySmall,
+            );
+    }
+    final isBusy = _artifactActionIsBusy(actionState.phase);
+    final canDownload = _canFetchArtifact(
+      descriptor,
+      actionState,
+      hasActiveBrokerClient: hasActiveBrokerClient,
+    );
+    final sourceId = descriptor.actionStateKey;
+    final downloadKey = ValueKey(
+      'session-detail-chat-artifact-download-$sourceId',
+    );
+    final download = canDownload ? () => unawaited(onDownload()) : null;
+    final downloadIcon = isBusy
+        ? const SizedBox.square(
+            dimension: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Icons.download_outlined, size: 16);
+    if (iconOnly) {
+      final extent = _transcriptActionTargetExtent(context);
+      return IconButton(
+        key: downloadKey,
+        tooltip: l10n.download,
+        onPressed: download,
+        // Which file it is, for a reader who cannot see the row beside it.
+        icon: Semantics(
+          label: descriptor.name ?? l10n.sessionArtifactUntitled,
+          child: downloadIcon,
+        ),
+        style: IconButton.styleFrom(
+          foregroundColor: context.tokens.textSecondary,
+          padding: EdgeInsets.zero,
+          minimumSize: Size.square(extent),
+          maximumSize: Size.square(extent),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
       );
     }
-    final theme = Theme.of(context);
-    final tokens = context.tokens;
-    final isBusy = _artifactActionIsBusy(actionState.phase);
-    final canDownload =
-        !isBusy && (descriptor.isInlineDataUrl || hasActiveBrokerClient);
-    final stateLabel = _artifactActionLabel(l10n, actionState);
-    final sourceId = descriptor.actionStateKey;
 
     return Align(
       alignment: AlignmentDirectional.centerStart,
@@ -243,36 +418,19 @@ class _TranscriptArtifactDownloadAction extends ConsumerWidget {
                   label: Text(l10n.openFile),
                 ),
               TextButton.icon(
-                key: ValueKey(
-                  'session-detail-chat-artifact-download-$sourceId',
-                ),
+                key: downloadKey,
                 style: _transcriptActionButtonStyle(context),
-                onPressed: canDownload ? () => unawaited(onDownload()) : null,
-                icon: isBusy
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.download_outlined, size: 14),
+                onPressed: download,
+                icon: downloadIcon,
                 label: Text(l10n.download),
               ),
             ],
           ),
-          if (stateLabel.isNotEmpty) ...[
+          if (_artifactActionLabel(l10n, actionState).isNotEmpty) ...[
             const SizedBox(height: 4),
-            ContextualDetails(
-              label: stateLabel,
-              detail: actionState.phase == SessionArtifactActionPhase.error
-                  ? (actionState.detail ?? actionState.message)
-                  : null,
-              child: Text(
-                stateLabel,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: actionState.phase == SessionArtifactActionPhase.error
-                      ? tokens.statusError
-                      : tokens.textSecondary,
-                ),
-              ),
+            _TranscriptArtifactStatus(
+              descriptor: descriptor,
+              actionState: actionState,
             ),
           ],
         ],
@@ -1069,13 +1227,10 @@ class _PermissionRequestActionsState extends State<_PermissionRequestActions> {
     // waiting placeholder can close when the app answers the real request;
     // 'external' only establishes that it closed, not a decision or decider.
     final resolvedByBroker = widget.isResolved && !widget.isWithdrawn;
-    final decisionLine = switch (widget.resolvedDecision) {
-      'approve' => l10n.sessionRequestOutcomeApproved,
-      'approve-session' => l10n.sessionRequestOutcomeApprovedSession,
-      'approve-rule' => l10n.sessionRequestOutcomeApprovedRule,
-      'reject' => l10n.sessionRequestOutcomeRejected,
-      _ => null,
-    };
+    final decisionLine = _permissionDecisionWords(
+      l10n,
+      widget.resolvedDecision,
+    );
     // A card that explains why the terminal has the prompt is closed by the
     // broker with that same reason attached. It establishes closure, not an
     // approval decision, so keep its outcome neutral.

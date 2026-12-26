@@ -89,9 +89,13 @@ async function startFixture(): Promise<Fixture> {
 }
 
 const transcriptDownload = (page: Page): Locator =>
-  // Wide layouts keep Chat beside Files, so both have a Download action: scope
-  // to the delivered-file card in the transcript.
-  page.getByRole('group', { name: /^report\.txt\s+Sent to you\b/ }).getByRole('button', { name: 'Download', exact: true });
+  // Wide layouts keep Chat beside Files, so both have a Download action. The
+  // one on the delivered file's row names its file.
+  page.getByRole('button', { name: /^Download\s+report\.txt$/ });
+
+/** The transcript row of a delivered file, which opens it. */
+const transcriptFile = (page: Page, name: string): Locator =>
+  page.getByRole('button', { name: new RegExp(`(?:^|\\s)${name.replaceAll('.', '\\.')}\\s+Sent to you\\b`) });
 
 const sessionTab = (page: Page, title: string): Locator => page.locator(`[role="group"][aria-label="${title}"]`);
 
@@ -525,8 +529,7 @@ describe('delivered files in the web client', () => {
       const sent = await f.a.client().post('/pi/bridge/send-file', { id: f.ownerId, path: join(f.workspace, 'picture.png') });
       expect(sent.status).toBe(200);
       await openView(page, 'Chat');
-      await page.getByRole('group', { name: /^picture\.png\s+Sent to you\b/ })
-        .first().getByRole('button', { name: 'Open file', exact: true }).click();
+      await transcriptFile(page, 'picture.png').first().click();
       await page.getByRole('button', { name: 'Fit to view', exact: true }).waitFor();
       await page.getByRole('img', { name: 'picture.png', exact: true }).waitFor();
       await close(4);
@@ -534,8 +537,7 @@ describe('delivered files in the web client', () => {
 
       await page.setViewportSize({ width: 390, height: 844 });
       await openView(page, 'Chat');
-      await page.getByRole('group', { name: /^picture\.png\s+Sent to you\b/ })
-        .first().getByRole('button', { name: 'Open file', exact: true }).click();
+      await transcriptFile(page, 'picture.png').first().click();
       await page.getByRole('img', { name: 'picture.png', exact: true }).waitFor();
       await review('image-phone-dark');
       await close(5);
@@ -561,7 +563,7 @@ describe('delivered files in the web client', () => {
       await openFromRoster(page, f.a.url, 'Artifact peer');
       // The peer's own transcript has loaded; only then can "no file" mean anything.
       await page.getByText('peer session row').first().waitFor();
-      expect(await page.getByRole('button', { name: 'Download', exact: true }).count()).toBe(0);
+      expect(await page.getByRole('button', { name: /^Download\b/ }).count()).toBe(0);
     });
   });
 
@@ -584,7 +586,7 @@ describe('delivered files in the web client', () => {
       await transcriptDownload(page).waitFor();
       await openView(page, 'Files');
       await page.getByRole('group', { name: /^File artifacts \(1\)\s+report\.txt/ }).waitFor();
-      expect(await page.getByRole('group', { name: /^report\.txt\s+Sent to you\b/ }).count()).toBeGreaterThanOrEqual(1);
+      expect(await transcriptFile(page, 'report.txt').count()).toBe(1);
     });
   });
 
@@ -691,7 +693,7 @@ describe('delivered files in the web client', () => {
       await openFromRoster(page, f.b.url, 'Artifact owner');
       await page.getByText('owner session row').first().waitFor();
       expect(await page.locator('[role]').filter({ hasText: 'report.txt' }).count()).toBe(0);
-      expect(await page.getByRole('button', { name: 'Download', exact: true }).count()).toBe(0);
+      expect(await page.getByRole('button', { name: /^Download\b/ }).count()).toBe(0);
     });
   });
 });

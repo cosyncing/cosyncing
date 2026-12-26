@@ -444,10 +444,13 @@ void main() {
 
     featureTest('pages of nothing but tool calls neither hold the reader back '
         'nor show until the tool calls do', (f) async {
-      // Turns of 400 rows: most pages hold only tool calls.
+      // Turns of 400 rows: most pages hold only tool calls. The first reply
+      // fills the screen, since the calls after it are one line.
       final (app, broker) = await openPaging(
         f,
-        row: (index) => commandHeavyRow(index, turn: 400),
+        row: (index) => index == 1
+            ? answerRow('Row 1. ${markedProse(1, 30)}', key: 'm1')
+            : commandHeavyRow(index, turn: 400),
       );
       await app.hideToolCalls();
       for (
@@ -508,7 +511,7 @@ void main() {
         reason: 'the output of the hidden commands is not kept',
       );
       expect(_askedOverAndOver(broker), isEmpty);
-      expect(_toolCards, findsNothing);
+      expect(_toolRows, findsNothing);
 
       final before = app.reading;
       final asked = broker.older.length;
@@ -521,7 +524,7 @@ void main() {
         reason: 'the page being read is asked for again, whole, at once',
       );
       expect(
-        _toolCards,
+        _toolRows,
         findsWidgets,
         reason: 'the commands around the row being read are drawn',
       );
@@ -568,7 +571,7 @@ void main() {
         reason: 'refused in passing, the page being read is asked again',
       );
       app.expectHeld(before, when: 'as the tool calls were shown');
-      expect(_toolCards, findsWidgets);
+      expect(_toolRows, findsWidgets);
       expect(shells(), isEmpty);
 
       await readBackHidden();
@@ -610,12 +613,12 @@ void main() {
   });
 }
 
-/// The tool cards drawn.
-final Finder _toolCards = find.byWidgetPredicate((widget) {
+/// The tool rows drawn, and the lines that stand for several.
+final Finder _toolRows = find.byWidgetPredicate((widget) {
   final key = widget.key;
   return key is ValueKey<String> &&
-      key.value.startsWith('tool-') &&
-      key.value.endsWith('-details');
+      (key.value == 'transcript-steps-toggle' ||
+          (key.value.startsWith('tool-') && key.value.endsWith('-details')));
 });
 
 /// The ranges [broker] was asked for more than twice, with how often.

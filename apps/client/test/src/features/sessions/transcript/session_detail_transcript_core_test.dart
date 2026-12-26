@@ -266,7 +266,8 @@ void main() {
           .onTap!();
       await tester.pumpAndSettle();
 
-      expect(find.text('query: docs', findRichText: true), findsOneWidget);
+      expect(find.text('Query'), findsOneWidget);
+      expect(find.text('docs'), findsWidgets);
     });
 
     testWidgets('renders terminal output with monospace detail text', (
@@ -938,7 +939,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('tool-detail-args')), findsNothing);
+      expect(find.byKey(const Key('tool-fallback-input')), findsNothing);
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('tool-tool-1-details')),
         180,
@@ -952,13 +953,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('tool-tool-1-details')));
       await tester.pumpAndSettle();
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('tool-tool-1-details')),
-          matching: find.byIcon(Icons.expand_less),
-        ),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('tool-fallback-input')), findsOneWidget);
 
       await toggleSessionDetailViewOption(tester, 'report');
       final toolRow = find.byKey(
@@ -979,7 +974,7 @@ void main() {
         const Key('session-detail-chat-artifact-download-report-file'),
       );
       expect(download, findsOneWidget);
-      expect(tester.widget<TextButton>(download).onPressed, isNotNull);
+      expect(tester.widget<IconButton>(download).onPressed, isNotNull);
       expect(find.text('report.zip'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('session-message-context-thinking-1')),

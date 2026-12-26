@@ -33,8 +33,7 @@ void main() {
 
       expect(find.byKey(const Key('tool-command-section')), findsNothing);
       expect(find.text('secret-looking body'), findsNothing);
-      // The collapsed row still carries its constant-cost summary + chips.
-      expect(find.byKey(const Key('tool-command-state-chip')), findsOneWidget);
+      expect(find.text('echo hi'), findsOneWidget);
     });
 
     testWidgets('renders in both brightnesses and both locales', (
@@ -50,15 +49,17 @@ void main() {
             'semantic': {
               'kind': 'command',
               'command': 'ls',
-              'state': 'completed',
+              'state': 'failed',
               'stdout': {'text': 'ok'},
+              'stderr': {'text': 'not ok'},
             },
           }),
           expanded: true,
           brightness: brightness,
         );
-        expect(find.text('completed'), findsOneWidget);
+        expect(find.text('Failed'), findsOneWidget);
         expect(find.text('stdout'), findsOneWidget);
+        expect(find.text('stderr'), findsOneWidget);
       }
 
       await _pumpTool(
@@ -77,8 +78,9 @@ void main() {
         expanded: true,
         locale: const Locale('zh'),
       );
-      expect(find.text('已失败'), findsOneWidget);
-      expect(find.text('标准输出'), findsOneWidget);
+      expect(find.text('失败'), findsOneWidget);
+      // One stream needs no name of its own.
+      expect(find.text('输出'), findsOneWidget);
     });
   });
 
@@ -129,10 +131,8 @@ void main() {
         }),
       );
 
-      expect(
-        find.text('TODO · in lib/ · 12 matches in 3 files'),
-        findsOneWidget,
-      );
+      expect(find.text('Search for "TODO"'), findsOneWidget);
+      expect(find.text('lib/ · 12 matches in 3 files'), findsOneWidget);
     });
   });
 

@@ -74,6 +74,41 @@ stored per broker source and session; source/rendered scroll positions remain
 local to the running app. Supported documents default to Rendered; source-line
 links select Source. The wide split layout is unchanged.
 
+### Rows between messages
+
+Everything between a prompt and a reply is drawn as one kind of row: an icon for
+its kind, a title in plain words, one clipped gray line under it, and at the end
+only a fact worth a glance (Running, Failed, lines changed, or a duration of
+three seconds or more). Tapping a row opens the rest below it. Tool calls,
+thinking, delivered files, errors, notices, events and settled requests all use
+it. Prompts and replies are text to read, and a request still waiting for an
+answer keeps its card, because it has controls.
+
+The title says what was done, not which tool did it:
+
+- A command shows the agent's own description of it over the command. Without a
+  description the command is the title, without a leading `cd`.
+- File reads, edits, searches and web pages are worded by the app in the reader's
+  language, from the typed semantic or the call's arguments.
+- Any other tool shows its name and main argument over the server it belongs to.
+  An opened call lists what was asked, and draws the answer by its shape: a list
+  of records as a table, JSON in color, long text formatted.
+- A tool call of the display class `script` (Codex `exec`) only runs other calls,
+  which sit between its call and its result. Its row is left out when one of them
+  has a row, unless the script failed.
+
+Two or more finished calls in a row fold into one line that counts them, such as
+"Ran 2 commands, read 1 file", with the thinking between them. Opening the line
+puts the same rows under it. A failed or stopped call, a message to another
+session and the call still running at the end of a turn always keep their own
+row. Folding is display policy over a turn whose history pages were already
+joined, so a page boundary never splits a line. A closed line on screen counts
+as showing all of its messages: the history window keeps their pages, as it does
+for any row the reader can see.
+
+A settled request is a row that says how it ended, and opens to its card. A
+delivered file opens from its row, with Download beside it.
+
 ## Interactive HTML previews
 
 Complete self-contained HTML opens in Rendered by default; remembered Source

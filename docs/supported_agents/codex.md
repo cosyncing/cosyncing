@@ -63,6 +63,10 @@ session shows it as **Message from** the sender, by the sender's Codex name. In
 the sending session the tool row has the message icon and reads **Message to**
 the recipient.
 
+Messages between a Codex agent and its subagents read the same way. Codex
+encrypts their text in its records, so the opened row shows only that it was
+encrypted.
+
 ## Session control boundaries
 
 Codex permits one active writer for a thread. Codex Desktop uses its own

@@ -19,6 +19,20 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- What an agent does between two messages takes far less room. Two or more
+  finished calls in a row are one line, such as "Ran 2 commands, read 1 file",
+  which opens to show each of them. A failed call is never folded away.
+- Tool calls read in plain words. A command shows the agent's description of it,
+  file reads, edits, searches and web pages say what they were about, and other
+  tools show their main argument. "completed", "exit 0" and repeated folders are
+  gone; failures and long run times stay. Opening a call lists what was asked,
+  and shows a list of results as a table.
+- Errors, delivered files, notices, thinking, and answered approvals and
+  questions use the same row as tool calls instead of boxes of their own. An
+  answered request shows the outcome and opens to its card. Tap a delivered file
+  to open it.
+- A Codex script that only runs other tools has no row of its own when those
+  tools have one. It needs both the broker and the app from this release.
 - A message one Codex session sends to another reads as one. The receiving
   session shows "Message from" and the sender's name, like messages between
   Claude sessions, instead of a tool result with the raw envelope. The sending

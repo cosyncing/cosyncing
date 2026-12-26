@@ -160,7 +160,7 @@ try {
   await drivers[0]!.sendFile(join(cwd, 'picture.png'));
   await claim('delivered image opens', async () => {
     await view('Chat');
-    await page.getByRole('group', { name: /^picture\.png\s+Sent to you\b/ }).first().getByRole('button', { name: 'Open file', exact: true }).click();
+    await page.getByRole('button', { name: /(?:^|\s)picture\.png\s+Sent to you\b/ }).first().click();
     await page.getByRole('img', { name: 'picture.png', exact: true }).waitFor(); await screenshot('desktop-delivered-image');
   });
   await claim('hidden session releases media', async () => {
