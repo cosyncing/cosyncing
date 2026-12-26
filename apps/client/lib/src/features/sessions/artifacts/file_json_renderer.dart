@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_source_body.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
-import 'package:flutter/widgets.dart';
 
 /// Registry id of the renderer for JSON written on one line.
 const String compactJsonFileRendererId = 'json';
