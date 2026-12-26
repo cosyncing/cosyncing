@@ -852,7 +852,6 @@ final class _SemanticViewportCapture {
 
 class _TranscriptSurface extends ConsumerStatefulWidget {
   const _TranscriptSurface({
-    super.key,
     required this.state,
     required this.composerTapGroup,
     required this.controller,
@@ -866,6 +865,7 @@ class _TranscriptSurface extends ConsumerStatefulWidget {
     required this.toolExpansionRevision,
     required this.bootstrapRetrying,
     required this.onRetryBootstrap,
+    super.key,
   });
 
   final SessionDetailState state;

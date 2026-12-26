@@ -190,7 +190,7 @@ class _SessionSearchDialogState extends ConsumerState<_SessionSearchDialog> {
     if (state.source != widget.source ||
         state.transcriptResetGeneration != widget.generation) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        if (mounted && (ModalRoute.isCurrentOf(context) ?? false)) {
           Navigator.of(context).pop();
         }
       });
