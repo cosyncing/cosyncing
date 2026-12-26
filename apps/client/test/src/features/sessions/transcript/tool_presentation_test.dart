@@ -698,7 +698,7 @@ void main() {
         result: _result({
           'semantic': {
             'kind': 'file-read',
-            'path': '/work/app/lib/src/main.dart',
+            'path': '/srv/team/work/app/lib/src/main.dart',
             'preview': 'void main() {}',
           },
         }),
