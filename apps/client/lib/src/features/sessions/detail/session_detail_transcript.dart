@@ -900,6 +900,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   late final FocusNode _historyShortcutFocusNode;
   final _TranscriptSelectionRegistry _selectionRegistry =
       _TranscriptSelectionRegistry();
+
+  /// What is selected, as Markdown and as it is drawn.
+  String? _selectedMarkdown;
   String? _selectedTranscriptText;
   SessionFileReference? _pointerSelectedFile;
   Offset? _fileSelectionPointerOrigin;
@@ -2712,7 +2715,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }
 
   void _onTranscriptSelectionChanged(SelectedContent? content) {
-    _selectedTranscriptText = content?.plainText;
+    _selectedMarkdown = content?.plainText;
+    _selectedTranscriptText = content == null
+        ? null
+        : _fileSelectionDelegate.drawnText;
   }
 
   void _focusHistoryAfterCompletedTap() {
@@ -2862,7 +2868,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
         if (SessionQuoteScope.menuItem(
               this.context,
               selection,
-              _selectedTranscriptText,
+              _selectedMarkdown,
             )
             case final quote?)
           quote,

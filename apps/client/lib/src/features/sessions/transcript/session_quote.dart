@@ -108,6 +108,45 @@ class _QuotableSelectionAreaState extends State<QuotableSelectionArea> {
   );
 }
 
+/// Selected text that was drawn from Markdown.
+///
+/// [plainText], the text Flutter copies, is the Markdown.
+class SelectedMarkdown extends SelectedContent {
+  /// Creates the selected part of a Markdown text.
+  const SelectedMarkdown({
+    required this.drawn,
+    required String alone,
+    required this.joined,
+    this.place,
+  }) : super(plainText: alone);
+
+  /// Text that reads the same in every form.
+  const SelectedMarkdown.plain(String text)
+    : drawn = text,
+      joined = text,
+      place = null,
+      super(plainText: text);
+
+  /// The text as it is on screen.
+  final String drawn;
+
+  /// The Markdown for a selection that goes on outside this part. It can have
+  /// marks that [plainText] leaves out, such as the fence around code.
+  final String joined;
+
+  /// The block this comes from, for the text between it and the next one.
+  final SelectedMarkdownPlace? place;
+}
+
+/// Where a selected block was written: from `start` to `end` of `source`, the
+/// text that `owner` draws.
+typedef SelectedMarkdownPlace = ({
+  Object owner,
+  String source,
+  int start,
+  int end,
+});
+
 /// Joins the selected pieces under it the way they are laid out, so that text
 /// copied or quoted from several paragraphs keeps its line breaks.
 ///
@@ -120,18 +159,24 @@ class LaidOutSelectionDelegate extends StaticSelectionContainerDelegate {
   static const double _columnGap = 8;
 
   @override
-  SelectedContent? getSelectedContent() {
-    final pieces = <({String text, Matrix4 place, List<Rect> lines})>[];
+  SelectedContent? getSelectedContent() => joinSelected();
+
+  /// The selected pieces as one text, or null when nothing is selected.
+  @protected
+  SelectedMarkdown? joinSelected() {
+    final pieces =
+        <({SelectedMarkdown content, Matrix4 place, List<Rect> lines})>[];
     for (final selectable in selectables) {
-      final text = selectable.getSelectedContent()?.plainText ?? '';
-      if (text.isEmpty) continue;
+      final content = _read(selectable.getSelectedContent());
+      if (content == null) continue;
       pieces.add((
-        text: text,
+        content: content,
         place: selectable.getTransformTo(null),
         lines: selectable.boundingBoxes,
       ));
     }
     if (pieces.isEmpty) return null;
+    if (pieces.length == 1) return pieces.single.content;
 
     // A link splits its paragraph into pieces that share one place, with the
     // link's own piece between them. All of that is one run of text.
@@ -139,23 +184,32 @@ class LaidOutSelectionDelegate extends StaticSelectionContainerDelegate {
       for (final (index, piece) in pieces.indexed) piece.place: index,
     };
     var runEnd = 0;
-    final joined = StringBuffer(pieces.first.text);
+    final drawn = StringBuffer(pieces.first.content.drawn);
+    final joined = StringBuffer(pieces.first.content.joined);
     for (var i = 1; i < pieces.length; i++) {
       final (a, b) = (pieces[i - 1], pieces[i]);
       runEnd = math.max(runEnd, lastAt[a.place]!);
       if (runEnd < i) {
+        final between = _between(
+          a.content.drawn,
+          MatrixUtils.transformRect(a.place, a.lines.last),
+          b.content.drawn,
+          MatrixUtils.transformRect(b.place, b.lines.first),
+        );
+        drawn.write(between);
         joined.write(
-          _between(
-            a.text,
-            MatrixUtils.transformRect(a.place, a.lines.last),
-            b.text,
-            MatrixUtils.transformRect(b.place, b.lines.first),
-          ),
+          _written(a.content.place, b.content.place) ?? between,
         );
       }
-      joined.write(b.text);
+      drawn.write(b.content.drawn);
+      joined.write(b.content.joined);
     }
-    return SelectedContent(plainText: joined.toString());
+    final markdown = joined.toString();
+    return SelectedMarkdown(
+      drawn: drawn.toString(),
+      alone: markdown,
+      joined: markdown,
+    );
   }
 
   static String _between(String a, Rect end, String b, Rect start) {
@@ -167,6 +221,38 @@ class LaidOutSelectionDelegate extends StaticSelectionContainerDelegate {
     // Only a link that ends its paragraph follows a space here: it wrapped.
     return spaced ? '' : '\n';
   }
+
+  /// What the source has between two blocks of one text: its own blank lines,
+  /// and a divider, which cannot be selected.
+  static String? _written(SelectedMarkdownPlace? a, SelectedMarkdownPlace? b) =>
+      a != null &&
+          b != null &&
+          identical(a.owner, b.owner) &&
+          a.end <= b.start &&
+          b.start <= b.source.length
+      ? b.source.substring(a.end, b.start)
+      : null;
+
+  /// [content] in its three forms, or null when nothing is selected.
+  static SelectedMarkdown? _read(SelectedContent? content) {
+    if (content is SelectedMarkdown) return content;
+    final messages = [
+      for (final message in (content?.plainText ?? '').split(_messageEdge))
+        if (message.isNotEmpty) message.split(_formEdge),
+    ];
+    if (messages.isEmpty) return null;
+    if (messages.length == 1) return _fromForms(messages.single);
+    final joined = messages.map((forms) => forms.last).join('\n\n');
+    return SelectedMarkdown(
+      drawn: messages.map((forms) => forms.first).join('\n\n'),
+      alone: joined,
+      joined: joined,
+    );
+  }
+
+  static SelectedMarkdown _fromForms(List<String> forms) => forms.length == 3
+      ? SelectedMarkdown(drawn: forms[0], alone: forms[1], joined: forms[2])
+      : SelectedMarkdown.plain(forms.join());
 }
 
 /// Marks where a message's text starts and ends, up to the
@@ -174,31 +260,72 @@ class LaidOutSelectionDelegate extends StaticSelectionContainerDelegate {
 /// view between the two joins its rows with nothing and takes no other way.
 const String _messageEdge = '\u2029';
 
+/// Separates the forms of one message, on the same way: a character that text
+/// never has.
+const String _formEdge = '\uFDD0';
+
 /// The selected text of one message row.
 class MessageSelectionDelegate extends LaidOutSelectionDelegate {
+  static final RegExp _edges = RegExp('[$_messageEdge$_formEdge]');
+
   @override
   SelectedContent? getSelectedContent() {
-    final text = super.getSelectedContent()?.plainText;
-    return text == null
-        ? null
-        : SelectedContent(plainText: '$_messageEdge$text$_messageEdge');
+    final content = joinSelected();
+    if (content == null) return null;
+    final forms = {content.drawn, content.plainText, content.joined}.length == 1
+        ? [content.drawn]
+        : [content.drawn, content.plainText, content.joined];
+    final text = forms
+        .map((form) => form.replaceAll(_edges, '\n'))
+        .join(_formEdge);
+    return SelectedContent(plainText: '$_messageEdge$text$_messageEdge');
   }
 }
 
 /// The selected text of a whole transcript, a blank line between messages.
 class TranscriptSelectionDelegate extends LaidOutSelectionDelegate {
-  static final RegExp _edges = RegExp('^$_messageEdge+|$_messageEdge+\$');
-  static final RegExp _joints = RegExp('$_messageEdge+');
+  /// The selected text as it is on screen, as of the last time it was read.
+  String? get drawnText => _drawnText;
+  String? _drawnText;
 
   @override
   SelectedContent? getSelectedContent() {
-    final text = super
-        .getSelectedContent()
-        ?.plainText
-        .replaceAll(_edges, '')
-        .replaceAll(_joints, '\n\n');
-    return text == null || text.isEmpty
-        ? null
-        : SelectedContent(plainText: text);
+    final content = joinSelected();
+    _drawnText = content?.drawn;
+    return content;
   }
+}
+
+/// Joins what is selected under [child] like a transcript does, for a list
+/// that is not one.
+class JoinedSelection extends StatefulWidget {
+  /// Around the whole list.
+  const JoinedSelection.list({required this.child, super.key})
+    : _delegate = TranscriptSelectionDelegate.new;
+
+  /// Around one row of the list.
+  const JoinedSelection.row({required this.child, super.key})
+    : _delegate = MessageSelectionDelegate.new;
+
+  /// What can be selected.
+  final Widget child;
+
+  final LaidOutSelectionDelegate Function() _delegate;
+
+  @override
+  State<JoinedSelection> createState() => _JoinedSelectionState();
+}
+
+class _JoinedSelectionState extends State<JoinedSelection> {
+  late final LaidOutSelectionDelegate _delegate = widget._delegate();
+
+  @override
+  void dispose() {
+    _delegate.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      SelectionContainer(delegate: _delegate, child: widget.child);
 }
