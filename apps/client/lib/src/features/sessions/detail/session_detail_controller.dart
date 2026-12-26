@@ -2839,7 +2839,21 @@ class SessionDetailController
   Future<PromptNavigationResult> findPreviousPrompt(
     String cursor, {
     String? sourceCursor,
-  }) => _findPreviousPrompt(cursor, sourceCursor: sourceCursor);
+  }) => _searchHistory(cursor, sourceCursor: sourceCursor);
+
+  /// Uses the same bounded history reader as Previous prompt, but a text
+  /// search never consumes or produces proof that a range has no prompts.
+  Future<PromptNavigationResult> findEarlierMessage(
+    String cursor, {
+    required bool Function(AgentMessage) matches,
+    required ToolDisplayMode displayMode,
+    String? sourceCursor,
+  }) => _searchHistory(
+    cursor,
+    matches: matches,
+    displayMode: displayMode,
+    sourceCursor: sourceCursor,
+  );
 
   /// Invalidates navigation without canceling an unrelated physical request.
   void cancelPromptNavigation() => _cancelPromptNavigation();

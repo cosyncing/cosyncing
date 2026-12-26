@@ -1,5 +1,17 @@
 part of 'message_renderer_registry.dart';
 
+/// Markdown shown in a prompt or reply. Find in session searches this same
+/// text, never an entire wire payload or a tool's hidden output.
+String? conversationMessageText(AgentMessage message) => switch (message.type) {
+  AgentMessageType.userMessage => _firstPayloadValue(
+    message: message,
+    preferredKeys: const ['content', 'text', 'message'],
+  ),
+  AgentMessageType.modelOutput =>
+    message.modelOutputText ?? message.modelOutputDelta,
+  _ => null,
+};
+
 /// Right-aligned user bubble for a conversation turn.
 ///
 /// Authorship is carried by alignment and surface colour alone — no person icon
@@ -25,12 +37,7 @@ class _ConversationUserBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final queued = message.userMessageQueued;
-    final text =
-        _firstPayloadValue(
-          message: message,
-          preferredKeys: const ['content', 'text', 'message'],
-        ) ??
-        '';
+    final text = conversationMessageText(message) ?? '';
     final hasBody = text.trim().isNotEmpty || attachments.isEmpty;
     return Align(
       alignment: Alignment.centerRight,
@@ -275,9 +282,7 @@ class _ConversationModelOutput extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final text =
-        message.modelOutputText ??
-        message.modelOutputDelta ??
-        l10n.sessionTurnModelOutputFallback;
+        conversationMessageText(message) ?? l10n.sessionTurnModelOutputFallback;
     return Align(
       alignment: Alignment.centerLeft,
       child: message.bodyTruncated

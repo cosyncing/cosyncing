@@ -852,6 +852,7 @@ final class _SemanticViewportCapture {
 
 class _TranscriptSurface extends ConsumerStatefulWidget {
   const _TranscriptSurface({
+    super.key,
     required this.state,
     required this.composerTapGroup,
     required this.controller,
@@ -1364,16 +1365,17 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     }
   }
 
-  void _landOnPrompt(GlobalKey<State<StatefulWidget>> key) {
+  void _landOnMessage(
+    GlobalKey<State<StatefulWidget>> key,
+    String announcement,
+  ) {
     _pendingPromptIdentity = _identityByItemKey[key];
     _pendingPromptMessageKey = _messageStableKeyByItemKey[key];
     _readingLatched = true;
     _followTail = false;
     _showJumpLatest.value = true;
     _anchorKey = null;
-    _announcePromptNavigation(
-      AppLocalizations.of(context).sessionHistoryPreviousPrompt,
-    );
+    _announcePromptNavigation(announcement);
     setState(() {});
   }
 
@@ -1417,7 +1419,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       return;
     }
     if (resumeCursor == null && target?.key != null) {
-      _landOnPrompt(target!.key!);
+      _landOnMessage(
+        target!.key!,
+        AppLocalizations.of(context).sessionHistoryPreviousPrompt,
+      );
       return;
     }
     final cursor = resumeCursor ?? target?.cursor;

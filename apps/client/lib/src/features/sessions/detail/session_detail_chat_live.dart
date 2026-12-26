@@ -24,6 +24,7 @@ class _ChatPanel extends ConsumerWidget {
     required this.promptController,
     required this.promptFocusNode,
     required this.transcriptFocusNode,
+    required this.transcriptKey,
     required this.stagedAttachments,
     required this.archivedLiveState,
     required this.onArchiveLiveState,
@@ -78,6 +79,7 @@ class _ChatPanel extends ConsumerWidget {
   final TextEditingController promptController;
   final FocusNode promptFocusNode;
   final FocusNode transcriptFocusNode;
+  final GlobalKey<_TranscriptSurfaceState> transcriptKey;
   final List<SessionStagedAttachment> stagedAttachments;
   final Map<String, String> archivedLiveState;
   final ValueChanged<List<_LiveStateItem>> onArchiveLiveState;
@@ -220,6 +222,7 @@ class _ChatPanel extends ConsumerWidget {
     final transcript = Theme(
       data: _transcriptTheme.of(Theme.of(context), display.fontSize),
       child: _TranscriptSurface(
+        key: transcriptKey,
         state: state,
         composerTapGroup: promptFocusNode,
         controller: controller,

@@ -28,6 +28,105 @@ List<Map<String, Object?>> messages(int count) => [
 ];
 
 void main() {
+  group('find in session', () {
+    final input = find.byKey(const Key('session-find-input'));
+    final first = find.byKey(const Key('session-find-result-0'));
+    final second = find.byKey(const Key('session-find-result-1'));
+    final older = find.byKey(const Key('session-find-older'));
+
+    featureTest('literal search finds prompts and replies without paging', (
+      f,
+    ) async {
+      final (app, broker) = await openPaging(
+        f,
+        total: 300,
+        row: (index) => switch (index) {
+          215 => userRow('Row 215. Find tag.[x]', key: 'u215'),
+          236 => answerRow('Row 236. Found TAG.[X]', key: 'm236'),
+          240 => answerRow('Row 240. tag-x', key: 'm240'),
+          245 => toolResultRow('c245', extra: {'output': 'tag.[x]'}),
+          _ => answerRow('Row $index. Output', key: 'm$index'),
+        },
+      );
+      await app.enterText(
+        find.byKey(const Key('session-detail-prompt-input')),
+        'Unsent draft',
+      );
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-find');
+      await app.enterText(input, 'tag.[x]');
+      await app.waitFor(second);
+      expect(
+        find.descendant(of: first, matching: find.text('Agent')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: second, matching: find.text('You')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('session-find-result-2')), findsNothing);
+      expect(broker.requests, isEmpty);
+      await app.tap(second);
+      expect(app.reading.index, 215);
+      expect(app.visibleText, contains('Unsent draft'));
+      expect(input, findsNothing);
+    });
+
+    featureTest('search older skips nonmatching pages and opens the reply', (
+      f,
+    ) async {
+      final (app, broker) = await openPaging(
+        f,
+        viewport: FeatureViewport.phone,
+        total: 300,
+        row: (index) => index == 41
+            ? answerRow('Row 41. 找到了关键词', key: 'm41')
+            : answerRow('Row $index. Continued output.', key: 'm$index'),
+      );
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-find');
+      await app.enterText(input, '关键词');
+      await app.waitFor(older);
+      expect(broker.requests, isEmpty);
+      await app.tap(older);
+      await app.waitFor(first);
+      expect(broker.older.map((request) => request.cursor), ['b200', 'b100']);
+      expect(older, findsNothing);
+      await app.tap(first);
+      expect(app.reading.index, 41);
+    });
+
+    featureTest('editing cancels a held search and a miss preserves Up', (
+      f,
+    ) async {
+      final (app, broker) = await openPaging(
+        f,
+        total: 200,
+        row: (index) => index == 40
+            ? userRow('Row 40. Old phrase', key: 'u40')
+            : answerRow('Row $index. Continued output.', key: 'm$index'),
+      );
+      broker.holding = true;
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-find');
+      await app.enterText(input, 'old phrase');
+      await app.waitFor(older);
+      await app.tap(older);
+      expect(broker.hasHeld, isTrue);
+      await app.enterText(input, 'absent phrase');
+      broker
+        ..holding = false
+        ..release();
+      await app.waitFor(older);
+      expect(first, findsNothing);
+      await app.tap(older);
+      await app.waitFor(find.text('No matching messages.'));
+      await app.tapKey('session-find-close');
+      await app.tapKey('session-history-previous-prompt');
+      expect(app.reading.index, 40);
+    });
+  });
+
   group('prompt scroll shortcuts', () {
     for (final hasPrompt in [true, false]) {
       final outcome = hasPrompt

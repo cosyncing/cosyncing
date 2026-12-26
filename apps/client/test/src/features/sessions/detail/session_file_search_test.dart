@@ -403,7 +403,7 @@ void main() {
       await tester.pumpWidget(_subject(client));
       await tester.pumpAndSettle();
       await _openMention(tester, 'notes.md');
-      expect(find.textContaining('Search reached its limit'), findsOneWidget);
+      expect(find.textContaining('File search stopped early'), findsOneWidget);
       expect(client.fsReadPaths, isEmpty);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();

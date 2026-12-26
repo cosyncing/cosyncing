@@ -151,6 +151,7 @@ part 'session_detail_file_search.dart';
 part 'session_detail_files_terminal.dart';
 part 'session_detail_live_cards.dart';
 part 'session_detail_message_actions.dart';
+part 'session_detail_message_search.dart';
 part 'session_detail_model_label.dart';
 part 'session_detail_slash_palette.dart';
 part 'session_detail_transcript.dart';
@@ -229,6 +230,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   late final TextEditingController _promptController;
   late final TextEditingController _commandArgsController;
   late final FocusNode _promptFocusNode;
+  final _transcriptKey = GlobalKey<_TranscriptSurfaceState>();
   final _transcriptFocusNode = FocusNode(
     debugLabel: 'session-detail-transcript',
     canRequestFocus: false,
@@ -2850,6 +2852,14 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                       terminalFresh: _terminalFresh,
                       backgroundCommandCount: backgroundCommandCount,
                       onSelectView: _selectView,
+                      onFind:
+                          !readingFile &&
+                              effectiveView == _SessionDetailView.chat &&
+                              !_bootstrapBlocksChat(state)
+                          ? () => unawaited(
+                              _transcriptKey.currentState?._findInSession(_key),
+                            )
+                          : null,
                       toolVisibility: toolOverride == null
                           ? ToolVisibility.inherit
                           : toolOverride
@@ -2971,6 +2981,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                                 promptController: _promptController,
                                 promptFocusNode: _promptFocusNode,
                                 transcriptFocusNode: _transcriptFocusNode,
+                                transcriptKey: _transcriptKey,
                                 stagedAttachments: state.stagedAttachments,
                                 archivedLiveState: archivedLiveState,
                                 onArchiveLiveState: _archiveLiveStateItems,

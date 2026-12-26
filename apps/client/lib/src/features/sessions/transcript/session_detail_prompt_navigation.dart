@@ -11,10 +11,10 @@ const Duration kPromptNavigationDeadline = Duration(seconds: 30);
 
 /// Outcome of a bounded search without changing the current viewport.
 enum PromptNavigationOutcome {
-  /// A page was adopted and its user row is ready to become the reader.
+  /// A matching row is ready to become the reader.
   found,
 
-  /// The search reached the actual beginning without an earlier user row.
+  /// The search reached the actual beginning without an earlier match.
   start,
 
   /// A bounded walk can continue from the returned cursor.
@@ -33,6 +33,7 @@ class PromptNavigationResult {
   const PromptNavigationResult(
     this.outcome, {
     this.messageKey,
+    this.olderCursor,
     this.cursor,
     this.sourceCursor,
     this.requests = 0,
@@ -43,8 +44,11 @@ class PromptNavigationResult {
   /// How the search ended.
   final PromptNavigationOutcome outcome;
 
-  /// Canonical user row to re-center on after adoption.
+  /// Canonical matching row to re-center on after adoption.
   final String? messageKey;
+
+  /// Boundary before a matching page, for the next text search.
+  final String? olderCursor;
 
   /// Validated boundary at which Retry or Continue resumes.
   final String? cursor;
@@ -77,18 +81,23 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
     }
   }
 
-  Set<String> _visiblePromptKeys(TranscriptHistoryWindow window) {
+  Set<String> _visibleNavigationKeys(
+    TranscriptHistoryWindow window,
+    ToolDisplayMode? displayMode,
+  ) {
     final projected = state.copyWith(transcriptWindow: window);
     return {
       for (final segment in projected.transcriptConversationSegments(
-        ToolDisplayMode.responsive,
+        displayMode ?? ToolDisplayMode.responsive,
       ))
         for (final turn in segment.turns) ...[
           if (turn.userMessage case final message?)
             ?stableTranscriptMessageKey(message),
           for (final entry in turn.content)
             if (entry is MessageTranscriptDisplayEntry &&
-                entry.message.type == AgentMessageType.userMessage &&
+                (entry.message.type == AgentMessageType.userMessage ||
+                    (displayMode != null &&
+                        entry.message.type == AgentMessageType.modelOutput)) &&
                 (historyReportView || !transcriptRowBodyElided(entry.message)))
               ?stableTranscriptMessageKey(entry.message),
         ],
@@ -151,10 +160,15 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
     return true;
   }
 
-  Future<PromptNavigationResult> _findPreviousPrompt(
+  Future<PromptNavigationResult> _searchHistory(
     String from, {
+    bool Function(AgentMessage)? matches,
+    ToolDisplayMode? displayMode,
     String? sourceCursor,
   }) async {
+    final promptsOnly = matches == null;
+    bool candidate(AgentMessage row) =>
+        matches?.call(row) ?? row.type == AgentMessageType.userMessage;
     _cancelPromptNavigation();
     final search = _PromptNavigation();
     _promptNavigation = search;
@@ -174,7 +188,8 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
     // boundary afterward; never retain decoded pages on this search's stack.
     final emptyPageLinks = [
       for (final page in state.transcriptWindow.pages)
-        if (!page.headReleased &&
+        if (promptsOnly &&
+            !page.headReleased &&
             !page.isResidue &&
             page.olderCursor != null &&
             page.newerCursor != null &&
@@ -186,6 +201,7 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
     PromptNavigationResult result(
       PromptNavigationOutcome outcome, {
       String? key,
+      String? olderCursor,
       bool retryable = false,
     }) {
       final boundaries = {from, sourceCursor ?? from, ...visited, cursor};
@@ -198,14 +214,17 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
           }
         }
       }
-      if (outcome == PromptNavigationOutcome.start) {
+      if (promptsOnly && outcome == PromptNavigationOutcome.start) {
         _rememberPromptBoundaries(_promptStartCursors, boundaries);
-      } else if (outcome == PromptNavigationOutcome.failed && !retryable) {
+      } else if (promptsOnly &&
+          outcome == PromptNavigationOutcome.failed &&
+          !retryable) {
         _rememberPromptBoundaries(_promptFailedCursors, boundaries);
       }
       return PromptNavigationResult(
         outcome,
         messageKey: key,
+        olderCursor: olderCursor,
         cursor: cursor,
         sourceCursor: sourceCursor ?? from,
         requests: requests,
@@ -217,7 +236,7 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
     bool getCanceled() => _disposed || !identical(_promptNavigation, search);
     try {
       while (!getCanceled()) {
-        if (promptStartKnownAt(cursor)) {
+        if (promptsOnly && promptStartKnownAt(cursor)) {
           return result(PromptNavigationOutcome.start);
         }
         if (search.expired || requests >= kPromptNavigationPageLimit) {
@@ -225,7 +244,7 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
         }
         if (state.connectionStatus != SessionDetailConnectionStatus.connected ||
             state.historyPagingBlockedAt(cursor) ||
-            promptSearchBlockedAt(cursor) ||
+            (promptsOnly && promptSearchBlockedAt(cursor)) ||
             !canFindPreviousPrompt) {
           return result(
             PromptNavigationOutcome.failed,
@@ -249,20 +268,25 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
             )
             .firstOrNull;
         if (retained != null) {
-          final visibleKeys = _visiblePromptKeys(state.transcriptWindow);
-          final prompt = retained.messages.reversed
+          final visibleKeys = _visibleNavigationKeys(
+            state.transcriptWindow,
+            displayMode,
+          );
+          final match = retained.messages.reversed
               .where(
                 (message) =>
-                    message.type == AgentMessageType.userMessage &&
+                    candidate(message) &&
                     visibleKeys.contains(stableTranscriptMessageKey(message)),
               )
               .firstOrNull;
-          final key = prompt == null
-              ? null
-              : stableTranscriptMessageKey(prompt);
+          final key = match == null ? null : stableTranscriptMessageKey(match);
           if (key != null) {
-            _historyViewportAnchorKey = key;
-            return result(PromptNavigationOutcome.found, key: key);
+            if (promptsOnly) _historyViewportAnchorKey = key;
+            return result(
+              PromptNavigationOutcome.found,
+              key: key,
+              olderCursor: retained.olderCursor,
+            );
           }
           crossedPageEnds.add(cursor);
           final next = retained.olderCursor;
@@ -366,10 +390,8 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
           continue;
         }
         if (bytes > peakBytes) peakBytes = bytes;
-        for (final prompt in page.reversed.where(
-          (message) => message.type == AgentMessageType.userMessage,
-        )) {
-          final key = stableTranscriptMessageKey(prompt);
+        for (final match in page.reversed.where(candidate)) {
+          final key = stableTranscriptMessageKey(match);
           if (key == null) return result(PromptNavigationOutcome.failed);
           final adopted = state.transcriptWindow.adoptPromptNavigationPage(
             messages: page,
@@ -382,8 +404,13 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
           if (!adopted.accepted) return result(PromptNavigationOutcome.failed);
           // Optimistic/acknowledged reconciliation and projection can omit a
           // canonical user frame. Never report a destination with no row.
-          if (!_visiblePromptKeys(adopted.window).contains(key)) continue;
-          _historyViewportAnchorKey = key;
+          if (!_visibleNavigationKeys(
+            adopted.window,
+            displayMode,
+          ).contains(key)) {
+            continue;
+          }
+          if (promptsOnly) _historyViewportAnchorKey = key;
           state = state.copyWith(
             transcriptWindow: adopted.window,
             historyStartReached:
@@ -391,7 +418,11 @@ extension _SessionDetailPromptNavigation on SessionDetailController {
                 adopted.window.olderHistoryCursor == null &&
                 !adopted.window.leadingEdgeReleased,
           );
-          return result(PromptNavigationOutcome.found, key: key);
+          return result(
+            PromptNavigationOutcome.found,
+            key: key,
+            olderCursor: answer.hasMore ? answer.cursor : null,
+          );
         }
         if (!answer.hasMore) return result(PromptNavigationOutcome.start);
         final scannedKeys = {
