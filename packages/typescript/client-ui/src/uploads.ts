@@ -16,6 +16,7 @@ function store() {
 export async function restoreFiles(key: string): Promise<PendingFile[]> {
   const cached = memory.get(key);
   if (cached) return cached;
+  if (key.startsWith('memory-')) return [];
   const db = await store();
   return new Promise((resolve, reject) => {
     const req = db.transaction('files').objectStore('files').get(key);
@@ -25,6 +26,7 @@ export async function restoreFiles(key: string): Promise<PendingFile[]> {
 }
 export async function retainFiles(key: string, value: PendingFile[]) {
   memory.set(key, value);
+  if (key.startsWith('memory-')) return;
   const db = await store();
   if (memory.get(key) !== value) return;
   await new Promise<void>((resolve, reject) => {
@@ -39,6 +41,7 @@ export async function retainFiles(key: string, value: PendingFile[]) {
 export async function forgetFiles(account: string) {
   const prefix = account + ':draft:';
   for (const key of memory.keys()) if (key.startsWith(prefix)) memory.delete(key);
+  if (account.startsWith('memory-')) return;
   const db = await store();
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction('files', 'readwrite');

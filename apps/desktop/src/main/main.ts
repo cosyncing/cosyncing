@@ -109,8 +109,9 @@ ipcMain.handle('add', async (event, profile: Profile, remember: boolean) => {
   }
   const access = profile.offer ? await redeem(origin, profile.offer) :
     { origin, peer: profile.peer === true, token: profile.token };
-  const id = randomUUID();
-  const connection = connect(access, id);
+  const identity = randomUUID();
+  const id = remember ? identity : 'temporary-' + identity;
+  const connection = connect(access, identity);
   await connection.request('roster', false);
   if (remember) {
     const sealed = access.token ? (await safeStorage.encryptStringAsync(JSON.stringify(access))).toString('base64') : undefined;
@@ -139,7 +140,11 @@ ipcMain.handle('attach', (event, id: string, key: string, ref: Ref, options: Att
   if (!/^[a-f0-9-]{36}$/.test(key)) throw Error('Invalid attachment.');
   const target = JSON.stringify([id, sessionKey(ref)]);
   disconnect(win);
-  if ([...streams.values()].some(s => s.target === target)) throw Error('Session is open in another window.');
+  if ([...streams.values()].some(s => s.target === target)) {
+    event.sender.send('frame-' + key, { kind: 'disconnected', occupied: true,
+      reason: 'This session is open in another window. Close it there before reconnecting.' });
+    return;
+  }
   const socket = client(id).attach(ref, options, frame => {
     if (streams.get(win)?.key === key && !event.sender.isDestroyed()) event.sender.send('frame-' + key, frame);
   });

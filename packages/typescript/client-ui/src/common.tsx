@@ -3,11 +3,19 @@ import { useState, useEffect, useRef, type ReactNode, type PointerEvent } from '
 import { X, LoaderCircle } from 'lucide-react';
 import { errorText } from '@cosyncing/client-core';
 
+const temporary = new Map<string, unknown>();
+export function forgetSettings(id: string) {
+  for (const key of temporary.keys()) if (key.startsWith(id + ':')) temporary.delete(key);
+  for (const key of Object.keys(localStorage)) if (key.startsWith('cosy:' + id + ':')) localStorage.removeItem(key);
+  if (load('active', '') === id) localStorage.removeItem('cosy:active');
+}
 export function load<T>(key: string, initial: T): T {
+  if (key.startsWith('memory-')) return (temporary.get(key) as T | undefined) ?? initial;
   try { return JSON.parse(localStorage.getItem('cosy:' + key) ?? 'null') ?? initial; }
   catch { return initial; }
 }
 export function save(key: string, value: unknown) {
+  if (key.startsWith('memory-')) { temporary.set(key, value); return; }
   localStorage.setItem('cosy:' + key, JSON.stringify(value));
 }
 export function useSaved<T>(key: string, initial: T) {

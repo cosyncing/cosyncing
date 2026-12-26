@@ -13,8 +13,9 @@ mount({
   async list() { return [...profiles].map(([id, { origin }]) => ({ id, origin })); },
   async add(input) {
     const origin = originOf(input.origin);
-    const id = input.token ? newId() : origin;
-    const client = connect(input, id);
+    const identity = input.token ? newId() : origin;
+    const id = input.token ? 'memory-' + identity : origin;
+    const client = connect(input, identity);
     await client.request('roster', false);
     profiles.set(id, { client, origin });
     return { id, origin };

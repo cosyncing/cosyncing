@@ -38,6 +38,10 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       second.setDefaultTimeout(12000);
       await second.getByText('Inspect the queue', { exact: true }).waitFor();
       await second.getByLabel('Message', { exact: true }).fill('Continue on desktop');
+      await first.getByRole('navigation').getByText(pi.title, { exact: true }).click();
+      await first.getByText('This session is open in another window.', { exact: false }).waitFor();
+      expect(await first.getByLabel('Message', { exact: true }).count()).toBe(0);
+      await first.getByTitle('Close session', { exact: true }).click();
       await second.getByRole('button', { name: 'Send prompt' }).click();
       expect((await pi.commands()).find(c => c.kind === 'prompt')?.text).toBe('Continue on desktop');
       await first.getByRole('heading', { name: 'Overview' }).waitFor();

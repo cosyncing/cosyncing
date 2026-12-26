@@ -19,8 +19,10 @@ host verifies the response against the identity in the offer. An owner can
 create a link or revoke access in **Settings → Paired devices**.
 
 On desktop, Remember requires an available OS secret store for credentials.
-The browser keeps credentials in memory. Drafts, attachments and preferences
-use local app storage. Forget removes that profile's data. There is no import
+Temporary desktop profiles keep local drafts and attachments across windows
+until you forget the server or start the application again. Browser profiles
+with a token keep credentials, drafts and files in memory for the current tab.
+Other profiles use local app storage. Forget removes that profile's data. There is no import
 from Flutter. Use a disposable profile for review.
 
 `bun run workspace:build` also emits `apps/web/dist` for a separate review
@@ -39,7 +41,10 @@ window on the selected server. Choose sessions or clear that history in the
 search dialog. Changes shows the diffs available in the current history
 window. Diagnostics exports only the counters shown. Frame percentiles cover
 the last 600 visible frames. A full desktop performance comparison is pending.
-File downloads are bounded to 64 MiB. Keep using Flutter for signed installation
-and updates, advanced routing, larger transfers and voice input.
+Ctrl/Cmd+5 shows transfers. File downloads are bounded to 64 MiB. Voice in
+Settings selects an installed voice and speed. Compatible secure browsers
+can dictate on device or ask permission to use a recognition service. On
+desktop the message field accepts OS dictation. Keep using Flutter for
+signed installation and updates, advanced routing and larger transfers.
 This preview cannot replace the production clients yet. The release
 installers do not package it.

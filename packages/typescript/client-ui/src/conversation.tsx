@@ -6,6 +6,7 @@ import type { AgentMessage, ModelOption } from '@cosyncing/protocol';
 import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { RichText, type Attachment } from './panels';
+import { Dictation, readText, stopReading } from './voice';
 import { load, save } from './common';
 import { restoreFiles, retainFiles, attachFiles, stageFiles, type PendingFile } from './uploads';
 
@@ -70,8 +71,8 @@ const TextMessage = memo(function TextMessage({ message, quote }: { message: Age
       <button title="Copy Markdown" onClick={() => navigator.clipboard.writeText(getText())}><Copy/></button>
       <button title={t('Quote')} onClick={() => quote(getText())}><Quote/></button>
       {'speechSynthesis' in window && <button title="Read aloud or stop" onClick={() => {
-        if (speechSynthesis.speaking) speechSynthesis.cancel();
-        else speechSynthesis.speak(new SpeechSynthesisUtterance(getText()));
+        if (speechSynthesis.speaking) stopReading();
+        else readText(getText());
       }}><Volume2/></button>}
     </div>
   </article>;
@@ -80,6 +81,14 @@ function Detail({ m, openFile }: { m: AgentMessage; openFile: (path: string, fil
   switch (m.type) {
     case 'permission-resolved': return <small>Permission · {m.decision}</small>;
     case 'question-resolved': return <small>Question resolved</small>;
+    case 'agent-activity': return m.status === 'retired' ? null : <details>
+      <summary>{m.title} · {m.status}{m.agentsTotal !== undefined && ` · ${m.agentsDone ?? 0}/${m.agentsTotal}`}</summary>
+      {m.subtitle && <p>{m.subtitle}</p>}
+      {m.children?.map(child => <p key={child.key}>{child.title} · {child.status} {child.phase}</p>)}
+      {m.output && <pre>{m.output.truncated && '…\n'}{m.output.text}</pre>}
+      {m.exitCode !== undefined && <small>Exit code {m.exitCode}</small>}</details>;
+    case 'goal-state': return m.status === 'cleared' || m.status === 'active' ? null :
+      <small>{m.title} · {m.status} {m.detail}</small>;
     case 'run-summary': return <small>{m.origin === 'background' && 'Background · '}{m.status}
       {m.totalRuntimeMs !== undefined && ' · ' + (m.totalRuntimeMs / 1000).toFixed(1) + ' s'}
       {m.tokens?.output !== undefined && ' · ' + m.tokens.output.toLocaleString() + ' tokens'}</small>;
@@ -119,6 +128,8 @@ export function Transcript({ state, conversation, jump, openFile, quote, hideToo
   const follow = useRef(true);
   const [away, setAway] = useState(false);
   const rows = useMemo(() => displayRows(state.rows, hideTools), [state.rows, hideTools]);
+  const goals = state.rows.flatMap(({ message }) =>
+    message.type === 'goal-state' && message.status === 'active' ? [message] : []);
   const list = useVirtualizer({
     count: rows.length, getScrollElement: () => container.current, estimateSize: () => 96,
     getItemKey: i => rows[i]!.key, overscan: 5,
@@ -138,26 +149,43 @@ export function Transcript({ state, conversation, jump, openFile, quote, hideToo
       }
     } else if (follow.current && rows.length) list.scrollToIndex(rows.length - 1, { align: 'end' });
   }, [total, rows, jump, list]);
-  const previous = useRef<{ key: string; top: number } | null>(null);
+  const previous = useRef<{ key: string; top: number; newer: boolean } | null>(null);
+  function page(newer = false) {
+    const el = container.current;
+    if (!el || state.paging || state.status !== 'Online') return;
+    const top = el.scrollTop;
+    const item = list.getVirtualItems().find(item => item.end >= top);
+    if (item) previous.current = { key: rows[item.index]!.key, top: top - item.start, newer };
+    follow.current = false;
+    setAway(true);
+    conversation.page(newer);
+  }
   useLayoutEffect(() => {
     const anchor = previous.current;
     if (!anchor || state.paging) return;
     previous.current = null;
     const position = rows.findIndex(r => r.key === anchor.key);
-    if (position >= 0) list.scrollToIndex(position, { align: 'start' });
+    if (position >= 0) {
+      const offset = list.getOffsetForIndex(position, 'start');
+      if (offset) list.scrollToOffset(offset[0] + anchor.top);
+    } else if (rows.length) {
+      list.scrollToIndex(anchor.newer ? 0 : rows.length - 1, { align: anchor.newer ? 'start' : 'end' });
+    }
   }, [state.paging, rows, list]);
-  return <div className="transcript-wrap">
-    {state.older && <button className="earlier" disabled={!!state.paging} onClick={() => {
-      follow.current = false;
-      if (rows[0]) previous.current = { key: rows[0].key, top: 0 };
-      conversation.page();
-    }}><ArrowUp/>{state.paging ? 'Loading…' : 'Earlier messages'}</button>}
-    {state.newer && <button disabled={!!state.paging} onClick={() => conversation.page(true)}>Later messages</button>}
-    {state.interrupted && <button className="earlier" onClick={() => { follow.current = true; conversation.open(); }}>Partial history · Return to latest</button>}
+  return <>{goals.map(goal => <div key={goal.key ?? 'current'} className="bar notice"><strong>{goal.title || 'Current goal'}</strong>
+    <small>{goal.detail}</small></div>)}<div className="transcript-wrap">
+    {(state.older || state.newer || state.interrupted) && <div className="earlier bar">
+      {state.older && <button disabled={!!state.paging} onClick={() => page()}><ArrowUp/>Earlier messages</button>}
+      {state.newer && <button disabled={!!state.paging} onClick={() => page(true)}><ArrowDown/>Later messages</button>}
+      {state.interrupted && <button onClick={() => { follow.current = true; conversation.open(); }}>Partial history · Return to latest</button>}
+      {state.paging && <small role="status">Loading…</small>}
+    </div>}
     <div className="transcript" ref={container} onScroll={e => {
       const el = e.currentTarget;
-      follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      follow.current = !state.newer && !state.paging && el.scrollHeight - el.scrollTop - el.clientHeight < 60;
       setAway(!follow.current);
+      if (state.older && !previous.current && !state.paging && !state.feedback && el.scrollTop < 80 &&
+        el.scrollHeight > el.clientHeight + 200 && !follow.current && !document.hidden && !jump) page();
     }}>
       {!rows.length && <div className="empty">{state.status === 'Online' ? 'No messages yet' : state.status}</div>}
       <div className="paper" style={{ height: total }}>{list.getVirtualItems().map(item => {
@@ -175,7 +203,7 @@ export function Transcript({ state, conversation, jump, openFile, quote, hideToo
       if (state.newer || state.interrupted) conversation.open();
       else list.scrollToIndex(rows.length - 1, { align: 'end' });
     }}><small>{state.rows.length}{state.total ? ' / ' + state.total : ''} loaded</small><ArrowDown/>Latest</button>}
-  </div>;
+  </div></>;
 }
 
 export function Composer({ account, conversation, client, state, quoted }: {
@@ -293,6 +321,9 @@ export function Composer({ account, conversation, client, state, quoted }: {
       }}/>
     <div className="bar"><input hidden multiple type="file" ref={picker} onChange={e => { attach(e.target.files); e.target.value = ''; }}/>
       <button title="Attach files" disabled={busy || restoring} onClick={() => picker.current?.click()}><Paperclip/></button>
+      <Dictation disabled={busy || conflict} fail={fail} append={value => {
+        edit(current.current + (current.current && !/\s$/.test(current.current) ? ' ' : '') + value);
+      }}/>
       {state.options?.agents?.length ? <select aria-label="Agent mode" disabled={!allowed || busy} defaultValue="" onChange={e =>
         conversation.act({ kind: 'set-agent', agent: e.target.value }).catch(err => fail(errorText(err)))}>
         <option value="" disabled>{t('Agent')}</option>{state.options.agents.map(a => <option key={a.name}>{a.name}</option>)}</select> : null}

@@ -28,7 +28,7 @@ export type Frame =
   | { kind: 'draft'; text: string; revision: number; updateId?: string }
   | { kind: 'ack'; clientMessageId?: string; pending?: boolean; draftCleared?: boolean }
   | { kind: 'nack' | 'error' | 'notice' | 'attach-conflict'; clientMessageId?: string; message: string }
-  | { kind: 'ended' | 'disconnected'; reason?: string };
+  | { kind: 'ended' | 'disconnected'; reason?: string; occupied?: boolean };
 export type Outgoing = { kind: ClientMessageKind; clientMessageId?: string; [key: string]: unknown };
 export type BrowserFile = { path: string; data: string; encoding: string; mimeType: string; truncated: boolean };
 export type Directory = { path: string; entries?: { name: string; type: string }[]; stat: { type: string } };

@@ -12,7 +12,10 @@ test('review a live change, chat, inspect an isolated document and return throug
   try {
     const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'notes', { title: 'Release notes',
       history: [{ t: 'user', text: 'Write the release notes', key: 'first' }] });
-    const other = await PiBridgeSession.open(broker.client(), broker.paths.root, 'other', { title: 'Other work' });
+    const other = await PiBridgeSession.open(broker.client(), broker.paths.root, 'other', { title: 'Other work',
+      history: Array.from({ length: 135 }, (_, n) => ({
+        t: 'user', text: n ? 'Follow-up ' + n : 'Original planning request', key: 'note-' + n,
+      })) });
     await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
     await other.client.waitForSession(s => s.id === other.id && s.title === other.title);
     writeFileSync(join(pi.cwd, 'report.html'),
@@ -66,6 +69,11 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.keyboard.press('Control+p');
         await page.getByRole('dialog').getByText('Other work', { exact: true }).click();
         await page.locator('.toolbar').getByText('Other work', { exact: true }).waitFor();
+        await page.getByText('Follow-up 134', { exact: true }).waitFor();
+        await page.keyboard.press('Control+f');
+        await page.getByLabel('Search messages').fill('Original planning request');
+        await page.getByRole('dialog').getByText('Original planning request', { exact: true }).click();
+        await page.locator('.transcript').getByText('Original planning request', { exact: true }).waitFor();
         await roster.getByText('Search conversations').click();
         await page.getByLabel('Search messages').fill('ready to review');
         await page.getByLabel('Search messages').press('Enter');

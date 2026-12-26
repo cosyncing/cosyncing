@@ -7,12 +7,13 @@ import { Activity, ArrowDownToLine, ArrowRight, Bell, CalendarClock, ChevronDown
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach } from '@cosyncing/broker-client';
 import { type Account, type Host, type Row, Conversation, sessionKey, project, errorText, newId } from '@cosyncing/client-core';
-import { Dialog, Busy, Resource, Splitter, load, save, useSaved } from './common';
+import { Dialog, Busy, Resource, Splitter, load, save, useSaved, forgetSettings } from './common';
 import { Panel, Files, Changes, Diagnostics, SessionActions, TerminalOutput, type Attachment } from './panels';
 import { Composer, Transcript } from './conversation';
 import { RuntimeSettings, Usage } from './reports';
 import { forgetFiles } from './uploads';
 import { Transfers, useTransfers } from './transfers';
+import { Playback, stopReading, VoiceSettings } from './voice';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, Devices, type Action } from './tools';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage' | 'Transfers';
@@ -53,19 +54,32 @@ function App({ host }: { host: Host }) {
   const [destination, target] = useState<Destination>();
   const [epoch, reload] = useState(0);
   const [error, fail] = useState('');
-  useEffect(() => { void host.list().then(list, err => fail(errorText(err))); }, []);
+  useEffect(() => {
+    void host.list().then(accounts => {
+      list(accounts);
+      if (!host.desktop || initial) return;
+      // Temporary profiles can share drafts with detached windows until the
+      // last process exits. Reap only profiles the native host no longer owns.
+      const stale = new Set(Object.keys(localStorage).map(key => /^cosy:(temporary-[a-f0-9-]+):/.exec(key)?.[1]));
+      for (const id of stale) if (id && !accounts.some(account => account.id === id)) {
+        void forgetFiles(id).then(() => forgetSettings(id), () => {
+          alert('Some temporary attachments could not be cleared. Check local storage.');
+        });
+      }
+    }, err => fail(errorText(err)));
+  }, []);
   const account = accounts?.find(a => a.id === active) ?? (initial ? undefined : accounts?.[0]);
   const choose = (a: Account, next?: Destination) => {
     target(next);
     list(prev => prev?.some(x => x.id === a.id) ? prev : [...(prev ?? []), a]);
     pick(a.id);
-    if (!initial) localStorage.setItem('cosy:active', JSON.stringify(a.id));
+    if (!initial && !a.id.startsWith('memory-')) save('active', a.id);
     reload(n => n + 1);
     show(false);
   };
   async function forget(id: string) {
     const cleanup = forgetFiles(id).catch(() => false);
-    for (const key of Object.keys(localStorage)) if (key.startsWith('cosy:' + id + ':')) localStorage.removeItem(key);
+    forgetSettings(id);
     await host.remove(id);
     list(await host.list());
     if (await cleanup === false) alert('Server removed. Local attachment cleanup failed. Clear application storage before sharing this device.');
@@ -124,7 +138,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
   const [recent, remember] = useState<{ path: string; key: string }[]>([]);
   const searchBox = useRef<HTMLInputElement>(null);
-  const activeSession = sessions.find(s => sessionKey(s) === active);
+  const byKey = useMemo(() => new Map(sessions.map(s => [sessionKey(s), s])), [sessions]);
+  const activeSession = byKey.get(active);
   const conversation = useMemo(() => {
     const [tool, session] = active ? JSON.parse(active) : ['', ''];
     return new Conversation(client, { tool, id: session });
@@ -209,7 +224,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   useEffect(() => {
     if (!active || !authorized) return;
     conversation.open(intent);
-    return () => { conversation.close(); window.speechSynthesis?.cancel(); };
+    return () => { conversation.close(); stopReading(); };
   }, [conversation, authorized]);
   useEffect(() => {
     if (!active || !state.rows.length) return;
@@ -281,8 +296,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     }, 6000);
     return () => clearTimeout(timer);
   }, [clearing]);
-  const waiting = sessions.filter(s => s.status === 'needs-input');
-  const working = sessions.filter(s => s.status === 'working');
+  const waiting = useMemo(() => sessions.filter(s => s.status === 'needs-input'), [sessions]);
+  const working = useMemo(() => sessions.filter(s => s.status === 'working'), [sessions]);
   function go(to: Destination) {
     if (to.account.id !== id) { transfer(to); return; }
     open(to.key);
@@ -334,14 +349,14 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const sessionActions: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...grouped.values()].flatMap(group => group.map(s => ({
     label: s.title || s.id, hint: project(s) + ' · ' + s.tool, icon: <MessageSquare/>, run: () => open(sessionKey(s)),
   })));
-  const quick: Action[] = [...sessionActions,
+  const quick: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...sessionActions,
     ...[...grouped].map(([path, group]) => ({ label: project(group[0]!), hint: path, icon: <Folder/>, run: () => {
       search(path); fold([]); toggle(true); set({ collapsed: false });
     } })),
     ...recent.map(f => ({ label: f.path, hint: 'Recent file', icon: <FilesIcon/>, run: () => { open(f.key); openFile(f.path); } })),
   ];
-  const commands: Action[] = [
-    { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl Alt N', run: () => modal('New') },
+  const commands: Action[] = pop !== 'Commands' ? [] : [
+    { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl N', run: () => modal('New') },
     ...(!ready ? [{ label: 'Find in session', disabled: 'Open a session first', run: () => {} }] : []),
     { label: 'Next pending decision', hint: 'Alt N', run: next },
     { label: 'Search conversations', run: () => modal('Search') },
@@ -413,6 +428,15 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     window.addEventListener('wheel', zoom, { passive: false });
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('wheel', zoom); };
   });
+  const roster = useMemo(() => (
+    <div className="roster">{[...grouped].map(([key, group]) => <section key={key}>
+        <button className="folder" title={key} onClick={() => fold(folded.includes(key) ? folded.filter(n => n !== key) : [...folded, key])}>
+          <ChevronDown/><Folder/><strong>{project(group[0]!)}</strong></button>
+        {(!folded.includes(key) || filter) && group.map(s => <button key={sessionKey(s)}
+          className={'session' + (!page && active === sessionKey(s) ? ' selected' : '')} title={s.title}
+          onClick={() => open(sessionKey(s))}><i className={s.status}/><span className="truncate">{s.title || s.id}</span><small>{s.tool}</small></button>)}
+      </section>)}{loading ? <Busy/> : !grouped.size && <p>No matching sessions</p>}</div>
+  ), [grouped, folded, page, active, tabs, filter, loading]);
   if (!authorized) return loading ? <Busy/> : <div className="empty"><p role="alert">{error}</p>
     <button onClick={() => refresh(true)}>{t('Retry')}</button><button onClick={servers}>{t('Servers')}</button></div>;
   const sidebar = narrow ? drawer : !layout.collapsed;
@@ -428,13 +452,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       <button onClick={() => navigate('Scheduled sends')}><CalendarClock/>{t('Scheduled sends')}</button>
       <button onClick={() => navigate('Transfers')}><ArrowDownToLine/>{t('Transfers')}<small>{transfers.pending || (transfers.list.some(j => j.status === 'Failed') ? '!' : '')}</small></button>
       <div className="bar section-label"><small>{t('Projects')}</small><button title={t('Quick switch')} onClick={() => modal('Switch session')}><PanelsTopLeft/></button></div>
-      <div className="roster">{[...grouped].map(([key, group]) => <section key={key}>
-        <button className="folder" title={key} onClick={() => fold(folded.includes(key) ? folded.filter(n => n !== key) : [...folded, key])}>
-          <ChevronDown/><Folder/><strong>{project(group[0]!)}</strong></button>
-        {(!folded.includes(key) || filter) && group.map(s => <button key={sessionKey(s)}
-          className={'session' + (!page && active === sessionKey(s) ? ' selected' : '')} title={s.title}
-          onClick={() => open(sessionKey(s))}><i className={s.status}/><span className="truncate">{s.title || s.id}</span><small>{s.tool}</small></button>)}
-      </section>)}{loading ? <Busy/> : !grouped.size && <p>No matching sessions</p>}</div>
+      {roster}
       <div className="server bar"><button title={account.origin} onClick={servers}><Monitor/><span className="truncate">{new URL(account.origin).host}</span></button>
         <button title={t('Settings')} onClick={() => navigate('Settings')}><Settings/></button></div>
     </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
@@ -449,7 +467,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
             moved.splice(tabs.indexOf(key), 0, from);
             set({ tabs: moved });
           }} className={!page && key === active ? 'tab selected' : 'tab'}>
-          <button onClick={() => open(key)}><span className="truncate">{sessions.find(s => sessionKey(s) === key)?.title || 'Session'}</span></button>
+          <button onClick={() => open(key)}><span className="truncate">{byKey.get(key)?.title || 'Session'}</span></button>
           <button title="Close session" onClick={() => closeTab(key)}><X/></button></div>)}</div>
         <button onClick={() => modal('Commands')} title={t('Command palette')} aria-label={t('Command palette')}><Command/></button>
         <button onClick={() => modal('Save layout')} title={t('Save layout')}><LayoutPanelLeft/></button>
@@ -488,6 +506,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           {alerts.enabled && (['sound', 'preview', 'requestsOnly'] as const).map(key =>
             <label key={key}><input type="checkbox" checked={alerts[key]} onChange={() => setAlerts({ ...alerts, [key]: !alerts[key] })}/>
               {{ sound: 'Sound', preview: 'Include message previews', requestsOnly: 'Only when action is required' }[key]}</label>)}
+          <VoiceSettings/>
           <RuntimeSettings client={client}/>
           <Devices client={client} origin={account.origin}/>
           {(['health', 'updates'] as const).map(op => <details key={op}><summary>{op}</summary>
@@ -528,8 +547,10 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           <button title="More actions" onClick={() => modal('Commands')}><MoreHorizontal/></button>
         </header>
         {state.feedback && <div role="status">{state.feedback}</div>}
+        <Playback/>
         <Transcript key={active} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote} hideTools={hideTools}/>
-        <Composer key={'composer' + active} account={id} state={state} conversation={conversation} client={client} quoted={quoted}/>
+        {authorized && !state.occupied && state.status !== 'Connecting' &&
+          <Composer key={'composer' + active} account={id} state={state} conversation={conversation} client={client} quoted={quoted}/>}
         </section>
         {side && <><Splitter value={layout.width} set={width => set({ width })}/>
           <Panel title={t(side)} close={() => set({ side: undefined })}>

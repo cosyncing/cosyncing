@@ -30,13 +30,14 @@ export type Snapshot = {
   options?: Extract<Frame, { kind: 'options' }>;
   commands: Extract<Frame, { kind: 'commands' }>['commands'];
   draft?: Extract<Frame, { kind: 'draft' }>;
-  reconnects: number; interrupted?: boolean;
+  reconnects: number; interrupted?: boolean; occupied?: boolean;
 };
 export function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Operation failed';
 }
 function row(message: AgentMessage): Row {
-  const identity = message.type === 'file-artifact' ? message.artifactKey : 'key' in message ? message.key :
+  const identity = message.type === 'file-artifact' ? message.artifactKey :
+    message.type === 'goal-state' ? message.key ?? 'current' : 'key' in message ? message.key :
     'callId' in message ? message.callId : 'requestId' in message ? message.requestId : undefined;
   return { key: identity ? JSON.stringify([message.type, identity]) : newId(),
     message, bytes: 2 * JSON.stringify(message).length };
@@ -117,10 +118,14 @@ export class Conversation {
         const previous = rows[index]!;
         const m = item.message;
         if ((m.type === 'model-output' || m.type === 'thinking') && m.delta && m.text === undefined) {
-          item = row({ ...m, text: words(previous.message) + m.delta });
+          const text = words(previous.message) + m.delta;
+          item = { key: item.key, message: { ...m, text }, bytes: item.bytes + 2 * text.length };
         }
         this.bytes -= previous.bytes;
-        rows[index] = item;
+        if (m.type === 'user-message' && m.steeringId && previous.message.type === 'user-message' && previous.message.queued) {
+          rows.splice(index, 1);
+          rows.push(item);
+        } else rows[index] = item;
       } else if (mode === 'older') rows.unshift(item);
       else rows.push(item);
       this.bytes += item.bytes;
@@ -140,7 +145,7 @@ export class Conversation {
         break;
       case 'session':
         this.attempt = 0;
-        this.publish({ session: event, status: 'Online' });
+        this.publish({ session: event, status: 'Online', occupied: false });
         break;
       case 'history':
         this.canPageForward = !!event.newerHistory && !!event.endCursor;
@@ -186,7 +191,8 @@ export class Conversation {
         break;
       case 'disconnected':
         this.interrupt();
-        this.publish({ status: 'Offline', compatible: false, session: undefined, feedback: event.reason });
+        this.publish({ status: 'Offline', compatible: false, session: undefined, feedback: event.reason, occupied: event.occupied });
+        if (event.occupied) break;
         if (this.attempt++ < 5) this.retry = setTimeout(() => {
           this.publish({ reconnects: this.value.reconnects + 1 });
           this.open();

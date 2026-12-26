@@ -108,6 +108,8 @@ article:hover .row-actions,.row-actions:focus-within {opacity:1}
 .row-actions svg {width:14px;height:14px}
 .earlier,.tail {position:absolute;left:50%;transform:translateX(-50%);z-index:2;background:var(--bg);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:24px;padding:5px 12px;font-size:.82rem}
 .tail {bottom:10px}
+.earlier {max-width:95%;padding:0 6px;overflow:auto;white-space:nowrap}
+.earlier + .transcript {padding-top:40px}
 .decision {background:var(--nav);border-radius:12px;padding:16px;margin:12px 0}
 .decision fieldset {border:none;padding:10px 0}
 .decision legend {font-weight:600}
