@@ -6703,6 +6703,7 @@ function claudeToolDisplayClass(toolName: string): ToolDisplayClass {
   const name = String(toolName || '').toLowerCase();
   // `repl` and `eval`: Code Mode's script tool, which runs code that calls the other tools.
   if (/^(bash|shell|exec|monitor|agent|workflow|repl|eval)$/.test(name)) return 'execute';
+  if (name === 'sendmessage') return 'message';
   if (/(^|__|[_-])(edit|write|patch|create|delete|move|rename)([_-]|$)/.test(name)) return 'edit';
   if (
     /^(read|grep|glob|ls|webfetch|websearch|toolsearch|skill|tasklist|taskget|cronlist)$/.test(name)
