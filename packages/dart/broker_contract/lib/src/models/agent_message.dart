@@ -162,6 +162,9 @@ enum ToolDisplayClass {
   /// Reads, searches, and other lookup work.
   lookup('lookup'),
 
+  /// A message sent to another session or agent.
+  message('message'),
+
   /// A known tool that does not fit another display class.
   other('other'),
 
@@ -179,6 +182,7 @@ enum ToolDisplayClass {
       'execute' => ToolDisplayClass.execute,
       'edit' => ToolDisplayClass.edit,
       'lookup' => ToolDisplayClass.lookup,
+      'message' => ToolDisplayClass.message,
       'other' => ToolDisplayClass.other,
       _ => ToolDisplayClass.unknown,
     };
