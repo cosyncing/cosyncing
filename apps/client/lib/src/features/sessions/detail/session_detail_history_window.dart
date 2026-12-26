@@ -1530,10 +1530,16 @@ final class TranscriptHistoryWindow {
   // Remove only the placeholder, wherever it was sealed. Also handle an old
   // page or a delayed live enqueue arriving after the native delivery.
   TranscriptHistoryWindow _retireSteeredQueues(List<AgentMessage> incoming) {
+    // Drive can send while idle, just as an autonomous turn starts. Its
+    // app-owned provisional row then has no queued flag.
+    bool provisional(AgentMessage m) =>
+        m.userMessageQueued ||
+        (m.userMessageSteeringId == null && m.userMessageClientKey != null);
     if (!incoming.any(
-      (m) => m.userMessageQueued || m.userMessageSteeringId != null,
-    ))
+      (m) => provisional(m) || m.userMessageSteeringId != null,
+    )) {
       return this;
+    }
     final delivered = <String>{
       for (final page in pages)
         for (final m in page.messages)
@@ -1542,7 +1548,7 @@ final class TranscriptHistoryWindow {
     };
     if (delivered.isEmpty) return this;
     bool retired(AgentMessage m) =>
-        m.userMessageQueued && delivered.contains(m.userMessageKey);
+        provisional(m) && delivered.contains(m.userMessageKey);
     final next = <TranscriptHistoryPage>[];
     for (final page in pages) {
       if (!page.messages.any(retired)) {

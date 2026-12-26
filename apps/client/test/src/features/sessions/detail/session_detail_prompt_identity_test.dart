@@ -500,7 +500,7 @@ void main() {
         },
       });
       await Future<void>.delayed(Duration.zero);
-      // A steer retires its placeholder and renders where the terminal appended it.
+      // A steer renders where the terminal appended it.
       expect(read().optimisticPrompts, isEmpty);
       final steeringRows = [
         for (final m in read().transcriptMessageEvents)
@@ -1186,7 +1186,7 @@ void main() {
   });
 
   test(
-    'an absorbed send replaces a sealed queue at delivery, live and on reconnect',
+    'a steer replaces a sealed queue at delivery, live and on reconnect',
     () {
       final queued = message(const {
         'type': 'user-message',
@@ -1237,6 +1237,16 @@ void main() {
         initial.applyLiveMessage(delivery),
         initial.applyHistory(HistoryWireEvent(messages: [delivery])),
         initial.applyLiveMessage(delivery).applyLiveMessage(queued),
+        initial
+            .applyLiveMessage(delivery)
+            .applyLiveMessage(
+              message(const {
+                'type': 'user-message',
+                'key': 'q',
+                'clientKey': 'idle-send',
+                'text': 'also lint',
+              }),
+            ),
       ]) {
         expect(window.transcriptMessages.map((m) => m.raw['key']), [
           'a',

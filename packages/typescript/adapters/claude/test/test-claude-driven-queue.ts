@@ -186,6 +186,31 @@ async function main(): Promise<void> {
     await h.conn.close();
   }
 
+  for (const diskFirst of [true, false]) {
+    const h = newConn();
+    await h.conn.sendPrompt({ text: 'build' });
+    h.append(userLine('open', 'build', nowIso()));
+    const event = (o: unknown) => (h.conn as any).handleEvent(o);
+    event({ type: 'assistant', message: { id: 'tool', content: [
+      { type: 'tool_use', id: 'build', name: 'Bash', input: { command: 'make' } },
+    ] } });
+    await h.conn.sendPrompt({ text: 'check lint' });
+    const result = { type: 'user', uuid: 'result', message: { role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'build', content: 'built' },
+    ] } };
+    if (!diskFirst) event(result);
+    h.append(result);
+    const { attachment } = absorbedLines('check lint', 'order');
+    h.append({ ...attachment, parentUuid: 'result' });
+    if (diskFirst) event(result);
+    h.drain();
+    const order = h.msgs.flatMap((m) => m.type === 'tool-result' ? [m.callId]
+      : m.type === 'user-message' && m.steeringId ? [m.steeringId] : []);
+    check(`Drive (disk first: ${diskFirst}): one result before its steer`,
+      order.join(',') === 'build,dlv-order', JSON.stringify(order));
+    await h.conn.close();
+  }
+
   // Both the echo poll and the disk reader can encounter the delivery first.
   // A fresh cache has neither the app key nor the original in-memory queue.
   for (const echoFirst of [true, false]) {

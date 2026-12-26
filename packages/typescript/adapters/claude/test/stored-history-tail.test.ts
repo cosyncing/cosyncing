@@ -102,6 +102,16 @@ test('stored terminal queue is transient and delivery follows the intervening wo
     append({ ...delivery, uuid: 'other', attachment: { ...delivery.attachment, delivery_id: 'another' } });
     const cold = await read();
     assert(cold.rows.some((m) => m.type === 'user-message' && m.steeringId === 'another' && m.turnId === 'opener'));
+    append({ type: 'queue-operation', operation: 'enqueue', content: 'draft', timestamp: '2026-10-10T10:01:00Z' });
+    append({ type: 'queue-operation', operation: 'remove', content: 'draft' });
+    append({ type: 'user', uuid: 'later', message: { content: 'next turn' } });
+    await read();
+    await connection.close();
+    connection = open();
+    const reopened = await read();
+    const prompts = reopened.rows.filter((m) => m.type === 'user-message');
+    assert.deepEqual(prompts.slice(-2).map((m) => [m.text, Boolean(m.queued)]), [['draft', true], ['next turn', false]]);
+    assert.equal(reopened.stable, reopened.rows.length);
   } finally {
     await connection.close();
     if (previousHome === undefined) delete process.env.COSYNCING_HOME;

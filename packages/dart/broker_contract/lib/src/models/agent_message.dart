@@ -1407,11 +1407,8 @@ extension ToolAgentMessage on AgentMessage {
   ///
   /// No clip flag, because there is nothing to clip it. The payload is
   /// `SteeringMessagePayload` in the wire contract: `text`, `source`, an
-  /// optional dedupe `key`, and an optional `clientKey`. This read used to look for
-  /// a `truncated` the producer never writes, which meant a note about text the
-  /// adapter had cut could never appear -- and if it ever had, it would have
-  /// appeared over text that was in fact whole. Long steering is the row's own
-  /// collapsed-to-a-toggle problem, not a claim about what Claude received.
+  /// optional dedupe `key`, and an optional `clientKey`. Long messages can
+  /// be collapsed for display. The adapter supplies the full text.
   ({String text, String source})? get steeringMessage {
     if (eventName != kSteeringMessageEvent) return null;
     final payload = raw['payload'];

@@ -2340,10 +2340,16 @@ export class ClaudeObserveConnection implements SessionConnection {
           }
         }
         if (rebuild && append) { store.resetMapping(); store.newGeneration(); start = 0; }
-        const replay = new StoredClaudeReplay(store, basename(this.path).replace(/\.jsonl$/, ''), this.options.replayQueued?.());
-        // Provisional rows have no permanent cursor position. Reconnect sees only
-        // outstanding sends. Keep dropped words recoverable, bounded like the live queue.
-        const waiting = new Map((store.get<ClaudeWaitingRow[]>('waiting') ?? []).map(row => [row.key, row]));
+        // A pending send has no permanent cursor position. Once retracted it
+        // belongs to this part of the transcript, even if later turns arrive.
+        const waiting = new Map((store.get<ClaudeWaitingRow[]>('waiting') ?? []).map(row => [row.key!, row]));
+        const keepUndelivered = (key: string) => {
+          const row = waiting.get(key);
+          if (!row) return;
+          waiting.delete(key);
+          store.append(row);
+        };
+        const replay = new StoredClaudeReplay(store, basename(this.path).replace(/\.jsonl$/, ''), this.options.replayQueued?.(), keepUndelivered);
         for await (const record of historyRecords(this.path, start, boundary)) {
           store.lastWork.sourceBytes += record.bytes; store.lastWork.sourceRecords += 1;
           if (!record.line) continue;
@@ -2361,7 +2367,7 @@ export class ClaudeObserveConnection implements SessionConnection {
             if (message.type === 'user-message' && message.key) {
               if (message.queued) {
                 waiting.set(message.key, message);
-                if (waiting.size > CLAUDE_SUBMITTED_TEXTS_LIMIT) waiting.delete(waiting.keys().next().value!);
+                if (waiting.size > CLAUDE_SUBMITTED_TEXTS_LIMIT) keepUndelivered(waiting.keys().next().value!);
                 continue;
               }
               waiting.delete(message.key);
@@ -2606,6 +2612,7 @@ export class ClaudeObserveConnection implements SessionConnection {
     }
     for (let start = before; start < count; start += 100) {
       for (const message of store.read(start, Math.min(count, start + 100))) {
+        if (message.type === 'user-message' && message.queued && message.key && previousWaiting.has(message.key)) continue;
         if (message.type === 'run-summary') {
           if (message.status === 'running') this.emit({ type: 'status', status: 'running' });
           else if (message.status !== 'cancelled' || message.completedAt !== undefined) this.emit({ type: 'status', status: 'idle' });
@@ -3521,6 +3528,14 @@ export class ClaudeResumeConnection implements SessionConnection {
    *  only until this continuation emits assistant content. */
   private liveContinuationOpen = false;
   private liveContinuationHasOutput = false;
+  // The transcript can reach a tool result before the stdout event for
+  // that same call. Keep only the immediate parent of a possible steer.
+  private steerParent?: { uuid: string; results: Extract<AgentMessage, { type: 'tool-result' }>[] };
+  private readonly recentResults = new Map<string, 'transcript' | 'stdout'>();
+  private noteResult(id: string, via: 'transcript' | 'stdout'): void {
+    this.recentResults.set(id, via);
+    if (this.recentResults.size > 64) this.recentResults.delete(this.recentResults.keys().next().value!);
+  }
   private readonly callMeta = new Map<string, ClaudeCall>();
   private readonly peerNames = new Map<string, string>();
   private readonly peerDeliveryKeys = new Set<string>();
@@ -3743,6 +3758,11 @@ export class ClaudeResumeConnection implements SessionConnection {
         // the delivered line was keyed by its own uuid, so the queued bubble could never clear on the
         // live tail and a later history refetch re-keyed the same row into an orphan.
         const frames = mapUser(ln, this.callMeta, this.queuedSends, this.peerNames);
+        this.steerParent = undefined;
+        if (this.running && this.submittedTexts.length && typeof ln.uuid === 'string') {
+          const results = frames.filter((m) => m.type === 'tool-result');
+          if (results.length) this.steerParent = { uuid: ln.uuid, results };
+        }
         if (frames.some(m => m.type === 'user-message')) {
           this.pendingPeer = undefined;
           this.tailWakeTurnId = undefined;
@@ -3792,6 +3812,16 @@ export class ClaudeResumeConnection implements SessionConnection {
           if (!this.demoted && !this.exonerateSubmitted(delivered.text)) this.demoteToObserve();
           const turnId = this.runtime?.openTurnId();
           if (turnId) delivered.turnId = turnId;
+          // Only a native parent link can prove this order. A result we
+          // publish here must not appear again when stdout catches up.
+          if (!this.demoted && this.steerParent && ln.parentUuid === this.steerParent.uuid) {
+            for (const result of this.steerParent.results) {
+              if (!this.callMeta.has(result.callId) || this.recentResults.has(result.callId)) continue;
+              this.noteResult(result.callId, 'transcript');
+              this.emit(result);
+            }
+          }
+          this.steerParent = undefined;
           this.retirePendingDriven(delivered);
           this.emit(delivered);
         } else this.emitPeerDelivery(ln);
@@ -4796,7 +4826,13 @@ export class ClaudeResumeConnection implements SessionConnection {
         accumulateCallMeta(o, this.callMeta, this.peerNames);
         collectParentActivity(o, this.resolvedToolUseIds, this.backgroundToolUseIds, this.notifiedToolUseIds, this.backgroundSpawnMs, this.parentActivity(), true);
         if (this.taskLedger) for (const m of this.taskLedger.feed(o)) this.emit(m);
-        for (const m of mapLine(o, this.callMeta, this.seenTokenIds, undefined, undefined, this.contextWindow, undefined, this.peerNames)) this.emit(m);
+        for (const m of mapLine(o, this.callMeta, this.seenTokenIds, undefined, undefined, this.contextWindow, undefined, this.peerNames)) {
+          if (m.type === 'tool-result') {
+            if (this.recentResults.get(m.callId) === 'transcript') continue;
+            this.noteResult(m.callId, 'stdout');
+          }
+          this.emit(m);
+        }
         return;
       case 'stream_event':
         this.handleStreamEvent(o.event); // token-by-token deltas from --include-partial-messages
@@ -4804,6 +4840,7 @@ export class ClaudeResumeConnection implements SessionConnection {
       case 'result': {
         this.resultsCounted++;
         this.drainUserEcho();
+        this.steerParent = undefined;
         this.readFastMode(o);
         // The turn a Stop interrupted ends here. A turn that completed before the interrupt reached
         // the child keeps its own outcome.
@@ -5268,6 +5305,8 @@ export class ClaudeResumeConnection implements SessionConnection {
 
   private clearQueuedSendState(): void {
     this.pendingDriven.length = 0;
+    this.steerParent = undefined;
+    this.recentResults.clear();
     this.queuedSends.pending.length = 0;
     this.queuedSends.byUuid.clear();
     this.queuedSends.seenSteers?.clear();
@@ -5537,6 +5576,7 @@ export type ClaudeQueuedSends = {
   byUuid: Map<string, string>;
   // One set per reader. Live and replay share bindings, never emission state.
   seenSteers?: Set<string>;
+  onDropped?: (key: string) => void;
 };
 export function newClaudeQueuedSends(): ClaudeQueuedSends {
   return { pending: [], byUuid: new Map() };
@@ -5650,7 +5690,10 @@ function retireRemovedSend(state: ClaudeQueuedSends, ln: any): void {
     i = pending.findIndex((p) => !p.seeded && p.driven);
     if (i < 0) i = pending.findLastIndex((p) => !p.seeded && !p.driven);
   }
-  if (i >= 0) pending.splice(i, 1);
+  if (i >= 0) {
+    const [removed] = pending.splice(i, 1);
+    if (removed && !removed.driven) state.onDropped?.(removed.key);
+  }
 }
 
 /** The delivered user line claims its pending enqueue's key by exact text — a DRIVEN entry first, then
@@ -7458,12 +7501,12 @@ class StoredClaudeReplay {
   private readonly blocks: ClaudeBlockOrdinals;
   private readonly queued: ClaudeQueuedSends;
   private readonly context: ClaudeContextWindowState;
-  constructor(private readonly store: ClaudeHistoryStore, id: string, driven?: ClaudeQueuedSendEntry[]) {
+  constructor(private readonly store: ClaudeHistoryStore, id: string, driven: ClaudeQueuedSendEntry[] | undefined, onDropped: (key: string) => void) {
     this.runtime = new ClaudeRuntimeTracker(id, 'claude-transcript', store);
     this.tasks = new ClaudeTaskLedger(store);
     this.blocks = { next: store.map('blockNext'), byUuid: store.map('blockUuid') };
     const saved = store.get<{ pending: ClaudeQueuedSendEntry[]; context: Omit<ClaudeContextWindowState, 'oneMillionModels'> }>('mapper');
-    this.queued = { pending: saved?.pending ?? [], byUuid: store.map('queuedUuid'), seenSteers: store.setOf('seenSteers') };
+    this.queued = { pending: saved?.pending ?? [], byUuid: store.map('queuedUuid'), seenSteers: store.setOf('seenSteers'), onDropped };
     if (driven) this.queued.pending = [...this.queued.pending.filter((entry) => !entry.driven), ...driven];
     this.context = { ...saved?.context, oneMillionModels: store.setOf('millionModels') };
   }
