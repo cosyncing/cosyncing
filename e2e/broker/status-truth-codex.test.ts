@@ -242,6 +242,60 @@ describe.skipIf(!posix)('Codex run state', () => {
     });
   }
 
+  test('a message between two threads names the other one on both sides, live and in history', async () => {
+    const [sender, receiver] = [thread(), thread()];
+    writeFileSync(join(codex.codexHome, 'session_index.jsonl'), [[sender, 'Planner'], [receiver, 'Builder']]
+      .map(([id, name]) => `${JSON.stringify({ id, thread_name: name, updated_at: at(0) })}\n`).join(''), { flag: 'a' });
+    await hold([sender, receiver], { status: 'idle' });
+    const envelope = (text: string): string =>
+      `<codex_delegation>\n  <source_thread_id>${sender}</source_thread_id>\n  <input>${text}</input>\n</codex_delegation>`;
+    const output = { name: 'send_message_to_thread', namespace: 'codex_tui', output: envelope('Use &lt;b&gt; &amp;amp; go') };
+    const send = { server: 'codex_tui', tool: 'send_message_to_thread', arguments: { threadId: receiver, prompt: 'Use <b> &amp; go' } };
+    const item = (turnId: string, value: Record<string, unknown>): Record<string, unknown> =>
+      codexRecord('event_msg', { type: 'item_completed', turn_id: turnId, item: value });
+    const peer = (key: string, turnId?: string) => ({
+      senderKind: 'session', from: 'Planner', body: 'Use <b> &amp; go', key, ...(turnId ? { turnId } : {}),
+    });
+    const peers = (messages: any[]): any[] => messages.filter((message) => message.name === 'peer.message').map((message) => message.payload);
+    const tools = (messages: any[]): any[] => messages.filter((message) => message.type.startsWith('tool-')).map((message) => [message.type, message.title]);
+
+    // One message opens the turn; the next reaches the same turn while it runs.
+    const received = await open(codex.writeRollout(receiver, [
+      codexStart('t1'),
+      codexRecord('response_item', { type: 'function_call_output', id: 'fco_1', ...output }),
+      item('t1', { type: 'FunctionCallOutput', id: 'fco_1', kind: 'delegation', ...output }),
+      codexAgent('on it'),
+      codexRecord('response_item', { type: 'function_call_output', id: 'fco_2', ...output }),
+      item('t1', { type: 'FunctionCallOutput', id: 'fco_2', kind: 'delegation', is_steer: true, ...output }),
+      codexComplete('t1'),
+    ]), { mode: 'live' });
+    const saved = received.ofKind('history')[0]!.messages as any[];
+    expect(peers(saved)).toEqual([peer('fco_1', 't1'), peer('fco_2')]);
+    expect(tools(saved)).toEqual([]);
+    codex.notify('turn/started', { threadId: receiver, turn: { id: 't2' } });
+    codex.notify('item/completed', {
+      threadId: receiver, turnId: 't2', item: { type: 'functionCallOutput', id: 'fco_3', kind: 'delegation', ...output },
+    });
+    await received.waitForMessage((message) => message.payload?.key === 'fco_3');
+    expect(peers(liveMessages(received))).toEqual([peer('fco_3', 't2')]);
+    received.close();
+
+    const sent = await open(codex.writeRollout(sender, [
+      codexStart('t1'),
+      item('t1', { type: 'McpToolCall', id: 'exec-1', ...send, status: 'completed', result: { content: [] } }),
+      codexComplete('t1'),
+    ]), { mode: 'live' });
+    const rows = [['tool-call', 'Message to Builder'], ['tool-result', 'Message to Builder']];
+    expect(tools(sent.ofKind('history')[0]!.messages as any[])).toEqual(rows);
+    codex.notify('turn/started', { threadId: sender, turn: { id: 't2' } });
+    for (const [method, status] of [['item/started', 'inProgress'], ['item/completed', 'completed']] as const) {
+      codex.notify(method, { threadId: sender, turnId: 't2', item: { type: 'mcpToolCall', id: 'exec-2', ...send, status } });
+    }
+    await sent.waitForMessage((message) => message.type === 'tool-result' && message.callId === 'exec-2');
+    expect(tools(liveMessages(sent))).toEqual(rows);
+    sent.close();
+  });
+
   test('a bounded roster keeps a session that waits for the user, however long ago it was written', async () => {
     const [waiting, idle] = [codex.writeRollout(thread()), codex.writeRollout(thread())];
     for (const { path } of [waiting, idle]) utimesSync(path, 1_780_000_000, 1_780_000_000);

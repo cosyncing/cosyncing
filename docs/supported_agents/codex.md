@@ -55,6 +55,13 @@ thread in a new file. cosyncing shows such a thread as one session with the
 history Codex kept; the turns that were rewound are not shown. The earlier files
 hold the start of that history, so do not delete them.
 
+## Messages between sessions
+
+A Codex session can send a message to another one with Codex's own
+`send_message_to_thread` tool, or start one with `create_thread`. The receiving
+session shows it as **Message from** the sender, by the sender's Codex name. In
+the sending session the tool row reads **Message to** the recipient.
+
 ## Session control boundaries
 
 Codex permits one active writer for a thread. Codex Desktop uses its own
