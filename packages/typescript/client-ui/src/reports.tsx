@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import { useState } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
 import type { Client, Report, Totals } from '@cosyncing/broker-client';
@@ -68,7 +69,7 @@ export function Usage({ host, accounts, account }: { host: Host; accounts: Accou
   const [all, setAll] = useState(false);
   const [range, set] = useState({ from: date(6), to: date(0) });
   const targets = all ? [...new Map([...accounts, account].map(a => [a.origin, a])).values()] : [account];
-  return <><h2>Usage and quota</h2>
+  return <><h2>{t('Usage and quota')}</h2>
     <form className="bar" onSubmit={e => {
       e.preventDefault();
       const f = new FormData(e.currentTarget);
@@ -77,7 +78,7 @@ export function Usage({ host, accounts, account }: { host: Host; accounts: Accou
       <input type="date" name="from" aria-label="Start date" required defaultValue={range.from}/>
       <input type="date" name="to" aria-label="End date" required defaultValue={range.to}/>
       <button className="primary">Apply</button>
-      <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>All servers</label>
+      <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>{t('All servers')}</label>
     </form>
     {targets.map(a => <section key={a.id}><h3>{new URL(a.origin).host}</h3>
       <ServerReport key={range.from + range.to} client={host.client(a.id)} {...range}/>
@@ -99,7 +100,7 @@ export function RuntimeSettings({ client }: { client: Client }) {
   return <><h3>Managed agents</h3>
     {error && <p role="alert">{error}</p>}
     <Resource query={() => client.request('runtimes', null)}>{({ updates }, reload) => <>
-      <button onClick={reload}><RefreshCw/>Refresh</button>
+      <button onClick={reload}><RefreshCw/>{t('Refresh')}</button>
       {updates.map(r => <section key={r.agent}><strong>{r.displayName}</strong> · {r.state}
         <small> · {r.managed ? 'Broker managed' : 'External'}</small>
         <p>Running {r.runningVersion || '—'} · Installed {r.installedVersion || '—'} · {r.blockers || 0} blockers</p>

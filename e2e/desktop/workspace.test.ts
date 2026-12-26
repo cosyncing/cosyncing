@@ -24,7 +24,11 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await first.getByRole('button', { name: 'Connect', exact: true }).click();
       await first.getByRole('navigation').getByText('Review queue', { exact: true }).click();
       await first.getByText('Inspect the queue', { exact: true }).waitFor();
-      expect(await first.evaluate(() => typeof require)).toBe('undefined');
+      // Check the actual renderer global object. The test runtime can fold
+      // a bare typeof require before Playwright serializes the function.
+      expect(await first.evaluate(() => ['require', 'process', 'module', 'Buffer']
+        .filter(name => Reflect.has(globalThis, name)))).toEqual([]);
+      expect(await first.evaluate(() => Reflect.get(globalThis, 'workspace').isolated)).toBe(true);
       const other = app.waitForEvent('window', { timeout: 12000 });
       await first.getByTitle('Open in separate window').click();
       const second = await other;

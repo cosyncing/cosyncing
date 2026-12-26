@@ -31,6 +31,8 @@ test('review a live change, chat, inspect an isolated document and return throug
       await page.getByText('Write the release notes', { exact: true }).waitFor();
       await pi.emit({ t: 'tool-result', callId: 'update', name: 'edit', args: { path: 'notes.md' },
         result: 'ok', details: { diff: '@@ -1 +1 @@\n-old headline\n+new headline' } },
+        { t: 'delta', key: 'last', delta: 'Ready to ' },
+        { t: 'delta', key: 'last', delta: 'review' },
         { t: 'final', text: 'Ready to review', key: 'last' });
       await page.getByText('Ready to review', { exact: true }).waitFor();
       await page.getByTitle('Review changes').click();

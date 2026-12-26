@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import { useState, useEffect, useRef, type ReactNode, type PointerEvent } from 'react';
 import { X, LoaderCircle } from 'lucide-react';
 import { errorText } from '@cosyncing/client-core';
@@ -39,7 +40,7 @@ export function Resource<T>({ query, children }: { query: () => Promise<T>; chil
     void query().then(value => { if (current) set({ value }); }, err => { if (current) set({ error: errorText(err) }); });
     return () => { current = false; };
   }, [epoch]);
-  return result ? 'error' in result ? <div role="alert">{result.error} <button onClick={retry}>Retry</button></div> :
+  return result ? 'error' in result ? <div role="alert">{result.error} <button onClick={retry}>{t('Retry')}</button></div> :
     children(result.value, retry) : <Busy/>;
 }
 export function Splitter({ left, value, set }: { left?: boolean; value: number; set: (width: number) => void }) {

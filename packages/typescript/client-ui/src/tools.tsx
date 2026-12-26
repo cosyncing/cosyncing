@@ -1,6 +1,7 @@
+import { t } from './i18n';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { ArrowUpRight, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
-import type { AttentionEventView, SessionInfo, ScheduleCreate } from '@cosyncing/protocol';
+import type { AttentionEventView, SessionInfo, ScheduleCreate, ScheduleRecord, ScheduleRetryPolicy } from '@cosyncing/protocol';
 import type { Client, Profile, Agent } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host, type Row, words } from '@cosyncing/client-core';
 import { Dialog, Resource } from './common';
@@ -19,14 +20,14 @@ export function Servers({ host, accounts, active, choose, forget, close }: {
     } catch (e) { fail(errorText(e)); }
     finally { setBusy(false); }
   }
-  return <Dialog title="Servers" close={close}>
+  return <Dialog title={t('Servers')} close={close}>
     {accounts.map(account => <div className="bar" key={account.id}>
       <button onClick={() => choose(account)}>{account.id === active ? '● ' : ''}{account.origin}</button>
       <button title="Forget server" onClick={() => { if (confirm('Remove this server and its local drafts?')) forget(account.id); }}><X/></button>
     </div>)}
     <form className="form" onSubmit={e => { e.preventDefault(); void add(new FormData(e.currentTarget)); }}>
-      <label>Server address<input type="url" required name="origin" defaultValue={host.desktop ? 'http://127.0.0.1:7734' : location.origin}/></label>
-      <label>Access token<input type="password" autoComplete="off" name="token" placeholder="If required"/></label>
+      <label>{t('Server address')}<input type="url" required name="origin" defaultValue={host.desktop ? 'http://127.0.0.1:7734' : location.origin}/></label>
+      <label>{t('Access token')}<input type="password" autoComplete="off" name="token" placeholder="If required"/></label>
       <label><input type="checkbox" name="peer"/>Paired device credential</label>
       {host.desktop && <label><input type="checkbox" name="remember"/>Remember on this computer</label>}
       {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{busy ? 'Connecting…' : 'Connect'}</button>
@@ -40,7 +41,7 @@ export function Palette({ actions, close, title, find, changed }: {
   const [query, set] = useState('');
   const [index, select] = useState(0);
   const current = useRef<HTMLButtonElement>(null);
-  const filtered = actions.filter(a => (a.label + ' ' + (a.hint ?? '')).toLowerCase().includes(query.trim().toLowerCase())).slice(0, 100);
+  const filtered = actions.filter(a => (t(a.label) + ' ' + (a.hint ?? '')).toLowerCase().includes(query.trim().toLowerCase())).slice(0, 100);
   const active = Math.min(index, filtered.length - 1);
   function run(action?: Action) { if (action) { close(); action.run(); } }
   useEffect(() => current.current?.scrollIntoView({ block: 'nearest' }), [active]);
@@ -57,7 +58,7 @@ export function Palette({ actions, close, title, find, changed }: {
           }
         }}/></div>
     <div className="choices">{filtered.map((a, i) => <button key={i} ref={i === active ? current : undefined}
-      className={i === active ? 'selected' : ''} onClick={() => run(a)}>{a.icon}<span>{a.label}</span><small>{a.hint}</small></button>)}
+      className={i === active ? 'selected' : ''} onClick={() => run(a)}>{a.icon}<span>{t(a.label)}</span><small>{a.hint}</small></button>)}
       {!filtered.length && <p>No matches in the available results.</p>}</div>
   </Dialog>;
 }
@@ -90,7 +91,7 @@ export function SearchHistory({ entries, go, close, more, clear }: {
     return () => clearTimeout(timer);
   }, [needle, composing, hits.length, auto, more?.cursor, more?.pending]);
   return <Dialog title={more ? 'Find in session' : 'Search conversations'} close={close}>
-    <div className="search"><Search/><input autoFocus placeholder="Search messages" aria-label="Search messages" value={query}
+    <div className="search"><Search/><input autoFocus placeholder={t('Search messages')} aria-label={t('Search messages')} value={query}
       onCompositionStart={() => compose(true)} onCompositionEnd={() => compose(false)}
       onChange={e => { set(e.target.value); select(0); setAuto(true); }} onKeyDown={e => {
         if (e.nativeEvent.isComposing || !hits.length) return;
@@ -111,11 +112,24 @@ export function SearchHistory({ entries, go, close, more, clear }: {
 }
 export function Inbox({ events, open, act, refresh }: { events: AttentionEventView[];
   open: (event: AttentionEventView) => void; act: (event: AttentionEventView, dismiss: boolean) => void; refresh: () => void }) {
-  return <section><header><h2>Notifications</h2><button onClick={refresh} title="Refresh"><RefreshCw/></button></header>
+  return <section><header><h2>{t('Notifications')}</h2><button onClick={refresh} title={t('Refresh')}><RefreshCw/></button></header>
     {!events.length && <p>No notifications</p>}{events.map(event => <div className="notice" key={event.id}>
       <button onClick={() => { open(event); act(event, false); }}><span>{event.title}<small>{event.sessionTitle || event.summary}</small></span><ArrowUpRight/></button>
-      <button title="Dismiss" onClick={() => act(event, true)}><X/></button>
+      <button title={t('Dismiss')} onClick={() => act(event, true)}><X/></button>
     </div>)}</section>;
+}
+function RetryFields({ policy }: { policy?: ScheduleRetryPolicy }) {
+  return <details><summary>Retries and quota</summary>
+    <label>Maximum retries<input name="count" type="number" min="0" max="10" defaultValue={policy?.maxRetries ?? 0}/></label>
+    <label>Delay in seconds<input name="delay" type="number" min="1" max="86400" defaultValue={(policy?.delayMs ?? 60000) / 1000}/></label>
+    <label><input name="double" type="checkbox" defaultChecked={policy?.backoff === 'exponential'}/>Double delay after each retry</label>
+    <label><input name="quota" type="checkbox" defaultChecked={policy?.retryOn.includes('quota')}/>Retry quota failures too</label>
+  </details>;
+}
+function retries(data: FormData): ScheduleRetryPolicy | undefined {
+  const maxRetries = Number(data.get('count'));
+  return maxRetries ? { maxRetries, delayMs: Number(data.get('delay')) * 1000,
+    backoff: data.has('double') ? 'exponential' : 'fixed', retryOn: data.has('quota') ? ['delivery', 'quota'] : ['delivery'] } : undefined;
 }
 export function Launch({ client, session, schedule, created, close }: {
   client: Client; session?: SessionInfo; schedule?: boolean; created: (s: SessionInfo, mode: 'resume' | 'live') => void; close: () => void;
@@ -139,7 +153,7 @@ export function Launch({ client, session, schedule, created, close }: {
         const body: ScheduleCreate = existing ? { kind: 'message', tool, text, sessionId: session.id, at } :
           { kind: 'new-session', tool, text, ...options, ...(repeat === 'cron' ?
             { cron: { expression: field('cron'), timeZone } } : { at, timeZone, repeat: repeat === 'daily' || repeat === 'weekdays' ? repeat : undefined }) };
-        await client.request('schedule', body);
+        await client.request('schedule', { ...body, retryPolicy: retries(data) });
         close();
       } else {
         const result = await client.request('create', { tool, options });
@@ -152,26 +166,27 @@ export function Launch({ client, session, schedule, created, close }: {
     <form className="form" onSubmit={e => { e.preventDefault(); void submit(new FormData(e.currentTarget)); }}>
       {existing ? <h3>{session.title}</h3> : <>
         <Resource query={() => client.request('agents', null)}>{data =>
-          <label>Agent<select required name="tool" value={selected?.id ?? ''} onChange={e => select(data.agents.find(a => a.id === e.target.value))}>
+          <label>{t('Agent')}<select required name="tool" value={selected?.id ?? ''} onChange={e => select(data.agents.find(a => a.id === e.target.value))}>
             <option value="">Select an agent</option>{data.agents.map(a =>
               <option key={a.id} value={a.id} disabled={!a.canCreateSession}>{a.displayName || a.id}{a.canCreateSession ? '' : ' · Unavailable'}</option>)}
           </select></label>}</Resource>
         {selected?.canSelectModelAtCreation && <Resource key={'models' + selected.id} query={() => client.request('models', selected.id)}>
-          {({ models }) => <label>Model<select name="model"><option value="">Agent default</option>
+          {({ models }) => <label>{t('Model')}<select name="model"><option value="">Agent default</option>
             {models.map(({ providerID, modelID, label, variant }, i) => <option key={i}
               value={JSON.stringify({ providerID, modelID, variant })}>{label}</option>)}</select></label>}</Resource>}
         {!schedule && selected?.canSelectPermissionModeAtCreation && <Resource key={'modes' + selected.id} query={() => client.request('modes', selected.id)}>
-          {({ modes }) => <label>Permission mode<select name="mode"><option value="">Agent default</option>
+          {({ modes }) => <label>{t('Permission mode')}<select name="mode"><option value="">Agent default</option>
             {modes.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>}</Resource>}
         <label>Project directory<input name="directory" defaultValue={session?.cwd}/></label>
         <label>Session name<input name="title"/></label>
       </>}
-      {schedule && <><label>Message<textarea name="message" rows={4} required/></label>
+      {schedule && <><label>{t('Message')}<textarea name="message" rows={4} required/></label>
         {!existing && <label>Repeat<select value={repeat} onChange={e => change(e.target.value)}>
           <option value="">Once</option><option value="daily">Daily</option><option value="weekdays">Weekdays</option><option value="cron">Cron</option>
         </select></label>}
         {repeat === 'cron' ? <label>Expression<input name="cron" required/></label> :
           <label>Send at · {Intl.DateTimeFormat().resolvedOptions().timeZone}<input name="at" type="datetime-local" required/></label>}</>}
+      {schedule && <RetryFields/>}
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>{schedule ? 'Schedule' : 'Create session'}</button>
     </form>
@@ -179,15 +194,47 @@ export function Launch({ client, session, schedule, created, close }: {
 }
 export function Schedules({ client, add }: { client: Client; add: () => void }) {
   const [error, fail] = useState('');
+  const [editing, edit] = useState<ScheduleRecord>();
+  const [busy, setBusy] = useState(false);
+  async function mutate(action: () => Promise<unknown>, reload: () => void) {
+    setBusy(true); fail('');
+    try { await action(); edit(undefined); reload(); }
+    catch (e) { fail(errorText(e) + ' Refresh to review any changes before retrying.'); }
+    finally { setBusy(false); }
+  }
   return <><button onClick={add}><CalendarClock/>Schedule new session</button>
     {error && <p role="alert">{error}</p>}
-    <Resource query={() => client.request('schedules', null)}>{({ schedules }, reload) =>
-      schedules.map(s => <section key={s.id}><h3>{s.title || s.sessionTitle || s.tool}</h3><p>{s.text}</p>
-        <small>{new Date(s.at).toLocaleString()} · {s.state}</small><div className="bar">
-          {(['run-now', s.state === 'paused' ? 'resume' : 'pause', 'cancel'] as const).map(action =>
-            <button key={action} onClick={() => {
+    <Resource query={() => client.request('schedules', null)}>{({ schedules }, reload) => <>
+      <button onClick={reload}><RefreshCw/>{t('Refresh')}</button>
+      {!schedules.length && <p>No scheduled messages.</p>}
+      {schedules.map(s => <section key={s.id}><h3>{s.title || s.sessionTitle || s.tool}</h3><p>{s.text}</p>
+        <small>{new Date(s.at).toLocaleString()} · {s.state} · {s.cron?.expression ?? s.repeat ?? 'Once'} {s.cron?.timeZone ?? s.timeZone}</small>
+        {s.lastError && <p role="alert">{s.lastError}</p>}
+        {s.nextRetryAt && <p>Retry {s.retryAttempt} · {new Date(s.nextRetryAt).toLocaleString()}</p>}
+        <div className="bar">
+          {['paused', 'scheduled'].includes(s.state) && <button onClick={() => edit(s)}>{t('Edit')}</button>}
+          {(['run-now', s.state === 'paused' ? 'resume' : 'pause', 'recover-quota', 'cancel'] as const).map(action =>
+            (action === 'recover-quota' && s.lastFailureKind !== 'quota' || action === 'pause' && s.state !== 'scheduled') ? null :
+            <button key={action} disabled={busy} onClick={() => {
               if (action !== 'pause' && action !== 'resume' && !confirm('Confirm ' + action + '?')) return;
-              void client.request('scheduleAction', { action, expectedRevision: s.revision, id: s.id }).then(reload, e => fail(errorText(e)));
-            }}>{action.replace('-', ' ')}</button>)}
-        </div></section>)}</Resource></>;
+              void mutate(() => client.request('scheduleAction', { action, expectedRevision: s.revision, id: s.id }), reload);
+            }}>{action === 'cancel' && !['scheduled', 'paused'].includes(s.state) ? 'Remove' : action.replace('-', ' ')}</button>)}
+        </div></section>)}
+      {editing && <Dialog title="Edit scheduled message" close={() => edit(undefined)}>
+        <form className="form" onSubmit={e => {
+          e.preventDefault();
+          const form = new FormData(e.currentTarget);
+          const at = form.get('at') ? new Date(String(form.get('at'))).getTime() : undefined;
+          void mutate(() => client.request('editSchedule', { id: editing.id, changes: {
+            expectedRevision: editing.revision, text: String(form.get('text')).trim(), at,
+            ...(editing.cron && { cron: { ...editing.cron, expression: String(form.get('cron')) } }),
+            retryPolicy: retries(form) ?? null,
+          } }), reload);
+        }}><label>{t('Message')}<textarea rows={5} name="text" defaultValue={editing.text} required/></label>
+          {editing.cron ? <label>Expression<input name="cron" defaultValue={editing.cron.expression} required/></label> :
+            <label>Reschedule from {new Date(editing.at).toLocaleString()}<input name="at" type="datetime-local"/></label>}
+          <RetryFields policy={editing.retryPolicy}/>
+          {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">Save changes</button>
+        </form></Dialog>}
+    </>}</Resource></>;
 }

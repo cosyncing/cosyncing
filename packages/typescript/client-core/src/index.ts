@@ -21,6 +21,7 @@ export { newId };
 export type Row = { key: string; message: AgentMessage; bytes: number };
 export type Snapshot = {
   rows: Row[]; older?: string; newer?: string; paging?: string;
+  total?: number;
   session?: Extract<Frame, { kind: 'session' }>; compatible: boolean;
   status: 'Connecting' | 'Online' | 'Offline' | 'Ended'; feedback?: string;
   options?: Extract<Frame, { kind: 'options' }>;
@@ -32,7 +33,7 @@ export function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Operation failed';
 }
 function row(message: AgentMessage): Row {
-  const identity = 'key' in message ? message.key :
+  const identity = message.type === 'file-artifact' ? message.artifactKey : 'key' in message ? message.key :
     'callId' in message ? message.callId : 'requestId' in message ? message.requestId : undefined;
   return { key: identity ? JSON.stringify([message.type, identity]) : newId(),
     message, bytes: 2 * JSON.stringify(message).length };
@@ -53,7 +54,8 @@ export class Conversation {
   private replies = new Map<string, Reply>();
   private value: Snapshot = { status: 'Connecting', rows: [], compatible: false, commands: [], reconnects: 0 };
   private paint?: number;
-  private end?: string;
+  private canPageForward = false;
+  private requested?: { cursor: string; newer: boolean };
   private bytes = 0;
   constructor(private client: Client, readonly ref: Ref) {}
   snapshot = () => this.value;
@@ -91,10 +93,19 @@ export class Conversation {
       if (this.generation === generation) this.receive(event);
     });
   }
-  private project(input: AgentMessage[], mode: 'older' | 'reset' | 'append') {
-    const rows = mode === 'reset' ? [] : this.value.rows.slice();
+  private project(input: AgentMessage[], mode: 'older' | 'reset' | 'append' | 'newer') {
+    let rows = mode === 'reset' ? [] : this.value.rows.slice();
     if (mode === 'reset') this.bytes = 0;
     const incoming = input.map(row);
+    // Evict only at a server-supplied boundary. A page may contain unkeyed
+    // messages, so retaining half a page and fetching it again duplicates rows.
+    if ((mode === 'older' || mode === 'newer') && (incoming.length + rows.length > rowLimit ||
+        incoming.reduce((size, item) => size + item.bytes, this.bytes) > byteLimit)) {
+      rows = [];
+      this.bytes = 0;
+      this.publish({ interrupted: true, ...(mode === 'older' ?
+        { newer: this.canPageForward ? this.requested?.cursor : undefined } : { older: this.requested?.cursor }) });
+    }
     if (mode === 'older') incoming.reverse();
     for (let item of incoming) {
       const index = rows.findIndex(r => r.key === item.key);
@@ -129,15 +140,20 @@ export class Conversation {
         this.publish({ session: event, status: 'Online' });
         break;
       case 'history':
-        this.end = event.endCursor;
-        this.publish({ older: event.olderCursor, newer: undefined, paging: undefined, interrupted: false });
+        this.canPageForward = !!event.newerHistory && !!event.endCursor;
+        this.publish({ older: event.olderCursor, newer: undefined, paging: undefined, interrupted: !!event.gap,
+          feedback: event.gap?.message, total: event.truncated?.total });
         this.project(event.messages, event.reset === false ? 'append' : 'reset');
         break;
       case 'history-page':
         if (!this.value.paging || this.value.paging !== event.clientMessageId) break;
         clearTimeout(this.pageTimer);
+        if (this.requested?.newer !== (event.direction === 'newer')) {
+          this.publish({ paging: undefined, feedback: 'History changed. Return to the latest messages.', interrupted: true });
+          break;
+        }
         if (event.direction === 'newer') {
-          this.project(event.messages, 'append');
+          this.project(event.messages, 'newer');
           this.publish({ newer: event.hasMore ? event.cursor : undefined, paging: undefined });
         } else {
           this.project(event.messages, 'older');
@@ -145,6 +161,10 @@ export class Conversation {
         }
         break;
       case 'message':
+        if (this.value.newer && !['permission-request', 'permission-resolved', 'question-request', 'question-resolved'].includes(event.message.type)) {
+          this.publish({ interrupted: true });
+          break;
+        }
         this.project([event.message], 'append');
         break;
       case 'options': this.publish({ options: event }); break;
@@ -171,11 +191,14 @@ export class Conversation {
     }
   }
   page(newer = false) {
-    const cursor = newer ? this.value.newer ?? this.end : this.value.older;
+    const cursor = newer ? this.value.newer : this.value.older;
     if (!cursor || this.value.paging || this.value.status !== 'Online') return;
     const id = newId();
-    this.socket?.send({ kind: 'history-page', cursor, limit: 100, clientMessageId: id,
-      ...(newer ? { direction: 'newer' } : {}) });
+    this.requested = { cursor, newer };
+    try {
+      this.socket?.send({ kind: 'history-page', cursor, limit: 100, clientMessageId: id,
+        ...(newer ? { direction: 'newer' } : {}) });
+    } catch (e) { this.publish({ feedback: errorText(e) }); return; }
     this.publish({ paging: id });
     this.pageTimer = setTimeout(() => {
       if (this.value.paging === id) this.publish({ paging: undefined, feedback: 'History request timed out.' });

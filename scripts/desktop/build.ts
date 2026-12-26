@@ -1,16 +1,35 @@
-import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const root = join(import.meta.dir, '../..');
 const output = join(root, 'apps/desktop/dist');
 const web = join(root, 'apps/web/dist');
+// Read the product catalogs once, without bundling Dart or the ARB metadata.
+const ids = [
+  'sessionsTitle', 'settingsTitle', 'appearanceTitle', 'themeModeSystem', 'themeModeLight', 'themeModeDark',
+  'languageLabel', 'textSizeLabel', 'refresh', 'retry', 'brokerProfileBaseUrl', 'save', 'notificationsTitle',
+  'settingsCategoryBrokerTitle', 'schedulesTitle', 'edit', 'message', 'cancel', 'newSessionTitle',
+  'newSessionAgentLabel', 'newSessionDirectoryLabel', 'sessionComposerModelGenericLabel', 'sessionViewStatus',
+  'sessionViewTerminal', 'sessionViewFiles', 'download', 'speed', 'sessionSelectionQuote', 'close',
+  'connectionConnect', 'sessionPermissionModeSheetTitle', 'workspaceOverview', 'sessionRosterProjectsLabel',
+  'sessionFind', 'serverScopeAll', 'transfersTitle', 'sessionDetailRenameTooltip', 'sessionTakeOver',
+  'terminalOutput', 'activity', 'thinking', 'dismiss', 'stop', 'sessionRosterFilters', 'workspaceServerManage',
+  'workspaceUndoCloseTabs', 'sessionHide', 'sessionUnhide', 'updatesTitle',
+];
+const catalogs: Record<string, Record<string, string>> = {};
+for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {
+  const file = join(root, 'apps/client/lib/l10n/app_' + locale + '.arb');
+  const strings = JSON.parse(await readFile(file, 'utf8'));
+  catalogs[locale] = Object.fromEntries(ids.map(id => [id, strings[id]]));
+}
 
 async function bundle(entry: string, dir: string, host = false) {
   const result = await Bun.build({
     entrypoints: [join(root, entry)], outdir: dir, target: host ? 'node' : 'browser',
     format: host ? 'cjs' : 'iife', external: host ? ['electron'] : [],
+    ...(host ? {} : { banner: '(() => {', footer: '})();' }),
     naming: host ? '[name].cjs' : 'app.js', minify: !host,
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { 'process.env.NODE_ENV': '"production"', WORKSPACE_CATALOGS: JSON.stringify(catalogs) },
   });
   if (!result.success) throw new AggregateError(result.logs, entry);
 }

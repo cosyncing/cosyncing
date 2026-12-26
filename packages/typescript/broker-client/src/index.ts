@@ -2,7 +2,7 @@ import {
   BROKER_CONTRACT_REVISION, CLIENT_MINIMUM_BROKER_CONTRACT_REVISION,
   BROKER_CONTRACT_SURFACE_HASH, PRODUCT_IDENTITY, BROKER_CLIENT_MESSAGE_KINDS,
   BROKER_WIRE_FRAME_KINDS, type AgentMessage, type SessionInfo, type AttentionEventsPage,
-  type ScheduleCreate, type ScheduleListResponse, type ScheduleAction, type CreateSessionRequest,
+  type ScheduleCreate, type ScheduleUpdate, type ScheduleListResponse, type ScheduleAction, type CreateSessionRequest,
   type SessionConnectionAuthority, type ModelOption, type ModeOption, type SessionOwnerRevision,
   type BrokerClientCompatibility, type ClientMessageKind, type AgentRuntimeUpdateStatus, type CodexRuntimeUpdatePolicy,
 } from '@cosyncing/protocol';
@@ -19,7 +19,8 @@ export type Frame =
   | { kind: 'hello'; compatibility: BrokerClientCompatibility }
   | { kind: 'session'; info: SessionInfo; authority?: SessionConnectionAuthority;
       joinExisting?: { ownerRevision: SessionOwnerRevision }; restoreDrive?: { reason: 'app-restore' } }
-  | { kind: 'history'; messages: AgentMessage[]; olderCursor?: string; endCursor?: string; reset?: boolean; attachTicket?: string }
+  | { kind: 'history'; messages: AgentMessage[]; olderCursor?: string; endCursor?: string; reset?: boolean; attachTicket?: string;
+      gap?: { message: string }; newerHistory?: boolean; truncated?: { shown: number; total: number } }
   | { kind: 'history-page'; messages: AgentMessage[]; cursor?: string; hasMore: boolean; clientMessageId?: string; direction?: 'newer' }
   | { kind: 'message'; message: AgentMessage; seq: number }
   | { kind: 'commands'; commands: Array<{ name: string; description?: string }> }
@@ -61,6 +62,7 @@ export type Operations = {
   event: [{ id: string; clientId: string; revision: number; dismiss: boolean }, unknown];
   schedules: [null, ScheduleListResponse];
   schedule: [ScheduleCreate, unknown];
+  editSchedule: [{ id: string; changes: ScheduleUpdate }, unknown];
   scheduleAction: [{ id: string; expectedRevision: number; action: ScheduleAction | 'cancel' }, unknown];
   usage: [{ from: string; to: string }, { data: Report; cachedAt: number; servedFromCache: boolean; recapUrl?: string }];
   quota: [null, { data: { enabled: boolean; providers?: Record<string, {
@@ -172,6 +174,7 @@ export function connect(profile: Profile): Client {
         'POST', { clientId: args.clientId, revision: args.revision });
       case 'schedules': return fetchBroker('/api/schedules');
       case 'schedule': return fetchBroker('/api/schedules', 'POST', args);
+      case 'editSchedule': return fetchBroker('/api/schedules/' + encode(args.id), 'PATCH', args.changes);
       case 'scheduleAction': return args.action === 'cancel'
         ? fetchBroker('/api/schedules/' + encode(args.id), 'DELETE')
         : fetchBroker('/api/schedules/' + encode(args.id) + '/actions', 'POST', { action: args.action, expectedRevision: args.expectedRevision });

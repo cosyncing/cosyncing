@@ -133,6 +133,7 @@ iframe {width:100%;border:0;flex:1;background:white}
 [data-hunk] {color:var(--focus)}
 .page {margin:0 auto;width:min(100%,820px);padding:6vh 30px}
 .page>.back {align-self:flex-start;margin-bottom:24px}
+.panel img,.panel audio,.panel video {max-width:100%;display:block;margin:10px auto}
 .page h3 {margin:24px 0 12px}
 .page form.bar {flex-wrap:wrap;margin:16px 0}
 .bars {max-height:300px;overflow:auto;margin-block:16px}

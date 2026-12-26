@@ -3,6 +3,7 @@ import type { Attach, Frame, Operation, Outgoing, Profile, Ref } from '@cosyncin
 
 if (process.isMainFrame) {
   contextBridge.exposeInMainWorld('workspace', {
+    isolated: process.contextIsolated && process.sandboxed,
     list: () => ipcRenderer.invoke('profiles'),
     placement: (rect?: Electron.Rectangle) => ipcRenderer.invoke('placement', rect),
     add: (profile: Profile, remember: boolean) => ipcRenderer.invoke('add', profile, remember),
