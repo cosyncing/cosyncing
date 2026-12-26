@@ -54,6 +54,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   colored too.
 - JSON written on one line opens with one value per line. **Source** shows the
   file as it is, and Copy and Download still give the original.
+- Text copied or quoted from a conversation is Markdown again, so links keep their
+  address, and headings, lists, tables, bold text and code keep their marks. It
+  had only the words on screen. Code copied by itself stays plain, ready to run.
+  Rendered Markdown files copy the same way.
 
 ### Fixed
 

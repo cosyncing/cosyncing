@@ -115,19 +115,24 @@ class _MarkdownBodyState extends State<_MarkdownBody>
       final block = blocks[i];
       if (block is MarkdownCodeBlock) {
         blockWidgets.add(
-          _MonospaceDetailSection(
-            sourceId: '$codeBlockIndex',
-            keyPrefix: _MarkdownBody.codeBlockKeyPrefix,
-            text: block.code,
-            codeLanguage: block.language,
-            // An unclosed fence is a block still streaming in.
-            cacheHighlight: block.closed,
+          _copyable(
+            i,
+            _MonospaceDetailSection(
+              sourceId: '$codeBlockIndex',
+              keyPrefix: _MarkdownBody.codeBlockKeyPrefix,
+              text: block.code,
+              codeLanguage: block.language,
+              // An unclosed fence is a block still streaming in.
+              cacheHighlight: block.closed,
+            ),
           ),
         );
         codeBlockIndex++;
         continue;
       }
-      blockWidgets.add(_buildBlock(context, theme, baseStyle, block));
+      blockWidgets.add(
+        _copyable(i, _buildBlock(context, theme, baseStyle, block)),
+      );
     }
 
     final Widget built;
@@ -155,6 +160,22 @@ class _MarkdownBodyState extends State<_MarkdownBody>
     _built = built;
     return built;
   }
+
+  /// [child], the block at [index], copied as Markdown. The block is looked up
+  /// when it is copied: a kept widget outlives the block it was built from.
+  Widget _copyable(int index, Widget child) => SelectedBlockScope(
+    write: (selected, pieces) => mounted && index < _blocks.length
+        ? _writeSelected(
+            context,
+            owner: this,
+            block: _blocks[index],
+            source: _source ?? '',
+            selected: selected,
+            pieces: pieces,
+          )
+        : selected,
+    child: child,
+  );
 
   /// Whether blocks built under [previous] still look right under [theme]:
   /// these are all the body reads from it. An equal theme is often a new
@@ -460,6 +481,117 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
   }
 }
 
+/// What is [selected] of [block] as Markdown, so that a link keeps its address
+/// and a heading its level.
+///
+/// Flutter knows a selection by the text that is drawn, here in [pieces]. That
+/// text is the block's runs one after another, so the selected part of it says
+/// which runs, and which part of them, to write. Returns [selected] when the
+/// two do not match.
+SelectedMarkdown _writeSelected(
+  BuildContext context, {
+  required Object owner,
+  required MarkdownBlock block,
+  required String source,
+  required SelectedMarkdown selected,
+  required List<Selectable> pieces,
+}) {
+  final text = normalizeMarkdownNewlines(source);
+  final range = block.source;
+  if (range == null || range.end > text.length) return selected;
+
+  final MarkdownCopy? copy;
+  if (block is MarkdownCodeBlock) {
+    copy = copyMarkdownCode(
+      block,
+      source: text,
+      code: selected.drawn,
+      whole: selected.drawn.length == _lengthOf(pieces),
+    );
+  } else {
+    final linksOpen =
+        context
+            .getInheritedWidgetOfExactType<SessionFileLinkScope>()
+            ?.linksEnabled ??
+        false;
+    bool opens(String href) =>
+        linksOpen && transcriptMarkdownFileReference(href) != null;
+    final part = _selectedPart(
+      pieces,
+      drawnMarkdownText(block, opens: opens),
+    );
+    copy = part == null
+        ? null
+        : copyMarkdownBlock(
+            block,
+            source: text,
+            start: part.start,
+            end: part.end,
+            opens: opens,
+          );
+  }
+  if (copy == null) return selected;
+  return SelectedMarkdown(
+    drawn: selected.drawn,
+    alone: copy.alone,
+    joined: copy.joined,
+    place: (owner: owner, source: text, start: range.start, end: range.end),
+  );
+}
+
+int _lengthOf(List<Selectable> pieces) =>
+    pieces.fold(0, (sum, piece) => sum + piece.contentLength);
+
+/// Which part of [drawn], the text of all [pieces], is selected. Null when what
+/// Flutter reports is not that text.
+({int start, int end})? _selectedPart(List<Selectable> pieces, String drawn) {
+  if (_lengthOf(pieces) != drawn.length) return null;
+  final picked = <({Selectable piece, int offset, String text})>[];
+  var offset = 0;
+  for (final piece in pieces) {
+    final text = piece.getSelectedContent()?.plainText ?? '';
+    if (text.isNotEmpty) {
+      picked.add((piece: piece, offset: offset, text: text));
+    }
+    offset += piece.contentLength;
+  }
+  if (picked.isEmpty) return null;
+  final (:piece, offset: before, text: first) = picked.first;
+  // A selection that goes on in the next piece reaches the end of this one.
+  final within = picked.length > 1
+      ? piece.contentLength - first.length
+      : _selectedOffset(
+          piece,
+          drawn.substring(before, before + piece.contentLength),
+          first,
+        );
+  if (within < 0) return null;
+  final start = before + within;
+  final text = picked.map((each) => each.text).join();
+  return drawn.startsWith(text, start)
+      ? (start: start, end: start + text.length)
+      : null;
+}
+
+/// Where [text], selected in [piece], starts in its text [drawn], or -1.
+int _selectedOffset(Selectable piece, String drawn, String text) {
+  final first = drawn.indexOf(text);
+  if (first == -1 || drawn.indexOf(text, first + 1) == -1) return first;
+  // The same words more than once. The range tells which, but counts an icon
+  // before a link's label as text, so take the words closest to it.
+  final range = piece.getSelection();
+  if (range == null) return first;
+  final near = math.min(
+    math.min(range.startOffset, range.endOffset),
+    drawn.length,
+  );
+  final before = drawn.lastIndexOf(text, near);
+  final after = drawn.indexOf(text, near);
+  if (before == -1) return after;
+  if (after == -1) return before;
+  return near - before <= after - near ? before : after;
+}
+
 /// Above this many code units a document builds its blocks lazily.
 ///
 /// Below it, the file viewer keeps the eager body it has always used — same
@@ -526,15 +658,27 @@ class _MarkdownDocumentState extends State<_MarkdownDocument>
               padding: EdgeInsets.only(top: item.spacing),
               child: SizedBox(
                 width: double.infinity,
-                child: block is MarkdownCodeBlock
-                    ? _MonospaceDetailSection(
-                        sourceId: '${item.codeIndex}',
-                        keyPrefix: _MarkdownBody.codeBlockKeyPrefix,
-                        text: block.code,
-                        codeLanguage: block.language,
-                        cacheHighlight: block.closed,
-                      )
-                    : _buildBlock(context, theme, baseStyle, block),
+                child: SelectedBlockScope(
+                  write: (selected, pieces) => mounted
+                      ? _writeSelected(
+                          this.context,
+                          owner: this,
+                          block: block,
+                          source: source,
+                          selected: selected,
+                          pieces: pieces,
+                        )
+                      : selected,
+                  child: block is MarkdownCodeBlock
+                      ? _MonospaceDetailSection(
+                          sourceId: '${item.codeIndex}',
+                          keyPrefix: _MarkdownBody.codeBlockKeyPrefix,
+                          text: block.code,
+                          codeLanguage: block.language,
+                          cacheHighlight: block.closed,
+                        )
+                      : _buildBlock(context, theme, baseStyle, block),
+                ),
               ),
             ),
           ),
@@ -701,7 +845,6 @@ class _MarkdownListRow extends StatelessWidget {
       context,
     ).scale(markerStyle.fontSize ?? 14);
     final level = em * 1.6;
-    final ordinal = item.ordinal;
     final checked = item.checked;
     return Padding(
       padding: EdgeInsets.only(
@@ -711,11 +854,11 @@ class _MarkdownListRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (ordinal != null || checked == null)
+          if (item.marker.isNotEmpty)
             SizedBox(
               width: math.max(level, em * (0.6 * digits + 0.9)),
               child: Text(
-                ordinal == null ? '•' : '$ordinal.',
+                item.marker,
                 style: markerStyle,
                 softWrap: false,
                 overflow: TextOverflow.visible,

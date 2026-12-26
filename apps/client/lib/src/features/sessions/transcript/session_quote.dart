@@ -108,6 +108,92 @@ class _QuotableSelectionAreaState extends State<QuotableSelectionArea> {
   );
 }
 
+/// Selected text that was drawn from Markdown.
+///
+/// [plainText], the text Flutter copies, is the Markdown.
+class SelectedMarkdown extends SelectedContent {
+  /// Creates the selected part of a Markdown text.
+  const SelectedMarkdown({
+    required this.drawn,
+    required String alone,
+    required this.joined,
+    this.place,
+  }) : super(plainText: alone);
+
+  /// Text that reads the same in every form.
+  const SelectedMarkdown.plain(String text)
+    : drawn = text,
+      joined = text,
+      place = null,
+      super(plainText: text);
+
+  /// The text as it is on screen.
+  final String drawn;
+
+  /// The Markdown for a selection that goes on outside this part. It can have
+  /// marks that [plainText] leaves out, such as the fence around code.
+  final String joined;
+
+  /// The block this comes from, for the text between it and the next one.
+  final SelectedMarkdownPlace? place;
+}
+
+/// Where a selected block was written: from `start` to `end` of `source`, the
+/// text that `owner` draws.
+typedef SelectedMarkdownPlace = ({
+  Object owner,
+  String source,
+  int start,
+  int end,
+});
+
+/// Writes the selected part of one block as Markdown, given the words selected
+/// in it and every piece of text it is drawn with, selected or not.
+typedef SelectedBlockWriter =
+    SelectedMarkdown Function(
+      SelectedMarkdown selected,
+      List<Selectable> pieces,
+    );
+
+/// Marks one block of a Markdown text for the [LaidOutSelectionDelegate] above
+/// it.
+///
+/// Not a selection container of its own. Flutter registers a container with
+/// the one around it up to a frame later, so one more level would leave text
+/// that was just shown unselectable for longer.
+class SelectedBlockScope extends InheritedWidget {
+  /// Copies [child] through [write].
+  const SelectedBlockScope({
+    required this.write,
+    required super.child,
+    super.key,
+  });
+
+  /// Writes what is selected of the block.
+  final SelectedBlockWriter write;
+
+  /// The block that [piece] belongs to. A `Text` in a selection area registers
+  /// as the state of a [SelectionContainer], which knows its place in the tree.
+  static SelectedBlockScope? _around(Selectable piece) => switch (piece) {
+    final State<SelectionContainer> text when text.mounted =>
+      text.context.getInheritedWidgetOfExactType<SelectedBlockScope>(),
+    _ => null,
+  };
+
+  /// Read when text is copied, never while building.
+  @override
+  bool updateShouldNotify(SelectedBlockScope oldWidget) => false;
+}
+
+/// Selected text, with the place of its piece and where on screen its first
+/// line starts and its last one ends.
+typedef _LaidOutText = ({
+  SelectedMarkdown content,
+  Matrix4 place,
+  Rect start,
+  Rect end,
+});
+
 /// Joins the selected pieces under it the way they are laid out, so that text
 /// copied or quoted from several paragraphs keeps its line breaks.
 ///
@@ -119,43 +205,89 @@ class LaidOutSelectionDelegate extends StaticSelectionContainerDelegate {
   /// The least space between a list marker, or a table cell, and what follows.
   static const double _columnGap = 8;
 
+  /// The pieces to join, in reading order.
+  @protected
+  List<Selectable> get pieces => selectables;
+
   @override
-  SelectedContent? getSelectedContent() {
-    final pieces = <({String text, Matrix4 place, List<Rect> lines})>[];
-    for (final selectable in selectables) {
-      final text = selectable.getSelectedContent()?.plainText ?? '';
-      if (text.isEmpty) continue;
-      pieces.add((
-        text: text,
-        place: selectable.getTransformTo(null),
-        lines: selectable.boundingBoxes,
+  SelectedContent? getSelectedContent() => joinSelected();
+
+  /// The selected pieces as one text, or null when nothing is selected.
+  @protected
+  SelectedMarkdown? joinSelected() {
+    final blocks = <({SelectedBlockScope? scope, List<Selectable> pieces})>[];
+    for (final piece in pieces) {
+      final scope = SelectedBlockScope._around(piece);
+      if (scope != null &&
+          blocks.isNotEmpty &&
+          identical(blocks.last.scope, scope)) {
+        blocks.last.pieces.add(piece);
+      } else {
+        blocks.add((scope: scope, pieces: [piece]));
+      }
+    }
+    final selected = <_LaidOutText>[];
+    for (final (:scope, :pieces) in blocks) {
+      final texts = [for (final piece in pieces) ?_laidOut(piece)];
+      if (scope == null || texts.isEmpty) {
+        selected.addAll(texts);
+        continue;
+      }
+      selected.add((
+        content: scope.write(_join(texts), pieces),
+        place: texts.first.place,
+        start: texts.first.start,
+        end: texts.last.end,
       ));
     }
-    if (pieces.isEmpty) return null;
+    return selected.isEmpty ? null : _join(selected);
+  }
 
+  static _LaidOutText? _laidOut(Selectable piece) {
+    final content = _read(piece.getSelectedContent());
+    if (content == null) return null;
+    final place = piece.getTransformTo(null);
+    final lines = piece.boundingBoxes;
+    return (
+      content: content,
+      place: place,
+      start: MatrixUtils.transformRect(place, lines.first),
+      end: MatrixUtils.transformRect(place, lines.last),
+    );
+  }
+
+  static SelectedMarkdown _join(List<_LaidOutText> texts) {
+    if (texts.length == 1) return texts.single.content;
     // A link splits its paragraph into pieces that share one place, with the
     // link's own piece between them. All of that is one run of text.
     final lastAt = {
-      for (final (index, piece) in pieces.indexed) piece.place: index,
+      for (final (index, text) in texts.indexed) text.place: index,
     };
     var runEnd = 0;
-    final joined = StringBuffer(pieces.first.text);
-    for (var i = 1; i < pieces.length; i++) {
-      final (a, b) = (pieces[i - 1], pieces[i]);
+    final drawn = StringBuffer(texts.first.content.drawn);
+    final joined = StringBuffer(texts.first.content.joined);
+    for (var i = 1; i < texts.length; i++) {
+      final (a, b) = (texts[i - 1], texts[i]);
       runEnd = math.max(runEnd, lastAt[a.place]!);
       if (runEnd < i) {
-        joined.write(
-          _between(
-            a.text,
-            MatrixUtils.transformRect(a.place, a.lines.last),
-            b.text,
-            MatrixUtils.transformRect(b.place, b.lines.first),
-          ),
+        final between = _between(
+          a.content.drawn,
+          a.end,
+          b.content.drawn,
+          b.start,
         );
+        drawn.write(between);
+        joined.write(_written(a.content.place, b.content.place) ?? between);
       }
-      joined.write(b.text);
+      drawn.write(b.content.drawn);
+      joined.write(b.content.joined);
     }
-    return SelectedContent(plainText: joined.toString());
+    final markdown = joined.toString();
+    return SelectedMarkdown(
+      drawn: drawn.toString(),
+      alone: markdown,
+      joined: markdown,
+    );
   }
 
   static String _between(String a, Rect end, String b, Rect start) {
@@ -167,6 +299,38 @@ class LaidOutSelectionDelegate extends StaticSelectionContainerDelegate {
     // Only a link that ends its paragraph follows a space here: it wrapped.
     return spaced ? '' : '\n';
   }
+
+  /// What the source has between two blocks of one text: its own blank lines,
+  /// and a divider, which cannot be selected.
+  static String? _written(SelectedMarkdownPlace? a, SelectedMarkdownPlace? b) =>
+      a != null &&
+          b != null &&
+          identical(a.owner, b.owner) &&
+          a.end <= b.start &&
+          b.start <= b.source.length
+      ? b.source.substring(a.end, b.start)
+      : null;
+
+  /// [content] in its three forms, or null when nothing is selected.
+  static SelectedMarkdown? _read(SelectedContent? content) {
+    if (content is SelectedMarkdown) return content;
+    final messages = [
+      for (final message in (content?.plainText ?? '').split(_messageEdge))
+        if (message.isNotEmpty) message.split(_formEdge),
+    ];
+    if (messages.isEmpty) return null;
+    if (messages.length == 1) return _fromForms(messages.single);
+    final joined = messages.map((forms) => forms.last).join('\n\n');
+    return SelectedMarkdown(
+      drawn: messages.map((forms) => forms.first).join('\n\n'),
+      alone: joined,
+      joined: joined,
+    );
+  }
+
+  static SelectedMarkdown _fromForms(List<String> forms) => forms.length == 3
+      ? SelectedMarkdown(drawn: forms[0], alone: forms[1], joined: forms[2])
+      : SelectedMarkdown.plain(forms.join());
 }
 
 /// Marks where a message's text starts and ends, up to the
@@ -174,31 +338,82 @@ class LaidOutSelectionDelegate extends StaticSelectionContainerDelegate {
 /// view between the two joins its rows with nothing and takes no other way.
 const String _messageEdge = '\u2029';
 
+/// Separates the forms of one message, on the same way: a character that text
+/// never has.
+const String _formEdge = '\uFDD0';
+
 /// The selected text of one message row.
 class MessageSelectionDelegate extends LaidOutSelectionDelegate {
+  static final RegExp _edges = RegExp('[$_messageEdge$_formEdge]');
+
   @override
   SelectedContent? getSelectedContent() {
-    final text = super.getSelectedContent()?.plainText;
-    return text == null
-        ? null
-        : SelectedContent(plainText: '$_messageEdge$text$_messageEdge');
+    final content = joinSelected();
+    if (content == null) return null;
+    final forms = {content.drawn, content.plainText, content.joined}.length == 1
+        ? [content.drawn]
+        : [content.drawn, content.plainText, content.joined];
+    final text = forms
+        .map((form) => form.replaceAll(_edges, '\n'))
+        .join(_formEdge);
+    return SelectedContent(plainText: '$_messageEdge$text$_messageEdge');
   }
 }
 
 /// The selected text of a whole transcript, a blank line between messages.
 class TranscriptSelectionDelegate extends LaidOutSelectionDelegate {
-  static final RegExp _edges = RegExp('^$_messageEdge+|$_messageEdge+\$');
-  static final RegExp _joints = RegExp('$_messageEdge+');
+  /// The selected text as it is on screen, as of the last time it was read.
+  String? get drawnText => _drawnText;
+  String? _drawnText;
 
   @override
   SelectedContent? getSelectedContent() {
-    final text = super
-        .getSelectedContent()
-        ?.plainText
-        .replaceAll(_edges, '')
-        .replaceAll(_joints, '\n\n');
-    return text == null || text.isEmpty
-        ? null
-        : SelectedContent(plainText: text);
+    final content = joinSelected();
+    _drawnText = content?.drawn;
+    return content;
   }
+}
+
+/// Copies what is selected in a scrolling Markdown document as Markdown.
+class MarkdownDocumentSelection extends StatefulWidget {
+  /// Goes around the scroll view [child].
+  const MarkdownDocumentSelection({required this.child, super.key});
+
+  /// The scroll view with the document's blocks.
+  final Widget child;
+
+  @override
+  State<MarkdownDocumentSelection> createState() =>
+      _MarkdownDocumentSelectionState();
+}
+
+class _MarkdownDocumentSelectionState extends State<MarkdownDocumentSelection> {
+  final _delegate = _DocumentSelectionDelegate();
+
+  @override
+  void dispose() {
+    _delegate.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      SelectionContainer(delegate: _delegate, child: widget.child);
+}
+
+/// Joins the text inside the scroll view under it, which by itself passes all
+/// of it on as one run.
+class _DocumentSelectionDelegate extends LaidOutSelectionDelegate {
+  @override
+  List<Selectable> get pieces => [
+    for (final selectable in selectables)
+      if (selectable case State<SelectionContainer>(
+        widget: SelectionContainer(
+          delegate: final MultiSelectableSelectionContainerDelegate scroll,
+        ),
+      ))
+        ...scroll.selectables
+      else
+        selectable,
+  ];
 }
