@@ -102,6 +102,10 @@ while the mouse is over it or after a short touch hold, and takes no gesture
 from the row around it. Text a person must read before acting on it, such as the
 choices of a question, wraps instead.
 
+A bottom notice (`SnackBar`) takes its colors from the `snackBarTheme` in
+`app_theme.dart`. Do not color one where it is shown; the exception is a failure
+on `colorScheme.error`, whose text must then be `onError`.
+
 Navigation, roster, and tab chrome use `StrokeIcon` rather than Material's
 filled glyphs, so every icon on those surfaces reads as one set. On the web it
 draws each glyph, color, size and pixel ratio from a cached raster: the web

@@ -82,10 +82,14 @@ class _BrokerAddressesPageState extends ConsumerState<BrokerAddressesPage> {
       _profile;
 
   void _say(String message, {bool failed = false}) {
+    final scheme = Theme.of(context).colorScheme;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
-        backgroundColor: failed ? Theme.of(context).colorScheme.error : null,
+        content: Text(
+          message,
+          style: failed ? TextStyle(color: scheme.onError) : null,
+        ),
+        backgroundColor: failed ? scheme.error : null,
       ),
     );
   }

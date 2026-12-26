@@ -14,6 +14,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Codex now discovers existing sessions in additional account homes such as
   `~/.codex2` and `~/.codex-work` and connects to each account's own daemon.
   New sessions still use the primary account.
+- Notices at the bottom of the window, such as "Tabs closed", follow the light or
+  dark theme. They were white in dark mode and black in light mode, and the text
+  of their buttons, such as Undo, was the same color as the notice.
 
 ## 0.15.0 — 2026-12-25
 
