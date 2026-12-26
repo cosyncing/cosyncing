@@ -20,6 +20,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - A message an agent sends to another session or subagent has the message icon in
   the sending session too, for Codex and Claude Code. It needs both the broker
   and the app from this release; otherwise the row keeps the tool icon.
+- A message Claude Code sends says who it went to: "Message to" and the name of
+  the session or subagent. It said "SendMessage".
 
 ### Fixed
 

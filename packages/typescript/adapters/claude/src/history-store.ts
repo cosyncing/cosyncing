@@ -78,9 +78,10 @@ export class ClaudeHistoryStore {
     }
     // 5: parent activity gained resumed-agent rounds (`activityRounds`). An index built before
     // them holds no rounds for resumes it already passed, and the append path never re-reads them.
-    if (this.get('schema') !== 5) {
+    // 6: `peerNames` gained sessions, and a sent message's row its recipient and display class.
+    if (this.get('schema') !== 6) {
       this.db.exec('DELETE FROM meta; DROP TABLE state; CREATE TABLE state (space TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(space,key)); DELETE FROM messages; DELETE FROM dependencies;');
-      this.set('schema', 5);
+      this.set('schema', 6);
     }
   }
 

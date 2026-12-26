@@ -560,6 +560,23 @@ peerCaptures.self.origin.from = peerCaptures.self.agentId;
   delete stdoutLaunch.toolUseResult;
   const named = mapTranscript([stdoutLaunch, changedName, peerCaptures.handback]).find(m => m.type === 'event') as any;
   check('stdout launch spelling resolves the first description without overwrite', named?.payload.from === 'Review transcript lane');
+  // The send mirrors a captured call and result; only the recipient changes.
+  const sentRows = (to: string, ...before: any[]) => mapTranscript([
+    ...before,
+    { type: 'assistant', uuid: 'send-call', message: { id: 'send-call', content: [{ type: 'tool_use', id: 'send', name: 'SendMessage', input: { to, summary: 'Next task', message: 'Please continue.' } }] } },
+    { type: 'user', uuid: 'send-result', toolUseResult: { success: true, message: 'Message sent' }, message: { content: [{ type: 'tool_result', tool_use_id: 'send', content: [{ type: 'text', text: '{"success":true}' }] }] } },
+  ]).filter((m: any) => m.type === 'tool-call' || m.type === 'tool-result') as any[];
+  for (const [label, to, before, title] of [
+    ['a session that wrote first', 'uds:/tmp/peer.sock', [peerCaptures.session], 'Message to review-session'],
+    ['a session nothing named', 'uds:/tmp/other.sock', [peerCaptures.session], 'Message to another session'],
+    ['a launched subagent', 'agent-review', [peerCaptures.handbackLaunch], 'Message to Review transcript lane'],
+    ['a subagent nothing named', 'a0123456789abcdef', [], 'Message to another agent'],
+    ['a name', 'docs-writer', [], 'Message to docs-writer'],
+    ['a name with its reference', 'docs-writer [3f2a]', [], 'Message to docs-writer'],
+  ] as [string, string, any[], string][]) {
+    const rows = sentRows(to, ...before).filter((m) => m.callId === 'send');
+    check(`a message sent to ${label} is titled on its call and result`, rows.length === 2 && rows.every((m) => m.title === title && m.toolClass === 'message'), JSON.stringify(rows.map((m) => [m.type, m.title, m.toolClass])));
+  }
   for (const stop of ['end_turn', 'max_tokens']) {
     const terminal = structuredClone(peerCaptures.answer);
     terminal.message.stop_reason = stop;
