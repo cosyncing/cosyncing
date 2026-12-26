@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_descriptor.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
+import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown_copy.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_render_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/file_reference.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_diff_body_loader.dart';
@@ -193,27 +194,28 @@ Widget buildTranscriptMarkdownDocument(
   ScrollController? controller,
   Key? listKey,
 }) {
-  if (source.length <= _lazyDocumentCodeUnits) {
-    return ListView(
-      key: listKey,
-      controller: controller,
-      padding: padding,
-      children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            child: _MarkdownBody(source: source),
+  return MarkdownDocumentSelection(
+    child: source.length <= _lazyDocumentCodeUnits
+        ? ListView(
+            key: listKey,
+            controller: controller,
+            padding: padding,
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxWidth),
+                  child: _MarkdownBody(source: source),
+                ),
+              ),
+            ],
+          )
+        : _MarkdownDocument(
+            source: source,
+            maxWidth: maxWidth,
+            padding: padding,
+            controller: controller,
+            listKey: listKey,
           ),
-        ),
-      ],
-    );
-  }
-  return _MarkdownDocument(
-    source: source,
-    maxWidth: maxWidth,
-    padding: padding,
-    controller: controller,
-    listKey: listKey,
   );
 }
 

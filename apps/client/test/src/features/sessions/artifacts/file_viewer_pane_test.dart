@@ -872,6 +872,43 @@ void main() {
       expect(find.text('Title'), findsOneWidget);
     });
 
+    testWidgets('a rendered document is copied as Markdown', (tester) async {
+      const text =
+          '# Title\n\nSee [the guide](https://example.com).\n\n- one\n- two';
+      // The second one is long enough to be built block by block.
+      for (final source in [text, '$text\n\n${'more ' * 7000}end']) {
+        String? copied;
+        final messenger = tester.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        await tester.pumpWidget(
+          _host(FileViewerSource(preview: _markdown(text: source))),
+        );
+        await tester.pumpAndSettle();
+        tester
+            .state<SelectableRegionState>(find.byType(SelectableRegion))
+            .selectAll();
+        await tester.pump();
+        Actions.invoke(
+          tester.element(find.byKey(const Key('file-viewer-rendered'))),
+          CopySelectionTextIntent.copy,
+        );
+        await tester.pumpAndSettle();
+        expect(copied, startsWith(text));
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
     testWidgets('a mode switch still holds no ticker', (tester) async {
       await tester.pumpWidget(
         _host(FileViewerSource(preview: _markdown(text: '# Title'))),
