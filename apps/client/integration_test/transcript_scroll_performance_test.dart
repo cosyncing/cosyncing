@@ -15,6 +15,7 @@ import 'dart:math' as math;
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
+import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_render_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/sessions.dart';

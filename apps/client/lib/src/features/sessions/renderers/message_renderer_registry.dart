@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/derived_theme.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_descriptor.dart';
+import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_render_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/file_reference.dart';

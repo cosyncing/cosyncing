@@ -3,6 +3,7 @@ import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
+import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_render_cache.dart';
 import 'package:flutter/material.dart';

@@ -1,10 +1,9 @@
-import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_diff_renderer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_html_renderer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_source_body.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
-import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
+import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:flutter/material.dart';
 
 /// Syntax-highlighted source.
@@ -31,13 +30,14 @@ List<FileRendererDescriptor> builtInFileRenderers() => [
     extensions: {'md', 'markdown', 'mdx'},
     mimeTypes: {'text/markdown'},
     modes: {FileViewMode.source, FileViewMode.rendered},
+    prepare: _prepareMarkdown,
     build: _buildMarkdown,
   ),
   FileRendererDescriptor(
     id: codeFileRendererId,
     source: const BuiltInRendererSource(),
     extensions: highlightableFileExtensions,
-    basenames: const {'dockerfile', 'makefile'},
+    basenames: highlightableFileBasenames,
     prepare: _prepareCode,
     build: _buildCode,
   ),
@@ -67,28 +67,17 @@ FileRenderPreparation _prepareCode(FileRenderRequest request) {
   );
 }
 
-Widget _buildCode(BuildContext context, FileRenderRequest request) {
-  final highlighter = request.prepared as TranscriptCodeLineHighlighter?;
-  final styled =
-      highlighter != null &&
-      highlighter.hasProfile &&
-      highlighter.declined == null;
-  return FileSourceBody(
-    lines: request.lines,
-    surface: request.surface,
-    tokens: request.tokens,
-    anchorLine: request.anchorLine,
-    spanBuilder: !styled
-        ? null
-        : (index, base) => [
-            for (final token in highlighter.tokensFor(index))
-              TextSpan(
-                text: token.text,
-                style: _syntaxStyle(base, token.kind, request.tokens),
-              ),
-          ],
-  );
-}
+Widget _buildCode(BuildContext context, FileRenderRequest request) =>
+    FileSourceBody(
+      lines: request.lines,
+      surface: request.surface,
+      tokens: request.tokens,
+      anchorLine: request.anchorLine,
+      spanBuilder: codeSpanBuilder(
+        request.prepared as TranscriptCodeLineHighlighter?,
+        request.tokens,
+      ),
+    );
 
 Widget _buildPlain(BuildContext context, FileRenderRequest request) {
   return FileSourceBody(
@@ -99,12 +88,18 @@ Widget _buildPlain(BuildContext context, FileRenderRequest request) {
   );
 }
 
+/// The language id stays out of `fileLanguageIdFor`, which also names the file
+/// in the header: there it reads "Markdown" in either face.
+FileRenderPreparation _prepareMarkdown(FileRenderRequest request) =>
+    FileRenderPreparation(
+      state: TranscriptCodeLineHighlighter(
+        request.lines,
+        language: 'markdown',
+      ),
+    );
+
 Widget _buildMarkdown(BuildContext context, FileRenderRequest request) {
-  if (request.mode == FileViewMode.source) {
-    // Raw markdown is honest as-is and the highlighter has no markdown
-    // profile, so source mode is plain mono rather than a half-styled guess.
-    return _buildPlain(context, request);
-  }
+  if (request.mode == FileViewMode.source) return _buildCode(context, request);
   final text = switch (request.content) {
     TextFileContent(:final text) => text,
     BinaryFileContent() => '',
@@ -120,29 +115,5 @@ Widget _buildMarkdown(BuildContext context, FileRenderRequest request) {
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       maxWidth: 640,
     ),
-  );
-}
-
-TextStyle _syntaxStyle(
-  TextStyle base,
-  TranscriptCodeTokenKind kind,
-  AppTokens tokens,
-) {
-  return base.copyWith(
-    color: switch (kind) {
-      TranscriptCodeTokenKind.plain => tokens.textPrimary,
-      TranscriptCodeTokenKind.keyword => tokens.syntaxKeyword,
-      TranscriptCodeTokenKind.string => tokens.syntaxString,
-      TranscriptCodeTokenKind.number => tokens.syntaxNumber,
-      TranscriptCodeTokenKind.comment => tokens.syntaxComment,
-      TranscriptCodeTokenKind.literal => tokens.syntaxLiteral,
-      TranscriptCodeTokenKind.operator => tokens.textSecondary,
-    },
-    fontStyle: kind == TranscriptCodeTokenKind.comment
-        ? FontStyle.italic
-        : FontStyle.normal,
-    fontWeight: kind == TranscriptCodeTokenKind.keyword
-        ? FontWeight.w600
-        : FontWeight.normal,
   );
 }

@@ -1,4 +1,4 @@
-import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';
+import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 List<String> _linesOf(String source) => source.split('\n');
@@ -9,12 +9,8 @@ String _kindsOf(TranscriptCodeLineHighlighter highlighter, int index) =>
 void main() {
   group('TranscriptCodeLineHighlighter', () {
     test('ordinary source reaches the fenced-snippet token budget', () {
-      // The premise of lexing per line. Measured against this repo on
-      // 2026-09-01: a 926-line file lexes to 2,414 runs and a 1,668-line one
-      // to 3,914 — then `session_detail_page.dart`, 2,547 lines and 107 KB,
-      // trips the 4,096-run bound and comes back as a single grey run. The
-      // 128 KB units cap is not what bites first; the token cap is, at roughly
-      // a third of it. If this test ever stops failing whole-file, the
+      // The premise of lexing per line: the token cap bites long before the
+      // 128 KB units cap. If this test ever stops failing whole-file, the
       // per-line machinery is unnecessary complexity and should go.
       final source = List.generate(
         2500,

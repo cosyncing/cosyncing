@@ -64,6 +64,8 @@ void main() {
         'syntaxNumber': tokens.syntaxNumber,
         'syntaxComment': tokens.syntaxComment,
         'syntaxLiteral': tokens.syntaxLiteral,
+        'syntaxName': tokens.syntaxName,
+        'syntaxType': tokens.syntaxType,
       };
 
       test('$label supplies readable syntax tokens on surface2', () {
@@ -98,6 +100,7 @@ void main() {
           expect(tokens.syntaxString, isNot(tokens.statusWorking));
           expect(tokens.syntaxKeyword, isNot(tokens.syntaxString));
           expect(tokens.syntaxNumber, isNot(tokens.statusNeedsInput));
+          expect(tokens.syntaxNumber, isNot(tokens.statusError));
         },
       );
     }
@@ -117,6 +120,14 @@ void main() {
       expect(
         halfway.syntaxLiteral,
         Color.lerp(light.syntaxLiteral, dark.syntaxLiteral, 0.5),
+      );
+      expect(
+        halfway.syntaxName,
+        Color.lerp(light.syntaxName, dark.syntaxName, 0.5),
+      );
+      expect(
+        halfway.syntaxType,
+        Color.lerp(light.syntaxType, dark.syntaxType, 0.5),
       );
     });
   });

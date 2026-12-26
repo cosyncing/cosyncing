@@ -61,7 +61,7 @@ class _MonospaceDetailSection extends StatelessWidget {
         platform == TargetPlatform.android || platform == TargetPlatform.iOS
         ? 40.0
         : 32.0;
-    final baseStyle = theme.textTheme.bodySmall?.copyWith(
+    final baseStyle = (theme.textTheme.bodySmall ?? const TextStyle()).copyWith(
       color: tokens.textPrimary,
       fontFamily: kMonoFontFamily,
       fontFamilyFallback: kMonoFontFallback,
@@ -148,28 +148,7 @@ class _MonospaceDetailSection extends StatelessWidget {
                   for (final token in highlighted)
                     TextSpan(
                       text: token.text,
-                      style: baseStyle?.copyWith(
-                        color: switch (token.kind) {
-                          TranscriptCodeTokenKind.plain => tokens.textPrimary,
-                          TranscriptCodeTokenKind.keyword =>
-                            tokens.syntaxKeyword,
-                          TranscriptCodeTokenKind.string => tokens.syntaxString,
-                          TranscriptCodeTokenKind.number => tokens.syntaxNumber,
-                          TranscriptCodeTokenKind.comment =>
-                            tokens.syntaxComment,
-                          TranscriptCodeTokenKind.literal =>
-                            tokens.syntaxLiteral,
-                          TranscriptCodeTokenKind.operator =>
-                            tokens.textSecondary,
-                        },
-                        fontStyle: token.kind == TranscriptCodeTokenKind.comment
-                            ? FontStyle.italic
-                            : FontStyle.normal,
-                        fontWeight:
-                            token.kind == TranscriptCodeTokenKind.keyword
-                            ? FontWeight.w600
-                            : FontWeight.normal,
-                      ),
+                      style: transcriptCodeStyle(baseStyle, token.kind, tokens),
                     ),
                 ],
               ),
