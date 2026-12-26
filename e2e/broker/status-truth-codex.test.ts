@@ -242,13 +242,14 @@ describe.skipIf(!posix)('Codex run state', () => {
     });
   }
 
-  test('a bounded roster keeps a quiet session while Codex still holds it', async () => {
-    const [held, quiet] = [codex.writeRollout(thread()), codex.writeRollout(thread())];
-    for (const { path } of [held, quiet]) utimesSync(path, 1_780_000_000, 1_780_000_000);
-    await hold(held.threadId, { status: 'idle' });
+  test('a bounded roster keeps a session that waits for the user, however long ago it was written', async () => {
+    const [waiting, idle] = [codex.writeRollout(thread()), codex.writeRollout(thread())];
+    for (const { path } of [waiting, idle]) utimesSync(path, 1_780_000_000, 1_780_000_000);
+    await hold(waiting.threadId, { status: 'waiting' });
+    await hold(idle.threadId, { status: 'idle' });
     const listed = (await client.sessions({ window: '7d', refresh: true })).map((row) => row.nativeId);
-    expect(listed).toContain(held.threadId);
-    expect(listed).not.toContain(quiet.threadId);
+    expect(listed).toContain(waiting.threadId);
+    expect(listed).not.toContain(idle.threadId);
   });
 
   test('a client that only follows the delta feed learns a daemon-held session is Working, without a snapshot or an owner', async () => {
