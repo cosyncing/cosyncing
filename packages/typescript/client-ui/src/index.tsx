@@ -1,0 +1,361 @@
+import { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore, type CSSProperties } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Activity, ArrowRight, Bell, CalendarClock, ChevronDown, Command, Files as FilesIcon,
+  Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal, PanelLeft, PanelsTopLeft,
+  Plus, Search, Settings, Sparkle, SquareArrowOutUpRight, Terminal, X } from 'lucide-react';
+import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
+import type { Attach } from '@cosyncing/broker-client';
+import { type Account, type Host, type Row, Conversation, sessionKey, project, errorText, newId } from '@cosyncing/client-core';
+import { Dialog, Busy, Resource, Splitter, load, useSaved } from './common';
+import { Panel, Files, Changes, Diagnostics } from './panels';
+import { Composer, Transcript } from './conversation';
+import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Action } from './tools';
+import './app.css';
+
+type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage';
+type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
+type Side = 'Files' | 'Changes' | 'Diagnostics' | 'Terminal' | 'Status';
+type Layout = { name: string; tabs: string[]; active: string; sidebar: number; width: number; collapsed: boolean; side?: Side };
+const empty: Layout = { name: '', tabs: [], active: '', sidebar: 258, width: 402, collapsed: false };
+function initialWindow(): [string, string] | undefined {
+  try {
+    const target = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+    if (Array.isArray(target) && target.length === 2 && target.every(t => typeof t === 'string')) return [target[0], target[1]];
+  } catch { /* Standard workspace */ }
+}
+const initial = initialWindow();
+export function mount(host: Host) {
+  createRoot(document.getElementById('root')!).render(<App host={host}/>);
+}
+function App({ host }: { host: Host }) {
+  const [accounts, list] = useState<Account[]>();
+  const [active, pick] = useSaved('active', initial?.[0] ?? '');
+  const [servers, show] = useState(false);
+  const [epoch, reload] = useState(0);
+  const [error, fail] = useState('');
+  useEffect(() => { void host.list().then(list, err => fail(errorText(err))); }, []);
+  const account = accounts?.find(a => a.id === (initial?.[0] ?? active)) ?? accounts?.[0];
+  const choose = (a: Account) => {
+    list(prev => [...(prev ?? []).filter(x => x.id !== a.id), a]);
+    pick(a.id);
+    reload(n => n + 1);
+    show(false);
+  };
+  async function forget(id: string) {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('cosy:' + id + ':')) localStorage.removeItem(key);
+    await host.remove(id);
+    list(await host.list());
+  }
+  if (error) return <p role="alert">{error}</p>;
+  if (!accounts) return <Busy/>;
+  return <>{account ? <Workspace key={account.id + ':' + epoch} account={account} host={host}
+    servers={() => show(true)}/> : <div className="empty"><button onClick={() => show(true)}>Connect to a server</button></div>}
+    {(servers || !account) && <Servers host={host} accounts={accounts} active={account?.id} choose={choose}
+      close={() => show(false)} forget={id => void forget(id).catch(e => fail(errorText(e)))}/>}</>;
+}
+function Workspace({ host, account, servers }: { host: Host; account: Account; servers: () => void }) {
+  const { id } = account;
+  const client = useMemo(() => host.client(id), [host, id]);
+  const detached = initial?.[0] === id ? initial[1] : '';
+  const [layout, update] = useSaved<Layout>(id + (detached ? ':window:' + detached : ':layout'),
+    detached ? { ...empty, tabs: [detached], active: detached, collapsed: true } : empty);
+  const [layouts, setLayouts] = useSaved<Layout[]>(id + ':saved', []);
+  const [theme, setTheme] = useSaved('theme', 'system');
+  const [scale, setScale] = useSaved('scale', 15);
+  const [compact, density] = useSaved('compact', false);
+  const [hideTools, tools] = useSaved('hideTools', false);
+  const [clientId] = useSaved<string>(id + ':client', newId());
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [events, setEvents] = useState<AttentionEventView[]>([]);
+  const [latency, setLatency] = useState(0);
+  const [loading, pending] = useState(true);
+  const [error, fail] = useState('');
+  const [pop, modal] = useState<Pop>();
+  const [page, visit] = useState<Page>();
+  const [filter, search] = useState('');
+  const [showHidden, hidden] = useState(false);
+  const [folded, fold] = useState<string[]>([]);
+  const [jump, locate] = useState<{ key: string }>();
+  const [quoted, addQuote] = useState<{ text: string }>();
+  const [file, inspect] = useState<string>();
+  const [intent, attach] = useState<Attach>();
+  const [undo, backup] = useState<Layout>();
+  const [narrow, resize] = useState(window.innerWidth < 810);
+  const [drawer, toggle] = useState(false);
+  const { active, tabs, side } = layout;
+  const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
+  const [recent, remember] = useState<{ path: string; key: string }[]>([]);
+  const searchBox = useRef<HTMLInputElement>(null);
+  const activeSession = sessions.find(s => sessionKey(s) === active);
+  const conversation = useMemo(() => {
+    const [tool, session] = active ? JSON.parse(active) : ['', ''];
+    return new Conversation(client, { tool, id: session });
+  }, [active, client]);
+  const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot);
+  const session = state.session?.info ?? activeSession;
+  const actionsAllowed = state.compatible && state.session?.authority?.canMutate;
+  const ready = !!active && !!session;
+  const closing = useRef(false);
+  const inFlight = useRef(false);
+  const set = (patch: Partial<Layout>) => update(l => ({ ...l, ...patch }));
+  async function refresh(force = false) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const start = performance.now();
+    try {
+      const result = await client.request('roster', force);
+      if (closing.current) return;
+      setLatency(performance.now() - start);
+      setSessions(result.sessions);
+      fail(result.complete === false ? 'Some sessions are unavailable.' : '');
+      const attention = await client.request('attention', { clientId });
+      if (!closing.current) setEvents(attention.events.filter(e => !e.dismissedAt).reverse());
+    } catch (e) { fail(errorText(e)); }
+    finally { pending(false); inFlight.current = false; }
+  }
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
+    const onFocus = () => void refresh();
+    const onResize = () => resize(window.innerWidth < 810);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('resize', onResize);
+    return () => {
+      closing.current = true;
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('resize', onResize);
+      clearInterval(timer);
+    };
+  }, []);
+  useEffect(() => {
+    if (!active) return;
+    conversation.open(intent);
+    return () => { conversation.close(); window.speechSynthesis?.cancel(); };
+  }, [conversation]);
+  useEffect(() => {
+    if (!active || !state.rows.length) return;
+    cache.current.delete(active);
+    cache.current.set(active, { title: session?.title || 'Session', rows: state.rows });
+    if (cache.current.size > 10) cache.current.delete(cache.current.keys().next().value!);
+  }, [active, state.rows]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.density = compact ? 'compact' : 'regular';
+    document.documentElement.style.fontSize = scale + 'px';
+  }, [theme, scale, compact]);
+  const quote = useCallback((text: string) => addQuote({ text }), []);
+  function open(key: string, options?: Attach) {
+    attach(options);
+    if (key !== active) { inspect(undefined); locate(undefined); }
+    set({ active: key, tabs: tabs.includes(key) ? tabs : [...tabs, key] });
+    visit(undefined);
+    modal(undefined);
+    toggle(false);
+  }
+  function closeTab(key: string) {
+    const rest = tabs.filter(t => t !== key);
+    backup(layout);
+    attach(undefined);
+    set({ tabs: rest, active: key === active ? rest.at(-1) ?? '' : active });
+  }
+  function navigate(where: Page) {
+    modal(undefined); toggle(false); visit(where);
+  }
+  function panel(name: Side) {
+    set({ side: side === name ? undefined : name });
+    visit(undefined);
+  }
+  function openFile(path: string) { inspect(path); set({ side: 'Files' }); }
+  function chooseEvent(event: AttentionEventView) {
+    const action = event.action;
+    if (action.kind === 'open-session') open(sessionKey({ id: action.sessionId, tool: action.tool }));
+    else navigate(action.kind === 'open-usage-report' || action.kind === 'open-quota-settings' ? 'Usage' : 'Settings');
+  }
+  const waiting = sessions.filter(s => s.status === 'needs-input');
+  const working = sessions.filter(s => s.status === 'working');
+  const next = () => {
+    if (!waiting.length) { fail('No sessions are waiting on this server.'); return; }
+    const index = waiting.findIndex(s => sessionKey(s) === active);
+    open(sessionKey(waiting[(index + 1) % waiting.length]!));
+  };
+  const lower = filter.toLowerCase();
+  const grouped = new Map<string, SessionInfo[]>();
+  for (const s of sessions) {
+    if (!showHidden && (s.appHidden || s.appHiddenByAncestor)) continue;
+    if (![s.title, s.cwd, project(s), s.tool, s.status].some(term => term?.toLowerCase().includes(lower))) continue;
+    const name = s.cwd || project(s);
+    const group = grouped.get(name) ?? [];
+    group.push(s);
+    grouped.set(name, group);
+  }
+  const sessionActions: Action[] = [...grouped.values()].flatMap(group => group.map(s => ({
+    label: s.title || s.id, hint: project(s) + ' · ' + s.tool, icon: <MessageSquare/>, run: () => open(sessionKey(s)),
+  })));
+  const commands: Action[] = [
+    { label: 'New session', hint: 'Ctrl N', run: () => modal('New') },
+    { label: 'Next pending decision', hint: 'Alt N', run: next },
+    { label: 'Search conversations', run: () => modal('Search') },
+    { label: 'Manage servers', run: servers },
+    { label: 'Save layout', run: () => modal('Save layout') },
+    ...layouts.map(l => ({ label: 'Restore ' + l.name, run: () => { attach(undefined); update(l); } })),
+    ...(['Overview', 'Notifications', 'Scheduled sends', 'Usage', 'Settings'] as Page[])
+      .map(p => ({ label: p, run: () => navigate(p) })),
+    ...(ready ? [
+      { label: 'Find in session', hint: 'Ctrl F', run: () => modal('Find') },
+      { label: 'Rename session', run: () => modal('Rename') },
+      { label: 'Schedule message', run: () => modal('Schedule') },
+      { label: session.appHidden ? 'Unhide session' : 'Hide session', run: () => {
+        void client.request('visibility', { ...conversation.ref, hidden: !session.appHidden }).then(() => refresh(), e => fail(errorText(e)));
+      } },
+      ...(['Files', 'Changes', 'Status', 'Terminal', 'Diagnostics'] as Side[]).map(name => ({ label: name, run: () => panel(name) })),
+      ...recent.filter(f => f.key === active).map(f => ({ label: f.path, hint: 'Recent file', run: () => openFile(f.path) })),
+    ] : []),
+    ...sessionActions,
+  ];
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.isComposing || document.querySelector('dialog[open]')) return;
+      const mod = e.metaKey || e.ctrlKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === 'p') modal(e.shiftKey ? 'Commands' : 'Switch session');
+      else if (mod && k === 'f' && !e.shiftKey && ready) modal('Find');
+      else if (mod && k === 'f') {
+        toggle(true); set({ collapsed: false }); requestAnimationFrame(() => searchBox.current?.focus());
+      } else if (mod && k === 'k') document.getElementById('prompt')?.focus();
+      else if (mod && k === 'n') modal('New');
+      else if (mod && k === 'w' && active) closeTab(active);
+      else if (mod && k === 'b') set({ collapsed: !layout.collapsed });
+      else if (e.altKey && !mod && k === 'n') next();
+      else if (mod && /^[1-9]$/.test(k) && tabs[+k - 1]) open(tabs[+k - 1]!);
+      else if (k === 'escape') {
+        if (drawer) toggle(false); else if (page) visit(undefined); else set({ side: undefined });
+      } else return;
+      e.preventDefault();
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  });
+  const sidebar = narrow ? drawer : !layout.collapsed;
+  const style = { '--sidebar': layout.sidebar + 'px', '--panel': layout.width + 'px' } as CSSProperties;
+  const status = state.session?.authority?.prompt === 'full' ? 'Drive' : state.session?.authority?.prompt === 'answer-only' ? 'Answer only' : 'Observe';
+  return <div className="workspace" style={style}>
+    {sidebar && <><nav><header><button className="brand" onClick={() => navigate('Overview')}><Sparkle fill="currentColor"/>cosyncing</button>
+      <button title="New session" onClick={() => modal('New')}><Plus/></button></header>
+      <div className="search"><Search/><input placeholder="Filter sessions" aria-label="Filter sessions" ref={searchBox}
+        value={filter} onChange={e => search(e.target.value)}/>{filter && <button onClick={() => search('')}><X/></button>}</div>
+      <button onClick={() => modal('Search')}><MessageSquare/>Search conversations</button>
+      <button onClick={() => navigate('Notifications')}><Bell/>Notifications <small>{events.filter(e => !e.readAt).length || ''}</small></button>
+      <button onClick={() => navigate('Scheduled sends')}><CalendarClock/>Scheduled sends</button>
+      <div className="bar section-label"><small>Projects</small><button title="Quick switch" onClick={() => modal('Switch session')}><PanelsTopLeft/></button></div>
+      <div className="roster">{[...grouped].map(([key, group]) => <section key={key}>
+        <button className="folder" title={key} onClick={() => fold(folded.includes(key) ? folded.filter(n => n !== key) : [...folded, key])}>
+          <ChevronDown/><Folder/><strong>{project(group[0]!)}</strong></button>
+        {(!folded.includes(key) || filter) && group.map(s => <button key={sessionKey(s)}
+          className={'session' + (!page && active === sessionKey(s) ? ' selected' : '')} title={s.title}
+          onClick={() => open(sessionKey(s))}><i className={s.status}/><span className="truncate">{s.title || s.id}</span><small>{s.tool}</small></button>)}
+      </section>)}{loading ? <Busy/> : !grouped.size && <p>No matching sessions</p>}</div>
+      <div className="server bar"><button title={account.origin} onClick={servers}><Monitor/><span className="truncate">{new URL(account.origin).host}</span></button>
+        <button title="Settings" onClick={() => navigate('Settings')}><Settings/></button></div>
+    </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
+    <main>
+      <header className="tabs"><button title="Toggle sidebar" onClick={() => narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed })}><PanelLeft/></button>
+        <div className="strip">{tabs.map(key => <div key={key} className={!page && key === active ? 'tab selected' : 'tab'}>
+          <button onClick={() => open(key)}><span className="truncate">{sessions.find(s => sessionKey(s) === key)?.title || 'Session'}</span></button>
+          <button title="Close session" onClick={() => closeTab(key)}><X/></button></div>)}</div>
+        <button onClick={() => modal('Commands')} title="Command palette" aria-label="Command palette"><Command/></button>
+        <button onClick={() => modal('Save layout')} title="Save layout"><LayoutPanelLeft/></button>
+      </header>
+      {error && <div role="alert">{error}<button onClick={() => refresh(true)}>Retry</button><button onClick={servers}>Servers</button></div>}
+      {undo && <div className="bar toast">Tab closed<button onClick={() => { update(undo); backup(undefined); }}>Undo</button>
+        <button title="Dismiss" onClick={() => backup(undefined)}><X/></button></div>}
+      {page || !active ? <div className="page">
+        {page && <button className="back" onClick={() => visit(undefined)}>Back to workspace</button>}
+        {page === 'Notifications' ? <Inbox events={events} refresh={() => refresh(true)} open={chooseEvent}
+          act={(event, dismiss) => void client.request('event', { clientId, id: event.id, revision: event.revision, dismiss })
+            .then(() => refresh(), e => fail(errorText(e)))}/> :
+        page === 'Scheduled sends' ? <><h2>{page}</h2><Schedules client={client} add={() => modal('Schedule new')}/></> :
+        page === 'Settings' ? <><h2>Settings</h2><div className="form"><label>Appearance<select value={theme} onChange={e => setTheme(e.target.value)}>
+          <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          <label>Text size<input type="range" min="13" max="22" value={scale} onChange={e => setScale(+e.target.value)}/></label>
+          <label><input type="checkbox" checked={compact} onChange={e => density(e.target.checked)}/>Compact sidebar</label>
+          <label><input type="checkbox" checked={hideTools} onChange={e => tools(e.target.checked)}/>Hide routine tool calls</label>
+          <label><input type="checkbox" checked={showHidden} onChange={e => hidden(e.target.checked)}/>Include hidden sessions</label>
+          <button onClick={servers}>Manage servers</button><button onClick={() => navigate('Usage')}>Usage and quota</button>
+          {(['health', 'runtimes', 'updates'] as const).map(op => <details key={op}><summary>{op}</summary>
+            <Resource query={() => client.request(op, null)}>{data => <pre>{JSON.stringify(data, null, 2)}</pre>}</Resource></details>)}
+        </div></> :
+        page === 'Usage' ? <><h2>Usage and quota</h2>{(['usage', 'quota'] as const).map(op => <Resource key={op} query={() => client.request(op, null)}>
+          {data => <pre>{JSON.stringify(data, null, 2)}</pre>}</Resource>)}</> :
+        <section className="overview"><small>Workspace / {new URL(account.origin).host}</small><h1>Overview</h1>
+          <div className="metrics"><button onClick={next}><b>{waiting.length}</b>Waiting for you <ArrowRight/></button>
+            <button onClick={() => search('working')}><b>{working.length}</b>Working</button>
+            <button onClick={() => modal('Switch session')}><b>{sessions.length}</b>Sessions</button></div>
+          <header><h2>{waiting.length ? 'Needs your attention' : 'Recent sessions'}</h2><button className="primary" onClick={() => modal('New')}><Plus/>New session</button></header>
+          {(waiting.length ? waiting : sessions.filter(s => !s.appHidden)).slice(0, 10).map(s =>
+            <button className="overview-row" key={sessionKey(s)} onClick={() => open(sessionKey(s))}><i className={s.status}/>
+              <span className="truncate">{s.title || s.id}</span><small>{project(s)}</small><ArrowRight/></button>)}
+          <div className="bar hint"><button onClick={() => modal('Commands')}><Command/>All commands</button>
+            <button onClick={() => navigate('Usage')}><Activity/>Usage</button></div>
+        </section>}
+      </div> : <div className="body">
+        <section className="chat"><header className="toolbar">
+          <div className="truncate"><strong>{session?.title || 'Opening session…'}</strong>
+            <small>{session?.tool} · {state.status === 'Online' ? status : state.status}</small></div>
+          <div className="spacer"/>
+          {state.session?.joinExisting && <button onClick={() => conversation.open({ mode: 'resume', reason: 'join-existing',
+            owner: state.session?.joinExisting?.ownerRevision })}>Join</button>}
+          {state.session?.restoreDrive && <button onClick={() => conversation.open({ mode: 'resume', reason: 'app-restore' })}>Drive</button>}
+          {state.compatible && !actionsAllowed && session?.control?.drive &&
+            (session.control.drive.takeoverAvailable ?? session.control.drive.supported) &&
+            <button onClick={() => { if (confirm('Take over control of this session?')) conversation.open({
+              mode: session.control?.drive.takeoverMode === 'live' ? 'live' : 'resume', reason: 'takeover' }); }}>Take over</button>}
+          {state.status === 'Offline' && <button onClick={() => conversation.open()}>Reconnect</button>}
+          <button title="Find in session" onClick={() => modal('Find')}><Search/></button>
+          <button title="Review changes" onClick={() => panel('Changes')}><GitCompare/></button>
+          <button title="Browse files" onClick={() => panel('Files')}><FilesIcon/></button>
+          <button title="Terminal output" onClick={() => panel('Terminal')}><Terminal/></button>
+          {host.detach && !detached && <button title="Open in separate window" onClick={() => {
+            void host.detach!(id, conversation.ref).then(() => closeTab(active), e => fail(errorText(e)));
+          }}><SquareArrowOutUpRight/></button>}
+          <button title="More actions" onClick={() => modal('Commands')}><MoreHorizontal/></button>
+        </header>
+        {state.feedback && <div role="status">{state.feedback}</div>}
+        <Transcript key={active} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote} hideTools={hideTools}/>
+        <Composer key={'composer' + active} account={id} state={state} conversation={conversation} client={client} quoted={quoted}/>
+        </section>
+        {side && <><Splitter value={layout.width} set={width => set({ width })}/>
+          <Panel title={side} close={() => set({ side: undefined })}>
+            {side === 'Diagnostics' ? <Diagnostics state={state} latency={latency}/> :
+              side === 'Files' ? <Files key={active + file} target={conversation.ref} initial={file} client={client}
+                opened={path => remember([{ key: active, path }, ...recent.filter(f => f.path !== path)].slice(0, 20))}/> :
+              side === 'Changes' ? <Changes rows={state.rows} jump={key => { tools(false); locate({ key }); }}/> :
+              side === 'Terminal' ? <pre>{state.rows.flatMap(({ message }) => message.type === 'terminal-output' ? [message.data] : []).join('\n') || 'No output'}</pre> :
+              <><p>{status} · {state.status}</p><p>{session?.cwd}</p><p>{session?.model}</p>
+                {session?.terminalSyncHint && <pre>{session.terminalSyncHint.command}</pre>}
+                {actionsAllowed && session?.control?.drive.state === 'driving' && session.control.drive.handoffAvailable !== false &&
+                  <button onClick={() => conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e)))}>Hand back to terminal</button>}</>}
+          </Panel></>}
+      </div>}
+    </main>
+    {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={pop}
+      actions={pop === 'Commands' ? commands : sessionActions} close={() => modal(undefined)}/>}
+    {(pop === 'Find' || pop === 'Search') && <SearchHistory close={() => modal(undefined)}
+      more={pop === 'Find' ? { cursor: state.older, pending: !!state.paging, load: () => conversation.page() } : undefined}
+      entries={pop === 'Find' ? [[active, { title: session?.title || '', rows: state.rows }]] : [...cache.current].reverse()}
+      go={(key, row) => { open(key); locate({ key: row }); }}/> }
+    {(pop === 'New' || pop === 'Schedule' || pop === 'Schedule new') && <Launch client={client} session={pop === 'Schedule new' ? undefined : session}
+      schedule={pop !== 'New'} close={() => modal(undefined)} created={(s, mode) => {
+        setSessions(list => [s, ...list]); open(sessionKey(s), mode === 'resume' ? { mode, reason: 'create' } : { mode });
+      }}/>}
+    {(pop === 'Rename' || pop === 'Save layout') && <Dialog title={pop} close={() => modal(undefined)}>
+      <form className="form" onSubmit={e => {
+        e.preventDefault();
+        const name = String(new FormData(e.currentTarget).get('name')).trim();
+        if (!name) return;
+        if (pop === 'Rename') void client.request('rename', { ...conversation.ref, title: name }).then(() => refresh(true), e => fail(errorText(e)));
+        else setLayouts([{ ...layout, name }, ...layouts.filter(l => l.name !== name)].slice(0, 20));
+        modal(undefined);
+      }}><label>Name<input name="name" autoFocus defaultValue={pop === 'Rename' ? session?.title : ''} required/></label><button className="primary">Save</button></form>
+    </Dialog>}
+  </div>;
+}

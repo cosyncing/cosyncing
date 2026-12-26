@@ -13,6 +13,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- An experimental React workspace for source contributors runs in a browser
+  or Electron. It includes a command palette, conversation search, a turn
+  diff view and a separate session window. The desktop downloads and the
+  browser app served by installed brokers still use Flutter.
+
 - Press Ctrl/Cmd+F or choose Find in session from Chat's ⋮ menu to search
   your messages and agent replies. If nothing matches locally, search looks
   through older messages automatically. Use ↑ and ↓ to select a match,

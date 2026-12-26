@@ -1,9 +1,14 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
+    "jsx": "react-jsx",
     "tsBuildInfoFile": "./output/cache/tsconfig.tsbuildinfo"
   },
   "include": [
+    "apps/desktop/src/**/*.ts",
+    "apps/web/src/**/*.ts",
+    "scripts/desktop/**/*.ts",
+    "packages/typescript/client-ui/src/**/*.tsx",
     "packages/typescript/*/src/**/*.ts",
     "packages/typescript/*/test/**/*.ts",
     "packages/typescript/adapters/*/src/**/*.ts",

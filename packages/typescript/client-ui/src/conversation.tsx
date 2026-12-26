@@ -1,0 +1,288 @@
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Paperclip, Quote, Send, Square, Volume2, X } from 'lucide-react';
+import type { AgentMessage, ModelOption } from '@cosyncing/protocol';
+import type { Client, Outgoing } from '@cosyncing/broker-client';
+import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
+import { RichText } from './panels';
+import { load, save } from './common';
+
+type Request = Extract<AgentMessage, { type: 'permission-request' | 'question-request' }>;
+function Decision({ message, conversation, enabled }: { message: Request; conversation: Conversation; enabled: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState('');
+  async function submit(action: Outgoing) {
+    if (busy) return;
+    setBusy(true);
+    try { await conversation.act({ ...action, requestId: message.requestId }); }
+    catch (e) { setBusy(false); fail(errorText(e)); }
+  }
+  function answer(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (message.type !== 'question-request') return;
+    const data = new FormData(e.currentTarget);
+    const answers = message.questions.map((q, i) => {
+      const typed = String(data.get('text-' + i) || '').trim();
+      const choices = data.getAll('answer-' + i);
+      return typed ? q.multiple ? [...choices, typed] : [typed] : choices;
+    });
+    if (answers.some(a => !a.length)) { fail('Complete each answer before sending.'); return; }
+    void submit({ kind: 'answer', answers });
+  }
+  const disabled = !enabled || busy || message.readOnly;
+  return <section className="decision" data-decision={message.requestId}>
+    <small>{disabled && !busy ? 'Read only' : busy ? 'Waiting for confirmation' : 'Needs your input'}</small>
+    {message.type === 'permission-request' ? <>
+      <h3>{message.title}</h3>{message.detail && <p>{message.detail}</p>}
+      {message.inputPreview && <pre>{message.inputPreview}</pre>}
+      <div className="bar"><button disabled={disabled} onClick={() => submit({ kind: 'approve', decision: 'reject' })}>Reject</button>
+        <button disabled={disabled} className="primary" onClick={() => submit({ kind: 'approve', decision: 'approve' })}><Check/>Approve once</button></div>
+    </> : <form onSubmit={answer} onKeyDown={e => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.currentTarget.requestSubmit(); }
+      if (/^[1-9]$/.test(e.key) && !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target instanceof HTMLInputElement && ['text', 'number'].includes(e.target.type))) {
+        e.currentTarget.querySelectorAll<HTMLInputElement>('input[type=radio], input[type=checkbox]')[+e.key - 1]?.click();
+      }
+    }}>{message.questions.map((q, i) => <fieldset disabled={disabled} key={i}>
+      <legend>{q.question}</legend>
+      {q.options.map(o => <label key={o.label}><input type={q.multiple ? 'checkbox' : 'radio'} value={o.label} name={'answer-' + i}/>
+        {o.label} {o.description}</label>)}
+      {q.freeText !== false && <input aria-label="Your answer" name={'text-' + i} placeholder="Your answer"
+        type={q.kind === 'number' ? 'number' : 'text'} min={q.min} max={q.max} step={q.step}/>}
+    </fieldset>)}<button disabled={disabled} className="primary">Send answer</button></form>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+const TextMessage = memo(function TextMessage({ message, quote }: { message: AgentMessage; quote: (text: string) => void }) {
+  const text = words(message);
+  const getText = () => window.getSelection()?.toString() || text;
+  return <article className={message.type === 'user-message' ? 'mine' : 'reply'}>
+    {message.type === 'user-message' ? <div>{text}</div> : <RichText source={text}/>}
+    <div className="row-actions">
+      <button title="Copy Markdown" onClick={() => navigator.clipboard.writeText(getText())}><Copy/></button>
+      <button title="Quote" onClick={() => quote(getText())}><Quote/></button>
+      {'speechSynthesis' in window && <button title="Read aloud or stop" onClick={() => {
+        if (speechSynthesis.speaking) speechSynthesis.cancel();
+        else speechSynthesis.speak(new SpeechSynthesisUtterance(getText()));
+      }}><Volume2/></button>}
+    </div>
+  </article>;
+});
+function Detail({ m, openFile }: { m: AgentMessage; openFile: (path: string) => void }) {
+  switch (m.type) {
+    case 'permission-resolved': return <small>Permission · {m.decision}</small>;
+    case 'question-resolved': return <small>Question resolved</small>;
+    case 'notice': case 'error': return <p role="status">{m.message}</p>;
+    case 'fs-edit': return <details><summary>{m.path}</summary><pre>{m.diff ?? m.description}</pre></details>;
+    case 'file-artifact': return <button disabled={!!m.removedAt || m.deliveryClass === 'export-attachment'}
+      onClick={() => openFile(m.path)}><Paperclip/>{m.name}</button>;
+    case 'thinking': return <details><summary>Thinking</summary><pre>{words(m)}</pre></details>;
+    case 'tool-call': case 'tool-result': {
+      const content = m.type === 'tool-call' ? m.args : m.diff ?? m.result;
+      return <details><summary>{m.title || m.toolName}
+        {m.type === 'tool-result' && m.isError && <strong> · Failed</strong>}</summary>
+        <pre>{typeof content === 'string' ? content : JSON.stringify(content, null, 2)}</pre></details>;
+    }
+    default: return <details><summary>{m.type.replaceAll('-', ' ')}</summary><pre>{JSON.stringify(m, null, 2)}</pre></details>;
+  }
+}
+function displayRows(rows: Row[], hideTools: boolean) {
+  const settled = new Set(rows.flatMap(({ message: m }) => m.type === 'permission-resolved' ||
+    m.type === 'question-resolved' ? [m.requestId] : []));
+  return rows.filter(({ message: m }) => {
+    if (m.type === 'permission-request' || m.type === 'question-request') return !settled.has(m.requestId);
+    if (m.type === 'status' || m.type === 'metadata-update' || m.type === 'token-count' || m.type === 'terminal-output') return false;
+    if (m.type === 'tool-result' && m.pending) return false;
+    if (hideTools && (m.type === 'tool-call' || m.type === 'thinking' || m.type === 'tool-result' && !m.isError)) return false;
+    return true;
+  });
+}
+export function Transcript({ state, conversation, jump, openFile, quote, hideTools }: {
+  state: Snapshot; conversation: Conversation; jump?: { key: string }; openFile: (path: string) => void;
+  quote: (text: string) => void; hideTools: boolean;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const [away, setAway] = useState(false);
+  const rows = useMemo(() => displayRows(state.rows, hideTools), [state.rows, hideTools]);
+  const list = useVirtualizer({
+    count: rows.length, getScrollElement: () => container.current, estimateSize: () => 96,
+    getItemKey: i => rows[i]!.key, overscan: 5,
+  });
+  const total = list.getTotalSize();
+  const lastJump = useRef(jump);
+  useLayoutEffect(() => {
+    if (jump && lastJump.current !== jump) {
+      const i = rows.findIndex(r => r.key === jump.key);
+      if (i !== -1) {
+        lastJump.current = jump;
+        follow.current = false;
+        list.scrollToIndex(i, { align: 'center' });
+      }
+    } else if (follow.current && rows.length) list.scrollToIndex(rows.length - 1, { align: 'end' });
+  }, [total, rows, jump, list]);
+  const previous = useRef<{ key: string; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const anchor = previous.current;
+    if (!anchor || state.paging) return;
+    previous.current = null;
+    const position = rows.findIndex(r => r.key === anchor.key);
+    if (position >= 0) list.scrollToIndex(position, { align: 'start' });
+  }, [state.paging, rows, list]);
+  return <div className="transcript-wrap">
+    {state.older && <button className="earlier" disabled={!!state.paging} onClick={() => {
+      follow.current = false;
+      if (rows[0]) previous.current = { key: rows[0].key, top: 0 };
+      conversation.page();
+    }}><ArrowUp/>{state.paging ? 'Loading…' : 'Earlier messages'}</button>}
+    {state.interrupted && <button className="earlier" onClick={() => conversation.open()}>Partial history · Return to latest</button>}
+    <div className="transcript" ref={container} onScroll={e => {
+      const el = e.currentTarget;
+      follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      setAway(!follow.current);
+    }}>
+      {!rows.length && <div className="empty">{state.status === 'Online' ? 'No messages yet' : state.status}</div>}
+      <div className="paper" style={{ height: total }}>{list.getVirtualItems().map(item => {
+        const { message: m, key } = rows[item.index]!;
+        return <div key={key} data-index={item.index} ref={list.measureElement}
+          className={'row' + (jump?.key === key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>
+          {m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} quote={quote}/> :
+            m.type === 'question-request' || m.type === 'permission-request' ? <Decision message={m} conversation={conversation}
+              enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}/>}
+        </div>;
+      })}</div>
+    </div>
+    {away && <button className="tail" onClick={() => { follow.current = true; list.scrollToIndex(rows.length - 1, { align: 'end' }); }}>
+      <ArrowDown/>Latest</button>}
+  </div>;
+}
+
+export function Composer({ account, conversation, client, state, quoted }: {
+  account: string; conversation: Conversation; state: Snapshot; client: Client; quoted?: { text: string };
+}) {
+  const key = account + ':draft:' + sessionKey(conversation.ref);
+  const [text, setText] = useState(() => load(key, ''));
+  const [files, setFiles] = useState<File[]>([]);
+  const [error, fail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [model, setModel] = useState<ModelOption>();
+  const [effort, setEffort] = useState('');
+  const [speed, setSpeed] = useState('');
+  const [mode, setMode] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const prompt = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pending = useRef(new Set<string>());
+  const editing = useRef(false);
+  const allowed = state.compatible && state.session?.authority?.prompt === 'full';
+  const rev = useRef(0);
+  const lastQuote = useRef(quoted);
+  const current = useRef(text);
+  function edit(value: string, local = true) {
+    setText(value);
+    current.current = value;
+    save(key, value);
+    editing.current = local;
+    clearTimeout(timer.current);
+    if (!allowed || !local) return;
+    timer.current = setTimeout(() => {
+      const updateId = newId();
+      pending.current.add(updateId);
+      try { conversation.send({ kind: 'draft', text: value, baseRevision: rev.current, updateId }); }
+      catch (e) { fail(errorText(e)); }
+    }, 350);
+  }
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (quoted && lastQuote.current !== quoted) {
+      lastQuote.current = quoted;
+      edit((text ? text + '\n\n' : '') + quoted.text.split('\n').map(s => '> ' + s).join('\n') + '\n\n');
+      prompt.current?.focus();
+    }
+  }, [quoted]);
+  useEffect(() => {
+    const draft = state.draft;
+    if (!draft || draft.revision < rev.current) return;
+    rev.current = draft.revision;
+    if (draft.updateId && pending.current.delete(draft.updateId)) {
+      if (draft.text === current.current) editing.current = false;
+      return;
+    }
+    if (draft.text === current.current) return;
+    if (editing.current || current.current && !draft.text) { clearTimeout(timer.current); setConflict(true); }
+    else edit(draft.text, false);
+  }, [state.draft]);
+  const [progress, update] = useState('');
+  async function submit() {
+    if (busy || !allowed || conflict || !(text.trim() || files.length)) return;
+    setBusy(true);
+    fail('');
+    clearTimeout(timer.current);
+    try {
+      const staged = [];
+      for (const file of files) {
+        update('Uploading ' + file.name);
+        const info = { ...conversation.ref, name: file.name, size: file.size, mimeType: file.type || 'application/octet-stream' };
+        const { uploadId } = await client.request('upload', info);
+        for (let offset = 0; offset < file.size; offset += 256 * 1024) {
+          const chunk = await file.slice(offset, offset + 256 * 1024).arrayBuffer();
+          await client.request('chunk', { ...conversation.ref, uploadId, offset, chunk: new Uint8Array(chunk) });
+          update(file.name + ' · ' + Math.round(100 * (offset + chunk.byteLength) / file.size) + '%');
+        }
+        staged.push(await client.request('complete', { ...conversation.ref, uploadId }));
+      }
+      const command = state.commands.find(c => '/' + c.name === text.trim());
+      const reply = await conversation.act(command && !files.length ? { kind: 'command', name: command.name } :
+        { kind: 'prompt', text, files: staged.length ? staged.map(s => ({ stagedRef: s.stagedRef })) : undefined,
+          permissionMode: mode || undefined, draftRevision: rev.current,
+          model: model && { providerID: model.providerID, modelID: model.modelID, variant: model.variant,
+            reasoningEffort: effort || undefined, serviceTier: speed || undefined } });
+      if (current.current === text && reply.draftCleared !== false) edit('', false);
+      setFiles([]);
+    } catch (e) { fail(errorText(e)); }
+    finally { update(''); setBusy(false); prompt.current?.focus(); }
+  }
+  function attach(list: FileList | null) {
+    const next = [...files, ...Array.from(list ?? [])];
+    if (next.length > 8 || next.reduce((n, file) => n + file.size, 0) > 64 * 1024 * 1024) {
+      fail('Use up to eight files and 64 MiB total.'); return;
+    }
+    setFiles(next);
+  }
+  const stop = state.commands.find(c => c.name === 'stop' || c.name === 'interrupt');
+  const models = state.options?.models ?? [];
+  return <footer><section className="composer" onDragOver={e => e.preventDefault()}
+    onDrop={e => { e.preventDefault(); if (!busy) attach(e.dataTransfer.files); }}>
+    {conflict && <div role="alert">Draft changed on another device.
+      <button onClick={() => { setConflict(false); edit(text); }}>Keep mine</button>
+      <button onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>Use remote draft</button></div>}
+    {error && <div role="alert">{error}<button onClick={() => fail('')}><X/></button></div>}
+    {progress && <small>{progress}</small>}
+    {files.map((file, i) => <button key={i} disabled={busy} onClick={() => setFiles(files.filter((_, n) => n !== i))}>{file.name}<X/></button>)}
+    {text.startsWith('/') && state.commands.filter(c => c.name.startsWith(text.slice(1)) && text !== '/' + c.name).slice(0, 5)
+      .map(command => <button key={command.name} onClick={() => edit('/' + command.name)}>/{command.name}</button>)}
+    <textarea id="prompt" ref={prompt} value={text} rows={2} placeholder={allowed ? 'Message the agent…' : 'Draft a reply while observing…'} aria-label="Message"
+      onPaste={e => { if (!busy && e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
+      onChange={e => edit(e.target.value)} onKeyDown={e => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
+      }}/>
+    <div className="bar"><input hidden multiple type="file" ref={picker} onChange={e => { attach(e.target.files); e.target.value = ''; }}/>
+      <button title="Attach files" disabled={busy} onClick={() => picker.current?.click()}><Paperclip/></button>
+      {models.length > 0 && <select aria-label="Model" value={model ? models.indexOf(model) : -1}
+        onChange={e => { setModel(models[+e.target.value]); setEffort(''); setSpeed(''); }}>
+        <option value="-1">{state.session?.info.currentModel?.modelID || 'Model'}</option>
+        {models.map((m, i) => <option key={i} value={i}>{m.label}</option>)}</select>}
+      {model?.reasoningEfforts?.length ? <select aria-label="Effort" value={effort} onChange={e => setEffort(e.target.value)}>
+        <option value="">Effort</option>{model.reasoningEfforts.map(e => <option key={e.effort} value={e.effort}>{e.label}</option>)}</select> : null}
+      {model?.serviceTiers?.length ? <select aria-label="Speed" value={speed} onChange={e => setSpeed(e.target.value)}>
+        <option value="">Speed</option>{model.serviceTiers.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select> : null}
+      {state.options?.modes?.length ? <select aria-label="Permission mode" value={mode} onChange={e => setMode(e.target.value)}>
+        <option value="">Mode</option>{state.options.modes.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}</select> : null}
+      <span className="spacer"/>
+      {stop && state.session?.info.status === 'working' && <button title="Stop" onClick={() =>
+        conversation.act({ kind: 'command', name: stop.name }).catch(e => fail(errorText(e)))}><Square/></button>}
+      <button className="primary" disabled={!allowed || busy || conflict || !(files.length || text.trim())}
+        onClick={submit} title="Send prompt" aria-label="Send prompt"><Send/></button>
+    </div></section></footer>;
+}

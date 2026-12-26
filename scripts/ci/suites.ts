@@ -310,6 +310,7 @@ export const suites: Suite[] = [
     prepare: [
       { id: 'pub-get', run: ['flutter', 'pub', 'get'], cwd: 'apps/client' },
       { id: 'build-web', run: ['bun', 'run', 'scripts/client/build-web.ts'], timeoutMs: 600_000 },
+      { id: 'build-workspace', run: ['bun', 'run', 'workspace:build'] },
     ],
     tasks: [
       // The Flutter `--platform chrome` lane and the service-worker data suites; each e2e file owns its
@@ -320,6 +321,10 @@ export const suites: Suite[] = [
       { id: 'push-notification', run: ['bun', 'run', 'scripts/client/tests/test-web-push-notification.ts'] },
       { id: 'update-handoff', run: ['bun', 'run', 'scripts/client/tests/test-web-update-handoff.ts'] },
       ...e2eTasks('web'),
+      ...(process.platform === 'linux' ? [{
+        id: 'desktop-workspace',
+        run: ['xvfb-run', '-a', 'bun', 'test', '--timeout', '60000', './e2e/desktop/workspace.test.ts'],
+      }] : []),
     ],
   },
   {

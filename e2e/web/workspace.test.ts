@@ -1,0 +1,67 @@
+import { test, expect } from 'bun:test';
+import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { REPO_ROOT, startBroker } from '../harness/index.ts';
+import { launchBrowser } from '../harness/browser.ts';
+import { PiBridgeSession } from '../harness/fakes/pi-bridge-driver.ts';
+
+test('review a live change, chat, inspect an isolated document and return through local search', async () => {
+  const broker = await startBroker({ name: 'workspace-browser', env: {
+    COSYNCING_WEB_DIR: join(REPO_ROOT, 'apps/web/dist'), COSYNCING_FS_REMOTE_ENABLED: '1',
+  } });
+  try {
+    const pi = await PiBridgeSession.open(broker.client(), { cwd: broker.paths.home, title: 'Release notes',
+      hello: { history: [{ t: 'user', text: 'Write the release notes', key: 'first' }] } });
+    await PiBridgeSession.open(broker.client(), { cwd: broker.paths.home, title: 'Other work' });
+    writeFileSync(join(broker.paths.home, 'report.html'),
+      '<button onclick="this.textContent=typeof window.workspace">Check preview</button>');
+    const browser = await launchBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      page.setDefaultTimeout(12000);
+      page.on('pageerror', err => console.error(err.message));
+      await page.goto(broker.url + '/cosy/');
+      const roster = page.getByRole('navigation');
+      await roster.getByText('Release notes', { exact: true }).click();
+      await page.getByText('Write the release notes', { exact: true }).waitFor();
+      await pi.events({ t: 'tool-result', callId: 'update', name: 'edit', args: { path: 'notes.md' },
+        result: 'ok', details: { diff: '@@ -1 +1 @@\n-old headline\n+new headline' } },
+        { t: 'final', text: 'Ready to review', key: 'last' });
+      await page.getByText('Ready to review', { exact: true }).waitFor();
+      await page.getByTitle('Review changes').click();
+      await page.getByText('+new headline', { exact: true }).waitFor();
+      await page.getByText('Show in chat').click();
+      await page.getByTitle('Browse files').click();
+      await page.getByRole('button', { name: 'report.html' }).click();
+      const preview = page.frameLocator('iframe[title="HTML preview"]').frameLocator('iframe');
+      await preview.getByRole('button', { name: 'Check preview' }).click();
+      await preview.getByText('undefined', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Close panel' }).click();
+      const editor = page.getByRole('textbox', { name: 'Message', exact: true });
+      await editor.fill('Please publish a draft');
+      await editor.press('Enter');
+      const sent = await pi.nextCommand(c => c.kind === 'prompt');
+      expect(sent.text).toBe('Please publish a draft');
+      await page.waitForFunction(() => (document.querySelector('#prompt') as HTMLTextAreaElement)?.value === '');
+      await editor.fill('Unsent next step');
+      await page.keyboard.press('Control+p');
+      await page.getByRole('dialog').getByText('Other work', { exact: true }).click();
+      await page.locator('.toolbar').getByText('Other work', { exact: true }).waitFor();
+      await roster.getByText('Search conversations').click();
+      await page.getByLabel('Search messages').fill('ready to review');
+      await page.getByLabel('Search messages').press('Enter');
+      await page.getByText('Ready to review', { exact: true }).waitFor();
+      expect(await editor.inputValue()).toBe('Unsent next step');
+      await page.keyboard.press('Control+Shift+p');
+      await page.getByRole('dialog').getByText('Diagnostics', { exact: true }).click();
+      await page.getByText('Retained messages').waitFor();
+      await page.getByTitle('Save layout').click();
+      await page.getByLabel('Name', { exact: true }).fill('Morning');
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.reload();
+      await page.getByText('Retained messages').waitFor();
+      await page.getByText('Ready to review', { exact: true }).waitFor();
+      expect(await editor.inputValue()).toBe('Unsent next step');
+    } finally { await browser.close(); }
+  } finally { await broker.stop(); }
+});

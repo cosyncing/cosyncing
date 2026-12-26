@@ -1,0 +1,180 @@
+import { useState, useRef, useEffect, type ReactNode } from 'react';
+import { ArrowUpRight, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
+import type { AttentionEventView, SessionInfo, ScheduleCreate } from '@cosyncing/protocol';
+import type { Client, Profile } from '@cosyncing/broker-client';
+import { errorText, type Account, type Host, type Row, words } from '@cosyncing/client-core';
+import { Dialog, Resource } from './common';
+
+export function Servers({ host, accounts, active, choose, forget, close }: {
+  host: Host; accounts: Account[]; active?: string; choose: (account: Account) => void; forget: (id: string) => void; close: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState('');
+  async function add(form: FormData) {
+    setBusy(true);
+    fail('');
+    try {
+      const input: Profile = { origin: String(form.get('origin')).trim(), token: String(form.get('token')).trim(), peer: form.has('peer') };
+      choose(await host.add(input, form.has('remember')));
+    } catch (e) { fail(errorText(e)); }
+    finally { setBusy(false); }
+  }
+  return <Dialog title="Servers" close={close}>
+    {accounts.map(account => <div className="bar" key={account.id}>
+      <button onClick={() => choose(account)}>{account.id === active ? '● ' : ''}{account.origin}</button>
+      <button title="Forget server" onClick={() => { if (confirm('Remove this server and its local drafts?')) forget(account.id); }}><X/></button>
+    </div>)}
+    <form className="form" onSubmit={e => { e.preventDefault(); void add(new FormData(e.currentTarget)); }}>
+      <label>Server address<input type="url" required name="origin" defaultValue={host.desktop ? 'http://127.0.0.1:7734' : location.origin}/></label>
+      <label>Access token<input type="password" autoComplete="off" name="token" placeholder="If required"/></label>
+      <label><input type="checkbox" name="peer"/>Paired device credential</label>
+      {host.desktop && <label><input type="checkbox" name="remember"/>Remember on this computer</label>}
+      {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{busy ? 'Connecting…' : 'Connect'}</button>
+    </form>
+  </Dialog>;
+}
+export type Action = { label: string; hint?: string; run: () => void; icon?: ReactNode };
+export function Palette({ actions, close, title, find, changed }: {
+  actions: Action[]; close: () => void; title: string; find?: boolean; changed?: (query: string) => void;
+}) {
+  const [query, set] = useState('');
+  const [index, select] = useState(0);
+  const current = useRef<HTMLButtonElement>(null);
+  const filtered = actions.filter(a => (a.label + ' ' + (a.hint ?? '')).toLowerCase().includes(query.trim().toLowerCase())).slice(0, 100);
+  const active = Math.min(index, filtered.length - 1);
+  function run(action?: Action) { if (action) { close(); action.run(); } }
+  useEffect(() => current.current?.scrollIntoView({ block: 'nearest' }), [active]);
+  return <Dialog title={title} close={close}>
+    <div className="search">{find ? <Search/> : <Command/>}
+      <input autoFocus aria-label={title} value={query} placeholder={find ? 'Type to search' : 'Type a command or session name'}
+        onChange={e => { set(e.target.value); select(0); changed?.(e.target.value); }}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing || !filtered.length) return;
+          if (e.key === 'Enter') { e.preventDefault(); run(filtered[active]); }
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            select((active + (e.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length);
+          }
+        }}/></div>
+    <div className="choices">{filtered.map((a, i) => <button key={i} ref={i === active ? current : undefined}
+      className={i === active ? 'selected' : ''} onClick={() => run(a)}>{a.icon}<span>{a.label}</span><small>{a.hint}</small></button>)}
+      {!filtered.length && <p>No matches in the available results.</p>}</div>
+  </Dialog>;
+}
+export function SearchHistory({ entries, go, close, more }: {
+  entries: [string, { title: string; rows: Row[] }][]; go: (session: string, key: string, text: string) => void;
+  close: () => void; more?: { cursor?: string; load: () => void; pending: boolean };
+}) {
+  const [query, set] = useState('');
+  const [composing, compose] = useState(false);
+  const [selected, select] = useState(0);
+  const [auto, setAuto] = useState(true);
+  const needle = query.trim().toLowerCase();
+  const hits = entries.flatMap(([id, entry]) => entry.rows.slice().reverse().flatMap(({ key, message }) => {
+    if (!needle || (message.type !== 'model-output' && message.type !== 'user-message')) return [];
+    const text = words(message);
+    const at = text.toLowerCase().indexOf(needle);
+    return at < 0 ? [] : [{ key, id, title: entry.title, text, at }];
+  })).slice(0, 100);
+  const active = Math.min(selected, hits.length - 1);
+  function open(i: number) {
+    const hit = hits[i];
+    if (hit) { close(); go(hit.id, hit.key, hit.text); }
+  }
+  const lookup = useRef(more);
+  lookup.current = more;
+  useEffect(() => {
+    if (!needle || composing || hits.length || !auto || !more?.cursor || more.pending) return;
+    const timer = setTimeout(() => { setAuto(false); lookup.current?.load(); }, 500);
+    return () => clearTimeout(timer);
+  }, [needle, composing, hits.length, auto, more?.cursor, more?.pending]);
+  return <Dialog title={more ? 'Find in session' : 'Search conversations'} close={close}>
+    <div className="search"><Search/><input autoFocus placeholder="Search messages" aria-label="Search messages" value={query}
+      onCompositionStart={() => compose(true)} onCompositionEnd={() => compose(false)}
+      onChange={e => { set(e.target.value); select(0); setAuto(true); }} onKeyDown={e => {
+        if (e.nativeEvent.isComposing || !hits.length) return;
+        if (e.key === 'Enter') open(active);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          const i = (active + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length;
+          select(i);
+          document.querySelectorAll('.choices button')[i]?.scrollIntoView({ block: 'nearest' });
+        }
+      }}/></div>
+    <p>{more ? 'Loaded prompts and replies' : 'Local history from ' + entries.length + ' recently opened sessions on this server'} · {hits.length} matches</p>
+    <div className="choices">{hits.map(({ title, text, at }, i) => <button key={i}
+      className={i === active ? 'selected' : ''} onClick={() => open(i)}><span>{text.slice(Math.max(at - 30, 0), at)}
+      <mark>{text.slice(at, at + needle.length)}</mark>{text.slice(at + needle.length, at + needle.length + 60)}</span><small>{title}</small></button>)}</div>
+    {more?.cursor && <button disabled={more.pending} onClick={more.load}>{more.pending ? 'Searching…' : 'Search older messages'}</button>}
+  </Dialog>;
+}
+export function Inbox({ events, open, act, refresh }: { events: AttentionEventView[];
+  open: (event: AttentionEventView) => void; act: (event: AttentionEventView, dismiss: boolean) => void; refresh: () => void }) {
+  return <section><header><h2>Notifications</h2><button onClick={refresh} title="Refresh"><RefreshCw/></button></header>
+    {!events.length && <p>No notifications</p>}{events.map(event => <div className="notice" key={event.id}>
+      <button onClick={() => { open(event); act(event, false); }}><span>{event.title}<small>{event.sessionTitle || event.summary}</small></span><ArrowUpRight/></button>
+      <button title="Dismiss" onClick={() => act(event, true)}><X/></button>
+    </div>)}</section>;
+}
+export function Launch({ client, session, schedule, created, close }: {
+  client: Client; session?: SessionInfo; schedule?: boolean; created: (s: SessionInfo, mode: 'resume' | 'live') => void; close: () => void;
+}) {
+  const [error, fail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [repeat, change] = useState('');
+  const existing = !!session && schedule;
+  async function submit(data: FormData) {
+    setBusy(true);
+    const field = (name: string) => String(data.get(name) || '').trim();
+    const tool = existing ? session.tool : field('tool');
+    const options = { title: field('title') || undefined, directory: field('directory') || undefined };
+    try {
+      if (schedule) {
+        const at = new Date(field('at')).getTime();
+        const text = field('message');
+        const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const body: ScheduleCreate = existing ? { kind: 'message', tool, text, sessionId: session.id, at } :
+          { kind: 'new-session', tool, text, ...options, ...(repeat === 'cron' ?
+            { cron: { expression: field('cron'), timeZone } } : { at, timeZone, repeat: repeat === 'daily' || repeat === 'weekdays' ? repeat : undefined }) };
+        await client.request('schedule', body);
+        close();
+      } else {
+        const result = await client.request('create', { tool, options });
+        created(result.session, result.attachMode);
+      }
+    } catch (e) { fail(errorText(e)); }
+    finally { setBusy(false); }
+  }
+  return <Dialog title={schedule ? 'Schedule a message' : 'New session'} close={close}>
+    <form className="form" onSubmit={e => { e.preventDefault(); void submit(new FormData(e.currentTarget)); }}>
+      {existing ? <h3>{session.title}</h3> : <>
+        <Resource query={() => client.request('agents', null)}>{data =>
+          <label>Agent<select required name="tool">{data.agents.filter(a => a.canCreateSession).map(a =>
+            <option key={a.id} value={a.id}>{a.name || a.id}</option>)}</select></label>}</Resource>
+        <label>Project directory<input name="directory" defaultValue={session?.cwd}/></label>
+        <label>Session name<input name="title"/></label>
+      </>}
+      {schedule && <><label>Message<textarea name="message" rows={4} required/></label>
+        {!existing && <label>Repeat<select value={repeat} onChange={e => change(e.target.value)}>
+          <option value="">Once</option><option value="daily">Daily</option><option value="weekdays">Weekdays</option><option value="cron">Cron</option>
+        </select></label>}
+        {repeat === 'cron' ? <label>Expression<input name="cron" required/></label> :
+          <label>Send at · {Intl.DateTimeFormat().resolvedOptions().timeZone}<input name="at" type="datetime-local" required/></label>}</>}
+      {error && <p role="alert">{error}</p>}
+      <button className="primary" disabled={busy}>{schedule ? 'Schedule' : 'Create session'}</button>
+    </form>
+  </Dialog>;
+}
+export function Schedules({ client, add }: { client: Client; add: () => void }) {
+  const [error, fail] = useState('');
+  return <><button onClick={add}><CalendarClock/>Schedule new session</button>
+    {error && <p role="alert">{error}</p>}
+    <Resource query={() => client.request('schedules', null)}>{({ schedules }, reload) =>
+      schedules.map(s => <section key={s.id}><h3>{s.title || s.sessionTitle || s.tool}</h3><p>{s.text}</p>
+        <small>{new Date(s.at).toLocaleString()} · {s.state}</small><div className="bar">
+          {(['run-now', s.state === 'paused' ? 'resume' : 'pause', 'cancel'] as const).map(action =>
+            <button key={action} onClick={() => {
+              if (action !== 'pause' && action !== 'resume' && !confirm('Confirm ' + action + '?')) return;
+              void client.request('scheduleAction', { action, expectedRevision: s.revision, id: s.id }).then(reload, e => fail(errorText(e)));
+            }}>{action.replace('-', ' ')}</button>)}
+        </div></section>)}</Resource></>;
+}

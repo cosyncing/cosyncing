@@ -1,0 +1,196 @@
+import {
+  BROKER_CONTRACT_REVISION, CLIENT_MINIMUM_BROKER_CONTRACT_REVISION,
+  BROKER_CONTRACT_SURFACE_HASH, PRODUCT_IDENTITY, BROKER_CLIENT_MESSAGE_KINDS,
+  BROKER_WIRE_FRAME_KINDS, type AgentMessage, type SessionInfo, type AttentionEventsPage,
+  type ScheduleCreate, type ScheduleListResponse, type ScheduleAction, type CreateSessionRequest,
+  type SessionConnectionAuthority, type ModelOption, type ModeOption, type SessionOwnerRevision,
+  type BrokerClientCompatibility, type ClientMessageKind,
+} from '@cosyncing/protocol';
+
+export type Ref = Pick<SessionInfo, 'id' | 'tool'>;
+export type Profile = { origin: string; peer?: boolean; token?: string };
+export type Attach = { mode?: 'observe' | 'live' | 'resume'; reason?: 'join-existing' | 'app-restore' | 'takeover' | 'create'; owner?: SessionOwnerRevision };
+export type Frame =
+  | { kind: 'hello'; compatibility: BrokerClientCompatibility }
+  | { kind: 'session'; info: SessionInfo; authority?: SessionConnectionAuthority;
+      joinExisting?: { ownerRevision: SessionOwnerRevision }; restoreDrive?: { reason: 'app-restore' } }
+  | { kind: 'history'; messages: AgentMessage[]; olderCursor?: string; endCursor?: string; reset?: boolean; attachTicket?: string }
+  | { kind: 'history-page'; messages: AgentMessage[]; cursor?: string; hasMore: boolean; clientMessageId?: string; direction?: 'newer' }
+  | { kind: 'message'; message: AgentMessage; seq: number }
+  | { kind: 'commands'; commands: Array<{ name: string; description?: string }> }
+  | { kind: 'options'; models: ModelOption[]; modes?: ModeOption[]; agents: { name: string }[] }
+  | { kind: 'draft'; text: string; revision: number; updateId?: string }
+  | { kind: 'ack'; clientMessageId?: string; pending?: boolean; draftCleared?: boolean }
+  | { kind: 'nack' | 'error' | 'notice' | 'attach-conflict'; clientMessageId?: string; message: string }
+  | { kind: 'ended' | 'disconnected'; reason?: string };
+export type Outgoing = { kind: ClientMessageKind; clientMessageId?: string; [key: string]: unknown };
+export type BrowserFile = { path: string; data: string; encoding: string; mimeType: string; truncated: boolean };
+export type Directory = { path: string; entries?: { name: string; type: string }[]; stat: { type: string } };
+export type Operations = {
+  roster: [boolean, { sessions: SessionInfo[]; complete?: boolean }];
+  agents: [null, { agents: { id: string; name?: string; canCreateSession?: boolean }[] }];
+  create: [{ tool: string; options: CreateSessionRequest }, { session: SessionInfo; attachMode: 'live' | 'resume' }];
+  rename: [Ref & { title: string }, unknown];
+  visibility: [Ref & { hidden: boolean }, unknown];
+  files: [Ref & { path: string }, Directory];
+  read: [Ref & { path: string }, BrowserFile];
+  download: [Ref & { path: string }, Uint8Array];
+  upload: [Ref & { name: string; size: number; mimeType: string }, { uploadId: string }];
+  chunk: [Ref & { uploadId: string; offset: number; chunk: Uint8Array }, { offset: number }];
+  complete: [Ref & { uploadId: string }, { stagedRef: string }];
+  attention: [{ clientId: string; after?: number }, AttentionEventsPage];
+  event: [{ id: string; clientId: string; revision: number; dismiss: boolean }, unknown];
+  schedules: [null, ScheduleListResponse];
+  schedule: [ScheduleCreate, unknown];
+  scheduleAction: [{ id: string; expectedRevision: number; action: ScheduleAction | 'cancel' }, unknown];
+  usage: [null, unknown];
+  quota: [null, unknown];
+  health: [null, unknown];
+  runtimes: [null, unknown];
+  updates: [null, unknown];
+};
+export type Operation = keyof Operations;
+export type Arguments<K extends Operation> = Operations[K][0];
+export type Result<K extends Operation> = Operations[K][1];
+export type Api = <K extends Operation>(op: K, args: Arguments<K>) => Promise<Result<K>>;
+export type Stream = { send(frame: Outgoing): void; close(): void };
+export interface Client {
+  request: Api;
+  attach(ref: Ref, options: Attach, receive: (event: Frame) => void): Stream;
+}
+const encode = (part: string) => {
+  if (typeof part !== 'string' || !part || part === '.' || part === '..') throw Error('Invalid identifier');
+  return encodeURIComponent(part);
+};
+const pathOf = ({ id, tool }: Ref) => '/api/sessions/' + encode(tool) + '/' + encode(id);
+export function originOf(value: string) {
+  const url = new URL(value);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+      url.search || url.hash || url.pathname !== '/') throw Error('Enter a server origin without a path or credentials.');
+  return url.origin;
+}
+export function connect(profile: Profile): Client {
+  const origin = originOf(profile.origin);
+  const revision = String(BROKER_CONTRACT_REVISION);
+  const headers: Record<string, string> = profile.token ?
+    { [profile.peer ? 'x-cosyncing-peer-token' : PRODUCT_IDENTITY.tokenHeader]: profile.token } : {};
+  async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false) {
+    const response = await fetch(origin + path, {
+      method, redirect: 'error', credentials: 'omit', cache: 'no-store',
+      headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 401) throw Error('Server rejected the credential. Check access.');
+      throw Error('Server declined this request (' + response.status + ').');
+    }
+    if (binary) return new Uint8Array(await response.arrayBuffer());
+    if (response.status === 204) return null;
+    return response.json();
+  }
+  // The host dispatches named operations. The renderer cannot supply a URL or HTTP method.
+  type Call = { [K in Operation]: [K, Arguments<K>] }[Operation];
+  async function request(...[op, args]: Call) {
+    switch (op) {
+      case 'health': return fetchBroker('/api/broker/health');
+      case 'roster': {
+        const data = await fetchBroker('/api/sessions?contractRevision=' + revision + (args ? '&refresh=1' : ''));
+        if (!Array.isArray(data?.sessions)) throw Error('Invalid session list.');
+        return data;
+      }
+      case 'agents': { const rows = await fetchBroker('/api/agents?contractRevision=' + revision); return Array.isArray(rows) ? { agents: rows } : rows; }
+      case 'create': return fetchBroker('/api/sessions/' + encode(args.tool), 'POST', args.options);
+      case 'rename': return fetchBroker(pathOf(args) + '/rename', 'PATCH', { title: args.title });
+      case 'visibility': return fetchBroker(pathOf(args) + '/visibility', 'PATCH', { hidden: args.hidden });
+      case 'files': return fetchBroker(pathOf(args) + '/fs?path=' + encodeURIComponent(args.path));
+      case 'read': return fetchBroker(pathOf(args) + '/fs/read?path=' + encodeURIComponent(args.path) + '&maxBytes=8388608');
+      case 'download': return fetchBroker(pathOf(args) + '/fs/download?path=' + encodeURIComponent(args.path), 'GET', undefined, true);
+      case 'upload': return fetchBroker(pathOf(args) + '/uploads', 'POST',
+        { name: args.name, size: args.size, mimeType: args.mimeType });
+      case 'chunk': {
+        const response = await fetch(origin + pathOf(args) + '/uploads/' + encode(args.uploadId), {
+          method: 'PATCH', credentials: 'omit', redirect: 'error', body: new Uint8Array(args.chunk),
+          headers: { ...headers, 'x-cosyncing-upload-offset': String(args.offset) }, signal: AbortSignal.timeout(20000),
+        });
+        if (!response.ok) throw Error('Upload failed (' + response.status + ').');
+        return response.json();
+      }
+      case 'complete': return fetchBroker(pathOf(args) + '/uploads/' + encode(args.uploadId) + '/complete', 'POST', {});
+      case 'attention': return fetchBroker('/api/attention-events?clientId=' + encode(args.clientId) +
+        (args.after === undefined ? '' : '&after=' + encodeURIComponent(String(args.after))));
+      case 'event': return fetchBroker('/api/attention-events/' + encode(args.id) + (args.dismiss ? '/dismiss' : '/ack'),
+        'POST', { clientId: args.clientId, revision: args.revision });
+      case 'schedules': return fetchBroker('/api/schedules');
+      case 'schedule': return fetchBroker('/api/schedules', 'POST', args);
+      case 'scheduleAction': return args.action === 'cancel'
+        ? fetchBroker('/api/schedules/' + encode(args.id), 'DELETE')
+        : fetchBroker('/api/schedules/' + encode(args.id) + '/actions', 'POST', { action: args.action, expectedRevision: args.expectedRevision });
+      case 'usage': return fetchBroker('/api/tokdash/usage');
+      case 'quota': return fetchBroker('/api/tokdash/quota');
+      case 'runtimes': return fetchBroker('/api/agent-runtime-updates');
+      case 'updates': return fetchBroker('/api/broker/updates');
+      default: throw Error('Unknown operation');
+    }
+  }
+  return {
+    request: request as Api,
+    attach(ref, options, receive) {
+      const path = pathOf(ref) + '/stream';
+      let socket: WebSocket | undefined;
+      let stopped = false;
+      function close() { stopped = true; socket?.close(); }
+      async function open() {
+        const params: Record<string, string> = {
+          clientVersion: 'desktop-preview', contractRevision: revision, initialHistory: '100',
+          minimumBrokerRevision: String(CLIENT_MINIMUM_BROKER_CONTRACT_REVISION),
+          contractSurfaceHash: BROKER_CONTRACT_SURFACE_HASH,
+        };
+        if (options.mode) params.mode = options.mode;
+        if (options.reason) params.reason = options.reason;
+        if (options.owner) {
+          params.ownerEpoch = options.owner.epoch;
+          params.ownerSeq = String(options.owner.seq);
+        }
+        let query = new URLSearchParams(params);
+        if (profile.token) {
+          const ticket = await fetchBroker('/api/ws-auth-tickets', 'POST',
+            { tool: ref.tool, sessionId: ref.id, params });
+          if (!ticket?.wsAuthTicket) throw Error('Server refused the connection.');
+          query = new URLSearchParams({ wsAuthTicket: ticket.wsAuthTicket });
+        }
+        if (stopped) return;
+        const ws = new WebSocket(origin.replace(/^http/, 'ws') + path + '?' + query);
+        socket = ws;
+        ws.onclose = () => { if (!stopped) receive({ kind: 'disconnected' }); };
+        ws.onmessage = ({ data }) => {
+          if (stopped) return;
+          let frame: Frame;
+          try {
+            frame = JSON.parse(data);
+            if (!frame || !(BROKER_WIRE_FRAME_KINDS as readonly string[]).includes(frame.kind)) return;
+            if ((frame.kind === 'history' || frame.kind === 'history-page') && !Array.isArray(frame.messages)) throw Error();
+            if (frame.kind === 'session' && (frame.info?.id !== ref.id || frame.info.tool !== ref.tool)) throw Error();
+          } catch {
+            close();
+            receive({ kind: 'disconnected', reason: 'Invalid server event.' });
+            return;
+          }
+          receive(frame);
+          if (frame.kind === 'history' && frame.attachTicket && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ kind: 'ack', attachTicket: frame.attachTicket, clientMessageId: crypto.randomUUID() }));
+          }
+        };
+      }
+      void open().catch(() => { if (!stopped) receive({ kind: 'disconnected', reason: 'Could not open session.' }); });
+      return {
+        close,
+        send(frame) {
+          if (!socket || stopped || socket.readyState !== WebSocket.OPEN) throw Error('Session is offline.');
+          if (!BROKER_CLIENT_MESSAGE_KINDS.includes(frame.kind)) throw Error('Unknown action.');
+          socket.send(JSON.stringify(frame));
+        },
+      };
+    },
+  };
+}

@@ -1,0 +1,45 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+const root = join(import.meta.dir, '../..');
+const output = join(root, 'apps/desktop/dist');
+const web = join(root, 'apps/web/dist');
+
+async function bundle(entry: string, dir: string, host = false) {
+  const result = await Bun.build({
+    entrypoints: [join(root, entry)], outdir: dir, target: host ? 'node' : 'browser',
+    format: host ? 'cjs' : 'esm', external: host ? ['electron'] : [],
+    naming: host ? '[name].cjs' : '[name].[ext]', minify: !host,
+    define: { 'process.env.NODE_ENV': '"production"' },
+  });
+  if (!result.success) throw new AggregateError(result.logs, entry);
+}
+
+// Only packaged resources load in the desktop renderer. Network requests
+// there go through the main process. The web entry uses the browser SDK.
+for (const [dir, entry] of [
+  [web, 'apps/web/src/app.ts'],
+  [output, 'apps/desktop/src/renderer/app.ts'],
+] as const) {
+  await mkdir(dir, { recursive: true });
+  await bundle(entry, dir);
+  const connect = dir === web ? "'self' https: wss: http: ws:" : "'none'";
+  await writeFile(join(dir, 'index.html'), `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src 'self'; connect-src ${connect}; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>cosyncing</title><link rel="stylesheet" href="./app.css"></head>
+<body><div id="root"></div><script type="module" src="./app.js"></script></body></html>`);
+  // Separate opaque, unprivileged wrapper. Document bytes only reach the
+  // nested sandbox. Its policy precedes every byte of untrusted markup.
+  await writeFile(join(dir, 'preview.html'), `<!doctype html>
+<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'none'; script-src 'unsafe-inline'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'">
+<style>html,body,iframe{border:0;width:100%;height:100%;margin:0;background:white}</style>
+<iframe sandbox="allow-scripts" title="Document"></iframe>
+<script>addEventListener('message', e => {
+  if (e.source !== parent || typeof e.data?.documentText !== 'string') return;
+  document.querySelector('iframe').srcdoc = e.data.documentText;
+}, {once:true});</script>`);
+}
+await bundle('apps/desktop/src/main/main.ts', output, true);
+await bundle('apps/desktop/src/preload/preload.ts', output, true);

@@ -122,6 +122,13 @@ jobs:
       - name: Install the browser
         if: ${{ matrix.browser }}
         run: bash scripts/ci/install-browser.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: ${{ matrix.browser }}
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install the pinned Electron runtime for the desktop journey
+        if: ${{ matrix.browser }}
+        run: node apps/desktop/node_modules/electron/install.js
       - run: bun run check ${{ matrix.suite }}${{ matrix.shard && format(' --shard {0}', matrix.shard) || '' }}
       - name: Keep the check report
         if: ${{ always() }}

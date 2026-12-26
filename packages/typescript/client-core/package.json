@@ -1,0 +1,11 @@
+{
+  "name": "@cosyncing/client-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cosyncing/broker-client": "workspace:*",
+    "@cosyncing/protocol": "workspace:*"
+  },
+  "exports": "./src/index.ts"
+}
