@@ -11,6 +11,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Changed
+
+- A message one Codex session sends to another reads as one. The receiving
+  session shows "Message from" and the sender's name, like messages between
+  Claude sessions, instead of a tool result with the raw envelope. The sending
+  session's tool row says "Message to" and the recipient's name.
+
 ### Fixed
 
 - A Codex conversation that was rewound, for example by editing an earlier
