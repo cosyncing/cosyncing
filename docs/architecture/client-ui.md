@@ -33,6 +33,19 @@ History uses bounded client windows with backward and forward cursors. The
 [Claude history index](history-paging.md) keeps large native transcripts
 pageable without requiring the broker or client to retain the complete session.
 
+**Find in session** in Chat's ⋮ menu searches the Markdown source of displayed
+prompts and replies. A query matches literal text without regard to case. The
+client waits 180 ms after an edit, then searches the loaded window locally and
+shows one preview per matching message, newest first. Selecting a preview
+centers that row in the transcript. Tool output and file contents are excluded.
+
+**Search older messages** uses the same backward reader as Previous user
+message. It stops at a matching page, the start of history, 20 requests or
+30 seconds. Continue resumes at the last boundary. The query stays on the
+device. Only the matching page joins the bounded window, so results from a
+page that leaves the window leave the list too. A keyword miss never tells
+Previous user message to skip a range.
+
 Markdown is rendered by an in-repo parser rather than a package, so the subset
 and its escaping rules stay reviewable alongside the renderers that depend on
 them. Two rules exist because breaking them corrupts ordinary prose:

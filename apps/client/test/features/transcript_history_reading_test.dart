@@ -66,6 +66,7 @@ void main() {
       );
       expect(find.byKey(const Key('session-find-result-2')), findsNothing);
       expect(broker.requests, isEmpty);
+      await app.captureReview('find-in-session-desktop-light');
       await app.tap(second);
       expect(app.reading.index, 215);
       expect(app.visibleText, contains('Unsent draft'));
@@ -75,6 +76,7 @@ void main() {
     featureTest('search older skips nonmatching pages and opens the reply', (
       f,
     ) async {
+      await f.storage.preferences.setThemeMode('dark');
       final (app, broker) = await openPaging(
         f,
         viewport: FeatureViewport.phone,
@@ -92,8 +94,41 @@ void main() {
       await app.waitFor(first);
       expect(broker.older.map((request) => request.cursor), ['b200', 'b100']);
       expect(older, findsNothing);
+      await app.captureReview('find-in-session-phone-dark');
       await app.tap(first);
       expect(app.reading.index, 41);
+    });
+
+    featureTest('continuing the search never repeats the first batch', (
+      f,
+    ) async {
+      final (app, broker) = await openPaging(
+        f,
+        total: 125,
+        pageRows: 1,
+        row: (index) => index == 0 || index == 3
+            ? userRow('Row $index. Needle', key: 'u$index')
+            : answerRow('Row $index. Output', key: 'm$index'),
+      );
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-find');
+      await app.enterText(input, 'needle');
+      await app.waitFor(older);
+      await app.tap(older);
+      await app.waitFor(find.text('Continue searching older messages'));
+      expect(broker.older, hasLength(20));
+      await app.tap(older);
+      await app.waitFor(first);
+      expect(broker.older, hasLength(22));
+      await app.tap(older);
+      await app.waitFor(second);
+      expect(
+        broker.older.map((request) => request.cursor),
+        [for (var index = 25; index > 0; index--) 'b$index'],
+      );
+      expect(older, findsNothing);
+      await app.tap(second);
+      expect(app.reading.index, 0);
     });
 
     featureTest('editing cancels a held search and a miss preserves Up', (
