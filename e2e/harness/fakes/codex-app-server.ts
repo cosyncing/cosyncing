@@ -79,9 +79,9 @@ export class CodexAppServer {
   readonly threads = new Map<string, ThreadModel>();
   #pid = 40_000;
 
-  private constructor(paths: FixturePaths) {
-    this.socketPath = join(paths.root, 'codex.sock');
-    this.codexHome = join(paths.home, '.codex');
+  private constructor(paths: FixturePaths, account: string) {
+    this.socketPath = join(paths.root, account + '.sock');
+    this.codexHome = join(paths.home, account);
     this.procRoot = join(paths.root, 'proc');
     this.workspace = join(paths.home, 'workspace');
     for (const directory of [join(this.codexHome, 'sessions'), this.procRoot, this.workspace]) {
@@ -127,8 +127,8 @@ export class CodexAppServer {
   }
 
   /** Start the daemon in a fixture (before the broker starts, so its first poll finds it). */
-  static async start(paths: FixturePaths): Promise<CodexAppServer> {
-    const server = new CodexAppServer(paths);
+  static async start(paths: FixturePaths, account = '.codex'): Promise<CodexAppServer> {
+    const server = new CodexAppServer(paths, account);
     await server.daemon.start();
     return server;
   }

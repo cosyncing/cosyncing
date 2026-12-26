@@ -19,7 +19,7 @@
  * Codex sync); terminal presence through `/proc` is Linux only.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { closeSync, openSync, statSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type Broker,
@@ -85,6 +85,7 @@ describe.skipIf(!posix)('Codex run state', () => {
   let broker: Broker;
   let client: BrokerClient;
   let codex: CodexAppServer;
+  let second: CodexAppServer;
   /** Loaded and Working before the broker starts: what its watcher's first poll sees. */
   const firstPoll = { thread: thread(), rollout: undefined as CodexRollout | undefined };
 
@@ -93,6 +94,12 @@ describe.skipIf(!posix)('Codex run state', () => {
       name: 'status-codex',
       setup: async (paths) => {
         codex = await CodexAppServer.start(paths);
+        second = await CodexAppServer.start(paths, '.codex2');
+        // Modern Codex links the account socket to a short path outside its home.
+        const control = join(second.codexHome, 'app-server-control');
+        mkdirSync(control);
+        symlinkSync(second.socketPath, join(control, 'app-server-control.sock'));
+        symlinkSync(second.codexHome, join(paths.home, '.codex-duplicate'));
         firstPoll.rollout = codex.writeRollout(firstPoll.thread, [codexStart('turn-first-poll')]);
         codex.thread(firstPoll.thread, {
           loaded: true,
@@ -102,6 +109,7 @@ describe.skipIf(!posix)('Codex run state', () => {
       },
       env: () => ({
         ...codex.env,
+        CODEX_HOME: '',
         COSYNCING_MACHINE: 'status-codex',
         COSYNCING_ROSTER_SAFETY_RECONCILE_MS: '3600000',
       }),
@@ -112,6 +120,7 @@ describe.skipIf(!posix)('Codex run state', () => {
     client?.closeAll();
     await broker?.stop();
     await codex?.stop();
+    await second?.stop();
   });
 
   /** Wait for `count` more watcher polls: a sentinel that every poll-driven check has run. */
@@ -145,6 +154,41 @@ describe.skipIf(!posix)('Codex run state', () => {
     await stream.waitForKind('history');
     return stream;
   }
+
+  test('a second Codex account uses its own title, daemon and live stream', async () => {
+    const id = thread();
+    const rollout = second.writeRollout(id);
+    writeFileSync(join(second.codexHome, 'session_index.jsonl'), JSON.stringify({ id, thread_name: 'Second account' }) + '\n');
+    second.thread(id, { loaded: true });
+    const mark = second.mark;
+    await eventually(() => second.polls(mark) >= 4, { what: 'the second daemon watcher to see the loaded thread' });
+    const rows = (await client.sessions({ refresh: true })).filter((row) => row.nativeId === id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: rollout.id, title: 'Second account', attachMode: 'live' });
+    expect(rows[0]?.control?.terminalSync?.command).toContain('CODEX_HOME=');
+    expect(rows[0]?.control?.terminalSync?.command).toContain(join(second.codexHome, 'app-server-control', 'app-server-control.sock'));
+
+    if (linux) {
+      const exit = second.terminal(id);
+      try {
+        await eventually(async () => (await rosterRow(id))?.control?.terminalSync?.active === true, {
+          what: 'the second account terminal to join its own daemon',
+        });
+      } finally {
+        exit();
+      }
+    }
+    const stream = await open(rollout, { mode: 'live' });
+    try {
+      expect((await stream.sendAndAwait({ kind: 'prompt', text: 'second account turn' })).kind).toBe('ack');
+      expect(second.calls('turn/start').some((call) => call.params.threadId === id)).toBe(true);
+      second.notify('turn/started', { threadId: id, turn: { id: 'turn-second' } });
+      await stream.waitForMessage((message) => message.type === 'run-summary' && message.turnId === 'turn-second');
+      expect(codex.calls().some((call) => call.params?.threadId === id)).toBe(false);
+    } finally {
+      stream.close();
+    }
+  });
 
   test('a client that only follows the delta feed learns a daemon-held session is Working, without a snapshot or an owner', async () => {
     const feed = new RosterFeed(client);

@@ -34,6 +34,20 @@ cosyncing setup
 cosy doctor
 ```
 
+## Multiple accounts
+
+With the broker's `CODEX_HOME` unset, cosyncing also discovers existing sessions
+in homes such as `~/.codex2` and `~/.codex-work`. The suffix can contain letters,
+digits, underscores and hyphens. The home and its `sessions` directory must be
+real directories. Shell aliases and wrapper scripts are never executed.
+
+Start the second account as usual, for example with
+`CODEX_HOME="$HOME/.codex2" codex`. Its running daemon provides terminal sync
+on supported platforms. cosyncing uses that account's own index, configuration
+and control socket. New sessions and automatic daemon management stay with
+the primary account. To restrict discovery to one account, set `CODEX_HOME`
+for the broker itself.
+
 ## Session control boundaries
 
 Codex permits one active writer for a thread. Codex Desktop uses its own

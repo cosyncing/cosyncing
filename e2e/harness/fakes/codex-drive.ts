@@ -33,6 +33,7 @@ export interface CodexDriveEvent {
   pid: number;
   event: 'spawn' | 'request' | 'sigterm' | 'sigterm-held' | 'exit';
   argv?: string[];
+  codexHome?: string;
   method?: string;
   params?: any;
 }
@@ -156,7 +157,7 @@ process.stdin.on('data', (chunk) => {
     let message;
     try { message = JSON.parse(raw); } catch { continue; }
     if (!message.method) continue;
-    record({ event: 'request', method: message.method, params: message.params });
+    record({ event: 'request', codexHome, method: message.method, params: message.params });
     if (message.id === undefined || message.id === null) continue;
     send({ id: message.id, result: answer(message) });
   }
@@ -261,8 +262,8 @@ export class CodexDriveFake {
   }
 
   /** A stored rollout under `$HOME/.codex/sessions`, as Codex writes one. */
-  rollout(name: string, meta: Record<string, unknown> = {}): CodexRollout {
-    return this.#write(name, join(this.#paths.home, '.codex', 'sessions', '2026', '07', '28'), meta);
+  rollout(name: string, meta: Record<string, unknown> = {}, account = '.codex'): CodexRollout {
+    return this.#write(name, join(this.#paths.home, account, 'sessions', '2026', '07', '28'), meta);
   }
 
   /** A rollout outside the tree Codex discovery walks: never listed, and refused by id. */

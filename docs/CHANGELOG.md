@@ -11,6 +11,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+- Codex now discovers existing sessions in additional account homes such as
+  `~/.codex2` and `~/.codex-work` and connects to each account's own daemon.
+  New sessions still use the primary account.
+
 ## 0.15.0 — 2026-12-25
 
 ### Added
