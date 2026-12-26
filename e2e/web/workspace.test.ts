@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { REPO_ROOT, startBroker } from '../harness/index.ts';
-import { launchBrowser } from '../harness/browser.ts';
+import { launchBrowser, newScenarioContext } from '../harness/browser.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 
 test('review a live change, chat, inspect an isolated document and return through local search', async () => {
@@ -22,7 +22,8 @@ test('review a live change, chat, inspect an isolated document and return throug
       '<button onclick="this.textContent=typeof window.workspace">Check preview</button>');
     const browser = await launchBrowser();
     try {
-      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      const context = await newScenarioContext(browser, { viewport: { width: 1400, height: 900 } });
+      const page = await context.newPage();
       page.setDefaultTimeout(12000);
       page.on('pageerror', err => console.error(err.message));
       page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 320)); });
@@ -32,7 +33,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         const roster = page.getByRole('navigation');
         await roster.getByText('Release notes', { exact: true }).click();
         await page.getByText('Write the release notes', { exact: true }).waitFor();
-        const duplicate = await page.context().newPage();
+        const duplicate = await context.newPage();
         try {
           await duplicate.goto(broker.url + '/cosy/');
           await duplicate.getByText('Close this session in the other tab before reconnecting.').waitFor({ timeout: 12000 });
@@ -150,7 +151,7 @@ test('review a live change, chat, inspect an isolated document and return throug
       } catch (error) {
         console.error('Browser workspace', (await page.locator('body').innerText()).slice(0, 700));
         throw error;
-      }
+      } finally { await context.close(); }
     } finally { await browser.close(); }
   } finally { await broker.stop(); }
 });
