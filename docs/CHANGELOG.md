@@ -11,7 +11,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
-## 0.16.1 — 2026-12-27
+## 0.16.2 — 2026-12-27
+
+Version 0.16.1 was tagged but not released. Its changes are in this version.
 
 ### Added
 
