@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { BrowserWindow } from 'electron';
@@ -45,12 +45,15 @@ try {
 `;
 
 let capture: { sender: number; key: string; abort(): void } | undefined;
-function speechCommand(language: string, command: string) {
+function startSpeech(language: string, command: string) {
   const root = process.env.SystemRoot || process.env.SYSTEMROOT;
   if (process.platform !== 'win32' || !root || !['en', 'zh', 'ko', 'es', 'ja'].includes(language)) throw Error('Dictation unavailable.');
-  return {
-    executable: join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
+  const executable = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command];
+  return spawn(executable, args, {
+    // PowerShell can wait for end-of-input even with a complete command.
+    // Both discovery and recognition have no input channel.
+    windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
     // PowerShell and SAPI resolve system modules, user language packs and
     // temporary files from these paths. Keep unrelated app secrets out.
     env: { SystemRoot: root, WINDIR: root, COSY_SPEECH_LANGUAGE: language,
@@ -58,22 +61,26 @@ function speechCommand(language: string, command: string) {
       TEMP: process.env.TEMP, TMP: process.env.TMP, ProgramData: process.env.ProgramData,
       ProgramFiles: process.env.ProgramFiles, SystemDrive: process.env.SystemDrive,
       PATH: join(root, 'System32'), PSModulePath: join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') },
-  };
+  });
 }
 export async function speechAvailable(language: string) {
-  const { executable, args, env } = speechCommand(language, findLanguage +
+  const child = startSpeech(language, findLanguage +
     "if ($null -eq $voice) { [Console]::WriteLine('missing') } else { [Console]::WriteLine('installed') }");
-  return new Promise<boolean>((resolve, reject) => {
-    execFile(executable, args, { env, encoding: 'utf8', windowsHide: true, timeout: 8000, maxBuffer: 4096 },
-      (error, stdout) => {
-        if (!error && stdout.trim() === 'installed') return resolve(true);
-        if (!error && stdout.trim() === 'missing') return resolve(false);
-        // Keep command text, stderr and user paths private.
-        const stage = error?.code === 11 ? 'assembly' : error?.code === 12 ? 'recognizers' :
-          error?.killed ? 'timeout' : error ? 'process' : 'output';
-        reject(Error('Speech discovery failed (' + stage + ').'));
-      });
-  });
+  let output = '';
+  const timeout = setTimeout(() => child.kill(), 8000);
+  try {
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => { output = (output + chunk).slice(0, 256); });
+    const status = await new Promise<number | null>(resolve => {
+      child.once('error', () => resolve(null));
+      child.once('close', resolve);
+    });
+    if (status === 0 && output.trim() === 'installed') return true;
+    if (status === 0 && output.trim() === 'missing') return false;
+    const stage = status === 11 ? 'assembly' : status === 12 ? 'recognizers' :
+      child.killed ? 'timeout' : status !== 0 ? 'process' : 'output';
+    throw Error('Speech discovery failed (' + stage + ').');
+  } finally { clearTimeout(timeout); }
 }
 export function stopCapture(sender: number, key?: string) {
   if (capture?.sender === sender && (key === undefined || capture.key === key)) capture.abort();
@@ -81,8 +88,7 @@ export function stopCapture(sender: number, key?: string) {
 export async function dictate(window: BrowserWindow, key: string, language: string) {
   if (!window.isFocused() || capture || !/^[a-f0-9-]{36}$/.test(key)) throw Error('Dictation unavailable.');
   const sender = window.webContents.id;
-  const { executable, args, env } = speechCommand(language, recognize);
-  const child = spawn(executable, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env });
+  const child = startSpeech(language, recognize);
   const lines = createInterface({ input: child.stdout });
   let transcript = '';
   let cancelled = false;
