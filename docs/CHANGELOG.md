@@ -11,6 +11,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.16.3 — 2026-12-27
+
+Version 0.16.2 was released for the apps only. This version brings its Claude Code
+fix to the server. The apps have no other changes.
+
 ### Fixed
 
 - The desktop preview switches away from silent addresses in automatic mode

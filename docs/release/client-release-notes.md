@@ -16,7 +16,10 @@ take a little longer while the Server rebuilds its saved history.
 The broker contract stays at revision 35, the minimum client revision stays
 at 17, and the bundled Bun runtime stays at 1.4.3.
 
-## What's changed in 0.16.2
+## What's changed since 0.16.0
+
+Version 0.16.2 was released for the apps only. Version 0.16.3 adds the Server
+update. If you have the 0.16.2 app, nothing else changes in it.
 
 - **No more stuck Queued messages in Claude Code.** Claude Code queues some
   messages for itself, such as the one that continues a task after a usage
@@ -27,7 +30,7 @@ at 17, and the bundled Bun runtime stays at 1.4.3.
   list when its parent session is older than the list's time range. Search
   still finds it.
 
-See the [full 0.16.2 changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.2/docs/CHANGELOG.md#0162--2026-12-27).
+See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.3/docs/CHANGELOG.md#0163--2026-12-27).
 
 ## Downloads
 
