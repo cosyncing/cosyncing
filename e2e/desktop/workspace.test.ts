@@ -1,5 +1,4 @@
 import { test, expect } from 'bun:test';
-import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { Database } from 'bun:sqlite';
@@ -24,6 +23,9 @@ function seedSessions(root: string) {
   } finally { db.close(); }
 }
 
+const bytesPerTick = 24 * 1024;
+const tickMs = 100;
+
 // Drop bytes without sending a FIN or RST, including on existing keep-alive sockets.
 async function relay(port: number) {
   const sockets = new Set<Socket>();
@@ -32,7 +34,7 @@ async function relay(port: number) {
   let attachments = 0;
   let checks = 0;
   const lists: { window: string | null; conditional: boolean; status?: number }[] = [];
-  let throttle: { delivered: number; pings: number } | undefined;
+  let throttle: { delivered: number; atPing?: number } | undefined;
   let slow: { release: (() => void)[]; refreshes: number; downloads: number } | undefined;
   let state: 'online' | 'silent' | 'offline' = 'online';
   let ignored = 0;
@@ -60,7 +62,7 @@ async function relay(port: number) {
         response = { window: url.searchParams.get('window'), conditional: /\r\nif-none-match:/i.test(chunk.toString()) };
         lists.push(response);
       }
-      if (paced && chunk[0] === 0x89) paced.pings++;
+      if (paced && chunk[0] === 0x89) paced.atPing ??= paced.delivered;
       if (request.startsWith('POST /api/connection/identity-proof')) proofs++;
       if (request.startsWith('HEAD /api/health ')) checks++;
       if (request.startsWith('GET /api/sessions/') && request.includes('/stream?')) {
@@ -72,11 +74,11 @@ async function relay(port: number) {
           // Pace the wire, including any pong queued behind the history frame.
           const tick = setInterval(() => {
             if (!queue.length) return;
-            const slice = queue.subarray(0, 20 * 1024);
+            const slice = queue.subarray(0, bytesPerTick);
             client.write(slice);
             transfer.delivered += slice.length;
             queue = queue.subarray(slice.length);
-          }, 100);
+          }, tickMs);
           client.on('close', () => clearInterval(tick));
         }
       }
@@ -120,7 +122,7 @@ async function relay(port: number) {
   return {
     origin: 'http://127.0.0.1:' + address.port,
     lists,
-    throttleNextStream() { return throttle = { delivered: 0, pings: 0 }; },
+    throttleNextStream() { throttle = { delivered: 0 }; return throttle; },
     get ignored() { return ignored; },
     get proofs() { return proofs; },
     get attachments() { return attachments; },
@@ -167,12 +169,12 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
         t: 'user', key: 'previous-' + i, text: 'Review item ' + i + ' in the release queue. '.repeat(8),
       })), { t: 'user', key: 'first', text: 'Inspect the queue' }] });
     await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
-    // Two batches fit the bridge request limit. High entropy keeps the single
-    // history frame large even when per-message compression is negotiated.
+    // Two batches fit the bridge request limit. Three UTF-8 bytes per
+    // character put 1.9 MB on the wire within the decoded history budget.
     const large = await PiBridgeSession.open(pi.client, broker.paths.root, 'long-history', { title: 'Long history' });
     for (let batch = 0; batch < 2; batch++) {
       await large.emit(...Array.from({ length: 48 }, (_, i) => ({
-        t: 'user', key: 'history-' + batch + '-' + i, text: randomBytes(15000).toString('base64'),
+        t: 'user', key: 'history-' + batch + '-' + i, text: '检查记录'.repeat(1650),
       })));
     }
     await large.emit({ t: 'user', key: 'end', text: 'History arrived intact' });
@@ -202,7 +204,8 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await sidebar.getByText('Backlog 0', { exact: true }).waitFor();
       await sidebar.evaluate(node => { node.scrollTop = node.scrollHeight; });
       await sidebar.getByText('Backlog 2999', { exact: true }).waitFor();
-      expect(await sidebar.locator('.session').count()).toBeLessThan(60);
+      const mounted = await sidebar.locator('.session').count();
+      expect(mounted).toBeLessThan(60);
       await first.evaluate(() => window.dispatchEvent(new Event('focus')));
       await eventually(() => primary.lists.some(r => r.conditional && r.status === 304),
         { what: 'conditional seven-day refresh' });
@@ -218,10 +221,13 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await sidebar.getByText(large.title, { exact: true }).click();
       await eventually(() => paced.delivered > 65536, { what: 'partially delivered history' });
       await app.evaluate(({ powerMonitor }) => { powerMonitor.emit('resume'); });
-      await eventually(() => paced.pings > 0, { what: 'ping during the history frame' });
+      await eventually(() => paced.atPing !== undefined, { what: 'ping during the history frame' });
       await first.locator('.transcript').getByText('History arrived intact', { exact: true }).waitFor({ timeout: 18000 });
-      expect(paced.delivered).toBeGreaterThan(1200000);
       expect(primary.attachments).toBe(beforeHistory + 1);
+      expect(paced.delivered).toBeGreaterThan(1800000);
+      // More than four seconds of paced bytes followed the ping.
+      expect(paced.delivered - paced.atPing!).toBeGreaterThan(4000 / tickMs * bytesPerTick);
+      console.log('Desktop large workspace', process.platform, { mounted, ...paced });
       await first.getByTitle('Close session', { exact: true }).click();
       await first.getByRole('heading', { name: 'Overview' }).waitFor();
       const heading = first.locator('.session-heading small').filter({ hasText: 'Drive' });
