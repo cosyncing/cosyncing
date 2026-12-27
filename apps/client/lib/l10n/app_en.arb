@@ -6879,6 +6879,16 @@
   },
   "updatesServerManual": "Update this server manually; in-app installation is unavailable.",
   "updatesManual": "This release uses Download on this platform.",
+  "updatesInstalledWithServer": "This app was installed together with the server on this computer. To update it, run cosy update in a terminal.",
+  "updatesServerAppOlder": "The desktop app on that computer is still {version}. Run cosy update there to update it.",
+  "@updatesServerAppOlder": {
+    "description": "Under a server that is newer than the desktop app installed with it on the same computer.",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
   "updatesRestartToFinish": "Restart this app to finish the installed update.",
   "updatesSwapRefused": "This app could not replace its own folder. On a Mac, allow Cosyncing in System Settings › Privacy & Security › App Management, then update again.",
   "updatesOtherCopyRunning": "Another copy of Cosyncing from this install is still running, perhaps only in the notification area, so the update cannot replace the app. Quit that copy and choose Continue remaining updates, or force quit it. Force quitting loses anything that copy has not saved.",

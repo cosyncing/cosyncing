@@ -112,9 +112,20 @@ final class RoutingDesktopUpdater implements LocalDesktopUpdater {
     }
     try {
       return {...await bundled.inspect(), 'channel': 'bundled'};
-    } on DesktopUpdaterUnavailable {
+    } on Object catch (error) {
+      // The receipt names this copy, so a helper that cannot answer never
+      // makes it a downloaded one.
+      if (found.kind == ClientInstallationKind.bundled) {
+        throw DesktopUpdaterUnavailable(
+          error is DesktopUpdaterUnavailable
+              ? error.detailCode
+              : 'desktop-update-failed',
+          bundled: true,
+        );
+      }
       final reason = found.reason;
-      if (found.kind == ClientInstallationKind.unknown &&
+      if (error is DesktopUpdaterUnavailable &&
+          found.kind == ClientInstallationKind.unknown &&
           reason != null &&
           reason.startsWith('standalone-')) {
         throw DesktopUpdaterUnavailable(reason);

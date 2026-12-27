@@ -164,11 +164,19 @@ class _DesktopHelper implements LocalDesktopUpdater {
 
   /// Why this copy has no updater yet, as the routing updater reports it.
   String? unavailable;
+
+  /// Whether the installer's receipt still names this copy while refusing.
+  bool unavailableBundled = false;
   String channel = 'bundled';
   int enrollments = 0;
   @override
   Future<Map<String, dynamic>> inspect() async {
-    if (unavailable != null) throw DesktopUpdaterUnavailable(unavailable!);
+    if (unavailable != null) {
+      throw DesktopUpdaterUnavailable(
+        unavailable!,
+        bundled: unavailableBundled,
+      );
+    }
     return {
       'channel': channel,
       'helperVersion': '1.0.0',
@@ -490,6 +498,70 @@ void main() {
     expect(helper.forceQuits, 1);
     expect(helper.arms, 3);
     expect(helper.jobs.length, 1);
+  });
+
+  featureTest("the installer's copy is sent to cosy update, never to a "
+      'download, and a server names an app it left behind', (f) async {
+    // The first server is the one installed with this app.
+    final here = f.network.add('http://local-installation:7734');
+    final there = f.network.add('http://studio.test:7734');
+    UpdateDesk(here, now: f.now)
+      ..updateAvailable = false
+      ..desktopApp = '0.9.0';
+    final remote = UpdateDesk(there, now: f.now)
+      ..updateAvailable = false
+      ..desktopApp = '0.9.0';
+    final own = await f.storage.seedServer(here, ownerToken: 'owner');
+    final other = await f.storage.seedServer(there, ownerToken: 'owner');
+    final helper = _DesktopHelper();
+    var release = '2.0.0';
+    final app = await f.launch(
+      initialLocation: updatesRoute,
+      overrides: [
+        clientTargetPlatformProvider.overrideWithValue(TargetPlatform.linux),
+        clientIsWebProvider.overrideWithValue(false),
+        localDesktopUpdaterProvider.overrideWithValue(helper),
+        desktopClientVersionProvider.overrideWithValue('1.0.0'),
+        // A release that advertises no in-app desktop update.
+        stableReleaseManifestFetcherProvider.overrideWithValue(
+          () async => _desktopManifest(release),
+        ),
+      ],
+    );
+    Future<void> check() async {
+      await app.tapKey('updates-check');
+      await app.waitForAbsent(key('updates-checking'));
+    }
+
+    await app.waitFor(find.text(en.updatesInstalledWithServer));
+    await app.waitForAbsent(key('updates-checking'));
+    expect(find.text('1.0.0 → 2.0.0'), findsOneWidget);
+    expect(key('settings-native-client-update-download'), findsNothing);
+    expect(key('updates-app-available'), findsNothing);
+    expect(find.text(en.updatesManual), findsNothing);
+    await app.reveal(key('updates-server-app-older-${other.id}'));
+    expect(find.text(en.updatesServerAppOlder('0.9.0')), findsOneWidget);
+    expect(
+      key('updates-server-app-older-${own.id}'),
+      findsNothing,
+      reason: '"This app" already covers this computer',
+    );
+
+    // A helper that cannot answer does not turn it into a downloaded copy.
+    helper
+      ..unavailable = 'desktop-update-runner-untrusted'
+      ..unavailableBundled = true;
+    remote.desktopApp = '1.0.0';
+    await check();
+    expect(find.text(en.updatesInstalledWithServer), findsOneWidget);
+    expect(key('settings-native-client-update-download'), findsNothing);
+    expect(key('updates-server-app-older-${other.id}'), findsNothing);
+
+    // Nothing to do once the release is the installed one.
+    release = '1.0.0';
+    await check();
+    expect(find.text(en.updatesInstalledWithServer), findsNothing);
+    expect(app.tester.takeException(), isNull);
   });
 
   featureTest('a downloaded desktop copy is enrolled only by a tap and '
@@ -1285,6 +1357,10 @@ void main() {
       initialLocation: brokerDevicesSettingsRoute,
       overrides: [
         desktopClientVersionProvider.overrideWithValue('0.5.8'),
+        // A copy the installer did not place, whatever this host has.
+        localDesktopUpdaterProvider.overrideWithValue(
+          _DesktopHelper()..unavailable = 'desktop-update-setup-required',
+        ),
         stableReleaseManifestFetcherProvider.overrideWithValue(
           () async => _desktopManifest(release),
         ),

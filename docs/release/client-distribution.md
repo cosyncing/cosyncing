@@ -108,8 +108,10 @@ A release offers an in-app update only to hosts it advertises: `updater.desktop`
 for the installer's copy and `standaloneUpdater.hosts` for a downloaded copy.
 Release assembly writes a host there only once it is listed in
 `QUALIFIED_DESKTOP_UPDATER_HOSTS` or `QUALIFIED_STANDALONE_CLIENT_HOSTS`, after
-acceptance on real hardware for that host. Both lists are empty today, so every
-desktop app still offers the download link.
+acceptance on real hardware for that host. Both lists are empty today, so a
+downloaded copy keeps the download link and the installer's copy is sent to
+`cosy update`. The installer's copy is never offered the download, which would
+add a second app beside it.
 
 The macOS app no longer runs in the App Sandbox. Older sandboxed builds reach
 the helper through a launchd agent that earlier installers set up; `cosy

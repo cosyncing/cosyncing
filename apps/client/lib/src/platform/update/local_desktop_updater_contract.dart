@@ -20,8 +20,11 @@ abstract interface class LocalDesktopUpdater {
 }
 
 class DesktopUpdaterUnavailable implements Exception {
-  const DesktopUpdaterUnavailable(this.detailCode);
+  const DesktopUpdaterUnavailable(this.detailCode, {this.bundled = false});
   final String detailCode;
+
+  /// The running copy is the installer's own, though its updater refused.
+  final bool bundled;
   @override
   String toString() => detailCode;
 }

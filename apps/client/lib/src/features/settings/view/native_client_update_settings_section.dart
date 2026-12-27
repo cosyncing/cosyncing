@@ -66,7 +66,15 @@ Future<bool> _confirmAppDownload(
 /// Native client version and manual update controls.
 class NativeClientUpdateSettingsSection extends ConsumerWidget {
   /// Creates the native client update settings section.
-  const NativeClientUpdateSettingsSection({super.key});
+  const NativeClientUpdateSettingsSection({
+    super.key,
+    this.installedWithServer = false,
+  });
+
+  /// Whether the installer placed this desktop copy with a server, which
+  /// `cosy update` then updates; null until that is known. A download is
+  /// offered only for a copy known to be separate.
+  final bool? installedWithServer;
 
   Future<void> _openDesktopDownload(
     BuildContext context,
@@ -101,6 +109,7 @@ class NativeClientUpdateSettingsSection extends ConsumerWidget {
     return _DesktopUpdateRow(
       update: ref.watch(desktopClientUpdateControllerProvider),
       installedVersion: ref.watch(desktopClientVersionProvider),
+      installedWithServer: installedWithServer,
       onOpen: (url) => _openDesktopDownload(context, ref, url),
     );
   }
@@ -110,11 +119,13 @@ class _DesktopUpdateRow extends ConsumerWidget {
   const _DesktopUpdateRow({
     required this.update,
     required this.installedVersion,
+    required this.installedWithServer,
     required this.onOpen,
   });
 
   final AsyncValue<DesktopClientUpdateState> update;
   final String installedVersion;
+  final bool? installedWithServer;
   final Future<void> Function(Uri url) onOpen;
 
   @override
@@ -132,7 +143,12 @@ class _DesktopUpdateRow extends ConsumerWidget {
             DesktopClientUpdateStatus.current =>
               l10n.settingsAndroidAppUpdateCurrent,
             DesktopClientUpdateStatus.available =>
-              l10n.androidUpdateAvailableBody(candidate!.version),
+              installedWithServer ?? false
+                  ? l10n.updatesVersionChange(
+                      installedVersion,
+                      candidate!.version,
+                    )
+                  : l10n.androidUpdateAvailableBody(candidate!.version),
             DesktopClientUpdateStatus.failed =>
               l10n.settingsAndroidAppUpdateCheckFailed,
             _ => l10n.settingsAndroidAppUpdateChecking,
@@ -141,7 +157,7 @@ class _DesktopUpdateRow extends ConsumerWidget {
       installedVersion: installedVersion,
       statusText: statusText,
       checking: checking,
-      trailing: candidate != null
+      trailing: candidate != null && installedWithServer == false
           ? FilledButton.tonal(
               key: const Key('settings-native-client-update-download'),
               onPressed: () async {

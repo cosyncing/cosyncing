@@ -1898,6 +1898,8 @@
   "updatesLastChecked": "마지막 확인 {time}",
   "updatesServerManual": "이 서버는 수동으로 업데이트하세요. 앱 내 설치를 사용할 수 없습니다.",
   "updatesManual": "이 플랫폼에서는 이 버전을 다운로드하여 업데이트합니다.",
+  "updatesInstalledWithServer": "이 앱은 이 컴퓨터의 서버와 함께 설치되었습니다. 업데이트하려면 터미널에서 cosy update를 실행하세요.",
+  "updatesServerAppOlder": "해당 컴퓨터의 데스크톱 앱은 아직 {version}입니다. 업데이트하려면 그 컴퓨터에서 cosy update를 실행하세요.",
   "updatesRestartToFinish": "설치된 업데이트를 완료하려면 앱을 다시 시작하세요.",
   "updatesSwapRefused": "이 앱이 자신의 폴더를 교체하지 못했습니다. Mac에서는 시스템 설정 › 개인정보 보호 및 보안 › 앱 관리에서 Cosyncing을 허용한 다음 다시 업데이트하세요.",
   "updatesOtherCopyRunning": "이 설치의 Cosyncing 사본이 하나 더 실행 중입니다(알림 영역에만 있을 수 있음). 그래서 업데이트가 앱을 교체할 수 없습니다. 그 사본을 종료한 뒤 '남은 업데이트 계속'을 선택하거나 강제 종료하세요. 강제 종료하면 그 사본에서 저장하지 않은 내용은 사라집니다.",
