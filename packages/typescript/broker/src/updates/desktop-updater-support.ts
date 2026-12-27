@@ -5,9 +5,10 @@ import type { BrokerServiceProvider } from '../runtime/service-boundary.ts';
  * The installed broker bundle is the bundled client's helper, so a helper fix
  * reaches a host only through `cosy update`. 1.1.0: canonical Windows path
  * identity, sharing-violation retry around the swap, absolute System32 tar and
- * the relaunch environment. Releases require it through `minimumHelperVersion`.
+ * the relaunch environment. 1.2.0: an app that is still closing is waited for.
+ * Releases require it through `minimumHelperVersion`.
  */
-export const DESKTOP_UPDATE_HELPER_VERSION = '1.1.0';
+export const DESKTOP_UPDATE_HELPER_VERSION = '1.2.0';
 export const DESKTOP_HELPER_RESOURCE_ID = 'desktop-update-helper';
 
 /**
