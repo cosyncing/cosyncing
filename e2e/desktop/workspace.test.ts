@@ -240,6 +240,15 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       const second = await other;
       second.setDefaultTimeout(12000);
       await second.getByText('Inspect the queue', { exact: true }).waitFor();
+      // The server compresses both messages. A lost one ends the connection and
+      // comes back with the history, so also require that nothing reconnected.
+      await pi.emit(...['Compare the queues', 'Report the totals'].map((text, i) =>
+        ({ t: 'user', key: 'long-' + i, text: text + ' in detail.'.repeat(200) })));
+      await second.getByText(/^Report the totals/).waitFor();
+      await second.keyboard.press('Control+Shift+p');
+      await second.getByRole('dialog').getByText('Diagnostics', { exact: true }).click();
+      expect(await second.locator('.panel dl .bar').filter({ hasText: 'Reconnects' }).locator('dd').innerText()).toBe('0');
+      await second.getByRole('button', { name: 'Close panel' }).click();
       await second.getByLabel('Message', { exact: true }).fill('Continue on desktop');
       await first.getByRole('navigation').getByText(pi.title, { exact: true }).click();
       await first.getByText('This session is open in another window.', { exact: false }).waitFor();

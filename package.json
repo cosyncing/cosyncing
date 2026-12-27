@@ -1,6 +1,6 @@
 {
   "name": "cosyncing",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "private": true,
   "packageManager": "bun@1.4.5",
   "license": "Apache-2.0",
