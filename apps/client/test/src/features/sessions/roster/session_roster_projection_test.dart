@@ -202,7 +202,9 @@ void main() {
 
   test('an orphaned sub-agent follows the background-session setting', () {
     // The child names a parent the roster does not contain, so no toggle can
-    // reveal it. The setting decides, and a search still finds it.
+    // reveal it. The setting decides, and a search still finds it. The row is
+    // recent, so the list's standing time range does not remove it.
+    final now = DateTime(2026, 7, 22, 12);
     final orphan = _session(
       id: 'ses_orphan',
       title: 'Search files (@explore subagent)',
@@ -210,31 +212,28 @@ void main() {
       origin: SessionOrigin.subagent,
       nativeId: 'ses_orphan',
       parentThreadId: 'ses_missing_parent',
+      updatedAt: now.subtract(const Duration(hours: 2)).millisecondsSinceEpoch,
+    );
+    const standing = SessionRosterFilters(
+      activity: SessionActivityWindow.last7Days,
     );
 
     SessionRosterProjection build({
       bool showBackground = false,
-      SessionRosterFilters filters = const SessionRosterFilters(),
+      SessionRosterFilters filters = standing,
     }) => SessionRosterProjection.build(
       sessions: [orphan],
       preferences: SessionVisibilityPreferences(
         showBackgroundSessions: showBackground,
       ),
       filters: filters,
+      now: now,
     );
 
     expect(build().visibleSessions, isEmpty);
     expect(
       build(
-        filters: const SessionRosterFilters(
-          activity: SessionActivityWindow.any,
-        ),
-      ).visibleSessions,
-      isEmpty,
-    );
-    expect(
-      build(
-        filters: const SessionRosterFilters(query: 'Search files'),
+        filters: standing.copyWith(query: 'Search files'),
       ).visibleSessions.map((s) => s.id),
       ['ses_orphan'],
     );
