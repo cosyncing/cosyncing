@@ -1,4 +1,6 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 const root = join(import.meta.dir, '../..');
@@ -79,3 +81,21 @@ for (const [dir, entry] of [
 }
 await bundle('apps/desktop/src/main/main.ts', output, true);
 await bundle('apps/desktop/src/preload/preload.ts', output, true);
+
+if (process.platform === 'win32') {
+  // Compile with the Windows .NET Framework toolchain. Use a reference
+  // assembly when present and the system installation on runtime-only PCs.
+  const windows = process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows';
+  const framework = join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
+  const shared = join(windows, 'Microsoft.NET', 'assembly', 'GAC_MSIL', 'System.Speech');
+  const reference = join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+    'Reference Assemblies', 'Microsoft', 'Framework', '.NETFramework', 'v4.8', 'System.Speech.dll');
+  const libraries = [reference, join(framework, 'WPF', 'System.Speech.dll'),
+    ...(await readdir(shared).catch(() => [])).filter(folder => folder.startsWith('v4.0_'))
+      .map(folder => join(shared, folder, 'System.Speech.dll'))];
+  const speech = libraries.find(path => existsSync(path));
+  if (!speech) throw Error('Install the .NET Framework 4.8 Developer Pack for desktop speech support.');
+  execFileSync(join(framework, 'csc.exe'), ['/nologo', '/target:exe', '/platform:x64', '/optimize+',
+    '/reference:' + speech, '/out:' + join(output, 'Speech.exe'), join(root, 'apps/desktop/src/windows/Speech.cs')],
+    { windowsHide: true, stdio: 'inherit' });
+}

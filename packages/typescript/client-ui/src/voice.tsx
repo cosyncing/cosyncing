@@ -67,7 +67,7 @@ export function VoiceSettings({ check }: { check: Host['speechAvailable'] }) {
         try {
           report(await check(document.documentElement.lang) ? 'Speech language installed.' : 'Speech language not installed.');
         } catch (error) {
-          const stage = /\((assembly|recognizers|timeout|process|output)\)/.exec(String(error))?.[0];
+          const stage = /\((recognizers|timeout|process|output)\)/.exec(String(error))?.[0];
           report(t('Could not check installed speech recognition.') + (stage ? ' ' + stage : ''));
         }
       }}>{t('Check dictation language')}</button>

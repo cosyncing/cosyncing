@@ -5,6 +5,9 @@ TypeScript broker client. The preview has its own profile. Existing downloads,
 automatic updates and the default browser site continue to use Flutter.
 
 With the pinned Bun and Node 22.14 or newer installed, run these from the root.
+On Windows x64 the build also uses the system .NET Framework compiler and
+System.Speech. Install the .NET Framework 4.8 Developer Pack if the speech
+reference assembly is missing.
 
 ```sh
 bun install --frozen-lockfile
@@ -81,7 +84,7 @@ Settings selects an installed voice and speed. Compatible secure browsers
 can dictate on device or ask permission to use a recognition service. On
 Windows, choose **Settings → Voice → Check dictation language** to verify
 local support without opening the microphone. The microphone button uses
-Windows PowerShell and installed System.Speech recognition for the selected
+a local helper and installed System.Speech recognition for the selected
 language. Speak one phrase and
 pause to add it to the draft. Cancel or leave the window to discard it.
 Recognition ends after 25 seconds at most. Where unavailable, use your OS
