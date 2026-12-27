@@ -99,6 +99,8 @@ const FILETIME_UNIX_EPOCH = 116_444_736_000_000_000n;
 const FILETIME_TICKS_PER_SECOND = 10_000_000n;
 /** A process image path is at most 32,767 UTF-16 units. */
 const IMAGE_PATH_MAX_UNITS = 32_768;
+/** How long a process whose image no longer reads may take to signal its exit before it counts as unreadable. */
+const PROCESS_TEARDOWN_WAIT_MS = 2_000;
 
 /** `GetExtendedTcpTable` address families. */
 const AF_INET = 2;
@@ -601,13 +603,13 @@ function load(): WindowsFfi {
     }
   };
 
-  /** Whether the process behind an open `SYNCHRONIZE` handle has exited. */
-  const handleExited = (handle: Pointer): boolean => {
+  /** Whether the process behind an open `SYNCHRONIZE` handle has exited, waiting up to `milliseconds` for it. */
+  const handleExited = (handle: Pointer, milliseconds = 0): boolean => {
     const api = (processList ??= openProcessList());
     // Exit time is undefined while a process is alive, and exit code 259
     // can also be returned by an exited application. The handle's
-    // signaled state distinguishes both cases without a blocking wait.
-    const state = api.WaitForSingleObject(handle as never, 0);
+    // signaled state distinguishes both cases.
+    const state = api.WaitForSingleObject(handle as never, milliseconds);
     if (state === 0) return true;
     if (state === 258) return false;
     throw new Error(`the process exit state could not be read (Windows error ${kernel32.symbols.GetLastError()})`);
@@ -623,7 +625,8 @@ function load(): WindowsFfi {
     // than the native device-path spelling. The length is in characters.
     if (!api.QueryFullProcessImageNameW(handle as never, 0, ptr(image) as never, ptr(length) as never)) {
       const error = kernel32.symbols.GetLastError();
-      if (handleExited(handle)) return null;
+      // A process being torn down stops naming its image before its handle signals the exit.
+      if (handleExited(handle, PROCESS_TEARDOWN_WAIT_MS)) return null;
       throw new Error(`the process image could not be read (Windows error ${error})`);
     }
     if (handleExited(handle)) return null;

@@ -268,6 +268,24 @@ describe.skipIf(process.platform !== 'win32')('the real table and snapshot on Wi
     }
   });
 
+  test('a process just ended is read as itself or as gone, never as unreadable', async () => {
+    const native = windowsFfi()!;
+    const children = Array.from({ length: 8 }, () => Bun.spawn([process.execPath, '-e', 'setInterval(() => {}, 1000)'],
+      { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }));
+    try {
+      for (const child of children) {
+        const running = native.processExecutablePath(child.pid);
+        expect(running).not.toBeNull();
+        expect(native.terminateProcessIfImage(child.pid, (image) => image === running)).toBe('terminated');
+        // `cosy update` asks this straight after a force quit, while Windows is still tearing it down.
+        expect([null, running]).toContain(native.processExecutablePath(child.pid));
+      }
+    } finally {
+      for (const child of children) child.kill();
+      await Promise.all(children.map((child) => child.exited));
+    }
+  });
+
   test('the full snapshot holds this process with its executable and the listeners it opens, and is the provider default', () => {
     const v4 = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
     const v6 = Bun.listen({ hostname: '::1', port: 0, socket: { data() {} } });

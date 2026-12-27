@@ -191,6 +191,20 @@ export async function runDesktopClientChecks(check: Check): Promise<void> {
       check('running client question: retry after the client quits completes the whole update',
         retried.status === 'complete' && retried.desktopClient?.status === 'updated'
           && readFileSync(g.executable, 'utf8') === newClient, retried.summary);
+      // Windows can list a process that is still closing without naming its image, so the first
+      // answers after a force quit are unreadable. They are waited out, not reported as a skipped app.
+      const closing = fixture(); const answers = ['running', 'unreadable', 'unreadable']; let questions = 0;
+      const forced = await runUpgrade({ ...closing.options,
+        desktop: { isRunning: () => {
+          const answer = answers.shift();
+          if (answer === 'unreadable') throw new Error('desktop-client-process-unknown');
+          return answer === 'running';
+        } },
+        desktopClientRunning: async () => { questions++; return 'force-quit'; } });
+      check('running client question: a force-quit client that is still closing is waited for, not skipped',
+        questions === 1 && answers.length === 0 && forced.status === 'complete'
+          && forced.desktopClient?.status === 'updated'
+          && readFileSync(closing.executable, 'utf8') === newClient, forced.summary);
     }
     {
       // Force quit, against a real process running the recorded executable: neither the running check
