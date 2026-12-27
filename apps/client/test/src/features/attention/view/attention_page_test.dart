@@ -311,12 +311,16 @@ void main() {
             ..physicalSize = Size(width.toDouble(), 844)
             ..devicePixelRatio = 1;
           const spec = kAppPalette;
+          // The page lists the newest first. Separate clock reads can fall in
+          // different milliseconds and swap rows, so space the times apart.
+          final at = DateTime.now().millisecondsSinceEpoch;
           final sections = AttentionInboxSections.fromEntries([
             _entry(
               'question',
               'question-required',
               title: 'Choose how session details open',
               sessionId: 's1',
+              updatedAt: at,
             ),
             _entry(
               'completion',
@@ -325,12 +329,14 @@ void main() {
                   'Review the reconnect tests and tidy the notification '
                   'inbox, then check that every row still opens its session',
               sessionId: 's2',
+              updatedAt: at - 1,
             ),
             _entry(
               'second',
               'run-finished',
               title: 'Release notes',
               sessionId: 's3',
+              updatedAt: at - 2,
             ),
             _entry(
               'quota',
@@ -339,6 +345,7 @@ void main() {
               summary: 'Resets Sat, 26 Dec, 14:00 GMT.',
               agent: 'claude',
               actionKind: 'open-quota-settings',
+              updatedAt: at - 3,
             ),
             _entry(
               'update',
@@ -346,6 +353,7 @@ void main() {
               title: 'Agent runtime update available',
               actionKind: 'open-runtime-settings',
               readAt: 1,
+              updatedAt: at - 4,
             ),
           ]);
           await tester.pumpWidget(
@@ -636,6 +644,7 @@ AttentionInboxEntry _entry(
   int cursor = 1,
   String? sessionId,
   int? createdAt,
+  int? updatedAt,
   int? readAt,
   String? summary,
   String? agent,
@@ -659,7 +668,7 @@ AttentionInboxEntry _entry(
       severity: 'informational',
       dedupeKey: id,
       createdAt: createdAt ?? now,
-      updatedAt: now,
+      updatedAt: updatedAt ?? now,
       resolvedAt: state == 'resolved' ? now : null,
       readAt: readAt,
       title: title,
