@@ -68,6 +68,8 @@ try {
     requireThat(browser >= 0 && electron >= browser && electron < suite && all[electron]?.if === all[browser]?.if,
       `${name} must install Electron with the browser, before the web suite`);
   }
+  requireThat(!JSON.stringify(brokerJobs.gate).includes('actions/setup-node@'),
+    'broker gate runs the broker suite, which needs the Node of the hosted image');
   const pushOnly = "${{ github.event_name == 'push' }}";
   const dispatchOnly = "${{ github.event_name == 'workflow_dispatch' }}";
   const publicationDependencies = new Map([
