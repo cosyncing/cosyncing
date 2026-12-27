@@ -50,13 +50,20 @@ export function openSocket(url: string, dispatcher: Dispatcher, suspect: () => v
     challenge = undefined;
     timer = setTimeout(check, 10000);
   }
+  // A pong can be queued behind a single large history frame. Undici
+  // delivers the message only when complete, so measure silence on the wire.
+  function progress() {
+    if (challenge && socket.readyState === Socket.OPEN) timer.refresh();
+  }
   socket.addEventListener('open', () => {
+    connection?.on('data', progress);
     streams.set(socket, { check, pong(payload) {
       if (challenge?.equals(payload)) schedule();
     } });
     schedule();
   }, { once: true });
   socket.addEventListener('close', () => {
+    connection?.off('data', progress);
     clearTimeout(timer);
     streams.delete(socket);
   }, { once: true });

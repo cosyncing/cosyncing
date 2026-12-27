@@ -47,10 +47,15 @@ and denied access stop recovery. Changes reconnect open sessions. Check the
 history before retrying an interrupted action. The app never resends it.
 
 The desktop checks each open stream periodically and after wake or network
-changes. A silent stream reconnects even when the server still answers new
-requests. Fixed profiles stay on the selected address. Automatic recovery
+changes. Incoming data keeps the stream alive while a large history loads.
+A silent stream reconnects even when the server still answers new requests.
+Fixed profiles stay on the selected address. Automatic recovery
 checks server health separately before dropping a route after a timeout.
-Manual refresh allows up to 90 seconds for a full session scan.
+
+The sidebar refreshes the last seven days every 15 seconds and reuses an
+unchanged list. Filter sessions, type in Quick switch or choose **Show older
+sessions** to include older history. **Last 7 days** returns to the recent list.
+Manual refresh and full-history searches allow up to 90 seconds for discovery.
 
 Open sessions keep retrying with up to 30 seconds between attempts. You can
 keep drafting while offline. Press **Ctrl+Enter** (**⌘+Enter** on macOS) to

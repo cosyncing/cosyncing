@@ -13,6 +13,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- The Electron preview keeps slow history downloads connected while data
+  arrives. Desktop and browser sidebars refresh the last seven days, reuse
+  unchanged lists and render rows as you scroll. Search or choose **Show
+  older sessions** to reach earlier sessions.
 - The Electron preview reconnects silent session streams on single, fixed
   and automatic addresses. A slow session refresh no longer interrupts
   healthy conversations or downloads.

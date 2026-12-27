@@ -19,7 +19,10 @@ export function AllServers({ accounts, host, open }: {
     </select></div>
     <label><input type="checkbox" checked={hidden} onChange={e => include(e.target.checked)}/>{t('Include hidden sessions')}</label>
     {accounts.map(account => <section key={account.id}><h3>{account.origin}</h3>
-      <Resource query={() => host.client(account.id).request('roster', false)}>{({ sessions, complete }, refresh) => {
+      <Resource key={needle ? 'all' : '7d'} query={() => host.client(account.id).request('roster',
+        { window: needle ? 'all' : '7d', refresh: !!needle })}>{(result, refresh) => {
+        if (!result) return null;
+        const { sessions, complete } = result;
         const results = sessions.filter(s => (hidden || !(s.appHidden || s.appHiddenByAncestor)) &&
           (!status || s.status === status) &&
           [s.title, s.id, s.tool, s.cwd, project(s)].some(term => term?.toLowerCase().includes(needle)));

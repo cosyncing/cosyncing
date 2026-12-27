@@ -61,8 +61,12 @@ nav>button,.roster button {width:100%;min-height:35px}
 .section-label {margin:16px 0 0 10px}
 .section-label small {font-size:.71rem;font-weight:600;text-transform:uppercase;letter-spacing:.1em}
 .roster,.page,.strip,.panel-content,.choices {overflow:auto}
-.roster section {margin:2px 0 10px}
+.roster {overflow-anchor:none}
+.roster-items {position:relative}
+.roster-row {position:absolute;inset:0 0 auto;display:flex}
+.roster-row:has(.folder) {padding-top:6px}
 .roster .folder {padding-left:3px;gap:6px}
+nav>.range {justify-content:center;color:var(--accent);font-size:.82rem}
 .folder svg:first-child {width:13px}
 .session {padding:6px 9px 6px 22px}
 [data-density=compact] .roster button {min-height:27px;padding-block:4px}

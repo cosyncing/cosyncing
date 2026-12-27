@@ -71,7 +71,8 @@ export function Devices({ client, origin }: { client: Client; origin: string }) 
         <button onClick={() => { show(undefined); refresh(); }}>{t('Done')}</button></>}
     </>}</Resource>{error && <p role="alert">{error}</p>}</section>;
 }
-export function Palette({ actions, close, title, find, changed }: {
+export function Palette({ actions, close, title, find, changed, pending }: {
+  pending?: boolean;
   actions: Action[]; close: () => void; title: string; find?: boolean; changed?: (query: string) => void;
 }) {
   const [query, set] = useState('');
@@ -98,7 +99,7 @@ export function Palette({ actions, close, title, find, changed }: {
     <div className="choices">{filtered.map((a, i) => <button key={i} ref={i === active ? current : undefined}
       disabled={!!a.disabled} className={i === active ? 'selected' : ''} onClick={() => run(a)}>{a.icon}<span>{a.icon ? a.label : t(a.label)}</span>
       <small>{a.disabled ? t(a.disabled) : a.hint}</small></button>)}
-      {!filtered.length && <p>{t('No matches in the available results.')}</p>}</div>
+      {pending ? <p>{t('Loading…')}</p> : !filtered.length && <p>{t('No matches in the available results.')}</p>}</div>
   </Dialog>;
 }
 export function SearchHistory({ entries, go, close, more, clear }: {

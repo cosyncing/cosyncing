@@ -44,8 +44,12 @@ export type Report = {
 export type Agent = { id: string; displayName: string; canCreateSession?: boolean;
   canSelectModelAtCreation?: boolean; canSelectPermissionModeAtCreation?: boolean;
   canFork?: boolean; canClone?: boolean; canTranscriptExport?: boolean };
+type RosterQuery = { window: '7d' | 'all'; refresh?: boolean; etag?: string };
+export type Roster = { sessions: SessionInfo[]; complete?: boolean; etag?: string };
 export type Operations = {
-  roster: [boolean, { sessions: SessionInfo[]; complete?: boolean }];
+  // A conditional read returns null on 304. Never send unchanged rows
+  // through desktop IPC, or share a validator between windows or profiles.
+  roster: [boolean | RosterQuery, Roster | null];
   peers: [null, { peers: { peerId: string; label?: string; acceptedAt: string; roles: string[] }[] }];
   revoke: [string, unknown];
   offer: [{ clientLabel: string; brokerUrl: string }, { qr: string; expiresAt: string }];
@@ -163,19 +167,20 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       throw error;
     }
   }
-  async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false, transfer?: string, name?: string,
-    selected?: Endpoint) {
+  type RequestOptions = { binary?: boolean; transfer?: string; name?: string; selected?: Endpoint; roster?: RosterQuery };
+  async function fetchBroker(path: string, method = 'GET', body?: unknown, options: RequestOptions = {}) {
+    const { selected, roster, binary, transfer } = options;
     const destination = selected ?? await endpoint();
     const poll = method === 'GET' && (path.startsWith('/api/sessions?') ||
       path.startsWith('/api/attention-events?') || path === '/api/broker/health');
     // Forced discovery waits for a full adapter sweep, even on a healthy
     // connection. Only ordinary roster reads get the short polling budget.
-    const refresh = path.startsWith('/api/sessions?') && new URLSearchParams(path.split('?')[1]).get('refresh') === '1';
+    const scan = roster?.refresh || roster?.window === 'all';
     function attempt(target: Endpoint) {
       const fast = (target.retired && poll) || (route && path === '/api/ws-auth-tickets');
-      const ms = refresh ? 90000 : fast ? 5000 : path === '/api/broker/updates/jobs' ? 600000 :
+      const ms = scan ? 90000 : fast ? 5000 : path === '/api/broker/updates/jobs' ? 600000 :
         files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000;
-      return withDeadline(target, ms, signal => fetchOnce(target, signal, path, method, body, binary, transfer, name));
+      return withDeadline(target, ms, signal => fetchOnce(target, signal, path, method, body, options));
     }
     try {
       return await attempt(destination);
@@ -189,18 +194,26 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     }
   }
   async function fetchOnce(destination: Endpoint, timeout: AbortSignal, path: string, method: string,
-    body: unknown, binary: boolean, transfer?: string, name?: string) {
+    body: unknown, { binary, transfer, name, roster }: RequestOptions) {
     const active = transfer && downloads.get(transfer);
+    const validator = roster && !roster.refresh && roster.etag;
     const response = await destination.fetch(path, {
       method, redirect: 'error', credentials: 'omit', cache: 'no-store',
-      headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+      headers: validator ? { ...headers, 'if-none-match': validator } :
+        body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: active ? AbortSignal.any([timeout, active.abort.signal]) : timeout,
     });
+    if (response.status === 304 && validator) return null;
     if (!response.ok) {
       await response.body?.cancel();
       if (response.status === 401) throw Error('Server rejected the credential. Check access.');
       throw Error('Server declined this request (' + response.status + ').');
+    }
+    if (roster) {
+      const data = await response.json() as Roster;
+      if (!Array.isArray(data?.sessions)) throw Error('Invalid session list.');
+      return { ...data, etag: data.complete === false ? undefined : response.headers.get('etag') ?? undefined };
     }
     if (binary) {
       if (active) active.total = Number(response.headers.get('content-length')) || 0;
@@ -246,9 +259,10 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       case 'revoke': return fetchBroker('/api/transport/peers/' + encode(args), 'DELETE');
       case 'offer': return fetchBroker('/api/transport/pairings', 'POST', { clientLabel: args.clientLabel, brokerUrl: origin });
       case 'roster': {
-        const data = await fetchBroker('/api/sessions?contractRevision=' + revision + (args ? '&refresh=1' : ''));
-        if (!Array.isArray(data?.sessions)) throw Error('Invalid session list.');
-        return data;
+        const query: RosterQuery = typeof args === 'boolean' ? { window: '7d', refresh: args } : args;
+        const path = '/api/sessions?contractRevision=' + revision +
+          (query.window === 'all' ? '&window=all' : '&window=7d') + (query.refresh ? '&refresh=1' : '');
+        return fetchBroker(path, 'GET', undefined, { roster: query });
       }
       case 'agents': { const rows = await fetchBroker('/api/agents?contractRevision=' + revision); return Array.isArray(rows) ? { agents: rows } : rows; }
       case 'models': case 'modes': return fetchBroker('/api/agents/' + encode(args) + '/' + op);
@@ -265,7 +279,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
         const id = args.transfer ?? newId();
         if (downloads.has(id)) throw Error('Already downloading.');
         downloads.set(id, { abort: new AbortController(), received: 0, total: 0 });
-        try { return await fetchBroker(path, 'GET', undefined, true, id, args.path); }
+        try { return await fetchBroker(path, 'GET', undefined, { binary: true, transfer: id, name: args.path }); }
         finally { downloads.delete(id); }
       }
       case 'revealDownload': return files?.reveal(args);
@@ -281,7 +295,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
         const key = url.pathname.slice(prefix.length);
         if (url.origin !== origin || !url.pathname.startsWith(prefix) || !key || key.includes('/') ||
             url.username || url.password || !url.searchParams.has('sig')) throw Error('Invalid attachment reference.');
-        return fetchBroker(url.pathname + url.search, 'GET', undefined, true);
+        return fetchBroker(url.pathname + url.search, 'GET', undefined, { binary: true });
       }
       case 'upload': return fetchBroker(pathOf(args) + '/uploads', 'POST',
         { name: args.name, size: args.size, mimeType: args.mimeType });
@@ -369,7 +383,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
         let query = new URLSearchParams(params);
         if (profile.token) {
           const ticket = await fetchBroker('/api/ws-auth-tickets', 'POST',
-            { tool: ref.tool, sessionId: ref.id, params }, false, undefined, undefined, selected);
+            { tool: ref.tool, sessionId: ref.id, params }, { selected });
           if (!ticket?.wsAuthTicket) throw Error('Server refused the connection.');
           query = new URLSearchParams({ wsAuthTicket: ticket.wsAuthTicket });
         }
