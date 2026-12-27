@@ -39,21 +39,22 @@ const directSockets = new Agent().compose(uncompressed);
 
 // The dispatcher belongs to one address. Proxy authorization is only used for
 // the CONNECT tunnel. It must never enter broker headers or renderer storage.
-function transport({ origin, proxy, authorization }: Address, lifetime: AbortSignal, invalidate: () => void): Endpoint {
+function transport({ origin, proxy, authorization }: Address, lifetime: AbortSignal, invalidate: (failed: boolean) => void,
+  retired?: AbortSignal): Endpoint {
   const dispatcher = proxy ? new ProxyAgent({ uri: proxy, token: authorization }) : undefined;
   const sockets = dispatcher?.compose(uncompressed) ?? directSockets;
   if (dispatcher) lifetime.addEventListener('abort', () => { void dispatcher.destroy(); }, { once: true });
   return {
-    origin, disconnected: invalidate,
+    origin, retired, disconnected: () => invalidate(false), unreachable: () => invalidate(true),
     async fetch(path, init) {
       lifetime.throwIfAborted();
       const options = { ...init, dispatcher, signal: init.signal ? AbortSignal.any([lifetime, init.signal]) : lifetime };
       try {
         const response = await fetch(origin + path, options);
-        if (response.status >= 500) invalidate();
+        if (response.status >= 500) invalidate(false);
         return response;
       } catch {
-        if (!init.signal?.aborted) invalidate();
+        if (!init.signal?.aborted || init.signal.reason?.name === 'TimeoutError') invalidate(true);
         throw Error('Could not reach this address.');
       }
     },
@@ -142,6 +143,7 @@ export class Routes {
   private endpoints = new Map<string, Endpoint>();
   private times = new Map<string, number>();
   private active?: Endpoint;
+  private failed?: string;
   private until = 0;
   private pending?: Promise<Endpoint>;
   private confirmed?: Binding;
@@ -151,9 +153,21 @@ export class Routes {
     this.lifetime.signal.throwIfAborted();
     let endpoint = this.endpoints.get(address.origin);
     if (!endpoint) {
-      endpoint = transport(address, this.lifetime.signal, () => {
-        if (this.active === endpoint) this.active = undefined;
-      });
+      const policy = this.access.policy;
+      const retire = policy && !policy.fixed ? new AbortController() : undefined;
+      const lifetime = retire ? AbortSignal.any([this.lifetime.signal, retire.signal]) : this.lifetime.signal;
+      endpoint = transport(address, lifetime, failed => {
+        if (this.active !== endpoint) return;
+        if (!failed) { this.until = 0; return; }
+        this.active = undefined;
+        this.failed = address.origin;
+        // Retire this generation only. Late failures must never evict a new
+        // connection to the same origin or leave a silent socket attached.
+        if (retire) {
+          this.endpoints.delete(address.origin);
+          retire.abort();
+        }
+      }, retire?.signal);
       this.endpoints.set(address.origin, endpoint);
     }
     return endpoint;
@@ -168,16 +182,21 @@ export class Routes {
     return { endpoint, binding };
   }
   private async recover(policy: Policy) {
-    for (const address of policy.addresses) {
+    // Renew the working address in place. A failed path is a last resort,
+    // even when it happens to be the original configured address.
+    const priority = ({ origin }: Address) => origin === this.active?.origin ? -1 : origin === this.failed ? 1 : 0;
+    for (const address of [...policy.addresses].sort((a, b) => priority(a) - priority(b))) {
       if (policy.fixed && address.origin !== policy.fixed) continue;
       try {
         const { endpoint } = await this.probe(address);
+        endpoint.retired?.throwIfAborted();
         this.active = endpoint;
         this.until = Date.now() + 60000;
         return endpoint;
       } catch (error) {
         this.lifetime.signal.throwIfAborted();
         if (error instanceof Rejected || policy.fixed) throw error;
+        if (this.active?.origin === address.origin) this.active.unreachable?.();
       }
     }
     throw Error('No verified address is available.');

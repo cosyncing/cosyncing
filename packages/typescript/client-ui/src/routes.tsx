@@ -17,7 +17,7 @@ export function Addresses({ account, edit, back, close }: {
     try {
       update(await edit(account.id, input));
       form?.reset();
-    } catch (e) { fail(errorText(e).replace(/^Error invoking remote method '[^']+': Error: /, '')); }
+    } catch (e) { fail(errorText(e)); }
     finally { pending(false); }
   }
   useEffect(() => { void change({ action: 'list' }); }, [account.id]);

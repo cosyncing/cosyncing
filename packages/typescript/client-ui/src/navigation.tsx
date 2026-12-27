@@ -50,7 +50,8 @@ export function ShortcutHelp({ desktop }: { desktop: boolean }) {
       ['Text size and reset', 'Ctrl + / − / 0'], ['Zoom', 'Ctrl + wheel'],
     ]],
     ['Conversation', [
-      ['Send a prompt', 'Ctrl Enter'], ['New line', 'Shift Enter'], ['Choose an option', '1…9'], ['Send answers', 'Enter'],
+      ['Send a prompt', desktop ? 'Ctrl Enter' : 'Enter'], ['New line', desktop ? 'Enter' : 'Shift Enter'],
+      ['Choose an option', '1…9'], ['Send answers', 'Enter'],
     ]],
     ['Transfers', [
       ['Select all', 'Ctrl A'], ['Invert selection', 'Ctrl I'], ['Cancel selection', 'Delete'], ['Clear search or selection', 'Esc'],

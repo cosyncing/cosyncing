@@ -235,6 +235,13 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     return () => { conversation.close(); stopReading(); };
   }, [conversation, authorized]);
   useEffect(() => {
+    if (!active || !authorized || page || !state.session?.restoreDrive) return;
+    const restore = () => { if (!document.hidden) conversation.restoreOfferedDrive(); };
+    restore();
+    document.addEventListener('visibilitychange', restore);
+    return () => document.removeEventListener('visibilitychange', restore);
+  }, [conversation, authorized, active, page, state.session, state.compatible]);
+  useEffect(() => {
     if (!active || !state.rows.length) return;
     cache.current.delete(active);
     const searchable = state.rows.filter(({ message: m }) => m.type === 'user-message' || m.type === 'model-output');
@@ -590,8 +597,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         <Playback/>
         <Transcript key={active} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote}
           mode={filters[active] ?? (hideTools ? 'concise' : 'full')}/>
-        {authorized && !state.occupied && state.status !== 'Connecting' &&
-          <Composer key={'composer' + active} dictate={host.dictate} account={id} state={state} conversation={conversation} client={client} quoted={quoted}/>}
+        {authorized && !state.occupied && (state.attached || state.status !== 'Connecting') &&
+          <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation} client={client} quoted={quoted}/>}
         </section>
         {side && <><Splitter value={layout.width} set={width => set({ width })}/>
           <Panel title={t(side)} close={() => set({ side: undefined })}>

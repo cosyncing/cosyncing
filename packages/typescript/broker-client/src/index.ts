@@ -129,6 +129,9 @@ export interface Endpoint {
   fetch(path: string, init: RequestInit): Promise<Response>;
   socket(path: string): WebSocket;
   disconnected?(): void;
+  // Automatic routes can retire a failed transport, including its sockets.
+  retired?: AbortSignal;
+  unreachable?(): void;
 }
 export function credentialHeaders(profile: Profile, profileId?: string) {
   const headers: Record<string, string> = profile.token ?
@@ -152,10 +155,36 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
   const downloads = new Map<string, { abort: AbortController; received: number; total: number }>();
   async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false, transfer?: string, name?: string,
     selected?: Endpoint) {
+    const destination = selected ?? await endpoint();
+    const poll = method === 'GET' && (path.startsWith('/api/sessions?') ||
+      path.startsWith('/api/attention-events?') || path === '/api/broker/health');
+    async function attempt(target: Endpoint) {
+      const fast = target.retired && (poll || path === '/api/ws-auth-tickets');
+      const timeout = AbortSignal.timeout(fast ? 5000 : path === '/api/broker/updates/jobs' ? 600000 :
+        files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000);
+      try {
+        return await fetchOnce(target, timeout, path, method, body, binary, transfer, name);
+      } catch (error) {
+        // The timeout can also fire after headers while consuming the body.
+        if (timeout.aborted) target.unreachable?.();
+        throw error;
+      }
+    }
+    try {
+      return await attempt(destination);
+    } catch (error) {
+      // Retry only discovery reads, once, through a freshly verified route.
+      // Tickets, user actions and transfers may already have taken effect.
+      if (poll && !selected && destination.retired?.aborted) {
+        return attempt(await endpoint());
+      }
+      throw error;
+    }
+  }
+  async function fetchOnce(destination: Endpoint, timeout: AbortSignal, path: string, method: string,
+    body: unknown, binary: boolean, transfer?: string, name?: string) {
     const active = transfer && downloads.get(transfer);
-    const timeout = AbortSignal.timeout(path === '/api/broker/updates/jobs' ? 600000 :
-      files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000);
-    const response = await (selected ?? await endpoint()).fetch(path, {
+    const response = await destination.fetch(path, {
       method, redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -300,7 +329,19 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       const path = pathOf(ref) + '/stream';
       let socket: WebSocket | undefined;
       let stopped = false;
-      function close() { stopped = true; socket?.close(); }
+      let retired: AbortSignal | undefined;
+      let connecting: ReturnType<typeof setTimeout> | undefined;
+      function close() {
+        stopped = true;
+        clearTimeout(connecting);
+        retired?.removeEventListener('abort', disconnect);
+        socket?.close();
+      }
+      function disconnect() {
+        if (stopped) return;
+        close();
+        receive({ kind: 'disconnected' });
+      }
       async function open() {
         const params: Record<string, string> = {
           clientVersion: 'desktop-preview', contractRevision: revision, initialHistory: '100', artifactMode: 'reference',
@@ -325,11 +366,15 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
         if (stopped) return;
         const ws = selected.socket(path + '?' + query);
         socket = ws;
+        retired = selected.retired;
+        retired?.addEventListener('abort', disconnect, { once: true });
+        connecting = setTimeout(() => { selected.unreachable?.(); disconnect(); }, 10000);
         ws.onclose = () => {
-          if (!stopped) { selected.disconnected?.(); receive({ kind: 'disconnected' }); }
+          if (!stopped) { selected.disconnected?.(); disconnect(); }
         };
         ws.onmessage = ({ data }) => {
           if (stopped) return;
+          clearTimeout(connecting);
           let frame: Frame;
           try {
             frame = JSON.parse(data);

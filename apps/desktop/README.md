@@ -39,11 +39,16 @@ address. Only use proxies you trust. Proxy credentials require HTTPS or a
 local proxy and share the profile's OS storage policy.
 
 Choose **Use only this address** or **Automatic recovery**. Automatic mode
-checks the original address first and then the others in order on recovery.
+starts with the original address and rechecks the working address first.
+If it stops responding, the app tries the other addresses before returning to it.
 The host verifies the signed identity before presenting the credential. It
 checks HTTP and WebSocket access for the same account. Identity mismatches
 and denied access stop recovery. Changes reconnect open sessions. Check the
 history before retrying an interrupted action. The app never resends it.
+
+Open sessions keep retrying with up to 30 seconds between attempts. You can
+keep drafting while offline. Press **Ctrl+Enter** (**⌘+Enter** on macOS) to
+send once Drive is available again. **Enter** inserts a new line.
 
 After closing Flutter, choose **Settings → Import Flutter appearance** and
 select its standalone SQLite database (up to 64 MiB). The preview reads a

@@ -11,6 +11,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Fixed
+
+- The desktop preview switches away from silent addresses in automatic mode
+  and keeps the working address on recheck. Open sessions keep reconnecting,
+  preserve draft settings and focus, and resume Drive when the broker offers
+  it. Enter adds a line on desktop. Use Ctrl+Enter or ⌘+Enter to send.
+
 ## 0.16.2 — 2026-12-27
 
 Version 0.16.1 was tagged but not released. Its changes are in this version.
