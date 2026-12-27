@@ -45,6 +45,7 @@ import {
   CLIENT_MINIMUM_BROKER_CONTRACT_REVISION,
 } from '../../../../packages/typescript/protocol/src/index.ts';
 import { IN_APP_UPDATE_SAVED_DATA_VERSION } from '../../../../packages/typescript/broker/src/updates/desktop-updater-support.ts';
+import { isSupportedReleaseUpdater } from '../../../../packages/typescript/broker/src/updates/updater-metadata.ts';
 import { SETUP_STATE_SCHEMA_VERSION } from '../../../../packages/typescript/broker/src/installation/setup-state.ts';
 import {
   insideSupervisedProcessGroup,
@@ -598,8 +599,10 @@ try {
   const standaloneManifest = JSON.parse(readFileSync(join(standaloneDirectory, 'release-manifest.json'), 'utf8')) as
     { updater: { safeDowngrade?: boolean };
       standaloneUpdater?: { schemaVersion: number; hosts: Record<string, { capabilities: string[] }> } };
+  const assembledUpdater = assembled.manifest.updater;
   check('a failed in-app update may reopen the previous app only while the saved data is unchanged',
-    assembled.manifest.updater?.safeDowngrade
+    assembledUpdater !== undefined && isSupportedReleaseUpdater(assembledUpdater)
+      && assembledUpdater.safeDowngrade
         === (clientSavedDataVersion() === IN_APP_UPDATE_SAVED_DATA_VERSION ? true : undefined)
       && !('safeDowngrade' in standaloneManifest.updater));
   check('a qualified standalone host is signed at top level and the deployed reader still verifies it',
