@@ -24,6 +24,16 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   session windows. Desktop downloads and the browser app served by
   installed brokers still use Flutter.
 
+### Fixed
+
+- Messages Claude Code queues for itself, such as the one that continues a task
+  after a usage limit resets or a scheduled wakeup, no longer stay at the end of
+  the conversation marked Queued. They settle where Claude took them and start
+  their own run.
+- With "Show background sessions" off, a Codex Guardian review or other
+  subagent no longer appears in the session list when its parent session is
+  older than the list's time range. Search still finds it.
+
 ## 0.16.0 — 2026-12-27
 
 ### Added

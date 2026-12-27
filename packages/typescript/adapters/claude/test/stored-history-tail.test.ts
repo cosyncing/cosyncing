@@ -112,6 +112,25 @@ test('stored terminal queue is transient and delivery follows the intervening wo
     const prompts = reopened.rows.filter((m) => m.type === 'user-message');
     assert.deepEqual(prompts.slice(-2).map((m) => [m.text, Boolean(m.queued)]), [['draft', true], ['next turn', false]]);
     assert.equal(reopened.stable, reopened.rows.length);
+    // Claude queues prompts of its own and delivers them as meta rows (2.1.291 to 2.1.358). They
+    // settle and open a run like a typed prompt; a meta row nothing queued stays hidden.
+    const resume = 'Your claude.ai usage limit has reset. Continue the task.';
+    append({ type: 'queue-operation', operation: 'enqueue', content: resume, timestamp: '2026-10-10T11:00:00Z' });
+    const held = (await read()).rows.at(-1);
+    assert(held?.type === 'user-message' && held.queued);
+    append({ type: 'queue-operation', operation: 'dequeue', timestamp: '2026-10-10T11:00:00Z' });
+    append({ type: 'user', uuid: 'auto', isMeta: true, origin: { kind: 'auto-continuation' }, turnOrigin: 'auto_continuation',
+      timestamp: '2026-10-10T11:00:01Z', message: { role: 'user', content: resume } });
+    append({ type: 'user', uuid: 'note', isMeta: true, turnCompanion: true, message: { role: 'user', content: 'Earlier notes no longer apply.' } });
+    await read();
+    await connection.close();
+    connection = open();
+    const resumed = await read();
+    const own = resumed.rows.filter((m) => m.type === 'user-message' && m.key === held.key);
+    assert.deepEqual(own.map((m) => m.type === 'user-message' && [m.text, m.turnId, Boolean(m.queued)]), [[resume, 'auto', false]]);
+    assert(!resumed.rows.some((m) => m.type === 'user-message' && m.text.startsWith('Earlier notes')));
+    assert(resumed.rows.some((m) => m.type === 'run-summary' && m.turnId === 'auto' && m.status === 'running'));
+    assert.equal(resumed.stable, resumed.rows.length);
   } finally {
     await connection.close();
     if (previousHome === undefined) delete process.env.COSYNCING_HOME;

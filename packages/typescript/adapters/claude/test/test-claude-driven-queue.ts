@@ -211,6 +211,28 @@ async function main(): Promise<void> {
     await h.conn.close();
   }
 
+  // A scheduled wakeup is queued by the CLI itself and delivered as a meta row. It settles its own
+  // row, never an app send with the same words, and is not another writer's prompt.
+  {
+    const h = newConn();
+    await h.conn.sendPrompt({ text: 'build' });
+    h.append(userLine('open', 'build', nowIso()));
+    h.drain();
+    await h.conn.sendPrompt({ text: 'check CI' });
+    const sent = h.um().at(-1);
+    h.append({ type: 'queue-operation', operation: 'enqueue', timestamp: nowIso(), content: 'check CI' });
+    h.drain();
+    const waiting = h.um().at(-1);
+    h.append({ ...userLine('wake', 'check CI', nowIso()), isMeta: true, turnOrigin: 'scheduled' });
+    h.drain();
+    const woke = h.um().at(-1);
+    check('a scheduled wakeup settles its own queued row and leaves Drive in place',
+      waiting?.queued === true && waiting.key !== sent?.key && woke?.key === waiting.key && !woke?.queued
+        && woke?.turnId === 'wake' && (h.conn as any).demoted === false
+        && (h.conn as any).pendingDriven.some((p: any) => p.key === sent?.key), JSON.stringify(h.um()));
+    await h.conn.close();
+  }
+
   // Both the echo poll and the disk reader can encounter the delivery first.
   // A fresh cache has neither the app key nor the original in-memory queue.
   for (const echoFirst of [true, false]) {

@@ -191,14 +191,8 @@ final class CachedRosterProjection {
     // Origin visibility is the user's setting, and it applies to every cached
     // row including an orphan.
     //
-    // The authoritative projection deliberately surfaces an orphaned child
-    // regardless of the preference, because there it would otherwise be
-    // unreachable — no parent to reveal it, and a search can still find it.
-    // Neither justification holds here: this pane has no search, and the
-    // retention pass now keeps a child and its available parent as a pair, so
-    // an orphan means the parent genuinely is not in the roster. Overriding
-    // "hide background sessions" for that case would show the user rows they
-    // asked not to see, in the one view that cannot be filtered back.
+    // The authoritative projection follows the same rule, except that a search
+    // there still finds an orphaned child. This pane has no search.
     // Keep hidden ancestors in the tree until emission: removing them during
     // indexing would turn a not-yet-updated cached child into a visible orphan.
     bool visible(String key) =>

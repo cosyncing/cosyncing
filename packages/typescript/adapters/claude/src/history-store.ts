@@ -80,9 +80,10 @@ export class ClaudeHistoryStore {
     // them holds no rounds for resumes it already passed, and the append path never re-reads them.
     // 6: `peerNames` gained sessions, and a sent message's row its recipient and display class.
     // 7: enqueues are overlays, and absorbed deliveries retain the original run.
-    if (this.get('schema') !== 7) {
+    // 8: a prompt Claude queued for itself settles on its meta row; older indexes hold it waiting.
+    if (this.get('schema') !== 8) {
       this.db.exec('DELETE FROM meta; DROP TABLE state; CREATE TABLE state (space TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(space,key)); DELETE FROM messages; DELETE FROM dependencies;');
-      this.set('schema', 7);
+      this.set('schema', 8);
     }
   }
 

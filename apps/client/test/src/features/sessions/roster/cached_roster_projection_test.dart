@@ -162,11 +162,8 @@ void main() {
     });
 
     test('an orphan child obeys the background-session preference', () {
-      // The authoritative pane surfaces an orphan regardless of the preference,
-      // because a search can still reach it there. This pane has no search and
-      // the retention pass keeps parent/child as a pair, so an orphan means the
-      // parent genuinely is not in the roster — and the user's "hide background
-      // sessions" must win in the one view that cannot be filtered back.
+      // The authoritative pane follows the same rule, so a row never appears
+      // here and then vanishes when the live roster replaces it.
       final rows = [
         identity(
           id: 'child',
