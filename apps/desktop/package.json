@@ -8,7 +8,8 @@
     "@cosyncing/client-core": "workspace:*",
     "@cosyncing/client-ui": "workspace:*",
     "@cosyncing/crypto": "workspace:*",
-    "@cosyncing/protocol": "workspace:*"
+    "@cosyncing/protocol": "workspace:*",
+    "undici": "7.30.5"
   },
   "main": "dist/main.cjs",
   "devDependencies": {

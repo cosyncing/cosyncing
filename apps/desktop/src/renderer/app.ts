@@ -8,6 +8,9 @@ const api = (window as unknown as { workspace: Omit<Host, 'client'> & {
 } }).workspace;
 mount({
   openHtml: api.openHtml,
+  routes: api.routes,
+  importAppearance: api.importAppearance, dictate: api.dictate,
+  speechAvailable: api.speechAvailable,
   desktop: true, list: api.list, add: api.add, remove: api.remove, detach: api.detach, placement: api.placement, notify: api.notify,
   client: id => ({
     request: ((operation, input) => api.request(id, operation, input)) as Api,

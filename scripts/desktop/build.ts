@@ -1,4 +1,6 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 const root = join(import.meta.dir, '../..');
@@ -15,6 +17,22 @@ const ids = [
   'sessionFind', 'serverScopeAll', 'transfersTitle', 'sessionDetailRenameTooltip', 'sessionTakeOver',
   'terminalOutput', 'activity', 'thinking', 'dismiss', 'stop', 'sessionRosterFilters', 'workspaceServerManage',
   'workspaceUndoCloseTabs', 'sessionHide', 'sessionUnhide', 'updatesTitle',
+  'exitPlan', 'currentGoal', 'newSessionLaunchOpeningLabel',
+  'attentionPageRecent', 'fileViewerModeRendered', 'fileViewerModeSource',
+  'connectionConnecting', 'sessionFindOlder', 'transferStatusQueued',
+  'sessionPermissionModeFallback', 'questionResolved', 'sessionComposerAgentModeGenericLabel',
+  'sessionComposerSendTooltip', 'sessionsEmptyAction', 'serverScopeCurrent',
+  'settingsShowBackgroundSessionsTitle', 'settingsBrokerHealthTitle', 'workspace',
+  'sessionStatusTooltip', 'fileViewerBrowseFiles', 'sessionRosterAllStatuses',
+  'sessionRosterStatusIdle', 'sessionActionsMenu', 'sessionExportTranscript',
+  'transferDirectionDownload', 'fileViewerOpenInBrowser', 'usageByAgent',
+  'workspaceRunning', 'settingsQuotaWarningsTitle', 'done',
+  'scheduleRepeatOnce', 'scheduleRepeatDaily', 'scheduleRepeatWeekdays',
+  'scheduleRepeatCron', 'scheduleSendAtLabel', 'sessionHistoryPromptRetry',
+  'scheduleMessageEditTitle', 'overviewQuotaAllCompact', 'updatesSelectAll',
+  'liveStateClearFinished', 'settingsAndroidAppUpdateCheckAction', 'updatesHistory',
+  'routesAutomatic', 'readAloud', 'resume',
+  'fileMediaPause',
 ];
 const catalogs: Record<string, Record<string, string>> = {};
 for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {
@@ -26,7 +44,7 @@ for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {
 async function bundle(entry: string, dir: string, host = false) {
   const result = await Bun.build({
     entrypoints: [join(root, entry)], outdir: dir, target: host ? 'node' : 'browser',
-    format: host ? 'cjs' : 'iife', external: host ? ['electron'] : [],
+    format: host ? 'cjs' : 'iife', external: host ? ['electron', 'undici'] : [],
     ...(host ? {} : { banner: '(() => {', footer: '})();' }),
     naming: host ? '[name].cjs' : 'app.js', minify: !host,
     define: { 'process.env.NODE_ENV': '"production"', WORKSPACE_CATALOGS: JSON.stringify(catalogs) },
@@ -63,3 +81,21 @@ for (const [dir, entry] of [
 }
 await bundle('apps/desktop/src/main/main.ts', output, true);
 await bundle('apps/desktop/src/preload/preload.ts', output, true);
+
+if (process.platform === 'win32') {
+  // Compile with the Windows .NET Framework toolchain. Use a reference
+  // assembly when present and the system installation on runtime-only PCs.
+  const windows = process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows';
+  const framework = join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
+  const shared = join(windows, 'Microsoft.NET', 'assembly', 'GAC_MSIL', 'System.Speech');
+  const reference = join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+    'Reference Assemblies', 'Microsoft', 'Framework', '.NETFramework', 'v4.8', 'System.Speech.dll');
+  const libraries = [reference, join(framework, 'WPF', 'System.Speech.dll'),
+    ...(await readdir(shared).catch(() => [])).filter(folder => folder.startsWith('v4.0_'))
+      .map(folder => join(shared, folder, 'System.Speech.dll'))];
+  const speech = libraries.find(path => existsSync(path));
+  if (!speech) throw Error('Install the .NET Framework 4.8 Developer Pack for desktop speech support.');
+  execFileSync(join(framework, 'csc.exe'), ['/nologo', '/target:exe', '/platform:x64', '/optimize+',
+    '/reference:' + speech, '/out:' + join(output, 'Speech.exe'), join(root, 'apps/desktop/src/windows/Speech.cs')],
+    { windowsHide: true, stdio: 'inherit' });
+}

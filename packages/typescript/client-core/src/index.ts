@@ -5,7 +5,20 @@ import { newId } from '@cosyncing/broker-client';
 export type Account = { origin: string; id: string };
 export type Bounds = { x: number; y: number; width: number; height: number };
 export type Alert = { id: string; tag: string; title: string; body: string; silent: boolean };
+export type RouteEdit =
+  | { action: 'list' | 'verify' | 'automatic' }
+  | { action: 'select' | 'remove'; origin: string }
+  | { action: 'add'; origin: string; key: string; proxy?: string; username?: string; password?: string };
+export type RouteStatus = {
+  origins: { origin: string; proxy?: string; ms?: number }[];
+  key?: string; active?: string; fixed?: string;
+};
+export type Appearance = { theme: string; language: string; scale: number; compact: boolean };
 export interface Host {
+  routes?(id: string, edit: RouteEdit): Promise<RouteStatus>;
+  importAppearance?(): Promise<Partial<Appearance> | undefined>;
+  speechAvailable?(language: string): Promise<boolean>;
+  dictate?(language: string, level: (value: number) => void): { result: Promise<string>; cancel(): void };
   desktop: boolean;
   notify(alert: Alert, clicked: () => void): void;
   placement?(rect?: Bounds): Promise<Bounds>;
@@ -24,7 +37,7 @@ export { newId };
 export type Row = { key: string; message: AgentMessage; bytes: number };
 export type Snapshot = {
   rows: Row[]; older?: string; newer?: string; paging?: string;
-  total?: number;
+  total?: number; historyMs?: number;
   session?: Extract<Frame, { kind: 'session' }>; compatible: boolean;
   status: 'Connecting' | 'Online' | 'Offline' | 'Ended'; feedback?: string;
   options?: Extract<Frame, { kind: 'options' }>;
@@ -61,6 +74,7 @@ export class Conversation {
   private canPageForward = false;
   private requested?: { cursor: string; newer: boolean };
   private bytes = 0;
+  private openedAt = 0;
   constructor(private client: Client, readonly ref: Ref) {}
   snapshot = () => this.value;
   subscribe = (listener: () => void) => {
@@ -90,9 +104,10 @@ export class Conversation {
   }
   open(options: Attach = {}) {
     this.close();
+    this.openedAt = performance.now();
     const generation = this.generation;
     this.publish({ status: 'Connecting', compatible: false, session: undefined, feedback: undefined,
-      paging: undefined, commands: [], options: undefined });
+      paging: undefined, commands: [], options: undefined, historyMs: undefined });
     this.socket = this.client.attach(this.ref, options, event => {
       if (this.generation === generation) this.receive(event);
     });
@@ -149,6 +164,7 @@ export class Conversation {
         break;
       case 'history':
         this.canPageForward = !!event.newerHistory && !!event.endCursor;
+        if (this.value.historyMs === undefined) this.publish({ historyMs: Math.round(performance.now() - this.openedAt) });
         this.publish({ older: event.olderCursor, newer: undefined, paging: undefined, interrupted: !!event.gap,
           feedback: event.gap?.message, total: event.truncated?.total });
         this.project(event.messages, event.reset === false ? 'append' : 'reset');

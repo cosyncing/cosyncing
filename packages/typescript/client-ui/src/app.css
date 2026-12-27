@@ -166,6 +166,10 @@ dialog header {margin-bottom:10px}
 .choices small {max-width:40%}
 .form {display:grid;gap:14px;margin:18px 0;max-width:100%;grid-template-columns:minmax(0,1fr)}
 .form label {font-size:.89rem}
+.routes {overflow-wrap:anywhere}
+.routes .bar {flex-wrap:wrap}
+.routes .form {margin:0;border-top:1px solid var(--line);padding-top:16px}
+.routes details label {display:block;margin-top:8px}
 .form input:not([type=checkbox]),.form select,.form textarea,.decision input:not([type=checkbox],[type=radio]) {display:block;width:100%;margin-top:5px;border:1px solid var(--line);border-radius:7px;padding:9px;background:var(--nav)}
 .empty {display:flex;align-items:center;justify-content:center;gap:10px;color:var(--muted);padding:30px}
 [role=alert],.toast,[role=status]:not(.empty) {padding:8px 15px;background:var(--nav);font-size:.88rem}

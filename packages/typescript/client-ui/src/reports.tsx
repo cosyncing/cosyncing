@@ -1,4 +1,4 @@
-import { t } from './i18n';
+import { formatMessage, t } from './i18n';
 import { useState } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
 import type { Client, Report, Totals } from '@cosyncing/broker-client';
@@ -38,30 +38,30 @@ function Breakdown({ report, range }: { report: Report; range: string }) {
   const [cost, include] = useState(false);
   const [group, choose] = useState('day');
   const [metric, measure] = useState<keyof Totals>('tokens');
-  if (!report.totals) return <p>Totals unavailable for this period.</p>;
+  if (!report.totals) return <p>{t('Totals unavailable for this period.')}</p>;
   const rows = group === 'hour' ? report.hourly?.buckets.map(x => ({ ...x, label: String(x.hour).padStart(2, '0') + ':00' })) :
     group === 'tool' ? report.tools : report.daily?.map(x => ({ ...x, label: x.date }));
   const max = Math.max(1, ...(rows?.map(x => x[metric]) ?? []));
   return <>
     <div className="metrics">{(['tokens', 'requests', 'cost'] as const).map(m => <button key={m} aria-pressed={metric === m}
       onClick={() => measure(m)}><b>{m === 'cost' ? money(report.totals[m]) : number(report.totals[m])}</b>
-      {m === 'cost' ? 'Estimated cost' : m}<small>{delta(report.comparison?.[(m + 'Pct') as keyof NonNullable<Report['comparison']>])}</small>
+      {m === 'cost' ? t('Estimated cost') : t(m)}<small>{delta(report.comparison?.[(m + 'Pct') as keyof NonNullable<Report['comparison']>])}</small>
     </button>)}</div>
-    <div className="bar"><select aria-label="View by" value={group} onChange={e => choose(e.target.value)}>
-      <option value="day">By day</option><option value="hour">By hour</option><option value="tool">By agent</option>
+    <div className="bar"><select aria-label={t('View by')} value={group} onChange={e => choose(e.target.value)}>
+      <option value="day">{t('By day')}</option><option value="hour">{t('By hour')}</option><option value="tool">{t('By agent')}</option>
     </select><small>{report.timezone} {report.activeTime && ' · ' + (report.activeTime.activeMs / 3600000).toFixed(1) + ' active hours'}</small></div>
     <div className="bars">{rows?.map(row => <div key={row.label}><span>{row.label}</span>
       <meter min={0} max={max} value={row[metric]}/><span>{metric === 'cost' ? money(row[metric]) : number(row[metric])}</span></div>)}</div>
-    {!!report.sourceErrors?.length && <p role="alert">Some sources could not be included.</p>}
-    <div className="bar"><button onClick={() => png(report, cost, range)}><Download/>Save PNG</button>
-      <label><input type="checkbox" checked={cost} onChange={e => include(e.target.checked)}/>Include cost in image</label></div>
+    {!!report.sourceErrors?.length && <p role="alert">{t('Some sources could not be included.')}</p>}
+    <div className="bar"><button onClick={() => png(report, cost, range)}><Download/>{t('Save PNG')}</button>
+      <label><input type="checkbox" checked={cost} onChange={e => include(e.target.checked)}/>{t('Include cost in image')}</label></div>
   </>;
 }
 function ServerReport({ client, from, to }: { client: Client; from: string; to: string }) {
   return <Resource query={() => client.request('usage', { from, to })}>{(result, retry) => <>
     <div className="bar"><small>{result.servedFromCache ? 'Cached ' : 'Updated '}{new Date(result.cachedAt).toLocaleString()}</small>
-      <button onClick={retry} title="Refresh report"><RefreshCw/></button>
-      {result.recapUrl && /^https?:\/\//i.test(result.recapUrl) && <a target="_blank" rel="noopener noreferrer" href={result.recapUrl}>Tokdash recap</a>}</div>
+      <button onClick={retry} title={t('Refresh report')}><RefreshCw/></button>
+      {result.recapUrl && /^https?:\/\//i.test(result.recapUrl) && <a target="_blank" rel="noopener noreferrer" href={result.recapUrl}>{t('Tokdash recap')}</a>}</div>
     <Breakdown report={result.data} range={from + ' – ' + to}/>
   </>}</Resource>;
 }
@@ -75,15 +75,15 @@ export function Usage({ host, accounts, account }: { host: Host; accounts: Accou
       const f = new FormData(e.currentTarget);
       set({ from: String(f.get('from')), to: String(f.get('to')) });
     }}>
-      <input type="date" name="from" aria-label="Start date" required defaultValue={range.from}/>
-      <input type="date" name="to" aria-label="End date" required defaultValue={range.to}/>
-      <button className="primary">Apply</button>
+      <input type="date" name="from" aria-label={t('Start date')} required defaultValue={range.from}/>
+      <input type="date" name="to" aria-label={t('End date')} required defaultValue={range.to}/>
+      <button className="primary">{t('Apply')}</button>
       <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>{t('All servers')}</label>
     </form>
     {targets.map(a => <section key={a.id}><h3>{new URL(a.origin).host}</h3>
       <ServerReport key={range.from + range.to} client={host.client(a.id)} {...range}/>
-      <h3>Quota</h3><Resource query={() => host.client(a.id).request('quota', null)}>{({ data }) =>
-        !data.enabled ? <p>Quota monitoring is off.</p> : Object.entries(data.providers ?? {}).map(([name, p]) =>
+      <h3>{t('Quota')}</h3><Resource query={() => host.client(a.id).request('quota', null)}>{({ data }) =>
+        !data.enabled ? <p>{t('Quota monitoring is off.')}</p> : Object.entries(data.providers ?? {}).map(([name, p]) =>
           <section key={name}><strong>{name}</strong> · {p.status}
             {p.buckets?.map(b => <p key={b.bucket}>{b.bucket_label || b.bucket} · {b.remaining_percent ?? '—'}% remaining
               {b.resets_at && ' · ' + new Date(b.resets_at).toLocaleString()}</p>)}</section>)}</Resource>
@@ -97,29 +97,30 @@ export function RuntimeSettings({ client }: { client: Client }) {
     fail(''); setBusy(true);
     try { await action(); reload(); } catch (e) { fail(errorText(e)); } finally { setBusy(false); }
   }
-  return <><h3>Managed agents</h3>
+  return <><h3>{t('Managed agents')}</h3>
     {error && <p role="alert">{error}</p>}
     <Resource query={() => client.request('runtimes', null)}>{({ updates }, reload) => <>
       <button onClick={reload}><RefreshCw/>{t('Refresh')}</button>
       {updates.map(r => <section key={r.agent}><strong>{r.displayName}</strong> · {r.state}
-        <small> · {r.managed ? 'Broker managed' : 'External'}</small>
-        <p>Running {r.runningVersion || '—'} · Installed {r.installedVersion || '—'} · {r.blockers || 0} blockers</p>
+        <small> · {r.managed ? t('Broker managed') : t('External')}</small>
+        <p>{t('Running')} {r.runningVersion || '—'} · Installed {r.installedVersion || '—'} · {r.blockers || 0} blockers</p>
         {r.detail && <p>{r.detail}</p>}
         {r.blockerDetails?.map(b => <p key={b.id}>{b.id} · {b.status} {b.detail}</p>)}
         {r.managed && r.updateAvailable && <button disabled={busy} onClick={() => {
-          if (confirm((r.restartWarning || 'This may interrupt active sessions.') + ' Restart ' + r.displayName + '?')) {
+          if (confirm((r.restartWarning || t('This may interrupt active sessions.')) + ' ' +
+              formatMessage('Restart {agent}?', { agent: r.displayName }))) {
             void change(() => client.request('restart', r.agent), reload);
           }
-        }}>Restart agent</button>}
+        }}>{t('Restart agent')}</button>}
       </section>)}
     </>}</Resource>
     <Resource query={() => client.request('policy', null)}>{(data, reload) =>
-      <label>Codex automatic restart<select value={data.codexUpdatePolicy} disabled={busy} onChange={e => {
+      <label>{t('Codex automatic restart')}<select value={data.codexUpdatePolicy} disabled={busy} onChange={e => {
         const policy = e.target.value === 'when-idle' ? 'when-idle' : 'when-detached';
-        if (confirm('Changing this policy may restart the managed runtime. Continue?')) void change(() => client.request('policy', policy), reload);
-      }}><option value="when-detached">When detached</option><option value="when-idle">When idle</option></select></label>}</Resource>
+        if (confirm(t('Changing this policy may restart the managed runtime. Continue?'))) void change(() => client.request('policy', policy), reload);
+      }}><option value="when-detached">{t('When detached')}</option><option value="when-idle">{t('When idle')}</option></select></label>}</Resource>
     <Resource query={() => client.request('warnings', null)}>{(data, reload) => <label>
       <input type="checkbox" disabled={busy} checked={data.enabled} onChange={() =>
-        change(() => client.request('warnings', !data.enabled), reload)}/>Quota warnings</label>}</Resource>
+        change(() => client.request('warnings', !data.enabled), reload)}/>{t('Quota warnings')}</label>}</Resource>
   </>;
 }

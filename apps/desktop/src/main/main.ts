@@ -8,6 +8,10 @@ import { connect, originOf, type Client, type Profile, type Ref, type Stream, ty
 import { sessionKey, type Account, type Alert } from '@cosyncing/client-core';
 import { redeem } from './pairing';
 import { downloadsFor } from './downloads';
+import { Routes, type Access } from './routes';
+import { reviewAppearance } from './import';
+import { dictate, speechAvailable, stopCapture } from './speech';
+import type { RouteEdit } from '@cosyncing/client-core';
 
 const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
 app.setPath('userData', home);
@@ -18,6 +22,16 @@ const records = join(home, 'servers.json');
 type Saved = Account & { sealed?: string; peer?: boolean };
 const saved = new Map<string, Saved>();
 const clients = new Map<string, Client>();
+const routing = new Map<string, Routes>();
+function accountClient(access: Access, id: string) {
+  const identity = id.replace(/^temporary-/, '');
+  routing.set(id, new Routes(access, identity));
+  return connect(access, identity, downloadsFor(), () => {
+    const account = routing.get(id);
+    if (!account) throw Error('Profile closed.');
+    return account.current();
+  });
+}
 const windows = new Set<BrowserWindow>();
 const streams = new Map<number, { key: string; id: string; target: string; socket: Stream }>();
 const detached = new Map<string, BrowserWindow>();
@@ -44,6 +58,7 @@ function fit(bounds?: Rectangle) {
 }
 
 function disconnect(windowId: number) {
+  stopCapture(windowId);
   const entry = streams.get(windowId);
   streams.delete(windowId);
   entry?.socket.close();
@@ -90,14 +105,27 @@ async function restore() {
     try {
       if (record.sealed && !await vaultAvailable()) continue;
       const credentials = record.sealed ?
-        JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(record.sealed, 'base64'))).result) as Profile :
+        JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(record.sealed, 'base64'))).result) as Access :
         { origin: record.origin };
       if (credentials.origin !== record.origin) continue;
-      clients.set(record.id, connect(credentials, record.id, downloadsFor()));
+      clients.set(record.id, accountClient(credentials, record.id));
     } catch { /* Leave inaccessible credentials locked until the user signs in again. */ }
   }
 }
 const temporary = new Map<string, Account>();
+ipcMain.handle('import-appearance', event => {
+  verify(event);
+  return reviewAppearance(BrowserWindow.fromWebContents(event.sender)!);
+});
+ipcMain.handle('speech-available', (event, language: string) => {
+  verify(event);
+  return speechAvailable(language);
+});
+ipcMain.handle('dictate', (event, key: string, language: string) => {
+  verify(event);
+  return dictate(BrowserWindow.fromWebContents(event.sender)!, key, language);
+});
+ipcMain.handle('stop-dictation', (event, key: string) => stopCapture(verify(event), key));
 ipcMain.handle('profiles', event => {
   verify(event);
   return [...saved.values(), ...temporary.values()].map(({ origin, id }) => ({ origin, id }));
@@ -112,21 +140,41 @@ ipcMain.handle('add', async (event, profile: Profile, remember: boolean) => {
     { origin, peer: profile.peer === true, token: profile.token };
   const identity = randomUUID();
   const id = remember ? identity : 'temporary-' + identity;
-  const connection = connect(access, identity, downloadsFor());
-  await connection.request('roster', false);
+  await connect(access, identity).request('roster', false);
   if (remember) {
     const sealed = access.token ? (await safeStorage.encryptStringAsync(JSON.stringify(access))).toString('base64') : undefined;
     saved.set(id, { id, origin, sealed });
     try { await persist(); } catch (error) { saved.delete(id); throw error; }
   } else temporary.set(id, { id, origin });
-  clients.set(id, connection);
+  clients.set(id, accountClient(access, id));
   return { id, origin };
+});
+ipcMain.handle('routes', async (event, id: string, edit: RouteEdit) => {
+  verify(event);
+  const current = routing.get(id);
+  if (!current) throw Error('Reconnect to this server.');
+  return current.edit(edit, async (access, next) => {
+    const previous = saved.get(id);
+    if (previous) {
+      if (!await vaultAvailable()) throw Error('Unlock OS credential storage.');
+      const sealed = (await safeStorage.encryptStringAsync(JSON.stringify(access))).toString('base64');
+      if (saved.get(id) !== previous) throw Error('Profile changed.');
+      const record = { ...previous, sealed };
+      saved.set(id, record);
+      try { await persist(); }
+      catch (error) { if (saved.get(id) === record) saved.set(id, previous); throw error; }
+    }
+    if (routing.get(id) !== current) throw Error('Profile changed.');
+    routing.set(id, next);
+  });
 });
 ipcMain.handle('forget', async (event, id: string) => {
   verify(event);
   for (const [key, alert] of alerts) if (key.startsWith(id + ':')) { alert.close(); alerts.delete(key); }
   for (const [windowId, stream] of streams) if (stream.id === id) disconnect(windowId);
   clients.delete(id);
+  routing.get(id)?.destroy();
+  routing.delete(id);
   temporary.delete(id);
   saved.delete(id);
   await persist();
@@ -259,6 +307,7 @@ function createWindow(hash = '') {
     if (main && !same) disconnect(id);
   });
   window.webContents.on('render-process-gone', () => disconnect(id));
+  window.on('blur', () => stopCapture(id));
   window.on('moved', () => recordPosition(placement, window.getNormalBounds()));
   window.on('resized', () => recordPosition(placement, window.getNormalBounds()));
   window.on('close', () => recordPosition(placement, window.getNormalBounds()));

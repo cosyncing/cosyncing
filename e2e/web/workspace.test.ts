@@ -1,14 +1,20 @@
 import { test, expect } from 'bun:test';
 import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { REPO_ROOT, startBroker } from '../harness/index.ts';
+import { REPO_ROOT, eventually, startBroker } from '../harness/index.ts';
+import { codexAgent, codexUser, writeRollout } from '../harness/fakes/codex-rollout.ts';
+import { openCodeRows, startFakeOpenCode } from '../harness/fakes/opencode-server.ts';
 import { launchBrowser, newScenarioContext } from '../harness/browser.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 
 test('review a live change, chat, inspect an isolated document and return through local search', async () => {
-  const broker = await startBroker({ name: 'workspace-browser', env: {
-    COSYNCING_WEB_DIR: join(REPO_ROOT, 'apps/web/dist'), COSYNCING_FS_REMOTE_ENABLED: '1',
-  } });
+  let openCode!: ReturnType<typeof startFakeOpenCode>;
+  const broker = await startBroker({ name: 'workspace-browser', env: paths => {
+    writeRollout(paths.home, { rows: [codexUser('Review milestones'), codexAgent('Milestones are ready')] });
+    openCode = startFakeOpenCode(paths.root);
+    openCode.setRows([openCodeRows.user('msg_initial', 1, 'Check the release branch')]);
+    return { COSYNCING_WEB_DIR: join(REPO_ROOT, 'apps/web/dist'), COSYNCING_FS_REMOTE_ENABLED: '1', OPENCODE_URL: openCode.url };
+  } }).catch(error => { openCode?.stop(); throw error; });
   try {
     const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'notes', { title: 'Release notes',
       history: [{ t: 'user', text: 'Write the release notes', key: 'first' }] });
@@ -18,6 +24,8 @@ test('review a live change, chat, inspect an isolated document and return throug
       })) });
     await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
     await other.client.waitForSession(s => s.id === other.id && s.title === other.title);
+    await pi.client.waitForSession(s => s.tool === 'codex');
+    await pi.client.waitForSession(s => s.tool === 'opencode');
     writeFileSync(join(pi.cwd, 'report.html'),
       '<button onclick="this.textContent=typeof window.workspace">Check preview</button>');
     const browser = await launchBrowser();
@@ -25,7 +33,7 @@ test('review a live change, chat, inspect an isolated document and return throug
       const context = await newScenarioContext(browser, { viewport: { width: 1400, height: 900 } });
       const page = await context.newPage();
       page.setDefaultTimeout(12000);
-      page.on('pageerror', err => console.error(err.message));
+      page.on('pageerror', err => console.error((err.stack || err.message).slice(0, 900)));
       page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 320)); });
       page.on('response', r => { if (!r.ok()) console.error(r.status(), new URL(r.url()).pathname); });
       try {
@@ -92,6 +100,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         const [report] = await Promise.all([page.waitForEvent('download'), page.getByText('Export measurements').click()]);
         const fields = JSON.parse(readFileSync((await report.path())!, 'utf8'));
         expect(fields['Retained messages']).toBeGreaterThan(0);
+        expect(fields['Input samples']).toBeGreaterThan(0);
         expect(Object.values(fields).every(value => typeof value === 'number')).toBe(true);
         expect(JSON.stringify(fields)).not.toContain('Release notes');
         await page.getByTitle('Save layout').click();
@@ -145,13 +154,27 @@ test('review a live change, chat, inspect an isolated document and return throug
         const scheduled = (await other.client.get('/api/schedules')).body.schedules;
         expect(scheduled).toHaveLength(1);
         expect(scheduled[0]).toMatchObject({ state: 'paused', sessionId: other.id, text: 'Review again tomorrow' });
+        await roster.getByText('codex', { exact: true }).click();
+        await page.locator('.transcript').getByText('Milestones are ready', { exact: true }).waitFor();
+        await roster.getByText('opencode', { exact: true }).click();
+        await page.locator('.transcript').getByText('Check the release branch', { exact: true }).waitFor();
+        await editor.fill('Prepare a branch summary');
+        await page.getByRole('button', { name: 'Send prompt' }).click();
+        await eventually(() => openCode.prompts.length > 0, { what: 'OpenCode prompt' });
+        expect(openCode.prompts.map(item => item.text)).toEqual(['Prepare a branch summary']);
         await page.getByTitle('Settings', { exact: true }).click();
-        await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('zh');
-        await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+        for (const [locale, heading, voice] of [
+          ['zh', '设置', '语音'], ['ja', '設定', '音声'], ['ko', '설정', '음성'], ['es', 'Ajustes', 'Voz'], ['en', 'Settings', 'Voice'],
+        ] as const) {
+          await page.locator('.page select').first().selectOption(locale);
+          await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+          await page.getByRole('heading', { name: voice, exact: true }).waitFor();
+          await roster.getByText('Release notes', { exact: true }).waitFor();
+        }
       } catch (error) {
         console.error('Browser workspace', (await page.locator('body').innerText()).slice(0, 700));
         throw error;
       } finally { await context.close(); }
     } finally { await browser.close(); }
-  } finally { await broker.stop(); }
+  } finally { openCode.stop(); await broker.stop(); }
 });

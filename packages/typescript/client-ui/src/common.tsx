@@ -35,9 +35,9 @@ export function Dialog({ title, children, close }: { title: string; children: Re
   useEffect(() => { const dialog = ref.current!; dialog.showModal(); return () => dialog.close(); }, []);
   return <dialog ref={ref} aria-label={title} onCancel={close} onClick={e => {
     if (e.target === e.currentTarget) close();
-  }}><section><header><h2>{title}</h2><button aria-label="Close dialog" onClick={close}><X /></button></header>{children}</section></dialog>;
+  }}><section><header><h2>{title}</h2><button aria-label={t('Close dialog')} onClick={close}><X /></button></header>{children}</section></dialog>;
 }
-export function Busy() { return <div className="empty" role="status"><LoaderCircle className="spin"/>Loading…</div>; }
+export function Busy() { return <div className="empty" role="status"><LoaderCircle className="spin"/>{t('Loading…')}</div>; }
 export function Resource<T>({ query, children }: { query: () => Promise<T>; children: (value: T, reload: () => void) => ReactNode }) {
   const [result, set] = useState<{ value: T } | { error: string }>();
   const [epoch, setEpoch] = useState(0);
