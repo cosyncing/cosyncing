@@ -1,4 +1,4 @@
-import { t } from './i18n';
+import { formatMessage, t } from './i18n';
 import { memo, useEffect, useState, useMemo, useRef, type ReactNode } from 'react';
 import { ArrowLeft, ChevronRight, Download, FileText, Folder, SquareArrowOutUpRight, X } from 'lucide-react';
 import Markdown from 'react-markdown';
@@ -18,7 +18,7 @@ export function TerminalOutput({ rows }: { rows: Row[] }) {
   return <section><div className="bar">
     <button onClick={() => show(!all)}>{all ? t('Recent') : t('All loaded output')}</button>
     <button disabled={!text} onClick={() => navigator.clipboard.writeText(text).then(() => say('Copied'), () => say('Copy unavailable'))}>{t('Copy')}</button>
-    <small>{result}</small></div><pre>{text || 'No output'}</pre></section>;
+    <small>{result}</small></div><pre>{text || t('No output')}</pre></section>;
 }
 
 export function SessionActions({ client, session, conversation, opened, enabled }: {
@@ -34,16 +34,17 @@ export function SessionActions({ client, session, conversation, opened, enabled 
     try {
       if (action === 'export') {
         const { nonce, confirm: card } = await client.request('prepareExport', ref);
-        if (card.tool !== ref.tool || card.sessionId !== ref.id || !nonce) throw Error('Export confirmation mismatch.');
-        if (!confirm('Export ' + (card.sessionTitle || ref.id) + ' as ' + card.format + '?\n' +
-          card.redactionMode + ' · ' + card.tier + ' · ' + card.retentionMinutes + ' min retention · ' +
-          numberOfMiB(card.sizeCapBytes) + ' MiB maximum. Review the file for sensitive content before sharing.')) return;
+        if (card.tool !== ref.tool || card.sessionId !== ref.id || !nonce) throw Error(t('Export confirmation mismatch.'));
+        if (!confirm(formatMessage('Export {session} as {format}?', { session: card.sessionTitle || ref.id, format: card.format }) +
+          '\n' + card.redactionMode + ' · ' + card.tier + ' · ' +
+          formatMessage('{minutes} min retention · {size} MiB maximum. Review the file for sensitive content before sharing.',
+            { minutes: card.retentionMinutes, size: numberOfMiB(card.sizeCapBytes) }))) return;
         const { artifact } = await client.request('exportTranscript', { ...ref, nonce });
-        if (artifact.deliveryClass !== 'export-attachment' || !artifact.fetchUrl) throw Error('No export file returned.');
+        if (artifact.deliveryClass !== 'export-attachment' || !artifact.fetchUrl) throw Error(t('No export file returned.'));
         const bytes = await client.request('artifact', { ...ref, url: artifact.fetchUrl });
         download(new Blob([new Uint8Array(bytes)]), artifact.name);
       } else {
-        if (!confirm('Confirm ' + action + ' for ' + (session.title || session.id) + '?')) return;
+        if (!confirm(formatMessage('Confirm {action} for {session}?', { action, session: session.title || session.id }))) return;
         if (action === 'fork' || action === 'clone') {
           const result = await client.request(action, ref);
           if (result.session) opened(result.session);

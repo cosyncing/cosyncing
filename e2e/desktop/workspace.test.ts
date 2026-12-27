@@ -127,7 +127,9 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       expect(await first.evaluate(() => JSON.stringify(localStorage).includes('ignored-data'))).toBe(false);
       if (process.platform === 'win32') {
         await first.getByRole('button', { name: 'Check dictation language' }).click();
-        await first.getByText(/^Speech language (not )?installed\.$/).waitFor();
+        const discovery = first.locator('.page [role=status]').filter({ hasText: /speech/i });
+        await discovery.waitFor();
+        expect(await discovery.innerText()).toMatch(/^Speech language (not )?installed\.$/);
       }
       await first.getByRole('navigation').getByText('Review queue', { exact: true }).click();
       await first.getByText('Inspect the queue', { exact: true }).waitFor();
@@ -149,9 +151,9 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       expect(await first.evaluate(() => Reflect.get(globalThis, 'workspace').isolated)).toBe(true);
       await first.getByTitle('Browse files').click();
       await first.getByRole('button', { name: 'example.html' }).click();
-      const document = first.frameLocator('iframe[title="HTML preview"]').frameLocator('iframe');
-      await document.getByRole('button', { name: 'Inspect context' }).click();
-      await document.getByText('undefinedundefined', { exact: true }).waitFor();
+      const preview = first.frameLocator('iframe[title="HTML preview"]').frameLocator('iframe');
+      await preview.getByRole('button', { name: 'Inspect context' }).click();
+      await preview.getByText('undefinedundefined', { exact: true }).waitFor();
       await first.getByRole('button', { name: 'Source', exact: true }).click();
       await first.locator('.files pre').filter({ hasText: 'typeof window.workspace' }).waitFor();
       await first.getByRole('button', { name: 'Up one folder' }).click();

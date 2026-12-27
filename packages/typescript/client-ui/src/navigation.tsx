@@ -24,7 +24,7 @@ export function AllServers({ accounts, host, open }: {
           (!status || s.status === status) &&
           [s.title, s.id, s.tool, s.cwd, project(s)].some(term => term?.toLowerCase().includes(needle)));
         return <>
-          <div className="bar"><small>{results.length} / {sessions.length} {complete === false && ' · Incomplete list'}</small>
+          <div className="bar"><small>{results.length} / {sessions.length} {complete === false && ' · ' + t('Incomplete list')}</small>
             <button title={t('Refresh')} onClick={refresh}><RefreshCw/></button></div>
           {results.map(s => <button key={sessionKey(s)} className="overview-row"
             onClick={() => open({ account, key: sessionKey(s) })}>

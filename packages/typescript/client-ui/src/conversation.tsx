@@ -29,7 +29,7 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
       const choices = data.getAll('answer-' + i);
       return typed ? q.multiple ? [...choices, typed] : [typed] : choices;
     });
-    if (answers.some(a => !a.length)) { fail('Complete each answer before sending.'); return; }
+    if (answers.some(a => !a.length)) { fail(t('Complete each answer before sending.')); return; }
     void submit({ kind: 'answer', answers });
   }
   const disabled = !enabled || busy || message.readOnly || message.blocking === false ||
@@ -45,7 +45,7 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
         <button key={decision} disabled={disabled} className={decision === 'approve' ? 'primary' : undefined}
           onClick={() => submit({ kind: 'approve', decision })}>
           {decision === 'approve' ? <><Check/>{t('Approve once')}</> : decision === 'approve-session' ?
-            t('Allow for this session') : decision === 'reject' ? 'Reject' :
+            t('Allow for this session') : decision === 'reject' ? t('Reject') :
             decision === 'approve-rule' ? t('Allow by rule') : decision}</button>)}</div>
     </> : <form onSubmit={answer} onKeyDown={e => {
       if (e.nativeEvent.isComposing) return;
@@ -87,12 +87,12 @@ function PlanControls({ plan, conversation }: { plan: PlanSemantic; conversation
   const [result, say] = useState('');
   async function act(action: PlanAction) {
     if (busy || !plan.actions[action] || (action === 'edit' && !comment.trim())) return;
-    if (action !== 'edit' && !confirm(action === 'approve' ? 'Approve this plan and continue?' : 'Exit this plan?')) return;
+    if (action !== 'edit' && !confirm(action === 'approve' ? t('Approve this plan and continue?') : t('Exit this plan?'))) return;
     setBusy(true);
     try {
       await conversation.act({ kind: 'plan-action', action, planKey: plan.planKey, planRevision: plan.revision,
         ...(action === 'edit' && { text: comment.trim() }) });
-      say('Sent. Waiting for the agent to update this plan.');
+      say(t('Sent. Waiting for the agent to update this plan.'));
     } catch (e) { say(errorText(e)); setBusy(false); }
   }
   if (plan.state === 'completed' || plan.state === 'exited') return null;
@@ -253,7 +253,7 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
       follow.current = true;
       if (state.newer || state.interrupted) conversation.open();
       else list.scrollToIndex(rows.length - 1, { align: 'end' });
-    }}><small>{state.rows.length}{state.total ? ' / ' + state.total : ''} loaded</small><ArrowDown/>{t('Latest')}</button>}
+    }}><small>{state.rows.length}{state.total ? ' / ' + state.total : ''} {t('loaded')}</small><ArrowDown/>{t('Latest')}</button>}
   </div></>;
 }
 
@@ -351,8 +351,8 @@ export function Composer({ account, conversation, client, state, quoted, dictate
             const updateId = newId();
             pending.current.add(updateId);
             try { conversation.send({ kind: 'draft', text: '', baseRevision, updateId }); }
-            catch { fail('Sent. Check the remote draft before sending anything else.'); }
-          } else if (reply.draftCleared === false) fail('Sent. The remote draft is still present.');
+            catch { fail(t('Sent. Check the remote draft before sending anything else.')); }
+          } else if (reply.draftCleared === false) fail(t('Sent. The remote draft is still present.'));
         }
       }
       if (files.length) replace([]);
@@ -371,11 +371,11 @@ export function Composer({ account, conversation, client, state, quoted, dictate
   const models = state.options?.models ?? [];
   return <footer><section className="composer" onDragOver={e => e.preventDefault()}
     onDrop={e => { e.preventDefault(); if (!busy) attach(e.dataTransfer.files); }}>
-    {conflict && <div role="alert">Draft changed on another device.
+    {conflict && <div role="alert">{t('Draft changed on another device.')}
       <button onClick={() => { setConflict(false); edit(text); }}>{t('Keep mine')}</button>
       <button onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>{t('Use remote draft')}</button></div>}
     {error && <div role="alert">{error}<button onClick={() => fail('')}><X/></button></div>}
-    {progress && <small>{progress}<button onClick={() => upload.current?.abort(Error('Upload paused. Send to resume.'))}>{t('Pause upload')}</button></small>}
+    {progress && <small>{progress}<button onClick={() => upload.current?.abort(Error(t('Upload paused. Send to resume.')))}>{t('Pause upload')}</button></small>}
     {files.map(({ file, uploadId }, i) => <button key={i} disabled={busy} onClick={() => {
       replace(files.filter((_, n) => n !== i));
       if (uploadId) void client.request('discard', { ...conversation.ref, uploadId }).catch(e => fail(errorText(e)));

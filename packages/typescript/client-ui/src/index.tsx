@@ -67,7 +67,7 @@ function App({ host }: { host: Host }) {
       const stale = new Set(Object.keys(localStorage).map(key => /^cosy:(temporary-[a-f0-9-]+):/.exec(key)?.[1]));
       for (const id of stale) if (id && !accounts.some(account => account.id === id)) {
         void forgetFiles(id).then(() => forgetSettings(id), () => {
-          alert('Some temporary attachments could not be cleared. Check local storage.');
+          alert(t('Some temporary attachments could not be cleared. Check local storage.'));
         });
       }
     }, err => fail(errorText(err)));
@@ -86,7 +86,7 @@ function App({ host }: { host: Host }) {
     forgetSettings(id);
     await host.remove(id);
     list(await host.list());
-    if (await cleanup === false) alert('Server removed. Local attachment cleanup failed. Clear application storage before sharing this device.');
+    if (await cleanup === false) alert(t('Server removed. Local attachment cleanup failed. Clear application storage before sharing this device.'));
   }
   if (error) return <p role="alert">{error}</p>;
   if (!accounts) return <Busy/>;
@@ -196,7 +196,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       setLatency(performance.now() - start);
       authorize(true);
       setSessions(result.sessions);
-      fail(result.complete === false ? 'Some sessions are unavailable.' : '');
+      fail(result.complete === false ? t('Some sessions are unavailable.') : '');
       const attention = await client.request('attention', { clientId });
       if (!closing.current) setEvents(attention.events.filter(e => !e.dismissedAt).reverse());
     } catch (e) {
@@ -293,7 +293,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           alerts.requestsOnly && e.severity !== 'action-required') continue;
       sent.add(tag);
       host.notify({ id, tag, title: 'cosyncing', silent: !alerts.sound,
-        body: alerts.preview ? e.title + ' · ' + (e.sessionTitle ?? e.summary ?? '') : 'New activity in your workspace' }, () => {
+        body: alerts.preview ? e.title + ' · ' + (e.sessionTitle ?? e.summary ?? '') : t('New activity in your workspace') }, () => {
         if (!closing.current) clickEvent.current(e);
       });
       if (sent.size >= 3) break;
@@ -337,7 +337,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         if (!queue.some(t => t.key === sessionKey(s) && t.account.id === id)) queue.push({ account, key: sessionKey(s) });
       }
       if (!queue.length) {
-        fail(results.some(r => r.status === 'rejected') ? 'No pending decisions on reachable servers. Check server access.' : 'No pending decisions.');
+        fail(results.some(r => r.status === 'rejected') ? t('No pending decisions on reachable servers. Check server access.') : t('No pending decisions.'));
         return;
       }
       const i = queue.findIndex(t => t.key === active && t.account.id === id && (!jump || t.row === jump.key));
@@ -366,7 +366,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     ...[...grouped].map(([path, group]) => ({ label: project(group[0]!), hint: path, icon: <Folder/>, run: () => {
       search(path); fold([]); toggle(true); set({ collapsed: false });
     } })),
-    ...recent.map(f => ({ label: f.path, hint: 'Recent file', icon: <FilesIcon/>, run: () => { open(f.key); openFile(f.path); } })),
+    ...recent.map(f => ({ label: f.path, hint: t('Recent file'), icon: <FilesIcon/>, run: () => { open(f.key); openFile(f.path); } })),
   ];
   const commands: Action[] = pop !== 'Commands' ? [] : [
     { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl Alt N', run: () => modal('New') },
@@ -386,7 +386,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       { label: 'Focus composer', hint: 'Ctrl K', run: () => { visit(undefined); requestAnimationFrame(() => document.getElementById('prompt')?.focus()); } },
       { label: 'Hand back to terminal', disabled: actionsAllowed && session.control?.drive.state === 'driving' &&
         session.control.drive.handoffAvailable !== false ? undefined : 'Requires an active, supported Drive session',
-        run: () => { if (confirm('Hand control back to the terminal?')) void conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e))); } },
+        run: () => { if (confirm(t('Hand control back to the terminal?'))) void conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e))); } },
       { label: 'Rename session', run: () => modal('Rename') },
       { label: 'Schedule message', run: () => modal('Schedule') },
       { label: session.appHidden ? 'Unhide session' : 'Hide session', run: () => {
@@ -534,7 +534,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           <label><input type="checkbox" checked={alerts.enabled} onChange={async e => {
             const enabled = e.target.checked;
             if (enabled && !host.desktop && (!('Notification' in window) || await Notification.requestPermission() !== 'granted')) {
-              fail('Notification permission unavailable.'); return;
+              fail(t('Notification permission unavailable.')); return;
             }
             setAlerts({ ...alerts, enabled });
           }}/>{t('Notify while the workspace is in the background')}</label>
@@ -574,7 +574,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           {state.session?.restoreDrive && <button onClick={() => conversation.open({ mode: 'resume', reason: 'app-restore' })}>{t('Drive')}</button>}
           {state.compatible && !actionsAllowed && session?.control?.drive &&
             (session.control.drive.takeoverAvailable ?? session.control.drive.supported) &&
-            <button onClick={() => { if (confirm('Take over control of this session?')) conversation.open({
+            <button onClick={() => { if (confirm(t('Take over control of this session?'))) conversation.open({
               mode: session.control?.drive.takeoverMode === 'live' ? 'live' : 'resume', reason: 'takeover' }); }}>{t('Take over')}</button>}
           {state.status === 'Offline' && <button onClick={() => conversation.open()}>{t('Reconnect')}</button>}
           <button title={t('Find in session')} onClick={() => modal('Find')}><Search/></button>

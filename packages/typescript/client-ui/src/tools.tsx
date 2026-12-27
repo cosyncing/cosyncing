@@ -1,4 +1,4 @@
-import { t } from './i18n';
+import { formatMessage, t } from './i18n';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { ArrowUpRight, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
 import type { AttentionEventView, SessionInfo, ScheduleCreate, ScheduleRecord, ScheduleRetryPolicy, ModelOption } from '@cosyncing/protocol';
@@ -56,7 +56,7 @@ export function Devices({ client, origin }: { client: Client; origin: string }) 
     <Resource query={() => client.request('peers', null)}>{({ peers }, refresh) => <>
       {peers.map(p => <div key={p.peerId} className="bar"><span className="truncate">{p.label || p.peerId}</span>
         <small>{p.roles.join(', ')}</small><button onClick={() => {
-          if (!confirm('Revoke access for ' + (p.label || p.peerId) + '?')) return;
+          if (!confirm(formatMessage('Revoke access for {device}?', { device: p.label || p.peerId }))) return;
           void client.request('revoke', p.peerId).then(refresh, e => fail(errorText(e)));
         }}>{t('Revoke')}</button></div>)}
       <form className="bar" onSubmit={e => {
@@ -97,7 +97,7 @@ export function Palette({ actions, close, title, find, changed }: {
         }}/></div>
     <div className="choices">{filtered.map((a, i) => <button key={i} ref={i === active ? current : undefined}
       disabled={!!a.disabled} className={i === active ? 'selected' : ''} onClick={() => run(a)}>{a.icon}<span>{a.icon ? a.label : t(a.label)}</span>
-      <small>{a.disabled ?? a.hint}</small></button>)}
+      <small>{a.disabled ? t(a.disabled) : a.hint}</small></button>)}
       {!filtered.length && <p>{t('No matches in the available results.')}</p>}</div>
   </Dialog>;
 }
@@ -142,7 +142,9 @@ export function SearchHistory({ entries, go, close, more, clear }: {
           document.querySelectorAll('.choices button')[i]?.scrollIntoView({ block: 'nearest' });
         }
       }}/></div>
-    <p>{more ? t('Loaded prompts and replies') : t('Local history from {count} recently opened sessions on this server').replace('{count}', String(entries.length))} · {hits.length} matches</p>
+    <p>{more ? t('Loaded prompts and replies') :
+      formatMessage('Local history from {count} recently opened sessions on this server', { count: entries.length })} · {' '}
+      {formatMessage('{count} matches', { count: hits.length })}</p>
     {clear && <><details><summary>{t('Choose sessions')}</summary>
       {entries.map(([id, { title, rows }]) => <label key={id} style={{ display: 'block' }}>
         <input type="checkbox" checked={!excluded.includes(id)} onChange={e => {
@@ -218,7 +220,7 @@ export function Launch({ client, session, schedule, created, close }: {
             choose(undefined); select(data.agents.find(a => a.id === e.target.value));
           }}>
             <option value="">{t('Select an agent')}</option>{data.agents.map(a =>
-              <option key={a.id} value={a.id} disabled={!a.canCreateSession}>{a.displayName || a.id}{a.canCreateSession ? '' : ' · Unavailable'}</option>)}
+              <option key={a.id} value={a.id} disabled={!a.canCreateSession}>{a.displayName || a.id}{a.canCreateSession ? '' : ' · ' + t('Unavailable')}</option>)}
           </select></label>}</Resource>
         {selected?.canSelectModelAtCreation && <Resource key={'models' + selected.id} query={() => client.request('models', selected.id)}>
           {({ models }) => <label>{t('Model')}<select name="model" defaultValue="-1" onChange={e => choose(models[+e.target.value])}>
@@ -275,7 +277,8 @@ export function Schedules({ client, add }: { client: Client; add: () => void }) 
           {(['run-now', s.state === 'paused' ? 'resume' : 'pause', 'recover-quota', 'cancel'] as const).map(action =>
             (action === 'recover-quota' && s.lastFailureKind !== 'quota' || action === 'pause' && s.state !== 'scheduled') ? null :
             <button key={action} disabled={busy} onClick={() => {
-              if (action !== 'pause' && action !== 'resume' && !confirm('Confirm ' + action + '?')) return;
+              if (action !== 'pause' && action !== 'resume' &&
+                  !confirm(formatMessage('Confirm {action}?', { action: t(action.replace('-', ' ')) }))) return;
               void mutate(() => client.request('scheduleAction', { action, expectedRevision: s.revision, id: s.id }), reload);
             }}>{action === 'cancel' && !['scheduled', 'paused'].includes(s.state) ? t('Remove') : t(action.replace('-', ' '))}</button>)}
         </div></section>)}

@@ -1,4 +1,4 @@
-import { t } from './i18n';
+import { formatMessage, t } from './i18n';
 import { useState } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
 import type { Client, Report, Totals } from '@cosyncing/broker-client';
@@ -107,7 +107,8 @@ export function RuntimeSettings({ client }: { client: Client }) {
         {r.detail && <p>{r.detail}</p>}
         {r.blockerDetails?.map(b => <p key={b.id}>{b.id} · {b.status} {b.detail}</p>)}
         {r.managed && r.updateAvailable && <button disabled={busy} onClick={() => {
-          if (confirm((r.restartWarning || 'This may interrupt active sessions.') + ' Restart ' + r.displayName + '?')) {
+          if (confirm((r.restartWarning || t('This may interrupt active sessions.')) + ' ' +
+              formatMessage('Restart {agent}?', { agent: r.displayName }))) {
             void change(() => client.request('restart', r.agent), reload);
           }
         }}>{t('Restart agent')}</button>}
@@ -116,7 +117,7 @@ export function RuntimeSettings({ client }: { client: Client }) {
     <Resource query={() => client.request('policy', null)}>{(data, reload) =>
       <label>{t('Codex automatic restart')}<select value={data.codexUpdatePolicy} disabled={busy} onChange={e => {
         const policy = e.target.value === 'when-idle' ? 'when-idle' : 'when-detached';
-        if (confirm('Changing this policy may restart the managed runtime. Continue?')) void change(() => client.request('policy', policy), reload);
+        if (confirm(t('Changing this policy may restart the managed runtime. Continue?'))) void change(() => client.request('policy', policy), reload);
       }}><option value="when-detached">{t('When detached')}</option><option value="when-idle">{t('When idle')}</option></select></label>}</Resource>
     <Resource query={() => client.request('warnings', null)}>{(data, reload) => <label>
       <input type="checkbox" disabled={busy} checked={data.enabled} onChange={() =>

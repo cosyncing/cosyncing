@@ -1,4 +1,4 @@
-import { t } from './i18n';
+import { formatMessage, t } from './i18n';
 import { useState } from 'react';
 import { isUpdateJobTerminal, type UpdateAcknowledgement, type UpdateCheckResponse, type UpdateInventory,
   type UpdateJob, type UpdatePlan } from '@cosyncing/protocol';
@@ -18,7 +18,7 @@ function ServerUpdates({ account, host }: { account: Account; host: Host }) {
   const broker = inventory?.components.find(c => c.component === 'broker');
   const release = check?.components.find(c => c.component === 'broker')?.available;
   const hostName = new URL(account.origin).host;
-  const changed = 'The server or its update plan changed. Check for updates again.';
+  const changed = t('The server or its update plan changed. Check for updates again.');
   async function run(action: () => Promise<void>) {
     if (pending) return;
     busy(true); fail('');
@@ -68,8 +68,9 @@ function ServerUpdates({ account, host }: { account: Account; host: Host }) {
     if (!job) return;
     const api = host.client(account.id);
     if (action !== 'status' && !confirm(action === 'apply' ?
-        'Apply ' + job.releaseId + ' to ' + hostName + '? This can interrupt work and disconnect clients.' :
-        'Cancel the update on ' + hostName + '?')) return;
+        formatMessage('Apply {release} to {server}? This can interrupt work and disconnect clients.',
+          { release: job.releaseId, server: hostName }) :
+        formatMessage('Cancel the update on {server}?', { server: hostName }))) return;
     const result = action === 'status' ? await api.request('updateJob', job.jobId) :
       action === 'apply' ? await api.request('applyUpdate', { id: job.jobId, idempotencyKey: prepared.key }) :
         await api.request('cancelUpdate', job.jobId);
@@ -87,7 +88,7 @@ function ServerUpdates({ account, host }: { account: Account; host: Host }) {
     {pending && <p role="status">{t('Waiting for')} {hostName}…</p>}
     {broker && inventory && <>
       <p>{t('Running')} {broker.running.version ?? 'unknown'} · {broker.platform} · {broker.ownership}</p>
-      <p>{inventory.busy.activeTurns} active turns · {inventory.busy.pendingApprovals} pending decisions</p>
+      <p>{inventory.busy.activeTurns} {t('active turns')} · {inventory.busy.pendingApprovals} {t('pending decisions')}</p>
       {broker.blockers.map((b, i) => <p key={i}>{b.detail} {b.guidance}</p>)}
       {check && <p>{check.status} {release?.version} · {check.detailCode}</p>}
       {!job && broker.canPlan && check?.status === 'update-available' && release?.releaseId && release.version &&
@@ -97,7 +98,7 @@ function ServerUpdates({ account, host }: { account: Account; host: Host }) {
         {plan.blockers.map((b, i) => <p key={i}>{b.detail} {b.guidance}</p>)}
         {plan.requiredAcknowledgements.map(item => <label key={item}><input type="checkbox" checked={accepted.includes(item)}
           onChange={e => acknowledge(e.target.checked ? [...accepted, item] : accepted.filter(a => a !== item))}/>
-          I understand · {item.replaceAll('-', ' ')}</label>)}
+          {t('I understand')} · {item.replaceAll('-', ' ')}</label>)}
         <button disabled={pending || !!plan.blockers.length || !plan.requiredAcknowledgements.every(a => accepted.includes(a))}
           onClick={() => run(prepare)}>{t('Prepare update')}</button></section>}
       {job && <section><p>{job.releaseId} · {job.phase} · {job.events.at(-1)?.detailCode}</p>

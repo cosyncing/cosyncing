@@ -1,5 +1,4 @@
 import { execFile, spawn } from 'node:child_process';
-import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { BrowserWindow } from 'electron';
@@ -9,14 +8,20 @@ import type { BrowserWindow } from 'electron';
 const findLanguage = `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-Add-Type -AssemblyName System.Speech
-$engineType = [System.Speech.Recognition.SpeechRecognitionEngine]
-$language = $env:COSY_SPEECH_LANGUAGE
-$voice = $engineType::InstalledRecognizers() | Where-Object { $_.Culture.TwoLetterISOLanguageName -eq $language } | Select-Object -First 1
+try { Add-Type -AssemblyName System.Speech } catch { exit 11 }
+try {
+  $voice = $null
+  foreach ($candidate in [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()) {
+    if ($candidate.Culture.TwoLetterISOLanguageName -eq $env:COSY_SPEECH_LANGUAGE) {
+      $voice = $candidate
+      break
+    }
+  }
+} catch { exit 12 }
 `;
 const recognize = findLanguage + `
 if (!$voice) { exit 2 }
-$recognizer = $engineType::new($voice)
+$recognizer = [System.Speech.Recognition.SpeechRecognitionEngine]::new($voice)
 try {
   $recognizer.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
   $recognizer.SetInputToDefaultAudioDevice()
@@ -41,22 +46,34 @@ try {
 
 let capture: { sender: number; key: string; abort(): void } | undefined;
 function speechCommand(language: string, command: string) {
-  const root = process.env.SystemRoot;
+  const root = process.env.SystemRoot || process.env.SYSTEMROOT;
   if (process.platform !== 'win32' || !root || !['en', 'zh', 'ko', 'es', 'ja'].includes(language)) throw Error('Dictation unavailable.');
   return {
     executable: join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
-    env: { SystemRoot: root, WINDIR: root, COSY_SPEECH_LANGUAGE: language },
+    // PowerShell and SAPI resolve system modules, user language packs and
+    // temporary files from these paths. Keep unrelated app secrets out.
+    env: { SystemRoot: root, WINDIR: root, COSY_SPEECH_LANGUAGE: language,
+      USERPROFILE: process.env.USERPROFILE, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA,
+      TEMP: process.env.TEMP, TMP: process.env.TMP, ProgramData: process.env.ProgramData,
+      ProgramFiles: process.env.ProgramFiles, SystemDrive: process.env.SystemDrive,
+      PATH: join(root, 'System32'), PSModulePath: join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') },
   };
 }
 export async function speechAvailable(language: string) {
-  const { executable, args, env } = speechCommand(language, findLanguage + '[Console]::WriteLine([bool]$voice)');
-  try {
-    const { stdout } = await promisify(execFile)(executable, args, { env, windowsHide: true, timeout: 8000, maxBuffer: 4096 });
-    if (stdout.trim() === 'True') return true;
-    if (stdout.trim() === 'False') return false;
-  } catch { /* Do not forward process details to the renderer. */ }
-  throw Error('Could not check installed speech recognition.');
+  const { executable, args, env } = speechCommand(language, findLanguage +
+    "if ($null -eq $voice) { [Console]::WriteLine('missing') } else { [Console]::WriteLine('installed') }");
+  return new Promise<boolean>((resolve, reject) => {
+    execFile(executable, args, { env, encoding: 'utf8', windowsHide: true, timeout: 8000, maxBuffer: 4096 },
+      (error, stdout) => {
+        if (!error && stdout.trim() === 'installed') return resolve(true);
+        if (!error && stdout.trim() === 'missing') return resolve(false);
+        // Keep command text, stderr and user paths private.
+        const stage = error?.code === 11 ? 'assembly' : error?.code === 12 ? 'recognizers' :
+          error?.killed ? 'timeout' : error ? 'process' : 'output';
+        reject(Error('Speech discovery failed (' + stage + ').'));
+      });
+  });
 }
 export function stopCapture(sender: number, key?: string) {
   if (capture?.sender === sender && (key === undefined || capture.key === key)) capture.abort();
