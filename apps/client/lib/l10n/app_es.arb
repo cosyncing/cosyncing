@@ -1898,6 +1898,8 @@
   "updatesLastChecked": "Última comprobación {time}",
   "updatesServerManual": "Actualiza este servidor manualmente; la instalación desde la app no está disponible.",
   "updatesManual": "Esta versión se actualiza mediante Descargar en esta plataforma.",
+  "updatesInstalledWithServer": "Esta app se instaló junto con el servidor de este equipo. Para actualizarla, ejecuta cosy update en una terminal.",
+  "updatesServerAppOlder": "La app de escritorio de ese equipo sigue en la versión {version}. Ejecuta cosy update en ese equipo para actualizarla.",
   "updatesRestartToFinish": "Reinicia esta app para finalizar la actualización instalada.",
   "updatesSwapRefused": "Esta app no pudo reemplazar su propia carpeta. En un Mac, permite Cosyncing en Ajustes del Sistema › Privacidad y seguridad › Gestión de apps y vuelve a actualizar.",
   "updatesOtherCopyRunning": "Otra copia de Cosyncing de esta instalación sigue en ejecución, quizá solo en el área de notificaciones, así que la actualización no puede reemplazar la app. Cierra esa copia y elige Continuar actualizaciones pendientes, o fuerza su cierre. Al forzar el cierre se pierde lo que esa copia no haya guardado.",

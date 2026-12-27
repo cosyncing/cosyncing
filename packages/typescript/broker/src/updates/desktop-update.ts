@@ -429,7 +429,12 @@ export async function runDesktopUpdate(deps: DesktopUpdateDependencies, id: stri
     assertDesktopClientUnchanged(previous, deps.context, true);
     job.runner = identity(deps, process.pid);
     write(deps, job, 'waiting-for-exit', 'runner-ready');
-    if (!await wait(() => !sameProcess(identity(deps, job.process.pid), job.process), 30_000)) {
+    // While it closes, Windows can list the app without a readable image. That is still "closing", not a
+    // failure: giving up on it would leave the app closed, not updated and not reopened.
+    const appExited = (): boolean => {
+      try { return !sameProcess(identity(deps, job.process.pid), job.process); } catch { return false; }
+    };
+    if (!await wait(appExited, 30_000)) {
       return write(deps, job, 'failed', 'app-did-not-exit');
     }
     observedExit = true;

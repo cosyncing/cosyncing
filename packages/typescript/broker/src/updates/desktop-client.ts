@@ -395,7 +395,9 @@ export async function forceQuitDesktopClient(path: string, context: DesktopClien
   const running = keep === undefined ? context.isRunning ?? desktopClientIsRunning : others(keep);
   const deadline = Date.now() + 10_000;
   for (;;) {
-    try { if (!running(path)) return; } catch { return; }
+    // A process that is still closing can be listed without a readable image. That is not an answer yet:
+    // giving up on it here made the check that follows skip the desktop update.
+    try { if (!running(path)) return; } catch { /* ask again until the deadline */ }
     if (Date.now() >= deadline) return;
     await Bun.sleep(100);
   }

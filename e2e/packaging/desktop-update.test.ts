@@ -31,6 +31,8 @@ function fixture(options: {
   startup?: 'ack' | 'crash' | 'unknown'; safeDowngrade?: boolean; metadata?: boolean;
   /** Official GitHub release URLs, so downloads go to the mirror first; its archive copy is wrong. */
   official?: boolean;
+  /** Windows lists an app that is still closing without naming its image, so its identity cannot be read. */
+  unreadableWhileClosing?: boolean;
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'cosyncing-desktop-update-')); roots.push(root);
   const home = join(root, '.cosyncing'); ensureOwnerOnlyDirectory(home);
@@ -72,6 +74,7 @@ function fixture(options: {
   });
   const id = randomUUID();
   let oldRunning = true; let newRunning = false; let launches = 0; let downloads = 0;
+  let closing = false;
   let corruptArchive = false;
   const fetched: string[] = [];
   const deps: DesktopUpdateDependencies = {
@@ -87,9 +90,12 @@ function fixture(options: {
       const mirrored = String(input).startsWith('https://dl.cosyncing.com/');
       return new Response(corruptArchive || mirrored ? Buffer.from('tampered') : bytes);
     }) as typeof fetch,
-    processIdentity: (pid) => pid === 10001 ? oldRunning ? { pid, start: 'old-start', executable } : undefined
-      : pid === 10002 ? newRunning ? { pid, start: 'new-start', executable } : undefined
-        : { pid, start: 'runner-start', executable: process.execPath },
+    processIdentity: (pid) => {
+      if (pid === 10001 && closing) throw new Error('desktop-client-process-unknown');
+      return pid === 10001 ? oldRunning ? { pid, start: 'old-start', executable } : undefined
+        : pid === 10002 ? newRunning ? { pid, start: 'new-start', executable } : undefined
+          : { pid, start: 'runner-start', executable: process.execPath };
+    },
     launch: (_executable, environment) => {
       // Reopening must see the same device-local state, even with a custom
       // XDG root. A healthy empty default database would not prove recovery.
@@ -97,7 +103,14 @@ function fixture(options: {
       launches++; newRunning = options.startup !== 'crash';
     },
     wait: async (condition, timeout) => {
-      if (timeout === 30_000) oldRunning = false;
+      if (timeout === 30_000) {
+        if (options.unreadableWhileClosing) {
+          closing = true;
+          expect(condition()).toBe(false);
+          closing = false;
+        }
+        oldRunning = false;
+      }
       if (timeout === 60_000 && (options.startup ?? 'ack') === 'ack') {
         acknowledgeDesktopUpdate(deps, id, 10002, '2.0.0');
       }
@@ -194,6 +207,14 @@ process.exitCode = await runCli(process.argv.slice(2), { buildInfo: ${JSON.strin
     expect(readFileSync(join(f.home, 'client-receipt'), 'utf8')).toContain('version=2.0.0');
     expect(f.launches).toBe(1);
     expect((await f.command('run', f.id)).result.phase).toBe('succeeded');
+    expect(f.launches).toBe(1);
+  });
+
+  test('an app that cannot be read while it closes is waited for, then updated and reopened', async () => {
+    const f = fixture({ unreadableWhileClosing: true });
+    await f.prepare();
+    expect((await f.command('run', f.id)).result.phase).toBe('succeeded');
+    expect(readFileSync(f.executable, 'utf8')).toBe('new-client');
     expect(f.launches).toBe(1);
   });
 

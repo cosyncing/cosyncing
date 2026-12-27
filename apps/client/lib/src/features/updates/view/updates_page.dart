@@ -371,7 +371,9 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
                           ),
                         )
                       else ...[
-                        const NativeClientUpdateSettingsSection(),
+                        NativeClientUpdateSettingsSection(
+                          installedWithServer: data.installedWithServer,
+                        ),
                         if (ref.watch(clientTargetPlatformProvider) ==
                             TargetPlatform.android)
                           const _AndroidUpdateOutcome()
@@ -393,7 +395,14 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
                               child: Text(l.updatesStandaloneEnrollAction),
                             ),
                           )
-                        else if (data.local == null || data.appNewer)
+                        // The installer's copy needs guidance only for a
+                        // newer release, even when its helper cannot answer.
+                        else if (data.localBundled
+                            ? data.newerThan(
+                                data.local?['version'] as String? ??
+                                    ref.watch(desktopClientVersionProvider),
+                              )
+                            : data.local == null || data.appNewer)
                           Text(
                             _localMessage(l, data),
                             key: const Key('updates-app-guidance'),
@@ -600,6 +609,15 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
     final status = _serverStatus(l, row);
     final current = row.error == null && row.check?.status == 'current';
     final version = row.inventory?.broker.running.version;
+    // "This app" already covers the computer this app runs on.
+    final olderApp =
+        row.inventory?.installationId ==
+            ref
+                .watch(updatesControllerProvider)
+                .valueOrNull
+                ?.local?['installationId']
+        ? null
+        : row.olderDesktopApp;
     final title = Wrap(
       spacing: 8,
       runSpacing: 4,
@@ -716,6 +734,16 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
               ),
           ],
         ],
+        if (olderApp != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            l.updatesServerAppOlder(olderApp),
+            key: Key('updates-server-app-older-$id'),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: tokens.textSecondary),
+          ),
+        ],
         if (row.history.isNotEmpty)
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
@@ -800,6 +828,7 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
         'standalone-packaged' => l.updatesStandalonePackaged,
         'standalone-translocated' ||
         'standalone-read-only' => l.updatesStandaloneMove,
+        _ when data.localBundled => l.updatesInstalledWithServer,
         _ when data.local == null => l.updatesSetup,
         _ => l.updatesManual,
       };

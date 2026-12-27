@@ -11,6 +11,15 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Fixed
+
+- `cosy update` on Windows waits for a force-quit desktop app to finish closing.
+  Before, it could update the server, report that the app's running state could
+  not be determined, and leave the app on the old version.
+- Settings › Updates no longer offers a separate download for the desktop app the
+  installer placed with a server. It names `cosy update`, which updates that app.
+  A server that is newer than the desktop app installed with it now says so.
+
 ## 0.16.3 — 2026-12-27
 
 Version 0.16.2 was released for the apps only. This version brings its Claude Code

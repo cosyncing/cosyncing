@@ -22,6 +22,9 @@ class UpdateDesk {
   bool contractKnown = true;
   bool canApply = true;
   bool updateAvailable = true;
+
+  /// The installer's desktop app on this server's computer, when it has one.
+  String? desktopApp;
   static const manualBlocker =
       'This service has no qualified independent in-app update runner.';
   static const manualGuidance =
@@ -86,6 +89,20 @@ class UpdateDesk {
                   },
               ],
             },
+            if (desktopApp != null)
+              {
+                'component': 'client',
+                'platform': 'linux',
+                'arch': 'x64',
+                'ownership': 'cosyncing-installer',
+                'running': {'version': desktopApp},
+                'canCheck': true,
+                'canPlan': false,
+                'canApply': false,
+                'canCancel': false,
+                'requiresRestart': false,
+                'blockers': <Object?>[],
+              },
           ],
           'busy': {
             'state': 'idle',

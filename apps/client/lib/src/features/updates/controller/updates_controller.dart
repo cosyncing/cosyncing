@@ -61,6 +61,20 @@ class UpdateServerRow {
       check?.available?.releaseId != null &&
       (inventory?.broker.canPlan ?? false) &&
       (inventory?.broker.canApply ?? false);
+
+  /// The installer's desktop app on that server's computer, when a server
+  /// update left it on an older version.
+  String? get olderDesktopApp {
+    if (error != null) return null;
+    final app = inventory?.components
+        .where((component) => component.component == 'client')
+        .firstOrNull
+        ?.running
+        .version;
+    final server = inventory?.broker.running.version;
+    if (app == null || server == null) return null;
+    return compareStableReleaseVersions(server, app) == 1 ? app : null;
+  }
 }
 
 class UpdateReviewStep {
@@ -91,6 +105,7 @@ class UpdatesState {
     this.local,
     this.manifest,
     this.localError,
+    this.localBundled = false,
     this.review = const [],
     this.operation,
     this.checking = false,
@@ -101,6 +116,14 @@ class UpdatesState {
   final Map<String, dynamic>? local;
   final Map<String, Object?>? manifest;
   final String? localError;
+
+  /// The installer placed this copy together with a server, so `cosy update`
+  /// updates it and a separate download would only add a second app.
+  final bool localBundled;
+
+  /// [localBundled], or null while this copy's owner is still unknown.
+  bool? get installedWithServer =>
+      local == null && localError == null ? null : localBundled;
   final List<UpdateReviewStep> review;
   final Map<String, dynamic>? operation;
   bool get unfinished =>
@@ -114,6 +137,7 @@ class UpdatesState {
     Map<String, dynamic>? local,
     Map<String, Object?>? manifest,
     String? localError,
+    bool? localBundled,
     List<UpdateReviewStep>? review,
     Map<String, dynamic>? operation,
     bool? checking,
@@ -126,6 +150,7 @@ class UpdatesState {
     local: clearLocal ? null : local ?? this.local,
     manifest: manifest ?? this.manifest,
     localError: clearLocalError ? null : localError ?? this.localError,
+    localBundled: localBundled ?? this.localBundled,
     review: review ?? this.review,
     operation: operation ?? this.operation,
     checking: checking ?? this.checking,
@@ -192,12 +217,15 @@ class UpdatesState {
       localError == 'standalone-receipt-stale';
 
   bool get appNewer =>
-      local != null &&
+      local != null && newerThan(local!['version'] as String? ?? '');
+
+  /// Whether the stable release is newer than [installed].
+  bool newerThan(String installed) =>
       compareStableReleaseVersions(
-            manifest?['version'] as String? ?? '',
-            local!['version'] as String? ?? '',
-          ) ==
-          1;
+        manifest?['version'] as String? ?? '',
+        installed,
+      ) ==
+      1;
 }
 
 final updatesControllerProvider =
@@ -328,7 +356,12 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
   Future<void> refresh() async {
     if (_data.checking || _data.working) return;
     _publish(
-      _data.copy(checking: true, clearLocal: true, clearLocalError: true),
+      _data.copy(
+        checking: true,
+        clearLocal: true,
+        clearLocalError: true,
+        localBundled: false,
+      ),
     );
     final profiles = await ref.read(brokerProfileRepositoryProvider).getAll();
     final results = <String, UpdateServerRow>{};
@@ -391,7 +424,13 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
         _publish(_data.copy(manifest: manifest, checking: true));
         final identity = await ref.read(localDesktopUpdaterProvider).inspect();
         if (_disposed) return;
-        _publish(_data.copy(local: identity, checking: true));
+        _publish(
+          _data.copy(
+            local: identity,
+            localBundled: identity['channel'] == 'bundled',
+            checking: true,
+          ),
+        );
       } on Object catch (error) {
         if (_disposed) return;
         _publish(
@@ -399,6 +438,7 @@ class UpdatesController extends AsyncNotifier<UpdatesState> {
             localError: error is DesktopUpdaterUnavailable
                 ? error.detailCode
                 : 'check-failed',
+            localBundled: error is DesktopUpdaterUnavailable && error.bundled,
             checking: true,
           ),
         );

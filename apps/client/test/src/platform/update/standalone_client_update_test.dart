@@ -12,6 +12,7 @@ import 'dart:io';
 
 import 'package:broker_crypto/broker_crypto.dart';
 import 'package:cosyncing_client/src/platform/update/local_desktop_updater_contract.dart';
+import 'package:cosyncing_client/src/platform/update/local_desktop_updater_native.dart';
 import 'package:cosyncing_client/src/platform/update/standalone_client_update.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -26,6 +27,16 @@ final Uri _githubArchive = Uri.parse(
   'https://github.com/cosyncing/cosyncing/releases/download/'
   'broker-v2.0.0/$_asset',
 );
+
+/// The installer's helper on a host where it cannot answer.
+final class _SilentHelper implements LocalDesktopUpdater {
+  @override
+  Future<Map<String, dynamic>> inspect() async =>
+      throw const DesktopUpdaterUnavailable('desktop-update-helper-timeout');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 final class _Sandbox {
   _Sandbox() : base = Directory.systemTemp.createTempSync('cosy-standalone-') {
@@ -237,6 +248,22 @@ void main() {
       await expectLater(
         updater.enrollStandalone(),
         throwsA(isA<DesktopUpdaterUnavailable>()),
+      );
+      // A helper that cannot answer leaves it the installer's copy.
+      await expectLater(
+        RoutingDesktopUpdater(
+          bundled: _SilentHelper(),
+          standalone: updater,
+        ).inspect(),
+        throwsA(
+          isA<DesktopUpdaterUnavailable>()
+              .having((e) => e.bundled, 'bundled', isTrue)
+              .having(
+                (e) => e.detailCode,
+                'detailCode',
+                'desktop-update-helper-timeout',
+              ),
+        ),
       );
       receipt.deleteSync();
 
