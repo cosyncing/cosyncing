@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { ProxyAgent, WebSocket as ProxySocket } from 'undici';
+import { Agent, ProxyAgent, WebSocket as Socket, type Dispatcher } from 'undici';
 import { credentialHeaders, originOf, type Endpoint, type Profile } from '@cosyncing/broker-client';
 import type { RouteEdit, RouteStatus } from '@cosyncing/client-core';
 import { verifySignature } from '@cosyncing/crypto';
@@ -29,10 +29,19 @@ function address(edit: Extract<RouteEdit, { action: 'add' }>, primary: string): 
   return { origin, proxy, authorization };
 }
 
+// Undici, also behind the built-in WebSocket, inflates a whole connection with one
+// stream that stops at a final DEFLATE block. The server ends every compressed
+// message with one, so later messages arrive empty. Do not offer compression.
+const uncompressed: Dispatcher.DispatcherComposeInterceptor = dispatch => (options, handler) =>
+  dispatch({ ...options, headers: Object.fromEntries(Object.entries(options.headers ?? {})
+    .filter(([name]) => name.toLowerCase() !== 'sec-websocket-extensions')) }, handler);
+const directSockets = new Agent().compose(uncompressed);
+
 // The dispatcher belongs to one address. Proxy authorization is only used for
 // the CONNECT tunnel. It must never enter broker headers or renderer storage.
 function transport({ origin, proxy, authorization }: Address, lifetime: AbortSignal, invalidate: () => void): Endpoint {
   const dispatcher = proxy ? new ProxyAgent({ uri: proxy, token: authorization }) : undefined;
+  const sockets = dispatcher?.compose(uncompressed) ?? directSockets;
   if (dispatcher) lifetime.addEventListener('abort', () => { void dispatcher.destroy(); }, { once: true });
   return {
     origin, disconnected: invalidate,
@@ -51,7 +60,7 @@ function transport({ origin, proxy, authorization }: Address, lifetime: AbortSig
     socket(path) {
       lifetime.throwIfAborted();
       const url = origin.replace(/^http/, 'ws') + path;
-      const socket = dispatcher ? new ProxySocket(url, { dispatcher }) as unknown as WebSocket : new WebSocket(url);
+      const socket = new Socket(url, { dispatcher: sockets }) as unknown as WebSocket;
       const close = () => socket.close();
       lifetime.addEventListener('abort', close, { once: true });
       socket.addEventListener('close', () => lifetime.removeEventListener('abort', close), { once: true });
