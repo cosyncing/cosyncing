@@ -1623,8 +1623,9 @@ void main() {
         final app = await f.launch();
         await app.expandProject('/work/studio');
 
-        // The child arrived before its parent exists: it is not hidden.
-        expect(find.text('Child one'), findsOneWidget);
+        // No parent in the list, and background sessions are off by default.
+        expect(find.text('Unrelated work'), findsOneWidget);
+        expect(find.text('Child one'), findsNothing);
 
         studio
           ..addSession('p1', 'Parent work', nativeId: 'thread-p')

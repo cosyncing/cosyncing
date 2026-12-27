@@ -200,10 +200,9 @@ void main() {
     expect(visible, isNot(contains(sessionCompositeRosterKey(childB))));
   });
 
-  test('keeps an orphaned sub-agent visible at top level', () {
-    // Parent pruned / never discovered: the child names a parent the roster
-    // does not contain, so no toggle can reveal it. It must not vanish — it is
-    // surfaced at top level regardless of the background-origin filter.
+  test('an orphaned sub-agent follows the background-session setting', () {
+    // The child names a parent the roster does not contain, so no toggle can
+    // reveal it. The setting decides, and a search still finds it.
     final orphan = _session(
       id: 'ses_orphan',
       title: 'Search files (@explore subagent)',
@@ -213,14 +212,36 @@ void main() {
       parentThreadId: 'ses_missing_parent',
     );
 
-    final projection = SessionRosterProjection.build(
+    SessionRosterProjection build({
+      bool showBackground = false,
+      SessionRosterFilters filters = const SessionRosterFilters(),
+    }) => SessionRosterProjection.build(
       sessions: [orphan],
-      preferences: const SessionVisibilityPreferences(),
+      preferences: SessionVisibilityPreferences(
+        showBackgroundSessions: showBackground,
+      ),
+      filters: filters,
     );
 
-    expect(projection.visibleSessions.map((s) => s.id), ['ses_orphan']);
-    expect(projection.parentFor(orphan), isNull);
-    expect(projection.childCountFor(orphan), 0);
+    expect(build().visibleSessions, isEmpty);
+    expect(
+      build(
+        filters: const SessionRosterFilters(
+          activity: SessionActivityWindow.any,
+        ),
+      ).visibleSessions,
+      isEmpty,
+    );
+    expect(
+      build(
+        filters: const SessionRosterFilters(query: 'Search files'),
+      ).visibleSessions.map((s) => s.id),
+      ['ses_orphan'],
+    );
+    final shown = build(showBackground: true);
+    expect(shown.visibleSessions.map((s) => s.id), ['ses_orphan']);
+    expect(shown.parentFor(orphan), isNull);
+    expect(shown.childCountFor(orphan), 0);
   });
 
   test('filters by query, status, agent, and activity age', () {
@@ -552,10 +573,7 @@ void main() {
 
     test('a missing parent leaves the child a top-level orphan root', () {
       final orphan = child('c1', 'nobody');
-      final projection = project(
-        [orphan],
-        preferences: const SessionVisibilityPreferences(),
-      );
+      final projection = project([orphan]);
 
       expect(projection.visibleRows.single.depth, 0);
       expect(projection.visibleRows.single.isRoot, isTrue);

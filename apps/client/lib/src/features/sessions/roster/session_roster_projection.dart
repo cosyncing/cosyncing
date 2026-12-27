@@ -604,13 +604,14 @@ final class SessionRosterProjection {
       final session = tree.sessionForKey(key)!;
       final parentKey = tree.parentKeyOf(key);
       if (parentKey == null) {
-        // A child naming a parent the roster does not contain (pruned, not yet
-        // discovered, under another tool, or dropped as a self-link/cycle) can
-        // never be revealed by a parent toggle. Surface it at top level instead
-        // of letting the origin filter hide it out of reach.
+        // A child can outlive its parent in the roster: Codex starts a Guardian
+        // thread when it loads an old session, so the child is newer and the
+        // parent ages out of the activity window first. The user's setting
+        // decides about such a row, as it does for every other. A search still
+        // finds it, because no parent toggle can.
         return navigationRevealKeys.contains(key) ||
-            tree.isOrphanChildKey(key) ||
-            _originVisible(session.origin, preferences);
+            _originVisible(session.origin, preferences) ||
+            (filters.isSearching && tree.isOrphanChildKey(key));
       }
       // While the user is actively searching, the saved overrides are ignored
       // outright and only the transient map is consulted, exactly like R1b's
