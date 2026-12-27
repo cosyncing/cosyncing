@@ -61,9 +61,10 @@ async function relay(port: number) {
       if (state !== 'online' || stale.has(client)) return;
       if (!download) { client.write(chunk); return; }
       // Let the desktop start writing the file, withholding its last byte.
+      const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
       if (tail) client.write(tail);
-      client.write(chunk.subarray(0, -1));
-      tail = chunk.subarray(-1);
+      client.write(bytes.subarray(0, -1));
+      tail = bytes.subarray(-1);
     });
   });
   await new Promise<void>((resolve, reject) => {
@@ -321,6 +322,8 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       const scan = roster(true).catch(() => []);
       try {
         await eventually(() => slow.refreshes > 0, { what: 'forced roster scan' });
+        // A healthy stream must also survive the full pong deadline.
+        await app.evaluate(({ powerMonitor }) => { powerMonitor.emit('resume'); });
         // A separate short poll now times out. Its five-second deadline is
         // the barrier for the longer scan, with no sleep or mocked timers.
         const timedOut = await first.evaluate(async () => {

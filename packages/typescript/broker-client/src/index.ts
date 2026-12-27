@@ -153,25 +153,29 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
   };
   const endpoint = route ?? (() => Promise.resolve(direct));
   const downloads = new Map<string, { abort: AbortController; received: number; total: number }>();
+  async function withDeadline<T>(target: Endpoint, ms: number, run: (signal: AbortSignal) => Promise<T>) {
+    const timeout = AbortSignal.timeout(ms);
+    try { return await run(timeout); }
+    catch (error) {
+      // Include timeouts while consuming the body. An explicit transfer
+      // cancellation alone must never invalidate a route.
+      if (timeout.aborted) await target.unreachable?.();
+      throw error;
+    }
+  }
   async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false, transfer?: string, name?: string,
     selected?: Endpoint) {
     const destination = selected ?? await endpoint();
     const poll = method === 'GET' && (path.startsWith('/api/sessions?') ||
       path.startsWith('/api/attention-events?') || path === '/api/broker/health');
-    async function attempt(target: Endpoint) {
-      // Forced discovery waits for a full adapter sweep, even on a healthy
-      // connection. Only ordinary roster reads get the short polling budget.
-      const refresh = path.startsWith('/api/sessions?') && new URLSearchParams(path.split('?')[1]).get('refresh') === '1';
+    // Forced discovery waits for a full adapter sweep, even on a healthy
+    // connection. Only ordinary roster reads get the short polling budget.
+    const refresh = path.startsWith('/api/sessions?') && new URLSearchParams(path.split('?')[1]).get('refresh') === '1';
+    function attempt(target: Endpoint) {
       const fast = (target.retired && poll) || (route && path === '/api/ws-auth-tickets');
-      const timeout = AbortSignal.timeout(refresh ? 90000 : fast ? 5000 : path === '/api/broker/updates/jobs' ? 600000 :
-        files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000);
-      try {
-        return await fetchOnce(target, timeout, path, method, body, binary, transfer, name);
-      } catch (error) {
-        // The timeout can also fire after headers while consuming the body.
-        if (timeout.aborted) await target.unreachable?.();
-        throw error;
-      }
+      const ms = refresh ? 90000 : fast ? 5000 : path === '/api/broker/updates/jobs' ? 600000 :
+        files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000;
+      return withDeadline(target, ms, signal => fetchOnce(target, signal, path, method, body, binary, transfer, name));
     }
     try {
       return await attempt(destination);
@@ -282,12 +286,15 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       case 'upload': return fetchBroker(pathOf(args) + '/uploads', 'POST',
         { name: args.name, size: args.size, mimeType: args.mimeType });
       case 'chunk': {
-        const response = await (await endpoint()).fetch(pathOf(args) + '/uploads/' + encode(args.uploadId), {
-          method: 'PATCH', credentials: 'omit', redirect: 'error', body: new Uint8Array(args.chunk),
-          headers: { ...headers, 'x-cosyncing-upload-offset': String(args.offset) }, signal: AbortSignal.timeout(20000),
+        const target = await endpoint();
+        return withDeadline(target, 20000, async signal => {
+          const response = await target.fetch(pathOf(args) + '/uploads/' + encode(args.uploadId), {
+            method: 'PATCH', credentials: 'omit', redirect: 'error', body: new Uint8Array(args.chunk),
+            headers: { ...headers, 'x-cosyncing-upload-offset': String(args.offset) }, signal,
+          });
+          if (!response.ok) throw Error('Upload failed (' + response.status + ').');
+          return response.json();
         });
-        if (!response.ok) throw Error('Upload failed (' + response.status + ').');
-        return response.json();
       }
       case 'complete': return fetchBroker(pathOf(args) + '/uploads/' + encode(args.uploadId) + '/complete', 'POST', {});
       case 'uploadStatus': return fetchBroker(pathOf(args) + '/uploads/' + encode(args.uploadId));
