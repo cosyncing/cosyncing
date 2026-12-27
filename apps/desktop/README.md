@@ -46,6 +46,12 @@ checks HTTP and WebSocket access for the same account. Identity mismatches
 and denied access stop recovery. Changes reconnect open sessions. Check the
 history before retrying an interrupted action. The app never resends it.
 
+The desktop checks each open stream periodically and after wake or network
+changes. A silent stream reconnects even when the server still answers new
+requests. Fixed profiles stay on the selected address. Automatic recovery
+checks server health separately before dropping a route after a timeout.
+Manual refresh allows up to 90 seconds for a full session scan.
+
 Open sessions keep retrying with up to 30 seconds between attempts. You can
 keep drafting while offline. Press **Ctrl+Enter** (**⌘+Enter** on macOS) to
 send once Drive is available again. **Enter** inserts a new line.
