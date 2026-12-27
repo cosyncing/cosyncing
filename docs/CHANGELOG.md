@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.16.1 — 2026-12-27
+
 ### Added
 
 - The desktop preview supports verified alternate server addresses, automatic
