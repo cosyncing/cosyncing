@@ -14,7 +14,7 @@
  */
 import { ReleaseSourcesError, releaseDownloadAttempt, type ReleaseDownloadAttempt } from './release-download.ts';
 
-const MIRROR = 'https://dl.cosyncing.com/';
+const MIRROR = 'http://localhost:17900/';
 const RELEASES = '/cosyncing/cosyncing/releases/';
 const PINNED = /^download\/(broker-v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\/([A-Za-z0-9._-]+)$/;
 const LATEST = /^latest\/download\/(release-manifest\.json(?:\.sig)?)$/;

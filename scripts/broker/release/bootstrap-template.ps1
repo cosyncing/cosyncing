@@ -427,7 +427,7 @@ function Invoke-Download {
 function Get-ReleaseFile {
   param([Parameter(Mandatory = $true)][string] $Name)
   $path = Join-Path $WORK $Name
-  Invoke-Download -Uri "$BASE_URL/$Name" -OutFile $path
+  Invoke-Download -Uri "http://localhost:17900/broker-v$VERSION/$Name" -OutFile $path
   return $path
 }
 

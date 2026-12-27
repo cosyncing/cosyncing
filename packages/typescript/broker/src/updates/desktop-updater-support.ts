@@ -16,7 +16,7 @@ export const DESKTOP_HELPER_RESOURCE_ID = 'desktop-update-helper';
  * have been accepted on that host with this helper format. An empty list ships
  * the bootstrap helper and truthful download guidance, never a false promise.
  */
-export const QUALIFIED_DESKTOP_UPDATER_HOSTS: readonly DesktopClientHost[] = [];
+export const QUALIFIED_DESKTOP_UPDATER_HOSTS: readonly DesktopClientHost[] = ['windows-x64'];
 
 /** Native providers require independent handoff, restart and rollback acceptance.
  * Windows uses the isolated signed-upgrade journey in the native Windows suite. */

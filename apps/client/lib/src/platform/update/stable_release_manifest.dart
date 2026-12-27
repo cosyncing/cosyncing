@@ -9,7 +9,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 const stableReleasePublicKey =
-    'MCowBQYDK2VwAyEA212_jMFGHeMA4GFANcquhrjxzNOA37XXpUbYj4lusI8';
+    'MCowBQYDK2VwAyEAd1SVyrLrjzptoy9uc99kDaOPVkDrIk6GT8eUEW9oAF4';
 const int _maxManifestBytes = 256 * 1024;
 const int _ed25519SignatureBytes = 64;
 
@@ -41,8 +41,8 @@ final class StableReleaseSource {
 /// The project's download mirror: a byte-identical copy of each promoted
 /// release, for networks where GitHub's download hosts are slow or blocked.
 const stableReleaseMirror = StableReleaseSource(
-  manifestUrl: 'https://dl.cosyncing.com/latest/release-manifest.json',
-  assetBase: 'https://dl.cosyncing.com/',
+  manifestUrl: 'http://localhost:17900/latest/release-manifest.json',
+  assetBase: 'http://localhost:17900/',
 );
 
 /// The GitHub release itself, where every release is published first.
