@@ -93,6 +93,9 @@ export interface ReleaseUpdaterMetadata {
   desktop?: Partial<Record<DesktopClientHost, ReleaseUpdaterPlatform>>;
   /**
    * Whether the previous build may run against this release's durable state.
+   * Release assembly sets it while the app's saved-data version is unchanged
+   * (`IN_APP_UPDATE_SAVED_DATA_VERSION`); the desktop updaters then reopen the
+   * previous app when the new one does not start.
    *
    * Absent is false-by-consequence rather than false-by-declaration: a release
    * that says nothing has not earned a rollback, so the engine keeps its
