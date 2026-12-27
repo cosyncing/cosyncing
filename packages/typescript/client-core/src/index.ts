@@ -43,7 +43,7 @@ export type Snapshot = {
   options?: Extract<Frame, { kind: 'options' }>;
   commands: Extract<Frame, { kind: 'commands' }>['commands'];
   draft?: Extract<Frame, { kind: 'draft' }>;
-  reconnects: number; interrupted?: boolean; occupied?: boolean;
+  reconnects: number; attached?: boolean; interrupted?: boolean; occupied?: boolean;
 };
 export function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Operation failed';
@@ -65,6 +65,8 @@ export class Conversation {
   private socket?: Stream;
   private generation = 0;
   private attempt = 0;
+  private observe = false;
+  private restoreRevision?: string;
   private retry?: ReturnType<typeof setTimeout>;
   private pageTimer?: ReturnType<typeof setTimeout>;
   private listeners = new Set<() => void>();
@@ -102,12 +104,27 @@ export class Conversation {
     if (this.paint !== undefined) cancelAnimationFrame(this.paint);
     this.paint = undefined;
   }
-  open(options: Attach = {}) {
+  open(options?: Attach) {
+    this.attempt = 0;
+    if (options) this.observe = options.mode === 'observe';
+    this.connect(options);
+  }
+  restoreOfferedDrive() {
+    const { session, compatible, status } = this.value;
+    const owner = session?.info.sessionOwner;
+    if (this.observe || !compatible || status !== 'Online' || owner?.state !== 'none' ||
+        session?.authority?.canMutate !== false || session.joinExisting || session.restoreDrive?.reason !== 'app-restore') return;
+    const revision = JSON.stringify([owner.revision.epoch, owner.revision.seq]);
+    if (revision === this.restoreRevision) return;
+    this.restoreRevision = revision;
+    this.open({ mode: 'resume', reason: 'app-restore' });
+  }
+  private connect(options: Attach = this.observe ? { mode: 'observe' } : {}) {
     this.close();
     this.openedAt = performance.now();
     const generation = this.generation;
     this.publish({ status: 'Connecting', compatible: false, session: undefined, feedback: undefined,
-      paging: undefined, commands: [], options: undefined, historyMs: undefined });
+      paging: undefined, commands: [], historyMs: undefined });
     this.socket = this.client.attach(this.ref, options, event => {
       if (this.generation === generation) this.receive(event);
     });
@@ -160,7 +177,7 @@ export class Conversation {
         break;
       case 'session':
         this.attempt = 0;
-        this.publish({ session: event, status: 'Online', occupied: false });
+        this.publish({ session: event, status: 'Online', occupied: false, attached: true });
         break;
       case 'history':
         this.canPageForward = !!event.newerHistory && !!event.endCursor;
@@ -206,13 +223,13 @@ export class Conversation {
         this.publish({ status: 'Ended', session: undefined, compatible: false, feedback: event.reason });
         break;
       case 'disconnected':
-        this.interrupt();
+        this.close();
         this.publish({ status: 'Offline', compatible: false, session: undefined, feedback: event.reason, occupied: event.occupied });
         if (event.occupied) break;
-        if (this.attempt++ < 5) this.retry = setTimeout(() => {
+        this.retry = setTimeout(() => {
           this.publish({ reconnects: this.value.reconnects + 1 });
-          this.open();
-        }, Math.min(15000, 500 * 2 ** this.attempt));
+          this.connect();
+        }, Math.min(30000, 1000 * 2 ** Math.min(this.attempt++, 5)));
     }
   }
   page(newer = false) {
@@ -234,6 +251,7 @@ export class Conversation {
     if (!this.socket || status !== 'Online' || !compatible || !session?.authority?.canMutate ||
         (event.kind === 'prompt' && session.authority.prompt !== 'full')) throw Error('Read-only session.');
     this.socket.send(event);
+    if (event.kind === 'handoff') this.observe = true;
   }
   async act(event: Outgoing) {
     const id = newId();

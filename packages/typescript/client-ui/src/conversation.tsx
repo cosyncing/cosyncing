@@ -257,7 +257,8 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
   </div></>;
 }
 
-export function Composer({ account, conversation, client, state, quoted, dictate }: {
+export function Composer({ account, conversation, client, state, quoted, dictate, desktop }: {
+  desktop: boolean;
   dictate: import('@cosyncing/client-core').Host['dictate'];
   account: string; conversation: Conversation; state: Snapshot; client: Client; quoted?: { text: string };
 }) {
@@ -282,6 +283,12 @@ export function Composer({ account, conversation, client, state, quoted, dictate
   const rev = useRef(0);
   const lastQuote = useRef(quoted);
   const current = useRef(text);
+  useEffect(() => {
+    if (!allowed) {
+      clearTimeout(timer.current);
+      upload.current?.abort(Error(t('Upload paused. Send to resume.')));
+    }
+  }, [allowed]);
   function edit(value: string, local = true) {
     setText(value);
     current.current = value;
@@ -331,6 +338,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     try {
       upload.current = new AbortController();
       const staged = await stageFiles(key, client, conversation.ref, files, upload.current.signal, update);
+      upload.current.signal.throwIfAborted();
       update('');
       const [token, ...args] = text.trim().split(/\s+/);
       const command = state.commands.find(c => '/' + c.name === token);
@@ -368,7 +376,12 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     try { replace(attachFiles(files, list)); } catch (e) { fail(errorText(e)); }
   }
   const stop = state.commands.find(c => c.name === 'stop' || c.name === 'interrupt');
+  // Catalog frames carry new objects and can arrive in partial batches.
+  // Keep the explicit selection visible even while its catalog reloads.
   const models = state.options?.models ?? [];
+  const selected = model ? models.findIndex(m => m.providerID === model.providerID &&
+    m.modelID === model.modelID && m.variant === model.variant) : -1;
+  const modes = state.options?.modes ?? [];
   return <footer><section className="composer" onDragOver={e => e.preventDefault()}
     onDrop={e => { e.preventDefault(); if (!busy) attach(e.dataTransfer.files); }}>
     {conflict && <div role="alert">{t('Draft changed on another device.')}
@@ -385,7 +398,8 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     <textarea id="prompt" ref={prompt} value={text} rows={2} placeholder={allowed ? t('Message the agent…') : t('Draft a reply while observing…')} aria-label={t('Message')}
       onPaste={e => { if (!busy && e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
       onChange={e => { measureInput(e.timeStamp); edit(e.target.value); }} onKeyDown={e => {
-        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
+        if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing &&
+            (!desktop || e.ctrlKey || e.metaKey)) { e.preventDefault(); void submit(); }
       }}/>
     <div className="bar"><input hidden multiple type="file" ref={picker} onChange={e => { attach(e.target.files); e.target.value = ''; }}/>
       <button title={t('Attach files')} disabled={busy || restoring} onClick={() => picker.current?.click()}><Paperclip/></button>
@@ -395,16 +409,19 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       {state.options?.agents?.length ? <select aria-label={t('Agent mode')} disabled={!allowed || busy} defaultValue="" onChange={e =>
         conversation.act({ kind: 'set-agent', agent: e.target.value }).catch(err => fail(errorText(err)))}>
         <option value="" disabled>{t('Agent')}</option>{state.options.agents.map(a => <option key={a.name}>{a.name}</option>)}</select> : null}
-      {models.length > 0 && <select aria-label={t('Model')} value={model ? models.indexOf(model) : -1}
+      {(models.length > 0 || model) && <select aria-label={t('Model')} value={model && selected < 0 ? -2 : selected}
         onChange={e => { setModel(models[+e.target.value]); setEffort(''); setSpeed(''); }}>
         <option value="-1">{state.session?.info.currentModel?.modelID || t('Model')}</option>
+        {model && selected < 0 && <option disabled value="-2">{model.label}</option>}
         {models.map((m, i) => <option key={i} value={i}>{m.label}</option>)}</select>}
       {model?.reasoningEfforts?.length ? <select aria-label={t('Effort')} value={effort} onChange={e => setEffort(e.target.value)}>
         <option value="">{t('Effort')}</option>{model.reasoningEfforts.map(e => <option key={e.effort} value={e.effort}>{e.label}</option>)}</select> : null}
       {model?.serviceTiers?.length ? <select aria-label={t('Speed')} value={speed} onChange={e => setSpeed(e.target.value)}>
         <option value="">{t('Speed')}</option>{model.serviceTiers.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select> : null}
-      {state.options?.modes?.length ? <select aria-label={t('Permission mode')} value={mode} onChange={e => setMode(e.target.value)}>
-        <option value="">{t('Mode')}</option>{state.options.modes.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}</select> : null}
+      {modes.length || mode ? <select aria-label={t('Permission mode')} value={mode} onChange={e => setMode(e.target.value)}>
+        <option value="">{t('Mode')}</option>
+        {mode && !modes.some(m => m.value === mode) && <option disabled value={mode}>{mode}</option>}
+        {modes.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}</select> : null}
       <span className="spacer"/>
       {stop && state.session?.info.status === 'working' && <button title={t('Stop')} onClick={() =>
         conversation.act({ kind: 'command', name: stop.name }).catch(e => fail(errorText(e)))}><Square/></button>}

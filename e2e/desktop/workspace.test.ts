@@ -9,17 +9,28 @@ import { installFakeClaudeCli, promptTexts, type FakeClaudeCli } from '../harnes
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 import { createOffer } from '../harness/pairing.ts';
 
-// Two real addresses for one broker. Closing the first path simulates leaving a network.
+// Drop bytes without sending a FIN or RST, including on existing keep-alive sockets.
 async function relay(port: number) {
   const sockets = new Set<Socket>();
+  let state: 'online' | 'silent' | 'offline' = 'online';
+  let ignored = 0;
+  let proofs = 0;
+  let held: (() => void)[] | undefined;
   const server = createServer(client => {
+    if (state === 'offline') { client.destroy(); return; }
     const upstream = createConnection(port, '127.0.0.1');
     for (const socket of [client, upstream]) {
       sockets.add(socket);
       socket.on('error', () => socket.destroy());
       socket.on('close', () => { sockets.delete(socket); client.destroy(); upstream.destroy(); });
     }
-    client.pipe(upstream).pipe(client);
+    client.on('data', chunk => {
+      if (state === 'silent') { ignored++; return; }
+      if (chunk.toString('ascii', 0, 40).startsWith('POST /api/connection/identity-proof')) proofs++;
+      if (held) held.push(() => upstream.write(chunk));
+      else upstream.write(chunk);
+    });
+    upstream.on('data', chunk => { if (state === 'online') client.write(chunk); });
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -29,6 +40,13 @@ async function relay(port: number) {
   if (!address || typeof address === 'string') throw Error('Missing relay port.');
   return {
     origin: 'http://127.0.0.1:' + address.port,
+    get ignored() { return ignored; },
+    get proofs() { return proofs; },
+    hold() { held = []; },
+    resume() { held?.forEach(write => write()); held = undefined; },
+    silent() { state = 'silent'; },
+    offline() { state = 'offline'; for (const socket of sockets) socket.destroy(); },
+    online() { state = 'online'; },
     close() {
       if (server.listening) server.close();
       for (const socket of sockets) socket.destroy();
@@ -41,17 +59,23 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
   const broker = await startBroker({
     name: 'workspace-electron', token: true,
     setup: paths => { claude = installFakeClaudeCli(paths.bin); },
-    env: () => ({ COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_CLAUDE_BIN: claude.path }),
+    env: () => ({ COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_CLAUDE_BIN: claude.path,
+      COSYNCING_TEST_HUB_EVICT_GRACE_MS: '300' }),
   });
-  let relayPath: Awaited<ReturnType<typeof relay>> | undefined;
+  const relays: Awaited<ReturnType<typeof relay>>[] = [];
   try {
-    const primary = relayPath = await relay(broker.port);
+    const primary = await relay(broker.port);
+    relays.push(primary);
+    const backup = await relay(broker.port);
+    relays.push(backup);
     const configuration = (await broker.client().get('/api/connection/configuration')).body;
     expect((await broker.client().post('/api/connection/configuration', {
-      ...configuration, advertisedOrigins: [primary.origin, broker.url],
+      ...configuration, advertisedOrigins: [primary.origin, backup.origin, broker.url],
     })).status).toBe(200);
     const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'queue', { title: 'Review queue',
-      history: [{ t: 'user', key: 'first', text: 'Inspect the queue' }] });
+      history: [...Array.from({ length: 1000 }, (_, i) => ({
+        t: 'user', key: 'previous-' + i, text: 'Review item ' + i + ' in the release queue. '.repeat(8),
+      })), { t: 'user', key: 'first', text: 'Inspect the queue' }] });
     await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
     const downloads = join(broker.paths.root, 'downloads');
     mkdirSync(downloads);
@@ -91,14 +115,47 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
         await first.getByText('Server identity mismatch.', { exact: true }).waitFor();
         expect(credentials).toEqual([false]);
       } finally { foreign.stop(true); }
-      await alternate.fill(broker.url);
+      await alternate.fill(backup.origin);
       await submit.click();
-      const secondary = first.locator('.routes > div').filter({ hasText: broker.url });
+      const secondary = first.locator('.routes > div').filter({ hasText: backup.origin });
       await secondary.getByRole('button', { name: 'Use only this address' }).click();
       await secondary.getByText('Active address').waitFor();
-      primary.close();
       await first.getByRole('button', { name: 'Automatic recovery' }).click();
       await first.getByRole('button', { name: 'Automatic recovery', pressed: true }).waitFor();
+      await first.locator('.routes > div').filter({ hasText: primary.origin }).getByText('Active address').waitFor();
+      await first.keyboard.press('Escape');
+      await first.getByRole('navigation').getByText(pi.title, { exact: true }).click();
+      await first.getByText('Inspect the queue', { exact: true }).waitFor();
+      const roster = () => first.evaluate(async () => {
+        const api = Reflect.get(globalThis, 'workspace');
+        const [{ id }] = await api.list();
+        return (await api.request(id, 'roster', false)).sessions.map((s: { title: string }) => s.title);
+      });
+      primary.silent();
+      expect(await roster()).toContain(pi.title);
+      expect(primary.ignored).toBeGreaterThan(0);
+      await first.locator('.session-heading small').filter({ hasText: 'Drive' }).waitFor();
+      const dropped = primary.ignored;
+      const verified = backup.proofs;
+      // Expire the one-minute cache. Restore real time before the broker
+      // signs its challenge, so proof validity still uses the real clocks.
+      backup.hold();
+      await app.evaluate(() => {
+        const now = Date.now;
+        Reflect.set(globalThis, 'originalNow', now);
+        Date.now = () => now() + 61000;
+      });
+      const renewal = roster();
+      try {
+        await eventually(() => backup.proofs > verified || primary.ignored > dropped, { what: 'route renewal' });
+      } finally {
+        await app.evaluate(() => { Date.now = Reflect.get(globalThis, 'originalNow'); Reflect.deleteProperty(globalThis, 'originalNow'); });
+        backup.resume();
+      }
+      expect(await renewal).toContain(pi.title);
+      expect(primary.ignored).toBe(dropped);
+      await first.getByTitle(primary.origin).click();
+      await first.getByRole('button', { name: 'Connection routes' }).click();
       await secondary.getByText('Active address').waitFor();
       await first.keyboard.press('Escape');
       const settings = join(broker.paths.root, 'appearance.sqlite');
@@ -134,15 +191,30 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await first.getByRole('navigation').getByText('Review queue', { exact: true }).click();
       await first.getByText('Inspect the queue', { exact: true }).waitFor();
       const prompt = first.getByLabel('Message', { exact: true });
-      await prompt.pressSequentially('Timing probe');
-      await prompt.fill('');
       await first.keyboard.press('Control+Shift+p');
       await first.getByRole('dialog').getByText('Diagnostics', { exact: true }).click();
-      await first.locator('dl .bar').filter({ hasText: 'Input samples' }).locator('dd').filter({ hasText: /^[1-9]/ }).waitFor();
+      const metric = (name: string) => first.locator('.panel dl .bar').filter({ hasText: name }).locator('dd');
+      await metric('Reconnects').filter({ hasText: /^[1-9]/ }).waitFor();
+      // Edit while live output is arriving over the recovered socket. Retain
+      // only aggregate numbers from the bounded diagnostic window.
+      const sample = 'review ';
+      for (let i = 0; i < 40; i++) {
+        await Promise.all([
+          pi.emit({ t: 'delta', key: 'progress', delta: 'check ' + i + ' ' }),
+          prompt.pressSequentially(sample),
+        ]);
+      }
+      await first.locator('.transcript').getByText(/check 39/).waitFor();
+      expect(await prompt.inputValue()).toBe(sample.repeat(40));
+      await metric('Input samples').filter({ hasText: /^200$/ }).waitFor();
+      await metric('Sampled frames').filter({ hasText: /^[1-9]/ }).waitFor();
+      await pi.emit({ t: 'final', key: 'progress', text: 'Queue reviewed' });
+      await prompt.fill('');
       const timing = await first.locator('.panel dl .bar').evaluateAll(rows => Object.fromEntries(rows.map(row =>
         [row.querySelector('dt')!.textContent, Number(row.querySelector('dd')!.textContent)])));
-      console.log('Desktop interaction sample (GPU disabled)', process.platform, JSON.stringify(timing));
-      expect(timing['Input samples']).toBeGreaterThan(0);
+      console.log('Desktop interaction sample (GPU disabled, 1001 history, 40 deltas)', process.platform, JSON.stringify(timing));
+      expect(timing['Input samples']).toBe(200);
+      expect(timing['Retained messages']).toBeGreaterThanOrEqual(100);
       await first.getByRole('button', { name: 'Close panel' }).click();
       // Check the actual renderer global object. The test runtime can fold
       // a bare typeof require before Playwright serializes the function.
@@ -189,10 +261,55 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await first.locator('.toolbar').getByText('Branch audit', { exact: true }).waitFor();
       await first.waitForFunction(value => (document.getElementById('prompt') as HTMLTextAreaElement)?.value === value, audit);
       expect(claude.launches().flatMap(promptTexts)).not.toContain(audit);
-      await first.getByRole('button', { name: 'Send prompt' }).click();
+      await second.close();
+      await first.bringToFront();
+      await first.keyboard.press('Control+Shift+p');
+      await first.getByRole('dialog').getByText('Diagnostics', { exact: true }).click();
+      const model = first.getByRole('combobox', { name: 'Model', exact: true });
+      const effort = first.getByLabel('Effort', { exact: true });
+      const mode = first.getByLabel('Permission mode', { exact: true });
+      await model.selectOption({ label: 'Opus' });
+      await effort.selectOption('high');
+      await mode.selectOption('plan');
+      await prompt.press('Control+End');
+      await prompt.press('Enter');
+      expect(await prompt.inputValue()).toBe(audit + '\n');
+      await prompt.press('Backspace');
+      // Both paths refuse connections. Only advance renderer timers, leaving
+      // real IPC, ticket acquisition, broker ownership and sockets in play.
+      await first.clock.install();
+      primary.offline();
+      backup.offline();
+      const reconnect = first.getByRole('button', { name: 'Reconnect', exact: true });
+      await reconnect.click();
+      await first.getByText('Could not open session.', { exact: true }).waitFor();
+      await prompt.focus();
+      const send = first.getByRole('button', { name: 'Send prompt' });
+      for (let attempt = 1; attempt <= 6; attempt++) {
+        await first.clock.fastForward(30000);
+        await metric('Reconnects').filter({ hasText: new RegExp('^' + attempt + '$') }).waitFor();
+        await reconnect.waitFor();
+        expect(await send.isDisabled()).toBe(true);
+        expect(await prompt.evaluate(node => node === document.activeElement)).toBe(true);
+      }
+      const created = await pi.client.waitForSession(s => s.title === 'Branch audit' && s.sessionOwner?.state === 'none');
+      expect(created.tool).toBe('claude');
+      backup.online();
+      await first.clock.fastForward(30000);
+      await first.locator('.composer button.primary:enabled').waitFor();
+      expect(await prompt.evaluate(node => node === document.activeElement)).toBe(true);
+      expect(await prompt.inputValue()).toBe(audit);
+      expect(await model.locator('option:checked').innerText()).toBe('Opus');
+      expect(await effort.inputValue()).toBe('high');
+      expect(await mode.inputValue()).toBe('plan');
+      expect(claude.launches().flatMap(promptTexts)).not.toContain(audit);
+      await first.keyboard.press('Control+Enter');
       const launch = await eventually(() => claude.launches().find(item => promptTexts(item).includes(audit)),
         { what: 'the selected Claude session receives the reviewed draft' });
       expect(promptTexts(launch)).toEqual([audit]);
+      expect(claude.option(launch, '--model')).toBe('opus');
+      expect(claude.option(launch, '--effort')).toBe('high');
+      expect(claude.option(launch, '--permission-mode')).toBe('plan');
       const { qr } = await createOffer(pi.client, { clientLabel: 'Companion' });
       await first.getByTitle(primary.origin, { exact: true }).click();
       await first.getByLabel('Server address').fill(broker.url);
@@ -214,5 +331,5 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       }
       throw error;
     } finally { await app.close(); }
-  } finally { relayPath?.close(); await broker.stop(); }
+  } finally { for (const path of relays) path.close(); await broker.stop(); }
 });

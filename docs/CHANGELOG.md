@@ -26,6 +26,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- The desktop preview switches away from silent addresses in automatic mode
+  and keeps the working address on recheck. Open sessions keep reconnecting,
+  preserve draft settings and focus, and resume Drive when the broker offers
+  it. Enter adds a line on desktop. Use Ctrl+Enter or ⌘+Enter to send.
+
 - Messages Claude Code queues for itself, such as the one that continues a task
   after a usage limit resets or a scheduled wakeup, no longer stay at the end of
   the conversation marked Queued. They settle where Claude took them and start
