@@ -19,6 +19,14 @@ export const DESKTOP_HELPER_RESOURCE_ID = 'desktop-update-helper';
  */
 export const QUALIFIED_DESKTOP_UPDATER_HOSTS: readonly DesktopClientHost[] = [];
 
+/**
+ * The saved-data version (`schemaVersion` in app_database.dart) of the desktop apps that can update in
+ * place. The app refuses to open data newer than itself, so a failed start is undone automatically only
+ * for a release still at this version: after a release that raised it, the previous app would not start
+ * either. Raise this only when `DESKTOP_UPDATE_HELPER_VERSION` also stops older apps from updating.
+ */
+export const IN_APP_UPDATE_SAVED_DATA_VERSION = 21;
+
 /** Native providers require independent handoff, restart and rollback acceptance.
  * Windows uses the isolated signed-upgrade journey in the native Windows suite. */
 export const QUALIFIED_BROKER_UPDATE_PROVIDERS: readonly BrokerServiceProvider[] = ['systemd', 'task-scheduler'];

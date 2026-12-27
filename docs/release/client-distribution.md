@@ -97,12 +97,17 @@ Each running desktop app works out who owns it before it offers anything:
   on a mounted disk image are refused with guidance instead.
 - **Anything else** keeps the download link.
 
-Both paths pin the release the user reviewed, verify the archive against the
-signed manifest's size and digest, and restore the previous version when the
-new one does not report a start and the release allows a downgrade; otherwise
-both copies are kept for recovery. For the installer's copy, the update also
-stops before the app closes when another copy of the same install is running,
-and the user can retry, force quit that copy, or cancel.
+Both paths pin the release the user reviewed and verify the archive against the
+signed manifest's size and digest. They restore the previous version when the
+new one does not start and the release allows it; otherwise both copies are kept
+for recovery. Release assembly allows it while the app's saved-data version is
+the one earlier apps already use. After a release that raises that version, the
+previous app could not open the newer data, so it is not reopened.
+
+For the installer's copy, a new version that is still running is never closed to
+go back. The update also stops before the app closes when another copy of the
+same install is running, and the user can retry, force quit that copy, or
+cancel.
 
 A release offers an in-app update only to hosts it advertises: `updater.desktop`
 for the installer's copy and `standaloneUpdater.hosts` for a downloaded copy.

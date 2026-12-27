@@ -49,6 +49,9 @@ final class AppDatabase extends _$AppDatabase {
   /// Default web path for the compiled Drift worker.
   static final Uri defaultWebDriftWorkerUri = Uri.parse('drift_worker.js');
 
+  /// Raising this means an in-app desktop update that fails to start no longer
+  /// returns to the previous app, which could not open the newer data
+  /// (`IN_APP_UPDATE_SAVED_DATA_VERSION` in desktop-updater-support.ts).
   @override
   int get schemaVersion => 21;
 

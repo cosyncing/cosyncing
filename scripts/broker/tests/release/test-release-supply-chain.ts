@@ -44,6 +44,7 @@ import {
   BROKER_CONTRACT,
   CLIENT_MINIMUM_BROKER_CONTRACT_REVISION,
 } from '../../../../packages/typescript/protocol/src/index.ts';
+import { IN_APP_UPDATE_SAVED_DATA_VERSION } from '../../../../packages/typescript/broker/src/updates/desktop-updater-support.ts';
 import { SETUP_STATE_SCHEMA_VERSION } from '../../../../packages/typescript/broker/src/installation/setup-state.ts';
 import {
   insideSupervisedProcessGroup,
@@ -55,6 +56,7 @@ import {
   canonicalProductVersion,
   parseRenderedClientTable,
   resolveClientArtifacts,
+  clientSavedDataVersion,
   resolveAndroidClientArtifact,
   sha256,
   BOOTSTRAP_TEMPLATES,
@@ -591,9 +593,15 @@ try {
     baseUrl: `https://releases.example/cosyncing/v${version}`, version, sourceCommit: commit,
     publishedAt: buildDate, keyId: 'test-2026', privateKeyPem: privatePem, publicKeyPem: publicPem,
     p256PrivateKeyPem: p256PrivatePem, p256PublicKeyPem: p256PublicPem, standaloneClientHosts: ['linux-x64'],
+    clientSavedDataVersion: IN_APP_UPDATE_SAVED_DATA_VERSION + 1,
   });
   const standaloneManifest = JSON.parse(readFileSync(join(standaloneDirectory, 'release-manifest.json'), 'utf8')) as
-    { standaloneUpdater?: { schemaVersion: number; hosts: Record<string, { capabilities: string[] }> } };
+    { updater: { safeDowngrade?: boolean };
+      standaloneUpdater?: { schemaVersion: number; hosts: Record<string, { capabilities: string[] }> } };
+  check('a failed in-app update may reopen the previous app only while the saved data is unchanged',
+    assembled.manifest.updater?.safeDowngrade
+        === (clientSavedDataVersion() === IN_APP_UPDATE_SAVED_DATA_VERSION ? true : undefined)
+      && !('safeDowngrade' in standaloneManifest.updater));
   check('a qualified standalone host is signed at top level and the deployed reader still verifies it',
     standaloneManifest.standaloneUpdater?.schemaVersion === 1
       && Object.keys(standaloneManifest.standaloneUpdater.hosts).join() === 'linux-x64'

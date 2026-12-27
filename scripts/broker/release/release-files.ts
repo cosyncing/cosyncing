@@ -29,7 +29,8 @@ import {
 } from '../../../packages/typescript/broker/src/runtime/application-identity.ts';
 import { pinnedReleaseBunRuntime } from '../../../packages/typescript/broker/src/updates/bun-runtime-upgrade.ts';
 import {
-  DESKTOP_UPDATE_HELPER_VERSION, QUALIFIED_DESKTOP_UPDATER_HOSTS, QUALIFIED_STANDALONE_CLIENT_HOSTS,
+  DESKTOP_UPDATE_HELPER_VERSION, IN_APP_UPDATE_SAVED_DATA_VERSION, QUALIFIED_DESKTOP_UPDATER_HOSTS,
+  QUALIFIED_STANDALONE_CLIENT_HOSTS,
   standaloneUpdaterAdvertisement, type StandaloneUpdaterAdvertisement,
 } from '../../../packages/typescript/broker/src/updates/desktop-updater-support.ts';
 import { CLIENT_MINIMUM_BROKER_CONTRACT_REVISION, UPDATE_MANAGEMENT_CONTRACT_VERSION } from '../../../packages/typescript/protocol/src/index.ts';
@@ -118,6 +119,14 @@ export interface AndroidClientArtifact {
 
 export function androidClientAssetName(version: string): string {
   return `${PRODUCT_IDENTITY.releaseAssetPrefix}-client-${version}-android.apk`;
+}
+
+/** The saved-data version of the app being released, from its source. */
+export function clientSavedDataVersion(): number {
+  const source = readFileSync(join(ROOT, 'packages/dart/broker_client_flutter/lib/src/app_database.dart'), 'utf8');
+  const match = /^ {2}int get schemaVersion => (\d+);$/m.exec(source);
+  if (!match) throw new Error('the client saved-data version could not be read');
+  return Number(match[1]);
 }
 
 /** Resolve the accepted APK and its source-controlled Android identity. */
@@ -363,6 +372,8 @@ export interface ReleaseAssemblyOptions {
    * assembly tests pass another, to prove the signed key and its old-reader compatibility.
    */
   standaloneClientHosts?: readonly ClientHost[];
+  /** Defaults to the app's own source; only assembly tests pass another. */
+  clientSavedDataVersion?: number;
 }
 
 export interface ReleaseAssemblyResult {
@@ -965,6 +976,9 @@ export function assembleRelease(options: ReleaseAssemblyOptions): ReleaseAssembl
         minimumBrokerRevision: CLIENT_MINIMUM_BROKER_CONTRACT_REVISION,
         surfaceHash: jsEvidence.contract.surfaceHash,
       },
+      // The previous app can still read what this one saved, so a failed in-app update may reopen it.
+      ...((options.clientSavedDataVersion ?? clientSavedDataVersion()) === IN_APP_UPDATE_SAVED_DATA_VERSION
+        ? { safeDowngrade: true } : {}),
       desktop: Object.fromEntries(clients
         .filter((client) => QUALIFIED_DESKTOP_UPDATER_HOSTS.includes(client.host))
         .map((client) => [client.host, { capabilities: ['prepare', 'client-replace', 'client-relaunch'] }])),
