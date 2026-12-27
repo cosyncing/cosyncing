@@ -11,13 +11,13 @@ export function AllServers({ accounts, host, open }: {
   const [hidden, include] = useState(false);
   const [status, filter] = useState('');
   const needle = query.trim().toLowerCase();
-  return <section><div className="search"><input autoFocus aria-label="Search all servers" type="search"
-    placeholder="Search title, agent or project" value={query} onChange={e => search(e.target.value)}/>
-    <select aria-label="Session status" value={status} onChange={e => filter(e.target.value)}>
-      <option value="">All statuses</option><option value="needs-input">{t('Waiting for you')}</option>
-      <option value="working">{t('Working')}</option><option value="idle">Idle</option>
+  return <section><div className="search"><input autoFocus aria-label={t('Search all servers')} type="search"
+    placeholder={t('Search title, agent or project')} value={query} onChange={e => search(e.target.value)}/>
+    <select aria-label={t('Session status')} value={status} onChange={e => filter(e.target.value)}>
+      <option value="">{t('All statuses')}</option><option value="needs-input">{t('Waiting for you')}</option>
+      <option value="working">{t('Working')}</option><option value="idle">{t('Idle')}</option>
     </select></div>
-    <label><input type="checkbox" checked={hidden} onChange={e => include(e.target.checked)}/>Include hidden sessions</label>
+    <label><input type="checkbox" checked={hidden} onChange={e => include(e.target.checked)}/>{t('Include hidden sessions')}</label>
     {accounts.map(account => <section key={account.id}><h3>{account.origin}</h3>
       <Resource query={() => host.client(account.id).request('roster', false)}>{({ sessions, complete }, refresh) => {
         const results = sessions.filter(s => (hidden || !(s.appHidden || s.appHiddenByAncestor)) &&
@@ -56,8 +56,8 @@ export function ShortcutHelp({ desktop }: { desktop: boolean }) {
       ['Select all', 'Ctrl A'], ['Invert selection', 'Ctrl I'], ['Cancel selection', 'Delete'], ['Clear search or selection', 'Esc'],
     ]],
   ] as const;
-  return <><h2>Keyboard shortcuts</h2><p>Use ⌘ on macOS. Single-key navigation pauses while typing.</p>
-    {groups.map(([group, entries]) => <section key={group}><h3>{group}</h3>
-      {entries.map(([label, keys]) => <div className="binding bar" key={label}><span>{label}</span><kbd>{keys}</kbd></div>)}
+  return <><h2>{t('Keyboard shortcuts')}</h2><p>{t('Use ⌘ on macOS. Single-key navigation pauses while typing.')}</p>
+    {groups.map(([group, entries]) => <section key={group}><h3>{t(group)}</h3>
+      {entries.map(([label, keys]) => <div className="binding bar" key={label}><span>{t(label)}</span><kbd>{keys}</kbd></div>)}
     </section>)}</>;
 }

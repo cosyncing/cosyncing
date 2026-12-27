@@ -15,6 +15,22 @@ const ids = [
   'sessionFind', 'serverScopeAll', 'transfersTitle', 'sessionDetailRenameTooltip', 'sessionTakeOver',
   'terminalOutput', 'activity', 'thinking', 'dismiss', 'stop', 'sessionRosterFilters', 'workspaceServerManage',
   'workspaceUndoCloseTabs', 'sessionHide', 'sessionUnhide', 'updatesTitle',
+  'exitPlan', 'currentGoal', 'newSessionLaunchOpeningLabel',
+  'attentionPageRecent', 'fileViewerModeRendered', 'fileViewerModeSource',
+  'connectionConnecting', 'sessionFindOlder', 'transferStatusQueued',
+  'sessionPermissionModeFallback', 'questionResolved', 'sessionComposerAgentModeGenericLabel',
+  'sessionComposerSendTooltip', 'sessionsEmptyAction', 'serverScopeCurrent',
+  'settingsShowBackgroundSessionsTitle', 'settingsBrokerHealthTitle', 'workspace',
+  'sessionStatusTooltip', 'fileViewerBrowseFiles', 'sessionRosterAllStatuses',
+  'sessionRosterStatusIdle', 'sessionActionsMenu', 'sessionExportTranscript',
+  'transferDirectionDownload', 'fileViewerOpenInBrowser', 'usageByAgent',
+  'workspaceRunning', 'settingsQuotaWarningsTitle', 'done',
+  'scheduleRepeatOnce', 'scheduleRepeatDaily', 'scheduleRepeatWeekdays',
+  'scheduleRepeatCron', 'scheduleSendAtLabel', 'sessionHistoryPromptRetry',
+  'scheduleMessageEditTitle', 'overviewQuotaAllCompact', 'updatesSelectAll',
+  'liveStateClearFinished', 'settingsAndroidAppUpdateCheckAction', 'updatesHistory',
+  'routesAutomatic', 'readAloud', 'resume',
+  'fileMediaPause',
 ];
 const catalogs: Record<string, Record<string, string>> = {};
 for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {
@@ -26,7 +42,7 @@ for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {
 async function bundle(entry: string, dir: string, host = false) {
   const result = await Bun.build({
     entrypoints: [join(root, entry)], outdir: dir, target: host ? 'node' : 'browser',
-    format: host ? 'cjs' : 'iife', external: host ? ['electron'] : [],
+    format: host ? 'cjs' : 'iife', external: host ? ['electron', 'undici'] : [],
     ...(host ? {} : { banner: '(() => {', footer: '})();' }),
     naming: host ? '[name].cjs' : 'app.js', minify: !host,
     define: { 'process.env.NODE_ENV': '"production"', WORKSPACE_CATALOGS: JSON.stringify(catalogs) },

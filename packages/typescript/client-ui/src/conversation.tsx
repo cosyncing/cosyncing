@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Paperclip, Quote, Send, S
 import type { AgentMessage, ModelOption, PlanSemantic, PlanAction } from '@cosyncing/protocol';
 import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
-import { RichText, type Attachment } from './panels';
+import { measureInput, RichText, type Attachment } from './panels';
 import { Dictation, readText, stopReading } from './voice';
 import { load, save } from './common';
 import { restoreFiles, retainFiles, attachFiles, stageFiles, type PendingFile } from './uploads';
@@ -35,7 +35,7 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
   const disabled = !enabled || busy || message.readOnly || message.blocking === false ||
     (message.type === 'question-request' && message.answerInTerminal);
   return <section className="decision" tabIndex={-1} data-decision={message.requestId}>
-    <small>{disabled && !busy ? 'Read only' : busy ? 'Waiting for confirmation' : 'Needs your input'}</small>
+    <small>{disabled && !busy ? t('Read only') : busy ? t('Waiting for confirmation') : t('Needs your input')}</small>
     {message.type === 'permission-request' ? <>
       <h3>{message.title}</h3>{message.detail && <p>{message.detail}</p>}
       {message.inputPreview && <pre>{message.inputPreview}</pre>}
@@ -44,9 +44,9 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
       <div className="bar">{(message.options?.length ? message.options : ['reject', 'approve']).map(decision =>
         <button key={decision} disabled={disabled} className={decision === 'approve' ? 'primary' : undefined}
           onClick={() => submit({ kind: 'approve', decision })}>
-          {decision === 'approve' ? <><Check/>Approve once</> : decision === 'approve-session' ?
-            'Allow for this session' : decision === 'reject' ? 'Reject' :
-            decision === 'approve-rule' ? 'Allow by rule' : decision}</button>)}</div>
+          {decision === 'approve' ? <><Check/>{t('Approve once')}</> : decision === 'approve-session' ?
+            t('Allow for this session') : decision === 'reject' ? 'Reject' :
+            decision === 'approve-rule' ? t('Allow by rule') : decision}</button>)}</div>
     </> : <form onSubmit={answer} onKeyDown={e => {
       if (e.nativeEvent.isComposing) return;
       if (e.key === 'Enter' && !disabled) { e.preventDefault(); e.currentTarget.requestSubmit(); }
@@ -58,10 +58,10 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
       <legend>{q.question}</legend>
       {q.options.map(o => <label key={o.label}><input type={q.multiple ? 'checkbox' : 'radio'} value={o.label} name={'answer-' + i}/>
         {o.label} {o.description}</label>)}
-      {q.freeText !== false && <input aria-label="Your answer" name={'text-' + i} placeholder="Your answer"
+      {q.freeText !== false && <input aria-label={t('Your answer')} name={'text-' + i} placeholder={t('Your answer')}
         type={q.kind === 'number' ? 'number' : 'text'} min={q.min} max={q.max} step={q.step}/>}
-    </fieldset>)}<button disabled={disabled} className="primary">Send answer</button>
-      {message.answerInTerminal && <p>Answer this question in the terminal.</p>}</form>}
+    </fieldset>)}<button disabled={disabled} className="primary">{t('Send answer')}</button>
+      {message.answerInTerminal && <p>{t('Answer this question in the terminal.')}</p>}</form>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }
@@ -69,12 +69,12 @@ const TextMessage = memo(function TextMessage({ message, quote }: { message: Age
   const text = words(message);
   const getText = () => window.getSelection()?.toString() || text;
   return <article className={message.type === 'user-message' ? 'mine' : 'reply'}>
-    {message.type === 'user-message' ? <div>{message.queued && <small>Queued · </small>}{text}</div> : <RichText source={text}/>}
-    {'bodyTruncated' in message && message.bodyTruncated && <small>Message shortened by server</small>}
+    {message.type === 'user-message' ? <div>{message.queued && <small>{t('Queued')} · </small>}{text}</div> : <RichText source={text}/>}
+    {'bodyTruncated' in message && message.bodyTruncated && <small>{t('Message shortened by server')}</small>}
     <div className="row-actions">
-      <button title="Copy Markdown" onClick={() => navigator.clipboard.writeText(getText())}><Copy/></button>
+      <button title={t('Copy Markdown')} onClick={() => navigator.clipboard.writeText(getText())}><Copy/></button>
       <button title={t('Quote')} onClick={() => quote(getText())}><Quote/></button>
-      {'speechSynthesis' in window && <button title="Read aloud or stop" onClick={() => {
+      {'speechSynthesis' in window && <button title={t('Read aloud or stop')} onClick={() => {
         if (speechSynthesis.speaking) stopReading();
         else readText(getText());
       }}><Volume2/></button>}
@@ -96,24 +96,24 @@ function PlanControls({ plan, conversation }: { plan: PlanSemantic; conversation
     } catch (e) { say(errorText(e)); setBusy(false); }
   }
   if (plan.state === 'completed' || plan.state === 'exited') return null;
-  return <section>{plan.actions.edit && <textarea aria-label="Plan feedback" value={comment} disabled={busy}
+  return <section>{plan.actions.edit && <textarea aria-label={t('Plan feedback')} value={comment} disabled={busy}
     maxLength={20000} onChange={e => edit(e.target.value)}/>}
     <div className="bar">{(['edit', 'exit', 'approve'] as const).map(action => plan.actions[action] &&
       <button key={action} disabled={busy || action === 'edit' && !comment.trim()} onClick={() => act(action)}>
-        {{ approve: 'Approve plan', exit: 'Exit plan', edit: 'Request changes' }[action]}</button>)}</div>
+        {{ approve: t('Approve plan'), exit: t('Exit plan'), edit: t('Request changes') }[action]}</button>)}</div>
     {result && <p role="status">{result}</p>}</section>;
 }
 function Detail({ m, openFile, writer }: { m: AgentMessage; openFile: (path: string, file?: Attachment) => void; writer?: Conversation }) {
   switch (m.type) {
-    case 'permission-resolved': return <><small>Permission · {m.decision}</small> <small>{m.decidedBy} {m.releaseReason}</small></>;
-    case 'question-resolved': return <><small>Question resolved</small> <small>{m.decidedBy} {m.releaseReason}</small>
+    case 'permission-resolved': return <><small>{t('Permission')} · {m.decision}</small> <small>{m.decidedBy} {m.releaseReason}</small></>;
+    case 'question-resolved': return <><small>{t('Question resolved')}</small> <small>{m.decidedBy} {m.releaseReason}</small>
       {m.answers?.map((row, i) => <p key={i}>{row.join(', ')}</p>)}</>;
     case 'agent-activity': return m.status === 'retired' ? null : <details>
       <summary>{m.title} · {m.status}{m.agentsTotal !== undefined && ` · ${m.agentsDone ?? 0}/${m.agentsTotal}`}</summary>
       {m.subtitle && <p>{m.subtitle}</p>}
       {m.children?.map(child => <p key={child.key}>{child.title} · {child.status} {child.phase}</p>)}
       {m.output && <pre>{m.output.truncated && '…\n'}{m.output.text}</pre>}
-      {m.exitCode !== undefined && <small>Exit code {m.exitCode}</small>}</details>;
+      {m.exitCode !== undefined && <small>{t('Exit code')} {m.exitCode}</small>}</details>;
     case 'goal-state': return m.status === 'cleared' || m.status === 'active' ? null :
       <small>{m.title} · {m.status} {m.detail}</small>;
     case 'run-summary': return <small>{m.origin === 'background' && 'Background · '}{m.status}
@@ -222,13 +222,13 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
       list.scrollToIndex(anchor.newer ? 0 : rows.length - 1, { align: anchor.newer ? 'start' : 'end' });
     }
   }, [state.paging, rows, list]);
-  return <>{goals.map(goal => <div key={goal.key ?? 'current'} className="bar notice"><strong>{goal.title || 'Current goal'}</strong>
+  return <>{goals.map(goal => <div key={goal.key ?? 'current'} className="bar notice"><strong>{goal.title || t('Current goal')}</strong>
     <small>{goal.detail}</small></div>)}<div className="transcript-wrap">
     {(state.older || state.newer || state.interrupted) && <div className="earlier bar">
-      {state.older && <button disabled={!!state.paging} onClick={() => page()}><ArrowUp/>Earlier messages</button>}
-      {state.newer && <button disabled={!!state.paging} onClick={() => page(true)}><ArrowDown/>Later messages</button>}
-      {state.interrupted && <button onClick={() => { follow.current = true; conversation.open(); }}>Partial history · Return to latest</button>}
-      {state.paging && <small role="status">Loading…</small>}
+      {state.older && <button disabled={!!state.paging} onClick={() => page()}><ArrowUp/>{t('Earlier messages')}</button>}
+      {state.newer && <button disabled={!!state.paging} onClick={() => page(true)}><ArrowDown/>{t('Later messages')}</button>}
+      {state.interrupted && <button onClick={() => { follow.current = true; conversation.open(); }}>{t('Partial history · Return to latest')}</button>}
+      {state.paging && <small role="status">{t('Loading…')}</small>}
     </div>}
     <div className="transcript" ref={container} onScroll={e => {
       const el = e.currentTarget;
@@ -237,7 +237,7 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
       if (state.older && !previous.current && !state.paging && !state.feedback && el.scrollTop < 80 &&
         el.scrollHeight > el.clientHeight + 200 && !follow.current && !document.hidden && !jump) page();
     }}>
-      {!rows.length && <div className="empty">{state.status === 'Online' ? 'No messages yet' : state.status}</div>}
+      {!rows.length && <div className="empty">{state.status === 'Online' ? t('No messages yet') : t(state.status)}</div>}
       <div className="paper" style={{ height: total }}>{list.getVirtualItems().map(item => {
         const { message: m, key } = rows[item.index]!;
         return <div key={key} data-index={item.index} ref={list.measureElement}
@@ -253,11 +253,12 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
       follow.current = true;
       if (state.newer || state.interrupted) conversation.open();
       else list.scrollToIndex(rows.length - 1, { align: 'end' });
-    }}><small>{state.rows.length}{state.total ? ' / ' + state.total : ''} loaded</small><ArrowDown/>Latest</button>}
+    }}><small>{state.rows.length}{state.total ? ' / ' + state.total : ''} loaded</small><ArrowDown/>{t('Latest')}</button>}
   </div></>;
 }
 
-export function Composer({ account, conversation, client, state, quoted }: {
+export function Composer({ account, conversation, client, state, quoted, dictate }: {
+  dictate: import('@cosyncing/client-core').Host['dictate'];
   account: string; conversation: Conversation; state: Snapshot; client: Client; quoted?: { text: string };
 }) {
   const key = account + ':draft:' + sessionKey(conversation.ref);
@@ -371,43 +372,43 @@ export function Composer({ account, conversation, client, state, quoted }: {
   return <footer><section className="composer" onDragOver={e => e.preventDefault()}
     onDrop={e => { e.preventDefault(); if (!busy) attach(e.dataTransfer.files); }}>
     {conflict && <div role="alert">Draft changed on another device.
-      <button onClick={() => { setConflict(false); edit(text); }}>Keep mine</button>
-      <button onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>Use remote draft</button></div>}
+      <button onClick={() => { setConflict(false); edit(text); }}>{t('Keep mine')}</button>
+      <button onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>{t('Use remote draft')}</button></div>}
     {error && <div role="alert">{error}<button onClick={() => fail('')}><X/></button></div>}
-    {progress && <small>{progress}<button onClick={() => upload.current?.abort(Error('Upload paused. Send to resume.'))}>Pause upload</button></small>}
+    {progress && <small>{progress}<button onClick={() => upload.current?.abort(Error('Upload paused. Send to resume.'))}>{t('Pause upload')}</button></small>}
     {files.map(({ file, uploadId }, i) => <button key={i} disabled={busy} onClick={() => {
       replace(files.filter((_, n) => n !== i));
       if (uploadId) void client.request('discard', { ...conversation.ref, uploadId }).catch(e => fail(errorText(e)));
     }}>{file.name}<X/></button>)}
     {text.startsWith('/') && state.commands.filter(c => c.name.startsWith(text.slice(1)) && text !== '/' + c.name).slice(0, 5)
       .map(command => <button key={command.name} onClick={() => edit('/' + command.name)}>/{command.name}</button>)}
-    <textarea id="prompt" ref={prompt} value={text} rows={2} placeholder={allowed ? 'Message the agent…' : 'Draft a reply while observing…'} aria-label={t('Message')}
+    <textarea id="prompt" ref={prompt} value={text} rows={2} placeholder={allowed ? t('Message the agent…') : t('Draft a reply while observing…')} aria-label={t('Message')}
       onPaste={e => { if (!busy && e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
-      onChange={e => edit(e.target.value)} onKeyDown={e => {
+      onChange={e => { measureInput(e.timeStamp); edit(e.target.value); }} onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
       }}/>
     <div className="bar"><input hidden multiple type="file" ref={picker} onChange={e => { attach(e.target.files); e.target.value = ''; }}/>
-      <button title="Attach files" disabled={busy || restoring} onClick={() => picker.current?.click()}><Paperclip/></button>
-      <Dictation disabled={busy || conflict} fail={fail} append={value => {
+      <button title={t('Attach files')} disabled={busy || restoring} onClick={() => picker.current?.click()}><Paperclip/></button>
+      <Dictation native={dictate} disabled={busy || conflict} fail={fail} append={value => {
         edit(current.current + (current.current && !/\s$/.test(current.current) ? ' ' : '') + value);
       }}/>
-      {state.options?.agents?.length ? <select aria-label="Agent mode" disabled={!allowed || busy} defaultValue="" onChange={e =>
+      {state.options?.agents?.length ? <select aria-label={t('Agent mode')} disabled={!allowed || busy} defaultValue="" onChange={e =>
         conversation.act({ kind: 'set-agent', agent: e.target.value }).catch(err => fail(errorText(err)))}>
         <option value="" disabled>{t('Agent')}</option>{state.options.agents.map(a => <option key={a.name}>{a.name}</option>)}</select> : null}
       {models.length > 0 && <select aria-label={t('Model')} value={model ? models.indexOf(model) : -1}
         onChange={e => { setModel(models[+e.target.value]); setEffort(''); setSpeed(''); }}>
-        <option value="-1">{state.session?.info.currentModel?.modelID || 'Model'}</option>
+        <option value="-1">{state.session?.info.currentModel?.modelID || t('Model')}</option>
         {models.map((m, i) => <option key={i} value={i}>{m.label}</option>)}</select>}
-      {model?.reasoningEfforts?.length ? <select aria-label="Effort" value={effort} onChange={e => setEffort(e.target.value)}>
-        <option value="">Effort</option>{model.reasoningEfforts.map(e => <option key={e.effort} value={e.effort}>{e.label}</option>)}</select> : null}
+      {model?.reasoningEfforts?.length ? <select aria-label={t('Effort')} value={effort} onChange={e => setEffort(e.target.value)}>
+        <option value="">{t('Effort')}</option>{model.reasoningEfforts.map(e => <option key={e.effort} value={e.effort}>{e.label}</option>)}</select> : null}
       {model?.serviceTiers?.length ? <select aria-label={t('Speed')} value={speed} onChange={e => setSpeed(e.target.value)}>
         <option value="">{t('Speed')}</option>{model.serviceTiers.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select> : null}
       {state.options?.modes?.length ? <select aria-label={t('Permission mode')} value={mode} onChange={e => setMode(e.target.value)}>
-        <option value="">Mode</option>{state.options.modes.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}</select> : null}
+        <option value="">{t('Mode')}</option>{state.options.modes.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}</select> : null}
       <span className="spacer"/>
       {stop && state.session?.info.status === 'working' && <button title={t('Stop')} onClick={() =>
         conversation.act({ kind: 'command', name: stop.name }).catch(e => fail(errorText(e)))}><Square/></button>}
       <button className="primary" disabled={!allowed || restoring || busy || conflict || !(files.length || text.trim())}
-        onClick={submit} title="Send prompt" aria-label="Send prompt"><Send/></button>
+        onClick={submit} title={t('Send prompt')} aria-label={t('Send prompt')}><Send/></button>
     </div></section></footer>;
 }

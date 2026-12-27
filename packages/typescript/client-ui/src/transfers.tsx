@@ -91,20 +91,20 @@ export function Transfers({ manager }: { manager: ReturnType<typeof useTransfers
     return () => window.removeEventListener('keydown', key, true);
   });
   return <section><h2>{t('Transfers')}</h2>
-    <div className="search"><input type="search" value={filter} placeholder="Filter downloads" onChange={e => search(e.target.value)}/>
-      <select value={status} aria-label="Transfer status" onChange={e => choose(e.target.value)}><option value="">All</option>
-        {['Downloading', 'Sent to downloads', 'Failed', 'Canceled'].map(s => <option key={s}>{s}</option>)}</select></div>
-    <div className="bar"><button onClick={all}>Select all</button><button onClick={invert}>Invert</button>
-      <button onClick={() => selected.forEach(cancel)}>Cancel selected</button>
-      <button onClick={() => { clear(selected); select([]); }}>Clear finished</button></div>
-    {!visible.length && <p>No matching downloads in this window.</p>}
+    <div className="search"><input type="search" value={filter} placeholder={t('Filter downloads')} onChange={e => search(e.target.value)}/>
+      <select value={status} aria-label={t('Transfer status')} onChange={e => choose(e.target.value)}><option value="">{t('All')}</option>
+        {['Downloading', 'Sent to downloads', 'Failed', 'Canceled'].map(s => <option key={s} value={s}>{t(s)}</option>)}</select></div>
+    <div className="bar"><button onClick={all}>{t('Select all')}</button><button onClick={invert}>{t('Invert')}</button>
+      <button onClick={() => selected.forEach(cancel)}>{t('Cancel selected')}</button>
+      <button onClick={() => { clear(selected); select([]); }}>{t('Clear finished')}</button></div>
+    {!visible.length && <p>{t('No matching downloads in this window.')}</p>}
     {visible.map(j => <section key={j.id}><div className="bar notice">
       <input type="checkbox" aria-label={j.source.path} checked={selected.includes(j.id)} onChange={e =>
         select(e.target.checked ? [...selected, j.id] : selected.filter(id => id !== j.id))}/>
-      <ArrowDownToLine/><span className="truncate">{j.source.path}</span><small>{j.status} · {size(j.received)}</small>
-      {j.saved && <button title="Show in folder" onClick={() => manager.reveal(j)}><FolderOpen/></button>}
-      {j.status === 'Downloading' ? <button title="Cancel download" onClick={() => cancel(j.id)}><X/></button> :
-        <button title="Download again" disabled={full} onClick={() => start(j.source)}><RefreshCw/></button>}</div>
+      <ArrowDownToLine/><span className="truncate">{j.source.path}</span><small>{t(j.status)} · {size(j.received)}</small>
+      {j.saved && <button title={t('Show in folder')} onClick={() => manager.reveal(j)}><FolderOpen/></button>}
+      {j.status === 'Downloading' ? <button title={t('Cancel download')} onClick={() => cancel(j.id)}><X/></button> :
+        <button title={t('Download again')} disabled={full} onClick={() => start(j.source)}><RefreshCw/></button>}</div>
       {j.status === 'Downloading' && <progress max={j.total || 1} value={j.total ? j.received : undefined}/>}
       {j.error && <p role="alert">{j.error}</p>}</section>)}
   </section>;

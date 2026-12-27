@@ -22,8 +22,32 @@ On desktop, Remember requires an available OS secret store for credentials.
 Temporary desktop profiles keep local drafts and attachments across windows
 until you forget the server or start the application again. Browser profiles
 with a token keep credentials, drafts and files in memory for the current tab.
-Other profiles use local app storage. Forget removes that profile's data. There is no import
-from Flutter. Use a disposable profile for review.
+Other profiles use local app storage. Forget removes that profile's data.
+Use a disposable profile for review.
+
+## Connections and migration
+
+For a signed-in profile open **Servers → Connection routes**. Verify the
+original server and compare its public key with the owner's copy before
+adding an address. The owner must advertise each address on the server.
+Additional destinations require HTTPS except for direct loopback connections
+from an HTTP profile. You can set a separate HTTP CONNECT proxy for an HTTPS
+address. Only use proxies you trust. Proxy credentials require HTTPS or a
+local proxy and share the profile's OS storage policy.
+
+Choose **Use only this address** or **Automatic recovery**. Automatic mode
+checks the original address first and then the others in order on recovery.
+The host verifies the signed identity before presenting the credential. It
+checks HTTP and WebSocket access for the same account. Identity mismatches
+and denied access stop recovery. Changes reconnect open sessions. Check the
+history before retrying an interrupted action. The app never resends it.
+
+After closing Flutter, choose **Settings → Import Flutter appearance** and
+select its standalone SQLite database (up to 64 MiB). The preview reads a
+temporary copy and shows supported differences. Choose the preferences to
+apply. **Undo import** restores those settings from the previous import.
+Text sizes map to desktop pixels and both roomy layouts use regular spacing.
+Credentials, servers, drafts and files stay with Flutter.
 
 `bun run workspace:build` also emits `apps/web/dist` for a separate review
 broker's `COSYNCING_WEB_DIR`. The app uses that broker's origin. Use a separate
@@ -44,7 +68,10 @@ Search conversations covers up to ten recently viewed histories in this
 window on the selected server. Choose sessions or clear that history in the
 search dialog. Changes shows the diffs available in the current history
 window. Diagnostics exports only the counters shown. Frame percentiles cover
-the last 600 visible frames. A full desktop performance comparison is pending.
+the last 600 visible frames while the panel is open. Input percentiles cover
+the latest 200 composer edits in the window, from the input event until the
+next animation frame callback. First history measures attachment to receipt
+of the first history frame. A full desktop performance comparison is pending.
 Ctrl/Cmd+5 shows transfers. Desktop workspace files stream into Downloads,
 keeping existing copies intact. Use Show in folder to find a saved file.
 Each window remembers its last 100 transfer entries for the profile.
@@ -52,7 +79,11 @@ Clearing an entry leaves the file in Downloads. F1 opens keyboard help.
 Browser downloads and in-memory attachments are bounded to 64 MiB. Voice in
 Settings selects an installed voice and speed. Compatible secure browsers
 can dictate on device or ask permission to use a recognition service. On
-desktop the message field accepts OS dictation. Keep using Flutter for
-signed installation and app updates, advanced routing and larger browser transfers.
+Windows, the microphone button uses Windows PowerShell and installed
+System.Speech recognition for the selected language. Speak one phrase and
+pause to add it to the draft. Cancel or leave the window to discard it.
+Recognition ends after 25 seconds at most. Where unavailable, use your OS
+dictation shortcut in the message field. Keep using Flutter for signed
+installation, app updates and larger browser transfers.
 This preview cannot replace the production clients yet. The release
 installers do not package it.

@@ -1,14 +1,49 @@
 import { test, expect } from 'bun:test';
 import { join } from 'node:path';
+import { createConnection, createServer, type Socket } from 'node:net';
+import { Database } from 'bun:sqlite';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { _electron } from 'playwright-core';
 import { REPO_ROOT, startBroker } from '../harness/index.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 import { createOffer } from '../harness/pairing.ts';
 
+// Two real addresses for one broker. Closing the first path simulates leaving a network.
+async function relay(port: number) {
+  const sockets = new Set<Socket>();
+  const server = createServer(client => {
+    const upstream = createConnection(port, '127.0.0.1');
+    for (const socket of [client, upstream]) {
+      sockets.add(socket);
+      socket.on('error', () => socket.destroy());
+      socket.on('close', () => { sockets.delete(socket); client.destroy(); upstream.destroy(); });
+    }
+    client.pipe(upstream).pipe(client);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('Missing relay port.');
+  return {
+    origin: 'http://127.0.0.1:' + address.port,
+    close() {
+      if (server.listening) server.close();
+      for (const socket of sockets) socket.destroy();
+    },
+  };
+}
+
 test('sign in to a protected broker and move the session to its own sandboxed window', async () => {
   const broker = await startBroker({ name: 'workspace-electron', token: true, env: { COSYNCING_FS_REMOTE_ENABLED: '1' } });
+  let relayPath: Awaited<ReturnType<typeof relay>> | undefined;
   try {
+    const primary = relayPath = await relay(broker.port);
+    const configuration = (await broker.client().get('/api/connection/configuration')).body;
+    expect((await broker.client().post('/api/connection/configuration', {
+      ...configuration, advertisedOrigins: [primary.origin, broker.url],
+    })).status).toBe(200);
     const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'queue', { title: 'Review queue',
       history: [{ t: 'user', key: 'first', text: 'Inspect the queue' }] });
     await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
@@ -30,11 +65,74 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       const first = await app.firstWindow({ timeout: 12000 });
       await app.evaluate(({ app }, path) => app.setPath('downloads', path), downloads);
       first.setDefaultTimeout(12000);
-      await first.getByLabel('Server address').fill(broker.url);
+      await first.getByLabel('Server address').fill(primary.origin);
       await first.getByLabel('Access token').fill(broker.token!);
       await first.getByRole('button', { name: 'Connect', exact: true }).click();
+      await first.getByTitle(primary.origin).click();
+      await first.getByRole('button', { name: 'Connection routes' }).click();
+      await first.getByRole('button', { name: 'Verify original server' }).click();
+      await first.getByLabel('I verified this key with the server owner').check();
+      const alternate = first.getByLabel('Alternate address');
+      const submit = first.getByRole('button', { name: 'Verify and add' });
+      const credentials: boolean[] = [];
+      const foreign = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+        credentials.push(request.headers.has('x-cosyncing-token') || request.headers.has('x-cosyncing-peer-token'));
+        return Response.json({ version: 1, identityPublicKey: 'foreign' });
+      } });
+      try {
+        await alternate.fill('http://127.0.0.1:' + foreign.port);
+        await submit.click();
+        await first.getByText('Server identity mismatch.', { exact: true }).waitFor();
+        expect(credentials).toEqual([false]);
+      } finally { foreign.stop(true); }
+      await alternate.fill(broker.url);
+      await submit.click();
+      const secondary = first.locator('.routes > div').filter({ hasText: broker.url });
+      await secondary.getByRole('button', { name: 'Use only this address' }).click();
+      await secondary.getByText('Active address').waitFor();
+      primary.close();
+      await first.getByRole('button', { name: 'Automatic recovery' }).click();
+      await first.getByRole('button', { name: 'Automatic recovery', pressed: true }).waitFor();
+      await secondary.getByText('Active address').waitFor();
+      await first.keyboard.press('Escape');
+      const settings = join(broker.paths.root, 'appearance.sqlite');
+      const db = new Database(settings);
+      db.exec("CREATE TABLE app_setting_rows (key TEXT PRIMARY KEY, value TEXT); INSERT INTO app_setting_rows VALUES " +
+        "('ui_theme_mode','dark'),('ui_text_scale','extraLarge'),('ui_locale','ja'),('other','ignored-data')");
+      db.close();
+      // Only supply the native file chooser result. The host opens the actual database.
+      await app.evaluate(({ dialog }, file) => {
+        const previous = dialog.showOpenDialog;
+        Object.assign(dialog, { showOpenDialog: async () => {
+          dialog.showOpenDialog = previous;
+          return { canceled: false, filePaths: [file] };
+        } });
+      }, settings);
+      await first.getByTitle('Settings', { exact: true }).click();
+      await first.getByRole('button', { name: 'Import Flutter appearance' }).click();
+      await first.getByLabel(/Language .*日本語/).uncheck();
+      const appearance = first.getByRole('combobox', { name: 'Appearance' });
+      expect(await appearance.inputValue()).toBe('system');
+      await first.getByRole('button', { name: 'Apply selected settings' }).click();
+      expect(await appearance.inputValue()).toBe('dark');
+      expect(await first.getByRole('slider', { name: 'Text size' }).inputValue()).toBe('20');
+      await first.getByRole('button', { name: 'Undo import' }).click();
+      expect(await appearance.inputValue()).toBe('system');
+      expect(await first.evaluate(() => JSON.stringify(localStorage).includes('ignored-data'))).toBe(false);
+      if (process.platform === 'win32') await first.getByText(/installed Windows speech recognition/).waitFor();
       await first.getByRole('navigation').getByText('Review queue', { exact: true }).click();
       await first.getByText('Inspect the queue', { exact: true }).waitFor();
+      const prompt = first.getByLabel('Message', { exact: true });
+      await prompt.pressSequentially('Timing probe');
+      await prompt.fill('');
+      await first.keyboard.press('Control+Shift+p');
+      await first.getByRole('dialog').getByText('Diagnostics', { exact: true }).click();
+      await first.locator('dl .bar').filter({ hasText: 'Input samples' }).locator('dd').filter({ hasText: /^[1-9]/ }).waitFor();
+      const timing = await first.locator('.panel dl .bar').evaluateAll(rows => Object.fromEntries(rows.map(row =>
+        [row.querySelector('dt')!.textContent, Number(row.querySelector('dd')!.textContent)])));
+      console.log('Desktop interaction sample (GPU disabled)', process.platform, JSON.stringify(timing));
+      expect(timing['Input samples']).toBeGreaterThan(0);
+      await first.getByRole('button', { name: 'Close panel' }).click();
       // Check the actual renderer global object. The test runtime can fold
       // a bare typeof require before Playwright serializes the function.
       expect(await first.evaluate(() => ['require', 'process', 'module', 'Buffer']
@@ -68,7 +166,7 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       expect((await pi.commands()).find(c => c.kind === 'prompt')?.text).toBe('Continue on desktop');
       await first.getByRole('heading', { name: 'Overview' }).waitFor();
       const { qr } = await createOffer(pi.client, { clientLabel: 'Companion' });
-      await first.getByTitle(broker.url, { exact: true }).click();
+      await first.getByTitle(primary.origin, { exact: true }).click();
       await first.getByLabel('Server address').fill(broker.url);
       await first.getByLabel('Use a one-time pairing link').check();
       await first.getByLabel('Pairing link', { exact: true }).fill(qr);
@@ -88,5 +186,5 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       }
       throw error;
     } finally { await app.close(); }
-  } finally { await broker.stop(); }
+  } finally { relayPath?.close(); await broker.stop(); }
 });

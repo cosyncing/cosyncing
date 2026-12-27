@@ -16,8 +16,8 @@ export function TerminalOutput({ rows }: { rows: Row[] }) {
   const messages = rows.flatMap(({ message }) => message.type === 'terminal-output' ? [message.data] : []);
   const text = (all ? messages : messages.slice(-30)).join('');
   return <section><div className="bar">
-    <button onClick={() => show(!all)}>{all ? 'Recent' : 'All loaded output'}</button>
-    <button disabled={!text} onClick={() => navigator.clipboard.writeText(text).then(() => say('Copied'), () => say('Copy unavailable'))}>Copy</button>
+    <button onClick={() => show(!all)}>{all ? t('Recent') : t('All loaded output')}</button>
+    <button disabled={!text} onClick={() => navigator.clipboard.writeText(text).then(() => say('Copied'), () => say('Copy unavailable'))}>{t('Copy')}</button>
     <small>{result}</small></div><pre>{text || 'No output'}</pre></section>;
 }
 
@@ -53,12 +53,12 @@ export function SessionActions({ client, session, conversation, opened, enabled 
     finally { set(false); }
   }
   return <section>
-    <h3>Session actions</h3>
+    <h3>{t('Session actions')}</h3>
     <Resource query={() => client.request('agents', null)}>{({ agents }) => {
       const features = agents.find(a => a.id === ref.tool);
-      return <>{features?.canFork && <button disabled={working || !enabled} onClick={() => run('fork')}>Fork</button>}
-        {features?.canClone && <button disabled={working || !enabled} onClick={() => run('clone')}>Clone</button>}
-        {features?.canTranscriptExport && <button disabled={working} onClick={() => run('export')}>Export transcript</button>}</>;
+      return <>{features?.canFork && <button disabled={working || !enabled} onClick={() => run('fork')}>{t('Fork')}</button>}
+        {features?.canClone && <button disabled={working || !enabled} onClick={() => run('clone')}>{t('Clone')}</button>}
+        {features?.canTranscriptExport && <button disabled={working} onClick={() => run('export')}>{t('Export transcript')}</button>}</>;
     }}</Resource>
     {info.commands.filter(c => ['compact', 'undo', 'redo'].includes(c.name)).map(c =>
       <button key={c.name} disabled={working || !enabled} onClick={() => run(c.name)}>{c.name}</button>)}
@@ -82,7 +82,7 @@ function HtmlPreview({ data }: { data: string }) {
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
-  return visible ? <iframe title="HTML preview" sandbox="allow-scripts" src="./preview.html"
+  return visible ? <iframe title={t('HTML preview')} sandbox="allow-scripts" src="./preview.html"
     referrerPolicy="no-referrer" onLoad={event => {
       if (sent.current !== event.currentTarget) {
         sent.current = event.currentTarget;
@@ -107,7 +107,7 @@ function Media({ blob, name }: { blob: Blob; name: string }) {
   if (blob.type.startsWith('image/')) return <img alt={name} src={url}/>;
   if (blob.type.startsWith('video/')) return <video aria-label={name} src={url} controls/>;
   if (blob.type.startsWith('audio/')) return <audio aria-label={name} src={url} controls/>;
-  return <p>Download to view this file.</p>;
+  return <p>{t('Download to view this file.')}</p>;
 }
 function Reader({ file }: { file: BrowserFile }) {
   const [source, setSource] = useState(false);
@@ -117,7 +117,7 @@ function Reader({ file }: { file: BrowserFile }) {
   if (file.encoding === 'base64' && !file.truncated && /^(image|video|audio)\//.test(file.mimeType)) {
     const bytes = Uint8Array.from(atob(file.data), c => c.charCodeAt(0));
     output = <Media blob={new Blob([bytes], { type: file.mimeType })} name={file.path}/>;
-  } else if (file.encoding !== 'utf8') output = <p>Binary file. Download to open.</p>;
+  } else if (file.encoding !== 'utf8') output = <p>{t('Binary file. Download to open.')}</p>;
   else if (!rendered || source) output = <pre>{file.data}</pre>;
   else if (isHtml) output = <HtmlPreview data={file.data}/>;
   else if (/\.json$/i.test(file.path)) {
@@ -125,15 +125,15 @@ function Reader({ file }: { file: BrowserFile }) {
     try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* Preserve malformed source. */ }
     output = <pre>{text}</pre>;
   } else output = <article><RichText source={file.data}/></article>;
-  return <>{rendered && <button onClick={() => setSource(!source)}>{source ? 'Rendered' : 'Source'}</button>}
-    {file.truncated && <p>Preview shortened. Download the original for the full file.</p>}{output}</>;
+  return <>{rendered && <button onClick={() => setSource(!source)}>{source ? t('Rendered') : t('Source')}</button>}
+    {file.truncated && <p>{t('Preview shortened. Download the original for the full file.')}</p>}{output}</>;
 }
 export type Attachment = Extract<AgentMessage, { type: 'file-artifact' }>;
 function Delivered({ file, bytes }: { file: Attachment; bytes: Uint8Array }) {
   const blob = useMemo(() => new Blob([new Uint8Array(bytes)], { type: file.mimeType }), [bytes, file.mimeType]);
   const text = /^(text\/|application\/(json|xml))/.test(file.mimeType);
   return <>
-    <button onClick={() => download(blob, file.name)}><Download/>Download {file.name}</button>
+    <button onClick={() => download(blob, file.name)}><Download/>{t('Download')} {file.name}</button>
     {file.deliveryClass === 'export-attachment' ? <p>{file.redactionSummary || 'Download only'}</p> :
       text ? <Reader file={{ encoding: 'utf8', data: new TextDecoder().decode(bytes.slice(0, 2 ** 21)),
         mimeType: file.mimeType, truncated: bytes.length > 2 ** 21, path: file.name }}/> :
@@ -151,20 +151,20 @@ export function Files({ client, target, initial, opened, artifact, openHtml, tra
   const [error, fail] = useState('');
   const latest = transfers.list.find(j => j.source.path === path && j.source.id === target.id);
   if (artifact) {
-    if (artifact.removedAt || !artifact.fetchUrl) return <p>Attachment unavailable.</p>;
+    if (artifact.removedAt || !artifact.fetchUrl) return <p>{t('Attachment unavailable.')}</p>;
     return <Resource query={() => client.request('artifact', { ...target, url: artifact.fetchUrl! })}>
       {bytes => <Delivered file={artifact} bytes={bytes}/>}</Resource>;
   }
   return <div className="files">
     <form className="search" onSubmit={e => {
       e.preventDefault(); search(String(new FormData(e.currentTarget).get('file') ?? '').trim());
-    }}><input placeholder="Find a file" name="file" aria-label="Find a file"/><button>Search</button></form>
+    }}><input placeholder={t('Find a file')} name="file" aria-label={t('Find a file')}/><button>{t('Search')}</button></form>
     {query && <Resource key={'search:' + query} query={() => client.request('findFiles', { ...target, query })}>
       {({ matches }) => <div className="file-list">{matches.map(item =>
         <button key={item.path} onClick={() => { search(''); set(item.path); opened(item.path); }}>{item.path}</button>)}
-        {!matches.length && <p>No matching files</p>}<button onClick={() => search('')}>Close results</button></div>}</Resource>}
+        {!matches.length && <p>{t('No matching files')}</p>}<button onClick={() => search('')}>{t('Close results')}</button></div>}</Resource>}
     <div className="bar">
-    <button disabled={!path} aria-label="Up one folder" onClick={() => set(path.split('/').slice(0, -1).join('/'))}><ArrowLeft/></button>
+    <button disabled={!path} aria-label={t('Up one folder')} onClick={() => set(path.split('/').slice(0, -1).join('/'))}><ArrowLeft/></button>
     <strong className="truncate" title={path}>{path || 'Workspace'}</strong></div>
     {error && <p role="alert">{error}</p>}
     <Resource key={path} query={() => client.request('files', { ...target, path })}>{directory => {
@@ -172,12 +172,12 @@ export function Files({ client, target, initial, opened, artifact, openHtml, tra
         const name = [path, item.name].filter(Boolean).join('/');
         return <button key={name} onClick={() => { set(name); if (item.type === 'file') opened(name); }}>
           {item.type === 'directory' ? <Folder/> : <FileText/>}{item.name}</button>;
-      })}{!directory.entries.length && <p>Empty folder</p>}</div>;
+      })}{!directory.entries.length && <p>{t('Empty folder')}</p>}</div>;
       return <><button disabled={transfers.full} onClick={() => transfers.start({ ...target, path })}><Download/>{t('Download')}</button>
         {latest && <small>{latest.error || latest.status}</small>}
         <Resource query={() => client.request('read', { ...target, path })}>{file => <>
           {openHtml && !file.truncated && file.encoding === 'utf8' && /\.html?$/i.test(file.path) &&
-            <button onClick={() => openHtml(file.data).catch(e => fail(errorText(e)))}>Open in browser</button>}
+            <button onClick={() => openHtml(file.data).catch(e => fail(errorText(e)))}>{t('Open in browser')}</button>}
           <Reader file={file}/></>}</Resource></>;
     }}</Resource></div>;
 }
@@ -202,13 +202,13 @@ const Lines = memo(function Lines({ diff }: { diff: string }) {
   return <><pre>{rows.slice(0, limit).map((line, n) => <div key={n}
     className={line.startsWith('+') ? 'addition' : line.startsWith('-') ? 'deletion' : ''}
     data-hunk={line.startsWith('@@') || n === 0 && !unified ? true : undefined}>{line || ' '}</div>)}</pre>
-    {rows.length > limit && <button onClick={() => set(limit + 500)}>More lines · {limit} of {rows.length} shown</button>}</>;
+    {rows.length > limit && <button onClick={() => set(limit + 500)}>{t('More lines')} · {limit} of {rows.length} shown</button>}</>;
 });
 function DiffReference({ body, client, target }: { body: DiffBodyRef; client: Client; target: Ref }) {
   const [opened, show] = useState(false);
-  if (!opened) return <button onClick={() => show(true)}>Load full tool diff · {Math.ceil(body.byteSize / 1024)} KiB</button>;
+  if (!opened) return <button onClick={() => show(true)}>{t('Load full tool diff')} · {Math.ceil(body.byteSize / 1024)} KiB</button>;
   return <Resource query={() => client.request('artifact', { ...target, url: body.fetchUrl })}>{bytes =>
-    <>{body.truncated && <p>Diff truncated</p>}<Lines diff={new TextDecoder().decode(bytes)}/></>}</Resource>;
+    <>{body.truncated && <p>{t('Diff truncated')}</p>}<Lines diff={new TextDecoder().decode(bytes)}/></>}</Resource>;
 }
 export function Changes({ rows, jump, client, target }: {
   rows: Row[]; jump: (key: string) => void; client: Client; target: Ref;
@@ -238,18 +238,27 @@ export function Changes({ rows, jump, client, target }: {
     hunks[i]?.scrollIntoView({ block: 'center' });
   }
   return <div className="changes" ref={panel}>
-    <select aria-label="Conversation turn" value={groups[index]?.key ?? ''} onChange={e => { select(e.target.value); go(-1); }}>
+    <select aria-label={t('Conversation turn')} value={groups[index]?.key ?? ''} onChange={e => { select(e.target.value); go(-1); }}>
       {groups.map(group => <option key={group.key} value={group.key}>{group.title}</option>)}</select>
-    <p>Changes in loaded messages only</p>
-    {!files.size ? <p>No changes in this turn.</p> : <div className="bar"><button onClick={() => step(-1)}>Previous hunk</button>
-      <button onClick={() => step(1)}>Next hunk</button></div>}
+    <p>{t('Changes in loaded messages only')}</p>
+    {!files.size ? <p>{t('No changes in this turn.')}</p> : <div className="bar"><button onClick={() => step(-1)}>{t('Previous hunk')}</button>
+      <button onClick={() => step(1)}>{t('Next hunk')}</button></div>}
     {[...files].map(([path, items]) => <section key={path}><h3>{path}</h3>
-      {items.map(({ key, diff, ref, truncated, binary }, i) => <div key={key + i}><button onClick={() => jump(key)}><SquareArrowOutUpRight/>Show in chat</button>
-        {truncated && <p>Partial diff</p>}
-        {binary ? <p>Binary change</p> : diff ? <Lines diff={diff}/> : ref ?
+      {items.map(({ key, diff, ref, truncated, binary }, i) => <div key={key + i}><button onClick={() => jump(key)}><SquareArrowOutUpRight/>{t('Show in chat')}</button>
+        {truncated && <p>{t('Partial diff')}</p>}
+        {binary ? <p>{t('Binary change')}</p> : diff ? <Lines diff={diff}/> : ref ?
           <DiffReference key={ref.contentHash} body={ref} client={client} target={target}/> :
-          <p>Diff body unavailable in this window.</p>}</div>)}</section>)}
+          <p>{t('Diff body unavailable in this window.')}</p>}</div>)}</section>)}
   </div>;
+}
+// One fixed-size buffer per window. Keep no input text, timestamps or session identifiers.
+const inputFrames: number[] = [];
+let inputIndex = 0;
+export function measureInput(start: number) {
+  if (document.hidden) return;
+  requestAnimationFrame(() => {
+    if (!document.hidden) inputFrames[inputIndex++ % 200] = Math.round(Math.max(0, performance.now() - start) * 10) / 10;
+  });
 }
 export function Diagnostics({ state, latency }: { state: Snapshot; latency: number }) {
   const [frames, setFrames] = useState({ stalls: 0, longest: 0, count: 0, median: 0, p95: 0 });
@@ -281,17 +290,21 @@ export function Diagnostics({ state, latency }: { state: Snapshot; latency: numb
       document.removeEventListener('visibilitychange', reset);
     };
   }, []);
-  const report = { 'Roster request (ms)': Math.round(latency), 'Retained messages': state.rows.length,
+  const inputs = inputFrames.slice().sort((a, b) => a - b);
+  const report = { 'Roster request (ms)': Math.round(latency), 'First history (ms)': state.historyMs ?? 0,
+    'Input samples': inputs.length, 'Input to frame p50 (ms)': inputs[Math.ceil(inputs.length * .5) - 1] ?? 0,
+    'Input to frame p95 (ms)': inputs[Math.ceil(inputs.length * .95) - 1] ?? 0, 'Retained messages': state.rows.length,
     'Retained bytes (estimate)': state.rows.reduce((sum, row) => sum + row.bytes, 0), 'Sampled frames': frames.count,
     'Frame interval p50 (ms)': frames.median, 'Frame interval p95 (ms)': frames.p95,
     Reconnects: state.reconnects, 'Frames over 50 ms': frames.stalls, 'Longest stall (ms)': frames.longest };
-  return <section><p>Frame timing starts when this panel opens. Percentiles use the last 600 visible frames.
-    Session counters cover this connection. Only the numbers shown here are exported.</p>
-    <dl>{Object.entries(report).map(([label, value]) => <div className="bar" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+  return <section><p>{t('Frame timing covers up to 600 frames while this panel is open.')}{' '}
+    {t('Input timing covers the last 200 edits in this window until the next animation frame.')}</p>
+    <dl>{Object.entries(report).map(([label, value]) => <div className="bar" key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>)}</dl>
+    <button onClick={() => { inputFrames.length = 0; inputIndex = 0; setFrames({ ...frames }); }}>{t('Reset input samples')}</button>
     <button onClick={() => download(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), 'performance.json')}>
-      <Download/>Export measurements</button></section>;
+      <Download/>{t('Export measurements')}</button></section>;
 }
 export function Panel({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
-  return <aside className="panel"><header><ChevronRight/><strong>{title}</strong><button aria-label="Close panel" onClick={close}><X/></button></header>
+  return <aside className="panel"><header><ChevronRight/><strong>{title}</strong><button aria-label={t('Close panel')} onClick={close}><X/></button></header>
     <div className="panel-content">{children}</div></aside>;
 }

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Pause, Play, Square, Volume2 } from 'lucide-react';
 import { load, useSaved } from './common';
+import type { Host } from '@cosyncing/client-core';
+import { t } from './i18n';
 
 function localVoices() {
   return window.speechSynthesis?.getVoices().filter(v => v.localService) ?? [];
@@ -40,7 +42,7 @@ export function readText(text: string) {
   }
   speak(0);
 }
-export function VoiceSettings() {
+export function VoiceSettings({ native }: { native: boolean }) {
   const [voices, options] = useState(localVoices);
   const [voice, select] = useSaved('speechVoice', '');
   const [rate, speed] = useSaved('speechRate', 1);
@@ -50,17 +52,18 @@ export function VoiceSettings() {
     window.speechSynthesis?.addEventListener('voiceschanged', refresh);
     return () => { window.speechSynthesis?.removeEventListener('voiceschanged', refresh); stopReading(); };
   }, []);
-  return <section><h3>Voice</h3>
-    {voices.length ? <><label>Local voice<select value={voice} onChange={e => select(e.target.value)}>
-      <option value="">Automatic</option>{voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name} · {v.lang}</option>)}
+  return <section><h3>{t('Voice')}</h3>
+    {voices.length ? <><label>{t('Local voice')}<select value={voice} onChange={e => select(e.target.value)}>
+      <option value="">{t('Automatic')}</option>{voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name} · {v.lang}</option>)}
     </select></label>
-    <label>Reading speed · {rate}×<input type="range" min=".5" max="2" step=".1" value={rate}
+    <label>{t('Reading speed')} · {rate}×<input type="range" min=".5" max="2" step=".1" value={rate}
       onChange={e => speed(+e.target.value)}/></label>
-    <div className="bar"><button onClick={() => readText('Ready to read messages aloud.')}><Volume2/>Test voice</button>
-      <button onClick={stopReading}><Square/>Stop</button></div></> : <p>No local voice available.</p>}
-    {Recognizer ? <label><input type="checkbox" checked={service} onChange={e => allow(e.target.checked)}/>
-      Allow browser recognition services that may transmit audio. Otherwise dictation requires on-device recognition.</label> :
-      <p>Use your system’s dictation shortcut in the message field. This runtime has no available speech recognizer.</p>}
+    <div className="bar"><button onClick={() => readText('Ready to read messages aloud.')}><Volume2/>{t('Test voice')}</button>
+      <button onClick={stopReading}><Square/>{t('Stop')}</button></div></> : <p>{t('No local voice available.')}</p>}
+    {native ? <p>{t('Dictation uses installed Windows speech recognition. Pause to insert one phrase into your draft.')}</p> :
+      Recognizer ? <label><input type="checkbox" checked={service} onChange={e => allow(e.target.checked)}/>
+      {t('Allow browser recognition services that may transmit audio. Otherwise dictation requires on-device recognition.')}</label> :
+      <p>{t('Use your system’s dictation shortcut in the message field. This runtime has no available speech recognizer.')}</p>}
   </section>;
 }
 export function Playback() {
@@ -74,10 +77,10 @@ export function Playback() {
     return () => { clearInterval(timer); stopReading(); };
   }, []);
   if (!playing) return null;
-  return <div className="bar notice"><small>Read aloud</small>
-    {playing === 'paused' ? <button onClick={() => speechSynthesis.resume()}><Play/>Resume</button> :
-      <button onClick={() => speechSynthesis.pause()}><Pause/>Pause</button>}
-    <button onClick={stopReading}><Square/>Stop</button></div>;
+  return <div className="bar notice"><small>{t('Read aloud')}</small>
+    {playing === 'paused' ? <button onClick={() => speechSynthesis.resume()}><Play/>{t('Resume')}</button> :
+      <button onClick={() => speechSynthesis.pause()}><Pause/>{t('Pause')}</button>}
+    <button onClick={stopReading}><Square/>{t('Stop')}</button></div>;
 }
 
 // SpeechRecognition is optional even in a secure context.
@@ -90,19 +93,52 @@ type Recognition = {
 type Constructor = new () => Recognition;
 const browser = window as Window & { SpeechRecognition?: Constructor; webkitSpeechRecognition?: Constructor };
 const Recognizer = location.protocol !== 'file:' && isSecureContext && (browser.SpeechRecognition ?? browser.webkitSpeechRecognition);
-export function Dictation({ disabled, append, fail }: {
+export function Dictation({ disabled, append, fail, native }: {
+  native: Host['dictate'];
   disabled: boolean; append: (value: string) => void; fail: (message: string) => void;
 }) {
   const [listening, show] = useState(false);
   const current = useRef<Recognition>(undefined);
+  const capture = useRef<ReturnType<NonNullable<Host['dictate']>>>(undefined);
+  const [level, meter] = useState(0);
   const insert = useRef(append);
   insert.current = append;
   useEffect(() => {
-    const cancel = () => { const r = current.current; current.current = undefined; r?.abort(); show(false); };
+    const cancel = () => {
+      capture.current?.cancel();
+      capture.current = undefined;
+      const r = current.current;
+      current.current = undefined;
+      r?.abort();
+      show(false);
+    };
     const hide = () => { if (document.hidden) cancel(); };
     document.addEventListener('visibilitychange', hide);
-    return () => { document.removeEventListener('visibilitychange', hide); cancel(); };
+    window.addEventListener('blur', cancel);
+    return () => { window.removeEventListener('blur', cancel); document.removeEventListener('visibilitychange', hide); cancel(); };
   }, [disabled]);
+  if (native) return <button type="button" disabled={disabled} title={t(listening ? 'Cancel dictation' : 'Dictate')}
+    aria-pressed={listening} onClick={() => {
+      if (capture.current) {
+        capture.current.cancel();
+        capture.current = undefined;
+        show(false);
+        return;
+      }
+      meter(0);
+      const started = native(document.documentElement.lang, meter);
+      capture.current = started;
+      show(true);
+      void started.result.then(text => {
+        if (capture.current !== started) return;
+        if (text) insert.current(text);
+        else fail(t('No speech detected.'));
+      }, () => {
+        if (capture.current === started) fail(t('Check your microphone and Windows speech language. You can also use Win+H.'));
+      }).finally(() => {
+        if (capture.current === started) { capture.current = undefined; show(false); }
+      });
+    }}>{listening ? <><Square/>{t('Listening')}<meter aria-label={t('Microphone')} max={100} value={level}/></> : <Mic/>}</button>;
   if (!Recognizer) return null;
   function start() {
     if (!Recognizer) return;
@@ -130,6 +166,6 @@ export function Dictation({ disabled, append, fail }: {
       show(true);
     } catch { current.current = undefined; show(false); fail('Check microphone permission and the installed language.'); }
   }
-  return <button disabled={disabled} title={listening ? 'Stop dictation' : 'Dictate'} aria-pressed={listening} onClick={start}>
-    {listening ? <><Square/>Stop dictation</> : <Mic/>}</button>;
+  return <button disabled={disabled} title={listening ? t('Stop dictation') : t('Dictate')} aria-pressed={listening} onClick={start}>
+    {listening ? <><Square/>{t('Stop dictation')}</> : <Mic/>}</button>;
 }

@@ -1,0 +1,233 @@
+import { randomBytes } from 'node:crypto';
+import { ProxyAgent, WebSocket as ProxySocket } from 'undici';
+import { credentialHeaders, originOf, type Endpoint, type Profile } from '@cosyncing/broker-client';
+import type { RouteEdit, RouteStatus } from '@cosyncing/client-core';
+import { verifySignature } from '@cosyncing/crypto';
+import { BROKER_CONTRACT_REVISION, CLIENT_MINIMUM_BROKER_CONTRACT_REVISION, BROKER_CONTRACT_SURFACE_HASH,
+  evaluateBrokerClientCompatibility, type ServerRouteConnectionCheck, type ServerRouteIdentityProof } from '@cosyncing/protocol';
+
+type Address = { origin: string; proxy?: string; authorization?: string };
+type Binding = Pick<ServerRouteConnectionCheck, 'identityPublicKey' | 'principalId' | 'authGeneration'>;
+type Policy = { binding: Binding; addresses: Address[]; fixed?: string };
+export type Access = Profile & { boundKey?: string; policy?: Policy };
+const contract = { revision: BROKER_CONTRACT_REVISION, minimumBrokerRevision: CLIENT_MINIMUM_BROKER_CONTRACT_REVISION,
+  surfaceHash: BROKER_CONTRACT_SURFACE_HASH };
+const params = { clientVersion: 'desktop-preview', contractRevision: String(contract.revision),
+  minimumBrokerRevision: String(contract.minimumBrokerRevision), contractSurfaceHash: contract.surfaceHash };
+class Rejected extends Error {}
+function address(edit: Extract<RouteEdit, { action: 'add' }>, primary: string): Address {
+  const origin = originOf(edit.origin);
+  const local = (url: string) => ['127.0.0.1', '[::1]', 'localhost'].includes(new URL(url).hostname);
+  if (!origin.startsWith('https:') && (primary.startsWith('https:') || !local(origin) || edit.proxy)) {
+    throw Error('Use HTTPS for alternate addresses outside localhost or through a proxy.');
+  }
+  if (!edit.proxy) return { origin };
+  const proxy = originOf(edit.proxy);
+  if (edit.username?.includes(':') || (edit.password && !edit.username)) throw Error('Check the proxy username.');
+  if (edit.username && !proxy.startsWith('https:') && !local(proxy)) throw Error('Use HTTPS for proxy credentials.');
+  const authorization = edit.username ? 'Basic ' + Buffer.from(edit.username + ':' + (edit.password || '')).toString('base64') : undefined;
+  return { origin, proxy, authorization };
+}
+
+// The dispatcher belongs to one address. Proxy authorization is only used for
+// the CONNECT tunnel. It must never enter broker headers or renderer storage.
+function transport({ origin, proxy, authorization }: Address, lifetime: AbortSignal, invalidate: () => void): Endpoint {
+  const dispatcher = proxy ? new ProxyAgent({ uri: proxy, token: authorization }) : undefined;
+  if (dispatcher) lifetime.addEventListener('abort', () => { void dispatcher.destroy(); }, { once: true });
+  return {
+    origin, disconnected: invalidate,
+    async fetch(path, init) {
+      lifetime.throwIfAborted();
+      const options = { ...init, dispatcher, signal: init.signal ? AbortSignal.any([lifetime, init.signal]) : lifetime };
+      try {
+        const response = await fetch(origin + path, options);
+        if (response.status >= 500) invalidate();
+        return response;
+      } catch {
+        if (!init.signal?.aborted) invalidate();
+        throw Error('Could not reach this address.');
+      }
+    },
+    socket(path) {
+      lifetime.throwIfAborted();
+      const url = origin.replace(/^http/, 'ws') + path;
+      const socket = dispatcher ? new ProxySocket(url, { dispatcher }) as unknown as WebSocket : new WebSocket(url);
+      const close = () => socket.close();
+      lifetime.addEventListener('abort', close, { once: true });
+      socket.addEventListener('close', () => lifetime.removeEventListener('abort', close), { once: true });
+      return socket;
+    },
+  };
+}
+
+async function verifyRoute(endpoint: Endpoint, access: Access, id: string, signal: AbortSignal): Promise<Binding> {
+  const { origin } = endpoint;
+  const nonce = randomBytes(32).toString('base64url');
+  async function request<T>(path: string, body?: unknown, authenticated = true): Promise<T> {
+    const headers = authenticated ? credentialHeaders(access, id) : {};
+    const response = await endpoint.fetch(path, { redirect: 'error', credentials: 'omit', cache: 'no-store', signal,
+      ...(body ? { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) } : { headers }) });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      if (authenticated && [401, 403].includes(response.status)) throw new Rejected('Access denied.');
+      throw Error('Check advertised addresses and server availability.');
+    }
+    const reader = response.body.getReader();
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if ((size += value.byteLength) > 32768) { await reader.cancel(); throw Error('Unexpected response.'); }
+      parts.push(value);
+    }
+    try { return JSON.parse(Buffer.concat(parts).toString('utf8')); }
+    catch { throw Error('Unexpected response.'); }
+  }
+  const proof = await request<ServerRouteIdentityProof>('/api/connection/identity-proof', { nonce, origin }, false);
+  const { identityPublicKey, issuedAt, expiresAt } = proof;
+  const expected = access.policy?.binding;
+  const key = expected?.identityPublicKey ?? access.boundKey;
+  // Canonical server-routes-v1 challenge bytes, also used by the Flutter client.
+  const bytes = Buffer.from(JSON.stringify(['cosyncing/server-routes-v1', nonce, origin, identityPublicKey, issuedAt, expiresAt]));
+  const now = Date.now();
+  if (proof.version !== 1 || proof.origin !== origin || proof.nonce !== nonce || (key && key !== identityPublicKey) ||
+      !Number.isSafeInteger(issuedAt) || !Number.isSafeInteger(expiresAt) || issuedAt > now + 5000 ||
+      expiresAt < now || expiresAt <= issuedAt || expiresAt - issuedAt > 15000 ||
+      !verifySignature(identityPublicKey, bytes, proof.signature)) throw new Rejected('Server identity mismatch.');
+  // Only after the challenge has passed can this address receive a credential.
+  const check = await request<ServerRouteConnectionCheck>('/api/connection/check');
+  const { principalId, authGeneration } = check;
+  if (check.capability !== 'server-routes-v1' || check.identityPublicKey !== identityPublicKey ||
+      !principalId || !Number.isSafeInteger(authGeneration) || !check.contract ||
+      evaluateBrokerClientCompatibility(contract, check.contract).status === 'hard-incompatible' ||
+      (expected && (expected.principalId !== principalId || expected.authGeneration !== authGeneration))) {
+    throw new Rejected('Incompatible server or account.');
+  }
+  const { wsAuthTicket } = await request<{ wsAuthTicket: string }>('/api/ws-auth-tickets', { audience: 'connection-check', params });
+  if (!wsAuthTicket) throw Error('Could not check WebSocket access.');
+  signal.throwIfAborted();
+  const socket = endpoint.socket('/api/connection/check/ws?wsAuthTicket=' + encodeURIComponent(wsAuthTicket));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const fail = () => reject(Error('Could not check WebSocket access.'));
+      signal.addEventListener('abort', fail, { once: true });
+      socket.onclose = socket.onerror = fail;
+      socket.onmessage = event => {
+        try {
+          const ready = JSON.parse(event.data);
+          if (ready.kind !== 'connection-check' || ready.capability !== check.capability ||
+              ready.identityPublicKey !== identityPublicKey || ready.principalId !== principalId ||
+              ready.authGeneration !== authGeneration || !ready.compatibility ||
+              ready.compatibility.status === 'hard-incompatible') throw Error();
+          resolve();
+        } catch { reject(new Rejected('WebSocket identity mismatch.')); }
+      };
+    });
+  } finally { socket.close(); }
+  return { identityPublicKey, principalId, authGeneration };
+}
+
+export class Routes {
+  private lifetime = new AbortController();
+  private endpoints = new Map<string, Endpoint>();
+  private times = new Map<string, number>();
+  private active?: Endpoint;
+  private until = 0;
+  private pending?: Promise<Endpoint>;
+  private confirmed?: Binding;
+  private busy = false;
+  constructor(private access: Access, private id: string) {}
+  private endpoint(address: Address) {
+    this.lifetime.signal.throwIfAborted();
+    let endpoint = this.endpoints.get(address.origin);
+    if (!endpoint) {
+      endpoint = transport(address, this.lifetime.signal, () => {
+        if (this.active === endpoint) this.active = undefined;
+      });
+      this.endpoints.set(address.origin, endpoint);
+    }
+    return endpoint;
+  }
+  private async probe(address: Address) {
+    const start = performance.now();
+    const endpoint = this.endpoint(address);
+    const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8000)]);
+    const binding = await verifyRoute(endpoint, this.access, this.id, signal);
+    signal.throwIfAborted();
+    this.times.set(address.origin, Math.round(performance.now() - start));
+    return { endpoint, binding };
+  }
+  private async recover(policy: Policy) {
+    for (const address of policy.addresses) {
+      if (policy.fixed && address.origin !== policy.fixed) continue;
+      try {
+        const { endpoint } = await this.probe(address);
+        this.active = endpoint;
+        this.until = Date.now() + 60000;
+        return endpoint;
+      } catch (error) {
+        this.lifetime.signal.throwIfAborted();
+        if (error instanceof Rejected || policy.fixed) throw error;
+      }
+    }
+    throw Error('No verified address is available.');
+  }
+  async current(): Promise<Endpoint> {
+    const { policy } = this.access;
+    if (!policy) return this.endpoint(this.access);
+    if (this.active && Date.now() < this.until) return this.active;
+    return this.pending ??= this.recover(policy).finally(() => { this.pending = undefined; });
+  }
+  destroy() { this.lifetime.abort(); }
+  private status(): RouteStatus {
+    const { policy } = this.access;
+    return {
+      origins: (policy?.addresses ?? [{ origin: this.access.origin, proxy: undefined }]).map(({ origin, proxy }) =>
+        ({ origin, proxy, ms: this.times.get(origin) })),
+      active: policy ? this.active?.origin : this.access.origin, fixed: policy ? policy.fixed : this.access.origin,
+      key: (policy?.binding ?? this.confirmed)?.identityPublicKey,
+    };
+  }
+  async edit(edit: RouteEdit, save: (access: Access, routes: Routes) => Promise<void>): Promise<RouteStatus> {
+    if (!this.access.token) throw Error('Sign in with a credential to manage addresses.');
+    if (edit.action === 'list') return this.status();
+    if (this.busy) throw Error('Address verification is in progress.');
+    this.busy = true;
+    try {
+      if (edit.action === 'verify') {
+        this.confirmed = (await this.probe({ origin: this.access.origin })).binding;
+        return this.status();
+      }
+      const { policy, origin } = this.access;
+      const binding = policy?.binding ?? this.confirmed;
+      if (!binding) throw Error('Verify the original server first.');
+      let addresses = policy?.addresses ?? [{ origin }];
+      let fixed = policy ? policy.fixed : origin;
+      if (edit.action === 'add') {
+        if (edit.key !== binding.identityPublicKey) throw Error('Confirm the server key.');
+        const added = address(edit, origin);
+        if (addresses.length >= 5 || addresses.some(a => a.origin === added.origin)) throw Error('Use up to five distinct addresses.');
+        addresses = [...addresses, added];
+      } else if (edit.action === 'remove' && edit.origin !== origin) {
+        addresses = addresses.filter(a => a.origin !== edit.origin);
+        if (fixed === edit.origin) fixed = undefined;
+      } else if (edit.action === 'select' && addresses.some(a => a.origin === edit.origin)) fixed = edit.origin;
+      else if (edit.action === 'automatic') fixed = undefined;
+      else throw Error('Unknown address.');
+      const access = { ...this.access, policy: { addresses, fixed, binding } };
+      const next = new Routes(access, this.id);
+      const cancel = () => next.destroy();
+      this.lifetime.signal.addEventListener('abort', cancel, { once: true });
+      try {
+        if (edit.action === 'add') await next.probe(addresses[addresses.length - 1]!);
+        await next.current();
+        await save(access, next);
+        this.lifetime.signal.removeEventListener('abort', cancel);
+        this.destroy();
+        return next.status();
+      } catch (error) { next.destroy(); throw error; }
+      finally { this.lifetime.signal.removeEventListener('abort', cancel); }
+    } finally { this.busy = false; }
+  }
+}

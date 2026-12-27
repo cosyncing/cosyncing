@@ -124,21 +124,38 @@ export type DownloadHost = {
   write(path: string, chunks: AsyncIterable<Uint8Array>, signal: AbortSignal): Promise<{ size: number; saved: string }>;
   reveal(ticket: string): void;
 };
-export function connect(profile: Profile, profileId?: string, files?: DownloadHost): Client {
-  const origin = originOf(profile.origin);
-  const revision = String(BROKER_CONTRACT_REVISION);
+export interface Endpoint {
+  origin: string;
+  fetch(path: string, init: RequestInit): Promise<Response>;
+  socket(path: string): WebSocket;
+  disconnected?(): void;
+}
+export function credentialHeaders(profile: Profile, profileId?: string) {
   const headers: Record<string, string> = profile.token ?
     { [profile.peer ? 'x-cosyncing-peer-token' : PRODUCT_IDENTITY.tokenHeader]: profile.token } : {};
   if (profileId && profile.token) {
     headers['x-cosyncing-client-profile'] = profileId;
     headers['x-cosyncing-client-incarnation'] = profileId;
   }
+  return headers;
+}
+export function connect(profile: Profile, profileId?: string, files?: DownloadHost,
+  route?: () => Promise<Endpoint>): Client {
+  const origin = originOf(profile.origin);
+  const revision = String(BROKER_CONTRACT_REVISION);
+  const headers = credentialHeaders(profile, profileId);
+  const direct: Endpoint = {
+    origin, fetch: (path, init) => fetch(origin + path, init),
+    socket: path => new WebSocket(origin.replace(/^http/, 'ws') + path),
+  };
+  const endpoint = route ?? (() => Promise.resolve(direct));
   const downloads = new Map<string, { abort: AbortController; received: number; total: number }>();
-  async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false, transfer?: string, name?: string) {
+  async function fetchBroker(path: string, method = 'GET', body?: unknown, binary = false, transfer?: string, name?: string,
+    selected?: Endpoint) {
     const active = transfer && downloads.get(transfer);
     const timeout = AbortSignal.timeout(path === '/api/broker/updates/jobs' ? 600000 :
       files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000);
-    const response = await fetch(origin + path, {
+    const response = await (selected ?? await endpoint()).fetch(path, {
       method, redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -233,7 +250,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       case 'upload': return fetchBroker(pathOf(args) + '/uploads', 'POST',
         { name: args.name, size: args.size, mimeType: args.mimeType });
       case 'chunk': {
-        const response = await fetch(origin + pathOf(args) + '/uploads/' + encode(args.uploadId), {
+        const response = await (await endpoint()).fetch(pathOf(args) + '/uploads/' + encode(args.uploadId), {
           method: 'PATCH', credentials: 'omit', redirect: 'error', body: new Uint8Array(args.chunk),
           headers: { ...headers, 'x-cosyncing-upload-offset': String(args.offset) }, signal: AbortSignal.timeout(20000),
         });
@@ -296,17 +313,21 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
           params.ownerEpoch = options.owner.epoch;
           params.ownerSeq = String(options.owner.seq);
         }
+        const selected = await endpoint();
+        if (stopped) return;
         let query = new URLSearchParams(params);
         if (profile.token) {
           const ticket = await fetchBroker('/api/ws-auth-tickets', 'POST',
-            { tool: ref.tool, sessionId: ref.id, params });
+            { tool: ref.tool, sessionId: ref.id, params }, false, undefined, undefined, selected);
           if (!ticket?.wsAuthTicket) throw Error('Server refused the connection.');
           query = new URLSearchParams({ wsAuthTicket: ticket.wsAuthTicket });
         }
         if (stopped) return;
-        const ws = new WebSocket(origin.replace(/^http/, 'ws') + path + '?' + query);
+        const ws = selected.socket(path + '?' + query);
         socket = ws;
-        ws.onclose = () => { if (!stopped) receive({ kind: 'disconnected' }); };
+        ws.onclose = () => {
+          if (!stopped) { selected.disconnected?.(); receive({ kind: 'disconnected' }); }
+        };
         ws.onmessage = ({ data }) => {
           if (stopped) return;
           let frame: Frame;

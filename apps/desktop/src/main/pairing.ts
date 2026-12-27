@@ -35,6 +35,6 @@ export async function redeem(origin: string, link: string) {
     const valid = key.length === 32;
     key.fill(0);
     if (!valid) throw Error();
-    return { origin, peer: true, token: broker.peerToken };
+    return { origin, peer: true, token: broker.peerToken, boundKey: publicKey };
   } catch { throw Error('Could not verify the pairing response.'); }
 }

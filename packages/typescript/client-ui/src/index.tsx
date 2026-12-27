@@ -15,6 +15,7 @@ import { forgetFiles } from './uploads';
 import { Transfers, useTransfers } from './transfers';
 import { Playback, stopReading, VoiceSettings } from './voice';
 import { Updates } from './updates';
+import { AppearanceImport } from './appearance';
 import { AllServers, ShortcutHelp } from './navigation';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, Devices, type Action } from './tools';
 
@@ -91,7 +92,7 @@ function App({ host }: { host: Host }) {
   if (!accounts) return <Busy/>;
   return <>{account ? <Workspace key={account.id + ':' + epoch} account={account} host={host}
     accounts={accounts} transfer={to => choose(to.account, to)} destination={destination}
-    servers={() => show(true)}/> : <div className="empty"><button onClick={() => show(true)}>Connect to a server</button></div>}
+    servers={() => show(true)}/> : <div className="empty"><button onClick={() => show(true)}>{t('Connect to a server')}</button></div>}
     {(servers || !account) && <Servers host={host} accounts={accounts} active={account?.id} choose={choose}
       close={() => show(false)} forget={id => void forget(id).catch(e => fail(errorText(e)))}/>}</>;
 }
@@ -448,8 +449,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         {(!folded.includes(key) || filter) && group.map(s => <button key={sessionKey(s)}
           className={'session' + (!page && active === sessionKey(s) ? ' selected' : '')} title={s.title}
           onClick={() => open(sessionKey(s))}><i className={s.status}/><span className="truncate">{s.title || s.id}</span><small>{s.tool}</small></button>)}
-      </section>)}{loading ? <Busy/> : !grouped.size && <p>No matching sessions</p>}</div>
-  ), [grouped, folded, page, active, tabs, filter, loading]);
+      </section>)}{loading ? <Busy/> : !grouped.size && <p>{t('No matching sessions')}</p>}</div>
+  ), [grouped, folded, page, active, tabs, filter, loading, locale]);
   if (!authorized) return loading ? <Busy/> : <div className="empty"><p role="alert">{error}</p>
     <button onClick={() => refresh(true)}>{t('Retry')}</button><button onClick={servers}>{t('Servers')}</button></div>;
   const sidebar = narrow ? drawer : !layout.collapsed;
@@ -470,7 +471,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         <button title={t('Settings')} onClick={() => navigate('Settings')}><Settings/></button></div>
     </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
     <main>
-      <header className="tabs"><button title="Toggle sidebar" onClick={() => narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed })}><PanelLeft/></button>
+      <header className="tabs"><button title={t('Toggle sidebar')} onClick={() => narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed })}><PanelLeft/></button>
         <div className="strip">{tabs.map(key => <div key={key} draggable
           onDragStart={e => e.dataTransfer.setData('application/x-session-tab', key)}
           onDragOver={e => e.preventDefault()} onDrop={e => {
@@ -488,17 +489,17 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
               select(tabs.slice(Math.min(from, to), Math.max(from, to) + 1));
             } else open(key);
           }}><span className="truncate">{byKey.get(key)?.title || 'Session'}</span></button>
-          <button title="Close session" onClick={() => closeTab(key, selected.includes(key))}><X/></button></div>)}</div>
+          <button title={t('Close session')} onClick={() => closeTab(key, selected.includes(key))}><X/></button></div>)}</div>
         <button onClick={() => modal('Commands')} title={t('Command palette')} aria-label={t('Command palette')}><Command/></button>
         <button onClick={() => modal('Save layout')} title={t('Save layout')}><LayoutPanelLeft/></button>
       </header>
       {error && <div role="alert">{error}<button onClick={() => refresh(true)}>{t('Retry')}</button><button onClick={servers}>{t('Servers')}</button></div>}
-      {undo && <div className="bar toast">Tab closed<button onClick={() => { update(undo); backup(undefined); }}>{t('Undo')}</button>
+      {undo && <div className="bar toast">{t('Tab closed')}<button onClick={() => { update(undo); backup(undefined); }}>{t('Undo')}</button>
         <button title={t('Dismiss')} onClick={() => backup(undefined)}><X/></button></div>}
       {page || !active ? <div className="page">
         {page && <button className="back" onClick={() => visit(undefined)}>{t('Back to workspace')}</button>}
-        {page === 'Notifications' ? <>{clearing.length ? <button onClick={() => clear([])}>Undo clear · {clearing.length}</button> :
-          <button onClick={() => clear(events.filter(e => e.state !== 'active'))} disabled={!events.some(e => e.state !== 'active')}>Clear resolved notifications</button>}
+        {page === 'Notifications' ? <>{clearing.length ? <button onClick={() => clear([])}>{t('Undo clear')} · {clearing.length}</button> :
+          <button onClick={() => clear(events.filter(e => e.state !== 'active'))} disabled={!events.some(e => e.state !== 'active')}>{t('Clear resolved notifications')}</button>}
           <Inbox events={events.filter(e => !clearing.some(c => c.id === e.id && c.revision === e.revision))} refresh={() => refresh(true)} open={chooseEvent}
           act={(event, dismiss) => void client.request('event', { clientId, id: event.id, revision: event.revision, dismiss })
             .then(() => refresh(), e => fail(errorText(e)))}/></> :
@@ -506,7 +507,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         page === 'Updates' ? <Updates accounts={accounts} host={host}/> :
         page === 'Keyboard shortcuts' ? <ShortcutHelp desktop={host.desktop}/> :
         page === 'All servers' ? <section className="overview"><header><h2>{t(page)}</h2>
-          <button onClick={() => navigate('Overview')}>This server</button></header>
+          <button onClick={() => navigate('Overview')}>{t('This server')}</button></header>
           <AllServers accounts={accounts} host={host} open={go}/></section> :
         page === 'Scheduled sends' ? <><h2>{t(page)}</h2><Schedules client={client} add={() => modal('Schedule new')}/></> :
         page === 'Settings' ? <><h2>{t('Settings')}</h2><div className="form">
@@ -516,11 +517,18 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           <label>{t('Appearance')}<select value={theme} onChange={e => setTheme(e.target.value)}>
           <option value="system">{t('System')}</option><option value="light">{t('Light')}</option><option value="dark">{t('Dark')}</option></select></label>
           <label>{t('Text size')}<input type="range" min="13" max="22" value={scale} onChange={e => setScale(+e.target.value)}/></label>
-          <label><input type="checkbox" checked={compact} onChange={e => density(e.target.checked)}/>Compact sidebar</label>
-          <label><input type="checkbox" checked={hideTools} onChange={e => tools(e.target.checked)}/>Hide routine tool calls</label>
-          <label><input type="checkbox" checked={showHidden} onChange={e => hidden(e.target.checked)}/>Include hidden sessions</label>
-          <label><input type="checkbox" checked={background} onChange={e => showBackground(e.target.checked)}/>Show background sessions</label>
-          <label><input type="checkbox" checked={ide} onChange={e => showIde(e.target.checked)}/>Show IDE sessions</label>
+          <label><input type="checkbox" checked={compact} onChange={e => density(e.target.checked)}/>{t('Compact sidebar')}</label>
+          {host.importAppearance && <AppearanceImport current={{ language: locale, theme, scale, compact }}
+            review={host.importAppearance} apply={values => {
+              if (values.theme !== undefined) setTheme(values.theme);
+              if (values.language !== undefined) { changeLanguage(values.language); setLocale(values.language); }
+              if (values.scale !== undefined) setScale(values.scale);
+              if (values.compact !== undefined) density(values.compact);
+            }}/>}
+          <label><input type="checkbox" checked={hideTools} onChange={e => tools(e.target.checked)}/>{t('Hide routine tool calls')}</label>
+          <label><input type="checkbox" checked={showHidden} onChange={e => hidden(e.target.checked)}/>{t('Include hidden sessions')}</label>
+          <label><input type="checkbox" checked={background} onChange={e => showBackground(e.target.checked)}/>{t('Show background sessions')}</label>
+          <label><input type="checkbox" checked={ide} onChange={e => showIde(e.target.checked)}/>{t('Show IDE sessions')}</label>
           <button onClick={servers}>{t('Manage servers')}</button><button onClick={() => navigate('Usage')}>{t('Usage and quota')}</button>
           <h3>{t('Notifications')}</h3>
           <label><input type="checkbox" checked={alerts.enabled} onChange={async e => {
@@ -529,25 +537,25 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
               fail('Notification permission unavailable.'); return;
             }
             setAlerts({ ...alerts, enabled });
-          }}/>Notify while the workspace is in the background</label>
+          }}/>{t('Notify while the workspace is in the background')}</label>
           {alerts.enabled && (['sound', 'preview', 'requestsOnly'] as const).map(key =>
             <label key={key}><input type="checkbox" checked={alerts[key]} onChange={() => setAlerts({ ...alerts, [key]: !alerts[key] })}/>
-              {{ sound: 'Sound', preview: 'Include message previews', requestsOnly: 'Only when action is required' }[key]}</label>)}
-          <VoiceSettings/>
+              {t({ sound: 'Sound', preview: 'Include message previews', requestsOnly: 'Only when action is required' }[key])}</label>)}
+          <VoiceSettings native={!!host.dictate}/>
           <RuntimeSettings client={client}/>
           <Devices client={client} origin={account.origin}/>
           <button onClick={() => navigate('Updates')}>{t('Updates')}</button>
-          <button onClick={() => navigate('Keyboard shortcuts')}>Keyboard shortcuts</button>
-          <details><summary>Server health</summary>
+          <button onClick={() => navigate('Keyboard shortcuts')}>{t('Keyboard shortcuts')}</button>
+          <details><summary>{t('Server health')}</summary>
             <Resource query={() => client.request('health', null)}>{data => <pre>{JSON.stringify(data, null, 2)}</pre>}</Resource></details>
         </div></> :
         page === 'Usage' ? <Usage account={account} accounts={accounts} host={host}/> :
-        <section className="overview"><header><small>Workspace / {new URL(account.origin).host}</small>
+        <section className="overview"><header><small>{t('Workspace')} / {new URL(account.origin).host}</small>
           <button onClick={() => navigate('All servers')}>{t('All servers')}</button></header><h1>{t('Overview')}</h1>
           <div className="metrics"><button onClick={next}><b>{waiting.length}</b>{t('Waiting for you')} <ArrowRight/></button>
             <button onClick={() => search('working')}><b>{working.length}</b>{t('Working')}</button>
             <button onClick={() => modal('Switch session')}><b>{sessions.length}</b>{t('Sessions')}</button></div>
-          <header><h2>{waiting.length ? 'Needs your attention' : 'Recent sessions'}</h2><button className="primary" onClick={() => modal('New')}><Plus/>{t('New session')}</button></header>
+          <header><h2>{waiting.length ? t('Needs your attention') : 'Recent sessions'}</h2><button className="primary" onClick={() => modal('New')}><Plus/>{t('New session')}</button></header>
           {(waiting.length ? waiting : sessions.filter(s => !s.appHidden)).slice(0, 10).map(s =>
             <button className="overview-row" key={sessionKey(s)} onClick={() => open(sessionKey(s))}><i className={s.status}/>
               <span className="truncate">{s.title || s.id}</span><small>{project(s)}</small><ArrowRight/></button>)}
@@ -556,34 +564,34 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         </section>}
       </div> : <div className="body">
         <section className="chat"><header className="toolbar">
-          <button className="session-heading truncate" title="Session status" onClick={() => panel('Status')}>
-            <strong className="truncate">{session?.title || 'Opening session…'}</strong>
-            <small className="truncate">{session?.tool} · {state.status === 'Online' ? status : state.status} · {new URL(account.origin).host} · {session && project(session)}</small>
+          <button className="session-heading truncate" title={t('Session status')} onClick={() => panel('Status')}>
+            <strong className="truncate">{session?.title || t('Opening session…')}</strong>
+            <small className="truncate">{session?.tool} · {t(state.status === 'Online' ? status : state.status)} · {new URL(account.origin).host} · {session && project(session)}</small>
           </button>
           <div className="spacer"/>
           {state.session?.joinExisting && <button onClick={() => conversation.open({ mode: 'resume', reason: 'join-existing',
-            owner: state.session?.joinExisting?.ownerRevision })}>Join</button>}
-          {state.session?.restoreDrive && <button onClick={() => conversation.open({ mode: 'resume', reason: 'app-restore' })}>Drive</button>}
+            owner: state.session?.joinExisting?.ownerRevision })}>{t('Join')}</button>}
+          {state.session?.restoreDrive && <button onClick={() => conversation.open({ mode: 'resume', reason: 'app-restore' })}>{t('Drive')}</button>}
           {state.compatible && !actionsAllowed && session?.control?.drive &&
             (session.control.drive.takeoverAvailable ?? session.control.drive.supported) &&
             <button onClick={() => { if (confirm('Take over control of this session?')) conversation.open({
               mode: session.control?.drive.takeoverMode === 'live' ? 'live' : 'resume', reason: 'takeover' }); }}>{t('Take over')}</button>}
-          {state.status === 'Offline' && <button onClick={() => conversation.open()}>Reconnect</button>}
+          {state.status === 'Offline' && <button onClick={() => conversation.open()}>{t('Reconnect')}</button>}
           <button title={t('Find in session')} onClick={() => modal('Find')}><Search/></button>
-          <button title="Review changes" onClick={() => panel('Changes')}><GitCompare/></button>
-          <button title="Browse files" onClick={() => panel('Files')}><FilesIcon/></button>
+          <button title={t('Review changes')} onClick={() => panel('Changes')}><GitCompare/></button>
+          <button title={t('Browse files')} onClick={() => panel('Files')}><FilesIcon/></button>
           <button title={t('Terminal output')} onClick={() => panel('Terminal')}><Terminal/></button>
-          {host.detach && !detached && <button title="Open in separate window" onClick={() => {
+          {host.detach && !detached && <button title={t('Open in separate window')} onClick={() => {
             void host.detach!(id, conversation.ref).then(() => closeTab(active), e => fail(errorText(e)));
           }}><SquareArrowOutUpRight/></button>}
-          <button title="More actions" onClick={() => modal('Commands')}><MoreHorizontal/></button>
+          <button title={t('More actions')} onClick={() => modal('Commands')}><MoreHorizontal/></button>
         </header>
         {state.feedback && <div role="status">{state.feedback}</div>}
         <Playback/>
         <Transcript key={active} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote}
           mode={filters[active] ?? (hideTools ? 'concise' : 'full')}/>
         {authorized && !state.occupied && state.status !== 'Connecting' &&
-          <Composer key={'composer' + active} account={id} state={state} conversation={conversation} client={client} quoted={quoted}/>}
+          <Composer key={'composer' + active} dictate={host.dictate} account={id} state={state} conversation={conversation} client={client} quoted={quoted}/>}
         </section>
         {side && <><Splitter value={layout.width} set={width => set({ width })}/>
           <Panel title={t(side)} close={() => set({ side: undefined })}>
@@ -599,29 +607,29 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
                 {state.rows.slice().reverse().flatMap(({ message }) =>
                   message.type === 'token-count' ? [message] :
                     message.type === 'run-summary' && message.tokens ? [message.tokens] : []
-                ).slice(0, 1).map(usage => <section key="latest"><h3>Latest token report</h3>
+                ).slice(0, 1).map(usage => <section key="latest"><h3>{t('Latest token report')}</h3>
                   {(['input', 'output', 'cacheRead', 'cacheWrite', 'cost'] as const).map(field =>
                     usage[field] !== undefined && <div className="bar" key={field}>
                       <span>{{ input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write',
-                        cost: 'Estimated cost' }[field]}</span><b>{usage[field].toLocaleString(undefined, { maximumFractionDigits: 6 })}</b></div>)}
+                        cost: t('Estimated cost') }[field]}</span><b>{usage[field].toLocaleString(undefined, { maximumFractionDigits: 6 })}</b></div>)}
                 </section>)}
-                <label>Transcript<select value={filters[active] ?? ''} onChange={e => {
+                <label>{t('Transcript')}<select value={filters[active] ?? ''} onChange={e => {
                   const next = { ...filters };
                   const value = e.target.value;
                   if (value === 'full' || value === 'answers' || value === 'concise') next[active] = value;
                   else delete next[active];
                   setFilters(next);
-                }}><option value="">Use global setting</option><option value="full">Full detail</option>
-                  <option value="concise">Hide routine tools</option><option value="answers">Final answers</option>
+                }}><option value="">{t('Use global setting')}</option><option value="full">{t('Full detail')}</option>
+                  <option value="concise">{t('Hide routine tools')}</option><option value="answers">{t('Final answers')}</option>
                 </select></label>
                 {session && sessions.filter(s => s.tool === session.tool && (s.parentThreadId && s.parentThreadId === session.nativeId ||
                   session.parentThreadId && s.nativeId === session.parentThreadId)).map(s =>
-                    <button key={sessionKey(s)} onClick={() => open(sessionKey(s))}>{s.nativeId === session.parentThreadId ? 'Parent' : 'Child'} · {s.title || s.id}</button>)}
+                    <button key={sessionKey(s)} onClick={() => open(sessionKey(s))}>{s.nativeId === session.parentThreadId ? t('Parent') : t('Child')} · {s.title || s.id}</button>)}
                 {session && <SessionActions key={active} client={client} conversation={conversation} session={session}
                   enabled={!!actionsAllowed} opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
                 {session?.terminalSyncHint && <pre>{session.terminalSyncHint.command}</pre>}
                 {actionsAllowed && session?.control?.drive.state === 'driving' && session.control.drive.handoffAvailable !== false &&
-                  <button onClick={() => conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e)))}>Hand back to terminal</button>}</>}
+                  <button onClick={() => conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e)))}>{t('Hand back to terminal')}</button>}</>}
           </Panel></>}
       </div>}
     </main>
@@ -647,7 +655,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           setLayouts([{ ...layout, file: delivery ? undefined : file, name, bounds }, ...layouts.filter(l => l.name !== name)].slice(0, 20)),
           e => fail(errorText(e)));
         modal(undefined);
-      }}><label>Name<input name="name" autoFocus defaultValue={pop === 'Rename' ? session?.title : ''} required/></label><button className="primary">{t('Save')}</button></form>
+      }}><label>{t('Name')}<input name="name" autoFocus defaultValue={pop === 'Rename' ? session?.title : ''} required/></label><button className="primary">{t('Save')}</button></form>
     </Dialog>}
   </div>;
 }

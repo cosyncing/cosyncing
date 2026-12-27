@@ -13,6 +13,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- The desktop preview supports verified alternate server addresses, automatic
+  recovery, per-address proxy tunnels, Windows voice input and a reversible
+  import of Flutter appearance preferences. The shared workspace adds typing
+  and history timings and more translations in all five interface languages.
+
 - An experimental React workspace for source contributors runs in a browser
   or Electron. It includes a command palette, conversation search, a turn
   diff view, desktop pairing, usage reports, saved layouts and separate

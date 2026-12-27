@@ -24,6 +24,7 @@
         "@cosyncing/client-ui": "workspace:*",
         "@cosyncing/crypto": "workspace:*",
         "@cosyncing/protocol": "workspace:*",
+        "undici": "7.30.5",
       },
       "devDependencies": {
         "electron": "45.8.2",
