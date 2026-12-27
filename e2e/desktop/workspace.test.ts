@@ -4,7 +4,8 @@ import { createConnection, createServer, type Socket } from 'node:net';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { _electron } from 'playwright-core';
-import { REPO_ROOT, startBroker } from '../harness/index.ts';
+import { REPO_ROOT, eventually, startBroker } from '../harness/index.ts';
+import { installFakeClaudeCli, promptTexts, type FakeClaudeCli } from '../harness/fakes/claude-cli.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 import { createOffer } from '../harness/pairing.ts';
 
@@ -36,7 +37,12 @@ async function relay(port: number) {
 }
 
 test('sign in to a protected broker and move the session to its own sandboxed window', async () => {
-  const broker = await startBroker({ name: 'workspace-electron', token: true, env: { COSYNCING_FS_REMOTE_ENABLED: '1' } });
+  let claude!: FakeClaudeCli;
+  const broker = await startBroker({
+    name: 'workspace-electron', token: true,
+    setup: paths => { claude = installFakeClaudeCli(paths.bin); },
+    env: () => ({ COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_CLAUDE_BIN: claude.path }),
+  });
   let relayPath: Awaited<ReturnType<typeof relay>> | undefined;
   try {
     const primary = relayPath = await relay(broker.port);
@@ -119,7 +125,10 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await first.getByRole('button', { name: 'Undo import' }).click();
       expect(await appearance.inputValue()).toBe('system');
       expect(await first.evaluate(() => JSON.stringify(localStorage).includes('ignored-data'))).toBe(false);
-      if (process.platform === 'win32') await first.getByText(/installed Windows speech recognition/).waitFor();
+      if (process.platform === 'win32') {
+        await first.getByRole('button', { name: 'Check dictation language' }).click();
+        await first.getByText(/^Speech language (not )?installed\.$/).waitFor();
+      }
       await first.getByRole('navigation').getByText('Review queue', { exact: true }).click();
       await first.getByText('Inspect the queue', { exact: true }).waitFor();
       const prompt = first.getByLabel('Message', { exact: true });
@@ -165,6 +174,23 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await second.getByRole('button', { name: 'Send prompt' }).click();
       expect((await pi.commands()).find(c => c.kind === 'prompt')?.text).toBe('Continue on desktop');
       await first.getByRole('heading', { name: 'Overview' }).waitFor();
+      // Exercise creation through the recovered address while the Pi session
+      // remains detached. A first message must stay a draft until confirmed.
+      await first.getByTitle('New session', { exact: true }).click();
+      const create = first.getByRole('dialog');
+      await create.locator('select[name=tool]').selectOption('claude');
+      await create.getByLabel('Project directory').fill(pi.cwd);
+      await create.getByLabel('Session name').fill('Branch audit');
+      const audit = 'Audit the release notes [fake:turn]';
+      await create.getByLabel('First message', { exact: false }).fill(audit);
+      await create.getByRole('button', { name: 'Create session' }).click();
+      await first.locator('.toolbar').getByText('Branch audit', { exact: true }).waitFor();
+      await first.waitForFunction(value => (document.getElementById('prompt') as HTMLTextAreaElement)?.value === value, audit);
+      expect(claude.launches().flatMap(promptTexts)).not.toContain(audit);
+      await first.getByRole('button', { name: 'Send prompt' }).click();
+      const launch = await eventually(() => claude.launches().find(item => promptTexts(item).includes(audit)),
+        { what: 'the selected Claude session receives the reviewed draft' });
+      expect(promptTexts(launch)).toEqual([audit]);
       const { qr } = await createOffer(pi.client, { clientLabel: 'Companion' });
       await first.getByTitle(primary.origin, { exact: true }).click();
       await first.getByLabel('Server address').fill(broker.url);
@@ -181,7 +207,7 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
         BrowserWindow.getAllWindows().map((w: { webContents: { getURL(): string; isLoading(): boolean; isCrashed(): boolean } }) => ({ url: w.webContents.getURL().split('#')[0],
           loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))).catch(() => []));
       for (const page of app.windows()) {
-        console.error((await page.pageErrors()).map(e => e.message.slice(0, 200)),
+        console.error((await page.pageErrors()).map(e => (e.stack || e.message).slice(0, 900)),
           await page.locator('body').innerText({ timeout: 1000 }).then(s => s.slice(0, 500), () => 'Document unavailable'));
       }
       throw error;

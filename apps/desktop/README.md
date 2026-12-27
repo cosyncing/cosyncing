@@ -79,8 +79,10 @@ Clearing an entry leaves the file in Downloads. F1 opens keyboard help.
 Browser downloads and in-memory attachments are bounded to 64 MiB. Voice in
 Settings selects an installed voice and speed. Compatible secure browsers
 can dictate on device or ask permission to use a recognition service. On
-Windows, the microphone button uses Windows PowerShell and installed
-System.Speech recognition for the selected language. Speak one phrase and
+Windows, choose **Settings → Voice → Check dictation language** to verify
+local support without opening the microphone. The microphone button uses
+Windows PowerShell and installed System.Speech recognition for the selected
+language. Speak one phrase and
 pause to add it to the draft. Cancel or leave the window to discard it.
 Recognition ends after 25 seconds at most. Where unavailable, use your OS
 dictation shortcut in the message field. Keep using Flutter for signed

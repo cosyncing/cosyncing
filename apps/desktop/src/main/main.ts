@@ -10,7 +10,7 @@ import { redeem } from './pairing';
 import { downloadsFor } from './downloads';
 import { Routes, type Access } from './routes';
 import { reviewAppearance } from './import';
-import { dictate, stopCapture } from './speech';
+import { dictate, speechAvailable, stopCapture } from './speech';
 import type { RouteEdit } from '@cosyncing/client-core';
 
 const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
@@ -116,6 +116,10 @@ const temporary = new Map<string, Account>();
 ipcMain.handle('import-appearance', event => {
   verify(event);
   return reviewAppearance(BrowserWindow.fromWebContents(event.sender)!);
+});
+ipcMain.handle('speech-available', (event, language: string) => {
+  verify(event);
+  return speechAvailable(language);
 });
 ipcMain.handle('dictate', (event, key: string, language: string) => {
   verify(event);

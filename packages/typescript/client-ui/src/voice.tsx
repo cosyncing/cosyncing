@@ -42,7 +42,8 @@ export function readText(text: string) {
   }
   speak(0);
 }
-export function VoiceSettings({ native }: { native: boolean }) {
+export function VoiceSettings({ check }: { check: Host['speechAvailable'] }) {
+  const [recognition, report] = useState('');
   const [voices, options] = useState(localVoices);
   const [voice, select] = useSaved('speechVoice', '');
   const [rate, speed] = useSaved('speechRate', 1);
@@ -60,7 +61,14 @@ export function VoiceSettings({ native }: { native: boolean }) {
       onChange={e => speed(+e.target.value)}/></label>
     <div className="bar"><button onClick={() => readText('Ready to read messages aloud.')}><Volume2/>{t('Test voice')}</button>
       <button onClick={stopReading}><Square/>{t('Stop')}</button></div></> : <p>{t('No local voice available.')}</p>}
-    {native ? <p>{t('Dictation uses installed Windows speech recognition. Pause to insert one phrase into your draft.')}</p> :
+    {check ? <><p>{t('Dictation uses installed Windows speech recognition. Pause to insert one phrase into your draft.')}</p>
+      <button disabled={recognition === 'Loading…'} onClick={async () => {
+        report('Loading…');
+        try {
+          report(await check(document.documentElement.lang) ? 'Speech language installed.' : 'Speech language not installed.');
+        } catch { report('Could not check installed speech recognition.'); }
+      }}>{t('Check dictation language')}</button>
+      {recognition && <p role="status">{t(recognition)}</p>}</> :
       Recognizer ? <label><input type="checkbox" checked={service} onChange={e => allow(e.target.checked)}/>
       {t('Allow browser recognition services that may transmit audio. Otherwise dictation requires on-device recognition.')}</label> :
       <p>{t('Use your system’s dictation shortcut in the message field. This runtime has no available speech recognizer.')}</p>}

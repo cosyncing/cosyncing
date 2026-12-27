@@ -16,6 +16,8 @@ if (process.isMainFrame) {
     list: () => ipcRenderer.invoke('profiles'),
     routes: (id: string, edit: RouteEdit) => ipcRenderer.invoke('routes', id, edit),
     importAppearance: () => ipcRenderer.invoke('import-appearance'),
+    speechAvailable: process.platform === 'win32' ?
+      (language: string) => ipcRenderer.invoke('speech-available', language) : undefined,
     dictate: process.platform === 'win32' ? (language: string, level: (value: number) => void) => {
       const key = crypto.randomUUID();
       const channel = 'level-' + key;

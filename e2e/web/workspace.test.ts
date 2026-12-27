@@ -33,7 +33,7 @@ test('review a live change, chat, inspect an isolated document and return throug
       const context = await newScenarioContext(browser, { viewport: { width: 1400, height: 900 } });
       const page = await context.newPage();
       page.setDefaultTimeout(12000);
-      page.on('pageerror', err => console.error(err.message));
+      page.on('pageerror', err => console.error((err.stack || err.message).slice(0, 900)));
       page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 320)); });
       page.on('response', r => { if (!r.ok()) console.error(r.status(), new URL(r.url()).pathname); });
       try {

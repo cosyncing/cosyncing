@@ -17,6 +17,7 @@ export type Appearance = { theme: string; language: string; scale: number; compa
 export interface Host {
   routes?(id: string, edit: RouteEdit): Promise<RouteStatus>;
   importAppearance?(): Promise<Partial<Appearance> | undefined>;
+  speechAvailable?(language: string): Promise<boolean>;
   dictate?(language: string, level: (value: number) => void): { result: Promise<string>; cancel(): void };
   desktop: boolean;
   notify(alert: Alert, clicked: () => void): void;

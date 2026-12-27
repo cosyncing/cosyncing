@@ -541,7 +541,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           {alerts.enabled && (['sound', 'preview', 'requestsOnly'] as const).map(key =>
             <label key={key}><input type="checkbox" checked={alerts[key]} onChange={() => setAlerts({ ...alerts, [key]: !alerts[key] })}/>
               {t({ sound: 'Sound', preview: 'Include message previews', requestsOnly: 'Only when action is required' }[key])}</label>)}
-          <VoiceSettings native={!!host.dictate}/>
+          <VoiceSettings key={locale} check={host.speechAvailable}/>
           <RuntimeSettings client={client}/>
           <Devices client={client} origin={account.origin}/>
           <button onClick={() => navigate('Updates')}>{t('Updates')}</button>
@@ -555,7 +555,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
           <div className="metrics"><button onClick={next}><b>{waiting.length}</b>{t('Waiting for you')} <ArrowRight/></button>
             <button onClick={() => search('working')}><b>{working.length}</b>{t('Working')}</button>
             <button onClick={() => modal('Switch session')}><b>{sessions.length}</b>{t('Sessions')}</button></div>
-          <header><h2>{waiting.length ? t('Needs your attention') : 'Recent sessions'}</h2><button className="primary" onClick={() => modal('New')}><Plus/>{t('New session')}</button></header>
+          <header><h2>{t(waiting.length ? 'Needs your attention' : 'Recent sessions')}</h2><button className="primary" onClick={() => modal('New')}><Plus/>{t('New session')}</button></header>
           {(waiting.length ? waiting : sessions.filter(s => !s.appHidden)).slice(0, 10).map(s =>
             <button className="overview-row" key={sessionKey(s)} onClick={() => open(sessionKey(s))}><i className={s.status}/>
               <span className="truncate">{s.title || s.id}</span><small>{project(s)}</small><ArrowRight/></button>)}

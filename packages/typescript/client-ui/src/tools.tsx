@@ -80,7 +80,9 @@ export function Palette({ actions, close, title, find, changed }: {
   const filtered = actions.filter(a => ((a.icon ? a.label : t(a.label)) + ' ' + (a.hint ?? '')).toLowerCase().includes(query.trim().toLowerCase())).slice(0, 100);
   const active = Math.min(index, filtered.length - 1);
   function run(action?: Action) { if (action && !action.disabled) { close(); action.run(); } }
-  useEffect(() => current.current?.scrollIntoView({ block: 'nearest' }), [active]);
+  // Some engines return a promise from scrollIntoView. React must not
+  // receive it as an effect cleanup when the palette is dismissed.
+  useEffect(() => { void current.current?.scrollIntoView({ block: 'nearest' }); }, [active]);
   return <Dialog title={title} close={close}>
     <div className="search">{find ? <Search/> : <Command/>}
       <input autoFocus aria-label={title} value={query} placeholder={find ? t('Type to search') : t('Type a command or session name')}
