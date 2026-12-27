@@ -7,35 +7,27 @@ then use `cosy pair` to authorize the client.
 
 Update the app on each device and run `cosy update` on the Server. The web
 client ships with the Server. If you used the all-in-one installer,
-`cosy update` also updates the desktop app. Update both sides to see the new
-message icons and the shorter summaries of Codex scripts.
+`cosy update` also updates the desktop app. Update both sides: the Claude
+Code fix is in the Server and the session list fix is in the app.
+
+The first time you open an older Claude Code session after the update, it can
+take a little longer while the Server rebuilds its saved history.
 
 The broker contract stays at revision 35, the minimum client revision stays
 at 17, and the bundled Bun runtime stays at 1.4.3.
 
-## What's changed in 0.16.0
+## What's changed in 0.16.1
 
-- **Find a message in a conversation.** Press Ctrl/Cmd+F or open Chat’s ⋮
-  menu and choose **Find in session**. Use ↑ and ↓ to select a match,
-  Enter to jump and Esc to close. If the browser takes the shortcut, try
-  Ctrl+Alt+F or Cmd+Option+F. Ctrl/Cmd+Shift+F searches the session list.
-- **Look further back.** If the loaded messages have no matches, Find
-  automatically checks older history. You can cancel, continue, or choose
-  **Search older messages** even when there are local matches.
-- **Quote and copy text.** Select part of a conversation and choose **Quote**
-  to add it to your draft. Copied and quoted text keeps Markdown links,
-  formatting and line breaks. Code copied on its own stays plain.
-- **Read long conversations more easily.** Finished tool calls collapse
-  into a summary you can expand. Failures stay visible. Messages between
-  sessions show who sent or received them.
-- **Read code and data files.** More languages have syntax highlighting.
-  Single-line JSON opens with indentation. Choose **Source** to see the
-  original, which is also what Copy and Download give you.
-- **Pick up where you left off.** Rewound Codex conversations keep their
-  history in one session. Messages delivered while Claude Code is working
-  stay in the right turn when you reopen the conversation.
+- **No more stuck Queued messages in Claude Code.** Claude Code queues some
+  messages for itself, such as the one that continues a task after a usage
+  limit resets, or a scheduled wakeup. They stayed at the end of the
+  conversation marked Queued. They now appear where Claude took them.
+- **Background sessions stay hidden.** With **Show background sessions** off,
+  a Codex Guardian review or other subagent no longer appears in the session
+  list when its parent session is older than the list's time range. Search
+  still finds it.
 
-See the [full 0.16.0 changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.0/docs/CHANGELOG.md#0160--2026-12-27).
+See the [full 0.16.1 changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.1/docs/CHANGELOG.md#0161--2026-12-27).
 
 ## Downloads
 
