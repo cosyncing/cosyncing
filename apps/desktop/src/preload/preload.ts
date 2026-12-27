@@ -11,6 +11,11 @@ async function invoke(channel: string, ...args: unknown[]) {
 }
 
 if (process.isMainFrame) {
+  // Chromium can switch networks while remaining online.
+  const changed = () => { void invoke('network-change').catch(() => {}); };
+  window.addEventListener('online', changed);
+  window.addEventListener('offline', changed);
+  (navigator as Navigator & { connection?: EventTarget }).connection?.addEventListener('change', changed);
   contextBridge.exposeInMainWorld('workspace', {
     isolated: process.contextIsolated && process.sandboxed,
     notify(input: Alert, clicked: () => void) {

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { Agent, ProxyAgent, WebSocket as Socket, type Dispatcher } from 'undici';
+import { Agent, ProxyAgent, type Dispatcher } from 'undici';
+import { openSocket } from './stream-health';
 import { credentialHeaders, originOf, type Endpoint, type Profile } from '@cosyncing/broker-client';
 import type { RouteEdit, RouteStatus } from '@cosyncing/client-core';
 import { verifySignature } from '@cosyncing/crypto';
@@ -37,9 +38,21 @@ const uncompressed: Dispatcher.DispatcherComposeInterceptor = dispatch => (optio
     .filter(([name]) => name.toLowerCase() !== 'sec-websocket-extensions')) }, handler);
 const directSockets = new Agent().compose(uncompressed);
 
+// Check the public, scan-independent endpoint on a fresh connection through
+// the same proxy. A stale keep-alive must not condemn the entire address.
+async function healthy({ origin, proxy, authorization }: Address, lifetime: AbortSignal) {
+  const dispatcher = proxy ? new ProxyAgent({ uri: proxy, token: authorization }) : new Agent();
+  try {
+    const options = { method: 'HEAD', dispatcher, redirect: 'error', credentials: 'omit', cache: 'no-store',
+      signal: AbortSignal.any([lifetime, AbortSignal.timeout(2000)]) } as const;
+    return (await fetch(origin + '/api/health', options)).ok;
+  } catch { return false; }
+  finally { void dispatcher.destroy(); }
+}
+
 // The dispatcher belongs to one address. Proxy authorization is only used for
 // the CONNECT tunnel. It must never enter broker headers or renderer storage.
-function transport({ origin, proxy, authorization }: Address, lifetime: AbortSignal, invalidate: (failed: boolean) => void,
+function transport({ origin, proxy, authorization }: Address, lifetime: AbortSignal, invalidate: (failed: boolean) => Promise<void>,
   retired?: AbortSignal): Endpoint {
   const dispatcher = proxy ? new ProxyAgent({ uri: proxy, token: authorization }) : undefined;
   const sockets = dispatcher?.compose(uncompressed) ?? directSockets;
@@ -51,17 +64,18 @@ function transport({ origin, proxy, authorization }: Address, lifetime: AbortSig
       const options = { ...init, dispatcher, signal: init.signal ? AbortSignal.any([lifetime, init.signal]) : lifetime };
       try {
         const response = await fetch(origin + path, options);
-        if (response.status >= 500) invalidate(false);
+        if (response.status >= 500) void invalidate(false);
         return response;
       } catch {
-        if (!init.signal?.aborted || init.signal.reason?.name === 'TimeoutError') invalidate(true);
+        // The caller handles its deadline, including timeouts after headers.
+        if (!init.signal?.aborted && !lifetime.aborted) await invalidate(true);
         throw Error('Could not reach this address.');
       }
     },
     socket(path) {
       lifetime.throwIfAborted();
       const url = origin.replace(/^http/, 'ws') + path;
-      const socket = new Socket(url, { dispatcher: sockets }) as unknown as WebSocket;
+      const socket = openSocket(url, sockets, () => { void invalidate(true); });
       const close = () => socket.close();
       lifetime.addEventListener('abort', close, { once: true });
       socket.addEventListener('close', () => lifetime.removeEventListener('abort', close), { once: true });
@@ -146,6 +160,7 @@ export class Routes {
   private failed?: string;
   private until = 0;
   private pending?: Promise<Endpoint>;
+  private checking?: Promise<void>;
   private confirmed?: Binding;
   private busy = false;
   constructor(private access: Access, private id: string) {}
@@ -156,17 +171,19 @@ export class Routes {
       const policy = this.access.policy;
       const retire = policy && !policy.fixed ? new AbortController() : undefined;
       const lifetime = retire ? AbortSignal.any([this.lifetime.signal, retire.signal]) : this.lifetime.signal;
-      endpoint = transport(address, lifetime, failed => {
+      endpoint = transport(address, lifetime, async failed => {
         if (this.active !== endpoint) return;
         if (!failed) { this.until = 0; return; }
-        this.active = undefined;
-        this.failed = address.origin;
-        // Retire this generation only. Late failures must never evict a new
-        // connection to the same origin or leave a silent socket attached.
-        if (retire) {
+        if (!retire || lifetime.aborted) return;
+        // Several polls and sockets can fail together. Retire only the
+        // generation we checked, and only if a separate probe also failed.
+        return this.checking ??= healthy(address, lifetime).then(ok => {
+          if (ok || lifetime.aborted || this.active !== endpoint) return;
+          this.active = undefined;
+          this.failed = address.origin;
           this.endpoints.delete(address.origin);
           retire.abort();
-        }
+        }).finally(() => { this.checking = undefined; });
       }, retire?.signal);
       this.endpoints.set(address.origin, endpoint);
     }
@@ -196,7 +213,7 @@ export class Routes {
       } catch (error) {
         this.lifetime.signal.throwIfAborted();
         if (error instanceof Rejected || policy.fixed) throw error;
-        if (this.active?.origin === address.origin) this.active.unreachable?.();
+        if (this.active?.origin === address.origin) await this.active.unreachable?.();
       }
     }
     throw Error('No verified address is available.');
@@ -204,6 +221,7 @@ export class Routes {
   async current(): Promise<Endpoint> {
     const { policy } = this.access;
     if (!policy) return this.endpoint(this.access);
+    if (this.checking) await this.checking;
     if (this.active && Date.now() < this.until) return this.active;
     return this.pending ??= this.recover(policy).finally(() => { this.pending = undefined; });
   }
