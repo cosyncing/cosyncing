@@ -3783,8 +3783,9 @@ export class ClaudeResumeConnection implements SessionConnection {
         // writer's prompt (the terminal's, or another driver's) — proven foreign, demote at once. Rows
         // mapUser suppresses (tool results, meta, command sidecars) carry no verdict either way. A
         // DEMOTED connection skips the verdict and keeps emitting: it is a pure observer now, and the
-        // foreign writer's prompts are exactly what the user still wants to see.
-        if (!this.demoted) {
+        // foreign writer's prompts are exactly what the user still wants to see. A prompt Claude queued
+        // for itself (a scheduled wakeup) is nobody's write, so it carries no verdict either.
+        if (!this.demoted && !claudeInjectedUserRow(ln)) {
           for (const m of frames) {
             if (m.type === 'user-message' && !this.exonerateSubmitted(m.text)) {
               this.demoteToObserve();
@@ -5610,10 +5611,10 @@ export function feedQueuedSends(state: ClaudeQueuedSends, ln: any): void {
     mapAbsorbedDelivery(ln, state); // delivered into the running turn: the link is spent
     return;
   }
-  if (ln.type === 'user' && !claudeInjectedUserRow(ln) && state.pending.length) {
+  if (ln.type === 'user' && state.pending.length) {
     const c = ln.message?.content;
     const text = (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text ?? '')).join('\n') : '').trim();
-    if (text) takeQueuedSendKey(state, String(ln.uuid ?? ''), text, timestampToMs(ln.timestamp), lineOffsetOf(ln));
+    if (text) takeQueuedSendKey(state, String(ln.uuid ?? ''), text, timestampToMs(ln.timestamp), lineOffsetOf(ln), claudeInjectedUserRow(ln));
   }
 }
 
@@ -5700,8 +5701,10 @@ function retireRemovedSend(state: ClaudeQueuedSends, ln: any): void {
  *  the oldest transcript entry. While this connection drives, a line repeating a prompt it sent is its
  *  own delivery far more often than a second writer's identical words (exoneration already reads it
  *  that way), and a terminal enqueue the replay seeded ahead of the driven rows must not take the
- *  app's delivery. Idempotent per line uuid. Returns undefined when this user line was never queued. */
-function takeQueuedSendKey(state: ClaudeQueuedSends | undefined, uuid: string, text: string, lineMs?: number, lineOffset?: number): string | undefined {
+ *  app's delivery. Idempotent per line uuid. Returns undefined when this user line was never queued.
+ *  `injected`: Claude wrote the line itself, so it can deliver only what the transcript enqueued and
+ *  never a prompt this connection sent. */
+function takeQueuedSendKey(state: ClaudeQueuedSends | undefined, uuid: string, text: string, lineMs?: number, lineOffset?: number, injected = false): string | undefined {
   if (!state) return undefined;
   if (uuid && state.byUuid.has(uuid)) {
     const key = state.byUuid.get(uuid)!;
@@ -5721,6 +5724,7 @@ function takeQueuedSendKey(state: ClaudeQueuedSends | undefined, uuid: string, t
   // line, so only later lines ever see it.
   const claimable = (p: ClaudeQueuedSendEntry): boolean =>
     p.text === trimmed
+    && !(injected && p.driven)
     && (p.notBeforeOffset !== undefined
       ? lineOffset !== undefined && lineOffset >= p.notBeforeOffset
       : p.notBefore === undefined || (lineMs !== undefined && lineMs >= p.notBefore));
@@ -6494,6 +6498,16 @@ function mapUser(ln: any, callMeta: Map<string, ClaudeCall>, queuedSends?: Claud
       name: STEERING_MESSAGE_EVENT,
       payload: { text: steeringText, source: CLAUDE_MOD_PLUGIN_NAME, ...(uuid ? { key: uuid } : {}) },
     }];
+  }
+
+  // Claude queues prompts of its own: the continuation after a usage limit resets, a scheduled
+  // wakeup. Their enqueue names no sender, so it was drawn as a waiting message; the delivery is a
+  // meta row, hidden like every other. It settles that message and opens its turn as a typed one
+  // does. Without a waiting message to settle, a meta row stays hidden.
+  if (claudeInjectedUserRow(ln)) {
+    const text = claudeUserLineText(ln);
+    const key = text.trim() ? takeQueuedSendKey(queuedSends, uuid, text, sentAt, lineOffsetOf(ln), true) : undefined;
+    if (key) return [{ type: 'user-message', text, key, turnId: uuid, ...(sentAt !== undefined ? { sentAt } : {}) }];
   }
 
   if (typeof content === 'string') {
