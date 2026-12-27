@@ -54,6 +54,20 @@ try {
       && object(step.with, 'verification artifact').name
         === 'client-check-part-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.part }}';
   }), 'verification artifact names must preserve run, attempt and suite/shard identity');
+  // The web suite opens the desktop workspace. Its Electron binary is not part of `bun install`, so every release job
+  // that runs the suite has to fetch it, whenever it also fetches the browser.
+  for (const [name, value] of [['client verification', job], ['broker gate', brokerJobs.gate]] as const) {
+    const owner = object(value, name);
+    requireThat(Array.isArray(owner.steps), `${name} has no steps`);
+    const all = owner.steps.map(step => object(step, `${name} step`));
+    const running = (command: string): number => all.findIndex(step => typeof step.run === 'string'
+      && step.run.split('\n').some(line => line.trim() === command));
+    const browser = running('bash scripts/ci/install-browser.sh');
+    const electron = running('node apps/desktop/node_modules/electron/install.js');
+    const suite = all.findIndex(step => typeof step.run === 'string' && step.run.startsWith('bun run check'));
+    requireThat(browser >= 0 && electron >= browser && electron < suite && all[electron]?.if === all[browser]?.if,
+      `${name} must install Electron with the browser, before the web suite`);
+  }
   const pushOnly = "${{ github.event_name == 'push' }}";
   const dispatchOnly = "${{ github.event_name == 'workflow_dispatch' }}";
   const publicationDependencies = new Map([

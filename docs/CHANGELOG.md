@@ -11,7 +11,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
-## 0.16.1 — 2026-12-27
+## 0.16.2 — 2026-12-27
+
+Version 0.16.1 was tagged but not released. Its changes are in this version.
 
 ### Added
 
@@ -35,6 +37,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - With "Show background sessions" off, a Codex Guardian review or other
   subagent no longer appears in the session list when its parent session is
   older than the list's time range. Search still finds it.
+- The desktop preview no longer drops a session as offline with "Invalid server
+  event" when the server sends more than one large message.
 
 ## 0.16.0 — 2026-12-27
 

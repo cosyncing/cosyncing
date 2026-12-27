@@ -364,7 +364,8 @@ Dir.mktmpdir('cosyncing-release-matrix-') do |fixture|
      implicit-draft-status implicit-publish-status unchecked-draft-input unchecked-publish-input
      unguarded-publish publication-on-dispatch wrong-publication-dependency
      missing-gate short-staging long-early-apk rehearsal-secrets write-rehearsal bun-literal missing-dispatch
-     broker-cache broker-unguarded-signing flutter-drift].each do |scenario|
+     broker-cache broker-unguarded-signing flutter-drift
+     missing-electron late-electron broker-missing-electron].each do |scenario|
     workflow = Marshal.load(Marshal.dump(original))
     jobs = workflow.fetch('jobs')
     verify = jobs.fetch('verify')
@@ -399,6 +400,13 @@ Dir.mktmpdir('cosyncing-release-matrix-') do |fixture|
     when 'broker-cache' then broker.fetch('jobs').fetch('candidate').fetch('steps') << { 'uses' => 'actions/cache@fixture' }
     when 'broker-unguarded-signing' then broker.fetch('jobs').fetch('candidate').delete('if')
     when 'flutter-drift' then workflow.fetch('env')['FLUTTER_VERSION'] = 'different'
+    when 'missing-electron' then verify.fetch('steps').reject! { |step| step['run'].to_s.include?('electron/install.js') }
+    when 'late-electron'
+      steps = verify.fetch('steps')
+      steps << steps.delete(steps.find { |step| step['run'].to_s.include?('electron/install.js') })
+    when 'broker-missing-electron'
+      broker.fetch('jobs').fetch('gate').fetch('steps').find { |step| step['run'].to_s.include?('electron/install.js') }['run']
+        .sub!(/^node .*electron\/install\.js$/, 'true')
     end
     path = File.join(fixture, "#{scenario}.yml")
     broker_path = File.join(fixture, "#{scenario}-broker.yml")
