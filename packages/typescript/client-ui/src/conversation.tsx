@@ -296,7 +296,9 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     editing.current = local;
     clearTimeout(timer.current);
     if (!allowed || !local) return;
+    const attachment = conversation.attachment;
     timer.current = setTimeout(() => {
+      if (attachment !== conversation.attachment || !conversation.snapshot().session?.authority?.canMutate) return;
       const updateId = newId();
       if (pending.current.size >= 32) pending.current.delete(pending.current.values().next().value!);
       pending.current.add(updateId);
@@ -336,9 +338,11 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     fail('');
     clearTimeout(timer.current);
     try {
+      const attachment = conversation.attachment;
       upload.current = new AbortController();
       const staged = await stageFiles(key, client, conversation.ref, files, upload.current.signal, update);
       upload.current.signal.throwIfAborted();
+      if (attachment !== conversation.attachment) throw Error(t('Upload paused. Send to resume.'));
       update('');
       const [token, ...args] = text.trim().split(/\s+/);
       const command = state.commands.find(c => '/' + c.name === token);

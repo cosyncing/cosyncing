@@ -79,6 +79,7 @@ export class Conversation {
   private openedAt = 0;
   constructor(private client: Client, readonly ref: Ref) {}
   snapshot = () => this.value;
+  get attachment() { return this.generation; }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
@@ -223,7 +224,10 @@ export class Conversation {
         this.publish({ status: 'Ended', session: undefined, compatible: false, feedback: event.reason });
         break;
       case 'disconnected':
-        this.close();
+        // Ignore late frames but retain this window's editor reservation
+        // until we reconnect or the user actually closes the session.
+        this.generation++;
+        this.interrupt();
         this.publish({ status: 'Offline', compatible: false, session: undefined, feedback: event.reason, occupied: event.occupied });
         if (event.occupied) break;
         this.retry = setTimeout(() => {

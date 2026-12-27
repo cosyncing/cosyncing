@@ -271,7 +271,8 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await model.selectOption({ label: 'Opus' });
       await effort.selectOption('high');
       await mode.selectOption('plan');
-      await prompt.press('Control+End');
+      await prompt.selectText();
+      await prompt.press('ArrowRight');
       await prompt.press('Enter');
       expect(await prompt.inputValue()).toBe(audit + '\n');
       await prompt.press('Backspace');
@@ -292,10 +293,11 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
         expect(await send.isDisabled()).toBe(true);
         expect(await prompt.evaluate(node => node === document.activeElement)).toBe(true);
       }
-      const created = await pi.client.waitForSession(s => s.title === 'Branch audit' && s.sessionOwner?.state === 'none');
-      expect(created.tool).toBe('claude');
+      // Deferred Claude sessions need not appear in a refreshed roster
+      // before their first turn. Wait for Drive on the actual editor.
       backup.online();
       await first.clock.fastForward(30000);
+      await first.locator('.session-heading small').filter({ hasText: 'Drive' }).waitFor();
       await first.locator('.composer button.primary:enabled').waitFor();
       expect(await prompt.evaluate(node => node === document.activeElement)).toBe(true);
       expect(await prompt.inputValue()).toBe(audit);
@@ -303,7 +305,7 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       expect(await effort.inputValue()).toBe('high');
       expect(await mode.inputValue()).toBe('plan');
       expect(claude.launches().flatMap(promptTexts)).not.toContain(audit);
-      await first.keyboard.press('Control+Enter');
+      await first.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
       const launch = await eventually(() => claude.launches().find(item => promptTexts(item).includes(audit)),
         { what: 'the selected Claude session receives the reviewed draft' });
       expect(promptTexts(launch)).toEqual([audit]);
