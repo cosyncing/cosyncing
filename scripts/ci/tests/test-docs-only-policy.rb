@@ -365,7 +365,7 @@ Dir.mktmpdir('cosyncing-release-matrix-') do |fixture|
      unguarded-publish publication-on-dispatch wrong-publication-dependency
      missing-gate short-staging long-early-apk rehearsal-secrets write-rehearsal bun-literal missing-dispatch
      broker-cache broker-unguarded-signing flutter-drift
-     missing-electron late-electron broker-missing-electron].each do |scenario|
+     missing-electron late-electron broker-missing-electron broker-pinned-node].each do |scenario|
     workflow = Marshal.load(Marshal.dump(original))
     jobs = workflow.fetch('jobs')
     verify = jobs.fetch('verify')
@@ -407,6 +407,8 @@ Dir.mktmpdir('cosyncing-release-matrix-') do |fixture|
     when 'broker-missing-electron'
       broker.fetch('jobs').fetch('gate').fetch('steps').find { |step| step['run'].to_s.include?('electron/install.js') }['run']
         .sub!(/^node .*electron\/install\.js$/, 'true')
+    when 'broker-pinned-node'
+      broker.fetch('jobs').fetch('gate').fetch('steps').insert(1, { 'uses' => 'actions/setup-node@fixture' })
     end
     path = File.join(fixture, "#{scenario}.yml")
     broker_path = File.join(fixture, "#{scenario}-broker.yml")
