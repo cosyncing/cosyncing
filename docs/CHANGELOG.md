@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- The Electron preview reconnects silent session streams on single, fixed
+  and automatic addresses. A slow session refresh no longer interrupts
+  healthy conversations or downloads.
 - `cosy update` on Windows waits for a force-quit desktop app to finish closing.
   Before, it could update the server, report that the app's running state could
   not be determined, and leave the app on the old version.

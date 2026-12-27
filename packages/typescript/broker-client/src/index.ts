@@ -131,7 +131,7 @@ export interface Endpoint {
   disconnected?(): void;
   // Automatic routes can retire a failed transport, including its sockets.
   retired?: AbortSignal;
-  unreachable?(): void;
+  unreachable?(): Promise<void>;
 }
 export function credentialHeaders(profile: Profile, profileId?: string) {
   const headers: Record<string, string> = profile.token ?
@@ -159,14 +159,17 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     const poll = method === 'GET' && (path.startsWith('/api/sessions?') ||
       path.startsWith('/api/attention-events?') || path === '/api/broker/health');
     async function attempt(target: Endpoint) {
-      const fast = target.retired && (poll || path === '/api/ws-auth-tickets');
-      const timeout = AbortSignal.timeout(fast ? 5000 : path === '/api/broker/updates/jobs' ? 600000 :
+      // Forced discovery waits for a full adapter sweep, even on a healthy
+      // connection. Only ordinary roster reads get the short polling budget.
+      const refresh = path.startsWith('/api/sessions?') && new URLSearchParams(path.split('?')[1]).get('refresh') === '1';
+      const fast = (target.retired && poll) || (route && path === '/api/ws-auth-tickets');
+      const timeout = AbortSignal.timeout(refresh ? 90000 : fast ? 5000 : path === '/api/broker/updates/jobs' ? 600000 :
         files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000);
       try {
         return await fetchOnce(target, timeout, path, method, body, binary, transfer, name);
       } catch (error) {
         // The timeout can also fire after headers while consuming the body.
-        if (timeout.aborted) target.unreachable?.();
+        if (timeout.aborted) await target.unreachable?.();
         throw error;
       }
     }
@@ -368,7 +371,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
         socket = ws;
         retired = selected.retired;
         retired?.addEventListener('abort', disconnect, { once: true });
-        connecting = setTimeout(() => { selected.unreachable?.(); disconnect(); }, 10000);
+        connecting = setTimeout(() => { void selected.unreachable?.(); disconnect(); }, 10000);
         ws.onclose = () => {
           if (!stopped) { selected.disconnected?.(); disconnect(); }
         };

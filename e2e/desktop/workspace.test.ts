@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { join } from 'node:path';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { Database } from 'bun:sqlite';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { _electron } from 'playwright-core';
 import { REPO_ROOT, eventually, startBroker } from '../harness/index.ts';
 import { installFakeClaudeCli, promptTexts, type FakeClaudeCli } from '../harness/fakes/claude-cli.ts';
@@ -12,6 +12,11 @@ import { createOffer } from '../harness/pairing.ts';
 // Drop bytes without sending a FIN or RST, including on existing keep-alive sockets.
 async function relay(port: number) {
   const sockets = new Set<Socket>();
+  const sessions = new Set<Socket>();
+  const stale = new WeakSet<Socket>();
+  let attachments = 0;
+  let checks = 0;
+  let slow: { release: (() => void)[]; refreshes: number; downloads: number } | undefined;
   let state: 'online' | 'silent' | 'offline' = 'online';
   let ignored = 0;
   let proofs = 0;
@@ -19,18 +24,47 @@ async function relay(port: number) {
   const server = createServer(client => {
     if (state === 'offline') { client.destroy(); return; }
     const upstream = createConnection(port, '127.0.0.1');
+    let download = false;
+    let tail: Buffer | undefined;
+    client.on('close', () => sessions.delete(client));
     for (const socket of [client, upstream]) {
       sockets.add(socket);
       socket.on('error', () => socket.destroy());
       socket.on('close', () => { sockets.delete(socket); client.destroy(); upstream.destroy(); });
     }
     client.on('data', chunk => {
-      if (state === 'silent') { ignored++; return; }
-      if (chunk.toString('ascii', 0, 40).startsWith('POST /api/connection/identity-proof')) proofs++;
+      if (state === 'silent' || stale.has(client)) { ignored++; return; }
+      const request = chunk.toString('ascii', 0, 256);
+      if (request.startsWith('POST /api/connection/identity-proof')) proofs++;
+      if (request.startsWith('HEAD /api/health ')) checks++;
+      if (request.startsWith('GET /api/sessions/') && request.includes('/stream?')) {
+        sessions.add(client);
+        attachments++;
+      }
+      if (slow) {
+        if (request.startsWith('GET /api/broker/health ')) return;
+        if (request.startsWith('GET /api/sessions?') && request.includes('refresh=1')) {
+          slow.refreshes++;
+          slow.release.push(() => upstream.write(chunk));
+          return;
+        }
+        if (request.startsWith('GET /api/sessions/') && request.includes('/fs/download?')) {
+          download = true;
+          slow.downloads++;
+          slow.release.push(() => { download = false; if (tail) client.write(tail); });
+        }
+      }
       if (held) held.push(() => upstream.write(chunk));
       else upstream.write(chunk);
     });
-    upstream.on('data', chunk => { if (state === 'online') client.write(chunk); });
+    upstream.on('data', chunk => {
+      if (state !== 'online' || stale.has(client)) return;
+      if (!download) { client.write(chunk); return; }
+      // Let the desktop start writing the file, withholding its last byte.
+      if (tail) client.write(tail);
+      client.write(chunk.subarray(0, -1));
+      tail = chunk.subarray(-1);
+    });
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -42,6 +76,14 @@ async function relay(port: number) {
     origin: 'http://127.0.0.1:' + address.port,
     get ignored() { return ignored; },
     get proofs() { return proofs; },
+    get attachments() { return attachments; },
+    get checks() { return checks; },
+    stallStreams() {
+      expect(sessions.size).toBeGreaterThan(0);
+      for (const socket of sessions) stale.add(socket);
+    },
+    slowResponses() { return slow = { release: [], refreshes: 0, downloads: 0 }; },
+    releaseResponses() { slow?.release.forEach(release => release()); slow = undefined; },
     hold() { held = []; },
     resume() { held?.forEach(write => write()); held = undefined; },
     silent() { state = 'silent'; },
@@ -98,6 +140,41 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await first.getByLabel('Server address').fill(primary.origin);
       await first.getByLabel('Access token').fill(broker.token!);
       await first.getByRole('button', { name: 'Connect', exact: true }).click();
+      const heading = first.locator('.session-heading small').filter({ hasText: 'Drive' });
+      const prompt = first.getByLabel('Message', { exact: true });
+      const openQueue = async () => {
+        await first.getByRole('navigation').getByText(pi.title, { exact: true }).click();
+        await first.getByText('Inspect the queue', { exact: true }).waitFor();
+        await heading.waitFor();
+      };
+      const replaceStaleStream = async (path: typeof primary, reason: 'resume' | 'online') => {
+        await openQueue();
+        const before = path.attachments;
+        const ignored = path.ignored;
+        path.stallStreams();
+        if (reason === 'resume') {
+          await prompt.fill('Do not replay after waking up');
+          await first.getByRole('button', { name: 'Send prompt' }).click();
+          await app.evaluate(({ powerMonitor }) => { powerMonitor.emit('resume'); });
+        } else {
+          await first.evaluate(() => window.dispatchEvent(new Event('online')));
+        }
+        await eventually(() => path.attachments > before, { what: 'a fresh stream on the same address after ' + reason });
+        expect(path.ignored).toBeGreaterThan(ignored);
+        await heading.waitFor();
+        const text = 'Live after ' + reason;
+        await pi.emit({ t: 'user', key: reason, text });
+        await first.locator('.transcript').getByText(text, { exact: true }).waitFor();
+        if (reason === 'resume') {
+          await first.getByText('Delivery uncertain.', { exact: false }).waitFor();
+          await prompt.fill('');
+        }
+        await first.getByTitle('Close session', { exact: true }).click();
+        await first.getByRole('heading', { name: 'Overview' }).waitFor();
+      };
+      // No policy yet. Only the existing stream is dead, even the roster
+      // and the broker behind the same address are still reachable.
+      await replaceStaleStream(primary, 'resume');
       await first.getByTitle(primary.origin).click();
       await first.getByRole('button', { name: 'Connection routes' }).click();
       await first.getByRole('button', { name: 'Verify original server' }).click();
@@ -120,17 +197,23 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       const secondary = first.locator('.routes > div').filter({ hasText: backup.origin });
       await secondary.getByRole('button', { name: 'Use only this address' }).click();
       await secondary.getByText('Active address').waitFor();
+      await first.keyboard.press('Escape');
+      const primaryStreams = primary.attachments;
+      await replaceStaleStream(backup, 'online');
+      expect(primary.attachments).toBe(primaryStreams);
+      await first.getByTitle(primary.origin).click();
+      await first.getByRole('button', { name: 'Connection routes' }).click();
+      await secondary.getByRole('button', { name: 'Use only this address', pressed: true }).waitFor();
       await first.getByRole('button', { name: 'Automatic recovery' }).click();
       await first.getByRole('button', { name: 'Automatic recovery', pressed: true }).waitFor();
       await first.locator('.routes > div').filter({ hasText: primary.origin }).getByText('Active address').waitFor();
       await first.keyboard.press('Escape');
-      await first.getByRole('navigation').getByText(pi.title, { exact: true }).click();
-      await first.getByText('Inspect the queue', { exact: true }).waitFor();
-      const roster = () => first.evaluate(async () => {
+      await openQueue();
+      const roster = (force = false) => first.evaluate(async force => {
         const api = Reflect.get(globalThis, 'workspace');
         const [{ id }] = await api.list();
-        return (await api.request(id, 'roster', false)).sessions.map((s: { title: string }) => s.title);
-      });
+        return (await api.request(id, 'roster', force)).sessions.map((s: { title: string }) => s.title);
+      }, force);
       primary.silent();
       expect(await roster()).toContain(pi.title);
       expect(primary.ignored).toBeGreaterThan(0);
@@ -190,7 +273,6 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       }
       await first.getByRole('navigation').getByText('Review queue', { exact: true }).click();
       await first.getByText('Inspect the queue', { exact: true }).waitFor();
-      const prompt = first.getByLabel('Message', { exact: true });
       await first.keyboard.press('Control+Shift+p');
       await first.getByRole('dialog').getByText('Diagnostics', { exact: true }).click();
       const metric = (name: string) => first.locator('.panel dl .bar').filter({ hasText: name }).locator('dd');
@@ -230,8 +312,32 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await first.locator('.files pre').filter({ hasText: 'typeof window.workspace' }).waitFor();
       await first.getByRole('button', { name: 'Up one folder' }).click();
       await first.getByRole('button', { name: '记录.txt' }).click();
+      const activeStreams = backup.attachments;
+      const activeChecks = backup.checks;
+      const slow = backup.slowResponses();
       await first.getByRole('button', { name: 'Download', exact: true }).click();
+      await eventually(() => readdirSync(downloads).some(name =>
+        name.endsWith('.part') && statSync(join(downloads, name)).size > 0), { what: 'partial download' });
+      const scan = roster(true).catch(() => []);
+      try {
+        await eventually(() => slow.refreshes > 0, { what: 'forced roster scan' });
+        // A separate short poll now times out. Its five-second deadline is
+        // the barrier for the longer scan, with no sleep or mocked timers.
+        const timedOut = await first.evaluate(async () => {
+          const api = Reflect.get(globalThis, 'workspace');
+          const [{ id }] = await api.list();
+          return api.request(id, 'health', null).then(() => false, () => true);
+        });
+        expect(timedOut).toBe(true);
+        expect(backup.checks).toBeGreaterThan(activeChecks);
+        await pi.emit({ t: 'user', key: 'scan', text: 'Still live during discovery' });
+        await first.locator('.transcript').getByText('Still live during discovery', { exact: true }).waitFor();
+      } finally { backup.releaseResponses(); }
+      expect(await scan).toContain(pi.title);
       await first.getByText('Sent to downloads', { exact: true }).waitFor();
+      expect(slow.refreshes).toBe(1);
+      expect(slow.downloads).toBe(1);
+      expect(backup.attachments).toBe(activeStreams);
       expect(readFileSync(join(downloads, '记录.txt'), 'utf8')).toBe('Keep the earlier copy');
       expect(readFileSync(join(downloads, '记录 (1).txt'), 'utf8')).toBe('Review the queue');
       await first.getByRole('button', { name: 'Close panel' }).click();
@@ -255,7 +361,7 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       expect(await first.getByLabel('Message', { exact: true }).count()).toBe(0);
       await first.getByTitle('Close session', { exact: true }).click();
       await second.getByRole('button', { name: 'Send prompt' }).click();
-      expect((await pi.commands()).find(c => c.kind === 'prompt')?.text).toBe('Continue on desktop');
+      expect((await pi.commands()).filter(c => c.kind === 'prompt').map(c => c.text)).toEqual(['Continue on desktop']);
       await first.getByRole('heading', { name: 'Overview' }).waitFor();
       // Exercise creation through the recovered address while the Pi session
       // remains detached. A first message must stay a draft until confirmed.

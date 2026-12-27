@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, session, screen, shell, type IpcMainInvokeEvent, type Rectangle } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, safeStorage, session, screen, shell, type IpcMainInvokeEvent, type Rectangle } from 'electron';
 import { mkdir, mkdtemp, readFile, rename, writeFile, unlink, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +9,7 @@ import { sessionKey, type Account, type Alert } from '@cosyncing/client-core';
 import { redeem } from './pairing';
 import { downloadsFor } from './downloads';
 import { Routes, type Access } from './routes';
+import { recheckStreams } from './stream-health';
 import { reviewAppearance } from './import';
 import { dictate, speechAvailable, stopCapture } from './speech';
 import type { RouteEdit } from '@cosyncing/client-core';
@@ -129,6 +130,10 @@ ipcMain.handle('stop-dictation', (event, key: string) => stopCapture(verify(even
 ipcMain.handle('profiles', event => {
   verify(event);
   return [...saved.values(), ...temporary.values()].map(({ origin, id }) => ({ origin, id }));
+});
+ipcMain.handle('network-change', event => {
+  verify(event);
+  recheckStreams();
 });
 ipcMain.handle('add', async (event, profile: Profile, remember: boolean) => {
   verify(event);
@@ -343,6 +348,7 @@ else {
     ];
     if (process.platform === 'darwin') menu.unshift({ role: 'appMenu' });
     Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+    powerMonitor.on('resume', recheckStreams);
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
