@@ -36,10 +36,11 @@ export type BrowserFile = { path: string; data: string; encoding: string; mimeTy
 export type Directory = { path: string; entries?: { name: string; type: string }[]; stat: { type: string } };
 export type Totals = { tokens: number; cost: number; requests: number };
 export type Report = {
-  timezone?: string; totals: Totals; activeTime?: { activeMs: number };
-  tools?: (Totals & { label: string })[]; daily?: (Totals & { date: string })[];
-  hourly?: { buckets: (Totals & { hour: number })[] }; sourceErrors?: unknown[];
-  comparison?: { tokensPct?: number; costPct?: number; requestsPct?: number };
+  timezone?: string | null; totals: Totals; activeTime?: { activeMs: number | null } | null;
+  tools?: { tool: string; label: string | null; tokens: number; cost: number; requests: number | null }[];
+  daily?: (Totals & { date: string })[] | null;
+  hourly?: { buckets: (Totals & { hour: number })[] } | null; sourceErrors?: unknown[];
+  comparison?: { tokensPct?: number | null; costPct?: number | null; requestsPct?: number | null } | null;
 };
 export type Agent = { id: string; displayName: string; canCreateSession?: boolean;
   canSelectModelAtCreation?: boolean; canSelectPermissionModeAtCreation?: boolean;
@@ -88,7 +89,7 @@ export type Operations = {
   scheduleAction: [{ id: string; expectedRevision: number; action: ScheduleAction | 'cancel' }, unknown];
   usage: [{ from: string; to: string }, { data: Report; cachedAt: number; servedFromCache: boolean; recapUrl?: string }];
   quota: [null, { data: { enabled: boolean; providers?: Record<string, {
-    status: string; buckets?: { bucket: string; bucket_label?: string; remaining_percent?: number; resets_at?: string }[]
+    status: string; buckets?: { bucket: string; bucket_label?: string; remaining_percent?: number | null; resets_at?: number | null }[]
   }> } }];
   warnings: [boolean | null, { enabled: boolean }];
   health: [null, unknown];

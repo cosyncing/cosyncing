@@ -306,7 +306,9 @@ input[type=checkbox],input[type=radio] {width:15px;height:15px;vertical-align:mi
   .settings-index {position:static;display:flex;flex-wrap:wrap;max-height:none;padding-bottom:10px;border-bottom:1px solid var(--line)}
   .settings-index button {padding:7px;gap:6px;font-size:.84rem}
   .settings-index hr,.settings-index svg:nth-of-type(2) {display:none}
-  .queues {gap:6px 14px}
+  .overview .queues {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 14px}
+  .overview .queues button {white-space:normal;overflow-wrap:anywhere;align-self:stretch}
+  .overview .queues b {margin-left:auto}
   .queue-row {gap:9px;padding-inline:4px}
   .metrics button {flex-basis:160px}
   .metrics {flex-wrap:wrap}

@@ -25,6 +25,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- Usage in the Electron and browser previews now identifies agents even
+  when the report omits their display names and shows the correct quota
+  reset dates.
 - **All servers** now renders search matches as you scroll and keeps the
   full count visible. It follows the sidebar's background and IDE settings
   while still showing sessions that need input.

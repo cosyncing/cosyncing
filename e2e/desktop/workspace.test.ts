@@ -840,8 +840,13 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await button('Usage and quota').click();
       await heading('Usage and quota');
       await page.getByLabel('View by').selectOption('tool');
-      await page.locator('.bars meter').first().waitFor();
+      await page.locator('.bars meter[aria-label="Codex"]').waitFor();
+      expect(await page.locator('.bars>div>span:first-child').allTextContents()).toEqual(['claude', 'Codex', 'openclaw']);
+      const reset = page.locator('.page time').first();
+      expect(await reset.getAttribute('datetime')).toBe(new Date(1_900_000_000_000).toISOString());
       await capture('usage');
+      await page.locator('.metrics button').filter({ hasText: 'requests' }).click();
+      expect(await page.locator('.bars>div').filter({ hasText: 'openclaw' }).locator('span').last().textContent()).toBe('—');
       await settings();
       await button('Updates').click();
       await heading('Updates');

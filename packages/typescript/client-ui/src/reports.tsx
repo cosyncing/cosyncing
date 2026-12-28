@@ -8,7 +8,7 @@ import { Resource, download } from './common';
 const date = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 const number = (n: number) => Number.isFinite(n) ? n.toLocaleString() : '—';
 const money = (n: number) => Number.isFinite(n) ? n.toLocaleString(undefined, { style: 'currency', currency: 'USD' }) : '—';
-const delta = (n?: number) => n === undefined ? '' : (n > 0 ? '+' : '') + n + '%';
+const delta = (n?: number | null) => n == null ? '' : (n > 0 ? '+' : '') + n + '%';
 function png(data: Report, includeCost: boolean, range: string) {
   const canvas = document.createElement('canvas');
   canvas.width = 1200;
@@ -39,9 +39,11 @@ function Breakdown({ report, range }: { report: Report; range: string }) {
   const [group, choose] = useState('day');
   const [metric, measure] = useState<keyof Totals>('tokens');
   if (!report.totals) return <p>{t('Totals unavailable for this period.')}</p>;
-  const rows = group === 'hour' ? report.hourly?.buckets.map(x => ({ ...x, label: String(x.hour).padStart(2, '0') + ':00' })) :
-    group === 'tool' ? report.tools : report.daily?.map(x => ({ ...x, label: x.date }));
-  const max = Math.max(1, ...(rows?.map(x => x[metric]) ?? []));
+  const rows = group === 'hour' ? report.hourly?.buckets.map(x =>
+    ({ key: x.hour, label: String(x.hour).padStart(2, '0') + ':00', value: x[metric] })) :
+    group === 'tool' ? report.tools?.map(x => ({ key: x.tool, label: x.label || x.tool, value: x[metric] })) :
+      report.daily?.map(x => ({ key: x.date, label: x.date, value: x[metric] }));
+  const max = Math.max(1, ...(rows?.map(x => x.value ?? 0) ?? []));
   return <>
     <div className="metrics">{(['tokens', 'requests', 'cost'] as const).map(m => <button key={m} aria-pressed={metric === m}
       onClick={() => measure(m)}><b>{m === 'cost' ? money(report.totals[m]) : number(report.totals[m])}</b>
@@ -49,9 +51,10 @@ function Breakdown({ report, range }: { report: Report; range: string }) {
     </button>)}</div>
     <div className="bar"><select aria-label={t('View by')} value={group} onChange={e => choose(e.target.value)}>
       <option value="day">{t('By day')}</option><option value="hour">{t('By hour')}</option><option value="tool">{t('By agent')}</option>
-    </select><small>{report.timezone} {report.activeTime && ' · ' + (report.activeTime.activeMs / 3600000).toFixed(1) + ' active hours'}</small></div>
-    <div className="bars">{rows?.map(row => <div key={row.label}><span>{row.label}</span>
-      <meter min={0} max={max} value={row[metric]}/><span>{metric === 'cost' ? money(row[metric]) : number(row[metric])}</span></div>)}</div>
+    </select><small>{report.timezone} {report.activeTime?.activeMs != null && ' · ' + (report.activeTime.activeMs / 3600000).toFixed(1) + ' active hours'}</small></div>
+    <div className="bars">{rows?.map(({ key, label, value }) => <div key={key}><span>{label}</span>
+      {value == null ? <span/> : <meter aria-label={label} min={0} max={max} value={value}/>}
+      <span>{value == null ? '—' : metric === 'cost' ? money(value) : number(value)}</span></div>)}</div>
     {!!report.sourceErrors?.length && <p role="alert">{t('Some sources could not be included.')}</p>}
     <div className="bar"><button onClick={() => png(report, cost, range)}><Download/>{t('Save PNG')}</button>
       <label><input type="checkbox" checked={cost} onChange={e => include(e.target.checked)}/>{t('Include cost in image')}</label></div>
@@ -86,8 +89,14 @@ export function Usage({ host, accounts, account }: { host: Host; accounts: Accou
         !data.enabled ? <p>{t('Quota monitoring is off.')}</p> : Object.entries(data.providers ?? {}).map(([name, p]) =>
           <section key={name}><strong>{name}</strong> · {p.status}
             {p.buckets?.map(b => <p key={b.bucket}>{b.bucket_label || b.bucket} · {b.remaining_percent ?? '—'}% remaining
-              {b.resets_at && ' · ' + new Date(b.resets_at).toLocaleString()}</p>)}</section>)}</Resource>
+              {b.resets_at != null && <> · <QuotaReset seconds={b.resets_at}/></>}</p>)}</section>)}</Resource>
     </section>)}</>;
+}
+
+function QuotaReset({ seconds }: { seconds: number }) {
+  const date = new Date(seconds * 1000);
+  if (!Number.isFinite(date.getTime())) return null;
+  return <time dateTime={date.toISOString()}>{date.toLocaleString()}</time>;
 }
 
 export function RuntimeSettings({ client }: { client: Client }) {
@@ -140,7 +149,7 @@ export function Today({ client, usage }: { client: Client; usage(): void }) {
           <div>{t('Tokens')}<strong>{number(data.totals.tokens)}</strong></div>
           <div>{t('requests')}<strong>{number(data.totals.requests)}</strong></div>
           <div>{t('Estimated cost')}<strong>{money(data.totals.cost)}</strong></div>
-          {data.activeTime && <div>{t('Time')}<strong>{Math.round(data.activeTime.activeMs / 60000)} min</strong></div>}
+          {data.activeTime?.activeMs != null && <div>{t('Time')}<strong>{Math.round(data.activeTime.activeMs / 60000)} min</strong></div>}
         </div> : <p>{t('Totals unavailable for this period.')}</p>}
         {!!data.sourceErrors?.length && <p role="alert">{t('Some sources could not be included.')}</p>}
         <small>{new Date(cachedAt).toLocaleString()} {data.timezone}</small>
