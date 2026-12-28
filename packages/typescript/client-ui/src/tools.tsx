@@ -13,8 +13,10 @@ export function Servers({ host, renew, choose, close }: {
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
   const [pairing, pair] = useState(false);
-  const [kept, keep] = useState(true);
-  useEffect(() => { void host.canRemember?.().then(able => { if (!able) keep(false); }, () => keep(false)); }, [host]);
+  // Unknown until the system answers. The box stays disabled meanwhile, so a
+  // click never lands on a value that is about to change.
+  const [kept, keep] = useState(host.canRemember ? undefined : true);
+  useEffect(() => { void host.canRemember?.().then(keep, () => keep(false)); }, [host]);
   async function add(form: FormData) {
     setBusy(true);
     fail('');
@@ -32,7 +34,8 @@ export function Servers({ host, renew, choose, close }: {
     {pairing ? <label>{t('Pairing link')}<input name="offer" type="password" autoComplete="off" placeholder="cosyncing://pair…" required/></label> : <>
       <label>{t('Access token')}<input type="password" autoComplete="off" name="token" placeholder={t('If required')}/></label>
       <label className="check"><input type="checkbox" name="peer"/>{t('Paired device credential')}</label></>}
-    {host.desktop && <label className="check"><input type="checkbox" name="remember" checked={kept} onChange={e => keep(e.target.checked)}/>{t('Remember on this computer')}</label>}
+    {host.desktop && <label className="check"><input type="checkbox" name="remember" checked={kept ?? true} disabled={kept === undefined}
+      onChange={e => keep(e.target.checked)}/>{t('Remember on this computer')}</label>}
     {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{busy ? t('Connecting…') : t('Connect')}</button>
   </form>;
   if (!close) return <main className="welcome"><img src="./cosyncing-lockup-horizontal.svg" alt="cosyncing"/>
