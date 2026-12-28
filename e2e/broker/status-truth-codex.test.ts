@@ -217,6 +217,17 @@ describe.skipIf(!posix)('Codex run state', () => {
     const resumes = codex.calls('thread/resume', mark).filter((call) => call.params?.threadId === id);
     expect(resumes.length).toBeGreaterThan(0);
     expect(resumes.filter((call) => call.params.path !== undefined)).toEqual([]);
+
+    // An app from before the files were one session still asks for a later one. It gets the listed
+    // session, so a roster sweep does not end its stream as replaced by that session.
+    const stream = await open(current, { mode: 'live' });
+    expect(stream.ofKind('session')[0]!.info.id).toBe(original.id);
+    await client.sessions({ refresh: true });
+    codex.notify('turn/started', { threadId: id, turn: { id: 'turn-after-sweep' } });
+    await footerArrives(stream, 'turn-after-sweep', false);
+    expect(stream.ofKind('ended')).toEqual([]);
+    expect((await client.get(`/api/sessions/codex/${current.id}/fs`)).status).toBe(200);
+    stream.close();
   });
 
   for (const mode of ['live', 'observe'] as const) {
@@ -295,6 +306,77 @@ describe.skipIf(!posix)('Codex run state', () => {
     expect(tools(liveMessages(sent))).toEqual(rows);
     sent.close();
   });
+
+  for (const mode of ['live', 'observe'] as const) {
+    test(`a message queued from another thread names its sender in ${mode} mode, and stays the user's when no log does`, async () => {
+      const [sender, receiver] = [thread(), thread()];
+      writeFileSync(join(codex.codexHome, 'session_index.jsonl'),
+        `${JSON.stringify({ id: sender, thread_name: 'Planner', updated_at: at(0) })}\n`, { flag: 'a' });
+      await hold(receiver, { status: 'idle' });
+      // Codex makes one id for the message and one for the command's output, both as it is queued.
+      const queuedId = (time: number, tail: string): string =>
+        time.toString(16).padStart(12, '0').replace(/^(.{8})/, '$1-') + `-7000-8000-${tail.padStart(12, '0')}`;
+      const record = (time: number, threadId: string, turnId: string, item: Record<string, unknown>): Record<string, unknown> => ({
+        ...codexRecord('event_msg', { type: 'item_completed', thread_id: threadId, turn_id: turnId, item }),
+        timestamp: new Date(time).toISOString(),
+      });
+      const command = (time: number) => record(time + 10, sender, 'sending', {
+        type: 'CommandExecution', id: `exec-${time}`, status: 'completed',
+        aggregated_output: `Queued message ${queuedId(time + 1, 'a')} for thread ${receiver}.\n`,
+      });
+      const content = (text: string) => [{ type: 'text', text }];
+      const message = (time: number, turnId: string, text: string) => record(time + 20, receiver, turnId, {
+        type: 'UserMessage', id: `item-${turnId}`, client_id: queuedId(time, 'b'), content: content(text),
+      });
+      const peer = (turnId: string, body: string) =>
+        ({ senderKind: 'session', from: 'Planner', body, key: `codex:${turnId}:u0`, turnId });
+      const peers = (messages: any[]): any[] =>
+        messages.filter((row) => row.name === 'peer.message').map((row) => row.payload);
+
+      const before = Date.now() - 120_000;
+      const log = codex.writeRollout(sender, [codexStart('sending'), command(before)]);
+      const rollout = codex.writeRollout(receiver, [
+        codexStart('t1'), message(before, 't1', 'from the planner'), codexComplete('t1'),
+        codexStart('t2'), message(before + 30_000, 't2', 'queued by hand'), codexComplete('t2'),
+      ]);
+      const stream = await open(rollout, { mode });
+      const saved = stream.ofKind('history')[0]!;
+      expect(peers(saved.messages as any[])).toEqual([peer('t1', 'from the planner')]);
+      expect(conversation(saved)).toEqual(['queued by hand']);
+
+      const deliver = (time: number, turnId: string, text: string): void => {
+        rollout.append(codexStart(turnId), message(time, turnId, text), codexComplete(turnId));
+        if (mode === 'observe') return;
+        codex.notify('turn/started', { threadId: receiver, turn: { id: turnId } });
+        codex.notify('item/started', {
+          threadId: receiver, turnId,
+          item: { type: 'userMessage', id: `item-${turnId}`, clientId: queuedId(time, 'b'), content: content(text) },
+        });
+        codex.notify('turn/completed', { threadId: receiver, turn: { id: turnId, status: 'completed' } });
+      };
+      let now = Date.now();
+      log.append(command(now));
+      deliver(now, 't3', 'arrives live');
+      await stream.waitForMessage((row) => row.payload?.key === 'codex:t3:u0');
+      expect(peers(liveMessages(stream))).toEqual([peer('t3', 'arrives live')]);
+
+      // The message can overtake the sender's own record of it. The history is reloaded with the name.
+      now = Date.now();
+      deliver(now, 't4', 'arrives first');
+      await stream.waitForMessage((row) => row.type === 'user-message' && row.text === 'arrives first');
+      const after = stream.frames.length;
+      log.append(command(now));
+      const reloaded = await stream.waitForFrame((frame) => frame.kind === 'history'
+        && peers(frame.messages as any[]).some((row) => row.body === 'arrives first'), {
+        after,
+        what: 'the history to be reloaded once the sender is known',
+      });
+      expect(reloaded.reset).toBe(true);
+      expect(peers(reloaded.messages as any[]).at(-1)).toEqual(peer('t4', 'arrives first'));
+      expect(conversation(reloaded)).toEqual(['queued by hand']);
+      stream.close();
+    });
+  }
 
   test('a bounded roster keeps a session that waits for the user, however long ago it was written', async () => {
     const [waiting, idle] = [codex.writeRollout(thread()), codex.writeRollout(thread())];

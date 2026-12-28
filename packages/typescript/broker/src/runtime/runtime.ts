@@ -2991,6 +2991,31 @@ function discoverAllCached(
   });
 }
 
+/** The id a session is listed under. An app can hold another one: from before a rewound Codex
+ *  thread's files were listed as one session. A connection opened with that id would be ended as
+ *  superseded by the listed session at the next roster sweep. */
+function listedSessionId(tool: string, id: string): string {
+  try {
+    return registry.get(tool)?.listedSessionId?.(id) ?? id;
+  } catch {
+    return id; // the request itself reports what is wrong with it
+  }
+}
+
+/** A session route with the id its session is listed under. Artifact routes keep theirs: an artifact
+ *  is stored and signed under the id its session had when it was made. */
+function listedSessionPath(path: string): string {
+  const route = /^\/api\/sessions\/([^/]+)\/([^/]+)(\/(?!artifact\/).*)$/.exec(path);
+  if (!route) return path;
+  try {
+    const id = decodeURIComponent(route[2]!);
+    const listed = listedSessionId(decodeURIComponent(route[1]!), id);
+    return listed === id ? path : `/api/sessions/${route[1]}/${encodeURIComponent(listed)}${route[3]}`;
+  } catch {
+    return path;
+  }
+}
+
 async function discoverSession(tool: string, id: string): Promise<SessionInfo | undefined> {
   const live = hub.getConn(tool, id)?.conn.info;
   if (live) return live;
@@ -6199,7 +6224,7 @@ server = Bun.serve<WsData>({
   development: false,
   fetch: withServerRouteOrigins(serverRoutes, withJsonCompression<WsData>(async (req, srv) => {
     const url = new URL(req.url);
-    const path = url.pathname;
+    let path = url.pathname;
     const principal = authenticatedPrincipal(req, path);
 
     // Native media elements cannot attach broker headers. The URL is a revocable,
@@ -6281,6 +6306,7 @@ server = Bun.serve<WsData>({
       const denied = requestAuthorizationDenied(principal, path, req.method);
       if (denied) return denied;
     }
+    path = listedSessionPath(path);
 
     const jsonBodyLimit = jsonRequestBodyLimit(path, req.method);
     if (jsonBodyLimit !== undefined) {
@@ -6411,6 +6437,7 @@ server = Bun.serve<WsData>({
       if (typeof body.path === 'string') {
         const gate = fsTrustGate();
         if (gate) return gate;
+        body.sessionId = listedSessionId(body.tool, body.sessionId);
         workspaceRoot = (await discoverSession(body.tool, body.sessionId))?.cwd;
         if (!workspaceRoot) return new Response('Workspace not found', { status: 404 });
       }
@@ -6431,7 +6458,7 @@ server = Bun.serve<WsData>({
       const body = await req.json().catch(() => undefined) as any;
       const connectionCheckTicket = body?.audience === 'connection-check';
       const tool = typeof body?.tool === 'string' ? body.tool.trim() : '';
-      const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
+      const sessionId = typeof body?.sessionId === 'string' ? listedSessionId(tool, body.sessionId.trim()) : '';
       const rawParams = body?.params;
       const allowedParams = new Set([
         'mode', 'reason', 'readOnly', 'ownerEpoch', 'ownerSeq', 'since', 'ticket',
@@ -6654,14 +6681,14 @@ server = Bun.serve<WsData>({
     );
     if (artifactTicket && req.method === 'POST') {
       if (!principal) return new Response('unauthorized', { status: 401 });
-      const ticket = artifactStore.refreshDownloadTicket(
-        {
-          tool: decodeURIComponent(artifactTicket[1]!),
-          id: decodeURIComponent(artifactTicket[2]!),
-        },
+      const tool = decodeURIComponent(artifactTicket[1]!);
+      const id = decodeURIComponent(artifactTicket[2]!);
+      const refresh = (sessionId: string) => artifactStore.refreshDownloadTicket(
+        { tool, id: sessionId },
         decodeURIComponent(artifactTicket[3]!),
         artifactAuthorization(principal),
       );
+      const ticket = refresh(id) ?? refresh(listedSessionId(tool, id));
       return ticket
         ? json({ ok: true, ...ticket }, 201)
         : json({ ok: false, code: 'NOT_FOUND', error: 'artifact not found' }, 404);
