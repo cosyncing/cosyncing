@@ -72,7 +72,8 @@ export function toolRows(rows: Row[], full: boolean, target?: string): DisplayRo
   return visible;
 }
 
-function heading({ call, result }: Action) {
+function heading(action: Action) {
+  const { call, result } = action;
   const semantic = result?.semantic ?? call?.semantic;
   const args = call?.args && typeof call.args === 'object' ? call.args as Record<string, unknown> : {};
   const field = (key: string) => typeof args[key] === 'string' ? args[key].trim() : '';
@@ -95,7 +96,7 @@ function heading({ call, result }: Action) {
   if (kind === 'edit' || result?.diff) {
     const files = result?.fileChanges;
     const path = files?.[0]?.path || result?.path || field('path') || field('file_path');
-    const completed = result && !outcome({ result, call });
+    const completed = result && !outcome(action);
     const verb = !completed ? 'Edit {name}' : ({
       create: 'Created {name}', delete: 'Deleted {name}', rename: 'Renamed {name}', edit: 'Edited {name}',
     })[files?.[0]?.operation ?? 'edit'];
