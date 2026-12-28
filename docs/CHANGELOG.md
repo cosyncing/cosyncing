@@ -9,7 +9,7 @@ channels. They can share a product version, but each channel retains its own
 publication and acceptance controls. Artifact-specific notes and downloads are
 available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases).
 
-## Unreleased
+## 0.16.4 — 2026-12-28
 
 ### Fixed
 
