@@ -90,7 +90,9 @@ nav [aria-current=page] svg,.settings-index [aria-current=page] svg,.applied,.se
 .roster-items {position:relative}
 .roster-row {position:absolute;inset:0 0 auto;display:flex}
 .roster-row:has(.folder) {padding-top:6px}
-.roster .folder {padding-left:5px;gap:7px}
+.roster .folder {flex:1;padding-left:5px;gap:7px}
+.roster .folder-add {width:30px;justify-content:center;color:var(--muted)}
+.folder-add svg {width:15px}
 nav>.range {justify-content:center;color:var(--accent);font-size:.82rem}
 .folder svg:first-child {width:13px}
 .session {padding:6px 9px 6px 26px}
@@ -107,7 +109,7 @@ i.needs-input {background:#ed9c36;border:0}
 .splitter:after {content:"";position:absolute;inset:0 -3px}
 .splitter:hover {background:var(--focus)}
 .tabs {padding:5px 9px;border-bottom:1px solid var(--line);background:var(--bg)}
-.crumb {font-weight:550;font-size:.86rem;margin:0 6px;max-width:38%}
+.crumb {color:var(--muted);font-weight:500;font-size:.86rem;margin:0 6px;max-width:38%}
 .tab {max-width:210px;flex:none;gap:0;border-radius:8px;color:var(--muted)}
 .tab.selected {background:var(--hover);color:var(--ink);font-weight:550}
 .tab button:first-child {padding-right:3px}
@@ -118,12 +120,12 @@ kbd {font: .85rem ui-monospace,monospace;padding:3px 6px;border:1px solid var(--
 .tab button:last-child {padding:6px}
 .tab button:last-child svg {width:14px}
 .strip {scrollbar-width:none;gap:3px}
-.toolbar {padding:8px 16px;min-height:60px;gap:2px}
+.toolbar {overflow-x:auto;padding:8px 16px;min-height:60px;gap:2px}
 .toolbar button[aria-pressed=true],.toolbar button[aria-pressed=true] svg {color:var(--accent);background:var(--active)}
 .toolbar button:not(.session-heading) {flex:none}
 .toolbar small,.notice small {display:block}
 .toolbar strong {font-weight:590;font-size:.95rem}
-.toolbar .session-heading {display:block;text-align:left;padding-block:4px}
+.toolbar .session-heading {min-width:95px;display:block;text-align:left;padding-block:4px}
 .session-heading strong {display:block}
 .transcript-wrap {position:relative}
 .transcript {position:absolute;inset:0;overflow:auto;overflow-anchor:none;padding:22px clamp(18px,4vw,48px) 10px}
@@ -173,6 +175,7 @@ footer {padding:8px clamp(14px,3vw,34px) 20px;overflow:auto;max-height:55%}
 .panel-content>p {margin:0 0 12px}
 .panel-content>label {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-block:16px;border-block:1px solid var(--line);padding-block:12px}
 .file-list button {white-space:normal;overflow-wrap:anywhere}
+.files .search {width:100%}
 .files {height:100%;align-items:flex-start;gap:8px}
 .files>.bar,.files>pre,.files>article,.file-list,.file-list button,.changes select {width:100%}
 .files>pre {max-height:none;min-height:0}
@@ -228,9 +231,9 @@ iframe {width:100%;border:0;flex:1;background:white}
 .activity>button {position:absolute;top:11px;right:10px;color:var(--accent)}
 .figures {display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:14px;padding-block:18px}
 .figures>div {color:var(--muted);font-size:.88rem}
-.figures strong {display:block;color:var(--ink);font-weight:550;font-variant-numeric:tabular-nums;font-size:1.45rem}
+.figures strong {display:block;overflow-wrap:anywhere;color:var(--ink);font-weight:550;font-variant-numeric:tabular-nums;font-size:1.45rem}
 .metrics {gap:12px;margin:22px 0 40px}
-.metrics button {flex:1;flex-wrap:wrap;min-height:82px;padding:10px 15px;background:var(--nav);border:1px solid var(--line);border-radius:12px}
+.metrics button {flex:1;flex-wrap:wrap;white-space:normal;overflow-wrap:anywhere;min-height:82px;padding:10px 15px;background:var(--nav);border:1px solid var(--line);border-radius:12px}
 .metrics b {display:block;width:100%;font-size:1.6rem;letter-spacing:-.05em;font-weight:570}
 .metrics button[aria-pressed=true] {background:var(--active);color:var(--accent)}
 .overview>header:not(.page-title) {margin-bottom:14px}
@@ -251,6 +254,8 @@ dialog .search {margin:16px 0 8px}
 dialog p {font-size:.9rem;overflow-wrap:anywhere}
 dialog header {margin-bottom:10px}
 .choices {max-height:48vh}
+.choices mark {background:light-dark(#ffe095,#695221);color:var(--ink);border-radius:3px}
+.choices button:not(:has(svg)) small {font-size:.77rem}
 .choices button {width:100%;padding:11px;justify-content:space-between}
 .choices span {flex:1}
 .choices small {max-width:40%}
@@ -258,9 +263,9 @@ dialog header {margin-bottom:10px}
 .form label {font-size:.9rem}
 label:has(>input[type=checkbox]) {cursor:pointer}
 input[type=checkbox],input[type=radio] {width:15px;height:15px;vertical-align:middle;margin:0 8px 2px 0;cursor:pointer;flex:none}
-.settings-layout {display:grid;grid-template-columns: minmax(172px,24%) minmax(0,1fr);gap:clamp(20px,4vw,52px);align-items:start}
+.settings-layout {display:grid;grid-template-columns:minmax(200px,24%) minmax(0,1fr);gap:clamp(22px,4cqw,42px);align-items:start}
 .settings-index {display:grid;gap:3px;position:sticky;top:0;max-height:80vh;overflow:auto}
-.settings-index button {padding:10px}
+.settings-index button {padding:10px;gap:9px}
 .settings-index hr {width:100%;margin:12px 0;border:none;border-top:1px solid var(--line)}
 .settings-index svg:nth-of-type(2) {margin-left:auto;width:14px}
 .form.settings-panel {gap:0;margin:0}
@@ -270,6 +275,11 @@ input[type=checkbox],input[type=radio] {width:15px;height:15px;vertical-align:mi
 .settings-panel button {white-space:normal}
 .settings-panel>button {justify-self:start;margin:8px 0}
 .settings-panel>section {min-width:0;margin-block:8px}
+.settings-panel>section:has(.bar:first-child) button {color:var(--accent)}
+.settings-panel>section>strong {display:inline-block;margin-bottom:3px}
+.settings-panel>section:has(>strong) {padding:14px 0;border-bottom:1px solid var(--line);margin:0}
+.settings-panel .form label {overflow-wrap:anywhere}
+.settings-panel details pre {white-space:pre-wrap;overflow-wrap:anywhere}
 .settings-panel>label,.settings-panel>section>label {padding:14px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:56px}
 .settings-panel>label select,.settings-panel>section>label select {max-width:50%;margin:0;padding:7px;font-size:.89rem}
 .scale {max-width:50%;width:240px;gap:14px}
@@ -298,6 +308,7 @@ input[type=checkbox],input[type=radio] {width:15px;height:15px;vertical-align:mi
   .settings-index hr,.settings-index svg:nth-of-type(2) {display:none}
   .queues {gap:6px 14px}
   .queue-row {gap:9px;padding-inline:4px}
+  .metrics button {flex-basis:160px}
   .metrics {flex-wrap:wrap}
 }
 @container (max-width:510px) {
@@ -315,7 +326,7 @@ input[type=checkbox],input[type=radio] {width:15px;height:15px;vertical-align:mi
   .scrim,.scrim:hover:not(:disabled) {background:#0b12214a}
   nav {position:absolute;inset:0 auto 0 0;width:min(86vw,340px);box-shadow:var(--shadow);z-index:8}
   .splitter {display:none}
-  .toolbar {padding-inline:6px;overflow-x:auto}
+  .toolbar {padding-inline:6px}
   .toolbar button {padding:5px}
   .transcript {padding-inline:15px}
   .metrics {flex-wrap:wrap}

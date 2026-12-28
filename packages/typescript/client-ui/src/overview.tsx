@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, BellDot, CheckCheck, ChevronLeft, ChevronRight, CircleDashed, Clock3, ListChecks, Plus, Server, Zap } from 'lucide-react';
+import { ArrowRight, BellDot, CheckCheck, ChevronLeft, ChevronRight, Clock3, ListChecks, Plus, Server, Zap } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Client } from '@cosyncing/broker-client';
 import { project, sessionKey } from '@cosyncing/client-core';

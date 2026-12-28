@@ -138,6 +138,11 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const [authorized, authorize] = useState(false);
   const [error, fail] = useState('');
   const [pop, modal] = useState<Pop>();
+  const [directory, prefill] = useState<string>();
+  function launch(path?: string) {
+    prefill(path);
+    modal('New');
+  }
   const [page, visit] = useState<Page>();
   const [category, selectCategory] = useState<Category>('Display');
   const [filter, search] = useState('');
@@ -467,7 +472,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     ...recent.map(f => ({ label: f.path, hint: t('Recent file'), icon: <FilesIcon/>, run: () => { open(f.key); openFile(f.path); } })),
   ];
   const commands: Action[] = pop !== 'Commands' ? [] : [
-    { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl Alt N', run: () => modal('New') },
+    { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl Alt N', run: () => launch() },
     ...(!ready ? [{ label: 'Find in session', disabled: 'Open a session first', run: () => {} }] : []),
     { label: 'Next pending decision', hint: 'Alt N', run: next },
     { label: 'Search conversations', run: () => modal('Search') },
@@ -513,7 +518,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       else if (mod && k === 'f' || bare && k === '/') {
         toggle(true); set({ collapsed: false }); requestAnimationFrame(() => searchBox.current?.focus());
       } else if (mod && k === 'k') { visit(undefined); requestAnimationFrame(() => document.getElementById('prompt')?.focus()); }
-      else if (mod && (k === 'n' || host.desktop && k === 't')) modal('New');
+      else if (mod && (k === 'n' || host.desktop && k === 't')) launch();
       else if (mod && k === 'w' && active) closeTab(active, true);
       else if (mod && k === 'b') narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed });
       else if (e.altKey && !mod && k === 'n') next();
@@ -538,7 +543,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('wheel', zoom); };
   });
   const roster = useMemo(() => <SessionList groups={grouped} folded={folded} fold={fold} filter={filtered ? JSON.stringify([filter, criteria]) : filter}
-    selected={page ? undefined : active} open={open} compact={compact} scale={scale} loading={expanded && loadingFull}/>,
+    selected={page ? undefined : active} open={open} create={launch} compact={compact} scale={scale} loading={expanded && loadingFull}/>,
     [grouped, folded, page, active, tabs, filter, compact, scale, criteria, expanded, loadingFull, locale]);
   if (!authorized) return loading ? <Busy/> : <div className="empty"><p role="alert">{error}</p>
     <button onClick={() => refresh(true)}>{t('Retry')}</button><button onClick={servers}>{t('Servers')}</button></div>;
@@ -553,7 +558,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     {narrow && drawer && <button className="scrim" aria-label={t('Toggle sidebar')} onClick={() => toggle(false)}/>}
     {sidebar && <><nav><header><button className="brand" title={t('Overview')} aria-label="cosyncing" onClick={() => navigate('Overview')}>
         <img alt="" src="./cosyncing-lockup-horizontal.svg"/><img alt="" src="./cosyncing-lockup-horizontal-reverse.svg"/></button>
-      <button title={t('New session')} onClick={() => modal('New')}><Plus/></button></header>
+      <button title={t('New session')} onClick={() => launch()}><Plus/></button></header>
       <div className="search"><Search/><input placeholder={t('Filter sessions')} aria-label={t('Filter sessions')} ref={searchBox}
         value={filter} onChange={e => search(e.target.value)}/>{filter && <button aria-label={t('Reset')} onClick={() => search('')}><X/></button>}
         <button title={t('Filters')} aria-expanded={refining} className={filtered ? 'applied' : ''}
@@ -578,7 +583,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
     <main>
       <header className="tabs"><button title={t('Toggle sidebar')} onClick={() => narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed })}><PanelLeft/></button>
-        {currentPage && <span className="crumb truncate">{t(currentPage)}</span>}
+        {currentPage && <span className="crumb truncate">{new URL(account.origin).host}</span>}
         <div className="strip">{tabs.map(key => <div key={key} draggable
           onDragStart={e => e.dataTransfer.setData('application/x-session-tab', key)}
           onDragOver={e => e.preventDefault()} onDrop={e => {
@@ -637,7 +642,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
               if (values.scale !== undefined) setScale(values.scale);
               if (values.compact !== undefined) density(values.compact);
             }}/>}
-          <label>{t('Transcript')}<select value={transcript} onChange={e => {
+          <label>{t('Transcript')}<select aria-label={t('Transcript')} value={transcript} onChange={e => {
             const value = e.target.value;
             if (value === 'full' || value === 'concise' || value === 'answers') display(value);
           }}><option value="full">{t('Full detail')}</option><option value="concise">{t('Hide routine tool calls')}</option>
@@ -693,7 +698,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         page === 'Usage' ? <Usage account={account} accounts={accounts} host={host}/> :
         <Overview client={client} sessions={sessions} events={events} complete={complete}
           hidden={showHidden} background={background} ide={ide} open={open} all={() => navigate('All servers')}
-          create={() => modal('New')} usage={() => navigate('Usage')}
+          create={() => launch()} usage={() => navigate('Usage')}
           read={event => { chooseEvent(event); markEvent(event, false); }}/>}
       </div> : <div className="body">
         <section className="chat"><header className="toolbar">
@@ -746,7 +751,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
                       <span>{{ input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write',
                         cost: t('Estimated cost') }[field]}</span><b>{usage[field].toLocaleString(undefined, { maximumFractionDigits: 6 })}</b></div>)}
                 </section>)}
-                <label>{t('Transcript')}<select value={filters[active] ?? ''} onChange={e => {
+                <label>{t('Transcript')}<select aria-label={t('Transcript')} value={filters[active] ?? ''} onChange={e => {
                   const next = { ...filters };
                   const value = e.target.value;
                   if (value === 'full' || value === 'answers' || value === 'concise') next[active] = value;
@@ -775,6 +780,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       clear={pop === 'Search' ? clearHistory : undefined}
       go={(key, row, text) => { open(key); locate({ key: row, text }); }}/> }
     {(pop === 'New' || pop === 'Schedule' || pop === 'Schedule new') && <Launch client={client} session={pop === 'Schedule new' ? undefined : session}
+      directory={pop === 'New' ? directory : undefined}
       schedule={pop !== 'New'} close={() => modal(undefined)} created={(s, mode, draft) => {
         if (draft) save(id + ':draft:' + sessionKey(s), draft);
         setSessions(list => [s, ...list]); open(sessionKey(s), mode === 'resume' ? { mode, reason: 'create' } : { mode });

@@ -257,6 +257,11 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
   </div></>;
 }
 
+// Visiting a workspace page unmounts the editor (and stops dictation).
+// Scope unsent choices to that live conversation. Never persist a permission
+// override or carry it into another connection, account or session.
+const choices = new WeakMap<Conversation, { model?: ModelOption; effort: string; speed: string; mode: string }>();
+
 export function Composer({ account, conversation, client, state, quoted, dictate, desktop }: {
   desktop: boolean;
   dictate: import('@cosyncing/client-core').Host['dictate'];
@@ -269,10 +274,13 @@ export function Composer({ account, conversation, client, state, quoted, dictate
   const upload = useRef<AbortController>(undefined);
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
-  const [model, setModel] = useState<ModelOption>();
-  const [effort, setEffort] = useState('');
-  const [speed, setSpeed] = useState('');
-  const [mode, setMode] = useState('');
+  const [selection, select] = useState(() => choices.get(conversation) ?? { effort: '', speed: '', mode: '', model: undefined });
+  const { model, effort, speed, mode } = selection;
+  function choose(next: Partial<typeof selection>) {
+    const value = { ...selection, ...next };
+    choices.set(conversation, value);
+    select(value);
+  }
   const [conflict, setConflict] = useState(false);
   const prompt = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -414,15 +422,15 @@ export function Composer({ account, conversation, client, state, quoted, dictate
         conversation.act({ kind: 'set-agent', agent: e.target.value }).catch(err => fail(errorText(err)))}>
         <option value="" disabled>{t('Agent')}</option>{state.options.agents.map(a => <option key={a.name}>{a.name}</option>)}</select> : null}
       {(models.length > 0 || model) && <select aria-label={t('Model')} value={model && selected < 0 ? -2 : selected}
-        onChange={e => { setModel(models[+e.target.value]); setEffort(''); setSpeed(''); }}>
+        onChange={e => { choose({ model: models[+e.target.value], effort: '', speed: '' }); }}>
         <option value="-1">{state.session?.info.currentModel?.modelID || t('Model')}</option>
         {model && selected < 0 && <option disabled value="-2">{model.label}</option>}
         {models.map((m, i) => <option key={i} value={i}>{m.label}</option>)}</select>}
-      {model?.reasoningEfforts?.length ? <select aria-label={t('Effort')} value={effort} onChange={e => setEffort(e.target.value)}>
+      {model?.reasoningEfforts?.length ? <select aria-label={t('Effort')} value={effort} onChange={e => choose({ effort: e.target.value })}>
         <option value="">{t('Effort')}</option>{model.reasoningEfforts.map(e => <option key={e.effort} value={e.effort}>{e.label}</option>)}</select> : null}
-      {model?.serviceTiers?.length ? <select aria-label={t('Speed')} value={speed} onChange={e => setSpeed(e.target.value)}>
+      {model?.serviceTiers?.length ? <select aria-label={t('Speed')} value={speed} onChange={e => choose({ speed: e.target.value })}>
         <option value="">{t('Speed')}</option>{model.serviceTiers.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select> : null}
-      {modes.length || mode ? <select aria-label={t('Permission mode')} value={mode} onChange={e => setMode(e.target.value)}>
+      {modes.length || mode ? <select aria-label={t('Permission mode')} value={mode} onChange={e => choose({ mode: e.target.value })}>
         <option value="">{t('Mode')}</option>
         {mode && !modes.some(m => m.value === mode) && <option disabled value={mode}>{mode}</option>}
         {modes.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}</select> : null}

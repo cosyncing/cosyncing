@@ -1,10 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ChevronDown, ChevronRight, Folder } from 'lucide-react';
+import { ChevronDown, ChevronRight, Folder, Plus } from 'lucide-react';
 import type { SessionInfo } from '@cosyncing/protocol';
 import { project, sessionKey } from '@cosyncing/client-core';
 import { Busy } from './common';
-import { t } from './i18n';
+import { formatMessage, t } from './i18n';
 
 export const noFilters = { status: '', agent: '', today: false };
 export function RosterFilters({ sessions, value, change }: {
@@ -26,7 +26,7 @@ export function RosterFilters({ sessions, value, change }: {
   </section>;
 }
 
-type Item = { key: string; folder: string; label: string; expanded: boolean } | { key: string; session: SessionInfo };
+type Item = { key: string; folder: string; directory?: string; label: string; expanded: boolean } | { key: string; session: SessionInfo };
 const itemKey = (item: Item) => item.key;
 
 export type Visibility = { hidden: boolean; background: boolean; ide: boolean };
@@ -80,16 +80,16 @@ export function VirtualRows<T>({ className, label, rows, rowKey, estimate, scale
   </div>;
 }
 
-export function SessionList({ groups, filter, folded, fold, selected, open, compact, scale, loading }: {
+export function SessionList({ groups, filter, folded, fold, selected, open, create, compact, scale, loading }: {
   groups: Map<string, SessionInfo[]>; filter: string; folded: string[]; fold(keys: string[]): void;
-  selected?: string; open(key: string): void; compact: boolean; scale: number; loading: boolean;
+  selected?: string; open(key: string): void; create(path: string): void; compact: boolean; scale: number; loading: boolean;
 }) {
   const rows = useMemo(() => {
     const items: Item[] = [];
     const collapsed = new Set(folded);
     for (const [folder, group] of groups) {
       const expanded = !!filter || !collapsed.has(folder);
-      items.push({ key: 'folder:' + folder, folder, label: project(group[0]!), expanded });
+      items.push({ key: 'folder:' + folder, folder, directory: group[0]!.cwd, label: project(group[0]!), expanded });
       if (expanded) for (const session of group) items.push({ key: sessionKey(session), session });
     }
     return items;
@@ -97,9 +97,11 @@ export function SessionList({ groups, filter, folded, fold, selected, open, comp
   if (!rows.length) return <div className="roster">{loading ? <Busy/> : <p>{t('No matching sessions')}</p>}</div>;
   return <VirtualRows className="roster" label={t('Projects')} rows={rows} rowKey={itemKey}
     estimate={compact ? 27 : 35} scale={scale} filter={filter}>{row =>
-    'folder' in row ? <button className="folder" title={row.folder} aria-expanded={row.expanded}
+    'folder' in row ? <><button className="folder" title={row.folder} aria-expanded={row.expanded}
       onClick={() => fold(folded.includes(row.folder) ? folded.filter(n => n !== row.folder) : [...folded, row.folder])}>
-      {row.expanded ? <ChevronDown/> : <ChevronRight/>}<Folder/><strong>{row.label}</strong></button> :
+      {row.expanded ? <ChevronDown/> : <ChevronRight/>}<Folder/><strong>{row.label}</strong></button>
+      {row.directory && <button className="folder-add" title={formatMessage('New session in {project}', { project: row.label })}
+        onClick={() => create(row.directory!)}><Plus/></button>}</> :
       <button className={'session' + (selected === row.key ? ' selected' : '')} title={row.session.title} aria-current={selected === row.key || undefined}
         onClick={() => open(row.key)}><i className={row.session.status}/><span className="truncate">{row.session.title || row.session.id}</span>
         <small>{row.session.tool}</small></button>}

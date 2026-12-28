@@ -9,6 +9,7 @@ import { FakeOpenCodeServe } from '../adapters/kits/fakes/opencode-serve.ts';
 import { codexUser, writeRollout } from '../harness/fakes/codex-rollout.ts';
 import { installFakeClaudeCli, promptTexts, type FakeClaudeCli } from '../harness/fakes/claude-cli.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
+import { activeTimeFixture } from '../../packages/typescript/broker/test/fixtures/tokdash-report-fixtures.ts';
 import { startFakeTokdash } from '../harness/fakes/tokdash.ts';
 import { createOffer } from '../harness/pairing.ts';
 import { OpencodeStore } from '../adapters/kits/fakes/opencode-cli.ts';
@@ -630,6 +631,11 @@ test('recover protected connections, keep transfers live and move the editor to 
       await model.selectOption({ label: 'Opus' });
       await effort.selectOption('high');
       await mode.selectOption('plan');
+      await first.keyboard.press('Control+4');
+      await first.getByRole('button', { name: 'Back to workspace' }).click();
+      expect(await mode.inputValue()).toBe('plan');
+      expect(await model.locator('option:checked').innerText()).toBe('Opus');
+      expect(await effort.inputValue()).toBe('high');
       await prompt.selectText();
       await prompt.press('ArrowRight');
       await prompt.press('Enter');
@@ -688,6 +694,10 @@ test('recover protected connections, keep transfers live and move the editor to 
 
 test('walk the desktop workspace from overview to settings with a draft open', async () => {
   const usage = startFakeTokdash();
+  usage.answer('active-time', { json: activeTimeFixture({
+    active_ms: 9_600_000, active_ms_sum: 10_000_000,
+    by_tool: { codex: { tool_label: 'Codex', session_count: 2, active_ms: 10_000_000 } },
+  }) });
   const broker = await startBroker({ name: 'workspace-tour', token: true,
     env: { COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_TOKDASH_URL: usage.url },
   }).catch(async error => { await usage.stop(); throw error; });
@@ -729,7 +739,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await page.mouse.move(1, 1);
         await page.screenshot({
           path: join(REPO_ROOT, 'output/check/desktop', file), animations: 'disabled', scale: 'css',
-          mask: [page.locator('input[type=password]')],
+          mask: [page.locator('input[type=password]')], maskColor: '#949da8',
         });
       }
       await heading('Overview');
@@ -754,8 +764,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await capture('filters-activity');
       await rail.getByRole('button', { name: 'Reset', exact: true }).click();
       await title('Filters').click();
-      await title('New session').click();
+      await title('New session in atlas').click();
       await dialog.locator('select[name=tool]').waitFor();
+      expect(await dialog.getByLabel('Project directory').inputValue()).toBe(pi.cwd);
       await capture('new-session');
       await close();
       await button('All servers').click();
@@ -814,7 +825,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await capture('settings');
       const preferences = page.locator('.settings-index');
       const pick = (name: string) => preferences.getByRole('button', { name, exact: true }).click();
-      await page.getByLabel('Transcript', { exact: true }).selectOption('answers');
+      await page.getByRole('combobox', { name: 'Transcript', exact: true }).selectOption('answers');
       for (const [label, name] of [
         ['Notifications', 'alerts'], ['Voice', 'voice'], ['Servers', 'devices'],
         ['Managed agents', 'agents'], ['General', 'general'],
@@ -825,7 +836,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await capture('settings-' + name);
       }
       await pick('Display');
-      expect(await page.getByLabel('Transcript', { exact: true }).inputValue()).toBe('answers');
+      expect(await page.getByRole('combobox', { name: 'Transcript', exact: true }).inputValue()).toBe('answers');
       await button('Usage and quota').click();
       await heading('Usage and quota');
       await page.getByLabel('View by').selectOption('tool');
@@ -863,7 +874,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await draft.waitFor();
       await page.keyboard.press('Control+4');
       await heading('Settings');
-      expect(await page.getByLabel('Transcript', { exact: true }).inputValue()).toBe('answers');
+      expect(await page.getByRole('combobox', { name: 'Transcript', exact: true }).inputValue()).toBe('answers');
     });
   } finally { await Promise.all([broker.stop(), usage.stop()]); }
 });

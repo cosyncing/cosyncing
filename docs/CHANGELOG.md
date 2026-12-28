@@ -16,7 +16,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - The Electron and browser previews have a redesigned workspace. Filter
   Overview by running work, requests for input or unread completions, and
   expand today’s activity when you need the usage report. Filter the sidebar
-  by agent, status and activity today.
+  by agent, status and activity today. Start a session in a project from
+  its folder row. Visiting Settings keeps your model, effort, speed and
+  permission choices for the open conversation.
 - Settings now groups display, notifications, voice, servers, agents and
   general preferences. You can set a default transcript mode, restore display
   defaults, send a test notification and manage saved layouts.

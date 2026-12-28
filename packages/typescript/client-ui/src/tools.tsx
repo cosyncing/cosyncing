@@ -191,8 +191,8 @@ function retries(data: FormData): ScheduleRetryPolicy | undefined {
   return maxRetries ? { maxRetries, delayMs: Number(data.get('delay')) * 1000,
     backoff: data.has('double') ? 'exponential' : 'fixed', retryOn: data.has('quota') ? ['delivery', 'quota'] : ['delivery'] } : undefined;
 }
-export function Launch({ client, session, schedule, created, close }: {
-  client: Client; session?: SessionInfo; schedule?: boolean; created: (s: SessionInfo, mode: 'resume' | 'live', draft: string) => void; close: () => void;
+export function Launch({ client, session, schedule, directory, created, close }: {
+  client: Client; session?: SessionInfo; schedule?: boolean; directory?: string; created: (s: SessionInfo, mode: 'resume' | 'live', draft: string) => void; close: () => void;
 }) {
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -250,7 +250,7 @@ export function Launch({ client, session, schedule, created, close }: {
         {!schedule && selected?.canSelectPermissionModeAtCreation && <Resource key={'modes' + selected.id} query={() => client.request('modes', selected.id)}>
           {({ modes }) => <label>{t('Permission mode')}<select name="mode"><option value="">{t('Agent default')}</option>
             {modes.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>}</Resource>}
-        <label>{t('Project directory')}<input name="directory" defaultValue={session?.cwd}/></label>
+        <label>{t('Project directory')}<input name="directory" defaultValue={directory ?? session?.cwd}/></label>
         <label>{t('Session name')}<input name="title"/></label>
         {!schedule && <label>{t('First message · review before sending')}<textarea name="message" rows={3}/></label>}
       </>}

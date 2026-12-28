@@ -32,7 +32,7 @@ const ids = [
   'scheduleMessageEditTitle', 'overviewQuotaAllCompact', 'updatesSelectAll',
   'liveStateClearFinished', 'settingsAndroidAppUpdateCheckAction', 'updatesHistory',
   'routesAutomatic', 'readAloud', 'resume',
-  'fileMediaPause', 'sessionRosterAllAgents', 'sessionRosterActivityToday', 'workspaceUnreadCompletions',
+  'fileMediaPause', 'sessionRosterNewInProject', 'sessionRosterAllAgents', 'sessionRosterActivityToday', 'workspaceUnreadCompletions',
   'settingsCategoryDisplayTitle', 'settingsCategoryGeneralTitle', 'settingsSessionVisibilityTitle',
   'workspaceToday', 'workspaceTimeShort', 'usageTokensLabel', 'settingsNotificationSendTest', 'storageTitle',
 ];
