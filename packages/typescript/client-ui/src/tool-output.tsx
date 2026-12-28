@@ -1,9 +1,10 @@
 import { createContext, useContext, useState } from 'react';
 import type { AgentMessage, ToolSemantic } from '@cosyncing/protocol';
+import type { Client, Ref } from '@cosyncing/broker-client';
 import { ExternalLink } from 'lucide-react';
 import { t, tr } from './i18n';
 import { Code, languageOf, Source } from './code';
-import { Lines } from './panels';
+import { DiffReference, Lines } from './panels';
 
 export type Call = Extract<AgentMessage, { type: 'tool-call' }>;
 export type Result = Extract<AgentMessage, { type: 'tool-result' }>;
@@ -41,10 +42,11 @@ function content(value: unknown, depth = 0): unknown {
 
 // Only paths from a tool's structured fields become links. A path-like word
 // in prose or output may not exist, and a dead link is worse than plain text.
-export const OpenFile = createContext<((path: string, line?: number) => void) | undefined>(undefined);
+type WorkspaceAccess = { client: Client; target: Ref; open(path: string, line?: number): void };
+export const Workspace = createContext<WorkspaceAccess | undefined>(undefined);
 export function FileLink({ path, line }: { path: string; line?: number }) {
-  const open = useContext(OpenFile);
-  return open ? <button className="file-link" title={tr('openFile')} onClick={() => open(path, line)}>
+  const workspace = useContext(Workspace);
+  return workspace ? <button className="file-link" title={tr('openFile')} onClick={() => workspace.open(path, line)}>
     <span className="truncate">{path}{line ? ':' + line : ''}</span><ExternalLink/></button> : <small>{path}</small>;
 }
 
@@ -85,7 +87,10 @@ export function StructuredValue({ value }: { value: unknown }) {
 }
 
 function Output({ result, semantic }: { result: Result; semantic?: ToolSemantic }) {
+  const workspace = useContext(Workspace);
   if (result.diff) return <Lines diff={result.diff}/>;
+  // The server keeps a large diff to itself until someone asks for it.
+  if (result.diffRef && workspace) return <DiffReference body={result.diffRef} client={workspace.client} target={workspace.target}/>;
   if (semantic?.kind === 'command' && (semantic.stdout?.text || semantic.stderr?.text)) {
     return <>{[semantic.stdout, semantic.stderr].map((stream, index) => stream?.text && <div key={index}>
       <small>{index ? 'stderr' : 'stdout'}</small>
@@ -127,12 +132,12 @@ export function ToolOutput({ call, result }: { call?: Call; result?: Result }) {
   const semantic = result?.semantic ?? call?.semantic;
   const files: { path: string; line?: number }[] = semantic?.kind === 'file-read' ?
     semantic.unavailable === 'missing' ? [] : [{ path: semantic.path, line: semantic.startLine }] :
-    result?.fileChanges?.filter(file => file.operation !== 'delete').map(({ path }) => ({ path })) ?? (result?.path && result.diff ? [{ path: result.path }] : []);
+    result?.fileChanges?.filter(file => file.operation !== 'delete').map(({ path }) => ({ path })) ?? (result?.path && (result.diff || result.diffRef) ? [{ path: result.path }] : []);
   return <div className="tool-output">
     {files.slice(0, 40).map(file => <FileLink key={file.path} {...file}/>)}
     {semantic?.kind === 'command' ? <>
       {semantic.cwd && <small>{semantic.cwd}</small>}<Text text={'$ ' + semantic.command} language="sh"/>
-    </> : call?.args != null && !semantic && !result?.diff && <StructuredValue value={call.args}/>}
+    </> : call?.args != null && !semantic && !result?.diff && !result?.diffRef && <StructuredValue value={call.args}/>}
     {result && <>
       <Output result={result} semantic={semantic}/>
       {result.truncated && <small>{t('Output truncated.')}</small>}

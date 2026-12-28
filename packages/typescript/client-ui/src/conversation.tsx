@@ -1,8 +1,8 @@
 import { t, tr } from './i18n';
 import { clock, compactCount } from './counts';
 import { ToolAction, ToolGroup, toolRows } from './tool-activity';
-import { OpenFile, StructuredValue } from './tool-output';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { StructuredValue, Workspace } from './tool-output';
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
 import { CONTEXT_INJECTION_EVENT, PEER_MESSAGE_EVENT, STEERING_MESSAGE_EVENT, type AgentMessage, type ContextInjectionPayload,
@@ -71,11 +71,30 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
     {error && <p role="alert">{error}</p>}
   </section>;
 }
-const TextMessage = memo(function TextMessage({ message, quote }: { message: AgentMessage; quote: (text: string) => void }) {
+function FileCard({ file, open }: { file: Attachment; open: (file: Attachment) => void }) {
+  return <button className="attachment" disabled={!!file.removedAt || !file.fetchUrl} onClick={() => open(file)}>
+    <Paperclip/><span className="truncate">{file.name}</span>{file.removedAt ? ' · ' + t('Removed') : ''}</button>;
+}
+// Agents receive attached files as a list of paths after the prompt. Show the
+// files instead. Copy still returns the message as it was sent.
+const fileNote = /\s*Attached file\(s\) [—-] read them from these paths:\n((?:- .+ → `[^`\n]+`\n?)+)$/;
+function splitFiles(text: string) {
+  const note = fileNote.exec(text);
+  return { body: note ? text.slice(0, note.index) : text,
+    paths: note ? [...note[1]!.matchAll(/^- (.+?)(?: \([^()]*\))? → `([^`\n]+)`$/gm)].map(([, name, path]) => ({ name: name!, path: path! })) : [] };
+}
+const TextMessage = memo(function TextMessage({ message, files, open, quote }: {
+  message: AgentMessage; files?: Attachment[]; open: (file: Attachment) => void; quote: (text: string) => void;
+}) {
   const text = words(message);
+  const { body, paths } = message.type === 'user-message' ? splitFiles(text) : { body: text, paths: [] };
+  const workspace = useContext(Workspace);
   const getText = () => window.getSelection()?.toString() || text;
   return <article className={message.type === 'user-message' ? 'mine' + (message.queued ? ' queued' : '') : 'reply'}>
-    {message.type === 'user-message' ? <div>{text}{message.queued && <small>{t('Queued')}</small>}</div> : <RichText source={text}/>}
+    {files && <div className="sent-files">{files.map(file => <FileCard key={file.artifactKey ?? file.path} file={file} open={open}/>)}</div>}
+    {!files && paths.length > 0 && <div className="sent-files">{paths.map(file => <button className="attachment" key={file.path} title={file.path}
+      onClick={() => workspace?.open(file.path)}><Paperclip/><span className="truncate">{file.name}</span></button>)}</div>}
+    {message.type === 'user-message' ? (body || message.queued) && <div className="bubble">{body}{message.queued && <small>{t('Queued')}</small>}</div> : <RichText source={text}/>}
     {'bodyTruncated' in message && message.bodyTruncated && <small>{t('Message shortened by server')}</small>}
     <div className="row-actions">
       <button title={t('Copy Markdown')} onClick={() => navigator.clipboard.writeText(getText())}><Copy/></button>
@@ -140,8 +159,7 @@ function Detail({ m, openFile }: { m: AgentMessage; openFile: (path: string, fil
     case 'notice': return <p className="aside-note">{m.message}</p>;
     case 'error': return <p role="alert">{m.message}</p>;
     case 'fs-edit': return <details><summary>{m.path}</summary><pre>{m.diff ?? m.description}</pre></details>;
-    case 'file-artifact': return <button className="attachment" disabled={!!m.removedAt || !m.fetchUrl}
-      onClick={() => openFile(m.name, m)}><Paperclip/>{m.name}{m.removedAt ? ' · ' + t('Removed') : ''}</button>;
+    case 'file-artifact': return <div className={m.userMessageKey ? 'mine sent-files' : undefined}><FileCard file={m} open={file => openFile(file.name, file)}/></div>;
     case 'thinking': return <details className="aside"><summary>{t('Thinking')}</summary><pre>{words(m)}</pre></details>;
     case 'event': return <NamedEvent name={m.name} payload={m.payload}/>;
     case 'history-reset': return <p className="aside-note">{m.semantic?.kind === 'compaction' ? tr('sessionTranscriptCompactionComplete') :
@@ -150,6 +168,30 @@ function Detail({ m, openFile }: { m: AgentMessage; openFile: (path: string, fil
   }
 }
 export type Mode = 'full' | 'concise' | 'answers';
+const isFile = (m: AgentMessage): m is Attachment => m.type === 'file-artifact';
+// The order files arrive in is not the order of the conversation. Put each
+// one with the message it belongs to. When that message is not loaded, the
+// file waits in the Files panel instead of looking like a new delivery.
+function placeFiles(rows: Row[]) {
+  const sources = new Set(rows.map(({ message: m }) => m.type + ':' + ('callId' in m ? m.callId : 'key' in m ? m.key : '')));
+  const placed = new Map<string, Row[]>();
+  const rest = rows.filter(row => {
+    const m = row.message;
+    if (!isFile(m)) return true;
+    const anchor = m.transcriptAnchor;
+    const source = m.userMessageKey ? 'user-message:' + m.userMessageKey : anchor && 'key' in anchor ? anchor.type + ':' + anchor.key : undefined;
+    if (!source) return anchor?.type !== 'unavailable';
+    if (!sources.has(source)) return !!m.userMessageKey;
+    placed.set(source, [...placed.get(source) ?? [], row]);
+    return false;
+  });
+  if (!placed.size) return rest;
+  return rest.flatMap((row): (Row & { files?: Attachment[] })[] => {
+    const m = row.message;
+    const files = placed.get(m.type + ':' + ('callId' in m ? m.callId : 'key' in m ? m.key : ''));
+    return !files ? [row] : m.type === 'user-message' ? [{ ...row, files: files.map(file => file.message as Attachment) }] : [row, ...files];
+  });
+}
 function displayRows(rows: Row[], mode: Mode, target?: string) {
   const answers = new Set<string>();
   if (mode === 'answers') {
@@ -167,7 +209,7 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
   }
   const settled = new Set(rows.flatMap(({ message: m }) => m.type === 'permission-resolved' ||
     m.type === 'question-resolved' ? [m.requestId] : []));
-  const visible = rows.filter(({ message: m, key }) => {
+  const visible = placeFiles(rows).filter(({ message: m, key }) => {
     if (m.type === 'permission-request' || m.type === 'question-request') return !settled.has(m.requestId);
     if (m.type === 'terminal-output') return false;
     if (m.type === 'tool-result' && m.pending) return false;
@@ -181,8 +223,8 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
 }
 // Where the reader left each conversation, for as long as it stays loaded.
 const places = new WeakMap<Conversation, { key: string; top: number }>();
-export function Transcript({ state, conversation, jump, openFile, quote, mode }: {
-  state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment, line?: number) => void;
+export function Transcript({ state, conversation, client, jump, openFile, quote, mode }: {
+  client: Client; state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment, line?: number) => void;
   quote: (text: string) => void; mode: Mode;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -195,7 +237,11 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
     getItemKey: i => rows[i]!.key, overscan: 5,
   });
   const total = list.getTotalSize();
-  const openPath = useCallback((path: string, line?: number) => openFile(path, undefined, line), [openFile]);
+  const openCard = useRef((file: Attachment) => opener.current(file.name, file)).current;
+  const opener = useRef(openFile);
+  opener.current = openFile;
+  const workspace = useMemo(() => ({ client, target: conversation.ref,
+    open: (path: string, line?: number) => opener.current(path, undefined, line) }), [client, conversation]);
   const lastJump = useRef<{ key: string }>(undefined);
   useLayoutEffect(() => {
     if (jump && lastJump.current !== jump) {
@@ -285,18 +331,18 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
           <p>{tr('sessionDetailBootstrapTimeoutBody')}</p><button className="outline" onClick={() => conversation.open()}>{t('Retry')}</button></div> :
         <div className="empty" role="status"><LoaderCircle className="spin"/>{state.status === 'Offline' ? tr('sessionControlReconnecting') :
           tr('sessionDetailBootstrapLoadingTitle')}</div>)}
-      <OpenFile.Provider value={openPath}><div className="paper" style={{ height: total }}>{list.getVirtualItems().map(item => {
-        const { message: m, key, action, steps } = rows[item.index]!;
+      <Workspace.Provider value={workspace}><div className="paper" style={{ height: total }}>{list.getVirtualItems().map(item => {
+        const { message: m, key, action, steps, files } = rows[item.index]!;
         return <div key={key} data-index={item.index} ref={list.measureElement}
           className={'row' + (jump?.key === key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>
           {steps ? <ToolGroup steps={steps}/> : action ? <ToolAction key={jump?.key === key ? 'selected' : 'tool'}
             action={action} selected={jump?.key === key}/> :
-            m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} quote={quote}/> :
+            m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} files={files} open={openCard} quote={quote}/> :
             m.type === 'question-request' || m.type === 'permission-request' ? <Decision message={m} conversation={conversation}
               enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}/>}
         </div>;
-      })}</div></OpenFile.Provider>
-      {state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div>{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
+      })}</div></Workspace.Provider>
+      {state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div className="bubble">{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
     </div>
     {away && <button className="tail" onClick={() => {
       follow.current = true;

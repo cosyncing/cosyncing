@@ -244,11 +244,12 @@ pre code {padding:0;font:inherit;background:none}
 .tool-output .source .lines {background:var(--nav);padding-left:0}
 .source mark {position:absolute;inset-inline:-8px;height:1lh;background:var(--hover);border-radius:3px}
 .source code {position:relative}
+.sent-files {display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:85%}
 .file-link {display:inline-flex;max-width:100%;padding:2px 6px;margin-left:-6px;font:.86rem var(--mono);color:var(--muted)}
 .file-link svg {width:13px;height:13px}
-.mine {display:flex;align-items:flex-end;flex-direction:column;padding-top:8px}
-.mine>div:first-child {background:var(--hover);padding:9px 15px;border-radius:12px;max-width:85%;white-space:pre-wrap}
-.mine.queued>div:first-child {color:var(--muted)}
+.mine {display:flex;align-items:flex-end;flex-direction:column;gap:5px;padding-top:8px}
+.mine>.bubble {background:var(--hover);padding:9px 15px;border-radius:12px;max-width:85%;white-space:pre-wrap}
+.mine.queued>.bubble {color:var(--muted)}
 .mine.queued small {display:block;font-size:.84em}
 .row-actions {position:absolute;right:0;bottom:-6px;display:flex;opacity:0;background:var(--bg);color:var(--muted);border-radius:6px;z-index:1}
 .mine .row-actions {bottom:auto;top:100%}

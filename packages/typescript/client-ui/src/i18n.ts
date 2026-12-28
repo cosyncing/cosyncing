@@ -400,6 +400,7 @@ const extra: Record<string, [string, string, string, string]> = {
   "Open in browser": ["在浏览器中打开", "ブラウザで開く", "브라우저에서 열기", "Abrir en el navegador"],
   "Removed": ["已移除", "削除済み", "제거됨", "Eliminado"],
   "Rename": ["重命名", "名前を変更", "이름 변경", "Cambiar nombre"],
+  "Files from this session": ["此会话的文件", "このセッションのファイル", "이 세션의 파일", "Archivos de esta sesión"],
   "Sending…": ["正在发送…", "送信中…", "보내는 중…", "Enviando…"],
   "Session ended": ["会话已结束", "セッションは終了しました", "세션 종료됨", "Sesión finalizada"],
   "Sign in again": ["重新登录", "再度サインイン", "다시 로그인", "Volver a iniciar sesión"],

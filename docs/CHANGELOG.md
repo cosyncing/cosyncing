@@ -24,6 +24,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - The previews color code in messages, tool results and files. Open a file from
   the tool that read, searched or changed it, at the line it used. Dismiss a
   question without answering, and press Esc to stop the current turn.
+- Files you attach show as files in your message. Files an agent delivers stay
+  with the step that made them and are listed under **Files**. Large edits load
+  their full diff in the conversation.
 - Notifications in the previews can be chosen for each type of event and muted
   for each server. Servers can be renamed, and you can sign in to one again
   without losing its drafts and layouts.

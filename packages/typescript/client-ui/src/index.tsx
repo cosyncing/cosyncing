@@ -408,6 +408,8 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
     visit(undefined);
   }
   const [line, anchor] = useState<number>();
+  const handed = useMemo(() => [...new Map(state.rows.flatMap(({ message: m }) => m.type === 'file-artifact' && !m.userMessageKey &&
+    !m.removedAt && m.fetchUrl ? [[m.artifactKey ?? m.path, m] as const] : [])).values()].reverse(), [state.rows]);
   function openFile(path: string, attachment?: Attachment, line?: number) { inspect(path); view(attachment); anchor(line); set({ side: 'Files' }); }
   function chooseEvent(event: AttentionEventView) {
     const action = event.action;
@@ -720,7 +722,7 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
           <button title={t('Dismiss')} onClick={() => conversation.dismiss()}><X/></button></div>}
         <Playback/>
         <LiveBand key={'live' + active} account={id} state={state} conversation={conversation}/>
-        <Transcript key={active} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote} mode={shows}/>
+        <Transcript key={active} client={client} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote} mode={shows}/>
         {!state.occupied && (state.attached || state.status === 'Offline') &&
           <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation}
             client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
@@ -728,7 +730,7 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
         {side && <><Splitter value={layout.width} set={width => set({ width })}/>
           <Panel title={t(side)} close={() => set({ side: undefined })}>
             {side === 'Diagnostics' ? <Diagnostics state={state} latency={latency}/> :
-              side === 'Files' ? <Files key={active + (delivery?.artifactKey ?? file) + ':' + (line ?? '')} artifact={delivery} target={conversation.ref} initial={file} line={line} client={client} openHtml={host.openHtml} transfers={transfers}
+              side === 'Files' ? <Files key={active + (delivery?.artifactKey ?? file) + ':' + (line ?? '')} artifact={delivery} target={conversation.ref} initial={file} line={line} delivered={handed} show={file => openFile(file.name, file)} client={client} openHtml={host.openHtml} transfers={transfers}
                 opened={path => { if (path !== file) { anchor(undefined); inspect(path); } remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20)); }}/> :
               side === 'Changes' ? <Changes key={active} client={client} target={conversation.ref} rows={state.rows} jump={key => locate({ key })}/> :
               side === 'Terminal' ? <TerminalOutput rows={state.rows}/> :

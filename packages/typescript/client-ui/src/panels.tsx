@@ -1,7 +1,7 @@
 import { Code, Source } from './code';
 import { formatMessage, t } from './i18n';
 import { memo, useEffect, useState, useMemo, useRef, type ReactNode } from 'react';
-import { ArrowLeft, ChevronRight, Download, FileText, Folder, SquareArrowOutUpRight, X } from 'lucide-react';
+import { Paperclip, ArrowLeft, ChevronRight, Download, FileText, Folder, SquareArrowOutUpRight, X } from 'lucide-react';
 import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
 import type { Ref, Client, BrowserFile } from '@cosyncing/broker-client';
@@ -146,7 +146,9 @@ function Delivered({ file, bytes }: { file: Attachment; bytes: Uint8Array }) {
       <Media blob={blob} name={file.name}/>}
   </>;
 }
-export function Files({ client, target, initial, line, opened, artifact, openHtml, transfers }: {
+export function Files({ client, target, initial, line, opened, artifact, delivered, show, openHtml, transfers }: {
+  // Everything the agent handed over, including files whose message is not loaded.
+  delivered: Attachment[]; show: (file: Attachment) => void;
   line?: number;
   transfers: ReturnType<typeof import('./transfers').useTransfers>;
   openHtml?: (text: string) => Promise<void>;
@@ -163,6 +165,8 @@ export function Files({ client, target, initial, line, opened, artifact, openHtm
       {bytes => <Delivered file={artifact} bytes={bytes}/>}</Resource>;
   }
   return <div className="files">
+    {!path && !query && delivered.length > 0 && <details open><summary>{t('Files from this session')}</summary><div className="file-list">{delivered.map(file =>
+      <button key={file.artifactKey ?? file.path} onClick={() => show(file)}><Paperclip/><span className="truncate">{file.name}</span></button>)}</div></details>}
     <form className="search" onSubmit={e => {
       e.preventDefault(); search(String(new FormData(e.currentTarget).get('file') ?? '').trim());
     }}><input placeholder={t('Find a file')} name="file" aria-label={t('Find a file')}/><button>{t('Search')}</button></form>
@@ -211,7 +215,7 @@ export const Lines = memo(function Lines({ diff }: { diff: string }) {
     data-hunk={line.startsWith('@@') || n === 0 && !unified ? true : undefined}>{line || ' '}</div>)}</pre>
     {rows.length > limit && <button onClick={() => set(limit + 500)}>{t('More lines')} · {limit} of {rows.length} shown</button>}</>;
 });
-function DiffReference({ body, client, target }: { body: DiffBodyRef; client: Client; target: Ref }) {
+export function DiffReference({ body, client, target }: { body: DiffBodyRef; client: Client; target: Ref }) {
   const [opened, show] = useState(false);
   if (!opened) return <button onClick={() => show(true)}>{t('Load full tool diff')} · {Math.ceil(body.byteSize / 1024)} KiB</button>;
   return <Resource query={() => client.request('artifact', { ...target, url: body.fetchUrl })}>{bytes =>

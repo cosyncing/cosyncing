@@ -254,7 +254,7 @@ export class Conversation {
           const kept = this.project(event.messages, event.reset === false ? 'append' : 'reset', this.resuming && !!event.olderCursor);
           this.resuming = false;
           this.publish({ older: kept ? older : event.olderCursor, newer: undefined, paging: undefined, interrupted: !!event.gap,
-            total: event.truncated?.total, loaded: true, slow: false });
+            total: event.truncated?.total, loaded: true, slow: false, ...(event.reset !== false && { outbox: undefined }) });
         }
         for (const message of event.messages) if (message.type === 'token-count' || message.type === 'metadata-update') this.observeState(message);
         this.publish({ live: event.messages.reduce(applyLive, event.reset === false ? this.value.live : emptyLive) });
@@ -277,8 +277,13 @@ export class Conversation {
       case 'message':
         this.observeState(event.message);
         if (isRecord(event.message)) break;
-        if (event.message.type === 'user-message' && this.value.outbox && (event.message.clientKey === this.value.outbox.id ||
-            event.message.text === this.value.outbox.text)) this.publish({ outbox: undefined });
+        if (event.message.type === 'user-message' && this.value.outbox) {
+          // An agent that cannot name the exact send leaves the key out, and
+          // attached files add their paths after the text.
+          const { id, text } = this.value.outbox;
+          const { clientKey, text: echo } = event.message;
+          if (clientKey ? clientKey === id : echo.trimStart().startsWith(text.trim())) this.publish({ outbox: undefined });
+        }
         if (this.value.newer && !['permission-request', 'permission-resolved', 'question-request', 'question-resolved'].includes(event.message.type)) {
           this.publish({ interrupted: true });
           break;

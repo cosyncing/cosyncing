@@ -3,12 +3,13 @@ import { Braces, ChevronRight, CircleAlert, FilePenLine, FileText, Globe, Layers
 import { type Row, words } from '@cosyncing/client-core';
 import { formatMessage, t } from './i18n';
 import { elapsed } from './counts';
+import type { Attachment } from './panels';
 import { cleanText, ToolOutput, type Call, type Result } from './tool-output';
 
 type Action = { key: string; call?: Call; result?: Result };
 type Thought = { key: string; thought: string };
 type Step = Action | Thought;
-export type DisplayRow = Row & { action?: Action; steps?: Step[] };
+export type DisplayRow = Row & { action?: Action; steps?: Step[]; files?: Attachment[] };
 
 function outcome({ result, call }: Action) {
   const semantic = result?.semantic ?? call?.semantic;

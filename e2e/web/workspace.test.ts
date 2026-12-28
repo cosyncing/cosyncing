@@ -95,6 +95,14 @@ test('review a live change, chat, inspect an isolated document and return throug
         expect(sent.text).toContain('notes.txt');
         expect(readFileSync(join(pi.cwd, '.cosyncing', 'inbox', 'notes.txt')).equals(payload)).toBe(true);
         await page.waitForFunction(() => (document.querySelector('#prompt') as HTMLTextAreaElement)?.value === '');
+        // The echo replaces the pending copy, and the agent's list of paths
+        // shows as the file that was sent.
+        await pi.emit({ t: 'user', key: sent.messageKey, clientKey: sent.clientKey, text: sent.text });
+        const prompt = page.locator('.mine').filter({ hasText: 'Please publish a draft' });
+        await prompt.getByRole('button', { name: 'notes.txt' }).waitFor();
+        await page.getByText('Sending…', { exact: true }).waitFor({ state: 'hidden' });
+        expect(await prompt.count()).toBe(1);
+        expect(await prompt.locator('.bubble').innerText()).toBe('Please publish a draft');
         await editor.fill('Unsent next step');
         await page.keyboard.press('Control+p');
         await page.getByRole('dialog').getByText('Other work', { exact: true }).click();
