@@ -187,14 +187,25 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByRole('button', { name: 'Send prompt' }).click();
         await eventually(() => openCode.prompts.length > 0, { what: 'OpenCode prompt' });
         expect(openCode.prompts.map(item => item.text)).toEqual(['Prepare a branch summary']);
+        // An agent can replace its history. Messages it removed must go, even
+        // when the rest overlaps what is already on screen.
+        const kept = [{ t: 'user', key: 'next', text: 'Shorten the notes' }, { t: 'final', key: 'short', text: 'Notes shortened' }];
+        await pi.hello([{ t: 'user', key: 'first', text: 'Write the release notes' }, ...kept]);
+        await roster.getByText('Release notes', { exact: true }).click();
+        const conversation = page.locator('.transcript');
+        await conversation.getByText('Notes shortened', { exact: true }).waitFor();
+        await conversation.getByText('Write the release notes', { exact: true }).waitFor();
+        await pi.hello([{ t: 'user', key: 'summary', text: 'Summary so far' }, ...kept]);
+        await conversation.getByText('Summary so far', { exact: true }).waitFor();
+        expect(await conversation.getByText('Write the release notes', { exact: true }).count()).toBe(0);
         await page.getByTitle('Settings', { exact: true }).click();
-        for (const [locale, heading, voice, display] of [
-          ['zh', '设置', '语音', '显示'], ['ja', '設定', '音声', '表示'], ['ko', '설정', '음성', '화면'], ['es', 'Ajustes', 'Voz', 'Pantalla'], ['en', 'Settings', 'Voice', 'Display'],
+        for (const [locale, heading, general, display] of [
+          ['zh', '设置', '通用', '显示'], ['ja', '設定', '一般', '表示'], ['ko', '설정', '일반', '화면'], ['es', 'Ajustes', 'General', 'Pantalla'], ['en', 'Settings', 'General', 'Display'],
         ] as const) {
-          await page.locator('.page select').first().selectOption(locale);
+          await page.locator('.page select:has(option[value=ja])').selectOption(locale);
           await page.getByRole('heading', { name: heading, exact: true }).waitFor();
-          await page.getByRole('button', { name: voice, exact: true }).click();
-          await page.getByRole('heading', { name: voice, exact: true }).waitFor();
+          await page.getByRole('button', { name: general, exact: true }).click();
+          await page.getByRole('heading', { name: general, exact: true }).waitFor();
           await page.getByRole('button', { name: display, exact: true }).click();
           await roster.getByText('Release notes', { exact: true }).waitFor();
         }
