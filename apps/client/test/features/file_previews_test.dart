@@ -295,6 +295,13 @@ void main() {
       expect(reopened.modes, beforeClose.modes);
       expect(find.byKey(const Key('file-close-selected-tabs')), findsNothing);
       await app.tap(fileTab('plan.md'));
+      // The toolbar must still fit beside a filename in the narrowed split.
+      expect(find.byTooltip('Rendered'), findsOneWidget);
+      await app.tapKey('file-viewer-mode-rendered');
+      expect(rendered, findsOneWidget);
+      await app.tapKey('file-viewer-mode-source');
+      expect(source, findsOneWidget);
+      expect(app.tester.takeException(), isNull);
       app.tester.view.physicalSize = FeatureViewport.phone.size;
       await app.settle();
       app = await f.restart();
