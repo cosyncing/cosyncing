@@ -17,7 +17,7 @@ import { Playback, stopReading, VoiceSettings } from './voice';
 import { Updates } from './updates';
 import { AppearanceImport } from './appearance';
 import { AllServers, ShortcutHelp } from './navigation';
-import { SessionList } from './session-list';
+import { SessionList, sessionVisible } from './session-list';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, Devices, type Action } from './tools';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage' | 'Transfers' | 'Updates' |
@@ -426,9 +426,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     const lower = filter.trim().toLowerCase();
     const groups = new Map<string, SessionInfo[]>();
     for (const s of listed) {
-      if (!showHidden && (s.appHidden || s.appHiddenByAncestor)) continue;
-      if (!background && (s.origin === 'subagent' || s.origin === 'exec') && s.status !== 'needs-input') continue;
-      if (!ide && s.origin === 'vscode' && s.status !== 'needs-input') continue;
+      if (!sessionVisible(s, { hidden: showHidden, background, ide })) continue;
       if (lower && ![s.title, s.id, s.cwd, project(s), s.tool, s.status].some(term => term?.toLowerCase().includes(lower))) continue;
       const name = s.cwd || project(s);
       const group = groups.get(name) ?? [];
@@ -584,7 +582,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         page === 'Keyboard shortcuts' ? <ShortcutHelp desktop={host.desktop}/> :
         page === 'All servers' ? <section className="overview"><header><h2>{t(page)}</h2>
           <button onClick={() => navigate('Overview')}>{t('This server')}</button></header>
-          <AllServers accounts={accounts} host={host} open={go}/></section> :
+          <AllServers accounts={accounts} host={host} open={go} background={background} ide={ide} scale={scale}/></section> :
         page === 'Scheduled sends' ? <><h2>{t(page)}</h2><Schedules client={client} add={() => modal('Schedule new')}/></> :
         page === 'Settings' ? <><h2>{t('Settings')}</h2><div className="form">
           <label>{t('Language')}<select value={locale} onChange={e => { changeLanguage(e.target.value); setLocale(e.target.value); }}>

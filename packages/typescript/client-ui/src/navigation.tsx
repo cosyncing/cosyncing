@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import type { Roster } from '@cosyncing/broker-client';
+import type { SessionInfo } from '@cosyncing/protocol';
 import { errorText, project, sessionKey, type Account, type Host } from '@cosyncing/client-core';
 import { t } from './i18n';
+import { sessionVisible, VirtualRows } from './session-list';
 
 type OpenResult = (target: { account: Account; key: string; title: string }) => void;
+type View = { host: Host; open: OpenResult; background: boolean; ide: boolean; scale: number };
 
 function useServerRoster(host: Host, id: string, window: '7d' | 'all', enabled: boolean) {
   const [roster, setRoster] = useState<Roster>();
@@ -30,32 +33,32 @@ function useServerRoster(host: Host, id: string, window: '7d' | 'all', enabled: 
   return { roster, pending, error, refresh: () => retry(n => n + 1) };
 }
 
-function ServerResults({ account, host, open, needle, searched, hidden, status }: {
-  account: Account; host: Host; open: OpenResult; needle: string; searched: boolean; hidden: boolean; status: string;
+function ServerResults({ account, host, open, needle, searched, hidden, status, background, ide, scale }: View & {
+  account: Account; needle: string; searched: boolean; hidden: boolean; status: string;
 }) {
   const recent = useServerRoster(host, account.id, '7d', true);
   const full = useServerRoster(host, account.id, 'all', searched);
   const { roster, pending, error, refresh } = needle ? full : recent;
   const shown = roster ?? recent.roster;
-  const sessions = shown?.sessions ?? [];
-  const results = sessions.filter(s => (hidden || !(s.appHidden || s.appHiddenByAncestor)) &&
+  const results = useMemo(() => shown?.sessions.filter(s => sessionVisible(s, { hidden, background, ide }) &&
     (!status || s.status === status) &&
-    [s.title, s.id, s.tool, s.cwd, project(s)].some(term => term?.toLowerCase().includes(needle)));
+    (!needle || [s.title, s.id, s.tool, s.cwd, project(s)].some(term => term?.toLowerCase().includes(needle)))) ?? [],
+    [shown, hidden, background, ide, status, needle]);
   return <section><h3>{account.origin}</h3>
-    <div className="bar"><small>{results.length} / {sessions.length} {shown?.complete === false && ' · ' + t('Incomplete list')}</small>
+    <div className="bar"><small>{results.length} / {shown?.sessions.length ?? 0} {shown?.complete === false && ' · ' + t('Incomplete list')}</small>
       {pending && <small role="status">{t('Loading…')}</small>}
       <button title={t('Refresh')} disabled={pending} onClick={refresh}><RefreshCw/></button></div>
     {error && <div role="alert">{error} <button onClick={refresh}>{t('Retry')}</button></div>}
-    {results.map(s => <button key={sessionKey(s)} className="overview-row"
-      onClick={() => open({ account, key: sessionKey(s), title: s.title || s.id })}>
-      <i className={s.status}/><span className="truncate">{s.title || s.id}</span>
-      <small>{project(s)} · {s.tool}</small><ArrowRight/></button>)}
+    <VirtualRows<SessionInfo> className="server-results" label={account.origin} rows={results} rowKey={sessionKey}
+      estimate={27 + Math.ceil(scale * 1.35)} scale={scale} filter={JSON.stringify([needle, status, hidden])}>
+      {s => <button className="overview-row" onClick={() => open({ account, key: sessionKey(s), title: s.title || s.id })}>
+        <i className={s.status}/><span className="truncate">{s.title || s.id}</span>
+        <small>{project(s)} · {s.tool}</small><ArrowRight/></button>}
+    </VirtualRows>
   </section>;
 }
 
-export function AllServers({ accounts, host, open }: {
-  accounts: Account[]; host: Host; open: OpenResult;
-}) {
+export function AllServers({ accounts, ...view }: View & { accounts: Account[] }) {
   const [query, search] = useState('');
   // Start each full scan once per visit. Clearing the input changes the
   // displayed range without discarding a pending or completed scan.
@@ -73,7 +76,7 @@ export function AllServers({ accounts, host, open }: {
       <option value="working">{t('Working')}</option><option value="idle">{t('Idle')}</option>
     </select></div>
     <label><input type="checkbox" checked={hidden} onChange={e => include(e.target.checked)}/>{t('Include hidden sessions')}</label>
-    {accounts.map(account => <ServerResults key={account.id} account={account} host={host} open={open}
+    {accounts.map(account => <ServerResults key={account.id} account={account} {...view}
       needle={needle} searched={searched} hidden={hidden} status={status}/>)}
   </section>;
 }

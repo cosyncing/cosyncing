@@ -67,6 +67,7 @@ export function writeRollout(
     /** Start the rows past a sparse hole of this many bytes (no session header then). */
     sparseBytes?: number;
     day?: string;
+    originator?: 'codex_exec' | 'codex_vscode';
   } = {},
 ): Rollout {
   const day = options.day ?? DEFAULT_DAY;
@@ -86,7 +87,8 @@ export function writeRollout(
       offset = options.sparseBytes;
       write('\n');
     } else {
-      write(`${JSON.stringify({ timestamp: `${day}T00:00:00.000Z`, type: 'session_meta', payload: { id: uuid, cwd: home } })}\n`);
+      write(`${JSON.stringify({ timestamp: `${day}T00:00:00.000Z`, type: 'session_meta',
+        payload: { id: uuid, cwd: home, originator: options.originator } })}\n`);
     }
     if (options.rows?.length) write(`${options.rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
     if (options.generate) {

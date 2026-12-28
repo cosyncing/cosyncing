@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Folder } from 'lucide-react';
 import type { SessionInfo } from '@cosyncing/protocol';
@@ -7,12 +7,64 @@ import { Busy } from './common';
 import { t } from './i18n';
 
 type Item = { key: string; folder: string; label: string; expanded: boolean } | { key: string; session: SessionInfo };
+const itemKey = (item: Item) => item.key;
+
+export function sessionVisible(s: SessionInfo, { hidden, background, ide }: {
+  hidden: boolean; background: boolean; ide: boolean;
+}) {
+  if (!hidden && (s.appHidden || s.appHiddenByAncestor)) return false;
+  if (s.status === 'needs-input') return true;
+  if (s.origin === 'subagent' || s.origin === 'exec') return background;
+  if (s.origin === 'vscode') return ide;
+  return true;
+}
+
+export function VirtualRows<T>({ className, label, rows, rowKey, estimate, scale, filter, children }: {
+  className: string; label: string; rows: T[]; rowKey(row: T): string;
+  estimate: number; scale: number; filter: string; children(row: T): ReactNode;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<number>(undefined);
+  const getItemKey = useCallback((i: number) => rowKey(rows[i]!), [rows, rowKey]);
+  const list = useVirtualizer({
+    count: rows.length, getScrollElement: () => container.current, getItemKey,
+    estimateSize: () => estimate, overscan: 4,
+  });
+  useLayoutEffect(() => { list.measure(); }, [list, estimate, scale]);
+  useLayoutEffect(() => { pendingFocus.current = undefined; container.current!.scrollTop = 0; }, [filter]);
+  // Arrow keys can target an existing button. Home and End may first
+  // need the virtualizer to mount a different range.
+  function focusRow() {
+    if (pendingFocus.current === undefined) return;
+    const button = container.current?.querySelector<HTMLButtonElement>('[data-index="' + pendingFocus.current + '"] button');
+    if (!button) return;
+    pendingFocus.current = undefined;
+    button.focus();
+  }
+  useLayoutEffect(focusRow);
+  return <div className={className} ref={container} role="list" aria-label={label} onKeyDown={e => {
+    const current = Number((e.target as HTMLElement).closest('[data-index]')?.getAttribute('data-index'));
+    if (!Number.isInteger(current) || !rows.length) return;
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 :
+      e.key === 'ArrowDown' ? current + 1 : e.key === 'ArrowUp' ? current - 1 : -1;
+    if (next < 0 || next >= rows.length) return;
+    e.preventDefault();
+    pendingFocus.current = next;
+    list.scrollToIndex(next, { align: 'auto' });
+    focusRow();
+  }}>
+    <div className="roster-items" style={{ height: list.getTotalSize() }}>{list.getVirtualItems().map(item =>
+      <div className="roster-row" key={item.key} data-index={item.index} ref={list.measureElement}
+        role="listitem" aria-posinset={item.index + 1} aria-setsize={rows.length}
+        style={{ transform: 'translateY(' + item.start + 'px)' }}>{children(rows[item.index]!)}</div>
+    )}</div>
+  </div>;
+}
 
 export function SessionList({ groups, filter, folded, fold, selected, open, compact, scale, loading }: {
   groups: Map<string, SessionInfo[]>; filter: string; folded: string[]; fold(keys: string[]): void;
   selected?: string; open(key: string): void; compact: boolean; scale: number; loading: boolean;
 }) {
-  const container = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => {
     const items: Item[] = [];
     const collapsed = new Set(folded);
@@ -23,35 +75,14 @@ export function SessionList({ groups, filter, folded, fold, selected, open, comp
     }
     return items;
   }, [groups, folded, filter]);
-  const getItemKey = useCallback((i: number) => rows[i]!.key, [rows]);
-  const list = useVirtualizer({
-    count: rows.length, getScrollElement: () => container.current, getItemKey,
-    estimateSize: () => compact ? 27 : 35, overscan: 4,
-  });
-  useLayoutEffect(() => { list.measure(); }, [list, compact, scale]);
-  useLayoutEffect(() => { container.current!.scrollTop = 0; }, [filter]);
-  return <div className="roster" ref={container} onKeyDown={e => {
-    const current = Number((e.target as HTMLElement).closest('[data-index]')?.getAttribute('data-index'));
-    if (!Number.isInteger(current) || !rows.length) return;
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 :
-      e.key === 'ArrowDown' ? current + 1 : e.key === 'ArrowUp' ? current - 1 : -1;
-    if (next < 0 || next >= rows.length) return;
-    e.preventDefault();
-    list.scrollToIndex(next, { align: 'auto' });
-    requestAnimationFrame(() => container.current?.querySelector<HTMLButtonElement>('[data-index="' + next + '"] button')?.focus());
-  }}>
-    <div className="roster-items" style={{ height: list.getTotalSize() }}>{list.getVirtualItems().map(item => {
-      const row = rows[item.index]!;
-      return <div className="roster-row" key={row.key} data-index={item.index} ref={list.measureElement}
-        style={{ transform: 'translateY(' + item.start + 'px)' }}>
-        {'folder' in row ? <button className="folder" title={row.folder} aria-expanded={row.expanded}
-          onClick={() => fold(folded.includes(row.folder) ? folded.filter(n => n !== row.folder) : [...folded, row.folder])}>
-          {row.expanded ? <ChevronDown/> : <ChevronRight/>}<Folder/><strong>{row.label}</strong></button> :
-          <button className={'session' + (selected === row.key ? ' selected' : '')} title={row.session.title}
-            onClick={() => open(row.key)}><i className={row.session.status}/><span className="truncate">{row.session.title || row.session.id}</span>
-            <small>{row.session.tool}</small></button>}
-      </div>;
-    })}</div>
-    {!rows.length && (loading ? <Busy/> : <p>{t('No matching sessions')}</p>)}
-  </div>;
+  if (!rows.length) return <div className="roster">{loading ? <Busy/> : <p>{t('No matching sessions')}</p>}</div>;
+  return <VirtualRows className="roster" label={t('Projects')} rows={rows} rowKey={itemKey}
+    estimate={compact ? 27 : 35} scale={scale} filter={filter}>{row =>
+    'folder' in row ? <button className="folder" title={row.folder} aria-expanded={row.expanded}
+      onClick={() => fold(folded.includes(row.folder) ? folded.filter(n => n !== row.folder) : [...folded, row.folder])}>
+      {row.expanded ? <ChevronDown/> : <ChevronRight/>}<Folder/><strong>{row.label}</strong></button> :
+      <button className={'session' + (selected === row.key ? ' selected' : '')} title={row.session.title}
+        onClick={() => open(row.key)}><i className={row.session.status}/><span className="truncate">{row.session.title || row.session.id}</span>
+        <small>{row.session.tool}</small></button>}
+  </VirtualRows>;
 }

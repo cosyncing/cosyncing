@@ -61,7 +61,8 @@ nav>button,.roster button {width:100%;min-height:35px}
 .section-label {margin:16px 0 0 10px}
 .section-label small {font-size:.71rem;font-weight:600;text-transform:uppercase;letter-spacing:.1em}
 .roster,.page,.strip,.panel-content,.choices {overflow:auto}
-.roster {overflow-anchor:none}
+.server-results {max-height:55vh;overflow:auto}
+.roster,.server-results {overflow-anchor:none}
 .roster-items {position:relative}
 .roster-row {position:absolute;inset:0 0 auto;display:flex}
 .roster-row:has(.folder) {padding-top:6px}

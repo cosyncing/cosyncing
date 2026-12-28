@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { _electron } from 'playwright-core';
-import { REPO_ROOT, eventually, startBroker } from '../harness/index.ts';
+import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import { REPO_ROOT, eventually, startBroker, type Broker } from '../harness/index.ts';
+import { FakeOpenCodeServe } from '../adapters/kits/fakes/opencode-serve.ts';
+import { codexUser, writeRollout } from '../harness/fakes/codex-rollout.ts';
 import { installFakeClaudeCli, promptTexts, type FakeClaudeCli } from '../harness/fakes/claude-cli.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 import { createOffer } from '../harness/pairing.ts';
@@ -145,30 +147,55 @@ async function relay(port: number) {
   };
 }
 
-test('sign in to a protected broker and move the session to its own sandboxed window', async () => {
-  let claude!: FakeClaudeCli;
-  const broker = await startBroker({
-    name: 'workspace-electron', token: true,
-    setup: paths => { claude = installFakeClaudeCli(paths.bin); seedSessions(paths.root); },
-    env: paths => ({ COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_CLAUDE_BIN: claude.path,
-      OPENCODE_DATA: join(paths.root, 'opencode-data'),
-      COSYNCING_TEST_HUB_EVICT_GRACE_MS: '300' }),
+async function desktop(broker: Broker, origin: string, run: (app: ElectronApplication, first: Page) => Promise<void>) {
+  const downloads = join(broker.paths.root, 'downloads');
+  mkdirSync(downloads, { recursive: true });
+  const runtime = join(REPO_ROOT, 'apps/desktop/node_modules/electron/dist', process.platform === 'win32' ?
+    'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron');
+  const app = await _electron.launch({
+    executablePath: runtime, args: ['--disable-gpu', '--lang=en-US', join(REPO_ROOT, 'apps/desktop')],
+    env: { ...process.env, HOME: broker.paths.home, XDG_CONFIG_HOME: join(broker.paths.home, 'config'),
+      APPDATA: join(broker.paths.home, 'roaming'), LOCALAPPDATA: join(broker.paths.home, 'local') },
+    timeout: 20000,
   });
-  const relays: Awaited<ReturnType<typeof relay>>[] = [];
   try {
-    const primary = await relay(broker.port);
-    relays.push(primary);
-    const backup = await relay(broker.port);
-    relays.push(backup);
-    const configuration = (await broker.client().get('/api/connection/configuration')).body;
-    expect((await broker.client().post('/api/connection/configuration', {
-      ...configuration, advertisedOrigins: [primary.origin, backup.origin, broker.url],
-    })).status).toBe(200);
-    const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'queue', { title: 'Review queue',
-      history: [...Array.from({ length: 1000 }, (_, i) => ({
-        t: 'user', key: 'previous-' + i, text: 'Review item ' + i + ' in the release queue. '.repeat(8),
-      })), { t: 'user', key: 'first', text: 'Inspect the queue' }] });
-    await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
+    const first = await app.firstWindow({ timeout: 12000 });
+    await app.evaluate(({ app }, path) => app.setPath('downloads', path), downloads);
+    first.setDefaultTimeout(12000);
+    await first.getByLabel('Server address').fill(origin);
+    await first.getByLabel('Access token').fill(broker.token!);
+    await first.getByRole('button', { name: 'Connect', exact: true }).click();
+    await run(app, first);
+  } catch (error) {
+    console.error('Desktop windows', await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().map((w: { webContents: { getURL(): string; isLoading(): boolean; isCrashed(): boolean } }) => ({ url: w.webContents.getURL().split('#')[0],
+        loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))).catch(() => []));
+    for (const page of app.windows()) {
+      console.error((await page.pageErrors()).map(e => (e.stack || e.message).slice(0, 900)),
+        await page.locator('body').innerText({ timeout: 1000 }).then(s => s.slice(0, 500), () => 'Document unavailable'));
+    }
+    throw error;
+  } finally { await app.close(); }
+}
+
+async function reviewQueue(broker: Broker) {
+  const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'queue', { title: 'Review queue',
+    history: [...Array.from({ length: 1000 }, (_, i) => ({
+      t: 'user', key: 'previous-' + i, text: 'Review item ' + i + ' in the release queue. '.repeat(8),
+    })), { t: 'user', key: 'first', text: 'Inspect the queue' }] });
+  await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
+  return pi;
+}
+
+test('browse a large workspace, restore old tabs and load a slow history on one stream', async () => {
+  const broker = await startBroker({
+    name: 'workspace-roster', token: true,
+    setup: paths => seedSessions(paths.root),
+    env: paths => ({ OPENCODE_DATA: join(paths.root, 'opencode-data') }),
+  });
+  const primary = await relay(broker.port).catch(async error => { await broker.stop(); throw error; });
+  try {
+    const pi = await reviewQueue(broker);
     // Two batches fit the bridge request limit. Three UTF-8 bytes per
     // character put 1.9 MB on the wire within the decoded history budget.
     const large = await PiBridgeSession.open(pi.client, broker.paths.root, 'long-history', { title: 'Long history' });
@@ -179,27 +206,7 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
     }
     await large.emit({ t: 'user', key: 'end', text: 'History arrived intact' });
     await large.client.get('/api/sessions?window=7d&refresh=1');
-    const downloads = join(broker.paths.root, 'downloads');
-    mkdirSync(downloads);
-    writeFileSync(join(downloads, '记录.txt'), 'Keep the earlier copy');
-    writeFileSync(join(pi.cwd, '记录.txt'), 'Review the queue');
-    writeFileSync(join(pi.cwd, 'example.html'),
-      '<button onclick="this.textContent=typeof window.workspace + typeof window.require">Inspect context</button>');
-    const runtime = join(REPO_ROOT, 'apps/desktop/node_modules/electron/dist', process.platform === 'win32' ?
-      'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron');
-    const app = await _electron.launch({
-      executablePath: runtime, args: ['--disable-gpu', '--lang=en-US', join(REPO_ROOT, 'apps/desktop')],
-      env: { ...process.env, HOME: broker.paths.home, XDG_CONFIG_HOME: join(broker.paths.home, 'config'),
-        APPDATA: join(broker.paths.home, 'roaming'), LOCALAPPDATA: join(broker.paths.home, 'local') },
-      timeout: 20000,
-    });
-    try {
-      const first = await app.firstWindow({ timeout: 12000 });
-      await app.evaluate(({ app }, path) => app.setPath('downloads', path), downloads);
-      first.setDefaultTimeout(12000);
-      await first.getByLabel('Server address').fill(primary.origin);
-      await first.getByLabel('Access token').fill(broker.token!);
-      await first.getByRole('button', { name: 'Connect', exact: true }).click();
+    await desktop(broker, primary.origin, async (app, first) => {
       const sidebar = first.locator('.roster');
       await sidebar.getByText('Backlog 0', { exact: true }).waitFor();
       await sidebar.evaluate(node => { node.scrollTop = node.scrollHeight; });
@@ -235,6 +242,20 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
         expect(await old.count()).toBe(0);
       } finally { primary.releaseResponses(); }
       await old.waitFor();
+      await search.fill('Backlog');
+      await results.getByText(/^3000 \/ 3003/).waitFor();
+      const matches = results.locator('.overview-row');
+      await matches.first().getByText('Backlog 0', { exact: true }).waitFor();
+      const mountedResults = await matches.count();
+      expect(mountedResults).toBeLessThan(60);
+      await matches.first().press('End');
+      const focused = results.locator('.overview-row:focus');
+      await focused.getByText('Backlog 2999', { exact: true }).waitFor();
+      expect(await matches.count()).toBeLessThan(60);
+      await focused.press('ArrowUp');
+      await focused.getByText('Backlog 2998', { exact: true }).waitFor();
+      await focused.press('Home');
+      await focused.getByText('Backlog 0', { exact: true }).waitFor();
       await search.fill('');
       await recent.waitFor();
       await search.fill(archive);
@@ -269,9 +290,96 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       expect(paced.delivered).toBeGreaterThan(1800000);
       // More than four seconds of paced bytes followed the ping.
       expect(paced.delivered - paced.atPing!).toBeGreaterThan(4000 / tickMs * bytesPerTick);
-      console.log('Desktop large workspace', process.platform, { mounted, ...paced });
+      console.log('Desktop large workspace', process.platform, { mounted, mountedResults, ...paced });
       await first.getByTitle('Close session', { exact: true }).click();
       await first.getByRole('heading', { name: 'Overview' }).waitFor();
+    });
+  } finally { primary.close(); await broker.stop(); }
+});
+
+test('All servers and the sidebar respect background and IDE settings without hiding pending input', async () => {
+  const serve = new FakeOpenCodeServe({ record() {} });
+  serve.start();
+  try {
+    const broker = await startBroker({
+      name: 'workspace-visibility', token: true, env: { OPENCODE_URL: serve.url },
+      setup: async paths => {
+        const now = new Date().toISOString();
+        for (const originator of ['codex_exec', 'codex_vscode'] as const) {
+          writeRollout(paths.home, { day: now.slice(0, 10), originator, rows: [codexUser('Review ' + originator, now)] });
+        }
+        const common = { directory: paths.root, turns: 1 };
+        serve.seed({ ...common, id: 'ses_parent', title: 'Review parent' });
+        serve.seed({ ...common, id: 'ses_idle', title: 'Review child', parentID: 'ses_parent' });
+        serve.seed({ ...common, id: 'ses_busy', title: 'Review decision', parentID: 'ses_parent' });
+        const turn = await fetch(serve.url + '/session/ses_busy/prompt_async', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ parts: [{ type: 'text', text: '[[question]]' }] }),
+        });
+        expect(turn.status).toBe(204);
+        await eventually(() => serve.pendingAsks().length === 1, { what: 'child waiting for an answer' });
+      },
+    });
+    try {
+      const rows = await broker.client().sessions({ refresh: true, window: '7d' });
+      expect(rows.find(s => s.id === 'ses_busy')).toMatchObject({ origin: 'subagent', status: 'needs-input' });
+      const exec = rows.find(s => s.origin === 'exec');
+      const ide = rows.find(s => s.origin === 'vscode');
+      expect(exec).toBeDefined();
+      expect(ide).toBeDefined();
+      await desktop(broker, broker.url, async (_, first) => {
+        const sidebar = first.locator('.roster .session span');
+        const results = first.locator('.server-results .overview-row span');
+        async function check(background: boolean, showIde: boolean) {
+          const expected = ['Review parent', 'Review decision'];
+          if (background) expected.push('Review child', exec.title || exec.id);
+          if (showIde) expected.push(ide.title || ide.id);
+          expected.sort();
+          await first.getByTitle('Settings', { exact: true }).click();
+          await first.getByLabel('Show background sessions').setChecked(background);
+          await first.getByLabel('Show IDE sessions').setChecked(showIde);
+          await first.locator('nav .brand').click();
+          await first.getByRole('button', { name: 'All servers', exact: true }).click();
+          await first.locator('.page').getByText(expected.length + ' / 5', { exact: true }).waitFor();
+          await results.filter({ hasText: 'Review decision' }).waitFor();
+          expect((await sidebar.allTextContents()).sort()).toEqual(expected);
+          expect((await results.allTextContents()).sort()).toEqual(expected);
+        }
+        await check(false, false);
+        await check(true, false);
+        await check(false, true);
+      });
+    } finally { await broker.stop(); }
+  } finally { serve.releaseAll(); serve.stop(); }
+});
+
+test('recover protected connections, keep transfers live and move the editor to its own sandboxed window', async () => {
+  let claude!: FakeClaudeCli;
+  const broker = await startBroker({
+    name: 'workspace-electron', token: true,
+    setup: paths => { claude = installFakeClaudeCli(paths.bin); seedSessions(paths.root); },
+    env: paths => ({ COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_CLAUDE_BIN: claude.path,
+      OPENCODE_DATA: join(paths.root, 'opencode-data'),
+      COSYNCING_TEST_HUB_EVICT_GRACE_MS: '300' }),
+  });
+  const relays: Awaited<ReturnType<typeof relay>>[] = [];
+  try {
+    const primary = await relay(broker.port);
+    relays.push(primary);
+    const backup = await relay(broker.port);
+    relays.push(backup);
+    const configuration = (await broker.client().get('/api/connection/configuration')).body;
+    expect((await broker.client().post('/api/connection/configuration', {
+      ...configuration, advertisedOrigins: [primary.origin, backup.origin, broker.url],
+    })).status).toBe(200);
+    const pi = await reviewQueue(broker);
+    const downloads = join(broker.paths.root, 'downloads');
+    mkdirSync(downloads);
+    writeFileSync(join(downloads, '记录.txt'), 'Keep the earlier copy');
+    writeFileSync(join(pi.cwd, '记录.txt'), 'Review the queue');
+    writeFileSync(join(pi.cwd, 'example.html'),
+      '<button onclick="this.textContent=typeof window.workspace + typeof window.require">Inspect context</button>');
+    await desktop(broker, primary.origin, async (app, first) => {
       const heading = first.locator('.session-heading small').filter({ hasText: 'Drive' });
       const prompt = first.getByLabel('Message', { exact: true });
       const openQueue = async () => {
@@ -572,15 +680,6 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       const paired = await pi.client.get('/api/transport/peers');
       expect(paired.body.peers.some((p: { label?: string }) => p.label === 'Companion')).toBe(true);
       expect(await first.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
-    } catch (error) {
-      console.error('Desktop windows', await app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().map((w: { webContents: { getURL(): string; isLoading(): boolean; isCrashed(): boolean } }) => ({ url: w.webContents.getURL().split('#')[0],
-          loading: w.webContents.isLoading(), crashed: w.webContents.isCrashed() }))).catch(() => []));
-      for (const page of app.windows()) {
-        console.error((await page.pageErrors()).map(e => (e.stack || e.message).slice(0, 900)),
-          await page.locator('body').innerText({ timeout: 1000 }).then(s => s.slice(0, 500), () => 'Document unavailable'));
-      }
-      throw error;
-    } finally { await app.close(); }
+    });
   } finally { for (const path of relays) path.close(); await broker.stop(); }
 });

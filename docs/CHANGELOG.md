@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- **All servers** now renders search matches as you scroll and keeps the
+  full count visible. It follows the sidebar's background and IDE settings
+  while still showing sessions that need input.
 - The Electron preview keeps slow history downloads connected while data
   arrives. Desktop and browser sidebars refresh the last seven days, reuse
   unchanged lists and render rows as you scroll. Search or choose **Show

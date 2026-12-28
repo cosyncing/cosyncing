@@ -83,7 +83,11 @@ multiple tabs. Choose the active session title to see its status, related
 sessions, actions and transcript visibility. Open Overview → All servers
 to search connected rosters. Recent matches appear while older sessions
 load. Searches reuse each server's results until you leave the page or
-refresh that server. Secure browsers with Web Locks allow one
+refresh that server. The sidebar and All servers share the background and
+IDE visibility settings. Sessions that need input stay visible under both
+settings. Use ↑ and ↓ to move between rows, Home and End to jump to the
+first and last match, and Enter to open a session.
+Secure browsers with Web Locks allow one
 editor per session within a browser profile.
 
 Search conversations covers up to ten recently viewed histories in this
