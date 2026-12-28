@@ -76,11 +76,14 @@ function client(id: string) {
   if (!found) throw Error('Reconnect to this server.');
   return found;
 }
+// Whether there is a credential store at all. Only Linux may have none. This
+// must not open the store: macOS would ask for Keychain access at first launch.
+const hasVault = () => process.platform !== 'linux' ||
+  !['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend());
 async function vaultAvailable() {
-  return await safeStorage.isAsyncEncryptionAvailable() && (process.platform !== 'linux' ||
-    !['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend()));
+  return hasVault() && await safeStorage.isAsyncEncryptionAvailable();
 }
-ipcMain.handle('can-remember', event => { verify(event); return vaultAvailable(); });
+ipcMain.handle('can-remember', event => { verify(event); return hasVault(); });
 let writing = Promise.resolve();
 function persist() {
   writing = writing.catch(() => {}).then(async () => {
