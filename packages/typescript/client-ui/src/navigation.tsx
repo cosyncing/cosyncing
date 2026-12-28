@@ -97,7 +97,7 @@ export function ShortcutHelp({ desktop }: { desktop: boolean }) {
     ]],
     ['Conversation', [
       ['Send a prompt', desktop ? 'Ctrl Enter' : 'Enter'], ['New line', desktop ? 'Enter' : 'Shift Enter'],
-      ['Choose an option', '1…9'], ['Send answers', 'Enter'],
+      ['Stop', 'Esc'], ['Choose an option', '1…9'], ['Send answers', 'Enter'],
     ]],
     ['Transfers', [
       ['Select all', 'Ctrl A'], ['Invert selection', 'Ctrl I'], ['Cancel selection', 'Delete'], ['Clear search or selection', 'Esc'],

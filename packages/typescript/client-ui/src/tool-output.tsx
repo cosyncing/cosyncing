@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import type { AgentMessage, ToolSemantic } from '@cosyncing/protocol';
-import { t } from './i18n';
+import { ExternalLink } from 'lucide-react';
+import { t, tr } from './i18n';
+import { Code, languageOf, Source } from './code';
 import { Lines } from './panels';
 
 export type Call = Extract<AgentMessage, { type: 'tool-call' }>;
@@ -37,9 +39,18 @@ function content(value: unknown, depth = 0): unknown {
   return value;
 }
 
-function Text({ text }: { text: string }) {
+// Only paths from a tool's structured fields become links. A path-like word
+// in prose or output may not exist, and a dead link is worse than plain text.
+export const OpenFile = createContext<((path: string, line?: number) => void) | undefined>(undefined);
+export function FileLink({ path, line }: { path: string; line?: number }) {
+  const open = useContext(OpenFile);
+  return open ? <button className="file-link" title={tr('openFile')} onClick={() => open(path, line)}>
+    <span className="truncate">{path}{line ? ':' + line : ''}</span><ExternalLink/></button> : <small>{path}</small>;
+}
+
+function Text({ text, language }: { text: string; language?: string }) {
   const [limit, set] = useState(8192);
-  return <><pre>{cleanText(text.slice(0, limit))}</pre>
+  return <><pre><Code text={cleanText(text.slice(0, limit))} language={language}/></pre>
     {text.length > limit && <button onClick={() => set(limit + 8192)}>{t('Show more')}</button>}</>;
 }
 
@@ -92,14 +103,16 @@ function Output({ result, semantic }: { result: Result; semantic?: ToolSemantic 
   }
   if (semantic?.kind === 'file-read' && semantic.preview) {
     const start = semantic.startLine;
-    return <><Text text={start == null ? semantic.preview : semantic.preview.split('\n')
-      .map((line, i) => String(start + i).padStart(4) + '  ' + line).join('\n')}/>
+    return <>{start == null ? <Text language={languageOf(semantic.path)} text={semantic.preview}/> :
+      <Source text={cleanText(semantic.preview)} path={semantic.path} start={start}/>}
       {semantic.previewTruncated && !result.truncated && <small>{t('Preview truncated.')}</small>}</>;
   }
   if (semantic?.kind === 'search' && semantic.groups?.length) {
-    return <Text text={semantic.groups.map(g => [g.path, ...(g.matches ?? []).map(m =>
-      (m.line == null ? '' : m.line + '  ') + m.text + (m.truncated ? '…' : '')), ...(g.truncated ? ['…'] : [])].join('\n')).join('\n\n')
-      + (semantic.truncated ? '\n…' : '')}/>;
+    return <>{semantic.groups.slice(0, 40).map((group, i) => <div key={i}>
+      {group.path && <FileLink path={group.path} line={group.matches?.[0]?.line}/>}
+      {!!group.matches?.length && <Text language={group.path && languageOf(group.path)} text={group.matches.map(m =>
+        (m.line == null ? '' : m.line + '  ') + m.text + (m.truncated ? '…' : '')).join('\n') + (group.truncated ? '\n…' : '')}/>}</div>)}
+      {(semantic.truncated || semantic.groups.length > 40) && <small>…</small>}</>;
   }
   if (semantic?.kind === 'web' && semantic.results?.length) {
     return <Text text={semantic.results.map(r => [r.title, r.url, r.snippet, r.truncated && '…'].filter(Boolean).join('\n'))
@@ -112,9 +125,13 @@ function Output({ result, semantic }: { result: Result; semantic?: ToolSemantic 
 export function ToolOutput({ call, result }: { call?: Call; result?: Result }) {
   const [raw, show] = useState(false);
   const semantic = result?.semantic ?? call?.semantic;
+  const files: { path: string; line?: number }[] = semantic?.kind === 'file-read' ?
+    semantic.unavailable === 'missing' ? [] : [{ path: semantic.path, line: semantic.startLine }] :
+    result?.fileChanges?.filter(file => file.operation !== 'delete').map(({ path }) => ({ path })) ?? (result?.path && result.diff ? [{ path: result.path }] : []);
   return <div className="tool-output">
+    {files.slice(0, 40).map(file => <FileLink key={file.path} {...file}/>)}
     {semantic?.kind === 'command' ? <>
-      {semantic.cwd && <small>{semantic.cwd}</small>}<Text text={'$ ' + semantic.command}/>
+      {semantic.cwd && <small>{semantic.cwd}</small>}<Text text={'$ ' + semantic.command} language="sh"/>
     </> : call?.args != null && !semantic && !result?.diff && <StructuredValue value={call.args}/>}
     {result && <>
       <Output result={result} semantic={semantic}/>

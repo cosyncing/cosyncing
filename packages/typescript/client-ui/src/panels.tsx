@@ -1,3 +1,4 @@
+import { Code, Source } from './code';
 import { formatMessage, t } from './i18n';
 import { memo, useEffect, useState, useMemo, useRef, type ReactNode } from 'react';
 import { ArrowLeft, ChevronRight, Download, FileText, Folder, SquareArrowOutUpRight, X } from 'lucide-react';
@@ -70,6 +71,10 @@ const numberOfMiB = (bytes: number) => (bytes / 1048576).toFixed(1);
 
 export function RichText({ source }: { source: string }) {
   return <Markdown remarkPlugins={[gfm]} components={{
+    code: ({ className, children }) => {
+      const language = /language-(\S+)/.exec(className ?? '')?.[1];
+      return language && typeof children === 'string' ? <Code text={children} language={language}/> : <code>{children}</code>;
+    },
     img: ({ alt }) => <span>{alt}</span>,
     a: ({ href, children }) => href && /^https?:\/\//i.test(href) ?
       <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
@@ -110,8 +115,8 @@ function Media({ blob, name }: { blob: Blob; name: string }) {
   if (blob.type.startsWith('audio/')) return <audio aria-label={name} src={url} controls/>;
   return <p>{t('Download to view this file.')}</p>;
 }
-function Reader({ file }: { file: BrowserFile }) {
-  const [source, setSource] = useState(false);
+function Reader({ file, line }: { file: BrowserFile; line?: number }) {
+  const [source, setSource] = useState(!!line);
   const isHtml = /\.html?$/i.test(file.path);
   const rendered = !file.truncated && file.encoding === 'utf8' && (isHtml || /\.(md|markdown|json)$/i.test(file.path));
   let output: ReactNode;
@@ -119,12 +124,12 @@ function Reader({ file }: { file: BrowserFile }) {
     const bytes = Uint8Array.from(atob(file.data), c => c.charCodeAt(0));
     output = <Media blob={new Blob([bytes], { type: file.mimeType })} name={file.path}/>;
   } else if (file.encoding !== 'utf8') output = <p>{t('Binary file. Download to open.')}</p>;
-  else if (!rendered || source) output = <pre>{file.data}</pre>;
+  else if (!rendered || source) output = <Source text={file.data} path={file.path} line={line}/>;
   else if (isHtml) output = <HtmlPreview data={file.data}/>;
   else if (/\.json$/i.test(file.path)) {
     let text = file.data;
     try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* Preserve malformed source. */ }
-    output = <pre>{text}</pre>;
+    output = <Source text={text} path={file.path}/>;
   } else output = <article><RichText source={file.data}/></article>;
   return <>{rendered && <button onClick={() => setSource(!source)}>{source ? t('Rendered') : t('Source')}</button>}
     {file.truncated && <p>{t('Preview shortened. Download the original for the full file.')}</p>}{output}</>;
@@ -141,7 +146,8 @@ function Delivered({ file, bytes }: { file: Attachment; bytes: Uint8Array }) {
       <Media blob={blob} name={file.name}/>}
   </>;
 }
-export function Files({ client, target, initial, opened, artifact, openHtml, transfers }: {
+export function Files({ client, target, initial, line, opened, artifact, openHtml, transfers }: {
+  line?: number;
   transfers: ReturnType<typeof import('./transfers').useTransfers>;
   openHtml?: (text: string) => Promise<void>;
   artifact?: Attachment;
@@ -179,7 +185,7 @@ export function Files({ client, target, initial, opened, artifact, openHtml, tra
         <Resource query={() => client.request('read', { ...target, path })}>{file => <>
           {openHtml && !file.truncated && file.encoding === 'utf8' && /\.html?$/i.test(file.path) &&
             <button onClick={() => openHtml(file.data).catch(e => fail(errorText(e)))}>{t('Open in browser')}</button>}
-          <Reader file={file}/></>}</Resource></>;
+          <Reader file={file} line={path === initial ? line : undefined}/></>}</Resource></>;
     }}</Resource></div>;
 }
 

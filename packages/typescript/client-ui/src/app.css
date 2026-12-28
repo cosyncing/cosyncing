@@ -228,6 +228,24 @@ pre,code {font:.9em/1.55 var(--mono);background:var(--hover);border-radius:4px}
 code {padding:.1em .3em}
 pre {padding:11px 14px;overflow:auto;max-height:62vh;white-space:pre;margin:0 0 .7em;border-radius:6px;color:var(--ink)}
 pre code {padding:0;font:inherit;background:none}
+.syntax-keyword {color:light-dark(#6d28d9,#a78bfa);font-weight:600}
+.syntax-name {color:light-dark(#1d4ed8,#60a5fa)}
+.syntax-type {color:light-dark(#0e7490,#22d3ee)}
+.syntax-string {color:light-dark(#047857,#34d399)}
+.syntax-number {color:light-dark(#be185d,#f472b6)}
+.syntax-literal {color:light-dark(#a34e00,#f0a048)}
+.syntax-comment {color:light-dark(#666,#a3a3a3);font-style:italic}
+.syntax-added {color:var(--good)}
+.syntax-removed {color:light-dark(#b91c1c,#f7a3a3)}
+.source,.tool-output .source {display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;padding-left:0;background:none}
+.source .lines {position:sticky;left:0;padding-left:8px;text-align:right;color:var(--muted);background:var(--bg);user-select:none;z-index:1}
+.source .listing {position:relative}
+.tool-output .source {white-space:pre}
+.tool-output .source .lines {background:var(--nav);padding-left:0}
+.source mark {position:absolute;inset-inline:-8px;height:1lh;background:var(--hover);border-radius:3px}
+.source code {position:relative}
+.file-link {display:inline-flex;max-width:100%;padding:2px 6px;margin-left:-6px;font:.86rem var(--mono);color:var(--muted)}
+.file-link svg {width:13px;height:13px}
 .mine {display:flex;align-items:flex-end;flex-direction:column;padding-top:8px}
 .mine>div:first-child {background:var(--hover);padding:9px 15px;border-radius:12px;max-width:85%;white-space:pre-wrap}
 .mine.queued>div:first-child {color:var(--muted)}
@@ -249,7 +267,7 @@ article:hover .row-actions,.row-actions:focus-within {opacity:1}
 .tool-group>details {margin:2px 0 0 24px}
 .tool-name {min-width:0;display:flex;gap:8px;overflow:hidden}
 .tool-name>* {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.tool-name>:first-child {flex-shrink:0;max-width:75%}
+.tool-name>:nth-child(2) {flex-shrink:30}
 .tool-action strong,.change-totals {display:inline-flex;align-items:center;gap:5px;font-weight:400;white-space:nowrap}
 .unsuccessful,.row .unsuccessful {color:var(--error)}
 .active-tool {color:var(--working)}

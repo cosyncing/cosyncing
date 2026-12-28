@@ -1,8 +1,8 @@
 import { t, tr } from './i18n';
 import { clock, compactCount } from './counts';
 import { ToolAction, ToolGroup, toolRows } from './tool-activity';
-import { StructuredValue } from './tool-output';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { OpenFile, StructuredValue } from './tool-output';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
 import { CONTEXT_INJECTION_EVENT, PEER_MESSAGE_EVENT, STEERING_MESSAGE_EVENT, type AgentMessage, type ContextInjectionPayload,
@@ -36,6 +36,7 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
     if (answers.some(a => !a.length)) { fail(t('Complete each answer before sending.')); return; }
     void submit({ kind: 'answer', answers });
   }
+  const dismiss = message.type === 'question-request' && !message.answerInTerminal;
   const disabled = !enabled || busy || message.readOnly || message.blocking === false ||
     (message.type === 'question-request' && message.answerInTerminal);
   return <section className="decision" tabIndex={-1} data-decision={message.requestId}>
@@ -64,7 +65,8 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
         {o.label} {o.description}</label>)}
       {q.freeText !== false && <input aria-label={t('Your answer')} name={'text-' + i} placeholder={t('Your answer')}
         type={q.kind === 'number' ? 'number' : 'text'} min={q.min} max={q.max} step={q.step}/>}
-    </fieldset>)}<button disabled={disabled} className="primary">{t('Send answer')}</button>
+    </fieldset>)}<div className="bar"><button disabled={disabled} className="primary">{t('Send answer')}</button>
+      {dismiss && <button type="button" disabled={disabled} onClick={() => submit({ kind: 'reject-question' })}>{t('Dismiss')}</button>}</div>
       {message.answerInTerminal && <p>{t('Answer this question in the terminal.')}</p>}</form>}
     {error && <p role="alert">{error}</p>}
   </section>;
@@ -127,8 +129,13 @@ function TurnFooter({ m }: { m: Extract<AgentMessage, { type: 'run-summary' }> }
 function Detail({ m, openFile }: { m: AgentMessage; openFile: (path: string, file?: Attachment) => void }) {
   switch (m.type) {
     case 'permission-resolved': return <small className="run-summary">{[t('Permission'), m.decision, m.decidedBy, m.releaseReason].filter(Boolean).join(' · ')}</small>;
-    case 'question-resolved': return <small className="run-summary">{[t('Question resolved'), m.answers?.map(row => row.join(', ')).join(' · '),
-      m.decidedBy, m.releaseReason].filter(Boolean).join(' · ')}</small>;
+    case 'question-resolved': {
+      const answered = m.answers?.filter(row => row.length).map(row => row.join(', ')).join(' · ');
+      const by = m.releaseReason ?? m.decidedBy;
+      return <small className="run-summary">{answered ? t('Question resolved') + ' · ' + answered :
+        by === 'band' ? tr('sessionQuestionClosedUnansweredInTerminal') : by === 'app' ? tr('sessionQuestionClosedUnansweredInApp') :
+        t('Question resolved')}</small>;
+    }
     case 'run-summary': return <TurnFooter m={m}/>;
     case 'notice': return <p className="aside-note">{m.message}</p>;
     case 'error': return <p role="alert">{m.message}</p>;
@@ -137,7 +144,8 @@ function Detail({ m, openFile }: { m: AgentMessage; openFile: (path: string, fil
       onClick={() => openFile(m.name, m)}><Paperclip/>{m.name}{m.removedAt ? ' · ' + t('Removed') : ''}</button>;
     case 'thinking': return <details className="aside"><summary>{t('Thinking')}</summary><pre>{words(m)}</pre></details>;
     case 'event': return <NamedEvent name={m.name} payload={m.payload}/>;
-    case 'history-reset': return m.notice ? <small>{m.notice}</small> : null;
+    case 'history-reset': return <p className="aside-note">{m.semantic?.kind === 'compaction' ? tr('sessionTranscriptCompactionComplete') :
+      m.notice || tr('sessionTranscriptHistoryReloaded')}</p>;
     default: return null;
   }
 }
@@ -174,7 +182,7 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
 // Where the reader left each conversation, for as long as it stays loaded.
 const places = new WeakMap<Conversation, { key: string; top: number }>();
 export function Transcript({ state, conversation, jump, openFile, quote, mode }: {
-  state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment) => void;
+  state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment, line?: number) => void;
   quote: (text: string) => void; mode: Mode;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -187,6 +195,7 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
     getItemKey: i => rows[i]!.key, overscan: 5,
   });
   const total = list.getTotalSize();
+  const openPath = useCallback((path: string, line?: number) => openFile(path, undefined, line), [openFile]);
   const lastJump = useRef<{ key: string }>(undefined);
   useLayoutEffect(() => {
     if (jump && lastJump.current !== jump) {
@@ -276,7 +285,7 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
           <p>{tr('sessionDetailBootstrapTimeoutBody')}</p><button className="outline" onClick={() => conversation.open()}>{t('Retry')}</button></div> :
         <div className="empty" role="status"><LoaderCircle className="spin"/>{state.status === 'Offline' ? tr('sessionControlReconnecting') :
           tr('sessionDetailBootstrapLoadingTitle')}</div>)}
-      <div className="paper" style={{ height: total }}>{list.getVirtualItems().map(item => {
+      <OpenFile.Provider value={openPath}><div className="paper" style={{ height: total }}>{list.getVirtualItems().map(item => {
         const { message: m, key, action, steps } = rows[item.index]!;
         return <div key={key} data-index={item.index} ref={list.measureElement}
           className={'row' + (jump?.key === key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>
@@ -286,7 +295,7 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
             m.type === 'question-request' || m.type === 'permission-request' ? <Decision message={m} conversation={conversation}
               enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}/>}
         </div>;
-      })}</div>
+      })}</div></OpenFile.Provider>
       {state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div>{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
     </div>
     {away && <button className="tail" onClick={() => {
@@ -521,7 +530,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
         max: context.max.toLocaleString(document.documentElement.lang), percent: used! }) : undefined}>
         {used !== undefined && <meter aria-hidden min={0} max={100} value={used} data-low={used >= 90 ? 'critical' : used >= 75 ? 'low' : undefined}/>}
         {compactCount(context.used, true)}{context.max && ' / ' + compactCount(context.max, true)}</small>}
-      {stop && info?.status === 'working' && allowed && <button title={t('Stop')} onClick={() =>
+      {stop && info?.status === 'working' && allowed && <button title={t('Stop')} data-stop onClick={() =>
         conversation.act({ kind: 'command', name: stop.name }).catch(e => fail(errorText(e)))}><Square/></button>}
       <button className="primary" disabled={!allowed || restoring || busy || conflict || !(files.length || text.trim())}
         onClick={submit} title={t('Send prompt')} aria-label={t('Send prompt')}><ArrowUp/></button>

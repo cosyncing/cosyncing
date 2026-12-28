@@ -407,7 +407,8 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
     set({ side: side === name ? undefined : name });
     visit(undefined);
   }
-  function openFile(path: string, attachment?: Attachment) { inspect(path); view(attachment); set({ side: 'Files' }); }
+  const [line, anchor] = useState<number>();
+  function openFile(path: string, attachment?: Attachment, line?: number) { inspect(path); view(attachment); anchor(line); set({ side: 'Files' }); }
   function chooseEvent(event: AttentionEventView) {
     const action = event.action;
     if (action.kind === 'open-session') open(sessionKey({ id: action.sessionId, tool: action.tool }));
@@ -569,6 +570,10 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
         toggle(true); set({ collapsed: false }); requestAnimationFrame(() => searchBox.current?.focus());
       } else if (mod && k === 'k') { visit(undefined); requestAnimationFrame(() => document.getElementById('prompt')?.focus()); }
       else if (mod && (k === 'n' || host.desktop && k === 't')) launch();
+      // An open editor other than the prompt keeps Escape for itself.
+      else if (k === 'escape' && !(e.target as Element)?.closest('input,textarea:not(#prompt),select')) {
+        document.querySelector<HTMLButtonElement>('.composer [data-stop]')?.click();
+      }
       else if (mod && k === 'w' && active) closeTab(active, true);
       else if (mod && k === 'b') narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed });
       else if (e.altKey && !mod && k === 'n') next();
@@ -723,8 +728,8 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
         {side && <><Splitter value={layout.width} set={width => set({ width })}/>
           <Panel title={t(side)} close={() => set({ side: undefined })}>
             {side === 'Diagnostics' ? <Diagnostics state={state} latency={latency}/> :
-              side === 'Files' ? <Files key={active + (delivery?.artifactKey ?? file)} artifact={delivery} target={conversation.ref} initial={file} client={client} openHtml={host.openHtml} transfers={transfers}
-                opened={path => { inspect(path); remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20)); }}/> :
+              side === 'Files' ? <Files key={active + (delivery?.artifactKey ?? file) + ':' + (line ?? '')} artifact={delivery} target={conversation.ref} initial={file} line={line} client={client} openHtml={host.openHtml} transfers={transfers}
+                opened={path => { if (path !== file) { anchor(undefined); inspect(path); } remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20)); }}/> :
               side === 'Changes' ? <Changes key={active} client={client} target={conversation.ref} rows={state.rows} jump={key => locate({ key })}/> :
               side === 'Terminal' ? <TerminalOutput rows={state.rows}/> :
               <><dl className="facts">{([[t('Status'), control], [t('Project directory'), session?.cwd],
