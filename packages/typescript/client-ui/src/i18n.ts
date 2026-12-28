@@ -19,16 +19,11 @@ export function changeLanguage(value: string) {
 }
 const extra: Record<string, [string, string, string, string]> = {
   "{count} steps": ["{count} 个步骤", "{count} ステップ", "{count}단계", "{count} pasos"],
-  "Read {path}": ["读取 {path}", "{path} を読み込み", "{path} 읽기", "Lectura de {path}"],
-  "Edit {path}": ["编辑 {path}", "{path} を編集", "{path} 편집", "Editar {path}"],
-  "Searched for {query}": ["搜索 {query}", "{query} を検索", "{query} 검색", "Búsqueda de {query}"],
-  "Run script": ["运行脚本", "スクリプトを実行", "스크립트 실행", "Ejecutar script"],
   "Web": ["网页", "ウェブ", "웹", "Web"],
   "Raw data": ["原始数据", "元のデータ", "원본 데이터", "Datos sin procesar"],
   "Show more": ["显示更多", "さらに表示", "더 보기", "Mostrar más"],
   "Interrupted": ["已中断", "中断", "중단됨", "Interrumpido"],
   "Background": ["后台", "バックグラウンド", "백그라운드", "Segundo plano"],
-  "Cancelled": ["已取消", "キャンセル済み", "취소됨", "Cancelado"],
   "All": ["全部", "すべて", "전체", "Todo"],
   "Filters": ["筛选", "フィルター", "필터", "Filtros"],
   "Clear filters": ["清除筛选", "フィルターを解除", "필터 지우기", "Borrar filtros"],

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import type { Roster } from '@cosyncing/broker-client';
 import type { SessionInfo } from '@cosyncing/protocol';
 import { errorText, project, sessionKey, type Account, type Host } from '@cosyncing/client-core';
 import { t } from './i18n';
-import { sessionVisible, VirtualRows } from './session-list';
+import { AgentMark, sessionVisible, VirtualRows } from './session-list';
 
 type OpenResult = (target: { account: Account; key: string; title: string }) => void;
 type View = { host: Host; open: OpenResult; background: boolean; ide: boolean; scale: number };
@@ -52,8 +52,8 @@ function ServerResults({ account, host, open, needle, searched, hidden, status, 
     <VirtualRows<SessionInfo> className="server-results" label={account.origin} rows={results} rowKey={sessionKey}
       estimate={27 + Math.ceil(scale * 1.35)} scale={scale} filter={JSON.stringify([needle, status, hidden])}>
       {s => <button className="overview-row" onClick={() => open({ account, key: sessionKey(s), title: s.title || s.id })}>
-        <i className={s.status}/><span className="truncate">{s.title || s.id}</span>
-        <small>{project(s)} · {s.tool}</small><ArrowRight/></button>}
+        <AgentMark tool={s.tool}/><span className="truncate">{s.title || s.id}</span>
+        {s.status !== 'idle' && <i className={s.status}/>}<small>{project(s)}</small></button>}
     </VirtualRows>
   </section>;
 }

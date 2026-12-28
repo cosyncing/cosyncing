@@ -54,7 +54,7 @@ export function toolRows(rows: Row[], full: boolean, target?: string): DisplayRo
     if (m.type === 'tool-result' && (m.pending || calls.has(m.callId))) return;
     const pair = results.get(m.callId);
     const selected = row.key === target || (target !== undefined && pair?.key === target);
-    const key = selected ? target! : row.key;
+    const key = selected && target ? target : row.key;
     const action: Action = m.type === 'tool-call' ? { key, call: m, result: pair?.message } : { key, result: m };
     const status = outcome(action);
     const kind = m.toolClass ?? action.result?.toolClass;
@@ -86,16 +86,24 @@ function heading({ call, result }: Action) {
     return { Icon: Terminal, title: description || short || hint || name, detail: description ? short : undefined };
   }
   if (semantic?.kind === 'file-read')
-    return { Icon: FileText, title: formatMessage('Read {path}', { path: semantic.path }) };
+    return { Icon: FileText, title: formatMessage('Read {name}', { name: semantic.path }) };
   if (semantic?.kind === 'search')
-    return { Icon: Search, title: semantic.query ? formatMessage('Searched for {query}', { query: semantic.query }) : t('Search'), detail: semantic.scope };
+    return { Icon: Search, title: semantic.query ? formatMessage('Search for "{query}"', { query: semantic.query }) : t('Search files'), detail: semantic.scope };
   if (semantic?.kind === 'web')
-    return { Icon: Globe, title: semantic.query || semantic.url || hint || name };
+    return { Icon: Globe, title: semantic.query ? formatMessage('Search the web for "{query}"', { query: semantic.query }) :
+      semantic.url ? formatMessage('Open {site}', { site: semantic.url }) : hint || t('Search the web') };
   if (kind === 'edit' || result?.diff) {
-    const path = result?.path || field('path') || field('file_path');
-    return { Icon: FilePenLine, title: path ? formatMessage('Edit {path}', { path }) : hint || t('Changes') };
+    const files = result?.fileChanges;
+    const path = files?.[0]?.path || result?.path || field('path') || field('file_path');
+    const completed = result && !outcome({ result, call });
+    const verb = !completed ? 'Edit {name}' : ({
+      create: 'Created {name}', delete: 'Deleted {name}', rename: 'Renamed {name}', edit: 'Edited {name}',
+    })[files?.[0]?.operation ?? 'edit'];
+    return { Icon: FilePenLine, title: completed && files && files.length > 1 ?
+      formatMessage('Changed {count} files', { count: files.length }) :
+      path ? formatMessage(verb, { name: path }) : hint || t('Changes') };
   }
-  if (kind === 'script') return { Icon: Braces, title: hint || t('Run script') };
+  if (kind === 'script') return { Icon: Braces, title: hint || t('Run a script') };
   const title = hint || name.replace(/[_-]+/g, ' ');
   return { Icon: kind === 'message' ? MessageSquare : Braces,
     title: title.charAt(0).toUpperCase() + title.slice(1),
@@ -112,7 +120,7 @@ export function ToolAction({ action, selected }: { action: Action; selected?: bo
   return <details className="tool-action" open={open} onToggle={event => toggle(event.currentTarget.open)}>
     <summary>
       <Icon/><span className="tool-name"><span className="truncate">{text}</span>
-        {detail && detail !== title && <small className="truncate">{cleanText(detail.slice(0, 512))}</small>}</span>
+        {detail && detail !== title && !open && <small className="truncate">{cleanText(detail.slice(0, 512))}</small>}</span>
       {status ? <strong className={error ? 'unsuccessful' : 'active-tool'}>{error && <CircleAlert/>}{t(status)}</strong> :
         result?.additions || result?.deletions ? <span className="change-totals">+{result.additions ?? 0} −{result.deletions ?? 0}</span> :
         result?.durationMs != null && result.durationMs >= 3000 && <small>{elapsed(result.durationMs)}</small>}

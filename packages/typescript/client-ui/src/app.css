@@ -131,8 +131,8 @@ kbd {font: .85rem ui-monospace,monospace;padding:3px 6px;border:1px solid var(--
 .toolbar strong {font-weight:590;font-size:.95rem}
 .toolbar .session-heading {min-width:95px;display:block;text-align:left;padding-block:4px}
 .session-heading strong {display:block}
-.transcript-wrap {position:relative}
-.transcript {position:absolute;inset:0;overflow:auto;overflow-anchor:none;padding:22px clamp(18px,4vw,48px) 10px}
+.transcript-wrap {display:flex;flex-direction:column}
+.transcript {flex:1;min-height:0;overflow:auto;overflow-anchor:none;padding:22px clamp(18px,4vw,48px) 10px}
 .paper,.composer {width:min(100%,790px);margin:auto;position:relative}
 .row {position:absolute;top:0;left:0;width:100%;padding-block:3px;overflow-wrap:anywhere}
 .row.target {background:var(--active);border-radius:8px}
@@ -145,7 +145,7 @@ details pre {color:var(--ink)}
 .tool-group>summary svg,.tool-action>summary svg {width:15px;height:15px}
 .tool-group>summary svg:last-child,.tool-action>summary>svg:last-child {width:13px;transition:transform .12s}
 .tool-group[open]>summary svg:last-child,.tool-action[open]>summary>svg:last-child {transform:rotate(90deg)}
-.tool-group>summary {color:var(--ink);font-weight:550}
+.tool-group>summary {color:var(--ink);font-weight:550;white-space:nowrap}
 .tool-group>summary small {font-size:inherit}
 .tool-group>summary svg:first-child {color:var(--accent)}
 .tool-group>details {margin:3px 0 0 18px}
@@ -184,10 +184,9 @@ pre code {padding:0;font:inherit}
 .row-actions {display:flex;opacity:0;transition:opacity .15s;color:var(--muted)}
 article:hover .row-actions,.row-actions:focus-within {opacity:1}
 .row-actions svg {width:14px;height:14px}
-.earlier,.tail {position:absolute;left:50%;transform:translateX(-50%);z-index:2;background:var(--bg);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:24px;padding:5px 12px;font-size:.82rem}
-.tail {bottom:10px}
-.earlier {max-width:95%;padding:0 6px;overflow:auto;white-space:nowrap}
-.earlier + .transcript {padding-top:40px}
+.earlier,.tail {flex:none;align-self:center;max-width:95%;background:var(--nav);border-radius:24px;padding:5px 12px;font-size:.82rem;white-space:nowrap;overflow:auto}
+.earlier {padding:0 6px}
+.earlier + .transcript {padding-top:10px}
 .decision {background:var(--nav);border-radius:12px;padding:16px;margin:12px 0}
 .decision fieldset {border:none;padding:10px 0}
 .decision legend {font-weight:600}
@@ -286,6 +285,7 @@ iframe {width:100%;border:0;flex:1;background:white}
 .activity>button {position:absolute;top:12px;right:10px;color:var(--accent)}
 .figures {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;padding:12px 0 8px}
 .figures>div {color:var(--muted);font-size:.88rem}
+.figures>div:first-letter {text-transform:uppercase}
 .figures strong {display:block;overflow-wrap:anywhere;color:var(--ink);font-weight:580;font-variant-numeric:tabular-nums;font-size:1.5rem;letter-spacing:-.035em}
 .figures>div:first-child strong {color:var(--accent)}
 .metrics {gap:12px;margin:22px 0 40px}
@@ -293,13 +293,13 @@ iframe {width:100%;border:0;flex:1;background:white}
 .metrics b {display:block;width:100%;font-size:1.6rem;letter-spacing:-.05em;font-weight:570}
 .metrics button[aria-pressed=true] {background:var(--active);color:var(--accent)}
 .overview>header:not(.page-title) {margin-bottom:14px}
-.overview-row,.notice {width:100%;border-top:1px solid var(--line);padding:13px 10px;border-radius:0;font-size:.95rem;gap:12px}
+.overview-row,.notice {width:100%;padding:13px 10px;font-size:.95rem;gap:12px}
 .notice button:first-child {flex:1;white-space:normal}
 .notice small {margin-top:4px}
 .notice button:first-child span {flex:1;overflow-wrap:anywhere}
 .overview-row small {max-width:40%;overflow:hidden;text-overflow:ellipsis}
 .overview>section>section {overflow-wrap:anywhere}
-.overview-row {border-radius:7px;border:0;border-bottom:1px solid var(--line)}
+.overview-row .agent-mark {font-size:1.16rem;background:light-dark(transparent,#fff);border-radius:4px}
 dialog {width:min(550px,92vw);border:1px solid var(--line);padding:0;color:var(--ink);background:var(--bg);border-radius:15px;box-shadow:var(--shadow);max-height:85dvh}
 dialog::backdrop {background:#0b12214a}
 dialog>section {padding:23px}

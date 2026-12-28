@@ -830,7 +830,11 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       const docs = actions.filter({ hasText: 'index refresh' });
       await docs.locator('summary').click();
       await docs.getByRole('cell', { name: 'File change' }).waitFor();
-      await docs.getByRole('table').scrollIntoViewIfNeeded();
+      await docs.getByRole('table').evaluate(table => table.scrollIntoView({ block: 'center' }));
+      expect(await transcript.evaluate(view => {
+        const latest = view.parentElement?.querySelector('.tail');
+        return !latest || latest.getBoundingClientRect().top >= view.getBoundingClientRect().bottom - 1;
+      })).toBe(true);
       await capture('tool-table');
       await steps.click();
       await failed.locator('summary').click();

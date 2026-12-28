@@ -201,6 +201,13 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
         });
       }
     } else if (follow.current && rows.length) list.scrollToIndex(rows.length - 1, { align: 'end' });
+    else if (!state.newer && !state.paging && container.current) {
+      // Opening a disclosure can grow the measured row without scrolling.
+      // Keep the reader in place until the latest message is in view again.
+      const el = container.current;
+      follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      setAway(!follow.current);
+    }
   }, [total, rows, jump, list]);
   const previous = useRef<{ key: string; top: number; newer: boolean } | null>(null);
   function page(newer = false) {

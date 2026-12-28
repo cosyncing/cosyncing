@@ -38,6 +38,10 @@ const ids = [
   'settingsCategoryDisplayTitle', 'settingsCategoryGeneralTitle', 'settingsSessionVisibilityTitle',
   'workspaceToday', 'workspaceTimeShort', 'usageTokensLabel', 'settingsNotificationSendTest', 'storageTitle',
   'sessionDetailTelemetryInput', 'sessionDetailTelemetryOutput', 'sessionDetailTelemetryCacheRead', 'sessionDetailTelemetryCacheWrite',
+  'toolRowRead', 'toolRowSearch', 'toolRowSearchFiles', 'toolRowWebSearch', 'toolRowWebLookup', 'toolRowOpenPage',
+  'toolRowEdit', 'toolRowEdited', 'toolRowCreated', 'toolRowDeleted', 'toolRowRenamed', 'toolRowChangedFiles', 'toolRowScript',
+  'toolReadMissing', 'toolReadUnreadable', 'toolReadEmpty', 'toolReadBinary', 'toolReadTruncated', 'toolOutputTruncated',
+  'sessionTurnStatusCancelled',
 ];
 const catalogs: Record<string, Record<string, string>> = {};
 for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {

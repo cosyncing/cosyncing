@@ -10,8 +10,7 @@ export function compactCount(value: number, session = false) {
     amount /= 1000;
   }
   if (!tier) return value.toLocaleString(document.documentElement.lang);
-  const digits = session || Math.abs(amount) < 100 ? 1 : 0;
-  if (Number(Math.abs(amount).toFixed(digits)) === 1000 && tier < units.length - 1) {
+  if (Math.abs(amount) >= (session ? 999.95 : 999.5) && tier < units.length - 1) {
     amount = Math.sign(amount);
     tier++;
   }

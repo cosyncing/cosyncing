@@ -86,11 +86,15 @@ function Output({ result, semantic }: { result: Result; semantic?: ToolSemantic 
     const text = result.result.replace(/^Chunk ID: [^\r\n]+\r?\nWall time: [\d.]+ seconds\r?\nProcess (?:exited with code -?\d+|running with session ID \d+)\r?\n(?:Original token count: \d+\r?\n)?Output:\r?\n/, '');
     return text ? <StructuredValue value={text}/> : <small>{t('No output')}</small>;
   }
+  if (semantic?.kind === 'file-read' && semantic.unavailable) {
+    return <small>{t({ missing: 'The file could not be found.', unreadable: 'The file could not be read.',
+      empty: 'The file is empty.', binary: 'No text preview: the file is binary.' }[semantic.unavailable])}</small>;
+  }
   if (semantic?.kind === 'file-read' && semantic.preview) {
     const start = semantic.startLine;
     return <><Text text={start == null ? semantic.preview : semantic.preview.split('\n')
       .map((line, i) => String(start + i).padStart(4) + '  ' + line).join('\n')}/>
-      {semantic.previewTruncated && <small>{t('Message shortened by server')}</small>}</>;
+      {semantic.previewTruncated && !result.truncated && <small>{t('Preview truncated.')}</small>}</>;
   }
   if (semantic?.kind === 'search' && semantic.groups?.length) {
     return <Text text={semantic.groups.map(g => [g.path, ...(g.matches ?? []).map(m =>
@@ -114,7 +118,7 @@ export function ToolOutput({ call, result }: { call?: Call; result?: Result }) {
     </> : call?.args != null && !semantic && !result?.diff && <StructuredValue value={call.args}/>}
     {result && <>
       <Output result={result} semantic={semantic}/>
-      {result.truncated && <small>{t('Message shortened by server')}</small>}
+      {result.truncated && <small>{t('Output truncated.')}</small>}
     </>}
     <div className="bar">
       {result?.exitCode != null && <small>{t('Exit code')} {result.exitCode}</small>}
