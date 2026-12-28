@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "cosyncing" },
+    { "name": "EntryAbility_desc", "value": "cosyncing" },
+    { "name": "EntryAbility_label", "value": "cosyncing" },
+    { "name": "paste_reason", "value": "Read text, files or images when you choose Paste." },
+    { "name": "microphone_reason", "value": "Convert your speech to text when you start dictation." }
+  ]
+}

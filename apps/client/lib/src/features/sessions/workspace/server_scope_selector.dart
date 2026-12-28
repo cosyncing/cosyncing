@@ -1,5 +1,6 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/material.dart';
 
 /// Two independent scopes share the same control in Overview and the roster.
@@ -30,12 +31,8 @@ class ServerScopeSelector extends StatelessWidget {
     final radius = BorderRadius.circular(tokens.radiusMd);
     final scope = compact ? 'usage' : 'roster';
     if (compact) {
-      final touch = switch (Theme.of(context).platform) {
-        TargetPlatform.android ||
-        TargetPlatform.iOS ||
-        TargetPlatform.fuchsia => true,
-        _ => false,
-      };
+      final platform = Theme.of(context).platform;
+      final touch = isHandheld(platform) || platform == TargetPlatform.fuchsia;
       // The selected fill is slimmer than the touch target around it.
       final inset = EdgeInsets.symmetric(vertical: touch ? 4 : 0);
       return Material(

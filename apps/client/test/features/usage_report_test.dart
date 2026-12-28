@@ -21,6 +21,7 @@ import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
 import 'package:cosyncing_client/src/features/usage/view/usage_agent_logo.dart';
 import 'package:cosyncing_client/src/features/usage/view/usage_export_card.dart';
 import 'package:cosyncing_client/src/features/usage/view/usage_heatmap.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1113,60 +1114,82 @@ void main() {
     expect(app.tester.takeException(), isNull);
   });
 
-  featureTest(
-    'an Android export goes to the share sheet and says so',
-    (f) async {
-      final studio = f.network.add('http://studio.test:7734');
-      await f.storage.seedServer(studio);
-      UsageDesk(studio);
-      var status = ShareResultStatus.success;
-      final shared = <List<String>>[];
-      final app = await f.launch(
-        viewport: FeatureViewport.phoneTall,
-        initialLocation: usageReportRoute,
-        overrides: [
-          usageNowProvider.overrideWithValue(() => DateTime(2026, 9, 2, 9)),
-          usageExportCaptureProvider.overrideWithValue(
-            (_) async => Uint8List.fromList([137, 80, 78, 71]),
-          ),
-          usageExportSinkProvider.overrideWithValue(
-            ShareSheetUsageExportSink(
-              share: (files) async {
-                shared.add([for (final file in files) file.name]);
-                return status;
-              },
+  for (final platform in [
+    TargetPlatform.android,
+    ...TargetPlatform.values.where(isHarmonyPlatform),
+  ]) {
+    featureTest(
+      'the current server report goes to the share sheet (${platform.name})',
+      (f) async {
+        final studio = f.network.add('http://studio.test:7734');
+        final lab = f.network.add('http://lab.test:7734');
+        await f.storage.seedServer(studio, displayName: 'Studio');
+        await f.storage.seedServer(lab, displayName: 'Lab', active: false);
+        UsageDesk(studio);
+        UsageDesk(lab);
+        var status = ShareResultStatus.success;
+        final shared = <List<String>>[];
+        final app = await f.launch(
+          viewport: FeatureViewport.phoneTall,
+          overrides: [
+            usageNowProvider.overrideWithValue(() => DateTime(2026, 9, 2, 9)),
+            deviceTimeZoneResolverProvider.overrideWithValue(
+              () async => 'Australia/Perth',
             ),
-          ),
-        ],
-      );
-      Finder key(String k) => find.byKey(Key(k));
-      Future<void> press(String k) async {
-        await app.reveal(key(k));
-        await app.tester.tap(key(k));
-        await app.settle();
-      }
+            usageExportCaptureProvider.overrideWithValue(
+              (_) async => Uint8List.fromList([137, 80, 78, 71]),
+            ),
+            usageExportSinkProvider.overrideWithValue(
+              ShareSheetUsageExportSink(
+                share: (files) async {
+                  shared.add([for (final file in files) file.name]);
+                  return status;
+                },
+              ),
+            ),
+          ],
+        );
+        Finder key(String k) => find.byKey(Key(k));
+        Future<void> press(String k) async {
+          await app.reveal(key(k));
+          await app.tester.tap(key(k));
+          await app.settle();
+        }
 
-      await press('usage-export-overview');
-      expect(shared.single, hasLength(2));
-      expect(find.textContaining('Shared '), findsOneWidget);
-      expect(find.textContaining('Saved '), findsNothing);
+        await app.waitFor(key('usage-scope-current'));
+        for (final scope in ['current', 'all']) {
+          expect(
+            app.tester.getSize(key('usage-scope-$scope')).height,
+            greaterThanOrEqualTo(40),
+          );
+        }
+        expect(key('workspace-overview-usage-details'), findsNothing);
+        await app.tapKey('usage-scope-current');
+        await app.tapKey('workspace-overview-usage-details');
+        expect(app.activeServer?.baseUri, studio.baseUri);
+        await app.waitFor(key('usage-export-overview'));
+        await press('usage-export-overview');
+        expect(shared.single, hasLength(2));
+        expect(find.textContaining('Shared '), findsOneWidget);
+        expect(find.textContaining('Saved '), findsNothing);
 
-      // Dismissing the sheet is a cancel; an unreadable answer is a success.
-      shared.clear();
-      status = ShareResultStatus.dismissed;
-      await press('usage-export-overview');
-      expect(shared, hasLength(1));
-      expect(find.textContaining('Shared '), findsNothing);
-      status = ShareResultStatus.unavailable;
-      await press('usage-export-all');
-      expect(shared.last, hasLength(4));
-      expect(find.textContaining('Shared '), findsOneWidget);
+        // Dismissing the sheet is a cancel; an unreadable answer is a success.
+        shared.clear();
+        status = ShareResultStatus.dismissed;
+        await press('usage-export-overview');
+        expect(shared, hasLength(1));
+        expect(find.textContaining('Shared '), findsNothing);
+        status = ShareResultStatus.unavailable;
+        await press('usage-export-all');
+        expect(shared.last, hasLength(4));
+        expect(find.textContaining('Shared '), findsOneWidget);
 
-      expect(key('usage-export-csv'), findsNothing);
-      expect(app.tester.takeException(), isNull);
-    },
-    platform: TargetPlatform.android,
-  );
+        expect(key('usage-export-csv'), findsNothing);
+        expect(app.tester.takeException(), isNull);
+      },
+      platform: platform,
+    );
+  }
 
   featureTest(
     'iOS says export is not offered and shows no buttons',

@@ -2,8 +2,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/features/sessions/attachments/harmony_attachment_input.dart';
 import 'package:cosyncing_client/src/features/sessions/attachments/session_attachment_clipboard_types.dart';
 import 'package:cosyncing_client/src/features/sessions/attachments/session_attachment_intake.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
+import 'package:flutter/services.dart' show Clipboard;
 import 'package:pasteboard/pasteboard.dart';
 
 /// Creates the native desktop clipboard adapter.
@@ -42,6 +45,12 @@ final class _NativeSessionAttachmentClipboard
       }
     }
 
+    if (isHarmonyDevice) {
+      requireActive();
+      final result = await readHarmonyAttachments();
+      requireActive();
+      return result;
+    }
     // The bound travels into the platform: native code stops after this many
     // paths, so a clipboard holding thousands of them is never enumerated,
     // marshalled, or allocated in this isolate. A1 needs only one entry past
@@ -117,6 +126,13 @@ final class _NativeSessionAttachmentClipboard
   }
 
   @override
-  Future<String?> readNativeText() =>
-      Pasteboard.text.timeout(sessionAttachmentIntakeTimeout);
+  Future<String?> readNativeText() async {
+    if (isHarmonyDevice) {
+      final data = await Clipboard.getData(
+        Clipboard.kTextPlain,
+      ).timeout(sessionAttachmentIntakeTimeout);
+      return data?.text;
+    }
+    return Pasteboard.text.timeout(sessionAttachmentIntakeTimeout);
+  }
 }

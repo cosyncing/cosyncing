@@ -1,9 +1,9 @@
 // Pumps the REAL cosyncing App for feature tests.
 //
 // Real: `App`, its router and every page, all Riverpod providers and
-// controllers, the Drift database (in memory), secure storage (the real
-// `flutter_secure_storage` API over its in-memory test platform), the broker
-// REST client, probes, pairing crypto and session connections.
+// controllers, the Drift database (in memory), credential store over a
+// per-test keyring, the broker REST client, probes, pairing crypto and
+// session connections.
 //
 // Fake, and only at the edges: the broker (wire level, `fake_broker.dart`),
 // the installer pairing inbox (a file under the user's home in production),
@@ -40,6 +40,8 @@ import 'package:cosyncing_client/src/features/storage/data/device_storage_provid
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:cosyncing_client/src/platform/clock/app_clock.dart';
 import 'package:cosyncing_client/src/platform/connection/broker_network_changes.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/credential_backend.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/update/stable_release_manifest.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
 import 'package:dio/dio.dart';
@@ -87,6 +89,25 @@ enum FeatureViewport {
   final Size size;
 }
 
+// The FlutterSecureStorage plugin rejects TargetPlatform.ohos before
+// dispatching to its test platform. Keep the same per-scenario lifetime.
+final class _HostKeyring implements SecureCredentialBackend {
+  final _entries = <String, String>{};
+
+  @override
+  Future<String?> read(String key) async => _entries[key];
+
+  @override
+  Future<void> write(String key, String value) async {
+    _entries[key] = value;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    _entries.remove(key);
+  }
+}
+
 /// Durable device state: survives an app restart within one test.
 ///
 /// A restart is a fresh `ProviderScope` and widget tree over the same
@@ -103,8 +124,12 @@ class FeatureStorage {
   /// The installer's first-run pairing inbox.
   final FakeInstallerInbox installerInbox = FakeInstallerInbox();
 
-  /// The real secure credential store over the in-memory secure storage.
-  final SecureCredentialStore credentials = SecureCredentialStore();
+  final _HostKeyring? _hostKeyring = isHarmonyDevice ? _HostKeyring() : null;
+
+  /// Seeds and reads credentials through the same keyring as the app.
+  late final SecureCredentialStore credentials = SecureCredentialStore(
+    backend: _hostKeyring,
+  );
 
   /// The real profile repository over [database].
   late final DriftBrokerProfileRepository profiles =
@@ -244,6 +269,10 @@ class FeatureContext {
     final container = _container = ProviderContainer(
       overrides: [
         appDatabaseProvider.overrideWithValue(storage.database),
+        // The host exercises the OHOS Flutter platform with this fixture's
+        // credential store. The device smoke test exercises Asset Store.
+        if (storage._hostKeyring case final keyring?)
+          deviceCredentialBackendProvider.overrideWithValue(keyring),
         brokerHttpTransportProvider.overrideWithValue(network.transport),
         sessionSocketAdapterFactoryProvider.overrideWithValue(
           network.socketFactory,
@@ -265,9 +294,10 @@ class FeatureContext {
         ),
         brokerNetworkChangesProvider.overrideWithValue(const Stream.empty()),
         localStorageFileBackendProvider.overrideWithValue(StorageFiles()),
-        // Widget tests have no OS process; scenarios that exercise native
-        // downloads install a process-shaped single-subscription fake instead.
-        sessionFileBackgroundDownloaderProvider.overrideWithValue(null),
+        // The HarmonyOS capability probe handles a missing native channel.
+        // Other targets use a fake process for native transfer scenarios.
+        if (!isHarmonyDevice)
+          sessionFileBackgroundDownloaderProvider.overrideWithValue(null),
         ...overrides,
       ],
     );

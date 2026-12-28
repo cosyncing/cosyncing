@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "paste_reason", "value": "Leer texto, archivos o imágenes cuando eliges Pegar." },
+    { "name": "microphone_reason", "value": "Convertir tu voz en texto cuando inicias el dictado." }
+  ]
+}

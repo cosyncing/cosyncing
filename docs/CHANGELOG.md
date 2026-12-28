@@ -9,6 +9,14 @@ channels. They can share a product version, but each channel retains its own
 publication and acceptance controls. Artifact-specific notes and downloads are
 available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases).
 
+## Unreleased
+
+### Added
+
+- Initial HarmonyOS NEXT phone and tablet support in the shared Flutter
+  client. The port is under development. Signed device validation and
+  AppGallery distribution are pending.
+
 ## 0.16.4 — 2026-12-28
 
 ### Fixed

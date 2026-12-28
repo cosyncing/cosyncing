@@ -4,6 +4,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/pairing/controller/pairing_controller.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_hold.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -109,14 +110,27 @@ class _PairingFormState extends ConsumerState<PairingForm>
   }
 
   Future<void> _scanPayload() async {
-    final rawPayload = await Navigator.of(context).push<String>(
-      MaterialPageRoute<String>(
-        builder: (context) => _QrScannerPage(
-          scannerBuilder: widget.scannerBuilder,
+    final String? rawPayload;
+    try {
+      rawPayload = isHarmonyDevice
+          ? await harmonyServices.invokeMethod<String>('scanPairingQr')
+          : await Navigator.of(context).push<String>(
+              MaterialPageRoute<String>(
+                builder: (context) => _QrScannerPage(
+                  scannerBuilder: widget.scannerBuilder,
+                ),
+              ),
+            );
+    } on Object {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context).pairingGenericError),
         ),
-      ),
-    );
-    if (rawPayload == null || rawPayload.trim().isEmpty) return;
+      );
+      return;
+    }
+    if (!mounted || rawPayload == null || rawPayload.trim().isEmpty) return;
     _payloadController.text = rawPayload;
     await _importRawPayload(rawPayload);
   }
@@ -296,7 +310,7 @@ Widget _buildMobileScanner(
 bool _supportsCameraScan(BuildContext context) {
   if (kIsWeb) return false;
   final platform = Theme.of(context).platform;
-  return platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+  return isHandheld(platform);
 }
 
 class _PairingMessage extends StatelessWidget {
