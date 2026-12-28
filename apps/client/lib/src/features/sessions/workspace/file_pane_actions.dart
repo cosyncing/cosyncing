@@ -33,20 +33,18 @@ Future<void> closeWorkspacePanes(
   final l10n = AppLocalizations.of(context);
   final accessibleNavigation = MediaQuery.accessibleNavigationOf(context);
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final label = l10n.fileClosed(
-    panes.map((pane) => sidePaneLabel(pane, l10n)).join(', '),
-  );
+  final label = panes.length == 1
+      ? l10n.fileClosed(sidePaneLabel(panes.single, l10n))
+      : l10n.workspaceSideTabsClosed(panes.length);
   final undo = l10n.workspaceUndoCloseTabs;
-  for (final pane in panes) {
-    if (RosterSource.of(
-          container.read(activeBrokerProfileProvider),
-        )?.storageKey !=
-        source) {
-      return;
-    }
-    await controller.close(pane);
+  await controller.closeMany(panes);
+  if (!(messenger?.mounted ?? false) ||
+      RosterSource.of(
+            container.read(activeBrokerProfileProvider),
+          )?.storageKey !=
+          source) {
+    return;
   }
-  if (!(messenger?.mounted ?? false)) return;
   messenger!
     ..hideCurrentSnackBar()
     ..showSnackBar(

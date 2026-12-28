@@ -42,7 +42,6 @@ class _MonospaceDetailSection extends StatelessWidget {
         width: double.infinity,
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
-          border: Border.all(color: theme.colorScheme.outline),
           borderRadius: BorderRadius.circular(tokens.radiusSm),
         ),
         padding: const EdgeInsets.all(8),
@@ -91,7 +90,6 @@ class _MonospaceDetailSection extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: tokens.surface2,
-        border: Border.all(color: tokens.separator),
         borderRadius: BorderRadius.circular(tokens.radiusSm),
       ),
       child: Column(
@@ -137,7 +135,6 @@ class _MonospaceDetailSection extends StatelessWidget {
               ),
             ),
           ),
-          Container(height: 1, color: tokens.separator),
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text.rich(

@@ -96,11 +96,23 @@ class FilePanesController extends AsyncNotifier<FilePanesState> {
   }
 
   /// Closes one file pane.
-  Future<void> close(SidePaneKey pane) async {
+  Future<void> close(SidePaneKey pane) => closeMany([pane]);
+
+  /// Publishes and saves the group once, without opening intermediate tabs.
+  Future<void> closeMany(List<SidePaneKey> panes) async {
     final source = _sourceKey;
-    await _mutate((current) => current.closed(pane));
-    ref.read(filePaneViewMemoryProvider).forget('$source\u0000${pane.key}');
-    _releaseFocus(pane.key);
+    await _mutate(
+      (current) => panes.fold<FilePanesState>(
+        current,
+        (state, pane) => state.closed(pane),
+      ),
+    );
+    if (source != _sourceKey) return;
+    final memory = ref.read(filePaneViewMemoryProvider);
+    for (final pane in panes) {
+      memory.forget('$source\u0000${pane.key}');
+      _releaseFocus(pane.key);
+    }
   }
 
   /// Restores a closed group in its prior order, retaining newer open tabs.
@@ -178,11 +190,7 @@ class FilePanesController extends AsyncNotifier<FilePanesState> {
 
   /// Keeps a focused file pane pointing at the file it is actually showing.
   ///
-  /// Focus moves on a click — that is the whole rule — but the pane's content
-  /// can change under a focus that never moved: a transcript link opens a
-  /// second file into the pane the reader is already in. Without this the
-  /// stored key names a tab that is no longer on top, and the hairline goes
-  /// out on a pane that plainly still has focus.
+  /// Opening a second file in the focused pane changes the shortcut target.
   ///
   /// Deliberately does nothing when the session pane holds focus. Opening a
   /// file from the transcript is a click in the transcript, and the design's
@@ -199,12 +207,7 @@ class FilePanesController extends AsyncNotifier<FilePanesState> {
 
   /// Hands focus back to the owning session after [paneKey] stops existing.
   ///
-  /// Closing the focused file is the one way the focused pane can vanish while
-  /// the workspace stays exactly as it was, and nothing else republishes: the
-  /// session page's own publish deliberately refuses to take focus off a file
-  /// of its session, so without this the hairline would sit on a pane that is
-  /// no longer there and the composer would keep explaining a focus the reader
-  /// had just closed.
+  /// A session page won't take focus back from a file on its own.
   void _releaseFocus(String paneKey) {
     final notifier = ref.read(focusedPaneProvider.notifier);
     if (notifier.state != paneKey) return;

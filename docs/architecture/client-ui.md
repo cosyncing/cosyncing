@@ -90,7 +90,12 @@ URLs resolve into that shell. A 40 dp strip keeps Chat, open/pinned documents an
 reachable without duplicating reader tabs. Pins and explicit reader modes are
 stored per broker source and session; source/rendered scroll positions remain
 local to the running app. Supported documents default to Rendered; source-line
-links select Source. The wide split layout is unchanged.
+links select Source.
+
+On wide screens, the session strip has a fixed Overview icon. Both tab strips
+scroll sideways with a mouse wheel. The right panel’s **Close all** applies
+to the current session’s files, artifacts, Files and Status tabs. A single
+**Undo** restores the tabs, their order, pins and reader modes.
 
 ### Rows between messages
 

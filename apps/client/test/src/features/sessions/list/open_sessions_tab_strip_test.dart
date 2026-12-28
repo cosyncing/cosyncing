@@ -47,7 +47,7 @@ void main() {
       );
 
   group('OpenSessionsTabStrip', () {
-    testWidgets('the labelled Overview tab is its own tappable button', (
+    testWidgets('the Overview icon is a named, tappable button', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
@@ -71,6 +71,9 @@ void main() {
       await tester.pumpAndSettle();
 
       final tab = find.byKey(const Key('workspace-overview-tab'));
+      expect(find.text('Overview'), findsNothing);
+      expect(find.byTooltip('Overview'), findsOneWidget);
+      expect(tester.getSize(tab).width, OpenSessionsTabStrip.tabHeight);
       final node = tester.getSemantics(tab);
       // Its flags once merged into the page around it, which then announced
       // itself as one selected "Overview" button with nothing to tap.
@@ -299,7 +302,7 @@ void main() {
       expect(position.pixels, position.maxScrollExtent);
     });
 
-    testWidgets('the bottom hairline is a draggable scrollbar on overflow', (
+    testWidgets('overflowing session tabs have a draggable scrollbar', (
       tester,
     ) async {
       tester.view

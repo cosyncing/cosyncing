@@ -641,6 +641,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(fileTab('mine.dart'), findsOneWidget);
       expect(fileTab('theirs.dart'), findsNothing);
+
+      final closeAll = find.byKey(const Key('file-close-all-tabs'));
+      await tester.tap(closeAll);
+      await tester.pumpAndSettle();
+      expect(closeAll, findsNothing);
+      expect(find.byKey(const Key('file-pane-no-files')), findsOneWidget);
+      expect(container.read(focusedPaneProvider), 'claude/a');
+      await tester.tap(find.byKey(const Key('open-session-tab-codex/b')));
+      await tester.pumpAndSettle();
+      expect(fileTab('theirs.dart'), findsOneWidget);
     });
 
     testWidgets('closing the last file takes the pane and its sash away', (
@@ -734,23 +744,28 @@ void main() {
       expect(find.byKey(const Key('workspace-file-pane')), findsNothing);
     });
 
-    testWidgets('the focus hairline follows focusedPaneProvider', (
+    testWidgets('focus follows clicks without a stripe above either strip', (
       tester,
     ) async {
       await tester.binding.setSurfaceSize(const Size(1200, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final container = await openSession(tester);
       await openFile(tester, container, 'claude', 'a', 'lib/one.dart');
-      const sessionHairline = Key('workspace-focus-hairline-claude/a');
-      const fileHairline = Key(
-        'workspace-focus-hairline-claude/a#lib/one.dart',
+      final strip = find.byType(OpenSessionsTabStrip);
+      final fileStrip = find.byKey(const Key('file-tabs-strip'));
+      final paneTop = tester
+          .getTopLeft(find.byKey(const Key('workspace-file-pane')))
+          .dy;
+      final promptTarget = find.byKey(
+        const Key('open-session-tab-prompt-target-claude/a'),
       );
 
       // The transcript owns focus on arrival: nothing has been clicked, and
       // the session pane is the one the composer belongs to.
       expect(container.read<String?>(focusedPaneProvider), 'claude/a');
-      expect(find.byKey(sessionHairline), findsOneWidget);
-      expect(find.byKey(fileHairline), findsNothing);
+      expect(tester.getTopLeft(strip).dy, paneTop);
+      expect(tester.getTopLeft(fileStrip).dy, paneTop);
+      expect(promptTarget, findsNothing);
 
       await tester.tap(find.byKey(const Key('workspace-file-pane')));
       await tester.pumpAndSettle();
@@ -760,15 +775,16 @@ void main() {
         container.read<String?>(focusedPaneProvider),
         'claude/a#lib/one.dart',
       );
-      expect(find.byKey(fileHairline), findsOneWidget);
-      expect(find.byKey(sessionHairline), findsNothing);
+      expect(tester.getTopLeft(fileStrip).dy, paneTop);
+      expect(promptTarget, findsOneWidget);
 
       await tester.tap(find.text('DETAIL claude/a'));
       await tester.pumpAndSettle();
 
       expect(container.read<String?>(focusedPaneProvider), 'claude/a');
-      expect(find.byKey(sessionHairline), findsOneWidget);
-      expect(find.byKey(fileHairline), findsNothing);
+      expect(tester.getTopLeft(strip).dy, paneTop);
+      expect(tester.getTopLeft(fileStrip).dy, paneTop);
+      expect(promptTarget, findsNothing);
     });
 
     testWidgets('a rebuilding session page does not take focus back', (
@@ -795,8 +811,8 @@ void main() {
         'claude/a#lib/two.dart',
       );
       expect(
-        find.byKey(const Key('workspace-focus-hairline-claude/a')),
-        findsNothing,
+        find.byKey(const Key('open-session-tab-prompt-target-claude/a')),
+        findsOneWidget,
       );
     });
 
@@ -2009,16 +2025,16 @@ void main() {
       },
     );
 
-    testWidgets('split sash stays neutral while hovered', (tester) async {
+    testWidgets('split sash shows a resize line only during interaction', (
+      tester,
+    ) async {
       await tester.binding.setSurfaceSize(const Size(1200, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(buildSubject(const []));
       await tester.pumpAndSettle();
 
       const lineKey = Key('workspace-split-sash-line');
-      final restingLine = tester.widget<Container>(find.byKey(lineKey));
-      final restingColor = restingLine.color;
-      expect(restingLine.constraints?.maxWidth, 1);
+      expect(find.byKey(lineKey), findsNothing);
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
@@ -2028,7 +2044,9 @@ void main() {
 
       final hoveredLine = tester.widget<Container>(find.byKey(lineKey));
       expect(hoveredLine.constraints?.maxWidth, 2);
-      expect(hoveredLine.color, restingColor);
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      expect(find.byKey(lineKey), findsNothing);
     });
 
     // Arrow keys step the split without the touch slop a drag carries, so this

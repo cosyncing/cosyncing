@@ -430,7 +430,6 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
                   Expanded(
                     child: WorkspaceFocusablePane(
                       paneKey: sessionPaneKey,
-                      enabled: showFilePane,
                       child: Column(
                         children: [
                           OpenSessionsTabStrip(
@@ -497,14 +496,13 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
                     if (_fileCollapsed)
                       WorkspaceDocumentRail(
                         panes: filePanes,
-                        separatorColor: tokens.separator,
                         tokens: tokens,
                         onExpand: _expandFilePane,
                       )
                     else ...[
                       WorkspaceSplitSash(
                         key: const Key('workspace-file-split-sash'),
-                        separatorColor: tokens.separator,
+                        separatorColor: tokens.textTertiary,
                         onDragStart: _onFileDragStart,
                         onDragDelta: (dx) => _onFileDragDelta(dx, available),
                         onDragEnd: _schedulePersist,

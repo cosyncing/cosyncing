@@ -1678,6 +1678,15 @@
   "workspacePartialUsage": "일부 사용량: {sources}의 데이터를 확인할 수 없습니다.",
   "workspaceCoverageUnknown": "데이터 소스 범위를 확인할 수 없습니다.",
   "workspaceCloseAllTabs": "모든 탭 닫기",
+  "workspaceCloseAllSideTabs": "이 패널의 모든 탭 닫기",
+  "workspaceSideTabsClosed": "탭 {count}개를 닫았습니다",
+  "@workspaceSideTabsClosed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceTabsClosed": "탭을 닫았습니다. 세션은 계속 실행됩니다.",
   "workspaceUndoCloseTabs": "실행 취소",
   "workspaceChildAttention": "연결된 세션 {count}개 · 입력 대기 {waiting}개 · 최근 완료 {ready}개",

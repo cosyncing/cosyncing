@@ -6573,6 +6573,15 @@
     }
   },
   "workspaceCloseAllTabs": "Close all tabs",
+  "workspaceCloseAllSideTabs": "Close all tabs in this panel",
+  "workspaceSideTabsClosed": "Closed {count} tabs",
+  "@workspaceSideTabsClosed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceTabsClosed": "Tabs closed. Sessions keep running.",
   "workspaceUndoCloseTabs": "Undo",
   "workspaceChildAttention": "{count} linked sessions · {waiting} need input · {ready} recently completed",

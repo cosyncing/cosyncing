@@ -1678,6 +1678,15 @@
   "workspacePartialUsage": "使用量は一部のみ：{sources} のデータを取得できません。",
   "workspaceCoverageUnknown": "データソースの網羅状況を取得できません。",
   "workspaceCloseAllTabs": "すべてのタブを閉じる",
+  "workspaceCloseAllSideTabs": "このパネルのすべてのタブを閉じる",
+  "workspaceSideTabsClosed": "{count} 個のタブを閉じました",
+  "@workspaceSideTabsClosed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceTabsClosed": "タブを閉じました。セッションは実行を続けます。",
   "workspaceUndoCloseTabs": "元に戻す",
   "workspaceChildAttention": "関連セッション {count} 件 · 入力待ち {waiting} 件 · 最近の完了 {ready} 件",

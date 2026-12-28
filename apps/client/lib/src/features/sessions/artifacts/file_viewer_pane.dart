@@ -467,11 +467,8 @@ class _FileViewerPaneState extends State<FileViewerPane> {
     final theme = Theme.of(context);
     final preview = content is FileViewerSource ? content.preview : null;
     final wrappable = descriptor != null && _wraps(descriptor);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        border: Border(bottom: BorderSide(color: tokens.separator)),
-      ),
+    return ColoredBox(
+      color: tokens.surface,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1142,11 +1139,8 @@ class _Notice extends StatelessWidget {
     return Container(
       key: noticeKey,
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: tokens.surface2,
-        border: Border(bottom: BorderSide(color: tokens.separator)),
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      color: tokens.surface2,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

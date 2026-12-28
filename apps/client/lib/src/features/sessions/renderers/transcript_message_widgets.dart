@@ -51,7 +51,7 @@ class _TranscriptBubble extends StatelessWidget {
           child: Card(
             color: backgroundColor,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -88,9 +88,7 @@ class _TranscriptBubble extends StatelessWidget {
                   const SizedBox(height: 8),
                   _MarkdownBody(source: summary),
                   if (visibleRows.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    const Divider(height: 1),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 16),
                     for (final row in visibleRows)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 4),
@@ -194,13 +192,8 @@ class _TranscriptBoxMessage extends StatelessWidget {
                       ),
                     ],
                     if (visibleRows.isNotEmpty) ...[
-                      if (hasSummary ||
-                          readOnlyHint != null ||
-                          note != null) ...[
-                        const SizedBox(height: 8),
-                        const Divider(height: 1),
-                        const SizedBox(height: 8),
-                      ],
+                      if (hasSummary || readOnlyHint != null || note != null)
+                        const SizedBox(height: 16),
                       if (payloadAsChips)
                         Wrap(
                           spacing: 8,

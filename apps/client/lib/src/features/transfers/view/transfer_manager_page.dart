@@ -776,7 +776,7 @@ class _TransferSessionGroup extends StatelessWidget {
           child: Column(
             children: [
               for (var index = 0; index < transfers.length; index++) ...[
-                if (index > 0) const Divider(height: 1),
+                if (index > 0) const SizedBox(height: 4),
                 _TransferRow(
                   transfer: transfers[index],
                   isOwningBrokerProfile: _isOwnedByActiveProfile(

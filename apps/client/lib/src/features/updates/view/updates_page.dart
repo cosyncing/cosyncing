@@ -440,8 +440,7 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
               const SizedBox(height: 8),
               if (data.servers.isEmpty) Text(l.updatesNoServers),
               for (final (index, row) in rows.indexed) ...[
-                if (index > 0)
-                  Divider(height: 16, color: context.tokens.separator),
+                if (index > 0) const SizedBox(height: 16),
                 KeyedSubtree(
                   key: _serverKeys.putIfAbsent(row.profile.id, GlobalKey.new),
                   child: _serverRow(

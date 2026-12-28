@@ -9,6 +9,19 @@ channels. They can share a product version, but each channel retains its own
 publication and acceptance controls. Artifact-specific notes and downloads are
 available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases).
 
+## Unreleased
+
+### Changed
+
+- The workspace uses fewer dividers and removes the line above session tabs.
+  Overview keeps its icon and tooltip, leaving more room for session names.
+- The right panel now has a **Close all** button with **Undo**. It closes
+  only the current session’s side tabs, including Files and Status.
+
+### Fixed
+
+- A mouse wheel now scrolls overflowing right-panel tabs in both directions.
+
 ## 0.16.4 — 2026-12-28
 
 ### Fixed
