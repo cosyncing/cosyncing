@@ -1,29 +1,30 @@
-import { languages, language, changeLanguage, t } from './i18n';
+import { language, t, tr } from './i18n';
 import { Count } from './counts';
-import { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore, type CSSProperties } from 'react';
+import { Component, useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowDownToLine, ArrowLeft, Bell, CalendarClock, Command, Files as FilesIcon,
-  Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal, PanelLeft, PanelsTopLeft,
-  Plus, Search, Settings, SlidersHorizontal, RotateCcw, Trash2, SquareArrowOutUpRight, Terminal, X } from 'lucide-react';
+import { ArrowLeft, Bell, Command, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal,
+  PanelLeft, PanelsTopLeft, Plus, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Roster } from '@cosyncing/broker-client';
 import { type Account, type Host, type Row, Conversation, sessionKey, project, errorText, newId } from '@cosyncing/client-core';
-import { Dialog, Busy, Resource, Splitter, load, save, useSaved, forgetSettings } from './common';
+import { Dialog, Busy, Splitter, load, save, useSaved, forgetSettings } from './common';
 import { Panel, Files, Changes, Diagnostics, SessionActions, TerminalOutput, type Attachment } from './panels';
-import { Composer, Transcript } from './conversation';
-import { RuntimeSettings, Usage } from './reports';
+import { Composer, Transcript, type Mode } from './conversation';
+import { LiveBand } from './live-band';
 import { forgetFiles } from './uploads';
 import { Transfers, useTransfers } from './transfers';
-import { Playback, stopReading, VoiceSettings } from './voice';
+import { Playback, stopReading } from './voice';
 import { Updates } from './updates';
-import { AppearanceImport } from './appearance';
+import { Addresses } from './routes';
+import { AlertFeed, useAlerts, useDisplay } from './preferences';
+import { serverName, useNames } from './servers';
 import { AllServers, ShortcutHelp } from './navigation';
 import { Overview } from './overview';
 import { Preferences, type Category } from './settings';
 import { SessionList, sessionVisible, noFilters, RosterFilters } from './session-list';
-import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, Devices, type Action } from './tools';
+import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Action } from './tools';
 
-type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage' | 'Transfers' | 'Updates' |
+type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Transfers' | 'Updates' |
   'Keyboard shortcuts' | 'All servers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Side = 'Files' | 'Changes' | 'Diagnostics' | 'Terminal' | 'Status';
@@ -52,13 +53,23 @@ function initialWindow(): [string, string] | undefined {
   } catch { /* Standard workspace */ }
 }
 const initial = location.protocol === 'file:' ? initialWindow() : undefined;
+// One faulty message must not take the whole window with it.
+class Guard extends Component<{ children: ReactNode }, { error?: unknown }> {
+  override state: { error?: unknown } = {};
+  static getDerivedStateFromError(error: unknown) { return { error }; }
+  override render() {
+    return this.state.error ? <div className="empty problem" role="alert"><strong>{t('This view could not be shown.')}</strong>
+      <p>{errorText(this.state.error)}</p><button className="outline" onClick={() => this.setState({ error: undefined })}>{t('Retry')}</button></div> :
+      this.props.children;
+  }
+}
 export function mount(host: Host) {
   createRoot(document.getElementById('root')!).render(<App host={host}/>);
 }
 function App({ host }: { host: Host }) {
   const [accounts, list] = useState<Account[]>();
   const [active, pick] = useState(initial?.[0] ?? load('active', ''));
-  const [servers, show] = useState(false);
+  const [adding, show] = useState<{ renew?: Account }>();
   const [destination, target] = useState<Destination>();
   const [epoch, reload] = useState(0);
   const [error, fail] = useState('');
@@ -83,7 +94,7 @@ function App({ host }: { host: Host }) {
     pick(a.id);
     if (!initial && !a.id.startsWith('memory-')) save('active', a.id);
     reload(n => n + 1);
-    show(false);
+    show(undefined);
   };
   async function forget(id: string) {
     const cleanup = forgetFiles(id).catch(() => false);
@@ -94,15 +105,21 @@ function App({ host }: { host: Host }) {
   }
   if (error) return <p role="alert">{error}</p>;
   if (!accounts) return <Busy/>;
-  return <>{account ? <Workspace key={account.id + ':' + epoch} account={account} host={host}
-    accounts={accounts} transfer={to => choose(to.account, to)} destination={destination}
-    servers={() => show(true)}/> : <div className="empty"><button onClick={() => show(true)}>{t('Connect to a server')}</button></div>}
-    {(servers || !account) && <Servers host={host} accounts={accounts} active={account?.id} choose={choose}
-      close={() => show(false)} forget={id => void forget(id).catch(e => fail(errorText(e)))}/>}</>;
+  if (!account) return <Servers host={host} choose={choose}/>;
+  return <><Workspace key={account.id + ':' + epoch} account={account} host={host} accounts={accounts}
+    choose={(to, next) => choose(to, next)} destination={destination} servers={renew => show({ renew })}
+    forget={id => void forget(id).catch(e => fail(errorText(e)))}/>
+    {adding && <Servers host={host} renew={adding.renew} choose={choose} close={() => show(undefined)}/>}</>;
 }
-function Workspace({ host, account, servers, accounts, transfer, destination }: {
-  host: Host; account: Account; servers: () => void; accounts: Account[];
-  transfer: (to: Destination) => void; destination?: Destination;
+// The broker names the rows an app may join as a second writer. Claude keeps
+// that fact in its terminal-sync state when a reader is already attached.
+function offersLive(s?: SessionInfo) {
+  const sync = s?.control?.terminalSync;
+  return s?.attachMode === 'live' || s?.tool === 'claude' && !!sync?.supported && !!sync.active && sync.input !== 'answer-only';
+}
+function Workspace({ host, account, servers, accounts, choose, forget, destination }: {
+  host: Host; account: Account; servers: (renew?: Account) => void; accounts: Account[];
+  choose: (account: Account, to?: Destination) => void; forget(id: string): void; destination?: Destination;
 }) {
   const { id } = account;
   const client = useMemo(() => host.client(id), [host, id]);
@@ -111,14 +128,11 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const [layout, update] = useSaved<Layout>(id + (detached ? ':window:' + detached : ':layout'),
     detached ? { ...empty, tabs: [detached], active: detached, collapsed: true } : empty);
   const [layouts, setLayouts] = useSaved<Layout[]>(id + ':saved', []);
-  const [theme, setTheme] = useSaved('theme', 'system');
+  const [display, change] = useDisplay();
+  const { scale, density, background, ide } = display;
   const [locale, setLocale] = useState(language);
-  const [scale, setScale] = useSaved('scale', 15);
-  const [compact, density] = useSaved('compact', false);
-  const [transcript, display] = useSaved<'full' | 'concise' | 'answers'>('transcript', load('hideTools', false) ? 'concise' : 'full');
-  const [filters, setFilters] = useSaved<Record<string, 'full' | 'concise' | 'answers'>>(id + ':filters', {});
-  const [background, showBackground] = useSaved('showBackground', false);
-  const [ide, showIde] = useSaved('showIde', true);
+  const [filters, setFilters] = useSaved<Record<string, Mode>>(id + ':filters', {});
+  const { names, rename, learn } = useNames(accounts);
   const [clientId] = useState(() => deviceId(id));
   const [complete, setComplete] = useState(true);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -130,10 +144,12 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const [fullError, setFullError] = useState('');
   const fullRequest = useRef(0);
   const [events, setEvents] = useState<AttentionEventView[]>([]);
-  const [alerts, setAlerts] = useSaved(id + ':alerts', { enabled: false, sound: true, preview: false, requestsOnly: false });
+  const [alerts, changeAlerts] = useAlerts();
+  const [owner, own] = useState(false);
+  const [routing, manage] = useState<Account>();
   const [clearing, clear] = useState<AttentionEventView[]>([]);
-  const deliveredEvents = useRef<Set<string>>(undefined);
-  const clickEvent = useRef<(e: AttentionEventView) => void>(() => {});
+  const feeds = useRef(new Map<string, AlertFeed>());
+  const clickEvent = useRef<(e: AttentionEventView, from: Account) => void>(() => {});
   const [latency, setLatency] = useState(0);
   const [loading, pending] = useState(true);
   const [authorized, authorize] = useState(false);
@@ -180,9 +196,16 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     for (const [key, row] of allByKey) if (!byKey.has(key)) merged.push(row);
     return merged;
   }, [expanded, full, sessions, allByKey, byKey]);
+  // Keep the last few conversations, so returning to a tab shows it at once
+  // while the stream reconnects. Only the visible one holds a connection.
+  const pool = useRef(new Map<string, Conversation>());
   const conversation = useMemo(() => {
     const [tool, session] = active ? JSON.parse(active) : ['', ''];
-    return new Conversation(client, { tool, id: session });
+    const found = pool.current.get(active) ?? new Conversation(client, { tool, id: session });
+    pool.current.delete(active);
+    pool.current.set(active, found);
+    if (pool.current.size > 6) pool.current.delete(pool.current.keys().next().value!);
+    return found;
   }, [active, client]);
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot);
   const delivery = delivered && state.rows.find(({ message }) =>
@@ -247,6 +270,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       setSessions([]);
       setEvents([]);
       cache.current.clear();
+      pool.current.clear();
     }
     fail(message);
   }
@@ -302,7 +326,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     }
     void refresh();
     const timer = setInterval(() => {
-      if (!document.hidden || !detached && load(id + ':alerts', { enabled: false }).enabled) void refresh();
+      if (!document.hidden || !detached && load('notify', { enabled: false }).enabled) void refresh();
     }, 15000);
     const onFocus = () => void refresh();
     const onResize = () => resize(window.innerWidth < 810);
@@ -317,7 +341,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   }, []);
   useEffect(() => {
     if (!active || !authorized) return;
-    conversation.open(intent);
+    conversation.open(intent ?? (offersLive(activeSession) ? { mode: 'live' } : undefined));
     return () => { conversation.close(); stopReading(); };
   }, [conversation, authorized]);
   useEffect(() => {
@@ -335,10 +359,21 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     if (cache.current.size > 10) cache.current.delete(cache.current.keys().next().value!);
   }, [active, state.rows]);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.dataset.density = compact ? 'compact' : 'regular';
-    document.documentElement.style.fontSize = scale + 'px';
-  }, [theme, scale, compact]);
+    const root = document.documentElement;
+    root.dataset.theme = display.theme;
+    root.dataset.density = density;
+    root.dataset.reading = display.reading ? 'limited' : 'full';
+    root.style.fontSize = scale + 'px';
+    root.style.setProperty('--message', display.message / 15 + 'rem');
+    root.style.setProperty('--gap', display.spacing + 'px');
+  }, [display]);
+  useEffect(() => {
+    if (!authorized) return;
+    void client.request('health', null).then(health => {
+      own(health.principal?.kind !== 'peer');
+      if (typeof health.machine === 'string') learn(id, health.machine);
+    }, () => {});
+  }, [authorized]);
   const quote = useCallback((text: string) => addQuote({ text }), []);
   function open(key: string, options?: Attach, title?: string) {
     select([]);
@@ -376,34 +411,44 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   function chooseEvent(event: AttentionEventView) {
     const action = event.action;
     if (action.kind === 'open-session') open(sessionKey({ id: action.sessionId, tool: action.tool }));
-    else if (action.kind === 'open-usage-report') navigate('Usage');
+    else if (action.kind === 'open-usage-report') navigate('Settings', 'Usage');
     else if (action.kind === 'open-attention-inbox') navigate('Notifications');
-    else navigate('Settings', action.kind === 'open-broker-health' ? 'Servers' : 'Managed agents');
+    else navigate('Settings', action.kind === 'open-broker-health' ? 'Servers' : 'Agents');
   }
   function markEvent(event: AttentionEventView, dismiss: boolean) {
     void client.request('event', { clientId, id: event.id, revision: event.revision, dismiss })
       .then(() => refresh(), e => fail(errorText(e)));
   }
-  clickEvent.current = chooseEvent;
-  useEffect(() => {
-    if (detached || loading) return;
-    const last = deliveredEvents.current;
-    const identity = (e: AttentionEventView) => e.id + ':' + e.presentationRevision;
-    deliveredEvents.current = new Set(events.map(identity));
-    if (!last || !alerts.enabled || document.hasFocus()) return;
-    const sent = new Set<string>();
-    for (const e of events) {
-      const tag = e.collapseKey || e.dedupeKey;
-      if (last.has(identity(e)) || sent.has(tag) || e.seenAt || e.readAt || !e.notificationType ||
-          alerts.requestsOnly && e.severity !== 'action-required') continue;
-      sent.add(tag);
-      host.notify({ id, tag, title: 'cosyncing', silent: !alerts.sound,
-        body: alerts.preview ? e.title + ' · ' + (e.sessionTitle ?? e.summary ?? '') : t('New activity in your workspace') }, () => {
-        if (!closing.current) clickEvent.current(e);
+  clickEvent.current = (event, from) => {
+    if (from.id === id) chooseEvent(event);
+    else choose(from, event.action.kind === 'open-session' ?
+      { account: from, key: sessionKey({ id: event.action.sessionId, tool: event.action.tool }) } : undefined);
+  };
+  function announce(from: Account, list: AttentionEventView[]) {
+    const feed = feeds.current.get(from.id) ?? new AlertFeed();
+    feeds.current.set(from.id, feed);
+    for (const { event, type, tag, rule } of feed.take(list, alerts, document.hasFocus() || alerts.muted.includes(from.id))) {
+      const about = event.action.kind === 'open-session' ? event.sessionTitle || t('Session') : event.title;
+      void host.notify({ id: from.id, tag, title: tr(type.title), silent: !rule.sound,
+        body: [rule.title && about, accounts.length > 1 && serverName(from, names)].filter(Boolean).join(' · ') }, () => {
+        if (!closing.current) clickEvent.current(event, from);
       });
-      if (sent.size >= 3) break;
     }
-  }, [events, loading]);
+  }
+  useEffect(() => { if (!detached && !loading) announce(account, events); }, [events, loading]);
+  const announcing = useRef(announce);
+  announcing.current = announce;
+  // Other saved servers have no open list here, only their notifications.
+  useEffect(() => {
+    if (detached || !alerts.enabled) return;
+    const others = accounts.filter(a => a.id !== id && !alerts.muted.includes(a.id));
+    if (!others.length) return;
+    const poll = () => others.forEach(other => void host.client(other.id).request('attention', { clientId: deviceId(other.id) })
+      .then(({ events }) => { if (!closing.current) announcing.current(other, events.filter(e => !e.dismissedAt)); }, () => {}));
+    poll();
+    const timer = setInterval(poll, 30000);
+    return () => clearInterval(timer);
+  }, [alerts.enabled, alerts.muted, accounts]);
   useEffect(() => {
     if (!clearing.length) return;
     const timer = setTimeout(() => {
@@ -414,7 +459,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   }, [clearing]);
   const waiting = useMemo(() => sessions.filter(s => s.status === 'needs-input'), [sessions]);
   function go(to: Destination) {
-    if (to.account.id !== id) { transfer(to); return; }
+    if (to.account.id !== id) { choose(to.account, to); return; }
     open(to.key, undefined, to.title);
     if (to.row) locate({ key: to.row });
   }
@@ -477,11 +522,12 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     ...(!ready ? [{ label: 'Find in session', disabled: 'Open a session first', run: () => {} }] : []),
     { label: 'Next pending decision', hint: 'Alt N', run: next },
     { label: 'Search conversations', run: () => modal('Search') },
-    { label: 'Manage servers', run: servers },
+    { label: 'Manage servers', run: () => navigate('Settings', 'Servers') },
     { label: 'Save layout', run: () => modal('Save layout') },
     ...layouts.map(l => ({ label: t('Restore') + ' ' + l.name, icon: <LayoutPanelLeft/>, run: () => restoreLayout(l) })),
-    ...(['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Usage', 'Settings', 'Updates', 'Keyboard shortcuts'] as Page[])
+    ...(['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Settings', 'Updates', 'Keyboard shortcuts'] as Page[])
       .map(p => ({ label: p, run: () => navigate(p) })),
+    { label: 'Usage', run: () => navigate('Settings', 'Usage') },
     ...(ready ? [
       { label: 'Find in session', hint: 'Ctrl F', run: () => modal('Find') },
       { label: 'Focus composer', hint: 'Ctrl K', run: () => { visit(undefined); requestAnimationFrame(() => document.getElementById('prompt')?.focus()); } },
@@ -489,30 +535,33 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
         session.control.drive.handoffAvailable !== false ? undefined : 'Requires an active, supported Drive session',
         run: () => { if (confirm(t('Hand control back to the terminal?'))) void conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e))); } },
       { label: 'Rename session', run: () => modal('Rename') },
+      ...(host.detach && !detached ? [{ label: 'Open in separate window', run: () => {
+        void host.detach!(id, conversation.ref).then(() => closeTab(active), e => fail(errorText(e)));
+      } }] : []),
       { label: 'Schedule message', run: () => modal('Schedule') },
       { label: session.appHidden ? 'Unhide session' : 'Hide session', run: () => {
         void client.request('visibility', { ...conversation.ref, hidden: !session.appHidden }).then(() => refresh(), e => fail(errorText(e)));
       } },
-      ...(['Files', 'Changes', 'Status', 'Terminal', 'Diagnostics'] as Side[]).map(name => ({ label: name, run: () => panel(name) })),
+      ...(['Files', 'Changes', 'Status', 'Terminal', ...(display.debug ? ['Diagnostics'] : [])] as Side[]).map(name => ({ label: name, run: () => panel(name) })),
     ] : []),
     ...quick,
   ];
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (!authorized || e.isComposing || e.getModifierState('AltGraph') || document.querySelector('dialog[open]')) return;
+      if (e.isComposing || e.getModifierState('AltGraph') || document.querySelector('dialog[open]')) return;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
       const bare = !mod && !e.altKey && !(e.target as Element)?.closest('input,textarea,select,[contenteditable],[data-decision]');
       if (mod && k === 'p') modal(e.shiftKey ? 'Commands' : 'Switch session');
       else if (k === 'f1') navigate('Keyboard shortcuts');
       else if (mod && (k === '=' || k === '+' || k === '-' || k === '0') && host.desktop) {
-        setScale(k === '0' ? 15 : Math.max(13, Math.min(22, scale + (k === '-' ? -1 : 1))));
+        change({ scale: k === '0' ? 15 : Math.max(13, Math.min(22, scale + (k === '-' ? -1 : 1))) });
       }
       else if (k === 'f5' || mod && k === 'r') void refresh(true);
       else if (e.altKey && !mod && (k === 'arrowleft' || k === 'arrowright')) history.go(k === 'arrowleft' ? -1 : 1);
       else if (mod && k === '1') visit(undefined);
       else if (mod && k === '2') navigate('Notifications');
-      else if (mod && k === '3') servers();
+      else if (mod && k === '3') navigate('Settings', 'Servers');
       else if (mod && k === '5') navigate('Transfers');
       else if (mod && (k === '4' || k === ',')) navigate('Settings');
       else if (mod && k === 'f' && !e.shiftKey && ready) modal('Find');
@@ -537,54 +586,65 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     function zoom(e: WheelEvent) {
       if (!host.desktop || !e.ctrlKey) return;
       e.preventDefault();
-      setScale(s => Math.max(13, Math.min(22, s - Math.sign(e.deltaY))));
+      change({ scale: Math.max(13, Math.min(22, scale - Math.sign(e.deltaY))) });
     }
     window.addEventListener('keydown', key);
     window.addEventListener('wheel', zoom, { passive: false });
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('wheel', zoom); };
   });
+  const emptyList = !authorized ? '' : filter || filtered ? t('No matching sessions') : t('No sessions in the last seven days.');
   const roster = useMemo(() => <SessionList groups={grouped} folded={folded} fold={fold} filter={filtered ? JSON.stringify([filter, criteria]) : filter}
-    selected={page ? undefined : active} open={open} create={launch} compact={compact} scale={scale} loading={expanded && loadingFull}/>,
-    [grouped, folded, page, active, tabs, filter, compact, scale, criteria, expanded, loadingFull, locale]);
-  if (!authorized) return loading ? <Busy/> : <div className="empty"><p role="alert">{error}</p>
-    <button onClick={() => refresh(true)}>{t('Retry')}</button><button onClick={servers}>{t('Servers')}</button></div>;
+    selected={page ? undefined : active} open={open} create={launch} density={density} scale={scale} empty={emptyList}
+    loading={loading || expanded && loadingFull}/>,
+    [grouped, folded, page, active, tabs, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
+  if (!authorized && loading) return <Busy/>;
   const sidebar = narrow ? drawer : !layout.collapsed;
   const home = page === 'Overview' || !page && !active;
   const currentPage = home ? 'Overview' : page;
   const unread = events.filter(e => !e.readAt).length;
   const clearHistory = () => { cache.current.clear(); remember([]); modal(undefined); };
   const style = { '--sidebar': layout.sidebar + 'px', '--panel': layout.width + 'px' } as CSSProperties;
-  const status = state.session?.authority?.prompt === 'full' ? 'Drive' : state.session?.authority?.prompt === 'answer-only' ? 'Answer only' : 'Observe';
+  const name = serverName(account, names);
+  const rejected = error.includes('rejected the credential');
+  const shows = filters[active] ?? (display.finalOnly ? 'answers' : display.hideTools ? 'concise' : 'full');
+  const control = state.status === 'Offline' ? tr('sessionControlReconnecting') : state.status !== 'Online' ? t(state.status) :
+    state.session?.authority?.prompt === 'answer-only' ? t('Answer only') : state.session?.authority?.prompt !== 'full' ? tr('sessionControlObserving') :
+      session?.control?.terminalSync?.active ? tr('sessionControlSynced') : tr('sessionControlDriving');
+  const refused = <div className="empty problem" role="alert"><strong>{name}</strong><p>{error}</p><div className="bar">
+    {rejected && <button className="primary" onClick={() => servers(account)}>{t('Sign in again')}</button>}
+    <button className="outline" onClick={() => refresh(true)}>{t('Retry')}</button>
+    <button onClick={() => navigate('Settings', 'Servers')}>{t('Servers')}</button></div></div>;
+  const back = page && page !== 'Overview' && page !== 'Settings' && page !== 'Notifications';
   return <div className="workspace" style={style}>
     {narrow && drawer && <button className="scrim" aria-label={t('Toggle sidebar')} onClick={() => toggle(false)}/>}
     {sidebar && <><nav><header><button className="brand" title={t('Overview')} aria-label="cosyncing" onClick={() => navigate('Overview')}>
         <img alt="" src="./cosyncing-lockup-horizontal.svg"/><img alt="" src="./cosyncing-lockup-horizontal-reverse.svg"/></button>
-      <button title={t('New session')} onClick={() => launch()}><Plus/></button></header>
-      <div className="search"><Search/><input placeholder={t('Filter sessions')} aria-label={t('Filter sessions')} ref={searchBox}
+      <button title={t('Refresh')} onClick={() => refresh(true)}><RefreshCw/></button>
+      <button title={t('Toggle sidebar')} onClick={() => narrow ? toggle(false) : set({ collapsed: true })}><PanelLeft/></button></header>
+      <button title={t('New session')} disabled={!authorized} onClick={() => launch()}><SquarePen/>{t('New session')}</button>
+      <button aria-current={home ? 'page' : undefined} onClick={() => navigate('Overview')}><LayoutPanelLeft/>{t('Overview')}</button>
+      <button aria-current={page === 'Notifications' ? 'page' : undefined} onClick={() => navigate('Notifications')}>
+        <Bell/><span>{t('Notifications')}</span>{!!unread && <small>{unread}</small>}</button>
+      <div className="search"><Search/><input placeholder={tr('sessionRosterSearchHint')} aria-label={t('Filter sessions')} ref={searchBox}
         value={filter} onChange={e => search(e.target.value)}/>{filter && <button aria-label={t('Reset')} onClick={() => search('')}><X/></button>}
         <button title={t('Filters')} aria-expanded={refining} className={filtered ? 'applied' : ''}
           onClick={() => refine(!refining)}><SlidersHorizontal/></button>
       </div>
       {refining && <RosterFilters sessions={listed} value={criteria} change={apply}/>}
       {filtered && !refining && <button className="applied" onClick={() => apply(noFilters)}><X/>{t('Clear filters')}</button>}
-      <button aria-current={home ? 'page' : undefined} onClick={() => navigate('Overview')}><LayoutPanelLeft/>{t('Overview')}</button>
-      <button onClick={() => modal('Search')}><MessageSquare/>{t('Search conversations')}</button>
-      <button aria-current={page === 'Notifications' ? 'page' : undefined} onClick={() => navigate('Notifications')}>
-        <Bell/><span>{t('Notifications')}</span>{!!unread && <small>{unread}</small>}</button>
-      <button aria-current={page === 'Scheduled sends' ? 'page' : undefined} onClick={() => navigate('Scheduled sends')}><CalendarClock/>{t('Scheduled sends')}</button>
-      <button aria-current={page === 'Transfers' ? 'page' : undefined} onClick={() => navigate('Transfers')}><ArrowDownToLine/>{t('Transfers')}<small>{transfers.pending || (transfers.list.some(j => j.status === 'Failed') ? '!' : '')}</small></button>
-      <div className="bar section-label"><small>{t('Projects')}</small><button title={t('Quick switch')} onClick={() => modal('Switch session')}><PanelsTopLeft/></button></div>
+      <div className="section-label"><small>{t('Projects')}</small>
+        <button className="range" aria-pressed={older} onClick={() => showOlder(!older)}>
+          {older && loadingFull ? t('Loading…') : older ? t('All sessions') : t('Last 7 days')}</button></div>
       {roster}
-      {expanded && (fullError || full?.complete === false) && <small>{fullError || t('Incomplete list')}
+      {expanded && (fullError || full?.complete === false) && <small className="hint">{fullError || t('Incomplete list')}
         <button onClick={() => void loadFull(true)}>{t('Retry')}</button></small>}
-      {!filter.trim() && <button className="range" aria-pressed={older} onClick={() => showOlder(!older)}>
-        {older && loadingFull ? t('Loading…') : older ? t('Last 7 days') : t('Show older sessions')}</button>}
-      <div className="server bar"><button title={account.origin} onClick={servers}><Monitor/><span className="truncate">{new URL(account.origin).host}</span></button>
+      <div className="server"><button title={account.origin} onClick={() => navigate('Settings', 'Servers')}><Monitor/><span className="truncate">{name}</span>
+          {!authorized && <i className="needs-input"/>}</button>
         <button title={t('Settings')} aria-current={page === 'Settings' ? 'page' : undefined} onClick={() => navigate('Settings')}><Settings/></button></div>
     </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
     <main>
-      <header className="tabs"><button title={t('Toggle sidebar')} onClick={() => narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed })}><PanelLeft/></button>
-        {currentPage && <span className="crumb truncate">{new URL(account.origin).host}</span>}
+      {(!sidebar || tabs.length > 0) && <header className="tabs">{!sidebar && <button title={t('Toggle sidebar')}
+          onClick={() => narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed })}><PanelLeft/></button>}
         <div className="strip">{tabs.map(key => <div key={key} draggable
           onDragStart={e => e.dataTransfer.setData('application/x-session-tab', key)}
           onDragOver={e => e.preventDefault()} onDrop={e => {
@@ -595,142 +655,70 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
             set({ tabs: moved });
           }} className={'tab' + (!page && key === active ? ' selected' : '') + (selected.includes(key) ? ' marked' : '')}
           onAuxClick={e => { if (e.button === 1) closeTab(key); }}>
-          <button aria-pressed={selected.includes(key)} onClick={e => {
+          <button aria-pressed={selected.includes(key)} title={titles[key]} onClick={e => {
             if (e.ctrlKey || e.metaKey) select(selected.includes(key) ? selected.filter(t => t !== key) : [...selected, key]);
             else if (e.shiftKey && active) {
               const from = tabs.indexOf(active), to = tabs.indexOf(key);
               select(tabs.slice(Math.min(from, to), Math.max(from, to) + 1));
             } else open(key);
-          }}><span className="truncate">{titles[key] || t('Session')}</span></button>
+          }}><span className="truncate">{titles[key] || t('Session')}</span>
+            {(byKey.get(key)?.status ?? 'idle') !== 'idle' && <i className={byKey.get(key)!.status}/>}</button>
           <button title={t('Close session')} onClick={() => closeTab(key, selected.includes(key))}><X/></button></div>)}</div>
         <button onClick={() => modal('Commands')} title={t('Command palette')} aria-label={t('Command palette')}><Command/></button>
-        <button onClick={() => modal('Save layout')} title={t('Save layout')}><LayoutPanelLeft/></button>
-      </header>
-      {!complete && <div role="alert">{t('Some sessions are unavailable.')}<button onClick={() => refresh(true)}>{t('Retry')}</button></div>}
-      {error && <div role="alert">{error}<button onClick={() => refresh(true)}>{t('Retry')}</button><button onClick={servers}>{t('Servers')}</button></div>}
-      {undo && <div className="bar toast">{t('Tab closed')}<button onClick={() => { update(undo); backup(undefined); }}>{t('Undo')}</button>
+      </header>}
+      {!complete && <div className="banner" role="alert">{t('Some sessions are unavailable.')}<button onClick={() => refresh(true)}>{t('Retry')}</button></div>}
+      {error && authorized && (page || !active || state.status === 'Online') && <div className="banner" role="alert">{error}<span className="spacer"/><button onClick={() => refresh(true)}>{t('Retry')}</button>
+        <button title={t('Dismiss')} onClick={() => fail('')}><X/></button></div>}
+      {undo && <div className="toast">{t('Tab closed')}<button onClick={() => { update(undo); backup(undefined); }}>{t('Undo')}</button>
         <button title={t('Dismiss')} onClick={() => backup(undefined)}><X/></button></div>}
-      {page || !active ? <div className="page" key={currentPage}>
-        {page && (!home || active) && <button className="back" onClick={() => visit(undefined)}><ArrowLeft/>{t('Back to workspace')}</button>}
-        {page === 'Notifications' ? <Inbox events={events.filter(e => !clearing.some(c => c.id === e.id && c.revision === e.revision))}
+      <Guard key={currentPage ?? active}>{page || !active ? <div className="page" key={currentPage}>
+        {back && <button className="back" onClick={() => page === 'All servers' ? navigate('Overview') : navigate('Settings', 'General')}>
+          <ArrowLeft/>{t(page === 'All servers' ? 'Overview' : 'Settings')}</button>}
+        {page === 'Settings' ? <Preferences category={category} select={selectCategory} navigate={navigate} host={host} account={account}
+          accounts={accounts} client={authorized ? client : undefined} owner={owner} display={display} change={change} locale={locale} relocate={setLocale}
+          hidden={showHidden} showHidden={hidden} overrides={Object.keys(filters).length} resetOverrides={() => setFilters({})}
+          alerts={alerts} changeAlerts={changeAlerts} names={names} rename={rename} choose={to => { if (to.id !== id) choose(to); }}
+          add={() => servers()} routes={host.routes && manage} forget={forget}
+          layouts={layouts} saveLayout={() => modal('Save layout')} restore={name => { const found = layouts.find(l => l.name === name); if (found) restoreLayout(found); }}
+          drop={name => setLayouts(layouts.filter(l => l.name !== name))} clearHistory={clearHistory} historyEmpty={!cache.current.size && !recent.length}/> :
+        page === 'Keyboard shortcuts' ? <ShortcutHelp desktop={host.desktop}/> :
+        page === 'Transfers' ? <Transfers manager={transfers}/> :
+        page === 'Updates' ? <Updates accounts={accounts} host={host} names={names}/> :
+        page === 'All servers' ? <section className="overview"><header className="page-title"><h2>{t(page)}</h2></header>
+          <AllServers accounts={accounts} host={host} open={go} background={background} ide={ide} scale={scale}/></section> :
+        !authorized ? refused :
+        page === 'Notifications' ? <Inbox events={events.filter(e => !clearing.some(c => c.id === e.id && c.revision === e.revision))}
           refresh={() => refresh(true)} open={chooseEvent} act={markEvent}
           clear={clearing.length ? <button onClick={() => clear([])}>{t('Undo clear')} · {clearing.length}</button> :
-            <button onClick={() => clear(events.filter(e => e.state !== 'active'))} disabled={!events.some(e => e.state !== 'active')}>{t('Clear resolved notifications')}</button>}/> :
-        page === 'Transfers' ? <Transfers manager={transfers}/> :
-        page === 'Updates' ? <Updates accounts={accounts} host={host}/> :
-        page === 'Keyboard shortcuts' ? <ShortcutHelp desktop={host.desktop}/> :
-        page === 'All servers' ? <section className="overview"><header><h2>{t(page)}</h2>
-          <button onClick={() => navigate('Overview')}>{t('This server')}</button></header>
-          <AllServers accounts={accounts} host={host} open={go} background={background} ide={ide} scale={scale}/></section> :
+            events.some(e => e.state !== 'active') && <button onClick={() => clear(events.filter(e => e.state !== 'active'))}>{t('Clear resolved notifications')}</button>}/> :
         page === 'Scheduled sends' ? <Schedules client={client} add={() => modal('Schedule new')}/> :
-        page === 'Settings' ? <Preferences category={category} select={selectCategory} navigate={navigate} sections={{
-          Display: <>
-          <div className="bar"><h3>{t('Display')}</h3>
-            <button onClick={() => { setTheme('system'); setScale(15); density(false); }}>
-              <RotateCcw/>{t('Reset appearance')}</button>
-          </div>
-          <label>{t('Language')}<select value={locale} onChange={e => { changeLanguage(e.target.value); setLocale(e.target.value); }}>
-            <option value="">{t('System')}</option>{Object.entries(languages).map(([id, name]) =>
-              <option key={id} value={id}>{name}</option>)}</select></label>
-          <label>{t('Appearance')}<select value={theme} onChange={e => setTheme(e.target.value)}>
-          <option value="system">{t('System')}</option><option value="light">{t('Light')}</option><option value="dark">{t('Dark')}</option></select></label>
-          <label>{t('Text size')}<span className="scale"><input aria-label={t('Text size')} type="range" min="13" max="22" value={scale} onChange={e => setScale(+e.target.value)}/><small>{scale} px</small></span></label>
-          <label><input type="checkbox" checked={compact} onChange={e => density(e.target.checked)}/>{t('Compact sidebar')}</label>
-          {host.importAppearance && <AppearanceImport current={{ language: locale, theme, scale, compact }}
-            review={host.importAppearance} apply={values => {
-              if (values.theme !== undefined) setTheme(values.theme);
-              if (values.language !== undefined) { changeLanguage(values.language); setLocale(values.language); }
-              if (values.scale !== undefined) setScale(values.scale);
-              if (values.compact !== undefined) density(values.compact);
-            }}/>}
-          <label>{t('Transcript')}<select aria-label={t('Transcript')} value={transcript} onChange={e => {
-            const value = e.target.value;
-            if (value === 'full' || value === 'concise' || value === 'answers') display(value);
-          }}><option value="full">{t('Full detail')}</option><option value="concise">{t('Hide routine tool calls')}</option>
-            <option value="answers">{t('Final answers')}</option></select></label>
-          <h3>{t('Session visibility')}</h3>
-          <label><input type="checkbox" checked={showHidden} onChange={e => hidden(e.target.checked)}/>{t('Include hidden sessions')}</label>
-          <label><input type="checkbox" checked={background} onChange={e => showBackground(e.target.checked)}/>{t('Show background sessions')}</label>
-          <label><input type="checkbox" checked={ide} onChange={e => showIde(e.target.checked)}/>{t('Show IDE sessions')}</label>
-          </>,
-          Notifications: <>
-          <h3>{t('Notifications')}</h3>
-          <label><input type="checkbox" checked={alerts.enabled} onChange={async e => {
-            const enabled = e.target.checked;
-            if (enabled && !host.desktop && (!('Notification' in window) || await Notification.requestPermission() !== 'granted')) {
-              fail(t('Notification permission unavailable.')); return;
-            }
-            setAlerts({ ...alerts, enabled });
-          }}/>{t('Notify while the workspace is in the background')}</label>
-          {alerts.enabled && (['sound', 'preview', 'requestsOnly'] as const).map(key =>
-            <label key={key}><input type="checkbox" checked={alerts[key]} onChange={() => setAlerts({ ...alerts, [key]: !alerts[key] })}/>
-              {t({ sound: 'Sound', preview: 'Include message previews', requestsOnly: 'Only when action is required' }[key])}</label>)}
-          <button className="outline" disabled={!alerts.enabled} onClick={() =>
-            host.notify({ id, tag: 'test', title: 'cosyncing', body: t('Test notification'), silent: !alerts.sound },
-              () => { if (!closing.current) navigate('Notifications'); })}>
-            <Bell/>{t('Send test notification')}</button>
-          </>,
-          Voice: <VoiceSettings key={locale} check={host.speechAvailable}/>,
-          'Managed agents': <RuntimeSettings client={client}/>,
-          Servers: <>
-            <h3>{t('Servers')}</h3>
-            <div className="bar"><span className="truncate">{account.origin}</span>
-              <button className="outline" onClick={servers}>{t('Manage servers')}</button></div>
-            <Devices client={client} origin={account.origin}/>
-            <details><summary>{t('Server health')}</summary>
-              <Resource query={() => client.request('health', null)}>{data => <pre>{JSON.stringify(data, null, 2)}</pre>}</Resource>
-            </details>
-          </>,
-          General: <>
-            <h3>{t('Saved layouts')}</h3>
-            {layouts.map(l => <div key={l.name} className="bar">
-              <button className="truncate" onClick={() => restoreLayout(l)}><LayoutPanelLeft/><span className="truncate">{l.name}</span></button>
-              <button title={t('Delete layout')} onClick={() => {
-                if (confirm(t('Delete this saved layout?'))) setLayouts(layouts.filter(item => item.name !== l.name));
-              }}><Trash2/></button>
-            </div>)}
-            <button className="outline" onClick={() => modal('Save layout')}><Plus/>{t('Save layout')}</button>
-            <h3>{t('Storage')}</h3>
-            <button className="outline" disabled={!cache.current.size && !recent.length} onClick={clearHistory}>
-              {t('Clear local search history')}</button>
-            <small>{t('Clear the search index and recent file shortcuts in this window. Keeps drafts and conversations.')}</small>
-          </>,
-        }}/> :
-        page === 'Usage' ? <Usage account={account} accounts={accounts} host={host}/> :
         <Overview client={client} sessions={sessions} events={events} complete={complete}
-          hidden={showHidden} background={background} ide={ide} open={open} all={() => navigate('All servers')}
-          create={() => launch()} usage={() => navigate('Usage')}
+          hidden={showHidden} background={background} ide={ide} open={open} all={accounts.length > 1 ? () => navigate('All servers') : undefined}
+          usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Agents')}
           read={event => { chooseEvent(event); markEvent(event, false); }}/>}
-      </div> : <div className="body">
+      </div> : !authorized ? refused : <div className="body">
         <section className="chat"><header className="toolbar">
-          <button className="session-heading truncate" title={t('Session status')} aria-pressed={side === 'Status'} onClick={() => panel('Status')}>
-            <strong className="truncate">{session?.title || t('Opening session…')}</strong>
-            <small className="truncate">{session?.tool} · {t(state.status === 'Online' ? status : state.status)} · {new URL(account.origin).host} · {session && project(session)}</small>
+          <button className="session-heading" title={t('Session status')} aria-pressed={side === 'Status'} onClick={() => panel('Status')}>
+            <strong className="truncate">{session?.title || t(state.status === 'Failed' ? 'Session' : 'Opening session…')}</strong>
+            <small className="truncate">{[session && project(session), session?.tool].filter(Boolean).join(' / ')}</small>
           </button>
-          <div className="spacer"/>
-          {state.session?.joinExisting && <button onClick={() => conversation.open({ mode: 'resume', reason: 'join-existing',
-            owner: state.session?.joinExisting?.ownerRevision })}>{t('Join')}</button>}
-          {state.session?.restoreDrive && <button onClick={() => conversation.open({ mode: 'resume', reason: 'app-restore' })}>{t('Drive')}</button>}
-          {state.compatible && !actionsAllowed && session?.control?.drive &&
-            (session.control.drive.takeoverAvailable ?? session.control.drive.supported) &&
-            <button onClick={() => { if (confirm(t('Take over control of this session?'))) conversation.open({
-              mode: session.control?.drive.takeoverMode === 'live' ? 'live' : 'resume', reason: 'takeover' }); }}>{t('Take over')}</button>}
-          {state.status === 'Offline' && <button onClick={() => conversation.open()}>{t('Reconnect')}</button>}
+          <small className={'control' + (state.status === 'Online' ? '' : ' waiting')}>{session?.status && session.status !== 'idle' && <i className={session.status}/>}{control}</small>
+          {(state.status === 'Offline' || state.status === 'Ended') && <button onClick={() => conversation.open()}>{t('Reconnect')}</button>}
           <button title={t('Find in session')} onClick={() => modal('Find')}><Search/></button>
           <button title={t('Review changes')} aria-pressed={side === 'Changes'} onClick={() => panel('Changes')}><GitCompare/></button>
           <button title={t('Browse files')} aria-pressed={side === 'Files'} onClick={() => panel('Files')}><FilesIcon/></button>
-          <button title={t('Terminal output')} aria-pressed={side === 'Terminal'} onClick={() => panel('Terminal')}><Terminal/></button>
-          {host.detach && !detached && <button title={t('Open in separate window')} onClick={() => {
-            void host.detach!(id, conversation.ref).then(() => closeTab(active), e => fail(errorText(e)));
-          }}><SquareArrowOutUpRight/></button>}
+          {(side === 'Terminal' || state.rows.some(r => r.message.type === 'terminal-output')) &&
+            <button title={t('Terminal output')} aria-pressed={side === 'Terminal'} onClick={() => panel('Terminal')}><Terminal/></button>}
           <button title={t('More actions')} onClick={() => modal('Commands')}><MoreHorizontal/></button>
         </header>
-        {state.feedback && <div role="status">{state.feedback}</div>}
+        {state.feedback && state.status !== 'Failed' && <div className="banner" role="status">{state.feedback}<span className="spacer"/>
+          <button title={t('Dismiss')} onClick={() => conversation.dismiss()}><X/></button></div>}
         <Playback/>
-        <Transcript key={active} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote}
-          mode={filters[active] ?? transcript}/>
-        {authorized && !state.occupied && (state.attached || state.status !== 'Connecting') &&
-          <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation} client={client} quoted={quoted}/>}
+        <LiveBand key={'live' + active} account={id} state={state} conversation={conversation}/>
+        <Transcript key={active} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote} mode={shows}/>
+        {!state.occupied && (state.attached || state.status === 'Offline') &&
+          <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation}
+            client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
         </section>
         {side && <><Splitter value={layout.width} set={width => set({ width })}/>
           <Panel title={t(side)} close={() => set({ side: undefined })}>
@@ -739,22 +727,22 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
                 opened={path => { inspect(path); remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20)); }}/> :
               side === 'Changes' ? <Changes key={active} client={client} target={conversation.ref} rows={state.rows} jump={key => locate({ key })}/> :
               side === 'Terminal' ? <TerminalOutput rows={state.rows}/> :
-              <><p>{status} · {state.status}</p><p>{session?.cwd}</p>
-                <p>{[session?.currentModel?.label || session?.model, session?.currentModel?.reasoningEffort,
-                  session?.currentServiceTier, session?.currentAgent, session?.currentMode].filter(Boolean).join(' · ')}</p>
-                <p>{[session?.launchSurface, session?.attachMode, session?.status].filter(Boolean).join(' · ')}</p>
-                {state.rows.slice().reverse().flatMap(({ message }) =>
-                  message.type === 'token-count' ? [message] :
-                    message.type === 'run-summary' && message.tokens ? [message.tokens] : []
-                ).slice(0, 1).map(usage => <section key="latest"><h3>{t('Latest token report')}</h3>
-                  {(['input', 'output', 'cacheRead', 'cacheWrite', 'cost'] as const).map(field =>
-                    usage[field] !== undefined && <div className="bar" key={field}>
-                      <span>{t({ input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write',
-                        cost: 'Estimated cost' }[field])}</span><b>{field === 'cost'
-                          ? usage[field].toLocaleString(document.documentElement.lang, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
-                          : <Count session value={usage[field]}/>}</b></div>)}
+              <><dl className="facts">{([[t('Status'), control], [t('Project directory'), session?.cwd],
+                  [t('Agent'), [session?.tool, session?.currentAgent].filter(Boolean).join(' · ')],
+                  [t('Model'), [session?.currentModel?.label || session?.currentModel?.modelID || session?.model, session?.currentModel?.reasoningEffort, session?.currentServiceTier].filter(Boolean).join(' · ')],
+                  [t('Permission mode'), session?.currentMode], [t('Server'), name]] as const).map(([label, value]) =>
+                    value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+                {state.context && <div><dt>{tr('sessionDetailTelemetryContextUsed')}</dt><dd><Count session value={state.context.used}/>{state.context.max && <> / <Count session value={state.context.max}/></>}</dd></div>}</dl>
+                {[state.usage ?? state.rows.findLast(({ message: m }) => m.type === 'run-summary' && m.tokens)?.message].map(m =>
+                  m?.type === 'token-count' ? m : m?.type === 'run-summary' ? m.tokens : undefined).map(usage => usage && <section key="latest"><h3>{t('Latest token report')}</h3>
+                  <dl className="facts">{(['input', 'output', 'cacheRead', 'cacheWrite', 'cost'] as const).map(field =>
+                    usage[field] !== undefined && <div key={field}>
+                      <dt>{t({ input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write',
+                        cost: 'Estimated cost' }[field])}</dt><dd>{field === 'cost'
+                          ? usage[field]!.toLocaleString(document.documentElement.lang, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
+                          : <Count session value={usage[field]!}/>}</dd></div>)}</dl>
                 </section>)}
-                <label>{t('Transcript')}<select aria-label={t('Transcript')} value={filters[active] ?? ''} onChange={e => {
+                <label className="setting"><span className="setting-copy">{t('Transcript')}</span><select aria-label={t('Transcript')} value={filters[active] ?? ''} onChange={e => {
                   const next = { ...filters };
                   const value = e.target.value;
                   if (value === 'full' || value === 'answers' || value === 'concise') next[active] = value;
@@ -770,10 +758,11 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
                   enabled={!!actionsAllowed} opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
                 {session?.terminalSyncHint && <pre>{session.terminalSyncHint.command}</pre>}
                 {actionsAllowed && session?.control?.drive.state === 'driving' && session.control.drive.handoffAvailable !== false &&
-                  <button onClick={() => conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e)))}>{t('Hand back to terminal')}</button>}</>}
+                  <button className="outline" onClick={() => conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e)))}>{t('Hand back to terminal')}</button>}</>}
           </Panel></>}
-      </div>}
+      </div>}</Guard>
     </main>
+    {routing && host.routes && <Addresses account={routing} edit={host.routes} back={() => manage(undefined)} close={() => manage(undefined)}/>}
     {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={t(pop)}
       changed={query => setSearching(!!query.trim())} pending={searching && loadingFull}
       actions={pop === 'Commands' ? commands : quick} close={() => { setSearching(false); modal(undefined); }}/>}

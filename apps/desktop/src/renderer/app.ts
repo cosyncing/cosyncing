@@ -11,6 +11,7 @@ mount({
   routes: api.routes,
   importAppearance: api.importAppearance, dictate: api.dictate,
   speechAvailable: api.speechAvailable,
+  keepRunning: api.keepRunning, canRemember: api.canRemember,
   desktop: true, list: api.list, add: api.add, remove: api.remove, detach: api.detach, placement: api.placement, notify: api.notify,
   client: id => ({
     request: ((operation, input) => api.request(id, operation, input)) as Api,

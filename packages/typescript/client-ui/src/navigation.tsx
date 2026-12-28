@@ -3,7 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import type { Roster } from '@cosyncing/broker-client';
 import type { SessionInfo } from '@cosyncing/protocol';
 import { errorText, project, sessionKey, type Account, type Host } from '@cosyncing/client-core';
-import { t } from './i18n';
+import { t, tr } from './i18n';
 import { AgentMark, sessionVisible, VirtualRows } from './session-list';
 
 type OpenResult = (target: { account: Account; key: string; title: string }) => void;
@@ -103,7 +103,7 @@ export function ShortcutHelp({ desktop }: { desktop: boolean }) {
       ['Select all', 'Ctrl A'], ['Invert selection', 'Ctrl I'], ['Cancel selection', 'Delete'], ['Clear search or selection', 'Esc'],
     ]],
   ] as const;
-  return <><h2>{t('Keyboard shortcuts')}</h2><p>{t('Use ⌘ on macOS. Single-key navigation pauses while typing.')}</p>
+  return <><h2>{tr('keyboardShortcutsTitle')}</h2><p>{t('Use ⌘ on macOS. Single-key navigation pauses while typing.')}</p>
     {groups.map(([group, entries]) => <section key={group}><h3>{t(group)}</h3>
       {entries.map(([label, keys]) => <div className="binding bar" key={label}><span>{t(label)}</span><kbd>{keys}</kbd></div>)}
     </section>)}</>;

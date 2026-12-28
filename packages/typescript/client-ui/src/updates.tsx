@@ -1,11 +1,18 @@
-import { formatMessage, t } from './i18n';
-import { useState } from 'react';
+import { formatMessage, msg, t, tr } from './i18n';
+import { useEffect, useState } from 'react';
 import { isUpdateJobTerminal, type UpdateAcknowledgement, type UpdateCheckResponse, type UpdateInventory,
   type UpdateJob, type UpdatePlan } from '@cosyncing/protocol';
 import { type Account, type Host, errorText, newId } from '@cosyncing/client-core';
 import { Resource, load, save } from './common';
+import { serverName, type Names } from './servers';
 
-function ServerUpdates({ account, host }: { account: Account; host: Host }) {
+const phases: Record<UpdateJob['phase'], string> = {
+  accepted: msg('updatesPreparing'), preparing: msg('updatesPreparing'), ready: msg('updatesReady'), applying: msg('updatesApplying'),
+  verifying: msg('updatesVerifying'), succeeded: msg('updatesSucceeded'), failed: msg('updatesFailed'), rolled_back: msg('updatesRolledBack'),
+  needs_attention: msg('updatesNeedsAttention'), cancelled: msg('sessionTurnStatusCancelled'),
+};
+
+function ServerUpdates({ account, host, name: hostName }: { account: Account; host: Host; name: string }) {
   const local = account.id + ':prepared';
   const [inventory, show] = useState<UpdateInventory>();
   const [check, checked] = useState<UpdateCheckResponse>();
@@ -17,12 +24,15 @@ function ServerUpdates({ account, host }: { account: Account; host: Host }) {
   const [history, expand] = useState(false);
   const broker = inventory?.components.find(c => c.component === 'broker');
   const release = check?.components.find(c => c.component === 'broker')?.available;
-  const hostName = new URL(account.origin).host;
   const changed = t('The server or its update plan changed. Check for updates again.');
   async function run(action: () => Promise<void>) {
     if (pending) return;
     busy(true); fail('');
-    try { await action(); } catch (e) { fail(errorText(e)); } finally { busy(false); }
+    try { await action(); } catch (e) {
+      const reason = errorText(e);
+      // Servers from before in-app updates do not have the route at all.
+      fail(/\(404\)|^not found/i.test(reason) ? tr('updatesLegacy') : reason);
+    } finally { busy(false); }
   }
   async function refresh() {
     review(undefined); checked(undefined); show(undefined); setJob(undefined); acknowledge([]);
@@ -78,21 +88,22 @@ function ServerUpdates({ account, host }: { account: Account; host: Host }) {
         result.job.releaseId !== job.releaseId || result.job.sequence < job.sequence) throw Error(changed);
     setJob(result.job);
   }
-  return <section><h3>{account.origin}</h3>
-    <div className="bar"><button disabled={pending} onClick={() => run(refresh)}>{t('Check for updates')}</button>
-      <button onClick={() => expand(!history)}>{t('Update history')}</button></div>
+  useEffect(() => { void run(refresh); }, []);
+  const state = job ? tr(phases[job.phase]) : check?.status === 'update-available' ? tr('updatesAvailableBadge') + ' · ' + (release?.version ?? '') :
+    check?.status === 'current' ? tr('updatesCurrent') : check ? tr('updatesCheckFailed') : '';
+  return <section><h3>{hostName}</h3>
+    {broker && <p className="hint">{tr('settingsBrokerVersionTitle', { version: broker.running.version ?? tr('settingsBrokerVersionUnknown') })}{state && ' · ' + state}</p>}
+    {pending && !broker && <p className="hint" role="status">{t('Waiting for')} {hostName}…</p>}
     {history && <Resource query={() => host.client(account.id).request('updateHistory', null)}>{({ history }) =>
-      history.length ? history.map(h => <p key={h.jobId}>{h.releaseId} · {h.result} · {new Date(h.finishedAt).toLocaleString()}</p>) :
+      history.length ? history.map(h => <p className="hint" key={h.jobId}>{h.releaseId} · {h.result} · {new Date(h.finishedAt).toLocaleString(document.documentElement.lang)}</p>) :
         <p>{t('No past updates.')}</p>}</Resource>}
     {error && <p role="alert">{error}</p>}
-    {pending && <p role="status">{t('Waiting for')} {hostName}…</p>}
     {broker && inventory && <>
-      <p>{t('Running')} {broker.running.version ?? 'unknown'} · {broker.platform} · {broker.ownership}</p>
-      <p>{inventory.busy.activeTurns} {t('active turns')} · {inventory.busy.pendingApprovals} {t('pending decisions')}</p>
-      {broker.blockers.map((b, i) => <p key={i}>{b.detail} {b.guidance}</p>)}
-      {check && <p>{check.status} {release?.version} · {check.detailCode}</p>}
+      {(inventory.busy.activeTurns > 0 || inventory.busy.pendingApprovals > 0) &&
+        <p className="hint">{inventory.busy.activeTurns} {t('active turns')} · {inventory.busy.pendingApprovals} {t('pending decisions')}</p>}
+      {broker.blockers.map((b, i) => <p className="hint" key={i}>{b.detail} {b.guidance}</p>)}
       {!job && broker.canPlan && check?.status === 'update-available' && release?.releaseId && release.version &&
-        <button disabled={pending} onClick={() => run(async () => { acknowledge([]); review(await requestPlan([])); })}>{t('Review broker update')}</button>}
+        <button className="primary" disabled={pending} onClick={() => run(async () => { acknowledge([]); review(await requestPlan([])); })}>{t('Review broker update')}</button>}
       {plan && <section><strong>{broker.running.version} → {release?.version}</strong>
         <p>{plan.compatibility?.final.reason}</p>
         {plan.blockers.map((b, i) => <p key={i}>{b.detail} {b.guidance}</p>)}
@@ -101,16 +112,19 @@ function ServerUpdates({ account, host }: { account: Account; host: Host }) {
           {t('I understand')} · {item.replaceAll('-', ' ')}</label>)}
         <button disabled={pending || !!plan.blockers.length || !plan.requiredAcknowledgements.every(a => accepted.includes(a))}
           onClick={() => run(prepare)}>{t('Prepare update')}</button></section>}
-      {job && <section><p>{job.releaseId} · {job.phase} · {job.events.at(-1)?.detailCode}</p>
+      {job && <section><p>{job.releaseId}</p>
         <div className="bar"><button disabled={pending} onClick={() => run(() => operate('status'))}>{t('Refresh status')}</button>
           {broker.canCancel && !isUpdateJobTerminal(job.phase) &&
             <button disabled={pending} onClick={() => run(() => operate('cancel'))}>{t('Cancel update')}</button>}
           {broker.canApply && job.phase === 'ready' && prepared.job === job.jobId && prepared.key &&
             <button disabled={pending} onClick={() => run(() => operate('apply'))}>{t('Apply broker update')}</button>}</div></section>}
     </>}
+    <div className="setting-actions"><button className="outline" disabled={pending} onClick={() => run(refresh)}>{t('Check for updates')}</button>
+      <button onClick={() => expand(!history)}>{t('Update history')}</button></div>
   </section>;
 }
-export function Updates({ host, accounts }: { host: Host; accounts: Account[] }) {
-  return <><h2>{t('Updates')}</h2><p>{t('This source preview has no application updater. Each server manages its own installation.')}</p>
-    {accounts.map(account => <ServerUpdates host={host} account={account} key={account.id}/>)}</>;
+export function Updates({ host, accounts, names }: { host: Host; accounts: Account[]; names: Names }) {
+  return <><h2>{t('Updates')}</h2>
+    {host.desktop && <p className="hint">{t('This preview app does not update itself yet. Servers are updated here.')}</p>}
+    {accounts.map(account => <ServerUpdates host={host} account={account} name={serverName(account, names)} key={account.id}/>)}</>;
 }

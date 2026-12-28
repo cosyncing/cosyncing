@@ -1,48 +1,43 @@
-import { formatMessage, t } from './i18n';
+import { formatMessage, t, tr } from './i18n';
+import { Copy, Group } from './fields';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
-import { ArrowUpRight, Bell, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
+import { Bell, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
 import type { AttentionEventView, SessionInfo, ScheduleCreate, ScheduleRecord, ScheduleRetryPolicy, ModelOption } from '@cosyncing/protocol';
 import type { Client, Profile, Agent } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host, type Row, words } from '@cosyncing/client-core';
 import { Dialog, Resource } from './common';
-import { Addresses } from './routes';
 
-export function Servers({ host, accounts, active, choose, forget, close }: {
-  host: Host; accounts: Account[]; active?: string; choose: (account: Account) => void; forget: (id: string) => void; close: () => void;
+export function Servers({ host, renew, choose, close }: {
+  host: Host; renew?: Account; choose: (account: Account) => void; close?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
   const [pairing, pair] = useState(false);
-  const [routing, manage] = useState<Account>();
-  if (routing && host.routes) return <Addresses account={routing} edit={host.routes} back={() => manage(undefined)} close={close}/>;
+  const [kept, keep] = useState(true);
+  useEffect(() => { void host.canRemember?.().then(able => { if (!able) keep(false); }, () => keep(false)); }, [host]);
   async function add(form: FormData) {
     setBusy(true);
     fail('');
     try {
-      const input: Profile = { origin: String(form.get('origin')).trim(), token: String(form.get('token') || '').trim(),
+      const input: Profile = { origin: renew?.origin ?? String(form.get('origin')).trim(), token: String(form.get('token') || '').trim(),
         offer: String(form.get('offer') || '').trim(), peer: form.has('peer') };
-      choose(await host.add(input, form.has('remember')));
+      choose(await host.add(input, form.has('remember'), renew?.id));
     } catch (e) { fail(errorText(e)); }
     finally { setBusy(false); }
   }
-  return <Dialog title={t('Servers')} close={close}>
-    {!accounts.length && <div className="welcome"><img src="./cosyncing-lockup-horizontal.svg" alt="cosyncing"/>
-      <img src="./cosyncing-lockup-horizontal-reverse.svg" alt="cosyncing"/></div>}
-    {accounts.map(account => <div className="bar" key={account.id}>
-      <button onClick={() => choose(account)}>{account.id === active ? '● ' : ''}{account.origin}</button>
-      {host.routes && <button onClick={() => manage(account)}>{t('Connection routes')}</button>}
-      <button title={t('Forget server')} onClick={() => { if (confirm(t('Remove this server and its local drafts?'))) forget(account.id); }}><X/></button>
-    </div>)}
-    <form className="form" onSubmit={e => { e.preventDefault(); void add(new FormData(e.currentTarget)); }}>
-      <label>{t('Server address')}<input type="url" required name="origin" defaultValue={host.desktop ? 'http://127.0.0.1:7734' : location.origin}/></label>
-      {host.desktop && <label><input type="checkbox" checked={pairing} onChange={e => pair(e.target.checked)}/>{t('Use a one-time pairing link')}</label>}
-      {pairing ? <label>{t('Pairing link')}<input name="offer" type="password" autoComplete="off" placeholder="cosyncing://pair…" required/></label> : <>
-        <label>{t('Access token')}<input type="password" autoComplete="off" name="token" placeholder={t('If required')}/></label>
-        <label><input type="checkbox" name="peer"/>{t('Paired device credential')}</label></>}
-      {host.desktop && <label><input type="checkbox" name="remember"/>{t('Remember on this computer')}</label>}
-      {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{busy ? t('Connecting…') : t('Connect')}</button>
-    </form>
-  </Dialog>;
+  const form = <form className="form" onSubmit={e => { e.preventDefault(); void add(new FormData(e.currentTarget)); }}>
+    <label>{t('Server address')}<input type="url" required name="origin" readOnly={!!renew}
+      defaultValue={renew?.origin ?? (host.desktop ? 'http://127.0.0.1:7734' : location.origin)}/></label>
+    {host.desktop && <label className="check"><input type="checkbox" checked={pairing} onChange={e => pair(e.target.checked)}/>{t('Use a one-time pairing link')}</label>}
+    {pairing ? <label>{t('Pairing link')}<input name="offer" type="password" autoComplete="off" placeholder="cosyncing://pair…" required/></label> : <>
+      <label>{t('Access token')}<input type="password" autoComplete="off" name="token" placeholder={t('If required')}/></label>
+      <label className="check"><input type="checkbox" name="peer"/>{t('Paired device credential')}</label></>}
+    {host.desktop && <label className="check"><input type="checkbox" name="remember" checked={kept} onChange={e => keep(e.target.checked)}/>{t('Remember on this computer')}</label>}
+    {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{busy ? t('Connecting…') : t('Connect')}</button>
+  </form>;
+  if (!close) return <main className="welcome"><img src="./cosyncing-lockup-horizontal.svg" alt="cosyncing"/>
+    <img src="./cosyncing-lockup-horizontal-reverse.svg" alt="cosyncing"/><h1>{t('Connect to a server')}</h1>{form}</main>;
+  return <Dialog title={renew ? t('Sign in again') : tr('serversAddTitle')} close={close}>{form}</Dialog>;
 }
 export type Action = { label: string; hint?: string; disabled?: string; run: () => void; icon?: ReactNode };
 export function Devices({ client, origin }: { client: Client; origin: string }) {
@@ -54,24 +49,24 @@ export function Devices({ client, origin }: { client: Client; origin: string }) 
     const timer = setTimeout(() => show(undefined), Math.max(0, Date.parse(offer.expiresAt) - Date.now()));
     return () => clearTimeout(timer);
   }, [offer]);
-  return <section><h3>{t('Paired devices')}</h3>
+  return <Group title={t('Paired devices')}>
     <Resource query={() => client.request('peers', null)}>{({ peers }, refresh) => <>
-      {peers.map(p => <div key={p.peerId} className="bar"><span className="truncate">{p.label || p.peerId}</span>
-        <small>{p.roles.join(', ')}</small><button onClick={() => {
+      {peers.map(p => <div key={p.peerId} className="setting"><Copy title={p.label || p.peerId}
+        hint={p.roles.join(', ') + ' · ' + new Date(p.acceptedAt).toLocaleDateString(document.documentElement.lang)}/><button className="danger" onClick={() => {
           if (!confirm(formatMessage('Revoke access for {device}?', { device: p.label || p.peerId }))) return;
           void client.request('revoke', p.peerId).then(refresh, e => fail(errorText(e)));
         }}>{t('Revoke')}</button></div>)}
-      <form className="bar" onSubmit={e => {
+      <form className="setting" onSubmit={e => {
         e.preventDefault(); fail(''); pending(true);
         const clientLabel = String(new FormData(e.currentTarget).get('name'));
         void client.request('offer', { clientLabel, brokerUrl: origin }).then(show, e => fail(errorText(e))).finally(() => pending(false));
       }}><input name="name" aria-label={t('Device name')} required placeholder={t('Device name')}/>
-        <button disabled={busy}>{t('Create pairing link')}</button></form>
-      {offer && <><p>{t('Share only with the intended device. Expires')} {new Date(offer.expiresAt).toLocaleTimeString()}.</p>
+        <button className="outline" disabled={busy}>{t('Create pairing link')}</button></form>
+      {offer && <div className="setting-form"><p className="hint">{t('Share only with the intended device. Expires')} {new Date(offer.expiresAt).toLocaleTimeString()}.</p>
         <input aria-label={t('One-time pairing link')} value={offer.qr} readOnly type="password"/>
         <button onClick={() => navigator.clipboard.writeText(offer.qr).catch(e => fail(errorText(e)))}>{t('Copy link')}</button>
-        <button onClick={() => { show(undefined); refresh(); }}>{t('Done')}</button></>}
-    </>}</Resource>{error && <p role="alert">{error}</p>}</section>;
+        <button onClick={() => { show(undefined); refresh(); }}>{t('Done')}</button></div>}
+    </>}</Resource>{error && <p role="alert">{error}</p>}</Group>;
 }
 export function Palette({ actions, close, title, find, changed, pending }: {
   pending?: boolean;
@@ -160,21 +155,29 @@ export function SearchHistory({ entries, go, close, more, clear }: {
     {more?.cursor && <button disabled={more.pending} onClick={more.load}>{more.pending ? t('Searching…') : t('Search older messages')}</button>}
   </Dialog>;
 }
+const when = (time?: number) => {
+  if (!time) return null;
+  const date = new Date(time);
+  const locale = document.documentElement.lang;
+  return <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>{date.toLocaleString(locale,
+    date.toDateString() === new Date().toDateString() ? { hour: 'numeric', minute: '2-digit' } : { day: 'numeric', month: 'short' })}</time>;
+};
 export function Inbox({ events, open, act, refresh, clear }: { events: AttentionEventView[]; clear: ReactNode;
   open(event: AttentionEventView): void; act(event: AttentionEventView, dismiss: boolean): void; refresh(): void }) {
   const [unread, filter] = useState(false);
   const visible = unread ? events.filter(e => !e.readAt) : events;
   return <section><header className="page-title"><h2>{t('Notifications')}</h2>
     {clear}<button onClick={refresh} title={t('Refresh')}><RefreshCw/></button></header>
-    <div className="queues">{[false, true].map(value =>
+    <div className="segments">{[false, true].map(value =>
       <button key={String(value)} aria-pressed={unread === value} onClick={() => filter(value)}>
-        {t(value ? 'Unread' : 'All')}<b>{value ? events.filter(e => !e.readAt).length : events.length}</b>
+        {t(value ? 'Unread' : 'All')}<small>{value ? events.filter(e => !e.readAt).length : events.length}</small>
       </button>)}</div>
     {!visible.length && <div className="empty"><Bell/>{t('No notifications')}</div>}
-    {visible.map(event => <div className="notice" key={event.id}>
-      <button onClick={() => { open(event); act(event, false); }}>
-        <i className={event.readAt ? 'idle' : 'working'}/>
-        <span>{event.title}<small>{event.sessionTitle || event.summary}</small></span><ArrowUpRight/></button>
+    {visible.map(event => <div className={'notice' + (event.readAt ? '' : ' fresh')} key={event.id}>
+      <button className="queue-row" onClick={() => { open(event); act(event, false); }}>
+        <i className={event.readAt ? '' : event.severity === 'action-required' ? 'needs-input' : 'unread'}/>
+        <strong className="truncate">{event.sessionTitle || event.title}</strong>
+        <small className="truncate">{event.sessionTitle ? event.title : event.summary}</small>{when(event.updatedAt)}</button>
       <button title={t('Dismiss')} onClick={() => act(event, true)}><X/></button>
     </div>)}</section>;
 }

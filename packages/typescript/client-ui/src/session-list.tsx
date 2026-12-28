@@ -1,9 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Bot, ChevronDown, ChevronRight, Folder, Plus } from 'lucide-react';
+import { Bot, Folder, FolderOpen, Plus } from 'lucide-react';
 import type { SessionInfo } from '@cosyncing/protocol';
 import { project, sessionKey } from '@cosyncing/client-core';
 import { Busy } from './common';
+import type { Density } from './preferences';
 import { formatMessage, t } from './i18n';
 
 declare const WORKSPACE_MARKS: string[];
@@ -34,7 +35,7 @@ export function RosterFilters({ sessions, value, change }: {
   </section>;
 }
 
-type Item = { key: string; folder: string; directory?: string; label: string; expanded: boolean } | { key: string; session: SessionInfo };
+type Item = { key: string; folder: string; directory?: string; label: string; expanded: boolean; count: number; status?: string } | { key: string; session: SessionInfo };
 const itemKey = (item: Item) => item.key;
 
 export type Visibility = { hidden: boolean; background: boolean; ide: boolean };
@@ -88,26 +89,29 @@ export function VirtualRows<T>({ className, label, rows, rowKey, estimate, scale
   </div>;
 }
 
-export function SessionList({ groups, filter, folded, fold, selected, open, create, compact, scale, loading }: {
+export function SessionList({ groups, filter, folded, fold, selected, open, create, density, scale, loading, empty }: {
   groups: Map<string, SessionInfo[]>; filter: string; folded: string[]; fold(keys: string[]): void;
-  selected?: string; open(key: string): void; create(path: string): void; compact: boolean; scale: number; loading: boolean;
+  selected?: string; open(key: string): void; create(path: string): void; density: Density; scale: number; loading: boolean; empty: string;
 }) {
+  // One line per folder says how much is under it and whether any of it runs.
   const rows = useMemo(() => {
     const items: Item[] = [];
     const collapsed = new Set(folded);
     for (const [folder, group] of groups) {
       const expanded = !!filter || !collapsed.has(folder);
-      items.push({ key: 'folder:' + folder, folder, directory: group[0]!.cwd, label: project(group[0]!), expanded });
+      items.push({ key: 'folder:' + folder, folder, directory: group[0]!.cwd, label: project(group[0]!), expanded, count: group.length,
+        status: group.some(s => s.status === 'needs-input') ? 'needs-input' : group.some(s => s.status === 'working') ? 'working' : undefined });
       if (expanded) for (const session of group) items.push({ key: sessionKey(session), session });
     }
     return items;
   }, [groups, folded, filter]);
-  if (!rows.length) return <div className="roster">{loading ? <Busy/> : <p>{t('No matching sessions')}</p>}</div>;
+  if (!rows.length) return <div className="roster">{loading ? <Busy/> : <p className="hint">{empty}</p>}</div>;
   return <VirtualRows className="roster" label={t('Projects')} rows={rows} rowKey={itemKey}
-    estimate={compact ? 27 : 35} scale={scale} filter={filter}>{row =>
+    estimate={{ compact: 28, comfortable: 34, spacious: 42 }[density]} scale={scale} filter={filter}>{row =>
     'folder' in row ? <><button className="folder" title={row.folder} aria-expanded={row.expanded}
       onClick={() => fold(folded.includes(row.folder) ? folded.filter(n => n !== row.folder) : [...folded, row.folder])}>
-      {row.expanded ? <ChevronDown/> : <ChevronRight/>}<Folder/><strong>{row.label}</strong></button>
+      {row.expanded ? <FolderOpen/> : <Folder/>}<strong>{row.label}</strong>
+      {!row.expanded && <>{row.status && <i className={row.status}/>}<small>{row.count}</small></>}</button>
       {row.directory && <button className="folder-add" title={formatMessage('New session in {project}', { project: row.label })}
         onClick={() => create(row.directory!)}><Plus/></button>}</> :
       <button className={'session' + (selected === row.key ? ' selected' : '')} title={row.session.title} aria-current={selected === row.key || undefined}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Braces, ChevronRight, CircleAlert, FilePenLine, FileText, Globe, Layers, MessageSquare, Search, Terminal } from 'lucide-react';
+import { Braces, ChevronRight, CircleAlert, FilePenLine, FileText, Globe, Layers, MessageSquare, Search, Terminal, type LucideIcon } from 'lucide-react';
 import { type Row, words } from '@cosyncing/client-core';
 import { formatMessage, t } from './i18n';
 import { elapsed } from './counts';
@@ -72,6 +72,14 @@ export function toolRows(rows: Row[], full: boolean, target?: string): DisplayRo
   return visible;
 }
 
+type Heading = { Icon: LucideIcon; title: string; detail?: string; path?: string };
+// Name the file first. Its folder follows quietly, and the row's tooltip and
+// opened body keep the whole path.
+function place(path: string, title: (name: string) => string) {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  const name = parts.pop() ?? path;
+  return { title: title(name), detail: parts.length ? (parts.length > 2 ? '…/' : '') + parts.slice(-2).join('/') : undefined, path };
+}
 function heading(action: Action) {
   const { call, result } = action;
   const semantic = result?.semantic ?? call?.semantic;
@@ -87,7 +95,7 @@ function heading(action: Action) {
     return { Icon: Terminal, title: description || short || hint || name, detail: description ? short : undefined };
   }
   if (semantic?.kind === 'file-read')
-    return { Icon: FileText, title: formatMessage('Read {name}', { name: semantic.path }) };
+    return { Icon: FileText, ...place(semantic.path, name => formatMessage('Read {name}', { name })) };
   if (semantic?.kind === 'search')
     return { Icon: Search, title: semantic.query ? formatMessage('Search for "{query}"', { query: semantic.query }) : t('Search files'), detail: semantic.scope };
   if (semantic?.kind === 'web')
@@ -100,9 +108,8 @@ function heading(action: Action) {
     const verb = !completed ? 'Edit {name}' : ({
       create: 'Created {name}', delete: 'Deleted {name}', rename: 'Renamed {name}', edit: 'Edited {name}',
     })[files?.[0]?.operation ?? 'edit'];
-    return { Icon: FilePenLine, title: completed && files && files.length > 1 ?
-      formatMessage('Changed {count} files', { count: files.length }) :
-      path ? formatMessage(verb, { name: path }) : hint || t('Changes') };
+    if (completed && files && files.length > 1) return { Icon: FilePenLine, title: formatMessage('Changed {count} files', { count: files.length }) };
+    return { Icon: FilePenLine, ...(path ? place(path, name => formatMessage(verb, { name })) : { title: hint || t('Changes') }) };
   }
   if (kind === 'script') return { Icon: Braces, title: hint || t('Run a script') };
   const title = hint || name.replace(/[_-]+/g, ' ');
@@ -113,15 +120,15 @@ function heading(action: Action) {
 
 export function ToolAction({ action, selected }: { action: Action; selected?: boolean }) {
   const [open, toggle] = useState(!!selected);
-  const { Icon, title, detail } = heading(action);
+  const { Icon, title, detail, path } = heading(action) as Heading;
   const { result } = action;
   const status = outcome(action);
   const error = status === 'Failed' || status === 'Interrupted';
   const text = cleanText(title.slice(0, 512));
   return <details className="tool-action" open={open} onToggle={event => toggle(event.currentTarget.open)}>
-    <summary>
+    <summary title={path}>
       <Icon/><span className="tool-name"><span className="truncate">{text}</span>
-        {detail && detail !== title && !open && <small className="truncate">{cleanText(detail.slice(0, 512))}</small>}</span>
+        {detail && detail !== title && <small className="truncate">{cleanText(detail.slice(0, 512))}</small>}</span>
       {status ? <strong className={error ? 'unsuccessful' : 'active-tool'}>{error && <CircleAlert/>}{t(status)}</strong> :
         result?.additions || result?.deletions ? <span className="change-totals">+{result.additions ?? 0} −{result.deletions ?? 0}</span> :
         result?.durationMs != null && result.durationMs >= 3000 && <small>{elapsed(result.durationMs)}</small>}

@@ -26,6 +26,17 @@ export function Count({ value, session = false }: { value: number; session?: boo
   return <data value={value} title={full} aria-label={full}>{compactCount(value, session)}</data>;
 }
 
+// A running clock: whole seconds, then minutes with seconds, then hours.
+export function clock(ms: number) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const part = (value: number, unit: string) => value.toLocaleString(document.documentElement.lang,
+    { style: 'unit', unit, unitDisplay: 'narrow' });
+  if (seconds < 60) return part(seconds, 'second');
+  const minutes = Math.floor(seconds / 60);
+  return seconds < 3600 ? part(minutes, 'minute') + ' ' + part(seconds % 60, 'second') :
+    part(Math.floor(minutes / 60), 'hour') + ' ' + part(minutes % 60, 'minute');
+}
+
 export function elapsed(ms: number) {
   const minutes = Math.round(ms / 60000);
   const hours = Math.floor(minutes / 60);

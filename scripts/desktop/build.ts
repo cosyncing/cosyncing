@@ -10,6 +10,12 @@ const agentDirectory = join(root, 'apps/client/assets/agents');
 const marks = (await readdir(agentDirectory)).filter(name => name.endsWith('.png')).sort();
 // Read the product catalogs once, without bundling Dart or the ARB metadata.
 const ids = [
+  'running', 'failed', 'paused', 'blocked', 'backgroundCommand', 'backgroundWorkflow', 'backgroundAgent', 'backgroundActivity',
+  'liveStateRunningCount', 'liveStatePausedCount', 'liveStateFailedCount', 'liveStateDoneCount', 'liveStateFinishedSection',
+  'outputEarlierLinesDropped', 'commandNoOutputYet', 'commandNoOutput', 'agentsProgress', 'tokensCount', 'toolsCount', 'exitCode',
+  'goal', 'goalPursuing', 'goalPaused', 'goalBlocked', 'objective', 'pause', 'clear', 'tasks', 'plan', 'taskSummary',
+  'taskSummaryRunning', 'noTasksReported', 'approve', 'revise', 'revisePlan', 'revisePlanHint', 'sendRevision',
+  'settingsEnhancementNeedsInput',
   'sessionsTitle', 'settingsTitle', 'appearanceTitle', 'themeModeSystem', 'themeModeLight', 'themeModeDark',
   'languageLabel', 'textSizeLabel', 'refresh', 'retry', 'brokerProfileBaseUrl', 'save', 'notificationsTitle',
   'settingsCategoryBrokerTitle', 'schedulesTitle', 'edit', 'message', 'cancel', 'newSessionTitle',
@@ -43,11 +49,23 @@ const ids = [
   'toolReadMissing', 'toolReadUnreadable', 'toolReadEmpty', 'toolReadBinary', 'toolReadTruncated', 'toolOutputTruncated',
   'sessionTurnStatusCancelled',
 ];
+// Messages used by catalog id are found where they are used: tr('someId').
+const ui = join(root, 'packages/typescript/client-ui/src');
+for (const name of await readdir(ui)) {
+  const text = await readFile(join(ui, name), 'utf8');
+  for (const [, id] of text.matchAll(/\btr\('(\w+)'/g)) ids.push(id!);
+  for (const [, id] of text.matchAll(/\bmsg\('(\w+)'/g)) ids.push(id!);
+}
 const catalogs: Record<string, Record<string, string>> = {};
+const tray: Record<string, string[]> = {};
 for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {
   const file = join(root, 'apps/client/lib/l10n/app_' + locale + '.arb');
   const strings = JSON.parse(await readFile(file, 'utf8'));
+  const missing = ids.filter(id => typeof strings[id] !== 'string');
+  // The Flutter catalogs fall back to English too, except English itself.
+  if (missing.length && locale === 'en') throw Error('Missing in ' + file + ': ' + missing.join(', '));
   catalogs[locale] = Object.fromEntries(ids.map(id => [id, strings[id]]));
+  tray[locale] = [strings.desktopTrayOpen, strings.desktopTrayQuit];
 }
 
 async function bundle(entry: string, dir: string, host = false) {
@@ -57,7 +75,7 @@ async function bundle(entry: string, dir: string, host = false) {
     ...(host ? {} : { banner: '(() => {', footer: '})();' }),
     naming: host ? '[name].cjs' : 'app.js', minify: !host,
     define: { 'process.env.NODE_ENV': '"production"', WORKSPACE_CATALOGS: JSON.stringify(catalogs),
-      WORKSPACE_MARKS: JSON.stringify(marks) },
+      WORKSPACE_MARKS: JSON.stringify(marks), ...(host && { WORKSPACE_TRAY: JSON.stringify(tray) }) },
   });
   if (!result.success) throw new AggregateError(result.logs, entry);
 }
@@ -71,6 +89,9 @@ for (const [dir, entry] of [
   await mkdir(dir, { recursive: true });
   await bundle(entry, dir);
   await copyFile(join(root, 'packages/typescript/client-ui/src/app.css'), join(dir, 'app.css'));
+  for (const face of ['Regular', 'Semibold', 'Bold', 'Italic']) {
+    await copyFile(join(root, 'apps/client/assets/fonts/Lato-' + face + '.ttf'), join(dir, 'Lato-' + face + '.ttf'));
+  }
   await Promise.all(marks.map(name => copyFile(join(agentDirectory, name), join(dir, 'agent-' + name))));
   for (const name of ['cosyncing-lockup-horizontal.svg', 'cosyncing-lockup-horizontal-reverse.svg']) {
     await copyFile(join(root, 'apps/client/assets/brand/source', name), join(dir, name));
@@ -94,6 +115,7 @@ for (const [dir, entry] of [
 }, {once:true});</script>`);
 }
 await bundle('apps/desktop/src/main/main.ts', output, true);
+await copyFile(join(root, 'apps/client/windows/runner/resources/app_icon.ico'), join(output, 'tray.ico'));
 await bundle('apps/desktop/src/preload/preload.ts', output, true);
 
 if (process.platform === 'win32') {

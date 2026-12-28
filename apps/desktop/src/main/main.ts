@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, safeStorage, session, screen, shell, type IpcMainInvokeEvent, type Rectangle } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, session, screen, shell, Tray, type IpcMainInvokeEvent, type Rectangle } from 'electron';
 import { mkdir, mkdtemp, readFile, rename, writeFile, unlink, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -80,6 +80,7 @@ async function vaultAvailable() {
   return await safeStorage.isAsyncEncryptionAvailable() && (process.platform !== 'linux' ||
     !['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend()));
 }
+ipcMain.handle('can-remember', event => { verify(event); return vaultAvailable(); });
 let writing = Promise.resolve();
 function persist() {
   writing = writing.catch(() => {}).then(async () => {
@@ -113,6 +114,42 @@ async function restore() {
     } catch { /* Leave inaccessible credentials locked until the user signs in again. */ }
   }
 }
+// Closing the window can leave the app in the notification area or the Dock,
+// so an agent that needs an answer can still say so. Linux desktops do not
+// reliably show a tray icon, and a window nobody can bring back is worse.
+const canStay = process.platform === 'win32' || process.platform === 'darwin';
+const optionsFile = join(home, 'desktop.json');
+let staying = canStay;
+let quitting = false;
+let tray: Tray | undefined;
+declare const WORKSPACE_TRAY: Record<string, [open: string, quit: string]>;
+app.on('before-quit', () => { quitting = true; });
+function reveal() {
+  const window = [...windows][0];
+  if (!window) return void createWindow();
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+function showTray() {
+  if (process.platform !== 'win32' || !staying) { tray?.destroy(); tray = undefined; return; }
+  if (tray) return;
+  const [open, quit] = WORKSPACE_TRAY[app.getLocale().split('-')[0]!] ?? WORKSPACE_TRAY.en!;
+  tray = new Tray(nativeImage.createFromPath(join(resources, 'tray.ico')));
+  tray.setToolTip('cosyncing');
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: open, click: reveal }, { type: 'separator' },
+    { label: quit, click: () => app.quit() }]));
+  tray.on('click', reveal);
+}
+ipcMain.handle('keep-running', async (event, value?: boolean) => {
+  verify(event);
+  if (typeof value === 'boolean' && canStay) {
+    await writeFile(optionsFile, JSON.stringify({ staying: value }), { mode: 0o600 });
+    staying = value;
+    showTray();
+  }
+  return staying;
+});
 const temporary = new Map<string, Account>();
 ipcMain.handle('import-appearance', event => {
   verify(event);
@@ -135,22 +172,31 @@ ipcMain.handle('network-change', event => {
   verify(event);
   recheckStreams();
 });
-ipcMain.handle('add', async (event, profile: Profile, remember: boolean) => {
+ipcMain.handle('add', async (event, profile: Profile, remember: boolean, renew?: string) => {
   verify(event);
   const origin = originOf(profile.origin);
+  // Signing in again replaces the credential and keeps everything filed
+  // under the account. It must still be the same server.
+  const known = renew === undefined ? undefined : saved.get(renew) ?? temporary.get(renew);
+  if (renew !== undefined && known?.origin !== origin) throw Error('Profile changed.');
   if (remember && (profile.token || profile.offer) && !await vaultAvailable()) {
     throw Error('Unlock OS credential storage or uncheck Remember.');
   }
   const access = profile.offer ? await redeem(origin, profile.offer) :
     { origin, peer: profile.peer === true, token: profile.token };
-  const identity = randomUUID();
-  const id = remember ? identity : 'temporary-' + identity;
+  const identity = known?.id.replace(/^temporary-/, '') ?? randomUUID();
+  const id = known?.id ?? (remember ? identity : 'temporary-' + identity);
   await connect(access, identity).request('roster', false);
-  if (remember) {
+  if (known) {
+    for (const [windowId, stream] of streams) if (stream.id === id) disconnect(windowId);
+    routing.get(id)?.destroy();
+  }
+  if (remember && !id.startsWith('temporary-')) {
+    const previous = saved.get(id);
     const sealed = access.token ? (await safeStorage.encryptStringAsync(JSON.stringify(access))).toString('base64') : undefined;
     saved.set(id, { id, origin, sealed });
-    try { await persist(); } catch (error) { saved.delete(id); throw error; }
-  } else temporary.set(id, { id, origin });
+    try { await persist(); } catch (error) { if (previous) saved.set(id, previous); else saved.delete(id); throw error; }
+  } else if (!saved.has(id)) temporary.set(id, { id, origin });
   clients.set(id, accountClient(access, id));
   return { id, origin };
 });
@@ -217,7 +263,7 @@ ipcMain.handle('close', (event, key: string) => {
 ipcMain.handle('notify', (event, input: Alert, ticket: string) => {
   verify(event);
   if (!Notification.isSupported() || !clients.has(input.id) || !/^[a-f0-9-]{36}$/.test(ticket) ||
-      typeof input.tag !== 'string' || typeof input.title !== 'string' || typeof input.body !== 'string') return;
+      typeof input.tag !== 'string' || typeof input.title !== 'string' || typeof input.body !== 'string') return 'failed';
   const window = BrowserWindow.fromWebContents(event.sender)!;
   const key = input.id + ':' + input.tag.slice(0, 512);
   alerts.get(key)?.close();
@@ -231,12 +277,18 @@ ipcMain.handle('notify', (event, input: Alert, ticket: string) => {
   alerts.set(key, alert);
   alert.once('click', () => done(true));
   alert.once('close', () => done(false));
+  const outcome = new Promise<'shown' | 'failed'>(settle => {
+    alert.once('show', () => settle('shown'));
+    alert.once('failed', () => settle('failed'));
+    setTimeout(() => settle('failed'), 5000).unref();
+  });
   alert.once('failed', () => done(false));
   if (alerts.size > 20) {
     const first = alerts.keys().next().value!;
     alerts.get(first)?.close(); alerts.delete(first);
   }
   alert.show();
+  return outcome;
 });
 ipcMain.handle('open-html', async (event, text: string) => {
   verify(event);
@@ -281,7 +333,7 @@ function createWindow(hash = '') {
   const placement = hash ? 'secondary' : 'primary';
   const window = new BrowserWindow({
     title: 'cosyncing', ...fit(positions.get(placement)),
-    minWidth: 480, minHeight: 420, backgroundColor: '#f9f9f6', autoHideMenuBar: true,
+    minWidth: 480, minHeight: 420, backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#fcfcfc', autoHideMenuBar: true,
     webPreferences: { preload: join(resources, 'preload.cjs'), sandbox: true,
       contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false },
   });
@@ -315,7 +367,15 @@ function createWindow(hash = '') {
   window.on('blur', () => stopCapture(id));
   window.on('moved', () => recordPosition(placement, window.getNormalBounds()));
   window.on('resized', () => recordPosition(placement, window.getNormalBounds()));
-  window.on('close', () => recordPosition(placement, window.getNormalBounds()));
+  window.on('close', event => {
+    recordPosition(placement, window.getNormalBounds());
+    if (!staying || quitting || windows.size > 1) return;
+    event.preventDefault();
+    // macOS leaves an empty space behind when a full-screen window hides.
+    if (!window.isFullScreen()) return window.hide();
+    window.once('leave-full-screen', () => window.hide());
+    window.setFullScreen(false);
+  });
   window.on('closed', () => { disconnect(id); windows.delete(window); });
   void window.loadFile(index, { hash }).catch(() => { console.error('Could not load packaged workspace.'); window.close(); });
   return window;
@@ -334,9 +394,7 @@ ipcMain.handle('detach', (event, id: string, ref: Ref) => {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => {
-    const window = [...windows][0];
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
+    if (windows.size) reveal();
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.whenReady().then(async () => {
@@ -354,10 +412,15 @@ else {
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
       (_details, answer) => answer({ cancel: true }));
     await restore();
+    if (canStay) {
+      try { staying = JSON.parse(await readFile(optionsFile, 'utf8')).staying !== false; }
+      catch { /* Not chosen yet. */ }
+      showTray();
+    }
     screen.on('display-removed', () => {
       for (const window of windows) if (!window.isMaximized()) window.setBounds(fit(window.getNormalBounds()));
     });
     createWindow();
-    app.on('activate', () => { if (!windows.size) createWindow(); });
+    app.on('activate', reveal);
   }).catch(() => { console.error('Could not open the desktop profile.'); app.quit(); });
 }

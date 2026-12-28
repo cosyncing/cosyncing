@@ -24,8 +24,11 @@ if (process.isMainFrame) {
       const clear = () => ipcRenderer.removeAllListeners(channel);
       const timer = setTimeout(clear, 300000);
       ipcRenderer.once(channel, (_event, open) => { clearTimeout(timer); if (open) clicked(); });
-      void invoke('notify', input, ticket).catch(clear);
+      return invoke('notify', input, ticket).catch(() => { clear(); return 'failed'; });
     },
+    keepRunning: process.platform === 'win32' || process.platform === 'darwin' ?
+      (value?: boolean) => invoke('keep-running', value) : undefined,
+    canRemember: () => invoke('can-remember'),
     list: () => invoke('profiles'),
     routes: (id: string, edit: RouteEdit) => invoke('routes', id, edit),
     importAppearance: () => invoke('import-appearance'),
@@ -40,7 +43,7 @@ if (process.isMainFrame) {
     } : undefined,
     placement: (rect?: Electron.Rectangle) => invoke('placement', rect),
     openHtml: (text: string) => invoke('open-html', text),
-    add: (profile: Profile, remember: boolean) => invoke('add', profile, remember),
+    add: (profile: Profile, remember: boolean, renew?: string) => invoke('add', profile, remember, renew),
     remove: (id: string) => invoke('forget', id),
     request: (id: string, operation: Operation, input: unknown) => invoke('request', id, operation, input),
     detach: (id: string, ref: Ref) => invoke('detach', id, ref),

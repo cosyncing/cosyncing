@@ -4,11 +4,13 @@ export const languages = { en: 'English', zh: '简体中文', ja: '日本語', k
 export let language = localStorage.getItem('cosy:language') || '';
 const translations = new Map<string, string>();
 let position: number;
+let messages: Record<string, string>;
 function select(value: string) {
   const locale = (value || navigator.language).split('-')[0]!;
   const selected = catalogs[locale] ?? catalogs.en!;
   document.documentElement.lang = catalogs[locale] ? locale : 'en';
   for (const [id, english] of Object.entries(catalogs.en!)) translations.set(english, selected[id] || english);
+  messages = selected;
   position = ['zh', 'ja', 'ko', 'es'].indexOf(locale);
   language = value;
 }
@@ -32,7 +34,6 @@ const extra: Record<string, [string, string, string, string]> = {
   "Reset appearance": ["重置外观", "外観をリセット", "모양 초기화", "Restablecer apariencia"],
   "Session": ["会话", "セッション", "세션", "Sesión"],
   "Unread": ["未读", "未読", "읽지 않음", "Sin leer"],
-  "No unread completions": ["没有未读的完成通知", "未読の完了通知はありません", "읽지 않은 완료 알림 없음", "No hay avisos de finalización sin leer"],
   "Previous page": ["上一页", "前のページ", "이전 페이지", "Página anterior"],
   "Next page": ["下一页", "次のページ", "다음 페이지", "Página siguiente"],
   "Saved layouts": ["已保存的布局", "保存済みのレイアウト", "저장된 레이아웃", "Diseños guardados"],
@@ -66,13 +67,8 @@ const extra: Record<string, [string, string, string, string]> = {
   "On": ["开", "オン", "켬", "Activado"],
   "Off": ["关", "オフ", "끔", "Desactivado"],
   "Compact sidebar": ["紧凑侧边栏", "コンパクトなサイドバー", "좁은 사이드바", "Barra lateral compacta"],
-  "Hide routine tool calls": ["隐藏常规工具调用", "通常のツール呼び出しを非表示", "일반 도구 호출 숨기기", "Ocultar llamadas rutinarias a herramientas"],
   "Include hidden sessions": ["包括隐藏会话", "非表示のセッションを含める", "숨긴 세션 포함", "Incluir sesiones ocultas"],
-  "Show IDE sessions": ["显示 IDE 会话", "IDE セッションを表示", "IDE 세션 표시", "Mostrar sesiones del IDE"],
-  "Notify while the workspace is in the background": ["工作区在后台时通知", "バックグラウンドで通知", "백그라운드에서 알림", "Notificar en segundo plano"],
   "Sound": ["声音", "サウンド", "소리", "Sonido"],
-  "Include message previews": ["包含消息预览", "メッセージのプレビューを表示", "메시지 미리보기 포함", "Incluir vista previa"],
-  "Only when action is required": ["仅在需要操作时", "操作が必要な場合のみ", "작업이 필요할 때만", "Solo si se requiere una acción"],
   "Forget server": ["忘记服务器", "サーバーを削除", "서버 삭제", "Olvidar servidor"],
   "Remove this server and its local drafts?": ["移除此服务器及其本地草稿？", "このサーバーとローカル下書きを削除しますか？", "이 서버와 로컬 초안을 삭제할까요?", "¿Eliminar el servidor y sus borradores locales?"],
   "Use a one-time pairing link": ["使用一次性配对链接", "使い捨てペアリングリンクを使う", "일회용 페어링 링크 사용", "Usar enlace de vinculación de un solo uso"],
@@ -92,7 +88,6 @@ const extra: Record<string, [string, string, string, string]> = {
   "Loading…": ["加载中…", "読み込み中…", "불러오는 중…", "Cargando…"],
   "Voice": ["语音", "音声", "음성", "Voz"],
   "Local voice": ["本地语音", "ローカル音声", "로컬 음성", "Voz local"],
-  "Reading speed": ["朗读速度", "読み上げ速度", "읽기 속도", "Velocidad de lectura"],
   "Test voice": ["测试语音", "音声をテスト", "음성 테스트", "Probar voz"],
   "No local voice available.": ["无可用本地语音。", "ローカル音声がありません。", "로컬 음성이 없습니다.", "No hay voces locales."],
   "Dictation uses installed Windows speech recognition. Pause to insert one phrase into your draft.": ["听写使用已安装的 Windows 语音识别。停顿即可将一句话插入草稿。", "Windows の音声認識を使います。話し終えると下書きに挿入されます。", "설치된 Windows 음성 인식을 사용합니다. 말을 멈추면 초안에 한 구절이 삽입됩니다.", "El dictado usa el reconocimiento instalado de Windows. Haz una pausa para insertar una frase en el borrador."],
@@ -191,7 +186,6 @@ const extra: Record<string, [string, string, string, string]> = {
   "Message shortened by server": ["消息已被服务器截短", "サーバーがメッセージを短縮しました", "서버에서 메시지를 잘랐습니다", "Mensaje acortado por el servidor"],
   "Copy Markdown": ["复制 Markdown", "Markdown をコピー", "Markdown 복사", "Copiar Markdown"],
   "Read aloud or stop": ["朗读或停止", "読み上げ、停止", "읽기 또는 중지", "Leer o detener"],
-  "Plan feedback": ["计划反馈", "計画への意見", "계획 의견", "Comentarios del plan"],
   "Permission": ["权限", "権限", "권한", "Permiso"],
   "Exit code": ["退出码", "終了コード", "종료 코드", "Código de salida"],
   "Earlier messages": ["更早消息", "過去のメッセージ", "이전 메시지", "Mensajes anteriores"],
@@ -211,7 +205,6 @@ const extra: Record<string, [string, string, string, string]> = {
   "Allow by rule": ["按规则允许", "ルールで許可", "규칙에 따라 허용", "Permitir por regla"],
   "No messages yet": ["暂无消息", "まだメッセージがありません", "메시지 없음", "Aún no hay mensajes"],
   "Message the agent…": ["给智能体发消息…", "エージェントにメッセージ…", "에이전트에게 메시지 보내기…", "Escribe al agente…"],
-  "Draft a reply while observing…": ["旁观时起草回复…", "閲覧中に下書きを作成…", "관찰 중 답변 초안 작성…", "Redacta mientras observas…"],
   "Opening session…": ["正在打开会话…", "セッションを開いています…", "세션 여는 중…", "Abriendo sesión…"],
   "Copy": ["复制", "コピー", "복사", "Copiar"],
   "Fork": ["分支", "分岐", "분기", "Bifurcar"],
@@ -268,16 +261,8 @@ const extra: Record<string, [string, string, string, string]> = {
   "Include cost in image": ["图片中包含费用", "画像に費用を含める", "이미지에 비용 포함", "Incluir coste en la imagen"],
   "Refresh report": ["刷新报告", "レポートを更新", "보고서 새로고침", "Actualizar informe"],
   "Tokdash recap": ["Tokdash 摘要", "Tokdash の概要", "Tokdash 요약", "Resumen de Tokdash"],
-  "Start date": ["开始日期", "開始日", "시작 날짜", "Fecha de inicio"],
-  "End date": ["结束日期", "終了日", "종료 날짜", "Fecha de fin"],
   "Apply": ["应用", "適用", "적용", "Aplicar"],
   "Quota": ["配额", "上限", "할당량", "Cuota"],
-  "Quota monitoring is off.": ["配额监测已关闭。", "上限の監視はオフです。", "할당량 모니터링이 꺼져 있습니다.", "La supervisión de cuota está desactivada."],
-  "Managed agents": ["托管智能体", "管理対象エージェント", "관리되는 에이전트", "Agentes administrados"],
-  "Restart agent": ["重启智能体", "エージェントを再起動", "에이전트 다시 시작", "Reiniciar agente"],
-  "Codex automatic restart": ["Codex 自动重启", "Codex 自動再起動", "Codex 자동 재시작", "Reinicio automático de Codex"],
-  "When detached": ["分离时", "切断時", "연결 해제 시", "Al desconectar"],
-  "When idle": ["空闲时", "待機時", "유휴 시", "En reposo"],
   "Filter downloads": ["筛选下载", "ダウンロードを絞り込む", "다운로드 필터", "Filtrar descargas"],
   "Transfer status": ["传输状态", "転送状態", "전송 상태", "Estado de la transferencia"],
   "Invert": ["反选", "反転", "반전", "Invertir"],
@@ -297,31 +282,25 @@ const extra: Record<string, [string, string, string, string]> = {
   "Refresh status": ["刷新状态", "状態を更新", "상태 새로고침", "Actualizar estado"],
   "Cancel update": ["取消更新", "更新を中止", "업데이트 취소", "Cancelar actualización"],
   "Apply broker update": ["应用代理服务更新", "ブローカーの更新を適用", "브로커 업데이트 적용", "Aplicar actualización del servidor"],
-  "This source preview has no application updater. Each server manages its own installation.": ["此源码预览版不含应用更新器。各服务器自行管理安装。", "ソースプレビューにはアプリ更新機能がありません。各サーバーで管理してください。", "이 소스 미리보기는 앱 업데이트를 지원하지 않습니다. 각 서버에서 설치를 관리합니다.", "Esta vista previa no tiene actualizador. Cada servidor gestiona su instalación."],
   "Online": ["在线", "オンライン", "온라인", "En línea"],
   "Offline": ["离线", "オフライン", "오프라인", "Sin conexión"],
   "Connecting": ["连接中", "接続中", "연결 중", "Conectando"],
   "Ended": ["已结束", "終了", "종료됨", "Finalizada"],
-  "Allow browser recognition services that may transmit audio. Otherwise dictation requires on-device recognition.": ["允许使用可能传输音频的浏览器语音服务。否则仅使用本机听写。", "音声が送信される可能性があるブラウザの認識サービスを許可します。オフの場合は端末内の認識が必要です。", "음성을 전송할 수 있는 브라우저 인식 서비스를 허용합니다. 끄면 기기 내 인식만 사용합니다.", "Permitir servicios del navegador que pueden enviar audio. De lo contrario se requiere reconocimiento local."],
   "pause": ["暂停", "一時停止", "일시 중지", "pausar"],
   "resume": ["恢复", "再開", "재개", "reanudar"],
   "cancel": ["取消", "キャンセル", "취소", "cancelar"],
   "Remove": ["移除", "削除", "삭제", "Eliminar"],
   "Open a session first": ["请先打开会话", "先にセッションを開いてください", "먼저 세션을 여세요", "Abre primero una sesión"],
   "Answer only": ["仅回复", "回答のみ", "답변만", "Solo respuestas"],
-  "Observe": ["旁观", "閲覧", "관찰", "Observar"],
   "Status": ["状态", "状態", "상태", "Estado"],
   "Servers": ["服务器", "サーバー", "서버", "Servidores"],
   "Current goal": ["当前目标", "現在の目標", "현재 목표", "Objetivo actual"],
-  "Approve plan": ["批准计划", "計画を承認", "계획 승인", "Aprobar plan"],
   "Exit plan": ["退出计划", "計画を終了", "계획 종료", "Salir del plan"],
-  "Request changes": ["请求更改", "変更を依頼", "변경 요청", "Solicitar cambios"],
   "Parent": ["父会话", "親セッション", "상위 세션", "Sesión principal"],
   "Child": ["子会话", "子セッション", "하위 세션", "Subsesión"],
   "Recent": ["最近", "最近", "최근", "Reciente"],
   "All loaded output": ["全部已加载输出", "読み込み済みの出力", "불러온 모든 출력", "Toda la salida cargada"],
   "Estimated cost": ["预估费用", "推定費用", "예상 비용", "Coste estimado"],
-  "Broker managed": ["由代理服务管理", "ブローカー管理", "브로커 관리", "Gestionado por el servidor"],
   "External": ["外部", "外部", "외부", "Externo"],
   "tokens": ["令牌", "トークン", "토큰", "tokens"],
   "requests": ["请求", "リクエスト", "요청", "solicitudes"],
@@ -336,14 +315,8 @@ const extra: Record<string, [string, string, string, string]> = {
   "Sent. The remote draft is still present.": ["已发送。远程草稿仍然存在。", "送信しました。リモートの下書きが残っています。", "전송했습니다. 원격 초안이 남아 있습니다.", "Enviado. El borrador remoto sigue disponible."],
   "Reject": ["拒绝", "拒否", "거부", "Rechazar"],
   "Complete each answer before sending.": ["请在回答所有问题后发送。", "すべての項目に回答してください。", "모든 답변을 작성한 후 보내세요.", "Completa todas las respuestas antes de enviar."],
-  "Approve this plan and continue?": ["批准此计划并继续？", "この計画を承認して続けますか？", "이 계획을 승인하고 계속할까요?", "¿Aprobar este plan y continuar?"],
-  "Exit this plan?": ["退出此计划？", "この計画を終了しますか？", "이 계획을 종료할까요?", "¿Salir del plan?"],
-  "Sent. Waiting for the agent to update this plan.": ["已发送。等待智能体更新此计划。", "送信しました。エージェントの更新を待っています。", "전송했습니다. 에이전트의 계획 업데이트를 기다리는 중입니다.", "Enviado. Esperando que el agente actualice el plan."],
   "Upload paused. Send to resume.": ["上传已暂停。点击发送继续上传。", "アップロードを一時停止しました。送信で再開します。", "업로드가 일시 중지되었습니다. 보내기를 눌러 재개하세요.", "Subida en pausa. Pulsa enviar para reanudarla."],
   "Hand control back to the terminal?": ["将控制权交还终端？", "操作をターミナルに戻しますか？", "터미널에 제어권을 돌려줄까요?", "¿Devolver el control al terminal?"],
-  "Take over control of this session?": ["接管此会话？", "このセッションの操作を引き継ぎますか？", "이 세션의 제어권을 가져올까요?", "¿Tomar el control de esta sesión?"],
-  "Notification permission unavailable.": ["无法获取通知权限。", "通知の権限がありません。", "알림 권한이 없습니다.", "Sin permiso para notificaciones."],
-  "New activity in your workspace": ["工作区有新动态", "ワークスペースに新しい動きがあります", "작업 공간에 새 활동이 있습니다", "Nueva actividad en el espacio de trabajo"],
   "No pending decisions.": ["没有待处理请求。", "保留中の確認はありません。", "대기 중인 요청이 없습니다.", "Sin decisiones pendientes."],
   "No pending decisions on reachable servers. Check server access.": ["可访问的服务器没有待处理请求。请检查服务器访问权限。", "接続できたサーバーに確認待ちはありません。アクセス権を確認してください。", "연결 가능한 서버에 대기 중인 요청이 없습니다. 서버 접근 권한을 확인하세요.", "No hay decisiones pendientes en los servidores accesibles. Comprueba el acceso."],
   "Some sessions are unavailable.": ["部分会话不可用。", "一部のセッションは利用できません。", "일부 세션을 사용할 수 없습니다.", "Algunas sesiones no están disponibles."],
@@ -357,15 +330,12 @@ const extra: Record<string, [string, string, string, string]> = {
   "Your browser may send audio to a recognition service. Continue?": ["浏览器可能将音频发送到语音识别服务。继续？", "ブラウザから認識サービスに音声が送信される可能性があります。続行しますか？", "브라우저가 음성 인식 서비스로 오디오를 전송할 수 있습니다. 계속할까요?", "El navegador puede enviar audio a un servicio de reconocimiento. ¿Continuar?"],
   "Dictation unavailable": ["听写不可用", "音声入力は利用できません", "받아쓰기 사용 불가", "Dictado no disponible"],
   "Check microphone permission and the installed language.": ["请检查麦克风权限和已安装语言。", "マイクの権限と言語を確認してください。", "마이크 권한과 설치 언어를 확인하세요.", "Comprueba el permiso del micrófono y el idioma instalado."],
-  "Changing this policy may restart the managed runtime. Continue?": ["更改策略可能会重启托管运行时。继续？", "この変更でランタイムが再起動する場合があります。続けますか？", "정책 변경으로 런타임이 다시 시작될 수 있습니다. 계속할까요?", "Este cambio puede reiniciar el entorno administrado. ¿Continuar?"],
-  "This may interrupt active sessions.": ["这可能会中断活动会话。", "実行中のセッションが中断される場合があります。", "활성 세션이 중단될 수 있습니다.", "Se pueden interrumpir las sesiones activas."],
   "The server or its update plan changed. Check for updates again.": ["服务器或更新计划已变更。请重新检查更新。", "サーバーまたは更新計画が変更されました。更新を再確認してください。", "서버 또는 업데이트 계획이 변경되었습니다. 업데이트를 다시 확인하세요.", "Cambió el servidor o el plan de actualización. Vuelve a buscar actualizaciones."],
   "Apply {release} to {server}? This can interrupt work and disconnect clients.": ["将 {release} 应用到 {server}？此操作可能中断工作并断开客户端连接。", "{server} に {release} を適用しますか？作業が中断しクライアントが切断される場合があります。", "{server}에 {release}을 적용할까요? 작업이 중단되고 클라이언트 연결이 끊길 수 있습니다.", "¿Aplicar {release} a {server}? Puede interrumpir tareas y desconectar clientes."],
   "Cancel the update on {server}?": ["取消 {server} 的更新？", "{server} の更新を中止しますか？", "{server} 업데이트를 취소할까요?", "¿Cancelar la actualización de {server}?"],
   "I understand": ["我已了解", "確認しました", "이해했습니다", "Entiendo"],
   "active turns": ["个活动轮次", "実行中のターン", "진행 중인 작업", "turnos activos"],
   "pending decisions": ["个待处理请求", "件の確認待ち", "대기 중인 요청", "decisiones pendientes"],
-  "Restart {agent}?": ["重启 {agent}？", "{agent} を再起動しますか？", "{agent}을 다시 시작할까요?", "¿Reiniciar {agent}?"],
   "Revoke access for {device}?": ["撤销 {device} 的访问权限？", "{device} のアクセスを取り消しますか？", "{device}의 접근 권한을 취소할까요?", "¿Revocar el acceso de {device}?"],
   "Confirm {action}?": ["确认{action}？", "{action}しますか？", "{action}할까요?", "¿Confirmar {action}?"],
   "run now": ["立即运行", "今すぐ実行", "지금 실행", "ejecutar ahora"],
@@ -406,22 +376,49 @@ const extra: Record<string, [string, string, string, string]> = {
   'Search conversations': ['搜索对话', '会話を検索', '대화 검색', 'Buscar conversaciones'],
   'Search messages': ['搜索消息', 'メッセージを検索', '메시지 검색', 'Buscar mensajes'],
   'Switch session': ['切换会话', 'セッションを切り替え', '세션 전환', 'Cambiar de sesión'],
-  'Quick switch': ['快速切换', 'クイック切り替え', '빠른 전환', 'Cambio rápido'],
   'Save layout': ['保存布局', 'レイアウトを保存', '레이아웃 저장', 'Guardar diseño'],
   'Changes': ['更改', '変更', '변경 사항', 'Cambios'],
   'Next pending decision': ['下一个待处理请求', '次の確認待ちのリクエスト', '다음 대기 요청', 'Siguiente solicitud pendiente'],
-  'Usage and quota': ['用量与配额', '使用量と上限', '사용량 및 할당량', 'Uso y cuota'],
   'Usage': ['用量', '使用量', '사용량', 'Uso'],
   'Diagnostics': ['诊断', '診断', '진단', 'Diagnóstico'],
-  'Back to workspace': ['返回工作区', 'ワークスペースに戻る', '작업 공간으로 돌아가기', 'Volver al espacio de trabajo'],
   'Access token': ['访问令牌', 'アクセストークン', '액세스 토큰', 'Token de acceso'],
   'Working': ['进行中', '実行中', '진행 중', 'En curso'],
-  'Recent sessions': ['最近会话', '最近のセッション', '최근 세션', 'Sesiones recientes'],
-  'Show older sessions': ['显示更早的会话', '過去のセッションを表示', '이전 세션 표시', 'Mostrar sesiones anteriores'],
   'Last 7 days': ['最近 7 天', '過去7日間', '최근 7일', 'Últimos 7 días'],
   'Waiting for you': ['等待你的回复', '返答待ち', '응답 대기', 'Esperando tu respuesta'],
   'All commands': ['所有命令', 'すべてのコマンド', '모든 명령', 'Todos los comandos'],
   'New': ['新建', '新規', '새로 만들기', 'Nuevo'],
+  "All sessions": ["全部会话", "すべてのセッション", "모든 세션", "Todas las sesiones"],
+  "Allow browser recognition services": ["允许浏览器语音识别服务", "ブラウザの音声認識サービスを許可", "브라우저 음성 인식 서비스 허용", "Permitir servicios de reconocimiento del navegador"],
+  "Audio may leave this device. Otherwise dictation requires on-device recognition.": ["音频可能离开此设备。否则听写需要设备端识别。", "音声がこのデバイスの外に送信される場合があります。オフの場合は端末内の認識が必要です。", "오디오가 이 기기 밖으로 전송될 수 있습니다. 끄면 기기 내 인식이 필요합니다.", "El audio puede salir de este dispositivo. Si no, el dictado requiere reconocimiento local."],
+  "Browse files": ["浏览文件", "ファイルを参照", "파일 찾아보기", "Explorar archivos"],
+  "By agent": ["按智能体", "エージェント別", "에이전트별", "Por agente"],
+  "Check and update your saved servers": ["检查并更新已保存的服务器", "保存済みサーバーを確認して更新", "저장된 서버 확인 및 업데이트", "Comprobar y actualizar los servidores guardados"],
+  "Local search history": ["本地搜索历史", "ローカル検索履歴", "로컬 검색 기록", "Historial de búsqueda local"],
+  "Next period": ["下一时段", "次の期間", "다음 기간", "Período siguiente"],
+  "Previous period": ["上一时段", "前の期間", "이전 기간", "Período anterior"],
+  "No sessions in the last seven days.": ["最近七天没有会话。", "過去 7 日間のセッションはありません。", "최근 7일간 세션이 없습니다.", "No hay sesiones en los últimos siete días."],
+  "Open in browser": ["在浏览器中打开", "ブラウザで開く", "브라우저에서 열기", "Abrir en el navegador"],
+  "Removed": ["已移除", "削除済み", "제거됨", "Eliminado"],
+  "Rename": ["重命名", "名前を変更", "이름 변경", "Cambiar nombre"],
+  "Sending…": ["正在发送…", "送信中…", "보내는 중…", "Enviando…"],
+  "Session ended": ["会话已结束", "セッションは終了しました", "세션 종료됨", "Sesión finalizada"],
+  "Sign in again": ["重新登录", "再度サインイン", "다시 로그인", "Volver a iniciar sesión"],
+  "This preview app does not update itself yet. Servers are updated here.": ["此预览版应用尚不能自行更新。可在此更新服务器。", "このプレビュー版アプリはまだ自動更新できません。サーバーはここで更新できます。", "이 미리보기 앱은 아직 자체 업데이트를 지원하지 않습니다. 서버는 여기에서 업데이트합니다.", "Esta vista previa aún no se actualiza sola. Los servidores se actualizan aquí."],
+  "This server manages no agent runtimes.": ["此服务器未管理任何智能体运行时。", "このサーバーが管理するエージェントランタイムはありません。", "이 서버에서 관리하는 에이전트 런타임이 없습니다.", "Este servidor no gestiona entornos de agentes."],
+  "This view could not be shown.": ["无法显示此视图。", "この画面を表示できませんでした。", "이 화면을 표시할 수 없습니다.", "No se pudo mostrar esta vista."],
+  "Tokens": ["Token", "トークン", "토큰", "Tokens"],
+  "Updated {time}": ["更新于 {time}", "更新: {time}", "{time} 업데이트됨", "Actualizado: {time}"],
+  "Your system did not show it. Check its notification settings.": ["系统未显示该通知。请检查系统的通知设置。", "システムが通知を表示しませんでした。通知設定を確認してください。", "시스템에서 알림을 표시하지 않았습니다. 알림 설정을 확인하세요.", "El sistema no la mostró. Revisa sus ajustes de notificaciones."],
+  "All time": ["全部时间", "全期間", "전체 기간", "Todo el tiempo"],
+  "Force restart": ["强制重启", "強制再起動", "강제 재시작", "Forzar reinicio"],
+  "Force restart {agentName}?": ["强制重启 {agentName}？", "{agentName} を強制再起動しますか？", "{agentName}을(를) 강제로 재시작할까요?", "¿Forzar el reinicio de {agentName}?"],
+  "Month": ["月", "月", "월", "Mes"],
+  "Week": ["周", "週", "주", "Semana"],
+  "Year": ["年", "年", "연", "Año"],
+  "No blocking sessions.": ["没有阻碍重启的会话。", "再起動を妨げるセッションはありません。", "재시작을 막는 세션이 없습니다.", "No hay sesiones que lo bloqueen."],
+  "Up to date; no restart needed.": ["已是最新，无需重启。", "最新です。再起動は不要です。", "최신 상태이며 재시작할 필요가 없습니다.", "Actualizado; no hace falta reiniciar."],
+  "Usage overview": ["用量概览", "使用状況の概要", "사용량 개요", "Resumen de uso"],
+  "Nothing is pending. Restart only to recover a stuck runtime: a terminal that will not start, or a new session that fails. Unfinished turns are interrupted and connected clients disconnect.": ["没有待处理的更新。仅在运行时卡住时重启，例如终端无法启动或新会话失败。未完成的轮次会中断，已连接的客户端会断开。", "保留中の変更はありません。端末が起動しない、新しいセッションが失敗するなど、ランタイムが停止した場合にのみ再起動してください。未完了のターンは中断され、接続中のクライアントは切断されます。", "대기 중인 변경 사항이 없습니다. 터미널이 시작되지 않거나 새 세션이 실패하는 등 런타임이 멈춘 경우에만 재시작하세요. 완료되지 않은 차례는 중단되고 연결된 클라이언트는 끊어집니다.", "No hay nada pendiente. Reinicia solo para recuperar un entorno bloqueado: un terminal que no arranca o una sesión nueva que falla. Los turnos sin terminar se interrumpen y los clientes se desconectan."],
 };
 export const t = (text: string) => extra[text]?.[position] ?? translations.get(text) ?? text;
 // Interpolate display values once. Braces and dollar signs in a session
@@ -430,3 +427,42 @@ export function formatMessage(text: string, values: Record<string, string | numb
   return t(text).replace(/\{(\w+)\}/g, (original, key) =>
     Object.hasOwn(values, key) ? String(values[key]) : original);
 }
+
+type Values = Record<string, string | number>;
+// The Flutter catalogs use named placeholders and plural branches. Values are
+// inserted once and never parsed again.
+function render(text: string, values: Values): string {
+  let output = '';
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '{') { output += text[i]; continue; }
+    const end = closing(text, i);
+    const body = text.slice(i + 1, end);
+    i = end;
+    const plural = /^\s*(\w+)\s*,\s*plural\s*,/.exec(body);
+    if (!plural) { output += Object.hasOwn(values, body.trim()) ? values[body.trim()] : '{' + body + '}'; continue; }
+    const count = Number(values[plural[1]!]);
+    const branches: Record<string, string> = {};
+    for (let at = plural[0].length; at < body.length;) {
+      const open = body.indexOf('{', at);
+      if (open < 0) break;
+      const close = closing(body, open);
+      branches[body.slice(at, open).trim()] = body.slice(open + 1, close);
+      at = close + 1;
+    }
+    const rule = new Intl.PluralRules(document.documentElement.lang).select(count);
+    output += render(branches['=' + count] ?? branches[rule] ?? branches.other ?? '', values);
+  }
+  return output;
+}
+function closing(text: string, open: number) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && !--depth) return i;
+  }
+  return text.length;
+}
+/** A message shared with the Flutter client, by its catalog id. The build fails on an unknown id. */
+export const tr = (id: string, values: Values = {}) => render(messages[id] ?? t(catalogs.en![id] ?? id), values);
+/** Marks a catalog id that is stored now and rendered later with tr(). */
+export const msg = (id: string) => id;

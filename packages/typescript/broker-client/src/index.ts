@@ -25,7 +25,7 @@ export type Frame =
       gap?: { message: string }; newerHistory?: boolean; truncated?: { shown: number; total: number } }
   | { kind: 'history-page'; messages: AgentMessage[]; cursor?: string; hasMore: boolean; clientMessageId?: string; direction?: 'newer' }
   | { kind: 'message'; message: AgentMessage; seq: number }
-  | { kind: 'commands'; commands: Array<{ name: string; description?: string }> }
+  | { kind: 'commands'; commands: Array<{ name: string; description?: string; kind?: 'action' | 'prompt' }> }
   | { kind: 'options'; models: ModelOption[]; modes?: ModeOption[]; agents: { name: string }[] }
   | { kind: 'draft'; text: string; revision: number; updateId?: string }
   | { kind: 'ack'; clientMessageId?: string; pending?: boolean; draftCleared?: boolean; draftRevision?: number }
@@ -45,6 +45,10 @@ export type Report = {
 export type Agent = { id: string; displayName: string; canCreateSession?: boolean;
   canSelectModelAtCreation?: boolean; canSelectPermissionModeAtCreation?: boolean;
   canFork?: boolean; canClone?: boolean; canTranscriptExport?: boolean };
+export type Health = {
+  status?: string; machine?: string; principal?: { kind?: string };
+  features?: { httpWorkspaceBrowsing?: boolean }; [key: string]: unknown;
+};
 type RosterQuery = { window: '7d' | 'all'; refresh?: boolean; etag?: string };
 export type Roster = { sessions: SessionInfo[]; complete?: boolean; etag?: string };
 export type Operations = {
@@ -92,8 +96,11 @@ export type Operations = {
     status: string; buckets?: { bucket: string; bucket_label?: string; remaining_percent?: number | null; resets_at?: number | null }[]
   }> } }];
   warnings: [boolean | null, { enabled: boolean }];
-  health: [null, unknown];
-  runtimes: [null, { updates: AgentRuntimeUpdateStatus[] }];
+  health: [null, Health];
+  version: [null, { version?: string }];
+  restartAll: [null, unknown];
+  browsing: [boolean, unknown];
+  runtimes: [null | 'fresh', { updates: AgentRuntimeUpdateStatus[] }];
   restart: [string, unknown];
   policy: [CodexRuntimeUpdatePolicy | null, { codexUpdatePolicy: CodexRuntimeUpdatePolicy }];
   updates: [boolean, { inventory: UpdateInventory }];
@@ -113,6 +120,26 @@ export type Stream = { send(frame: Outgoing): void; close(): void };
 export interface Client {
   request: Api;
   attach(ref: Ref, options: Attach, receive: (event: Frame) => void): Stream;
+}
+// The broker explains a refusal in a small JSON body. Read a bounded amount
+// and keep only its message: a proxy may answer with a whole page instead.
+async function refusal(response: Response) {
+  const fallback = 'Server declined this request (' + response.status + ').';
+  const reader = response.body?.getReader();
+  if (!reader) return fallback;
+  const decoder = new TextDecoder();
+  let text = '';
+  try {
+    while (text.length < 8192) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    const body = JSON.parse(text) as { error?: unknown; message?: unknown } | null;
+    const reason = [body?.message, body?.error].find(item => typeof item === 'string' && item.trim());
+    return typeof reason === 'string' ? reason.trim().slice(0, 400) : fallback;
+  } catch { return fallback; }
+  finally { await reader.cancel().catch(() => {}); }
 }
 const encode = (part: string) => {
   if (typeof part !== 'string' || !part || part === '.' || part === '..') throw Error('Invalid identifier');
@@ -178,8 +205,8 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     // connection. Only ordinary roster reads get the short polling budget.
     const scan = roster?.refresh || roster?.window === 'all';
     function attempt(target: Endpoint) {
-      const fast = (target.retired && poll) || (route && path === '/api/ws-auth-tickets');
-      const ms = scan ? 90000 : fast ? 5000 : path === '/api/broker/updates/jobs' ? 600000 :
+      const ticket = route && path === '/api/ws-auth-tickets';
+      const ms = scan ? 90000 : target.retired && poll ? 5000 : ticket ? 10000 : path === '/api/broker/updates/jobs' ? 600000 :
         files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000;
       return withDeadline(target, ms, signal => fetchOnce(target, signal, path, method, body, options));
     }
@@ -207,9 +234,11 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     });
     if (response.status === 304 && validator) return null;
     if (!response.ok) {
-      await response.body?.cancel();
-      if (response.status === 401) throw Error('Server rejected the credential. Check access.');
-      throw Error('Server declined this request (' + response.status + ').');
+      if (response.status === 401) {
+        await response.body?.cancel();
+        throw Error('Server rejected the credential. Check access.');
+      }
+      throw Error(await refusal(response));
     }
     if (roster) {
       const data = await response.json() as Roster;
@@ -256,6 +285,10 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
   async function request(...[op, args]: Call) {
     switch (op) {
       case 'health': return fetchBroker('/api/broker/health');
+      case 'version': return fetchBroker('/api/health');
+      case 'restartAll': return fetchBroker('/api/broker/restart-all', 'POST', { confirmRestart: true });
+      case 'browsing': return fetchBroker('/api/broker/features/workspace-browsing', 'POST',
+        { enabled: args, ...(args && { confirmRemoteFileAccess: true }) });
       case 'peers': return fetchBroker('/api/transport/peers');
       case 'revoke': return fetchBroker('/api/transport/peers/' + encode(args), 'DELETE');
       case 'offer': return fetchBroker('/api/transport/pairings', 'POST', { clientLabel: args.clientLabel, brokerUrl: origin });
@@ -329,7 +362,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       case 'quota': return fetchBroker('/api/tokdash/quota');
       case 'warnings': return args === null ? fetchBroker('/api/tokdash/quota-preference') :
         fetchBroker('/api/tokdash/quota-preference', 'POST', { enabled: args });
-      case 'runtimes': return fetchBroker('/api/agent-runtime-updates');
+      case 'runtimes': return fetchBroker('/api/agent-runtime-updates' + (args === 'fresh' ? '?fresh=1' : ''));
       case 'restart': return fetchBroker('/api/agent-runtime-updates/' + encode(args) + '/restart', 'POST', { confirmRestart: true });
       case 'policy': return args === null ? fetchBroker('/api/agent-runtime-update-policy') :
         fetchBroker('/api/agent-runtime-update-policy', 'POST', { codexUpdatePolicy: args });
@@ -417,7 +450,10 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
           }
         };
       }
-      void open().catch(() => { if (!stopped) receive({ kind: 'disconnected', reason: 'Could not open session.' }); });
+      void open().catch(error => {
+        if (!stopped) receive({ kind: 'disconnected', reason: error instanceof Error && /^Server /.test(error.message) ?
+          error.message : 'Could not open session.' });
+      });
       return {
         close,
         send(frame) {

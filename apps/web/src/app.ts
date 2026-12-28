@@ -36,16 +36,22 @@ function withOwnership(client: Client, origin: string): Client {
 const profiles = new Map([[location.origin, { origin: location.origin, client: connect({ origin: location.origin }) }]]);
 mount({
   desktop: false,
-  notify({ title, body, silent, id, tag }, clicked) {
-    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  async notify({ title, body, silent, id, tag }, clicked) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return 'failed';
     const n = new Notification(title, { body, silent, tag: id + ':' + tag });
     n.onclick = () => { window.focus(); clicked(); n.close(); };
+    return new Promise(settle => {
+      n.onshow = () => settle('shown');
+      n.onerror = () => settle('failed');
+      setTimeout(() => settle('failed'), 5000);
+    });
   },
   async list() { return [...profiles].map(([id, { origin }]) => ({ id, origin })); },
-  async add(input) {
+  async add(input, _remember, renew) {
     const origin = originOf(input.origin);
-    const identity = input.token ? newId() : origin;
-    const id = input.token ? 'memory-' + identity : origin;
+    const known = renew?.startsWith('memory-') && profiles.get(renew)?.origin === origin ? renew : undefined;
+    const identity = known?.slice(7) ?? (input.token ? newId() : origin);
+    const id = known ?? (input.token ? 'memory-' + identity : origin);
     const client = connect(input, identity);
     await client.request('roster', false);
     profiles.set(id, { client, origin });

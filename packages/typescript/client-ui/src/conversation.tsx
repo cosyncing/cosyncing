@@ -1,11 +1,12 @@
-import { t } from './i18n';
-import { Count, elapsed } from './counts';
+import { t, tr } from './i18n';
+import { clock, compactCount } from './counts';
 import { ToolAction, ToolGroup, toolRows } from './tool-activity';
 import { StructuredValue } from './tool-output';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Paperclip, Quote, Send, Square, Volume2, X } from 'lucide-react';
-import type { AgentMessage, ModelOption, PlanSemantic, PlanAction } from '@cosyncing/protocol';
+import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
+import { CONTEXT_INJECTION_EVENT, PEER_MESSAGE_EVENT, STEERING_MESSAGE_EVENT, type AgentMessage, type ContextInjectionPayload,
+  type ModelOption, type PeerMessagePayload, type SteeringMessagePayload } from '@cosyncing/protocol';
 import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { measureInput, RichText, type Attachment } from './panels';
@@ -71,8 +72,8 @@ function Decision({ message, conversation, enabled }: { message: Request; conver
 const TextMessage = memo(function TextMessage({ message, quote }: { message: AgentMessage; quote: (text: string) => void }) {
   const text = words(message);
   const getText = () => window.getSelection()?.toString() || text;
-  return <article className={message.type === 'user-message' ? 'mine' : 'reply'}>
-    {message.type === 'user-message' ? <div>{message.queued && <small>{t('Queued')} · </small>}{text}</div> : <RichText source={text}/>}
+  return <article className={message.type === 'user-message' ? 'mine' + (message.queued ? ' queued' : '') : 'reply'}>
+    {message.type === 'user-message' ? <div>{text}{message.queued && <small>{t('Queued')}</small>}</div> : <RichText source={text}/>}
     {'bodyTruncated' in message && message.bodyTruncated && <small>{t('Message shortened by server')}</small>}
     <div className="row-actions">
       <button title={t('Copy Markdown')} onClick={() => navigator.clipboard.writeText(getText())}><Copy/></button>
@@ -84,61 +85,63 @@ const TextMessage = memo(function TextMessage({ message, quote }: { message: Age
     </div>
   </article>;
 });
-function PlanControls({ plan, conversation }: { plan: PlanSemantic; conversation: Conversation }) {
-  const [busy, setBusy] = useState(false);
-  const [comment, edit] = useState('');
-  const [result, say] = useState('');
-  async function act(action: PlanAction) {
-    if (busy || !plan.actions[action] || (action === 'edit' && !comment.trim())) return;
-    if (action !== 'edit' && !confirm(action === 'approve' ? t('Approve this plan and continue?') : t('Exit this plan?'))) return;
-    setBusy(true);
-    try {
-      await conversation.act({ kind: 'plan-action', action, planKey: plan.planKey, planRevision: plan.revision,
-        ...(action === 'edit' && { text: comment.trim() }) });
-      say(t('Sent. Waiting for the agent to update this plan.'));
-    } catch (e) { say(errorText(e)); setBusy(false); }
-  }
-  if (plan.state === 'completed' || plan.state === 'exited') return null;
-  return <section>{plan.actions.edit && <textarea aria-label={t('Plan feedback')} value={comment} disabled={busy}
-    maxLength={20000} onChange={e => edit(e.target.value)}/>}
-    <div className="bar">{(['edit', 'exit', 'approve'] as const).map(action => plan.actions[action] &&
-      <button key={action} disabled={busy || action === 'edit' && !comment.trim()} onClick={() => act(action)}>
-        {{ approve: t('Approve plan'), exit: t('Exit plan'), edit: t('Request changes') }[action]}</button>)}</div>
-    {result && <p role="status">{result}</p>}</section>;
+// A quiet row that names what arrived and opens into the whole text.
+function Aside({ icon, title, source, text, truncated }: {
+  icon: ReactNode; title: string; source?: string; text: string; truncated?: boolean;
+}) {
+  return <details className="tool-action aside"><summary>{icon}<span className="tool-name"><span>{title}</span>
+    <small className="truncate">{text.trim().split('\n')[0]!.slice(0, 200)}</small></span><ChevronRight/></summary>
+    <div className="tool-output">{source && <small>{source}</small>}<RichText source={text}/>
+      {truncated && <small>{tr('transcriptContextTruncated')}</small>}</div></details>;
 }
-function Detail({ m, openFile, writer }: { m: AgentMessage; openFile: (path: string, file?: Attachment) => void; writer?: Conversation }) {
+function NamedEvent({ name, payload }: { name: string; payload: unknown }) {
+  if (name === CONTEXT_INJECTION_EVENT) {
+    const value = payload as ContextInjectionPayload | undefined;
+    return <Aside icon={<FileText/>} title={tr('transcriptContextLabel')} source={value?.source} text={value?.body ?? ''} truncated={value?.truncated}/>;
+  }
+  if (name === STEERING_MESSAGE_EVENT) {
+    const value = payload as SteeringMessagePayload | undefined;
+    return <Aside icon={<CornerDownRight/>} title={tr('transcriptSteeringLabel')} source={value?.source} text={value?.text ?? ''}/>;
+  }
+  if (name === PEER_MESSAGE_EVENT) {
+    const value = payload as PeerMessagePayload | undefined;
+    const from = value?.from ?? (value?.senderKind === 'session' ? tr('transcriptPeerAnotherSession') : tr('transcriptPeerSubagent'));
+    return <Aside icon={<MessagesSquare/>} text={value?.body ?? ''} truncated={value?.truncated}
+      title={value?.handback ? tr('transcriptPeerReportFrom', { name: from }) : tr('transcriptPeerMessageFrom', { name: from })}/>;
+  }
+  return <details className="tool-output"><summary>{name.replaceAll(/[-.]/g, ' ')}</summary>{payload != null && <StructuredValue value={payload}/>}</details>;
+}
+function TurnFooter({ m }: { m: Extract<AgentMessage, { type: 'run-summary' }> }) {
+  const runtime = m.totalRuntimeMs ?? (m.startedAt && m.completedAt ? m.completedAt - m.startedAt : undefined);
+  const at = m.completedAt && new Date(m.completedAt);
+  const tokens = m.tokens?.output;
+  return <small className={'run-summary ' + m.status}>{[
+    m.status === 'error' ? t('Failed') : m.status === 'cancelled' ? t('Cancelled') : '',
+    m.origin === 'background' && t('Background'),
+    runtime !== undefined && tr('sessionTurnRanFor', { duration: clock(runtime) }),
+    at && tr('sessionTurnFinishedAt', { time: at.toLocaleTimeString(document.documentElement.lang, { hour: 'numeric', minute: '2-digit' }) }),
+    runtime === undefined && !at && m.status === 'done' && t('Done'),
+  ].filter(Boolean).join(' · ')}{tokens !== undefined && m.status === 'done' && <> · <data value={tokens} title={tokens.toLocaleString(document.documentElement.lang)}>
+    {compactCount(tokens, true)}</data> {t('tokens')}</>}</small>;
+}
+function Detail({ m, openFile }: { m: AgentMessage; openFile: (path: string, file?: Attachment) => void }) {
   switch (m.type) {
-    case 'permission-resolved': return <><small>{t('Permission')} · {m.decision}</small> <small>{m.decidedBy} {m.releaseReason}</small></>;
-    case 'question-resolved': return <><small>{t('Question resolved')}</small> <small>{m.decidedBy} {m.releaseReason}</small>
-      {m.answers?.map((row, i) => <p key={i}>{row.join(', ')}</p>)}</>;
-    case 'agent-activity': return m.status === 'retired' ? null : <details>
-      <summary>{m.title} · {m.status}{m.agentsTotal !== undefined && ` · ${m.agentsDone ?? 0}/${m.agentsTotal}`}</summary>
-      {m.subtitle && <p>{m.subtitle}</p>}
-      {m.children?.map(child => <p key={child.key}>{child.title} · {child.status} {child.phase}</p>)}
-      {m.output && <pre>{m.output.truncated && '…\n'}{m.output.text}</pre>}
-      {m.exitCode !== undefined && <small>{t('Exit code')} {m.exitCode}</small>}</details>;
-    case 'goal-state': return m.status === 'cleared' || m.status === 'active' ? null :
-      <small>{m.title} · {m.status} {m.detail}</small>;
-    case 'run-summary': return <small className="run-summary">{m.origin === 'background' && t('Background') + ' · '}
-      {t({ running: 'Working', done: 'Done', error: 'Failed', cancelled: 'Cancelled' }[m.status])}
-      {m.totalRuntimeMs !== undefined && ' · ' + elapsed(m.totalRuntimeMs)}
-      {m.tokens?.output !== undefined && <> · <Count session value={m.tokens.output}/> {t('tokens')}</>}</small>;
-    case 'task-list-state': return m.status === 'cleared' ? null : <details open={m.status === 'running'}>
-      <summary>{m.title ?? 'Tasks'} · {m.items.filter(i => i.status === 'done').length}/{m.items.length}</summary>
-      {m.items.map((item, i) => <p key={item.id ?? i}><small>{item.status} </small>{item.title} {item.detail}</p>)}
-      {writer && m.semantic && <PlanControls key={m.semantic.revision} conversation={writer} plan={m.semantic}/>}</details>;
-    case 'notice': case 'error': return <p role="status">{m.message}</p>;
+    case 'permission-resolved': return <small className="run-summary">{[t('Permission'), m.decision, m.decidedBy, m.releaseReason].filter(Boolean).join(' · ')}</small>;
+    case 'question-resolved': return <small className="run-summary">{[t('Question resolved'), m.answers?.map(row => row.join(', ')).join(' · '),
+      m.decidedBy, m.releaseReason].filter(Boolean).join(' · ')}</small>;
+    case 'run-summary': return <TurnFooter m={m}/>;
+    case 'notice': return <p className="aside-note">{m.message}</p>;
+    case 'error': return <p role="alert">{m.message}</p>;
     case 'fs-edit': return <details><summary>{m.path}</summary><pre>{m.diff ?? m.description}</pre></details>;
-    case 'file-artifact': return <button disabled={!!m.removedAt || !m.fetchUrl}
-      onClick={() => openFile(m.name, m)}><Paperclip/>{m.name}{m.removedAt ? ' · Removed' : ''}</button>;
-    case 'thinking': return <details><summary>{t('Thinking')}</summary><pre>{words(m)}</pre></details>;
-    case 'event': return <details className="tool-output"><summary>{m.name.replaceAll('-', ' ')}</summary>
-      {m.payload != null && <StructuredValue value={m.payload}/>}</details>;
+    case 'file-artifact': return <button className="attachment" disabled={!!m.removedAt || !m.fetchUrl}
+      onClick={() => openFile(m.name, m)}><Paperclip/>{m.name}{m.removedAt ? ' · ' + t('Removed') : ''}</button>;
+    case 'thinking': return <details className="aside"><summary>{t('Thinking')}</summary><pre>{words(m)}</pre></details>;
+    case 'event': return <NamedEvent name={m.name} payload={m.payload}/>;
     case 'history-reset': return m.notice ? <small>{m.notice}</small> : null;
     default: return null;
   }
 }
-type Mode = 'full' | 'concise' | 'answers';
+export type Mode = 'full' | 'concise' | 'answers';
 function displayRows(rows: Row[], mode: Mode, target?: string) {
   const answers = new Set<string>();
   if (mode === 'answers') {
@@ -157,11 +160,8 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
   const settled = new Set(rows.flatMap(({ message: m }) => m.type === 'permission-resolved' ||
     m.type === 'question-resolved' ? [m.requestId] : []));
   const visible = rows.filter(({ message: m, key }) => {
-    if (m.type === 'goal-state' && (m.status === 'active' || m.status === 'cleared') ||
-        m.type === 'task-list-state' && m.status === 'cleared' ||
-        m.type === 'agent-activity' && m.status === 'retired') return false;
     if (m.type === 'permission-request' || m.type === 'question-request') return !settled.has(m.requestId);
-    if (m.type === 'status' || m.type === 'metadata-update' || m.type === 'token-count' || m.type === 'terminal-output') return false;
+    if (m.type === 'terminal-output') return false;
     if (m.type === 'tool-result' && m.pending) return false;
     if (key === target) return true;
     if (mode === 'answers' && m.type === 'model-output' && !answers.has(key)) return false;
@@ -171,16 +171,17 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
   });
   return toolRows(visible, mode === 'full', target);
 }
+// Where the reader left each conversation, for as long as it stays loaded.
+const places = new WeakMap<Conversation, { key: string; top: number }>();
 export function Transcript({ state, conversation, jump, openFile, quote, mode }: {
   state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment) => void;
   quote: (text: string) => void; mode: Mode;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const [away, setAway] = useState(false);
+  const place = useRef(places.get(conversation));
+  const follow = useRef(!place.current);
+  const [away, setAway] = useState(!!place.current);
   const rows = useMemo(() => displayRows(state.rows, mode, jump?.key), [state.rows, mode, jump?.key]);
-  const goals = state.rows.flatMap(({ message }) =>
-    message.type === 'goal-state' && message.status === 'active' ? [message] : []);
   const list = useVirtualizer({
     count: rows.length, getScrollElement: () => container.current, estimateSize: () => 96,
     getItemKey: i => rows[i]!.key, overscan: 5,
@@ -200,6 +201,13 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
           (decision?.querySelector<HTMLInputElement>('input:enabled') ?? decision)?.focus({ preventScroll: true });
         });
       }
+    } else if (place.current && rows.length) {
+      const { key, top } = place.current;
+      const at = rows.findIndex(r => r.key === key);
+      place.current = undefined;
+      const offset = at >= 0 && list.getOffsetForIndex(at, 'start');
+      if (offset) list.scrollToOffset(offset[0] + top);
+      else { follow.current = true; setAway(false); list.scrollToIndex(rows.length - 1, { align: 'end' }); }
     } else if (follow.current && rows.length) list.scrollToIndex(rows.length - 1, { align: 'end' });
     else if (!state.newer && !state.paging && container.current) {
       // Opening a disclosure can grow the measured row without scrolling.
@@ -208,7 +216,7 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
       setAway(!follow.current);
     }
-  }, [total, rows, jump, list]);
+  }, [total, rows, jump, list, state.outbox]);
   const previous = useRef<{ key: string; top: number; newer: boolean } | null>(null);
   function page(newer = false) {
     const el = container.current;
@@ -232,8 +240,17 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
       list.scrollToIndex(anchor.newer ? 0 : rows.length - 1, { align: anchor.newer ? 'start' : 'end' });
     }
   }, [state.paging, rows, list]);
-  return <>{goals.map(goal => <div key={goal.key ?? 'current'} className="bar notice"><strong>{goal.title || t('Current goal')}</strong>
-    <small>{goal.detail}</small></div>)}<div className="transcript-wrap">
+  // Folded steps can leave a hundred messages shorter than the window. Fill
+  // it from history, a few pages at most, without moving the reader.
+  const filled = useRef(0);
+  useEffect(() => {
+    const el = container.current;
+    if (!el || !state.loaded || !state.older || state.paging || state.newer || state.status !== 'Online' || jump ||
+        !follow.current || filled.current >= 3 || total >= el.clientHeight) return;
+    filled.current++;
+    conversation.page();
+  }, [total, state.loaded, state.older, state.paging, state.status]);
+  return <div className="transcript-wrap">
     {(state.older || state.newer || state.interrupted) && <div className="earlier bar">
       {state.older && <button disabled={!!state.paging} onClick={() => page()}><ArrowUp/>{t('Earlier messages')}</button>}
       {state.newer && <button disabled={!!state.paging} onClick={() => page(true)}><ArrowDown/>{t('Later messages')}</button>}
@@ -246,10 +263,19 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
       const el = e.currentTarget;
       follow.current = !state.newer && !state.paging && el.scrollHeight - el.scrollTop - el.clientHeight < 60;
       setAway(!follow.current);
-      if (state.older && !previous.current && !state.paging && !state.feedback && el.scrollTop < 80 &&
+      const top = follow.current ? undefined : list.getVirtualItems().find(item => item.end >= el.scrollTop);
+      if (top) places.set(conversation, { key: rows[top.index]!.key, top: el.scrollTop - top.start });
+      else places.delete(conversation);
+      if (state.older && !previous.current && !state.paging && el.scrollTop < 80 &&
         el.scrollHeight > el.clientHeight + 200 && !follow.current && !document.hidden && !jump) page();
     }}>
-      {!rows.length && <div className="empty">{state.status === 'Online' ? t('No messages yet') : t(state.status)}</div>}
+      {!rows.length && (state.status === 'Failed' ? <div className="empty problem"><strong>{tr('sessionDetailBootstrapFailureTitle')}</strong>
+          <p>{state.feedback}</p><button className="outline" onClick={() => conversation.open()}>{t('Retry')}</button></div> :
+        state.occupied ? null : state.loaded ? <div className="empty">{t('No messages yet')}</div> :
+        state.slow ? <div className="empty problem"><strong>{tr('sessionDetailBootstrapTimeoutTitle')}</strong>
+          <p>{tr('sessionDetailBootstrapTimeoutBody')}</p><button className="outline" onClick={() => conversation.open()}>{t('Retry')}</button></div> :
+        <div className="empty" role="status"><LoaderCircle className="spin"/>{state.status === 'Offline' ? tr('sessionControlReconnecting') :
+          tr('sessionDetailBootstrapLoadingTitle')}</div>)}
       <div className="paper" style={{ height: total }}>{list.getVirtualItems().map(item => {
         const { message: m, key, action, steps } = rows[item.index]!;
         return <div key={key} data-index={item.index} ref={list.measureElement}
@@ -258,17 +284,29 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
             action={action} selected={jump?.key === key}/> :
             m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} quote={quote}/> :
             m.type === 'question-request' || m.type === 'permission-request' ? <Decision message={m} conversation={conversation}
-              enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}
-                writer={state.compatible && state.session?.authority?.prompt === 'full' ? conversation : undefined}/>}
+              enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}/>}
         </div>;
       })}</div>
+      {state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div>{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
     </div>
     {away && <button className="tail" onClick={() => {
       follow.current = true;
       if (state.newer || state.interrupted) conversation.open();
       else list.scrollToIndex(rows.length - 1, { align: 'end' });
-    }}><small>{state.rows.length}{state.total ? ' / ' + state.total : ''} {t('loaded')}</small><ArrowDown/>{t('Latest')}</button>}
-  </div></>;
+    }}><ArrowDown/>{t('Latest')}</button>}
+  </div>;
+}
+
+// One choice in the composer. It shows what the session runs now, and offers
+// an unlisted current value by name without making it selectable.
+function Pick({ label, name, value, chosen, options, change, disabled }: {
+  label: string; name: string; value: string; chosen?: string; options: [string, string][]; change(value: string): void; disabled?: boolean;
+}) {
+  if (!options.length && !chosen) return null;
+  const listed = options.some(([id]) => id === value);
+  return <select aria-label={label} title={label} disabled={disabled} value={listed ? value : ''} onChange={e => change(e.target.value)}>
+    {!listed && <option value="" disabled>{chosen || name}</option>}
+    {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>;
 }
 
 // Visiting a workspace page unmounts the editor (and stops dictation).
@@ -276,10 +314,10 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
 // override or carry it into another connection, account or session.
 const choices = new WeakMap<Conversation, { model?: ModelOption; effort: string; speed: string; mode: string }>();
 
-export function Composer({ account, conversation, client, state, quoted, dictate, desktop }: {
+export function Composer({ account, conversation, client, state, quoted, dictate, desktop, schedule }: {
   desktop: boolean;
   dictate: import('@cosyncing/client-core').Host['dictate'];
-  account: string; conversation: Conversation; state: Snapshot; client: Client; quoted?: { text: string };
+  account: string; conversation: Conversation; state: Snapshot; client: Client; quoted?: { text: string }; schedule(): void;
 }) {
   const key = account + ':draft:' + sessionKey(conversation.ref);
   const [text, setText] = useState(() => load(key, ''));
@@ -350,7 +388,10 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       return;
     }
     if (draft.text === current.current) { editing.current = false; setConflict(false); return; }
-    if (editing.current || current.current && !draft.text) { clearTimeout(timer.current); setConflict(true); }
+    // An empty shared draft has nothing to lose. It is what remains after a
+    // send, and the text here may never have reached the server.
+    if (!draft.text) { setConflict(false); if (!editing.current) edit('', false); return; }
+    if (editing.current) { clearTimeout(timer.current); setConflict(true); }
     else edit(draft.text, false);
   }, [state.draft]);
   const [progress, update] = useState('');
@@ -401,27 +442,55 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     if (restoring || busy) return;
     try { replace(attachFiles(files, list)); } catch (e) { fail(errorText(e)); }
   }
+  const suggestions = !text.startsWith('/') ? [] : state.commands.filter(c =>
+    c.name.toLowerCase().includes(text.slice(1).toLowerCase()) && text !== '/' + c.name).slice(0, 8);
   const stop = state.commands.find(c => c.name === 'stop' || c.name === 'interrupt');
   // Catalog frames carry new objects and can arrive in partial batches.
   // Keep the explicit selection visible even while its catalog reloads.
   const models = state.options?.models ?? [];
-  const selected = model ? models.findIndex(m => m.providerID === model.providerID &&
-    m.modelID === model.modelID && m.variant === model.variant) : -1;
   const modes = state.options?.modes ?? [];
-  return <footer><section className="composer" onDragOver={e => e.preventDefault()}
+  const info = state.session?.info;
+  const running = info?.currentModel;
+  const option = model ?? models.find(m => running && m.providerID === running.providerID && (m.modelID === running.modelID || m.resolvedModelID === running.modelID));
+  const speeds = option?.serviceTiers ?? [];
+  // Effort and speed belong to a model. Choosing one keeps the running model.
+  const refine = (next: { effort?: string; speed?: string }) => choose({ model: option, ...next });
+  const context = state.context;
+  const used = context?.max ? Math.min(100, Math.round(context.used / context.max * 100)) : undefined;
+  const drive = info?.control?.drive;
+  const takeover = state.compatible && state.status === 'Online' && !state.session?.authority?.canMutate && drive &&
+    (drive.takeoverAvailable ?? drive.supported);
+  const why = state.status === 'Ended' ? state.refusal || t('Session ended') : state.refusal || (state.status !== 'Online' ? '' :
+    !allowed && state.session?.authority?.prompt === 'answer-only' ? tr('sessionControlAnswersOnly') :
+    !allowed && !takeover ? drive?.reason || tr('sessionControlUnavailableDescription') :
+    takeover ? tr('sessionControlObservingDescription') : '');
+  return <footer>
+    {why && !allowed && <div className="observe-bar"><span>{why}</span>
+      {info?.terminalSyncHint && <button title={info.terminalSyncHint.command} onClick={() =>
+        void navigator.clipboard.writeText(info.terminalSyncHint!.command).catch(e => fail(errorText(e)))}><Copy/>{tr('sessionCopySyncCommand')}</button>}
+      {state.session?.joinExisting ? <button className="primary" onClick={() => conversation.open({ mode: 'resume', reason: 'join-existing',
+          owner: state.session?.joinExisting?.ownerRevision })}>{t('Join')}</button> :
+        state.session?.restoreDrive ? <button className="primary" onClick={() => conversation.open({ mode: 'resume', reason: 'app-restore' })}>{t('Drive')}</button> :
+        takeover ? <button className="primary" onClick={() => {
+          if (confirm(tr('sessionTakeoverTitle') + '\n\n' + tr('sessionTakeoverBody'))) conversation.open({
+            mode: drive.takeoverMode === 'live' ? 'live' : 'resume', reason: 'takeover' });
+        }}>{tr('sessionTakeOver')}</button> : null}
+    </div>}
+    <section className="composer" onDragOver={e => e.preventDefault()}
     onDrop={e => { e.preventDefault(); if (!busy) attach(e.dataTransfer.files); }}>
     {conflict && <div role="alert">{t('Draft changed on another device.')}
       <button onClick={() => { setConflict(false); edit(text); }}>{t('Keep mine')}</button>
       <button onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>{t('Use remote draft')}</button></div>}
-    {error && <div role="alert">{error}<button onClick={() => fail('')}><X/></button></div>}
+    {error && <div role="alert">{error}<button title={t('Dismiss')} onClick={() => fail('')}><X/></button></div>}
     {progress && <small>{progress}<button onClick={() => upload.current?.abort(Error(t('Upload paused. Send to resume.')))}>{t('Pause upload')}</button></small>}
-    {files.map(({ file, uploadId }, i) => <button key={i} disabled={busy} onClick={() => {
+    {!!files.length && <div className="chips">{files.map(({ file, uploadId }, i) => <button key={i} disabled={busy} onClick={() => {
       replace(files.filter((_, n) => n !== i));
       if (uploadId) void client.request('discard', { ...conversation.ref, uploadId }).catch(e => fail(errorText(e)));
-    }}>{file.name}<X/></button>)}
-    {text.startsWith('/') && state.commands.filter(c => c.name.startsWith(text.slice(1)) && text !== '/' + c.name).slice(0, 5)
-      .map(command => <button key={command.name} onClick={() => edit('/' + command.name)}>/{command.name}</button>)}
-    <textarea id="prompt" ref={prompt} value={text} rows={2} placeholder={allowed ? t('Message the agent…') : t('Draft a reply while observing…')} aria-label={t('Message')}
+    }}><Paperclip/>{file.name}<X/></button>)}</div>}
+    {/^\/\S*$/.test(text) && suggestions.length > 0 && <div className="slash">{suggestions.map(command =>
+      <button key={command.name} onClick={() => { edit('/' + command.name + ' '); prompt.current?.focus(); }}>/{command.name}
+        {command.description && <small className="truncate">{command.description}</small>}</button>)}</div>}
+    <textarea id="prompt" ref={prompt} value={text} rows={1} placeholder={allowed ? t('Message the agent…') : tr('sessionComposerDraftHint')} aria-label={t('Message')}
       onPaste={e => { if (!busy && e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
       onChange={e => { measureInput(e.timeStamp); edit(e.target.value); }} onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing &&
@@ -429,29 +498,32 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       }}/>
     <div className="bar"><input hidden multiple type="file" ref={picker} onChange={e => { attach(e.target.files); e.target.value = ''; }}/>
       <button title={t('Attach files')} disabled={busy || restoring} onClick={() => picker.current?.click()}><Paperclip/></button>
+      {allowed && <button title={t('Schedule message')} onClick={schedule}><CalendarClock/></button>}
       <Dictation native={dictate} disabled={busy || conflict} fail={fail} append={value => {
         edit(current.current + (current.current && !/\s$/.test(current.current) ? ' ' : '') + value);
       }}/>
-      {state.options?.agents?.length ? <select aria-label={t('Agent mode')} disabled={!allowed || busy} defaultValue="" onChange={e =>
-        conversation.act({ kind: 'set-agent', agent: e.target.value }).catch(err => fail(errorText(err)))}>
-        <option value="" disabled>{t('Agent')}</option>{state.options.agents.map(a => <option key={a.name}>{a.name}</option>)}</select> : null}
-      {(models.length > 0 || model) && <select aria-label={t('Model')} value={model && selected < 0 ? -2 : selected}
-        onChange={e => { choose({ model: models[+e.target.value], effort: '', speed: '' }); }}>
-        <option value="-1">{state.session?.info.currentModel?.modelID || t('Model')}</option>
-        {model && selected < 0 && <option disabled value="-2">{model.label}</option>}
-        {models.map((m, i) => <option key={i} value={i}>{m.label}</option>)}</select>}
-      {model?.reasoningEfforts?.length ? <select aria-label={t('Effort')} value={effort} onChange={e => choose({ effort: e.target.value })}>
-        <option value="">{t('Effort')}</option>{model.reasoningEfforts.map(e => <option key={e.effort} value={e.effort}>{e.label}</option>)}</select> : null}
-      {model?.serviceTiers?.length ? <select aria-label={t('Speed')} value={speed} onChange={e => choose({ speed: e.target.value })}>
-        <option value="">{t('Speed')}</option>{model.serviceTiers.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select> : null}
-      {modes.length || mode ? <select aria-label={t('Permission mode')} value={mode} onChange={e => choose({ mode: e.target.value })}>
-        <option value="">{t('Mode')}</option>
-        {mode && !modes.some(m => m.value === mode) && <option disabled value={mode}>{mode}</option>}
-        {modes.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}</select> : null}
+      {allowed && <>
+      <Pick label={t('Agent mode')} name={t('Agent')} disabled={busy} value={info?.currentAgent ?? ''}
+        options={state.options?.agents?.map(a => [a.name, a.name]) ?? []}
+        change={agent => conversation.act({ kind: 'set-agent', agent }).catch(err => fail(errorText(err)))}/>
+      <Pick label={t('Permission mode')} name={info?.currentMode || t('Mode')} value={mode || (info?.currentMode ?? '')} chosen={mode}
+        options={modes.map(m => [m.value, m.label])} change={mode => choose({ mode })}/>
+      {(models.length > 0 || model) && <Pick label={t('Model')} name={model?.label || running?.label || running?.modelID || info?.model || t('Model')}
+        value={String(option ? models.findIndex(m => m.providerID === option.providerID && m.modelID === option.modelID && m.variant === option.variant) : -1)}
+        options={models.map((m, i) => [String(i), m.label])} change={i => choose({ model: models[+i], effort: '', speed: '' })}/>}
+      <Pick label={t('Effort')} name={t('Effort')} value={effort || (model ? '' : running?.reasoningEffort ?? '')}
+        options={option?.reasoningEfforts?.map(e => [e.effort, e.label]) ?? []} change={effort => refine({ effort })}/>
+      {speeds.length > 0 && <Pick label={t('Speed')} name={t('Speed')}
+        value={speed || (model ? '' : info?.currentServiceTier ?? '')} options={[['default', tr('speedStandard')], ...speeds.map(s => [s.id, s.label] as [string, string])]}
+        change={speed => refine({ speed })}/>}</>}
       <span className="spacer"/>
-      {stop && state.session?.info.status === 'working' && <button title={t('Stop')} onClick={() =>
+      {context && <small className="context" title={context.max ? tr('sessionContextMeterTooltipExact', { used: context.used.toLocaleString(document.documentElement.lang),
+        max: context.max.toLocaleString(document.documentElement.lang), percent: used! }) : undefined}>
+        {used !== undefined && <meter aria-hidden min={0} max={100} value={used} data-low={used >= 90 ? 'critical' : used >= 75 ? 'low' : undefined}/>}
+        {compactCount(context.used, true)}{context.max && ' / ' + compactCount(context.max, true)}</small>}
+      {stop && info?.status === 'working' && allowed && <button title={t('Stop')} onClick={() =>
         conversation.act({ kind: 'command', name: stop.name }).catch(e => fail(errorText(e)))}><Square/></button>}
       <button className="primary" disabled={!allowed || restoring || busy || conflict || !(files.length || text.trim())}
-        onClick={submit} title={t('Send prompt')} aria-label={t('Send prompt')}><Send/></button>
+        onClick={submit} title={t('Send prompt')} aria-label={t('Send prompt')}><ArrowUp/></button>
     </div></section></footer>;
 }

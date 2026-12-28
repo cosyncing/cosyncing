@@ -1,6 +1,9 @@
 import type { AgentMessage, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Client, Frame, Outgoing, Profile, Ref, Stream } from '@cosyncing/broker-client';
 import { newId } from '@cosyncing/broker-client';
+import { applyLive, emptyLive, isLiveMessage, type LiveState } from './live';
+
+export * from './live';
 
 export type Account = { origin: string; id: string };
 export type Bounds = { x: number; y: number; width: number; height: number };
@@ -20,11 +23,16 @@ export interface Host {
   speechAvailable?(language: string): Promise<boolean>;
   dictate?(language: string, level: (value: number) => void): { result: Promise<string>; cancel(): void };
   desktop: boolean;
-  notify(alert: Alert, clicked: () => void): void;
+  notify(alert: Alert, clicked: () => void): Promise<'shown' | 'failed'>;
+  // Desktop only: read the setting, or change it when a value is given.
+  keepRunning?(value?: boolean): Promise<boolean>;
+  // Desktop only: whether the system can store a credential safely.
+  canRemember?(): Promise<boolean>;
   placement?(rect?: Bounds): Promise<Bounds>;
   openHtml?(text: string): Promise<void>;
   list(): Promise<Account[]>;
-  add(profile: Profile, remember: boolean): Promise<Account>;
+  // Give an account to sign in to again. It keeps its drafts and layouts.
+  add(profile: Profile, remember: boolean, renew?: string): Promise<Account>;
   remove(id: string): Promise<void>;
   client(id: string): Client;
   detach?(id: string, session: Ref): Promise<void>;
@@ -36,10 +44,17 @@ export const words = (m: AgentMessage) => m.type === 'user-message' ? m.text :
 export { newId };
 export type Row = { key: string; message: AgentMessage; bytes: number };
 export type Snapshot = {
+  live: LiveState;
   rows: Row[]; older?: string; newer?: string; paging?: string;
   total?: number; historyMs?: number;
   session?: Extract<Frame, { kind: 'session' }>; compatible: boolean;
-  status: 'Connecting' | 'Online' | 'Offline' | 'Ended'; feedback?: string;
+  status: 'Connecting' | 'Online' | 'Offline' | 'Ended' | 'Failed';
+  // A problem the reader can dismiss, and why this attachment cannot write.
+  feedback?: string; refusal?: string;
+  // History arrived at least once, and whether the wait for it is overdue.
+  loaded: boolean; slow?: boolean;
+  usage?: Extract<AgentMessage, { type: 'token-count' }>; context?: { used: number; max?: number };
+  outbox?: { id: string; text: string };
   options?: Extract<Frame, { kind: 'options' }>;
   commands: Extract<Frame, { kind: 'commands' }>['commands'];
   draft?: Extract<Frame, { kind: 'draft' }>;
@@ -48,6 +63,8 @@ export type Snapshot = {
 export function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Operation failed';
 }
+// Errors can arrive as String(error). The class name says nothing to a reader.
+const plain = (message: string) => message.replace(/^attach failed: /, '').replace(/^(?:\w*Error: )+/, '');
 function row(message: AgentMessage): Row {
   const identity = message.type === 'file-artifact' ? message.artifactKey :
     message.type === 'goal-state' ? message.key ?? 'current' : 'key' in message ? message.key :
@@ -57,6 +74,12 @@ function row(message: AgentMessage): Row {
 }
 const rowLimit = 500;
 const byteLimit = 4 * 1024 * 1024;
+// State and internal records. They are applied or ignored, never displayed,
+// so they must not push real messages out of the bounded window either.
+const internalEvents = new Set(['claude.init', 'init', 'transcript.unknown-type', 'dsh.session-event']);
+const isRecord = (m: AgentMessage) => isLiveMessage(m) || m.type === 'status' || m.type === 'metadata-update' ||
+  m.type === 'token-count' || m.type === 'event' && internalEvents.has(m.name) ||
+  m.type === 'run-summary' && m.status === 'running';
 type Reply = { done: (value: Extract<Frame, { kind: 'ack' }>) => void; fail: (error: Error) => void };
 
 // One bounded projection per reader. Only fresh frames from this attachment
@@ -69,14 +92,17 @@ export class Conversation {
   private restoreRevision?: string;
   private retry?: ReturnType<typeof setTimeout>;
   private pageTimer?: ReturnType<typeof setTimeout>;
+  private historyTimer?: ReturnType<typeof setTimeout>;
   private listeners = new Set<() => void>();
   private replies = new Map<string, Reply>();
-  private value: Snapshot = { status: 'Connecting', rows: [], compatible: false, commands: [], reconnects: 0 };
+  private value: Snapshot = { status: 'Connecting', rows: [], live: emptyLive, loaded: false, compatible: false, commands: [], reconnects: 0 };
   private paint?: number;
   private canPageForward = false;
   private requested?: { cursor: string; newer: boolean };
   private bytes = 0;
   private openedAt = 0;
+  private failure?: string;
+  private refused = false;
   constructor(private client: Client, readonly ref: Ref) {}
   snapshot = () => this.value;
   get attachment() { return this.generation; }
@@ -95,6 +121,7 @@ export class Conversation {
     this.replies.forEach(r => r.fail(Error('Delivery uncertain. Check the conversation before retrying.')));
     this.replies.clear();
     clearTimeout(this.pageTimer);
+    clearTimeout(this.historyTimer);
   }
   close() {
     this.generation++;
@@ -123,17 +150,30 @@ export class Conversation {
   private connect(options: Attach = this.observe ? { mode: 'observe' } : {}) {
     this.close();
     this.openedAt = performance.now();
+    this.refused = false;
     const generation = this.generation;
-    this.publish({ status: 'Connecting', compatible: false, session: undefined, feedback: undefined,
-      paging: undefined, commands: [], historyMs: undefined });
+    this.publish({ status: 'Connecting', compatible: false, session: undefined, refusal: undefined, slow: false,
+      paging: undefined, commands: [], historyMs: undefined, ...(this.attempt ? {} : { feedback: undefined }) });
+    this.historyTimer = setTimeout(() => this.publish({ slow: true }), 20000);
     this.socket = this.client.attach(this.ref, options, event => {
       if (this.generation === generation) this.receive(event);
     });
   }
+  dismiss() { this.publish({ feedback: undefined }); }
+  // A fresh attachment repeats the newest messages. When they overlap what is
+  // already loaded, keep the earlier part so the reader does not lose a place.
+  private retained(incoming: Row[]) {
+    const known = new Map(this.value.rows.map((item, i) => [item.key, i]));
+    const first = incoming.findIndex(item => known.has(item.key));
+    // Messages without a key cannot be matched. The ones before the overlap
+    // are loaded already, directly before it.
+    return first < 0 || this.value.newer ? [] : this.value.rows.slice(0, Math.max(0, known.get(incoming[first]!.key)! - first));
+  }
   private project(input: AgentMessage[], mode: 'older' | 'reset' | 'append' | 'newer') {
-    let rows = mode === 'reset' ? [] : this.value.rows.slice();
-    if (mode === 'reset') this.bytes = 0;
-    const incoming = input.map(row);
+    const incoming = input.filter(m => !isRecord(m)).map(row);
+    let rows = mode === 'reset' ? this.retained(incoming) : this.value.rows.slice();
+    const kept = mode === 'reset' && rows.length > 0;
+    if (mode === 'reset') this.bytes = rows.reduce((size, item) => size + item.bytes, 0);
     // Evict only at a server-supplied boundary. A page may contain unkeyed
     // messages, so retaining half a page and fetching it again duplicates rows.
     if ((mode === 'older' || mode === 'newer') && (incoming.length + rows.length > rowLimit ||
@@ -168,7 +208,28 @@ export class Conversation {
       this.bytes -= (mode === 'older' ? rows.pop() : rows.shift())!.bytes;
       clipped = true;
     }
-    this.publish({ rows, ...(clipped ? { interrupted: true } : {}) });
+    // The saved cursor points before the released rows. Following it would
+    // leave a hole, so the next request for older messages starts over.
+    this.publish({ rows, ...(clipped ? mode === 'older' ? { interrupted: true } : { older: undefined, interrupted: true } : {}) });
+    return kept;
+  }
+  // The session frame describes the moment of attaching. Follow live status
+  // from there, or Stop and the activity marks go stale within one turn.
+  private observeState(message: AgentMessage) {
+    const live = applyLive(this.value.live, message);
+    if (live !== this.value.live) this.publish({ live });
+    if (message.type === 'token-count') this.publish({ usage: message });
+    if (message.type === 'metadata-update' && message.key === 'contextUsage') {
+      const value = message.value as { used?: unknown; max?: unknown } | null;
+      if (typeof value?.used === 'number') this.publish({ context: { used: value.used,
+        max: typeof value.max === 'number' ? value.max : undefined } });
+    }
+    const { session } = this.value;
+    if (message.type !== 'status' || !session) return;
+    // Idle ends work in progress. It does not answer a pending question.
+    const status = message.status === 'running' ? 'working' :
+      message.status === 'idle' && session.info.status === 'working' ? 'idle' : undefined;
+    if (status && status !== session.info.status) this.publish({ session: { ...session, info: { ...session.info, status } } });
   }
   private receive(event: Frame) {
     switch (event.kind) {
@@ -178,14 +239,20 @@ export class Conversation {
         break;
       case 'session':
         this.attempt = 0;
-        this.publish({ session: event, status: 'Online', occupied: false, attached: true });
+        this.publish({ session: event, status: 'Online', occupied: false, attached: true, feedback: undefined });
         break;
       case 'history':
         this.canPageForward = !!event.newerHistory && !!event.endCursor;
         if (this.value.historyMs === undefined) this.publish({ historyMs: Math.round(performance.now() - this.openedAt) });
-        this.publish({ older: event.olderCursor, newer: undefined, paging: undefined, interrupted: !!event.gap,
-          feedback: event.gap?.message, total: event.truncated?.total });
-        this.project(event.messages, event.reset === false ? 'append' : 'reset');
+        clearTimeout(this.historyTimer);
+        {
+          const older = this.value.older;
+          const kept = this.project(event.messages, event.reset === false ? 'append' : 'reset');
+          this.publish({ older: kept ? older : event.olderCursor, newer: undefined, paging: undefined, interrupted: !!event.gap,
+            total: event.truncated?.total, loaded: true, slow: false });
+        }
+        for (const message of event.messages) if (message.type === 'token-count' || message.type === 'metadata-update') this.observeState(message);
+        this.publish({ live: event.messages.reduce(applyLive, event.reset === false ? this.value.live : emptyLive) });
         break;
       case 'history-page':
         if (!this.value.paging || this.value.paging !== event.clientMessageId) break;
@@ -203,6 +270,10 @@ export class Conversation {
         }
         break;
       case 'message':
+        this.observeState(event.message);
+        if (isRecord(event.message)) break;
+        if (event.message.type === 'user-message' && this.value.outbox && (event.message.clientKey === this.value.outbox.id ||
+            event.message.text === this.value.outbox.text)) this.publish({ outbox: undefined });
         if (this.value.newer && !['permission-request', 'permission-resolved', 'question-request', 'question-resolved'].includes(event.message.type)) {
           this.publish({ interrupted: true });
           break;
@@ -215,21 +286,42 @@ export class Conversation {
       case 'ack':
         if (event.clientMessageId && !event.pending) this.replies.get(event.clientMessageId)?.done(event);
         break;
-      case 'error': case 'notice': case 'attach-conflict': case 'nack':
-        if (event.clientMessageId) this.replies.get(event.clientMessageId)?.fail(Error(event.message));
-        this.publish({ feedback: event.message, ...(event.clientMessageId === this.value.paging ? { paging: undefined } : {}) });
+      case 'attach-conflict': this.publish({ refusal: event.message }); break;
+      case 'notice':
+        // Before the history this explains the attachment. Later it reports
+        // that an action worked, which the conversation itself shows.
+        if (!this.value.loaded || this.value.status !== 'Online') this.publish({ refusal: event.message });
         break;
+      case 'nack': case 'error': {
+        const reply = event.clientMessageId ? this.replies.get(event.clientMessageId) : undefined;
+        if (reply) { this.failure = event.message; reply.fail(Error(plain(event.message))); break; }
+        if (event.clientMessageId && event.clientMessageId === this.value.paging) {
+          clearTimeout(this.pageTimer);
+          this.publish({ paging: undefined, older: undefined, interrupted: true });
+          break;
+        }
+        // The broker repeats a refused action as a bare error. The control
+        // that sent it already shows the reason.
+        if (event.message === this.failure) { this.failure = undefined; break; }
+        this.refused = true;
+        this.publish({ feedback: plain(event.message) });
+        break;
+      }
       case 'ended':
         this.close();
-        this.publish({ status: 'Ended', session: undefined, compatible: false, feedback: event.reason });
+        this.publish({ status: 'Ended', session: undefined, compatible: false, refusal: event.reason });
         break;
       case 'disconnected':
         // Ignore late frames but retain this window's editor reservation
         // until we reconnect or the user actually closes the session.
         this.generation++;
         this.interrupt();
-        this.publish({ status: 'Offline', compatible: false, session: undefined, feedback: event.reason, occupied: event.occupied });
-        if (event.occupied) break;
+        // Keep the reason the server gave before it closed. A session it has
+        // refused to open will not open by repeating the request, unlike one
+        // whose server cannot be reached yet.
+        this.publish({ status: this.refused && !this.value.attached ? 'Failed' : 'Offline', compatible: false, session: undefined,
+          feedback: this.value.feedback ?? event.reason, occupied: event.occupied });
+        if (event.occupied || this.value.status === 'Failed') break;
         this.retry = setTimeout(() => {
           this.publish({ reconnects: this.value.reconnects + 1 });
           this.connect();
@@ -248,7 +340,7 @@ export class Conversation {
     this.publish({ paging: id });
     this.pageTimer = setTimeout(() => {
       if (this.value.paging === id) this.publish({ paging: undefined, feedback: 'History request timed out.' });
-    }, 15000);
+    }, 30000);
   }
   send(event: Outgoing) {
     const { session, compatible, status } = this.value;
@@ -263,9 +355,13 @@ export class Conversation {
     try {
       return await new Promise<Extract<Frame, { kind: 'ack' }>>((done, fail) => {
         this.replies.set(id, { done, fail });
-        timer = setTimeout(() => fail(Error('No confirmation. Check the session before retrying.')), 30000);
+        timer = setTimeout(() => fail(Error('No confirmation. Check the session before retrying.')), 60000);
         this.send({ ...event, clientMessageId: id });
+        if (event.kind === 'prompt') this.publish({ outbox: { id, text: String(event.text ?? '') } });
       });
+    } catch (error) {
+      if (this.value.outbox?.id === id) this.publish({ outbox: undefined });
+      throw error;
     } finally {
       clearTimeout(timer);
       this.replies.delete(id);
