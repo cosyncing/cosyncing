@@ -1184,6 +1184,11 @@ class CodexHomeAdapter implements AgentBackend {
     };
   }
 
+  /** A rewound thread is listed by its first file, whichever of its files the id names. */
+  listedSessionId(sessionId: string): string {
+    return enc(codexThreadRolloutOf(codexRolloutPathOf(sessionId, this.sessionsRoot), this.sessionsRoot).idPath);
+  }
+
   async attach(sessionId: string, mode?: AttachMode, opts?: AttachOptions): Promise<SessionConnection> {
     // Any of a thread's files opens the thread, at the file Codex is writing.
     const rollout = codexThreadRolloutOf(codexRolloutPathOf(sessionId, this.sessionsRoot), this.sessionsRoot);
@@ -1801,6 +1806,12 @@ export class CodexAdapter extends CodexHomeAdapter {
       for (const stop of watching.values()) stop();
       watching.clear();
     };
+  }
+
+  override listedSessionId(sessionId: string): string {
+    const name = codexRolloutName(dec(sessionId));
+    if (!name || name.rolloutId === name.threadId) return sessionId;
+    return this.accountFor(sessionId)?.listedSessionId(sessionId) ?? super.listedSessionId(sessionId);
   }
 
   override async attach(sessionId: string, mode?: AttachMode, opts?: AttachOptions): Promise<SessionConnection> {
@@ -4469,7 +4480,9 @@ class CodexObserveConnection implements SessionConnection {
         this.deferAssistant(ln, idx);
         continue;
       }
-      for (const m of mapLine(ln, idx, this.liveEnrich, this.liveRuntime, undefined, this.published)) this.emit(m);
+      const messages = mapLine(ln, idx, this.liveEnrich, this.liveRuntime, undefined, this.published);
+      for (const m of messages) this.emit(m);
+      recheckQueuedMessage(messages, ln.payload?.item?.client_id, ln.payload?.thread_id, (m) => this.emit(m));
     }
   }
 
@@ -6491,19 +6504,23 @@ class CodexResumeConnection implements SessionConnection {
     if (item.type === 'userMessage') {
       const text = userInputText(item.content);
       const clientKey = item.clientId ? this.appSendClientKeys.get(String(item.clientId)) : undefined;
-      if (text) this.emit({
-        type: 'user-message',
-        text,
-        imageCount: imageInputCount(item.content),
-        // CR4b: the same `(turnId, ordinal)` identity the rollout rebuilds, not the invented
-        // `clientId`. `clientKey` still correlates the optimistic bubble by exact send token — that
-        // is echo correlation, not identity, and it is never derived from text.
-        key: this.liveUserMessageKey(turnId, item),
-        turnId,
-        // Codex 0.171+ stamps the item with `startedAtMs`, the instant its rollout record carries.
-        sentAt: timestampToMs(item.createdAt ?? item.created_at ?? item.timestamp ?? item.startedAt ?? item.started_at ?? item.startedAtMs),
-        ...(clientKey ? { clientKey } : {}),
-      });
+      if (text) {
+        const row = codexUserRow({
+          type: 'user-message',
+          text,
+          imageCount: imageInputCount(item.content),
+          // CR4b: the same `(turnId, ordinal)` identity the rollout rebuilds, not the invented
+          // `clientId`. `clientKey` still correlates the optimistic bubble by exact send token — that
+          // is echo correlation, not identity, and it is never derived from text.
+          key: this.liveUserMessageKey(turnId, item),
+          turnId,
+          // Codex 0.171+ stamps the item with `startedAtMs`, the instant its rollout record carries.
+          sentAt: timestampToMs(item.createdAt ?? item.created_at ?? item.timestamp ?? item.startedAt ?? item.started_at ?? item.startedAtMs),
+          ...(clientKey ? { clientKey } : {}),
+        }, item.clientId, this.threadId);
+        this.emit(row);
+        recheckQueuedMessage([row], item.clientId, this.threadId, (message) => this.emit(message));
+      }
       // Native answers have no request id. Match only a unique quoted question title and a
       // fresh user item; replaying an old answer cannot settle a later question with the same title.
       if (text && item.id) {
@@ -8274,14 +8291,14 @@ export function mapLine(
         runtime.recordUser(userKey, turnId);
         runtime.expectUserDualEmission('item', text, turnId);
         const imageCount = imageInputCount(item.content);
-        return [{
+        return [codexUserRow({
           type: 'user-message',
           text,
           key: userKey,
           turnId,
           sentAt: ts ?? timestampToMs(p.started_at_ms),
           ...(imageCount ? { imageCount } : {}),
-        }, ...runtime.asyncQuestionResolutions(text, userKey)];
+        }, item.client_id, p.thread_id), ...runtime.asyncQuestionResolutions(text, userKey)];
       }
       case 'agent_message': {
         if (!p.message) return [];
@@ -8792,6 +8809,48 @@ function codexThreadDelivery(item: any, turnId: string): AgentMessage | undefine
     ...(turnId && !steer ? { turnId } : {}),
   };
   return { type: 'event', name: PEER_MESSAGE_EVENT, payload };
+}
+
+/**
+ * The row for a user message: the user's own, or another thread's when `codex queue` delivered it.
+ *
+ * Codex hands over a queued message as an ordinary user message that names no sender. The sender's
+ * log does (see {@link codexQueuedSender}). Without that proof the row stays the user's: they can run
+ * `codex queue` themselves. The key and the turn's bookkeeping are the same either way.
+ */
+function codexUserRow(row: UserMessageRow, clientId: unknown, receiver: unknown): AgentMessage {
+  const sender = codexQueuedSender(clientId, receiver);
+  if (!sender) return row;
+  const from = codexThreadName(sender);
+  const payload: PeerMessagePayload = {
+    senderKind: 'session',
+    ...boundContextBody(row.text, PEER_MESSAGE_BODY_MAX_UNITS),
+    ...(from ? { from } : {}),
+    ...(row.key ? { key: row.key } : {}),
+    ...(row.turnId && row.key === codexUserMessageKey(row.turnId, 0) ? { turnId: row.turnId } : {}),
+  };
+  return { type: 'event', name: PEER_MESSAGE_EVENT, payload };
+}
+
+type UserMessageRow = Extract<AgentMessage, { type: 'user-message' }>;
+
+/** A queued message can reach its thread a moment before the sender's log names the sender. For one
+ *  that just went out as the user's, look again, and have the clients reload once there is a sender. */
+function recheckQueuedMessage(
+  sent: AgentMessage[],
+  clientId: unknown,
+  receiver: unknown,
+  emit: (message: AgentMessage) => void,
+  delays = [1000, 5000],
+): void {
+  const queuedAt = uuidV7Ms(clientId);
+  const [delay, ...later] = delays;
+  if (queuedAt === undefined || delay === undefined || Date.now() - queuedAt > 10_000) return;
+  if (!sent.some((message) => message.type === 'user-message')) return;
+  setTimeout(() => {
+    if (codexQueuedSender(clientId, receiver)) emit({ type: 'history-reset' });
+    else recheckQueuedMessage(sent, clientId, receiver, emit, later);
+  }, delay).unref?.();
 }
 
 /** Name the thread a message goes to, where the row would otherwise show the tool's own name. */
@@ -10076,6 +10135,131 @@ function codexThreadSurface(rollout: CodexThreadRollout, surface: CodexSessionSu
     if (before.currentModel) return before;
   }
   return surface;
+}
+
+/** When a UUIDv7 was made, in ms. */
+function uuidV7Ms(id: unknown): number | undefined {
+  return typeof id === 'string' && UUID_V7.test(id) ? parseInt(id.slice(0, 8) + id.slice(9, 13), 16) : undefined;
+}
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** What `codex queue` prints, and so what the log of the thread that ran it holds. */
+const CODEX_QUEUED = new RegExp(`Queued message (${UUID_PATTERN}) for thread (${UUID_PATTERN})`, 'gi');
+
+/** The sender found for a queued message, by the message's id, or null for none. */
+const codexQueuedSenders = new Map<string, string | null>();
+
+/**
+ * The thread that sent a message with `codex queue`, or undefined when no log proves one.
+ *
+ * Only a queued message carries a UUIDv7 as its client id, made when it was queued: a prompt typed in
+ * the terminal carries another kind and the app's own sends carry its prefix. The command's output
+ * names the receiver and an id made within milliseconds of that one (measured on 0.180.0: 29 of 30
+ * messages had exactly one such log, 0 to 6 ms apart; the last had none).
+ */
+function codexQueuedSender(clientId: unknown, receiver: unknown): string | undefined {
+  const queuedAt = uuidV7Ms(clientId);
+  // Without a known home there is no log to read, which proves nothing about the message.
+  if (queuedAt === undefined || !receiver || codexThreadNames.size === 0) return undefined;
+  const known = codexQueuedSenders.get(String(clientId));
+  if (known !== undefined) return known ?? undefined;
+  const search = (): Set<string> => new Set(codexRolloutsWrittenAcross(queuedAt)
+    .filter((file) => logsQueuedMessage(file.path, String(receiver), queuedAt))
+    .map((file) => file.threadId));
+  const listing = codexRolloutSpans;
+  let senders = search();
+  // A listing made earlier can lack the log: its home may have been read only since. A miss counts
+  // only against a new one.
+  if (senders.size === 0 && codexRolloutSpans === listing) {
+    codexRolloutSpans = { at: 0, files: [] };
+    senders = search();
+  }
+  const sender = senders.size === 1 ? [...senders][0] : undefined;
+  // A sender's log can still be on its way; once it cannot, the answer is final.
+  if (sender || Date.now() - queuedAt > CODEX_QUEUE_LOG_MS) {
+    codexQueuedSenders.set(String(clientId), sender ?? null);
+    if (codexQueuedSenders.size > 4096) codexQueuedSenders.delete(codexQueuedSenders.keys().next().value!);
+  }
+  return sender;
+}
+
+/** How far apart the two ids of one queued message can be made. Wider would name the sender of a
+ *  message queued just before or after this one. */
+const CODEX_QUEUE_ID_MS = 100;
+
+/** How long after queueing a message the record of the command that queued it is looked for. */
+const CODEX_QUEUE_LOG_MS = 60_000;
+
+type CodexRolloutSpan = { path: string; threadId: string; bornAt: number; writtenAt: number };
+let codexRolloutSpans: { at: number; files: CodexRolloutSpan[] } = { at: 0, files: [] };
+
+/** The rollouts that existed at [time] and were written since, in the homes read so far. */
+function codexRolloutsWrittenAcross(time: number): CodexRolloutSpan[] {
+  const now = Date.now();
+  // One history can hold many queued messages. A listing made well after them serves them all.
+  if (codexRolloutSpans.at < time + 1000 || now - codexRolloutSpans.at > 5000) {
+    const files: CodexRolloutSpan[] = [];
+    for (const home of codexThreadNames.keys()) {
+      for (const path of findRollouts(join(home, 'sessions'))) {
+        const name = codexRolloutName(path);
+        const written = statSafe(path);
+        if (name && written) {
+          files.push({ path, threadId: name.threadId, bornAt: uuidV7Ms(name.rolloutId) ?? 0, writtenAt: written.mtimeMs });
+        }
+      }
+    }
+    codexRolloutSpans = { at: now, files };
+  }
+  // A file's time comes from a coarser clock, which can be some ms behind.
+  return codexRolloutSpans.files.filter((file) => file.bornAt <= time && file.writtenAt >= time - 1000);
+}
+
+/** Whether a rollout records `codex queue` queueing a message for [receiver] at [queuedAt]. */
+function logsQueuedMessage(path: string, receiver: string, queuedAt: number): boolean {
+  let fd: number | undefined;
+  try {
+    fd = openRegularFileSync(path);
+    const from = rolloutOffsetBefore(fd, queuedAt - 1000);
+    const text = readFdBytes(fd, from, 2 * 1024 * 1024).toString('utf8');
+    if (!text.includes(`for thread ${receiver}`)) return false;
+    return text.split('\n').some((raw) => {
+      if (!raw.includes(`for thread ${receiver}`)) return false;
+      const record = parseLineOrNull(raw);
+      const item = record?.type === 'event_msg' && record.payload?.type === 'item_completed' ? record.payload.item : undefined;
+      if (item?.type !== 'CommandExecution' || !((lineTimestampMs(record) ?? Infinity) <= queuedAt + CODEX_QUEUE_LOG_MS)) return false;
+      return [...String(item.aggregated_output ?? '').matchAll(CODEX_QUEUED)].some(([, id, thread]) =>
+        thread === receiver && Math.abs((uuidV7Ms(id) ?? Infinity) - queuedAt) <= CODEX_QUEUE_ID_MS);
+    });
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
+  }
+}
+
+/** The start of a record written before [time], with little more than 64 KiB between it and the
+ *  first one written after. Records are in time order and each begins with its timestamp. */
+function rolloutOffsetBefore(fd: number, time: number): number {
+  let before = 0;
+  let after = fstatSync(fd).size;
+  while (after - before > 64 * 1024) {
+    const middle = Math.floor((before + after) / 2);
+    let start = middle;
+    for (let end = -1; end < 0 && start < after;) {
+      const chunk = readFdBytes(fd, start, 16 * 1024);
+      end = chunk.indexOf(0x0a);
+      start += end < 0 ? chunk.length || after : end + 1;
+    }
+    const stamp = start < after ? /^\{"timestamp":"([^"]+)"/.exec(readFdBytes(fd, start, 64).toString('latin1')) : undefined;
+    if (stamp && Date.parse(stamp[1]!) < time) before = start;
+    else after = middle;
+  }
+  return before;
+}
+
+function readFdBytes(fd: number, offset: number, length: number): Buffer {
+  const buffer = Buffer.alloc(length);
+  return buffer.subarray(0, readSync(fd, buffer, 0, length, offset));
 }
 
 /** What an open session tells its clients when its thread is rewound. */
