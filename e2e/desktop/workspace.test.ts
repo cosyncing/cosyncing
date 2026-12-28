@@ -155,6 +155,9 @@ const palette = async (page: Page, name: string) => {
   await page.getByRole('dialog').getByText(name, { exact: true }).click();
 };
 const drives = /Synced|Driving/;
+// The box is disabled until the system says whether it can store a credential,
+// and that answer sets it. Read its state only after that.
+const forget = (page: Page) => page.locator('input[name=remember]:enabled').uncheck();
 
 async function desktop(broker: Broker, origin: string, run: (app: ElectronApplication, first: Page) => Promise<void>) {
   const downloads = join(broker.paths.root, 'downloads');
@@ -173,7 +176,7 @@ async function desktop(broker: Broker, origin: string, run: (app: ElectronApplic
     first.setDefaultTimeout(12000);
     await first.getByLabel('Server address').fill(origin);
     await first.getByLabel('Access token').fill(broker.token!);
-    await first.getByLabel('Remember on this computer').uncheck();
+    await forget(first);
     await first.getByRole('button', { name: 'Connect', exact: true }).click();
     await run(app, first);
   } catch (error) {
@@ -685,7 +688,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       const { qr } = await createOffer(pi.client, { clientLabel: 'Companion' });
       await first.getByTitle(primary.origin, { exact: true }).click();
       await first.getByRole('button', { name: 'Add server' }).click();
-      await first.getByLabel('Remember on this computer').uncheck();
+      await forget(first);
       await first.getByLabel('Server address').fill(broker.url);
       await first.getByLabel('Use a one-time pairing link').check();
       await first.getByLabel('Pairing link', { exact: true }).fill(qr);
