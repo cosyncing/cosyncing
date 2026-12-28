@@ -559,7 +559,9 @@ test('recover protected connections, keep transfers live and move the editor to 
       await first.getByTitle('Browse files').click();
       await first.getByRole('button', { name: 'example.html' }).click();
       const preview = first.frameLocator('iframe[title="HTML preview"]').frameLocator('iframe');
-      await preview.getByRole('button', { name: 'Inspect context' }).click();
+      // The frame has its own process. A pointer event sent as it appears can
+      // reach the page behind it, so run the document's handler directly.
+      await preview.getByRole('button', { name: 'Inspect context' }).dispatchEvent('click');
       await preview.getByText('undefinedundefined', { exact: true }).waitFor();
       await first.getByRole('button', { name: 'Source', exact: true }).click();
       await first.locator('.files pre').filter({ hasText: 'typeof window.workspace' }).waitFor();
@@ -904,7 +906,14 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         if (name === 'status') {
           expect(await page.locator('.panel data').allTextContents()).toEqual(['126.5k', '12.8k', '1.2M', '875']);
         }
-        if (name === 'files') await page.locator('.panel').getByText('README.md', { exact: true }).waitFor();
+        if (name === 'files') {
+          // Files returns to the last file. Leave its folder for the workspace.
+          await page.locator('.panel .source').waitFor();
+          await button('Up one folder').click();
+          await page.locator('.panel').getByRole('button', { name: 'index.ts' }).waitFor();
+          await button('Up one folder').click();
+          await page.locator('.panel').getByText('README.md', { exact: true }).waitFor();
+        }
         await capture(name);
         await button('Close panel').click();
       }
