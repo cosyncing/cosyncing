@@ -700,14 +700,36 @@ test('walk the desktop workspace from overview to settings with a draft open', a
   }) });
   const broker = await startBroker({ name: 'workspace-tour', token: true,
     env: { COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_TOKDASH_URL: usage.url },
+    setup: async paths => {
+      const now = new Date().toISOString();
+      for (const title of ['Compare query latency', 'Fix file watcher on Windows', 'Add a backfill for renamed documents']) {
+        writeRollout(paths.home, { day: now.slice(0, 10), rows: [codexUser(title, now)] });
+      }
+    },
   }).catch(async error => { await usage.stop(); throw error; });
   try {
     const api = broker.client();
+    const scan = { command: 'cd atlas && rg -n rebuildIndex src', description: 'Find the index entry points' };
+    const read = { path: 'src/index.ts', offset: 40, limit: 3 };
+    const check = { command: 'bun test watcher.test.ts', description: 'Check the file watcher' };
     const pi = await PiBridgeSession.open(api, broker.paths.root, 'atlas', {
       title: 'Review the search index',
       history: [
         { t: 'user', key: 'start', text: 'Where does the search index get rebuilt?' },
+        { t: 'tool-call', callId: 'scan', name: 'bash', args: scan },
+        { t: 'tool-call', callId: 'read', name: 'read', args: read },
+        { t: 'tool-result', callId: 'read', name: 'read', args: read, result: 'init();\nrebuildIndex();\nwatch(rebuildIndex);' },
+        { t: 'tool-result', callId: 'scan', name: 'bash', args: scan, details: { exitCode: 0 },
+          result: '\u001b[32msrc/index.ts\u001b[0m:42:rebuildIndex();\nsrc/index.ts:43:watch(rebuildIndex);' },
+        { t: 'tool-call', callId: 'docs', name: 'lookup_docs', args: { query: 'index refresh', limit: 2 } },
+        { t: 'tool-result', callId: 'docs', name: 'lookup_docs', result: { content: [{ type: 'text',
+          text: '[{"module":"index","trigger":"Startup"},{"module":"watcher","trigger":"File change"}]' }] } },
+        { t: 'tool-call', callId: 'check', name: 'bash', args: check },
+        { t: 'tool-result', callId: 'check', name: 'bash', args: check, isError: true, details: { exitCode: 1 },
+          result: 'No matching test files found for watcher.test.ts' },
         { t: 'final', key: 'answer', text: 'The index is rebuilt in **two places**.\n\n- On startup, the app reads the saved index.\n- When a document changes, only its own entry is updated.\n\nThe next step is to check the watcher in `src/index.ts`.' },
+        { t: 'run', key: 'review', turnId: 'review', status: 'done', assistantMessageKey: 'answer', totalRuntimeMs: 13200,
+          tokens: { input: 126450, output: 12848, cacheRead: 1200000, cacheWrite: 875, cost: 0.0512 } },
       ],
     });
     writeFileSync(join(pi.cwd, 'README.md'), '# Atlas\n\nSearch index notes');
@@ -777,6 +799,11 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.locator('.transcript').getByText(/Where does the search/).waitFor();
       await draft.fill('Check the watcher next.');
       await capture('conversation');
+      const tools = page.locator('.transcript details');
+      await tools.first().locator('summary').click();
+      await tools.first().scrollIntoViewIfNeeded();
+      await capture('tools');
+      await tools.first().locator('summary').click();
       await title('Find in session').click();
       await page.getByLabel('Search messages').fill('rebuilt');
       await dialog.locator('mark').first().waitFor();
