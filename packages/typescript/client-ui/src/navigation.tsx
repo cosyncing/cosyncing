@@ -1,37 +1,80 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
-import { project, sessionKey, type Account, type Host } from '@cosyncing/client-core';
-import { Resource } from './common';
+import type { Roster } from '@cosyncing/broker-client';
+import { errorText, project, sessionKey, type Account, type Host } from '@cosyncing/client-core';
 import { t } from './i18n';
 
+type OpenResult = (target: { account: Account; key: string; title: string }) => void;
+
+function useServerRoster(host: Host, id: string, window: '7d' | 'all', enabled: boolean) {
+  const [roster, setRoster] = useState<Roster>();
+  const [error, fail] = useState('');
+  const [pending, loading] = useState(false);
+  const [revision, retry] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    async function read() {
+      loading(true);
+      fail('');
+      try {
+        const result = await host.client(id).request('roster', { window, refresh: window === 'all' || revision > 0 });
+        if (current && result) setRoster(result);
+      } catch (e) {
+        if (current) fail(errorText(e));
+      } finally { if (current) loading(false); }
+    }
+    void read();
+    return () => { current = false; };
+  }, [host, id, window, enabled, revision]);
+  return { roster, pending, error, refresh: () => retry(n => n + 1) };
+}
+
+function ServerResults({ account, host, open, needle, searched, hidden, status }: {
+  account: Account; host: Host; open: OpenResult; needle: string; searched: boolean; hidden: boolean; status: string;
+}) {
+  const recent = useServerRoster(host, account.id, '7d', true);
+  const full = useServerRoster(host, account.id, 'all', searched);
+  const { roster, pending, error, refresh } = needle ? full : recent;
+  const shown = roster ?? recent.roster;
+  const sessions = shown?.sessions ?? [];
+  const results = sessions.filter(s => (hidden || !(s.appHidden || s.appHiddenByAncestor)) &&
+    (!status || s.status === status) &&
+    [s.title, s.id, s.tool, s.cwd, project(s)].some(term => term?.toLowerCase().includes(needle)));
+  return <section><h3>{account.origin}</h3>
+    <div className="bar"><small>{results.length} / {sessions.length} {shown?.complete === false && ' · ' + t('Incomplete list')}</small>
+      {pending && <small role="status">{t('Loading…')}</small>}
+      <button title={t('Refresh')} disabled={pending} onClick={refresh}><RefreshCw/></button></div>
+    {error && <div role="alert">{error} <button onClick={refresh}>{t('Retry')}</button></div>}
+    {results.map(s => <button key={sessionKey(s)} className="overview-row"
+      onClick={() => open({ account, key: sessionKey(s), title: s.title || s.id })}>
+      <i className={s.status}/><span className="truncate">{s.title || s.id}</span>
+      <small>{project(s)} · {s.tool}</small><ArrowRight/></button>)}
+  </section>;
+}
+
 export function AllServers({ accounts, host, open }: {
-  accounts: Account[]; host: Host; open: (target: { account: Account; key: string }) => void;
+  accounts: Account[]; host: Host; open: OpenResult;
 }) {
   const [query, search] = useState('');
+  // Start each full scan once per visit. Clearing the input changes the
+  // displayed range without discarding a pending or completed scan.
+  const [searched, setSearched] = useState(false);
   const [hidden, include] = useState(false);
   const [status, filter] = useState('');
   const needle = query.trim().toLowerCase();
   return <section><div className="search"><input autoFocus aria-label={t('Search all servers')} type="search"
-    placeholder={t('Search title, agent or project')} value={query} onChange={e => search(e.target.value)}/>
+    placeholder={t('Search title, agent or project')} value={query} onChange={e => {
+      search(e.target.value);
+      if (e.target.value.trim()) setSearched(true);
+    }}/>
     <select aria-label={t('Session status')} value={status} onChange={e => filter(e.target.value)}>
       <option value="">{t('All statuses')}</option><option value="needs-input">{t('Waiting for you')}</option>
       <option value="working">{t('Working')}</option><option value="idle">{t('Idle')}</option>
     </select></div>
     <label><input type="checkbox" checked={hidden} onChange={e => include(e.target.checked)}/>{t('Include hidden sessions')}</label>
-    {accounts.map(account => <section key={account.id}><h3>{account.origin}</h3>
-      <Resource query={() => host.client(account.id).request('roster', false)}>{({ sessions, complete }, refresh) => {
-        const results = sessions.filter(s => (hidden || !(s.appHidden || s.appHiddenByAncestor)) &&
-          (!status || s.status === status) &&
-          [s.title, s.id, s.tool, s.cwd, project(s)].some(term => term?.toLowerCase().includes(needle)));
-        return <>
-          <div className="bar"><small>{results.length} / {sessions.length} {complete === false && ' · ' + t('Incomplete list')}</small>
-            <button title={t('Refresh')} onClick={refresh}><RefreshCw/></button></div>
-          {results.map(s => <button key={sessionKey(s)} className="overview-row"
-            onClick={() => open({ account, key: sessionKey(s) })}>
-            <i className={s.status}/><span className="truncate">{s.title || s.id}</span>
-            <small>{project(s)} · {s.tool}</small><ArrowRight/></button>)}
-        </>;
-      }}</Resource></section>)}
+    {accounts.map(account => <ServerResults key={account.id} account={account} host={host} open={open}
+      needle={needle} searched={searched} hidden={hidden} status={status}/>)}
   </section>;
 }
 export function ShortcutHelp({ desktop }: { desktop: boolean }) {

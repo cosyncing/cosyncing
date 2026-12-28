@@ -393,6 +393,8 @@ const extra: Record<string, [string, string, string, string]> = {
   'Access token': ['访问令牌', 'アクセストークン', '액세스 토큰', 'Token de acceso'],
   'Working': ['进行中', '実行中', '진행 중', 'En curso'],
   'Recent sessions': ['最近会话', '最近のセッション', '최근 세션', 'Sesiones recientes'],
+  'Show older sessions': ['显示更早的会话', '過去のセッションを表示', '이전 세션 표시', 'Mostrar sesiones anteriores'],
+  'Last 7 days': ['最近 7 天', '過去7日間', '최근 7일', 'Últimos 7 días'],
   'Waiting for you': ['等待你的回复', '返答待ち', '응답 대기', 'Esperando tu respuesta'],
   'All commands': ['所有命令', 'すべてのコマンド', '모든 명령', 'Todos los comandos'],
   'New': ['新建', '新規', '새로 만들기', 'Nuevo'],

@@ -47,10 +47,15 @@ and denied access stop recovery. Changes reconnect open sessions. Check the
 history before retrying an interrupted action. The app never resends it.
 
 The desktop checks each open stream periodically and after wake or network
-changes. A silent stream reconnects even when the server still answers new
-requests. Fixed profiles stay on the selected address. Automatic recovery
+changes. Incoming data keeps the stream alive while a large history loads.
+A silent stream reconnects even when the server still answers new requests.
+Fixed profiles stay on the selected address. Automatic recovery
 checks server health separately before dropping a route after a timeout.
-Manual refresh allows up to 90 seconds for a full session scan.
+
+The sidebar refreshes the last seven days every 15 seconds and reuses an
+unchanged list. Filter sessions, type in Quick switch or choose **Show older
+sessions** to include older history. **Last 7 days** returns to the recent list.
+Manual refresh and full-history searches allow up to 90 seconds for discovery.
 
 Open sessions keep retrying with up to 30 seconds between attempts. You can
 keep drafting while offline. Press **Ctrl+Enter** (**⌘+Enter** on macOS) to
@@ -69,13 +74,16 @@ browser profile to avoid mixing caches with an existing installation.
 
 Ctrl/Cmd+P switches sessions. Add Shift to open the command palette. Ctrl/Cmd+F
 finds messages in the current session. Add Shift to filter the sidebar.
-Alt+N looks for a pending decision on connected servers. Save layout stores
-the open tabs, pane sizes and desktop window placement. Restore it by name
+Alt+N looks for a pending decision on connected servers. Open tabs retain
+their titles across reloads, including sessions older than seven days.
+Save layout stores the tabs, pane sizes and desktop window placement. Restore it by name
 in the palette. Drag a tab to reorder it. Use [ and ] outside the composer
 to switch tabs. Ctrl/Cmd+K focuses the composer. Ctrl/Cmd or Shift selects
 multiple tabs. Choose the active session title to see its status, related
 sessions, actions and transcript visibility. Open Overview → All servers
-to search connected rosters. Secure browsers with Web Locks allow one
+to search connected rosters. Recent matches appear while older sessions
+load. Searches reuse each server's results until you leave the page or
+refresh that server. Secure browsers with Web Locks allow one
 editor per session within a browser profile.
 
 Search conversations covers up to ten recently viewed histories in this

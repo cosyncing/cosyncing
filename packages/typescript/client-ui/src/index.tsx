@@ -1,11 +1,11 @@
 import { languages, language, changeLanguage, t } from './i18n';
 import { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, ArrowDownToLine, ArrowRight, Bell, CalendarClock, ChevronDown, Command, Files as FilesIcon,
+import { Activity, ArrowDownToLine, ArrowRight, Bell, CalendarClock, Command, Files as FilesIcon,
   Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal, PanelLeft, PanelsTopLeft,
   Plus, Search, Settings, Sparkle, SquareArrowOutUpRight, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
-import type { Attach } from '@cosyncing/broker-client';
+import type { Attach, Roster } from '@cosyncing/broker-client';
 import { type Account, type Host, type Row, Conversation, sessionKey, project, errorText, newId } from '@cosyncing/client-core';
 import { Dialog, Busy, Resource, Splitter, load, save, useSaved, forgetSettings } from './common';
 import { Panel, Files, Changes, Diagnostics, SessionActions, TerminalOutput, type Attachment } from './panels';
@@ -17,16 +17,17 @@ import { Playback, stopReading, VoiceSettings } from './voice';
 import { Updates } from './updates';
 import { AppearanceImport } from './appearance';
 import { AllServers, ShortcutHelp } from './navigation';
+import { SessionList } from './session-list';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, Devices, type Action } from './tools';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usage' | 'Transfers' | 'Updates' |
   'Keyboard shortcuts' | 'All servers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Side = 'Files' | 'Changes' | 'Diagnostics' | 'Terminal' | 'Status';
-type Layout = { name: string; tabs: string[]; active: string; sidebar: number; width: number; collapsed: boolean;
+type Layout = { name: string; tabs: string[]; titles?: Record<string, string>; active: string; sidebar: number; width: number; collapsed: boolean;
   side?: Side; bounds?: import('@cosyncing/client-core').Bounds; file?: string };
 const empty: Layout = { name: '', tabs: [], active: '', sidebar: 258, width: 402, collapsed: false };
-type Destination = { account: Account; key: string; row?: string };
+type Destination = { account: Account; key: string; row?: string; title?: string };
 function deviceId(id: string) {
   const key = id + ':client';
   const existing = load<string>(key, '');
@@ -117,6 +118,13 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const [ide, showIde] = useSaved('showIde', true);
   const [clientId] = useState(() => deviceId(id));
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const recentTag = useRef<string>(undefined);
+  const [full, setFull] = useState<Roster>();
+  const [older, showOlder] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [loadingFull, setLoadingFull] = useState(false);
+  const [fullError, setFullError] = useState('');
+  const fullRequest = useRef(0);
   const [events, setEvents] = useState<AttentionEventView[]>([]);
   const [alerts, setAlerts] = useSaved(id + ':alerts', { enabled: false, sound: true, preview: false, requestsOnly: false });
   const [clearing, clear] = useState<AttentionEventView[]>([]);
@@ -146,8 +154,18 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
   const [recent, remember] = useState<{ path: string; key: string }[]>([]);
   const searchBox = useRef<HTMLInputElement>(null);
+  const expanded = older || !!filter.trim() || (searching && (pop === 'Switch session' || pop === 'Commands'));
   const byKey = useMemo(() => new Map(sessions.map(s => [sessionKey(s), s])), [sessions]);
-  const activeSession = byKey.get(active);
+  // Retain names for open tabs and back/forward navigation after search
+  // closes. Fresh seven-day rows always take precedence over a past scan.
+  const allByKey = useMemo(() => new Map(full?.sessions.map(s => [sessionKey(s), s])), [full]);
+  const activeSession = byKey.get(active) ?? allByKey.get(active);
+  const listed = useMemo(() => {
+    if (!expanded || !full) return sessions;
+    const merged = [...sessions];
+    for (const [key, row] of allByKey) if (!byKey.has(key)) merged.push(row);
+    return merged;
+  }, [expanded, full, sessions, allByKey, byKey]);
   const conversation = useMemo(() => {
     const [tool, session] = active ? JSON.parse(active) : ['', ''];
     return new Conversation(client, { tool, id: session });
@@ -157,10 +175,26 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     message.type === 'file-artifact' && message.artifactKey === delivered.artifactKey &&
     message.name === delivered.name)?.message as Attachment | undefined;
   const session = state.session?.info ?? activeSession;
+  // Persist only the open tabs' labels. A restored inactive tab may be
+  // outside the recent window and will have no live stream to supply one.
+  const titles = useMemo(() => {
+    const names: Record<string, string> = {};
+    for (const key of tabs) {
+      const row = byKey.get(key) ?? allByKey.get(key);
+      const title = (key === active && session?.title) || row?.title || layout.titles?.[key] || row?.id;
+      if (title) names[key] = title;
+    }
+    return names;
+  }, [tabs, active, session?.title, byKey, allByKey, layout.titles]);
+  useEffect(() => {
+    if (Object.keys(titles).length === Object.keys(layout.titles ?? {}).length &&
+        tabs.every(key => titles[key] === layout.titles?.[key])) return;
+    update(current => current.tabs === tabs ? { ...current, titles } : current);
+  }, [titles, tabs, layout.titles]);
   const actionsAllowed = state.compatible && state.session?.authority?.canMutate;
   const ready = !!active && !!session;
   const closing = useRef(false);
-  const inFlight = useRef(false);
+  const inFlight = useRef<symbol>(undefined);
   const looking = useRef(false);
   const set = (patch: Partial<Layout>) => update(l => ({ ...l, ...patch }));
   useEffect(() => {
@@ -176,7 +210,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     function popstate(event: PopStateEvent) {
       const state = event.state;
       if (state?.id !== id || typeof state.active !== 'string') return;
-      if (state.active && !sessions.some(s => sessionKey(s) === state.active)) return;
+      if (state.active && !byKey.has(state.active) && !allByKey.has(state.active) && !tabs.includes(state.active)) return;
       restoringRoute.current = true;
       modal(undefined); view(undefined); locate(undefined); attach(undefined); inspect(state.file);
       visit(state.page);
@@ -185,33 +219,69 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     }
     window.addEventListener('popstate', popstate);
     return () => window.removeEventListener('popstate', popstate);
-  }, [authorized, active, page, side, file, delivery, sessions, tabs]);
+  }, [authorized, active, page, side, file, delivery, byKey, allByKey, tabs]);
+  function listFailure(error: unknown) {
+    const message = errorText(error);
+    if (message.includes('rejected the credential')) {
+      recentTag.current = undefined;
+      inFlight.current = undefined;
+      fullRequest.current++;
+      setLoadingFull(false);
+      authorize(false);
+      setFull(undefined);
+      setSessions([]);
+      setEvents([]);
+      cache.current.clear();
+    }
+    fail(message);
+  }
+  async function loadFull(force = false) {
+    const generation = ++fullRequest.current;
+    setLoadingFull(true);
+    setFullError('');
+    try {
+      // Wait for a complete first sweep. A cold read can otherwise return
+      // before the adapter containing the search match has reported.
+      const result = await client.request('roster', { window: 'all', refresh: force || !full?.etag, etag: full?.etag });
+      if (generation === fullRequest.current && result) setFull(result);
+    } catch (e) {
+      if (generation !== fullRequest.current) return;
+      if (errorText(e).includes('rejected the credential')) listFailure(e);
+      else setFullError(errorText(e));
+    } finally { if (generation === fullRequest.current) setLoadingFull(false); }
+  }
+  useEffect(() => {
+    if (authorized && expanded) void loadFull();
+    return () => { fullRequest.current++; };
+  }, [authorized, expanded]);
   async function refresh(force = false) {
+    if (force && authorized && expanded && !loadingFull) void loadFull(true);
     if (inFlight.current) return;
-    inFlight.current = true;
+    const request = inFlight.current = Symbol();
+    const current = () => !closing.current && request === inFlight.current;
     const start = performance.now();
     try {
-      const result = await client.request('roster', force);
-      if (closing.current) return;
+      const result = await client.request('roster', { window: '7d', refresh: force, etag: recentTag.current });
+      if (!current()) return;
       setLatency(performance.now() - start);
       authorize(true);
-      setSessions(result.sessions);
-      fail(result.complete === false ? t('Some sessions are unavailable.') : '');
-      const attention = await client.request('attention', { clientId });
-      if (!closing.current) setEvents(attention.events.filter(e => !e.dismissedAt).reverse());
-    } catch (e) {
-      if (errorText(e).includes('rejected the credential')) {
-        authorize(false);
-        setSessions([]);
-        setEvents([]);
-        cache.current.clear();
+      if (result) {
+        recentTag.current = result.etag;
+        setSessions(result.sessions);
       }
-      fail(errorText(e));
-    } finally { pending(false); inFlight.current = false; }
+      fail(result?.complete === false ? t('Some sessions are unavailable.') : '');
+      const attention = await client.request('attention', { clientId });
+      if (current()) setEvents(attention.events.filter(e => !e.dismissedAt).reverse());
+    } catch (e) {
+      if (current()) listFailure(e);
+    } finally {
+      if (current()) inFlight.current = undefined;
+      if (!closing.current && !inFlight.current) pending(false);
+    }
   }
   useEffect(() => {
     if (destination?.account.id === id) {
-      open(destination.key);
+      open(destination.key, undefined, destination.title);
       if (destination.row) locate({ key: destination.row });
     }
     void refresh();
@@ -254,11 +324,12 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     document.documentElement.style.fontSize = scale + 'px';
   }, [theme, scale, compact]);
   const quote = useCallback((text: string) => addQuote({ text }), []);
-  function open(key: string, options?: Attach) {
+  function open(key: string, options?: Attach, title?: string) {
     select([]);
     attach(options);
     if (key !== active) { inspect(undefined); locate(undefined); view(undefined); }
-    set({ active: key, tabs: tabs.includes(key) ? tabs : [...tabs, key] });
+    set({ active: key, tabs: tabs.includes(key) ? tabs : [...tabs, key],
+      ...(title && { titles: { ...titles, [key]: title } }) });
     visit(undefined);
     modal(undefined);
     toggle(false);
@@ -318,7 +389,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const working = useMemo(() => sessions.filter(s => s.status === 'working'), [sessions]);
   function go(to: Destination) {
     if (to.account.id !== id) { transfer(to); return; }
-    open(to.key);
+    open(to.key, undefined, to.title);
     if (to.row) locate({ key: to.row });
   }
   async function next() {
@@ -352,20 +423,20 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     } finally { looking.current = false; }
   }
   const grouped = useMemo(() => {
-    const lower = filter.toLowerCase();
+    const lower = filter.trim().toLowerCase();
     const groups = new Map<string, SessionInfo[]>();
-    for (const s of sessions) {
+    for (const s of listed) {
       if (!showHidden && (s.appHidden || s.appHiddenByAncestor)) continue;
       if (!background && (s.origin === 'subagent' || s.origin === 'exec') && s.status !== 'needs-input') continue;
       if (!ide && s.origin === 'vscode' && s.status !== 'needs-input') continue;
-      if (lower && ![s.title, s.cwd, project(s), s.tool, s.status].some(term => term?.toLowerCase().includes(lower))) continue;
+      if (lower && ![s.title, s.id, s.cwd, project(s), s.tool, s.status].some(term => term?.toLowerCase().includes(lower))) continue;
       const name = s.cwd || project(s);
       const group = groups.get(name) ?? [];
       group.push(s);
       groups.set(name, group);
     }
     return groups;
-  }, [filter, showHidden, sessions, background, ide]);
+  }, [filter, showHidden, listed, background, ide]);
   const sessionActions: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...grouped.values()].flatMap(group => group.map(s => ({
     label: s.title || s.id, hint: project(s) + ' · ' + s.tool, icon: <MessageSquare/>, run: () => open(sessionKey(s)),
   })));
@@ -449,15 +520,9 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     window.addEventListener('wheel', zoom, { passive: false });
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('wheel', zoom); };
   });
-  const roster = useMemo(() => (
-    <div className="roster">{[...grouped].map(([key, group]) => <section key={key}>
-        <button className="folder" title={key} onClick={() => fold(folded.includes(key) ? folded.filter(n => n !== key) : [...folded, key])}>
-          <ChevronDown/><Folder/><strong>{project(group[0]!)}</strong></button>
-        {(!folded.includes(key) || filter) && group.map(s => <button key={sessionKey(s)}
-          className={'session' + (!page && active === sessionKey(s) ? ' selected' : '')} title={s.title}
-          onClick={() => open(sessionKey(s))}><i className={s.status}/><span className="truncate">{s.title || s.id}</span><small>{s.tool}</small></button>)}
-      </section>)}{loading ? <Busy/> : !grouped.size && <p>{t('No matching sessions')}</p>}</div>
-  ), [grouped, folded, page, active, tabs, filter, loading, locale]);
+  const roster = useMemo(() => <SessionList groups={grouped} folded={folded} fold={fold} filter={filter}
+    selected={page ? undefined : active} open={open} compact={compact} scale={scale} loading={expanded && loadingFull}/>,
+    [grouped, folded, page, active, tabs, filter, compact, scale, expanded, loadingFull, locale]);
   if (!authorized) return loading ? <Busy/> : <div className="empty"><p role="alert">{error}</p>
     <button onClick={() => refresh(true)}>{t('Retry')}</button><button onClick={servers}>{t('Servers')}</button></div>;
   const sidebar = narrow ? drawer : !layout.collapsed;
@@ -474,6 +539,10 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       <button onClick={() => navigate('Transfers')}><ArrowDownToLine/>{t('Transfers')}<small>{transfers.pending || (transfers.list.some(j => j.status === 'Failed') ? '!' : '')}</small></button>
       <div className="bar section-label"><small>{t('Projects')}</small><button title={t('Quick switch')} onClick={() => modal('Switch session')}><PanelsTopLeft/></button></div>
       {roster}
+      {expanded && (fullError || full?.complete === false) && <small>{fullError || t('Incomplete list')}
+        <button onClick={() => void loadFull(true)}>{t('Retry')}</button></small>}
+      {!filter.trim() && <button className="range" aria-pressed={older} onClick={() => showOlder(!older)}>
+        {older && loadingFull ? t('Loading…') : older ? t('Last 7 days') : t('Show older sessions')}</button>}
       <div className="server bar"><button title={account.origin} onClick={servers}><Monitor/><span className="truncate">{new URL(account.origin).host}</span></button>
         <button title={t('Settings')} onClick={() => navigate('Settings')}><Settings/></button></div>
     </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
@@ -495,7 +564,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
               const from = tabs.indexOf(active), to = tabs.indexOf(key);
               select(tabs.slice(Math.min(from, to), Math.max(from, to) + 1));
             } else open(key);
-          }}><span className="truncate">{byKey.get(key)?.title || 'Session'}</span></button>
+          }}><span className="truncate">{titles[key] || 'Session'}</span></button>
           <button title={t('Close session')} onClick={() => closeTab(key, selected.includes(key))}><X/></button></div>)}</div>
         <button onClick={() => modal('Commands')} title={t('Command palette')} aria-label={t('Command palette')}><Command/></button>
         <button onClick={() => modal('Save layout')} title={t('Save layout')}><LayoutPanelLeft/></button>
@@ -641,7 +710,8 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
       </div>}
     </main>
     {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={t(pop)}
-      actions={pop === 'Commands' ? commands : quick} close={() => modal(undefined)}/>}
+      changed={query => setSearching(!!query.trim())} pending={searching && loadingFull}
+      actions={pop === 'Commands' ? commands : quick} close={() => { setSearching(false); modal(undefined); }}/>}
     {(pop === 'Find' || pop === 'Search') && <SearchHistory close={() => modal(undefined)}
       more={pop === 'Find' ? { cursor: state.older, pending: !!state.paging, load: () => conversation.page() } : undefined}
       entries={pop === 'Find' ? [[active, { title: session?.title || '', rows: state.rows }]] : [...cache.current].reverse()}

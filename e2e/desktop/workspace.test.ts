@@ -8,6 +8,23 @@ import { REPO_ROOT, eventually, startBroker } from '../harness/index.ts';
 import { installFakeClaudeCli, promptTexts, type FakeClaudeCli } from '../harness/fakes/claude-cli.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 import { createOffer } from '../harness/pairing.ts';
+import { OpencodeStore } from '../adapters/kits/fakes/opencode-cli.ts';
+
+function seedSessions(root: string) {
+  const dir = join(root, 'opencode-data');
+  new OpencodeStore(dir, 'sqlite').close();
+  const db = new Database(join(dir, 'opencode.db'));
+  try {
+    db.query(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<3000)
+      INSERT INTO session (id,directory,title,time_created,time_updated)
+      SELECT 'ses_'||i, ?1, CASE WHEN i=3000 THEN 'Archived investigation' ELSE 'Backlog '||i END,
+        ?2, ?2 + CASE WHEN i=3000 THEN 0 ELSE 29*86400000-i END FROM n`)
+      .run(root, Date.now() - 30 * 86400000);
+  } finally { db.close(); }
+}
+
+const bytesPerTick = 24 * 1024;
+const tickMs = 100;
 
 // Drop bytes without sending a FIN or RST, including on existing keep-alive sockets.
 async function relay(port: number) {
@@ -16,6 +33,8 @@ async function relay(port: number) {
   const stale = new WeakSet<Socket>();
   let attachments = 0;
   let checks = 0;
+  const lists: { window: string | null; conditional: boolean; status?: number }[] = [];
+  let throttle: { delivered: number; atPing?: number } | undefined;
   let slow: { release: (() => void)[]; refreshes: number; downloads: number } | undefined;
   let state: 'online' | 'silent' | 'offline' = 'online';
   let ignored = 0;
@@ -26,6 +45,9 @@ async function relay(port: number) {
     const upstream = createConnection(port, '127.0.0.1');
     let download = false;
     let tail: Buffer | undefined;
+    let response: typeof lists[number] | undefined;
+    let paced: typeof throttle;
+    let queue = Buffer.alloc(0);
     client.on('close', () => sessions.delete(client));
     for (const socket of [client, upstream]) {
       sockets.add(socket);
@@ -35,11 +57,30 @@ async function relay(port: number) {
     client.on('data', chunk => {
       if (state === 'silent' || stale.has(client)) { ignored++; return; }
       const request = chunk.toString('ascii', 0, 256);
+      if (request.startsWith('GET /api/sessions?')) {
+        const url = new URL(request.split(' ')[1]!, 'http://localhost');
+        response = { window: url.searchParams.get('window'), conditional: /\r\nif-none-match:/i.test(chunk.toString()) };
+        lists.push(response);
+      }
+      if (paced && chunk[0] === 0x89) paced.atPing ??= paced.delivered;
       if (request.startsWith('POST /api/connection/identity-proof')) proofs++;
       if (request.startsWith('HEAD /api/health ')) checks++;
       if (request.startsWith('GET /api/sessions/') && request.includes('/stream?')) {
         sessions.add(client);
         attachments++;
+        if (throttle) {
+          const transfer = paced = throttle;
+          throttle = undefined;
+          // Pace the wire, including any pong queued behind the history frame.
+          const tick = setInterval(() => {
+            if (!queue.length) return;
+            const slice = queue.subarray(0, bytesPerTick);
+            client.write(slice);
+            transfer.delivered += slice.length;
+            queue = queue.subarray(slice.length);
+          }, tickMs);
+          client.on('close', () => clearInterval(tick));
+        }
       }
       if (slow) {
         if (request.startsWith('GET /api/broker/health ')) return;
@@ -59,6 +100,11 @@ async function relay(port: number) {
     });
     upstream.on('data', chunk => {
       if (state !== 'online' || stale.has(client)) return;
+      if (response) {
+        response.status = Number(chunk.toString('ascii', 0, 16).split(' ')[1]);
+        response = undefined;
+      }
+      if (paced) { queue = Buffer.concat([queue, Buffer.from(chunk)]); return; }
       if (!download) { client.write(chunk); return; }
       // Let the desktop start writing the file, withholding its last byte.
       const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
@@ -75,6 +121,8 @@ async function relay(port: number) {
   if (!address || typeof address === 'string') throw Error('Missing relay port.');
   return {
     origin: 'http://127.0.0.1:' + address.port,
+    lists,
+    throttleNextStream() { throttle = { delivered: 0 }; return throttle; },
     get ignored() { return ignored; },
     get proofs() { return proofs; },
     get attachments() { return attachments; },
@@ -101,8 +149,9 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
   let claude!: FakeClaudeCli;
   const broker = await startBroker({
     name: 'workspace-electron', token: true,
-    setup: paths => { claude = installFakeClaudeCli(paths.bin); },
-    env: () => ({ COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_CLAUDE_BIN: claude.path,
+    setup: paths => { claude = installFakeClaudeCli(paths.bin); seedSessions(paths.root); },
+    env: paths => ({ COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_CLAUDE_BIN: claude.path,
+      OPENCODE_DATA: join(paths.root, 'opencode-data'),
       COSYNCING_TEST_HUB_EVICT_GRACE_MS: '300' }),
   });
   const relays: Awaited<ReturnType<typeof relay>>[] = [];
@@ -120,6 +169,16 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
         t: 'user', key: 'previous-' + i, text: 'Review item ' + i + ' in the release queue. '.repeat(8),
       })), { t: 'user', key: 'first', text: 'Inspect the queue' }] });
     await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
+    // Two batches fit the bridge request limit. Three UTF-8 bytes per
+    // character put 1.9 MB on the wire within the decoded history budget.
+    const large = await PiBridgeSession.open(pi.client, broker.paths.root, 'long-history', { title: 'Long history' });
+    for (let batch = 0; batch < 2; batch++) {
+      await large.emit(...Array.from({ length: 48 }, (_, i) => ({
+        t: 'user', key: 'history-' + batch + '-' + i, text: '检查记录'.repeat(1650),
+      })));
+    }
+    await large.emit({ t: 'user', key: 'end', text: 'History arrived intact' });
+    await large.client.get('/api/sessions?window=7d&refresh=1');
     const downloads = join(broker.paths.root, 'downloads');
     mkdirSync(downloads);
     writeFileSync(join(downloads, '记录.txt'), 'Keep the earlier copy');
@@ -141,6 +200,78 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
       await first.getByLabel('Server address').fill(primary.origin);
       await first.getByLabel('Access token').fill(broker.token!);
       await first.getByRole('button', { name: 'Connect', exact: true }).click();
+      const sidebar = first.locator('.roster');
+      await sidebar.getByText('Backlog 0', { exact: true }).waitFor();
+      await sidebar.evaluate(node => { node.scrollTop = node.scrollHeight; });
+      await sidebar.getByText('Backlog 2999', { exact: true }).waitFor();
+      const mounted = await sidebar.locator('.session').count();
+      expect(mounted).toBeLessThan(60);
+      await first.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await eventually(() => primary.lists.some(r => r.conditional && r.status === 304),
+        { what: 'conditional seven-day refresh' });
+      expect(primary.lists.every(r => r.window === '7d')).toBe(true);
+      await sidebar.getByText('Backlog 2999', { exact: true }).waitFor();
+      await sidebar.evaluate(node => { node.scrollTop = 0; });
+
+      // Hold the first all-time scan. The recent match must still be usable,
+      // and changing the query must reuse both pending and completed work.
+      await first.getByRole('button', { name: 'All servers', exact: true }).click();
+      const search = first.getByLabel('Search all servers');
+      const results = first.locator('.page');
+      const recent = results.getByText(pi.title, { exact: true });
+      const archive = 'Archived investigation';
+      const old = results.getByText(archive, { exact: true });
+      await recent.waitFor();
+      const discovery = primary.slowResponses();
+      try {
+        await search.fill(pi.title);
+        await eventually(() => discovery.refreshes > 0, { what: 'all servers history scan' });
+        await recent.waitFor();
+        expect(await results.locator('.overview-row').count()).toBe(1);
+        await search.fill('');
+        await results.getByText(large.title, { exact: true }).waitFor();
+        await search.fill(archive);
+        await recent.waitFor({ state: 'hidden' });
+        expect(await old.count()).toBe(0);
+      } finally { primary.releaseResponses(); }
+      await old.waitFor();
+      await search.fill('');
+      await recent.waitFor();
+      await search.fill(archive);
+      await old.click();
+      await first.locator('.tab.selected').getByText(archive, { exact: true }).waitFor();
+      await sidebar.getByText(pi.title, { exact: true }).click();
+      await first.getByText('Inspect the queue', { exact: true }).waitFor();
+      expect(primary.lists.filter(r => r.window === 'all')).toHaveLength(1);
+
+      // Only the active session reconnects. Restore the other tab's name
+      // from the layout without issuing another all-time request.
+      await first.reload();
+      await first.getByText('Inspect the queue', { exact: true }).waitFor();
+      const inactive = first.locator('.tab:not(.selected)').filter({ hasText: archive });
+      await inactive.getByTitle('Close session').click();
+      await first.locator('.tab.selected').getByTitle('Close session').click();
+      await first.getByRole('heading', { name: 'Overview' }).waitFor();
+      expect(primary.lists.filter(r => r.window === 'all')).toHaveLength(1);
+      const filter = first.getByLabel('Filter sessions', { exact: true });
+      await filter.fill(archive);
+      await sidebar.getByText(archive, { exact: true }).waitFor();
+      expect(primary.lists.filter(r => r.window === 'all')).toHaveLength(2);
+      await filter.fill('');
+      const beforeHistory = primary.attachments;
+      const paced = primary.throttleNextStream();
+      await sidebar.getByText(large.title, { exact: true }).click();
+      await eventually(() => paced.delivered > 65536, { what: 'partially delivered history' });
+      await app.evaluate(({ powerMonitor }) => { powerMonitor.emit('resume'); });
+      await eventually(() => paced.atPing !== undefined, { what: 'ping during the history frame' });
+      await first.locator('.transcript').getByText('History arrived intact', { exact: true }).waitFor({ timeout: 18000 });
+      expect(primary.attachments).toBe(beforeHistory + 1);
+      expect(paced.delivered).toBeGreaterThan(1800000);
+      // More than four seconds of paced bytes followed the ping.
+      expect(paced.delivered - paced.atPing!).toBeGreaterThan(4000 / tickMs * bytesPerTick);
+      console.log('Desktop large workspace', process.platform, { mounted, ...paced });
+      await first.getByTitle('Close session', { exact: true }).click();
+      await first.getByRole('heading', { name: 'Overview' }).waitFor();
       const heading = first.locator('.session-heading small').filter({ hasText: 'Drive' });
       const prompt = first.getByLabel('Message', { exact: true });
       const openQueue = async () => {

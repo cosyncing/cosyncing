@@ -154,6 +154,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         const scheduled = (await other.client.get('/api/schedules')).body.schedules;
         expect(scheduled).toHaveLength(1);
         expect(scheduled[0]).toMatchObject({ state: 'paused', sessionId: other.id, text: 'Review again tomorrow' });
+        await roster.getByRole('button', { name: 'Show older sessions', exact: true }).click();
         await roster.getByText('codex', { exact: true }).click();
         await page.locator('.transcript').getByText('Milestones are ready', { exact: true }).waitFor();
         await roster.getByText('opencode', { exact: true }).click();
