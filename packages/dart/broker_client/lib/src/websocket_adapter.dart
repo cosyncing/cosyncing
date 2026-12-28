@@ -50,6 +50,14 @@ abstract interface class WebSocketCloseDetails {
   int? get closeCode;
 }
 
+/// Optional transport capability for checking that an open connection still
+/// reaches the broker. A path can die without either end being told.
+abstract interface class WebSocketLivenessCheck {
+  /// Asks the peer for a sign of life now. Without one the connection ends and
+  /// [WebSocketAdapter.messages] closes, as for any other loss.
+  void checkAlive();
+}
+
 /// A fake [WebSocketAdapter] for unit tests.
 ///
 /// Does not require a live broker. Tests push messages via [simulateMessage]

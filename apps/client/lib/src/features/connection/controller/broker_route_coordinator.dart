@@ -1136,7 +1136,9 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
     };
   }
 
-  /// Pauses alternate probing while the app is backgrounded.
+  /// Pauses alternate probing while the app is backgrounded. On return, checks
+  /// the open session streams: sleep or a restarted VPN can end their path
+  /// without closing them, and without a network change to report.
   void foreground({required bool value}) {
     _foreground = value;
     if (!value) {
@@ -1148,6 +1150,9 @@ final class BrokerRouteCoordinator extends ChangeNotifier {
         }
       }
     } else {
+      for (final state in _servers.values) {
+        state.active?.checkConnections();
+      }
       for (final state in _servers.values.where(_relevant)) {
         unawaited(_round(state));
       }

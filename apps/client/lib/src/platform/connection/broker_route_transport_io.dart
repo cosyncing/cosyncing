@@ -87,12 +87,23 @@ final class _PendingProxyConnections {
 }
 
 /// WebSockets use the same destination checks, proxy and secret generation.
-WebSocketAdapter routeSocketAdapter(BrokerRouteContext context, String url) {
+///
+/// A path can die without closing the socket: sleep, a changed network, a
+/// restarted VPN. An idle socket pings every [ping] and ends if no answer comes
+/// within another [ping]. That leaves a large history frame on a slow link
+/// longer to arrive than its session page waits for it. An explicit check uses
+/// [check] instead.
+WebSocketAdapter routeSocketAdapter(
+  BrokerRouteContext context,
+  String url, {
+  Duration ping = const Duration(seconds: 20),
+  Duration check = const Duration(seconds: 3),
+}) {
   final target = _withDefaultPort(url);
   context
     ..validatePath(native: true)
     ..requireDestination(Uri.parse(target));
-  return _RouteWebSocket(context, target);
+  return _RouteWebSocket(context, target, ping: ping, check: check);
 }
 
 /// dart:io knows no default port for ws/wss: it rebuilds `wss://host/path` as
@@ -507,14 +518,26 @@ final class _TunnelSocket extends StreamView<Uint8List> implements Socket {
   int get remotePort => socket.remotePort;
 }
 
-final class _RouteWebSocket implements WebSocketAdapter, WebSocketCloseDetails {
-  _RouteWebSocket(this.context, this.url);
+final class _RouteWebSocket
+    implements WebSocketAdapter, WebSocketCloseDetails, WebSocketLivenessCheck {
+  _RouteWebSocket(
+    this.context,
+    this.url, {
+    required this.ping,
+    required this.check,
+  });
   final BrokerRouteContext context;
   final String url;
+  final Duration ping;
+  final Duration check;
   final _messages = StreamController<Object?>.broadcast();
   HttpClient? _client;
   WebSocket? _socket;
   StreamSubscription<Object?>? _subscription;
+  Timer? _checking;
+
+  /// Wall time, so that time spent asleep counts as silence.
+  DateTime _heard = DateTime.now();
   bool _closed = false;
   @override
   bool get isConnected => !_closed && _socket?.readyState == WebSocket.open;
@@ -540,8 +563,10 @@ final class _RouteWebSocket implements WebSocketAdapter, WebSocketCloseDetails {
         return;
       }
       _socket = socket;
+      _alive();
       _subscription = socket.listen(
         (Object? value) {
+          _alive();
           try {
             if (!_closed) _messages.add(jsonDecode(value! as String));
           } on Object catch (error, stack) {
@@ -559,6 +584,30 @@ final class _RouteWebSocket implements WebSocketAdapter, WebSocketCloseDetails {
     }
   }
 
+  /// dart:io counts only a pong as an answer, and a pong can be queued behind
+  /// frames that prove the same thing. Each frame restarts the wait.
+  void _alive() {
+    _heard = DateTime.now();
+    _checking?.cancel();
+    _checking = null;
+    _socket?.pingInterval = ping;
+  }
+
+  @override
+  void checkAlive() {
+    // A check already waiting must not be postponed. A socket heard from just
+    // now may still be receiving; its regular ping covers it.
+    if (!isConnected ||
+        _checking != null ||
+        DateTime.now().difference(_heard) < check * 3) {
+      return;
+    }
+    // The ping leaves after one interval and must be answered within another.
+    // Past both, the socket has either ended or answered.
+    _socket!.pingInterval = check;
+    _checking = Timer(check * 3, _alive);
+  }
+
   @override
   void send(String data) {
     if (!isConnected) throw StateError('WebSocket is not connected');
@@ -571,6 +620,7 @@ final class _RouteWebSocket implements WebSocketAdapter, WebSocketCloseDetails {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _checking?.cancel();
     _client?.close(force: true);
     await _subscription?.cancel();
     await _socket?.close();
