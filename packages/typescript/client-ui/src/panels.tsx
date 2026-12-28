@@ -196,7 +196,7 @@ function turns(rows: Row[]) {
   }
   return groups;
 }
-const Lines = memo(function Lines({ diff }: { diff: string }) {
+export const Lines = memo(function Lines({ diff }: { diff: string }) {
   const rows = useMemo(() => diff.split('\n'), [diff]);
   const [limit, set] = useState(500);
   const unified = /^@@/m.test(diff);

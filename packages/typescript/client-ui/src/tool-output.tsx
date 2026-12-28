@@ -1,0 +1,125 @@
+import { useState } from 'react';
+import type { AgentMessage, ToolSemantic } from '@cosyncing/protocol';
+import { t } from './i18n';
+import { Lines } from './panels';
+
+export type Call = Extract<AgentMessage, { type: 'tool-call' }>;
+export type Result = Extract<AgentMessage, { type: 'tool-result' }>;
+
+// Terminal styling and hyperlink escapes aren't part of the readable output.
+// Keep text inert, including URLs and HTML supplied by a tool.
+export function cleanText(text: string) {
+  return text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Unwrap text parts and JSON returned as text, without interpreting mixed or
+// binary content as markup. Limit work for logs and nested envelopes.
+function content(value: unknown, depth = 0): unknown {
+  if (depth >= 6) return value;
+  if (typeof value === 'string' && value.length < 65536 && /^\s*[\[{]/.test(value)) {
+    try { return content(JSON.parse(value), depth + 1); } catch { return value; }
+  }
+  if (Array.isArray(value) && value.length && value.length <= 100 &&
+      value.every(item => record(item) && item.type === 'text' && typeof item.text === 'string')) {
+    return content(value.map(item => item.text).join('\n'), depth + 1);
+  }
+  if (record(value)) {
+    if (value.type === 'text' && typeof value.text === 'string') return content(value.text, depth + 1);
+    if (typeof value.content === 'string' || Array.isArray(value.content)) return content(value.content, depth + 1);
+    if (value.output !== undefined && Object.keys(value).every(key => ['output', 'metadata', 'exit_code'].includes(key)))
+      return content(value.output, depth + 1);
+  }
+  return value;
+}
+
+function Text({ text }: { text: string }) {
+  const [limit, set] = useState(8192);
+  return <><pre>{cleanText(text.slice(0, limit))}</pre>
+    {text.length > limit && <button onClick={() => set(limit + 8192)}>{t('Show more')}</button>}</>;
+}
+
+function cell(value: unknown) {
+  if (value == null) return '—';
+  if (Array.isArray(value)) return '[' + value.length + ']';
+  if (record(value)) return '…';
+  const text = String(value);
+  return cleanText(text.slice(0, 256)) + (text.length > 256 ? '…' : '');
+}
+
+export function StructuredValue({ value }: { value: unknown }) {
+  const data = content(value);
+  if (Array.isArray(data) && data.length) {
+    const rows = data.slice(0, 30);
+    if (rows.every(record)) {
+      const keys = [...new Set(rows.flatMap(row => Object.keys(row).slice(0, 6)))].slice(0, 6);
+      return <div className="tool-table"><table><thead><tr>{keys.map(key =>
+        <th key={key}>{key}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>
+          {keys.map(key => <td key={key}>{cell(Object.hasOwn(row, key) ? row[key] : undefined)}</td>)}</tr>)}</tbody></table>
+        {rows.length < data.length && <small>{rows.length} / {data.length}</small>}</div>;
+    }
+    return <Text text={rows.map(cell).join('\n') + (rows.length < data.length ? '\n…' : '')}/>;
+  }
+  if (record(data)) {
+    const fields = Object.entries(data);
+    return <dl>{fields.slice(0, 16).map(([name, value]) => <div key={name}>
+      <dt>{name.replaceAll('_', ' ')}</dt><dd>{cell(value)}</dd></div>)}
+      {fields.length > 16 && <small>16 / {fields.length}</small>}</dl>;
+  }
+  return <Text text={typeof data === 'string' ? data : cell(data)}/>;
+}
+
+function Output({ result, semantic }: { result: Result; semantic?: ToolSemantic }) {
+  if (result.diff) return <Lines diff={result.diff}/>;
+  if (semantic?.kind === 'command' && (semantic.stdout?.text || semantic.stderr?.text)) {
+    return <>{[semantic.stdout, semantic.stderr].map((stream, index) => stream?.text && <div key={index}>
+      <small>{index ? 'stderr' : 'stdout'}</small>
+      <Text text={(stream.truncated ? '…\n' : '') + stream.text}/></div>)}</>;
+  }
+  if (semantic?.kind === 'command' && typeof result.result === 'string') {
+    // Drop a complete leading execution header in the preview only. Never
+    // infer command status from the text printed by the command itself.
+    const text = result.result.replace(/^Chunk ID: [^\r\n]+\r?\nWall time: [\d.]+ seconds\r?\nProcess (?:exited with code -?\d+|running with session ID \d+)\r?\n(?:Original token count: \d+\r?\n)?Output:\r?\n/, '');
+    return text ? <StructuredValue value={text}/> : <small>{t('No output')}</small>;
+  }
+  if (semantic?.kind === 'file-read' && semantic.preview) {
+    const start = semantic.startLine;
+    return <><Text text={start == null ? semantic.preview : semantic.preview.split('\n')
+      .map((line, i) => String(start + i).padStart(4) + '  ' + line).join('\n')}/>
+      {semantic.previewTruncated && <small>{t('Message shortened by server')}</small>}</>;
+  }
+  if (semantic?.kind === 'search' && semantic.groups?.length) {
+    return <Text text={semantic.groups.map(g => [g.path, ...(g.matches ?? []).map(m =>
+      (m.line == null ? '' : m.line + '  ') + m.text + (m.truncated ? '…' : '')), ...(g.truncated ? ['…'] : [])].join('\n')).join('\n\n')
+      + (semantic.truncated ? '\n…' : '')}/>;
+  }
+  if (semantic?.kind === 'web' && semantic.results?.length) {
+    return <Text text={semantic.results.map(r => [r.title, r.url, r.snippet, r.truncated && '…'].filter(Boolean).join('\n'))
+      .join('\n\n') + (semantic.truncated ? '\n…' : '')}/>;
+  }
+  if (result.result == null || result.result === '') return <small>{t('No output')}</small>;
+  return <StructuredValue value={result.result}/>;
+}
+
+export function ToolOutput({ call, result }: { call?: Call; result?: Result }) {
+  const [raw, show] = useState(false);
+  const semantic = result?.semantic ?? call?.semantic;
+  return <div className="tool-output">
+    {semantic?.kind === 'command' ? <>
+      {semantic.cwd && <small>{semantic.cwd}</small>}<Text text={'$ ' + semantic.command}/>
+    </> : call?.args != null && !semantic && !result?.diff && <StructuredValue value={call.args}/>}
+    {result && <>
+      <Output result={result} semantic={semantic}/>
+      {result.truncated && <small>{t('Message shortened by server')}</small>}
+    </>}
+    <div className="bar">
+      {result?.exitCode != null && <small>{t('Exit code')} {result.exitCode}</small>}
+      <button aria-expanded={raw} onClick={() => show(!raw)}>{t('Raw data')}</button>
+    </div>
+    {raw && <Text text={JSON.stringify({ input: call?.args, output: result?.result }, null, 2)}/>}
+  </div>;
+}

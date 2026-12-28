@@ -753,7 +753,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       async function capture(name: string) {
         // Scrollable lists, tab strips and code samples have their own viewports.
         // The surrounding page, dialog and editor must fit the actual window.
-        const clipped = await page.locator('.page, dialog[open], .composer, .settings-panel').evaluateAll(nodes =>
+        const clipped = await page.locator('.page, dialog[open], .composer, .settings-panel, .tool-output, .queue-row').evaluateAll(nodes =>
           nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className || node.tagName));
         expect({ name, clipped }).toEqual({ name, clipped: [] });
         if (process.platform === 'darwin') return; // No check-report artifact on this runner.
@@ -779,6 +779,10 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.getByText('Today’s activity').click();
       await page.locator('.figures').waitFor();
       expect(usage.count('usage')).toBeGreaterThan(0);
+      const dailyTokens = page.locator('.figures data').first();
+      expect(await dailyTokens.textContent()).toBe('19.9B');
+      expect(await dailyTokens.getAttribute('value')).toBe('19893991786');
+      await capture('daily-usage');
       await title('Filters').click();
       await rail.getByLabel('Session status').selectOption('working');
       await rail.getByRole('combobox', { name: 'Agent' }).selectOption('pi');
@@ -796,14 +800,44 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await capture('all-servers');
       await page.locator('.server-results').getByText(pi.title).click();
       const draft = page.getByLabel('Message', { exact: true });
-      await page.locator('.transcript').getByText(/Where does the search/).waitFor();
+      const transcript = page.locator('.transcript');
+      await transcript.getByText(/Where does the search/).waitFor();
       await draft.fill('Check the watcher next.');
+      const group = transcript.locator('.tool-group');
+      await group.getByText('3 steps').waitFor();
+      const failed = transcript.locator('.tool-action').filter({ hasText: 'Failed' });
+      expect(await failed.innerText()).toContain('Check the file watcher');
+      expect(await transcript.locator('.tool-output').count()).toBe(0);
+      expect(await transcript.locator('.run-summary data').textContent()).toBe('12.8k');
       await capture('conversation');
-      const tools = page.locator('.transcript details');
-      await tools.first().locator('summary').click();
-      await tools.first().scrollIntoViewIfNeeded();
+      const steps = group.locator(':scope > summary');
+      await steps.click();
+      const actions = group.locator('.tool-action');
+      const command = actions.filter({ hasText: 'Find the index entry points' });
+      await command.locator('summary').click();
+      const output = command.locator('.tool-output');
+      await output.getByText(/src\/index\.ts:42:rebuildIndex/).waitFor();
+      expect(await actions.count()).toBe(3);
+      expect(await output.innerText()).not.toContain('\u001b');
+      expect(await output.innerText()).not.toContain('"description"');
+      await steps.scrollIntoViewIfNeeded();
       await capture('tools');
-      await tools.first().locator('summary').click();
+      await command.locator('summary').click();
+      const file = actions.filter({ hasText: 'Read src/index.ts' });
+      await file.locator('summary').click();
+      await file.getByText(/43 +watch\(rebuildIndex\)/).waitFor();
+      await file.locator('summary').click();
+      const docs = actions.filter({ hasText: 'index refresh' });
+      await docs.locator('summary').click();
+      await docs.getByRole('cell', { name: 'File change' }).waitFor();
+      await docs.getByRole('table').scrollIntoViewIfNeeded();
+      await capture('tool-table');
+      await steps.click();
+      await failed.locator('summary').click();
+      await failed.getByText('Exit code 1').waitFor();
+      expect(await failed.innerText()).toContain('No matching test files');
+      await capture('tool-failure');
+      await failed.locator('summary').click();
       await title('Find in session').click();
       await page.getByLabel('Search messages').fill('rebuilt');
       await dialog.locator('mark').first().waitFor();
@@ -814,6 +848,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       ] as const) {
         await title(label).click();
         await button('Close panel').waitFor();
+        if (name === 'status') {
+          expect(await page.locator('.panel data').allTextContents()).toEqual(['126.5k', '12.8k', '1.2M', '875']);
+        }
         if (name === 'files') await page.locator('.panel').getByText('README.md', { exact: true }).waitFor();
         await capture(name);
         await button('Close panel').click();
@@ -868,6 +905,8 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await heading('Usage and quota');
       await page.getByLabel('View by').selectOption('tool');
       await page.locator('.bars meter[aria-label="Codex"]').waitFor();
+      expect(await page.locator('.metrics data').allTextContents()).toEqual(['19.9B', '129K']);
+      expect(await page.locator('.bars data').first().textContent()).toBe('10.1B');
       expect(await page.locator('.bars>div>span:first-child').allTextContents()).toEqual(['claude', 'Codex', 'openclaw']);
       const reset = page.locator('.page time').first();
       expect(await reset.getAttribute('datetime')).toBe(new Date(1_900_000_000_000).toISOString());

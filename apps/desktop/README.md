@@ -125,6 +125,11 @@ activity** to request a usage report. Open **Settings** with Ctrl+, (⌘+, on
 macOS). Display sets the default transcript mode. A session can override it
 from its status panel. General manages saved layouts and local search history.
 
+Consecutive completed tool calls fold into a summary. Expand it to inspect
+a command, file preview, change or structured response. Failed commands
+stay visible. Open **Raw data** inside a step for the original arguments
+and output. Hover over a compact token count to see the exact number.
+
 The existing desktop journey walks an isolated workspace with synthetic
 agents. It opens a draft, visits session tools, navigation and settings,
 and returns in a narrow dark window. On a pull request, download the

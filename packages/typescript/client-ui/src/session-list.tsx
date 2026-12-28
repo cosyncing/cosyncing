@@ -1,10 +1,18 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ChevronDown, ChevronRight, Folder, Plus } from 'lucide-react';
+import { Bot, ChevronDown, ChevronRight, Folder, Plus } from 'lucide-react';
 import type { SessionInfo } from '@cosyncing/protocol';
 import { project, sessionKey } from '@cosyncing/client-core';
 import { Busy } from './common';
 import { formatMessage, t } from './i18n';
+
+declare const WORKSPACE_MARKS: string[];
+const marks = new Set(WORKSPACE_MARKS);
+export function AgentMark({ tool }: { tool: string }) {
+  const file = (tool === 'pi' ? 'pi_agent' : tool.replaceAll('-', '_')) + '.png';
+  return marks.has(file) ? <img className="agent-mark" alt={tool} title={tool} src={'agent-' + file}/> :
+    <Bot className="agent-mark" aria-label={tool}/>;
+}
 
 export const noFilters = { status: '', agent: '', today: false };
 export function RosterFilters({ sessions, value, change }: {
@@ -103,7 +111,7 @@ export function SessionList({ groups, filter, folded, fold, selected, open, crea
       {row.directory && <button className="folder-add" title={formatMessage('New session in {project}', { project: row.label })}
         onClick={() => create(row.directory!)}><Plus/></button>}</> :
       <button className={'session' + (selected === row.key ? ' selected' : '')} title={row.session.title} aria-current={selected === row.key || undefined}
-        onClick={() => open(row.key)}><i className={row.session.status}/><span className="truncate">{row.session.title || row.session.id}</span>
-        <small>{row.session.tool}</small></button>}
+        onClick={() => open(row.key)}><AgentMark tool={row.session.tool}/><span className="truncate">{row.session.title || row.session.id}</span>
+        {row.session.status !== 'idle' && <i className={row.session.status}/>}</button>}
   </VirtualRows>;
 }

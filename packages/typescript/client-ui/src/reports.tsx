@@ -1,13 +1,14 @@
 import { formatMessage, t } from './i18n';
 import { useState } from 'react';
-import { ArrowUpRight, Download, RefreshCw } from 'lucide-react';
+import { Activity, ArrowUpRight, ChevronDown, Download, RefreshCw } from 'lucide-react';
+import { compactCount, Count, elapsed } from './counts';
 import type { Client, Report, Totals } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host } from '@cosyncing/client-core';
 import { Resource, download } from './common';
 
 const date = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-const number = (n: number) => Number.isFinite(n) ? n.toLocaleString() : '—';
-const money = (n: number) => Number.isFinite(n) ? n.toLocaleString(undefined, { style: 'currency', currency: 'USD' }) : '—';
+const money = (n: number) => Number.isFinite(n) ? n.toLocaleString(document.documentElement.lang,
+  { style: 'currency', currency: 'USD', maximumFractionDigits: n && Math.abs(n) < .01 ? 4 : 2 }) : '—';
 const delta = (n?: number | null) => n == null ? '' : (n > 0 ? '+' : '') + n + '%';
 function png(data: Report, includeCost: boolean, range: string) {
   const canvas = document.createElement('canvas');
@@ -22,8 +23,8 @@ function png(data: Report, includeCost: boolean, range: string) {
   ctx.fillStyle = '#12392f';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   line('cosyncing   /   ' + range, 105, 30, '#bce2cc');
-  line(number(data.totals.tokens), 245, 100);
-  line('tokens across ' + number(data.totals.requests) + ' requests', 306, 36);
+  line(compactCount(data.totals.tokens), 245, 100);
+  line('tokens across ' + compactCount(data.totals.requests) + ' requests', 306, 36);
   const days = data.daily ?? [];
   const max = Math.max(1, ...days.map(d => d.tokens));
   ctx.fillStyle = '#96d4ae';
@@ -46,15 +47,15 @@ function Breakdown({ report, range }: { report: Report; range: string }) {
   const max = Math.max(1, ...(rows?.map(x => x.value ?? 0) ?? []));
   return <>
     <div className="metrics">{(['tokens', 'requests', 'cost'] as const).map(m => <button key={m} aria-pressed={metric === m}
-      onClick={() => measure(m)}><b>{m === 'cost' ? money(report.totals[m]) : number(report.totals[m])}</b>
+      onClick={() => measure(m)}><b>{m === 'cost' ? money(report.totals[m]) : <Count value={report.totals[m]}/>}</b>
       {m === 'cost' ? t('Estimated cost') : t(m)}<small>{delta(report.comparison?.[(m + 'Pct') as keyof NonNullable<Report['comparison']>])}</small>
     </button>)}</div>
     <div className="bar"><select aria-label={t('View by')} value={group} onChange={e => choose(e.target.value)}>
       <option value="day">{t('By day')}</option><option value="hour">{t('By hour')}</option><option value="tool">{t('By agent')}</option>
-    </select><small>{report.timezone} {report.activeTime?.activeMs != null && ' · ' + (report.activeTime.activeMs / 3600000).toFixed(1) + ' active hours'}</small></div>
+    </select><small>{report.timezone} {report.activeTime?.activeMs != null && ' · ' + elapsed(report.activeTime.activeMs)}</small></div>
     <div className="bars">{rows?.map(({ key, label, value }) => <div key={key}><span>{label}</span>
       {value == null ? <span/> : <meter aria-label={label} min={0} max={max} value={value}/>}
-      <span>{value == null ? '—' : metric === 'cost' ? money(value) : number(value)}</span></div>)}</div>
+      <span>{value == null ? '—' : metric === 'cost' ? money(value) : <Count value={value}/>}</span></div>)}</div>
     {!!report.sourceErrors?.length && <p role="alert">{t('Some sources could not be included.')}</p>}
     <div className="bar"><button onClick={() => png(report, cost, range)}><Download/>{t('Save PNG')}</button>
       <label><input type="checkbox" checked={cost} onChange={e => include(e.target.checked)}/>{t('Include cost in image')}</label></div>
@@ -140,16 +141,16 @@ export function Today({ client, usage }: { client: Client; usage(): void }) {
   const [requested, request] = useState(false);
   return <section className="activity">
     <details onToggle={e => { if (e.currentTarget.open) request(true); }}>
-      <summary>{t('Today’s activity')}</summary>
+      <summary><Activity/>{t('Today’s activity')}<ChevronDown/></summary>
       {requested && <Resource query={() => {
         const today = date(0);
         return client.request('usage', { from: today, to: today });
       }}>{({ data, cachedAt }, reload) => <>
         {data.totals ? <div className="figures">
-          <div>{t('Tokens')}<strong>{number(data.totals.tokens)}</strong></div>
-          <div>{t('requests')}<strong>{number(data.totals.requests)}</strong></div>
+          <div>{t('Tokens')}<strong><Count value={data.totals.tokens}/></strong></div>
+          <div>{t('requests')}<strong><Count value={data.totals.requests}/></strong></div>
           <div>{t('Estimated cost')}<strong>{money(data.totals.cost)}</strong></div>
-          {data.activeTime?.activeMs != null && <div>{t('Time')}<strong>{Math.round(data.activeTime.activeMs / 60000)} min</strong></div>}
+          {data.activeTime?.activeMs != null && <div>{t('Time')}<strong>{elapsed(data.activeTime.activeMs)}</strong></div>}
         </div> : <p>{t('Totals unavailable for this period.')}</p>}
         {!!data.sourceErrors?.length && <p role="alert">{t('Some sources could not be included.')}</p>}
         <small>{new Date(cachedAt).toLocaleString()} {data.timezone}</small>

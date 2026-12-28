@@ -10,7 +10,18 @@ import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 test('review a live change, chat, inspect an isolated document and return through local search', async () => {
   let openCode!: ReturnType<typeof startFakeOpenCode>;
   const broker = await startBroker({ name: 'workspace-browser', env: paths => {
-    writeRollout(paths.home, { rows: [codexUser('Review milestones'), codexAgent('Milestones are ready')] });
+    const item = (payload: Record<string, unknown>) => ({
+      timestamp: '2026-07-28T00:00:00.500Z', type: 'response_item', payload,
+    });
+    writeRollout(paths.home, { rows: [
+      codexUser('Review milestones'),
+      item({ type: 'custom_tool_call', name: 'exec', call_id: 'wrapper', input: 'await inspect()' }),
+      item({ type: 'function_call', name: 'exec_command', call_id: 'read', arguments: JSON.stringify({ cmd: 'cat milestones.txt' }) }),
+      item({ type: 'function_call_output', call_id: 'read',
+        output: 'Chunk ID: ab32cd\nWall time: 0.06 seconds\nProcess exited with code 0\nOriginal token count: 4\nOutput:\nShip the revision' }),
+      item({ type: 'custom_tool_call_output', call_id: 'wrapper', output: 'wrapper complete' }),
+      codexAgent('Milestones are ready'),
+    ] });
     openCode = startFakeOpenCode(paths.root);
     openCode.setRows([openCodeRows.user('msg_initial', 1, 'Check the release branch')]);
     return { COSYNCING_WEB_DIR: join(REPO_ROOT, 'apps/web/dist'), COSYNCING_FS_REMOTE_ENABLED: '1', OPENCODE_URL: openCode.url };
@@ -155,9 +166,16 @@ test('review a live change, chat, inspect an isolated document and return throug
         expect(scheduled).toHaveLength(1);
         expect(scheduled[0]).toMatchObject({ state: 'paused', sessionId: other.id, text: 'Review again tomorrow' });
         await roster.getByRole('button', { name: 'Show older sessions', exact: true }).click();
-        await roster.getByText('codex', { exact: true }).click();
+        await roster.getByRole('img', { name: 'codex', exact: true }).click();
         await page.locator('.transcript').getByText('Milestones are ready', { exact: true }).waitFor();
-        await roster.getByText('opencode', { exact: true }).click();
+        const activity = page.locator('.transcript .tool-action');
+        await activity.getByText('cat milestones.txt', { exact: true }).click();
+        await activity.getByText('Ship the revision', { exact: true }).waitFor();
+        expect(await activity.count()).toBe(1);
+        expect(await activity.innerText()).not.toContain('Chunk ID');
+        await activity.getByRole('button', { name: 'Raw data' }).click();
+        await activity.getByText(/Chunk ID: ab32cd/).waitFor();
+        await roster.getByRole('img', { name: 'opencode', exact: true }).click();
         await page.locator('.transcript').getByText('Check the release branch', { exact: true }).waitFor();
         await editor.fill('Prepare a branch summary');
         await page.getByRole('button', { name: 'Send prompt' }).click();

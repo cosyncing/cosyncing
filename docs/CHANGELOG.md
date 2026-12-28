@@ -13,6 +13,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- The Electron and browser previews now pair each tool with its result.
+  Expand a group of completed steps to inspect commands, file previews
+  and structured results. Failed steps remain visible. Overview uses
+  agent icons and fewer dividers. Token counts use compact units with
+  exact values on hover.
 - The Electron and browser previews have a redesigned workspace. Filter
   Overview by running work, requests for input or unread completions, and
   expand today’s activity when you need the usage report. Filter the sidebar

@@ -1,4 +1,5 @@
 import { languages, language, changeLanguage, t } from './i18n';
+import { Count } from './counts';
 import { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowDownToLine, ArrowLeft, Bell, CalendarClock, Command, Files as FilesIcon,
@@ -748,8 +749,10 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
                 ).slice(0, 1).map(usage => <section key="latest"><h3>{t('Latest token report')}</h3>
                   {(['input', 'output', 'cacheRead', 'cacheWrite', 'cost'] as const).map(field =>
                     usage[field] !== undefined && <div className="bar" key={field}>
-                      <span>{{ input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write',
-                        cost: t('Estimated cost') }[field]}</span><b>{usage[field].toLocaleString(undefined, { maximumFractionDigits: 6 })}</b></div>)}
+                      <span>{t({ input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write',
+                        cost: 'Estimated cost' }[field])}</span><b>{field === 'cost'
+                          ? usage[field].toLocaleString(document.documentElement.lang, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
+                          : <Count session value={usage[field]}/>}</b></div>)}
                 </section>)}
                 <label>{t('Transcript')}<select aria-label={t('Transcript')} value={filters[active] ?? ''} onChange={e => {
                   const next = { ...filters };

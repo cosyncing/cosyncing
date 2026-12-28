@@ -6,6 +6,8 @@ import { join } from 'node:path';
 const root = join(import.meta.dir, '../..');
 const output = join(root, 'apps/desktop/dist');
 const web = join(root, 'apps/web/dist');
+const agentDirectory = join(root, 'apps/client/assets/agents');
+const marks = (await readdir(agentDirectory)).filter(name => name.endsWith('.png')).sort();
 // Read the product catalogs once, without bundling Dart or the ARB metadata.
 const ids = [
   'sessionsTitle', 'settingsTitle', 'appearanceTitle', 'themeModeSystem', 'themeModeLight', 'themeModeDark',
@@ -35,6 +37,7 @@ const ids = [
   'fileMediaPause', 'sessionRosterNewInProject', 'sessionRosterAllAgents', 'sessionRosterActivityToday', 'workspaceUnreadCompletions',
   'settingsCategoryDisplayTitle', 'settingsCategoryGeneralTitle', 'settingsSessionVisibilityTitle',
   'workspaceToday', 'workspaceTimeShort', 'usageTokensLabel', 'settingsNotificationSendTest', 'storageTitle',
+  'sessionDetailTelemetryInput', 'sessionDetailTelemetryOutput', 'sessionDetailTelemetryCacheRead', 'sessionDetailTelemetryCacheWrite',
 ];
 const catalogs: Record<string, Record<string, string>> = {};
 for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {
@@ -49,7 +52,8 @@ async function bundle(entry: string, dir: string, host = false) {
     format: host ? 'cjs' : 'iife', external: host ? ['electron', 'undici'] : [],
     ...(host ? {} : { banner: '(() => {', footer: '})();' }),
     naming: host ? '[name].cjs' : 'app.js', minify: !host,
-    define: { 'process.env.NODE_ENV': '"production"', WORKSPACE_CATALOGS: JSON.stringify(catalogs) },
+    define: { 'process.env.NODE_ENV': '"production"', WORKSPACE_CATALOGS: JSON.stringify(catalogs),
+      WORKSPACE_MARKS: JSON.stringify(marks) },
   });
   if (!result.success) throw new AggregateError(result.logs, entry);
 }
@@ -63,6 +67,7 @@ for (const [dir, entry] of [
   await mkdir(dir, { recursive: true });
   await bundle(entry, dir);
   await copyFile(join(root, 'packages/typescript/client-ui/src/app.css'), join(dir, 'app.css'));
+  await Promise.all(marks.map(name => copyFile(join(agentDirectory, name), join(dir, 'agent-' + name))));
   for (const name of ['cosyncing-lockup-horizontal.svg', 'cosyncing-lockup-horizontal-reverse.svg']) {
     await copyFile(join(root, 'apps/client/assets/brand/source', name), join(dir, name));
   }

@@ -1,4 +1,7 @@
 import { t } from './i18n';
+import { Count, elapsed } from './counts';
+import { ToolAction, ToolGroup, toolRows } from './tool-activity';
+import { StructuredValue } from './tool-output';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Paperclip, Quote, Send, Square, Volume2, X } from 'lucide-react';
@@ -116,9 +119,10 @@ function Detail({ m, openFile, writer }: { m: AgentMessage; openFile: (path: str
       {m.exitCode !== undefined && <small>{t('Exit code')} {m.exitCode}</small>}</details>;
     case 'goal-state': return m.status === 'cleared' || m.status === 'active' ? null :
       <small>{m.title} · {m.status} {m.detail}</small>;
-    case 'run-summary': return <small>{m.origin === 'background' && 'Background · '}{m.status}
-      {m.totalRuntimeMs !== undefined && ' · ' + (m.totalRuntimeMs / 1000).toFixed(1) + ' s'}
-      {m.tokens?.output !== undefined && ' · ' + m.tokens.output.toLocaleString() + ' tokens'}</small>;
+    case 'run-summary': return <small className="run-summary">{m.origin === 'background' && t('Background') + ' · '}
+      {t({ running: 'Working', done: 'Done', error: 'Failed', cancelled: 'Cancelled' }[m.status])}
+      {m.totalRuntimeMs !== undefined && ' · ' + elapsed(m.totalRuntimeMs)}
+      {m.tokens?.output !== undefined && <> · <Count session value={m.tokens.output}/> {t('tokens')}</>}</small>;
     case 'task-list-state': return m.status === 'cleared' ? null : <details open={m.status === 'running'}>
       <summary>{m.title ?? 'Tasks'} · {m.items.filter(i => i.status === 'done').length}/{m.items.length}</summary>
       {m.items.map((item, i) => <p key={item.id ?? i}><small>{item.status} </small>{item.title} {item.detail}</p>)}
@@ -128,13 +132,10 @@ function Detail({ m, openFile, writer }: { m: AgentMessage; openFile: (path: str
     case 'file-artifact': return <button disabled={!!m.removedAt || !m.fetchUrl}
       onClick={() => openFile(m.name, m)}><Paperclip/>{m.name}{m.removedAt ? ' · Removed' : ''}</button>;
     case 'thinking': return <details><summary>{t('Thinking')}</summary><pre>{words(m)}</pre></details>;
-    case 'tool-call': case 'tool-result': {
-      const content = m.type === 'tool-call' ? m.args : m.diff ?? m.result;
-      return <details><summary>{m.title || m.toolName}
-        {m.type === 'tool-result' && m.isError && <strong> · Failed</strong>}</summary>
-        <pre>{typeof content === 'string' ? content : JSON.stringify(content, null, 2)}</pre></details>;
-    }
-    default: return <details><summary>{m.type.replaceAll('-', ' ')}</summary><pre>{JSON.stringify(m, null, 2)}</pre></details>;
+    case 'event': return <details className="tool-output"><summary>{m.name.replaceAll('-', ' ')}</summary>
+      {m.payload != null && <StructuredValue value={m.payload}/>}</details>;
+    case 'history-reset': return m.notice ? <small>{m.notice}</small> : null;
+    default: return null;
   }
 }
 type Mode = 'full' | 'concise' | 'answers';
@@ -155,7 +156,7 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
   }
   const settled = new Set(rows.flatMap(({ message: m }) => m.type === 'permission-resolved' ||
     m.type === 'question-resolved' ? [m.requestId] : []));
-  return rows.filter(({ message: m, key }) => {
+  const visible = rows.filter(({ message: m, key }) => {
     if (m.type === 'goal-state' && (m.status === 'active' || m.status === 'cleared') ||
         m.type === 'task-list-state' && m.status === 'cleared' ||
         m.type === 'agent-activity' && m.status === 'retired') return false;
@@ -164,9 +165,11 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
     if (m.type === 'tool-result' && m.pending) return false;
     if (key === target) return true;
     if (mode === 'answers' && m.type === 'model-output' && !answers.has(key)) return false;
-    if (mode !== 'full' && (m.type === 'tool-call' || m.type === 'thinking' || m.type === 'tool-result' && !m.isError)) return false;
+    if (mode !== 'full' && m.type === 'thinking') return false;
+    if (m.type === 'run-summary' && m.turnContinues && m.status === 'done') return false;
     return true;
   });
+  return toolRows(visible, mode === 'full', target);
 }
 export function Transcript({ state, conversation, jump, openFile, quote, mode }: {
   state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment) => void;
@@ -230,7 +233,9 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
       {state.interrupted && <button onClick={() => { follow.current = true; conversation.open(); }}>{t('Partial history · Return to latest')}</button>}
       {state.paging && <small role="status">{t('Loading…')}</small>}
     </div>}
-    <div className="transcript" ref={container} onScroll={e => {
+    <div className="transcript" ref={container} onClickCapture={e => {
+      if ((e.target as Element).closest('summary, .tool-output button')) follow.current = false;
+    }} onScroll={e => {
       const el = e.currentTarget;
       follow.current = !state.newer && !state.paging && el.scrollHeight - el.scrollTop - el.clientHeight < 60;
       setAway(!follow.current);
@@ -239,10 +244,12 @@ export function Transcript({ state, conversation, jump, openFile, quote, mode }:
     }}>
       {!rows.length && <div className="empty">{state.status === 'Online' ? t('No messages yet') : t(state.status)}</div>}
       <div className="paper" style={{ height: total }}>{list.getVirtualItems().map(item => {
-        const { message: m, key } = rows[item.index]!;
+        const { message: m, key, action, steps } = rows[item.index]!;
         return <div key={key} data-index={item.index} ref={list.measureElement}
           className={'row' + (jump?.key === key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>
-          {m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} quote={quote}/> :
+          {steps ? <ToolGroup steps={steps}/> : action ? <ToolAction key={jump?.key === key ? 'selected' : 'tool'}
+            action={action} selected={jump?.key === key}/> :
+            m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} quote={quote}/> :
             m.type === 'question-request' || m.type === 'permission-request' ? <Decision message={m} conversation={conversation}
               enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}
                 writer={state.compatible && state.session?.authority?.prompt === 'full' ? conversation : undefined}/>}

@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, BellDot, CheckCheck, ChevronLeft, ChevronRight, Clock3, ListChecks, Plus, Server, Zap } from 'lucide-react';
+import { ArrowRight, CheckCheck, ChevronLeft, ChevronRight, ListChecks, Plus, Server } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Client } from '@cosyncing/broker-client';
 import { project, sessionKey } from '@cosyncing/client-core';
-import { sessionVisible, type Visibility } from './session-list';
+import { AgentMark, sessionVisible, type Visibility } from './session-list';
 import { Today } from './reports';
 import { t } from './i18n';
 
@@ -40,9 +40,7 @@ function lastActive(timestamp: number | undefined) {
   </time>;
 }
 
-const queues = [
-  ['Recent sessions', Clock3], ['Working', Zap], ['Waiting for you', BellDot], ['Unread completions', CheckCheck],
-] as const;
+const queues = ['Recent sessions', 'Working', 'Waiting for you', 'Unread completions'] as const;
 const pageSize = 10;
 export function Overview({ sessions, events, complete, background, ide, hidden, open, read, all, create, usage, client }: Visibility & {
   sessions: SessionInfo[]; events: AttentionEventView[]; complete: boolean; client: Client;
@@ -60,24 +58,26 @@ export function Overview({ sessions, events, complete, background, ide, hidden, 
   const count = current?.length ?? completions.length;
   const from = Math.min(offset, Math.max(0, Math.ceil(count / pageSize) - 1) * pageSize);
   const end = from + pageSize;
-  return <section className="overview">
+  return <section className="overview dashboard">
     <header className="page-title"><h1>{t('Overview')}</h1>
-      <button className="outline" onClick={all}><Server/>{t('All servers')}</button>
+      <button onClick={all}><Server/>{t('All servers')}</button>
       <button className="primary" onClick={create}><Plus/>{t('New session')}</button>
     </header>
-    <div className="queues">{queues.map(([label, Icon], i) => {
+    <Today client={client} usage={usage}/>
+    <div className="queues">{queues.map((label, i) => {
       const total = rows[i]?.length ?? completions.length;
       return <button key={label} aria-pressed={i === category} onClick={() => { select(i); start(0); }}>
-        <Icon/>{t(label)}<b>{rows[i] && !complete && !total ? '—' : total}</b>
+        {t(label)}<b>{rows[i] && !complete && !total ? '—' : total}</b>
       </button>;
     })}</div>
-    <section className="queue" aria-label={t(queues[category]![0])}>
+    <section className="queue" aria-label={t(queues[category]!)}>
       {current ? current.slice(from, end).map(s =>
         <button key={sessionKey(s)} className="queue-row" onClick={() => open(sessionKey(s))}>
+          <AgentMark tool={s.tool}/>
           <div className="queue-name"><strong className="truncate">{s.title || s.id}</strong>
-            <small className="truncate">{project(s)} · {s.tool}</small></div>
-          <small className="state"><i className={s.status}/>{t(s.status === 'needs-input' ? 'Waiting for you' : s.status === 'working' ? 'Working' : 'Idle')}</small>
-          {lastActive(s.updatedAt)}<ChevronRight/>
+            <small className="truncate">{project(s)}</small></div>
+          {s.status !== 'idle' && <small className="state"><i className={s.status}/>{t(s.status === 'needs-input' ? 'Waiting for you' : 'Working')}</small>}
+          {lastActive(s.updatedAt)}
         </button>) : completions.slice(from, end).map(e =>
         <button key={e.id} className="queue-row" onClick={() => read(e)}>
           <CheckCheck/><div className="queue-name"><strong className="truncate">{e.sessionTitle || e.title}</strong>
@@ -92,6 +92,5 @@ export function Overview({ sessions, events, complete, background, ide, hidden, 
       <small aria-live="polite">{from + 1}–{Math.min(count, end)} / {count}</small>
       <button disabled={end >= count} title={t('Next page')} onClick={() => start(end)}><ChevronRight/></button>
     </div>}
-    <Today client={client} usage={usage}/>
   </section>;
 }
