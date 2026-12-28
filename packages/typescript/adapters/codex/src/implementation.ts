@@ -10176,6 +10176,10 @@ function codexQueuedSender(clientId: unknown, receiver: unknown): string | undef
   return sender;
 }
 
+/** How far apart the two ids of one queued message can be made. Wider would name the sender of a
+ *  message queued just before or after this one. */
+const CODEX_QUEUE_ID_MS = 100;
+
 /** How long after queueing a message the record of the command that queued it is looked for. */
 const CODEX_QUEUE_LOG_MS = 60_000;
 
@@ -10217,7 +10221,7 @@ function logsQueuedMessage(path: string, receiver: string, queuedAt: number): bo
       const item = record?.type === 'event_msg' && record.payload?.type === 'item_completed' ? record.payload.item : undefined;
       if (item?.type !== 'CommandExecution' || !((lineTimestampMs(record) ?? Infinity) <= queuedAt + CODEX_QUEUE_LOG_MS)) return false;
       return [...String(item.aggregated_output ?? '').matchAll(CODEX_QUEUED)].some(([, id, thread]) =>
-        thread === receiver && Math.abs((uuidV7Ms(id) ?? Infinity) - queuedAt) <= 1000);
+        thread === receiver && Math.abs((uuidV7Ms(id) ?? Infinity) - queuedAt) <= CODEX_QUEUE_ID_MS);
     });
   } catch {
     return false;

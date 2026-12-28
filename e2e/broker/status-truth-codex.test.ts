@@ -226,7 +226,8 @@ describe.skipIf(!posix)('Codex run state', () => {
     codex.notify('turn/started', { threadId: id, turn: { id: 'turn-after-sweep' } });
     await footerArrives(stream, 'turn-after-sweep', false);
     expect(stream.ofKind('ended')).toEqual([]);
-    expect((await client.get(`/api/sessions/codex/${current.id}/fs`)).status).toBe(200);
+    const route = `/api/sessions/codex/${current.id}/visibility`;
+    expect((await client.request('PATCH', route, { hidden: false })).body.session?.id).toBe(original.id);
     stream.close();
   });
 
@@ -337,7 +338,7 @@ describe.skipIf(!posix)('Codex run state', () => {
       const log = codex.writeRollout(sender, [codexStart('sending'), command(before)]);
       const rollout = codex.writeRollout(receiver, [
         codexStart('t1'), message(before, 't1', 'from the planner'), codexComplete('t1'),
-        codexStart('t2'), message(before + 30_000, 't2', 'queued by hand'), codexComplete('t2'),
+        codexStart('t2'), message(before + 500, 't2', 'queued by hand'), codexComplete('t2'),
       ]);
       const stream = await open(rollout, { mode });
       const saved = stream.ofKind('history')[0]!;
@@ -354,14 +355,14 @@ describe.skipIf(!posix)('Codex run state', () => {
         });
         codex.notify('turn/completed', { threadId: receiver, turn: { id: turnId, status: 'completed' } });
       };
-      let now = Date.now();
-      log.append(command(now));
-      deliver(now, 't3', 'arrives live');
+      const waiting = Date.now() - 5000; // queued while the receiver was busy
+      log.append(command(waiting));
+      deliver(waiting, 't3', 'arrives live');
       await stream.waitForMessage((row) => row.payload?.key === 'codex:t3:u0');
       expect(peers(liveMessages(stream))).toEqual([peer('t3', 'arrives live')]);
 
       // The message can overtake the sender's own record of it. The history is reloaded with the name.
-      now = Date.now();
+      const now = Date.now();
       deliver(now, 't4', 'arrives first');
       await stream.waitForMessage((row) => row.type === 'user-message' && row.text === 'arrives first');
       const after = stream.frames.length;
