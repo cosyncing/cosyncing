@@ -175,7 +175,8 @@ export function Files({ client, target, initial, line, opened, artifact, deliver
         <button key={item.path} onClick={() => { search(''); set(item.path); opened(item.path); }}>{item.path}</button>)}
         {!matches.length && <p>{t('No matching files')}</p>}<button onClick={() => search('')}>{t('Close results')}</button></div>}</Resource>}
     <div className="bar">
-    <button disabled={!path} aria-label={t('Up one folder')} onClick={() => set(path.split('/').slice(0, -1).join('/'))}><ArrowLeft/></button>
+    <button disabled={!path} aria-label={t('Up one folder')} onClick={() =>
+      set(/^(?:[\\/~]|[A-Za-z]:)/.test(path) ? '' : path.split('/').slice(0, -1).join('/'))}><ArrowLeft/></button>
     <strong className="truncate" title={path}>{path || 'Workspace'}</strong></div>
     {error && <p role="alert">{error}</p>}
     <Resource key={path} query={() => client.request('files', { ...target, path })}>{directory => {

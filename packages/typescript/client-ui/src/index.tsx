@@ -410,7 +410,15 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
   const [line, anchor] = useState<number>();
   const handed = useMemo(() => [...new Map(state.rows.flatMap(({ message: m }) => m.type === 'file-artifact' && !m.userMessageKey &&
     !m.removedAt && m.fetchUrl ? [[m.artifactKey ?? m.path, m] as const] : [])).values()].reverse(), [state.rows]);
-  function openFile(path: string, attachment?: Attachment, line?: number) { inspect(path); view(attachment); anchor(line); set({ side: 'Files' }); }
+  function openFile(path: string, attachment?: Attachment, line?: number) {
+    // Many agents report absolute paths. Inside the workspace a relative one
+    // keeps the folder buttons working. Only the server can judge the rest.
+    const cwd = session?.cwd ?? '';
+    const flat = (value: string) => /^[A-Za-z]:/.test(cwd) ? value.replaceAll('\\', '/') : value;
+    const root = flat(cwd).replace(/\/$/, '') + '/';
+    inspect(!attachment && cwd && flat(path).startsWith(root) ? flat(path).slice(root.length) : path);
+    view(attachment); anchor(line); set({ side: 'Files' });
+  }
   function chooseEvent(event: AttentionEventView) {
     const action = event.action;
     if (action.kind === 'open-session') open(sessionKey({ id: action.sessionId, tool: action.tool }));
