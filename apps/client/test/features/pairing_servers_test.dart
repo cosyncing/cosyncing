@@ -517,6 +517,15 @@ void main() {
           },
         ),
         (
+          'a return to the app over a path that died silently',
+          (app, studio) {
+            studio.network.loseInFlightPaths();
+            app.container.read(brokerRouteCoordinatorProvider)
+              ..foreground(value: false)
+              ..foreground(value: true);
+          },
+        ),
+        (
           'a dropped session socket',
           (_, studio) => studio.socketsFor('s1').last.drop(),
         ),

@@ -1195,7 +1195,8 @@ class FakeBroker {
 }
 
 /// A fake broker WebSocket. The app's real `SessionConnection` drives it.
-class FakeBrokerSocket implements WebSocketAdapter, WebSocketCloseDetails {
+class FakeBrokerSocket
+    implements WebSocketAdapter, WebSocketCloseDetails, WebSocketLivenessCheck {
   FakeBrokerSocket._(this.network, this.url);
 
   /// Network the socket was opened on.
@@ -1306,6 +1307,12 @@ class FakeBrokerSocket implements WebSocketAdapter, WebSocketCloseDetails {
     closeCode = code;
     _connected = false;
     if (!_inbound.isClosed) unawaited(_inbound.close());
+  }
+
+  /// A real socket ends with 1001 when its path no longer answers.
+  @override
+  void checkAlive() {
+    if (_stranded) drop(code: 1001);
   }
 
   @override

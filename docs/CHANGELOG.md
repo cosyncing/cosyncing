@@ -22,6 +22,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - The Electron preview reconnects silent session streams on single, fixed
   and automatic addresses. A slow session refresh no longer interrupts
   healthy conversations or downloads.
+- The desktop and mobile apps notice when a session's connection has died
+  without closing, for example after sleep or a VPN restart, and reconnect.
+  They check when you return to the app and about every 20 seconds.
+  Before, the transcript stopped updating until you restarted the app.
 - `cosy update` on Windows waits for a force-quit desktop app to finish closing.
   Before, it could update the server, report that the app's running state could
   not be determined, and leave the app on the old version.

@@ -13,6 +13,9 @@ const credentials = { username: 'fixture-user', password: 'fixture-password' };
 const authorization = `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')}`;
 const sockets = new Set<Socket>();
 const forwardingErrors: string[] = [];
+/** Set over the control port: SOCKS tunnels stay open but carry nothing more,
+ * as after sleep or a restarted VPN. */
+let silent = false;
 const requests: Array<{
   path: string;
   proxyAuthorization: boolean;
@@ -239,6 +242,7 @@ const socks = tcpServer((socket) => {
   let validated = false;
   socket.on('data', (chunk) => {
     if (upstream) {
+      if (silent) return;
       if (!upstream.write(chunk)) socket.pause();
       return;
     }
@@ -342,15 +346,17 @@ await Promise.all([
 const control = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
-  fetch: () =>
-    Response.json({ requests, proxyRequests, sockets: sockets.size, forwardingErrors,
+  fetch: (request) => {
+    if (new URL(request.url).pathname === '/silence') silent = true;
+    return Response.json({ requests, proxyRequests, sockets: sockets.size, forwardingErrors,
       socketState: [...sockets].slice(0, 100).map((socket) => ({
         localPort: socket.localPort, remotePort: socket.remotePort,
         bytesRead: socket.bytesRead, bytesWritten: socket.bytesWritten,
         readableFlowing: socket.readableFlowing, readableLength: socket.readableLength,
         writableLength: socket.writableLength, writableNeedDrain: socket.writableNeedDrain,
       })),
-    }),
+    });
+  },
 });
 console.log(
   JSON.stringify({

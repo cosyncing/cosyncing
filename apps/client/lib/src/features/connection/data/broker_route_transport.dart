@@ -295,6 +295,14 @@ final class BrokerRouteTransport {
     }
   }
 
+  /// Asks every open socket for a sign of life. One whose path died silently
+  /// ends and reconnects with its own cursor; a healthy one is untouched.
+  void checkConnections() {
+    for (final socket in [..._sockets]) {
+      socket.checkAlive();
+    }
+  }
+
   /// Releases the coordinator's draining generation once its last view closes.
   void whenDrained(void Function() callback) {
     if (_retainedResources.isEmpty) {
@@ -389,6 +397,12 @@ final class _OwnedWebSocket implements WebSocketAdapter {
   /// The session reconnects without closing this adapter, so it is released
   /// here, exactly as [close] would.
   void drop() => unawaited(close());
+
+  /// Ends the connection as an ordinary loss if the peer no longer answers.
+  void checkAlive() {
+    if (_closed) return;
+    if (inner case final WebSocketLivenessCheck socket) socket.checkAlive();
+  }
 
   @override
   bool get isConnected => inner.isConnected;

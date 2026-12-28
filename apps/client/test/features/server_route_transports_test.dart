@@ -444,6 +444,60 @@ void main() {
         }
       }, _StandardPortListener(config['tlsPort'] as int));
       final control = Dio();
+      // A path can die without closing the socket. The regular ping, and the
+      // check made when the app returns, must each end it as a loss so that its
+      // session reconnects, and must leave an answering socket alone.
+      final idleRoute = context(BrokerProxyProtocol.socks5);
+      final idleUrl = idleRoute.origin
+          .replace(scheme: 'ws', path: '/stream')
+          .toString();
+      final pinged = routeSocketAdapter(
+        idleRoute,
+        idleUrl,
+        ping: const Duration(seconds: 1),
+      );
+      final checked = routeSocketAdapter(
+        idleRoute,
+        idleUrl,
+        ping: const Duration(minutes: 1),
+        check: const Duration(milliseconds: 500),
+      );
+      final returns = Timer.periodic(
+        const Duration(milliseconds: 100),
+        (_) => (checked as WebSocketLivenessCheck).checkAlive(),
+      );
+      try {
+        final ends = [
+          for (final socket in [pinged, checked])
+            () async {
+              final frames = StreamIterator(socket.messages);
+              await socket.connect();
+              expect(await frames.moveNext(), isTrue);
+              expect(frames.current, {'kind': 'ready'});
+              return frames.moveNext();
+            }(),
+        ];
+        await expectLater(
+          Future.any(ends).timeout(const Duration(seconds: 4)),
+          throwsA(isA<TimeoutException>()),
+          reason: 'An answering socket stays open through several checks',
+        );
+        await control.get<Object>(
+          'http://127.0.0.1:${config['controlPort']}/silence',
+        );
+        expect(
+          await Future.wait(ends).timeout(const Duration(seconds: 15)),
+          [isFalse, isFalse],
+          reason: 'A silent path ends both sockets',
+        );
+        for (final socket in [pinged, checked]) {
+          expect((socket as WebSocketCloseDetails).closeCode, 1001);
+        }
+      } finally {
+        returns.cancel();
+        await pinged.close();
+        await checked.close();
+      }
       final evidence = (await control.get<Map<String, dynamic>>(
         'http://127.0.0.1:${config['controlPort']}/',
       )).data!;
