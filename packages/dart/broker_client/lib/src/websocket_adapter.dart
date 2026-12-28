@@ -52,6 +52,8 @@ abstract interface class WebSocketCloseDetails {
 
 /// Optional transport capability for checking that an open connection still
 /// reaches the broker. A path can die without either end being told.
+// A capability is tested for with `is`, which a function type cannot offer.
+// ignore: one_member_abstracts
 abstract interface class WebSocketLivenessCheck {
   /// Asks the peer for a sign of life now. Without one the connection ends and
   /// [WebSocketAdapter.messages] closes, as for any other loss.
