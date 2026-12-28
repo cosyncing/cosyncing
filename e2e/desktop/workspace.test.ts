@@ -9,6 +9,7 @@ import { FakeOpenCodeServe } from '../adapters/kits/fakes/opencode-serve.ts';
 import { codexUser, writeRollout } from '../harness/fakes/codex-rollout.ts';
 import { installFakeClaudeCli, promptTexts, type FakeClaudeCli } from '../harness/fakes/claude-cli.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
+import { startFakeTokdash } from '../harness/fakes/tokdash.ts';
 import { createOffer } from '../harness/pairing.ts';
 import { OpencodeStore } from '../adapters/kits/fakes/opencode-cli.ts';
 
@@ -506,6 +507,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       expect(await appearance.inputValue()).toBe('system');
       expect(await first.evaluate(() => JSON.stringify(localStorage).includes('ignored-data'))).toBe(false);
       if (process.platform === 'win32') {
+        await first.getByRole('button', { name: 'Voice', exact: true }).click();
         await first.getByRole('button', { name: 'Check dictation language' }).click();
         const discovery = first.locator('.page [role=status]').filter({ hasText: /speech/i });
         await discovery.waitFor();
@@ -685,7 +687,10 @@ test('recover protected connections, keep transfers live and move the editor to 
 });
 
 test('walk the desktop workspace from overview to settings with a draft open', async () => {
-  const broker = await startBroker({ name: 'workspace-tour', token: true, env: { COSYNCING_FS_REMOTE_ENABLED: '1' } });
+  const usage = startFakeTokdash();
+  const broker = await startBroker({ name: 'workspace-tour', token: true,
+    env: { COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_TOKDASH_URL: usage.url },
+  }).catch(async error => { await usage.stop(); throw error; });
   try {
     const api = broker.client();
     const pi = await PiBridgeSession.open(api, broker.paths.root, 'atlas', {
@@ -714,6 +719,11 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       // offers, system dialogs, server health dumps or native window chrome.
       let frame = 0;
       async function capture(name: string) {
+        // Scrollable lists, tab strips and code samples have their own viewports.
+        // The surrounding page, dialog and editor must fit the actual window.
+        const clipped = await page.locator('.page, dialog[open], .composer, .settings-panel').evaluateAll(nodes =>
+          nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className || node.tagName));
+        expect({ name, clipped }).toEqual({ name, clipped: [] });
         if (process.platform === 'darwin') return; // No check-report artifact on this runner.
         const file = String(++frame).padStart(2, '0') + '-' + name + '.png';
         await page.mouse.move(1, 1);
@@ -724,7 +734,26 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       }
       await heading('Overview');
       await rail.getByText(pi.title, { exact: true }).waitFor();
+      await rail.locator('.brand img:visible').evaluate(img => (img as HTMLImageElement).decode());
       await capture('overview');
+      const queue = page.locator('.queue');
+      await page.locator('.queues').getByText('Working').click();
+      await queue.getByText(running.title).waitFor();
+      expect(await queue.locator('button').count()).toBe(1);
+      expect(await rail.getByLabel('Filter sessions').inputValue()).toBe('');
+      await page.locator('.queues').getByText('Recent sessions').click();
+      await queue.getByText(pi.title).waitFor();
+      expect(usage.count('usage')).toBe(0);
+      await page.getByText('Today’s activity').click();
+      await page.locator('.figures').waitFor();
+      expect(usage.count('usage')).toBeGreaterThan(0);
+      await title('Filters').click();
+      await rail.getByLabel('Session status').selectOption('working');
+      await rail.getByRole('combobox', { name: 'Agent' }).selectOption('pi');
+      expect(await rail.locator('.session span').allTextContents()).toEqual([running.title]);
+      await capture('filters-activity');
+      await rail.getByRole('button', { name: 'Reset', exact: true }).click();
+      await title('Filters').click();
       await title('New session').click();
       await dialog.locator('select[name=tool]').waitFor();
       await capture('new-session');
@@ -737,6 +766,11 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.locator('.transcript').getByText(/Where does the search/).waitFor();
       await draft.fill('Check the watcher next.');
       await capture('conversation');
+      await title('Find in session').click();
+      await page.getByLabel('Search messages').fill('rebuilt');
+      await dialog.locator('mark').first().waitFor();
+      await capture('find');
+      await close();
       for (const [label, name] of [
         ['Session status', 'status'], ['Browse files', 'files'], ['Review changes', 'changes'], ['Terminal output', 'terminal'],
       ] as const) {
@@ -760,17 +794,42 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await heading(label);
         if (name === 'schedule') await page.getByText('No scheduled messages.').waitFor();
         await capture(name);
+        if (name === 'schedule') {
+          await button('Schedule new session').click();
+          await dialog.locator('select[name=tool]').waitFor();
+          await capture('schedule-form');
+          await close();
+        }
       }
       await title(broker.url).click();
       await button('Connection routes').waitFor();
       await capture('servers');
+      await button('Connection routes').click();
+      await button('Verify original server').waitFor();
+      await capture('routes');
       await close();
       const settings = () => title('Settings').click();
       await settings();
       await heading('Settings');
       await capture('settings');
+      const preferences = page.locator('.settings-index');
+      const pick = (name: string) => preferences.getByRole('button', { name, exact: true }).click();
+      await page.getByLabel('Transcript', { exact: true }).selectOption('answers');
+      for (const [label, name] of [
+        ['Notifications', 'alerts'], ['Voice', 'voice'], ['Servers', 'devices'],
+        ['Managed agents', 'agents'], ['General', 'general'],
+      ] as const) {
+        await pick(label);
+        await page.locator('.settings-panel').getByRole('heading').first().waitFor();
+        await page.locator('.settings-panel .empty').first().waitFor({ state: 'hidden' });
+        await capture('settings-' + name);
+      }
+      await pick('Display');
+      expect(await page.getByLabel('Transcript', { exact: true }).inputValue()).toBe('answers');
       await button('Usage and quota').click();
       await heading('Usage and quota');
+      await page.getByLabel('View by').selectOption('tool');
+      await page.locator('.bars meter').first().waitFor();
       await capture('usage');
       await settings();
       await button('Updates').click();
@@ -795,6 +854,16 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await draft.waitFor();
       expect(await draft.inputValue()).toBe('Check the watcher next.');
       await capture('conversation-compact');
+      await page.keyboard.press('Control+4');
+      await heading('Settings');
+      await capture('settings-compact');
+      await page.locator('.page').getByRole('button', { name: 'Reset appearance' }).click();
+      expect(await page.getByRole('combobox', { name: 'Appearance' }).inputValue()).toBe('system');
+      await page.reload();
+      await draft.waitFor();
+      await page.keyboard.press('Control+4');
+      await heading('Settings');
+      expect(await page.getByLabel('Transcript', { exact: true }).inputValue()).toBe('answers');
     });
-  } finally { await broker.stop(); }
+  } finally { await Promise.all([broker.stop(), usage.stop()]); }
 });

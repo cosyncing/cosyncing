@@ -6,12 +6,31 @@ import { project, sessionKey } from '@cosyncing/client-core';
 import { Busy } from './common';
 import { t } from './i18n';
 
+export const noFilters = { status: '', agent: '', today: false };
+export function RosterFilters({ sessions, value, change }: {
+  sessions: SessionInfo[]; value: typeof noFilters; change(value: typeof noFilters): void;
+}) {
+  const agents = useMemo(() => [...new Set(sessions.map(s => s.tool))].sort(), [sessions]);
+  return <section className="roster-filters">
+    <select aria-label={t('Session status')} value={value.status} onChange={e => change({ ...value, status: e.target.value })}>
+      <option value="">{t('All statuses')}</option><option value="working">{t('Working')}</option>
+      <option value="needs-input">{t('Waiting for you')}</option><option value="idle">{t('Idle')}</option>
+    </select>
+    <select aria-label={t('Agent')} value={value.agent} onChange={e => change({ ...value, agent: e.target.value })}>
+      <option value="">{t('All agents')}</option>
+      {value.agent && !agents.includes(value.agent) && <option>{value.agent}</option>}
+      {agents.map(agent => <option key={agent}>{agent}</option>)}
+    </select>
+    <label><input type="checkbox" checked={value.today} onChange={e => change({ ...value, today: e.target.checked })}/>{t('Active today')}</label>
+    <button onClick={() => change(noFilters)}>{t('Reset')}</button>
+  </section>;
+}
+
 type Item = { key: string; folder: string; label: string; expanded: boolean } | { key: string; session: SessionInfo };
 const itemKey = (item: Item) => item.key;
 
-export function sessionVisible(s: SessionInfo, { hidden, background, ide }: {
-  hidden: boolean; background: boolean; ide: boolean;
-}) {
+export type Visibility = { hidden: boolean; background: boolean; ide: boolean };
+export function sessionVisible(s: SessionInfo, { hidden, background, ide }: Visibility) {
   if (!hidden && (s.appHidden || s.appHiddenByAncestor)) return false;
   if (s.status === 'needs-input') return true;
   if (s.origin === 'subagent' || s.origin === 'exec') return background;
@@ -81,7 +100,7 @@ export function SessionList({ groups, filter, folded, fold, selected, open, comp
     'folder' in row ? <button className="folder" title={row.folder} aria-expanded={row.expanded}
       onClick={() => fold(folded.includes(row.folder) ? folded.filter(n => n !== row.folder) : [...folded, row.folder])}>
       {row.expanded ? <ChevronDown/> : <ChevronRight/>}<Folder/><strong>{row.label}</strong></button> :
-      <button className={'session' + (selected === row.key ? ' selected' : '')} title={row.session.title}
+      <button className={'session' + (selected === row.key ? ' selected' : '')} title={row.session.title} aria-current={selected === row.key || undefined}
         onClick={() => open(row.key)}><i className={row.session.status}/><span className="truncate">{row.session.title || row.session.id}</span>
         <small>{row.session.tool}</small></button>}
   </VirtualRows>;

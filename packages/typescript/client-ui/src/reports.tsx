@@ -1,6 +1,6 @@
 import { formatMessage, t } from './i18n';
 import { useState } from 'react';
-import { Download, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, Download, RefreshCw } from 'lucide-react';
 import type { Client, Report, Totals } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host } from '@cosyncing/client-core';
 import { Resource, download } from './common';
@@ -123,4 +123,30 @@ export function RuntimeSettings({ client }: { client: Client }) {
       <input type="checkbox" disabled={busy} checked={data.enabled} onChange={() =>
         change(() => client.request('warnings', !data.enabled), reload)}/>{t('Quota warnings')}</label>}</Resource>
   </>;
+}
+
+// A report window may start a full scan on the server. Request it only
+// after expansion, then retain it when the section is collapsed.
+export function Today({ client, usage }: { client: Client; usage(): void }) {
+  const [requested, request] = useState(false);
+  return <section className="activity">
+    <details onToggle={e => { if (e.currentTarget.open) request(true); }}>
+      <summary>{t('Today’s activity')}</summary>
+      {requested && <Resource query={() => {
+        const today = date(0);
+        return client.request('usage', { from: today, to: today });
+      }}>{({ data, cachedAt }, reload) => <>
+        {data.totals ? <div className="figures">
+          <div>{t('Tokens')}<strong>{number(data.totals.tokens)}</strong></div>
+          <div>{t('requests')}<strong>{number(data.totals.requests)}</strong></div>
+          <div>{t('Estimated cost')}<strong>{money(data.totals.cost)}</strong></div>
+          {data.activeTime && <div>{t('Time')}<strong>{Math.round(data.activeTime.activeMs / 60000)} min</strong></div>}
+        </div> : <p>{t('Totals unavailable for this period.')}</p>}
+        {!!data.sourceErrors?.length && <p role="alert">{t('Some sources could not be included.')}</p>}
+        <small>{new Date(cachedAt).toLocaleString()} {data.timezone}</small>
+        <button onClick={reload} title={t('Refresh report')}><RefreshCw/></button>
+      </>}</Resource>}
+    </details>
+    <button onClick={usage}>{t('Usage and quota')}<ArrowUpRight/></button>
+  </section>;
 }

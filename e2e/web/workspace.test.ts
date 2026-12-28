@@ -164,12 +164,14 @@ test('review a live change, chat, inspect an isolated document and return throug
         await eventually(() => openCode.prompts.length > 0, { what: 'OpenCode prompt' });
         expect(openCode.prompts.map(item => item.text)).toEqual(['Prepare a branch summary']);
         await page.getByTitle('Settings', { exact: true }).click();
-        for (const [locale, heading, voice] of [
-          ['zh', '设置', '语音'], ['ja', '設定', '音声'], ['ko', '설정', '음성'], ['es', 'Ajustes', 'Voz'], ['en', 'Settings', 'Voice'],
+        for (const [locale, heading, voice, display] of [
+          ['zh', '设置', '语音', '显示'], ['ja', '設定', '音声', '表示'], ['ko', '설정', '음성', '화면'], ['es', 'Ajustes', 'Voz', 'Pantalla'], ['en', 'Settings', 'Voice', 'Display'],
         ] as const) {
           await page.locator('.page select').first().selectOption(locale);
           await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+          await page.getByRole('button', { name: voice, exact: true }).click();
           await page.getByRole('heading', { name: voice, exact: true }).waitFor();
+          await page.getByRole('button', { name: display, exact: true }).click();
           await roster.getByText('Release notes', { exact: true }).waitFor();
         }
       } catch (error) {

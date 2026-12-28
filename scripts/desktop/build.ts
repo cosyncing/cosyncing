@@ -32,7 +32,9 @@ const ids = [
   'scheduleMessageEditTitle', 'overviewQuotaAllCompact', 'updatesSelectAll',
   'liveStateClearFinished', 'settingsAndroidAppUpdateCheckAction', 'updatesHistory',
   'routesAutomatic', 'readAloud', 'resume',
-  'fileMediaPause',
+  'fileMediaPause', 'sessionRosterAllAgents', 'sessionRosterActivityToday', 'workspaceUnreadCompletions',
+  'settingsCategoryDisplayTitle', 'settingsCategoryGeneralTitle', 'settingsSessionVisibilityTitle',
+  'workspaceToday', 'workspaceTimeShort', 'usageTokensLabel', 'settingsNotificationSendTest', 'storageTitle',
 ];
 const catalogs: Record<string, Record<string, string>> = {};
 for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {
@@ -61,6 +63,9 @@ for (const [dir, entry] of [
   await mkdir(dir, { recursive: true });
   await bundle(entry, dir);
   await copyFile(join(root, 'packages/typescript/client-ui/src/app.css'), join(dir, 'app.css'));
+  for (const name of ['cosyncing-lockup-horizontal.svg', 'cosyncing-lockup-horizontal-reverse.svg']) {
+    await copyFile(join(root, 'apps/client/assets/brand/source', name), join(dir, name));
+  }
   const connect = dir === web ? "'self' https: wss: http: ws:" : "'none'";
   await writeFile(join(dir, 'index.html'), `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">

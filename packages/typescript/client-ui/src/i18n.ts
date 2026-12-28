@@ -18,6 +18,24 @@ export function changeLanguage(value: string) {
   select(value);
 }
 const extra: Record<string, [string, string, string, string]> = {
+  "All": ["全部", "すべて", "전체", "Todo"],
+  "Filters": ["筛选", "フィルター", "필터", "Filtros"],
+  "Clear filters": ["清除筛选", "フィルターを解除", "필터 지우기", "Borrar filtros"],
+  "Reset": ["重置", "リセット", "초기화", "Restablecer"],
+  "Restore": ["恢复", "復元", "복원", "Restaurar"],
+  "Reset appearance": ["重置外观", "外観をリセット", "모양 초기화", "Restablecer apariencia"],
+  "Session": ["会话", "セッション", "세션", "Sesión"],
+  "Unread": ["未读", "未読", "읽지 않음", "Sin leer"],
+  "No unread completions": ["没有未读的完成通知", "未読の完了通知はありません", "읽지 않은 완료 알림 없음", "No hay avisos de finalización sin leer"],
+  "Previous page": ["上一页", "前のページ", "이전 페이지", "Página anterior"],
+  "Next page": ["下一页", "次のページ", "다음 페이지", "Página siguiente"],
+  "Saved layouts": ["已保存的布局", "保存済みのレイアウト", "저장된 레이아웃", "Diseños guardados"],
+  "Delete layout": ["删除布局", "レイアウトを削除", "레이아웃 삭제", "Eliminar diseño"],
+  "Delete this saved layout?": ["删除此保存的布局？", "この保存済みレイアウトを削除しますか？", "이 저장된 레이아웃을 삭제할까요?", "¿Eliminar este diseño guardado?"],
+  "Clear the search index and recent file shortcuts in this window. Keeps drafts and conversations.": [
+    "清除此窗口的搜索索引和最近文件快捷方式，保留草稿和会话。", "このウィンドウの検索インデックスと最近のファイルへのショートカットを削除します。下書きと会話は保持します。",
+    "이 창의 검색 색인과 최근 파일 바로가기를 지웁니다. 초안과 대화는 유지됩니다.", "Borra el índice de búsqueda y los accesos a archivos recientes de esta ventana. Conserva borradores y conversaciones."],
+  "Test notification": ["测试通知", "テスト通知", "테스트 알림", "Notificación de prueba"],
   "Connection routes": ["连接路线", "接続経路", "연결 경로", "Rutas de conexión"],
   "Active address": ["当前地址", "使用中のアドレス", "사용 중인 주소", "Dirección activa"],
   "Use only this address": ["仅用此地址", "このアドレスのみ使用", "이 주소만 사용", "Usar solo esta dirección"],

@@ -1,6 +1,6 @@
 import { formatMessage, t } from './i18n';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
-import { ArrowUpRight, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, Bell, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
 import type { AttentionEventView, SessionInfo, ScheduleCreate, ScheduleRecord, ScheduleRetryPolicy, ModelOption } from '@cosyncing/protocol';
 import type { Client, Profile, Agent } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host, type Row, words } from '@cosyncing/client-core';
@@ -26,6 +26,8 @@ export function Servers({ host, accounts, active, choose, forget, close }: {
     finally { setBusy(false); }
   }
   return <Dialog title={t('Servers')} close={close}>
+    {!accounts.length && <div className="welcome"><img src="./cosyncing-lockup-horizontal.svg" alt="cosyncing"/>
+      <img src="./cosyncing-lockup-horizontal-reverse.svg" alt="cosyncing"/></div>}
     {accounts.map(account => <div className="bar" key={account.id}>
       <button onClick={() => choose(account)}>{account.id === active ? '● ' : ''}{account.origin}</button>
       {host.routes && <button onClick={() => manage(account)}>{t('Connection routes')}</button>}
@@ -158,11 +160,21 @@ export function SearchHistory({ entries, go, close, more, clear }: {
     {more?.cursor && <button disabled={more.pending} onClick={more.load}>{more.pending ? t('Searching…') : t('Search older messages')}</button>}
   </Dialog>;
 }
-export function Inbox({ events, open, act, refresh }: { events: AttentionEventView[];
-  open: (event: AttentionEventView) => void; act: (event: AttentionEventView, dismiss: boolean) => void; refresh: () => void }) {
-  return <section><header><h2>{t('Notifications')}</h2><button onClick={refresh} title={t('Refresh')}><RefreshCw/></button></header>
-    {!events.length && <p>{t('No notifications')}</p>}{events.map(event => <div className="notice" key={event.id}>
-      <button onClick={() => { open(event); act(event, false); }}><span>{event.title}<small>{event.sessionTitle || event.summary}</small></span><ArrowUpRight/></button>
+export function Inbox({ events, open, act, refresh, clear }: { events: AttentionEventView[]; clear: ReactNode;
+  open(event: AttentionEventView): void; act(event: AttentionEventView, dismiss: boolean): void; refresh(): void }) {
+  const [unread, filter] = useState(false);
+  const visible = unread ? events.filter(e => !e.readAt) : events;
+  return <section><header className="page-title"><h2>{t('Notifications')}</h2>
+    {clear}<button onClick={refresh} title={t('Refresh')}><RefreshCw/></button></header>
+    <div className="queues">{[false, true].map(value =>
+      <button key={String(value)} aria-pressed={unread === value} onClick={() => filter(value)}>
+        {t(value ? 'Unread' : 'All')}<b>{value ? events.filter(e => !e.readAt).length : events.length}</b>
+      </button>)}</div>
+    {!visible.length && <div className="empty"><Bell/>{t('No notifications')}</div>}
+    {visible.map(event => <div className="notice" key={event.id}>
+      <button onClick={() => { open(event); act(event, false); }}>
+        <i className={event.readAt ? 'idle' : 'working'}/>
+        <span>{event.title}<small>{event.sessionTitle || event.summary}</small></span><ArrowUpRight/></button>
       <button title={t('Dismiss')} onClick={() => act(event, true)}><X/></button>
     </div>)}</section>;
 }
@@ -264,11 +276,12 @@ export function Schedules({ client, add }: { client: Client; add: () => void }) 
     catch (e) { fail(errorText(e) + ' Refresh to review any changes before retrying.'); }
     finally { setBusy(false); }
   }
-  return <><button onClick={add}><CalendarClock/>{t('Schedule new session')}</button>
+  return <section><header className="page-title"><h2>{t('Scheduled sends')}</h2>
+    <button className="primary" onClick={add}><CalendarClock/>{t('Schedule new session')}</button></header>
     {error && <p role="alert">{error}</p>}
     <Resource query={() => client.request('schedules', null)}>{({ schedules }, reload) => <>
       <button onClick={reload}><RefreshCw/>{t('Refresh')}</button>
-      {!schedules.length && <p>{t('No scheduled messages.')}</p>}
+      {!schedules.length && <div className="empty"><CalendarClock/>{t('No scheduled messages.')}</div>}
       {schedules.map(s => <section key={s.id}><h3>{s.title || s.sessionTitle || s.tool}</h3><p>{s.text}</p>
         <small>{new Date(s.at).toLocaleString()} · {s.state} · {s.cron?.expression ?? s.repeat ?? 'Once'} {s.cron?.timeZone ?? s.timeZone}</small>
         {s.lastError && <p role="alert">{s.lastError}</p>}
@@ -299,5 +312,5 @@ export function Schedules({ client, add }: { client: Client; add: () => void }) 
           <RetryFields policy={editing.retryPolicy}/>
           {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{t('Save changes')}</button>
         </form></Dialog>}
-    </>}</Resource></>;
+    </>}</Resource></section>;
 }

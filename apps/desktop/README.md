@@ -115,3 +115,21 @@ dictation shortcut in the message field. Keep using Flutter for signed
 installation, app updates and larger browser transfers.
 This preview cannot replace the production clients yet. The release
 installers do not package it.
+
+## Reviewing the workspace
+
+Use **Overview** to inspect recent sessions, work in progress, decisions and
+unread completions. A running subagent keeps its parent in the working list.
+The sidebar filters apply to the currently loaded window. Expand **Today’s
+activity** to request a usage report. Open **Settings** with Ctrl+, (⌘+, on
+macOS). Display sets the default transcript mode. A session can override it
+from its status panel. General manages saved layouts and local search history.
+
+The existing desktop journey walks an isolated workspace with synthetic
+agents. It opens a draft, visits session tools, navigation and settings,
+and returns in a narrow dark window. On a pull request, download the
+**check-windows** or **check-web** artifact from the CI run and open the
+numbered PNGs in its **desktop** directory. Each shows an Electron window.
+The macOS lane exercises the same controls without archiving images. The
+journey checks behavior and layout, while visual judgments require reviewing
+the images. Avoid capturing personal sessions or generated pairing offers.
