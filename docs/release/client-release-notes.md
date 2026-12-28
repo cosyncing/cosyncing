@@ -7,30 +7,33 @@ then use `cosy pair` to authorize the client.
 
 Update the app on each device and run `cosy update` on the Server. The web
 client ships with the Server. If you used the all-in-one installer,
-`cosy update` also updates the desktop app. Update both sides: the Claude
-Code fix is in the Server and the session list fix is in the app.
+`cosy update` also updates the desktop app. Update both sides: the Codex
+fixes are in the Server and the connection fix is in the app.
 
-The first time you open an older Claude Code session after the update, it can
-take a little longer while the Server rebuilds its saved history.
+On Windows, close the desktop app before you run `cosy update`. The update to
+0.16.4 still uses the installed version's check for a running app. If the app
+stays on the old version, run `cosy update` again.
 
 The broker contract stays at revision 35, the minimum client revision stays
 at 17, and the bundled Bun runtime stays at 1.4.3.
 
-## What's changed since 0.16.0
+## What's changed since 0.16.3
 
-Version 0.16.2 was released for the apps only. Version 0.16.3 adds the Server
-update. If you have the 0.16.2 app, nothing else changes in it.
+- **Sessions keep updating after sleep or a network change.** A connection
+  could die without closing, for example after sleep or a VPN restart. The
+  transcript then stopped until you restarted the app. The desktop and mobile
+  apps now check when you return and about every 20 seconds, and reconnect.
+- **Messages between Codex sessions name their sender.** A message sent with
+  `codex queue` looked like your own. It now shows as "Message from" and the
+  name of the session that sent it.
+- **Rewound Codex conversations stay connected.** An app that still held the
+  address of one of the conversation's later files lost its connection within
+  seconds.
+- **Updates for the installer's desktop app.** `cosy update` on Windows waits
+  for a force-quit app to finish closing. **Settings › Updates** names
+  `cosy update` for that app and no longer offers a separate download.
 
-- **No more stuck Queued messages in Claude Code.** Claude Code queues some
-  messages for itself, such as the one that continues a task after a usage
-  limit resets, or a scheduled wakeup. They stayed at the end of the
-  conversation marked Queued. They now appear where Claude took them.
-- **Background sessions stay hidden.** With **Show background sessions** off,
-  a Codex Guardian review or other subagent no longer appears in the session
-  list when its parent session is older than the list's time range. Search
-  still finds it.
-
-See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.3/docs/CHANGELOG.md#0163--2026-12-27).
+See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.4/docs/CHANGELOG.md#0164--2026-12-28).
 
 ## Downloads
 
