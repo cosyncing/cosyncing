@@ -683,3 +683,118 @@ test('recover protected connections, keep transfers live and move the editor to 
     });
   } finally { for (const path of relays) path.close(); await broker.stop(); }
 });
+
+test('walk the desktop workspace from overview to settings with a draft open', async () => {
+  const broker = await startBroker({ name: 'workspace-tour', token: true, env: { COSYNCING_FS_REMOTE_ENABLED: '1' } });
+  try {
+    const api = broker.client();
+    const pi = await PiBridgeSession.open(api, broker.paths.root, 'atlas', {
+      title: 'Review the search index',
+      history: [
+        { t: 'user', key: 'start', text: 'Where does the search index get rebuilt?' },
+        { t: 'final', key: 'answer', text: 'The index is rebuilt in **two places**.\n\n- On startup, the app reads the saved index.\n- When a document changes, only its own entry is updated.\n\nThe next step is to check the watcher in `src/index.ts`.' },
+      ],
+    });
+    writeFileSync(join(pi.cwd, 'README.md'), '# Atlas\n\nSearch index notes');
+    const running = await PiBridgeSession.open(api, broker.paths.root, 'web', { title: 'Check accessible navigation' });
+    await running.emit({ t: 'run', key: 'audit', turnId: 'audit', status: 'running' });
+    await PiBridgeSession.open(api, broker.paths.root, 'design', { title: 'Refresh the color palette' });
+    await api.waitForSession(s => s.id === running.id && s.status === 'working');
+    await desktop(broker, broker.url, async (app, page) => {
+      const rail = page.getByRole('navigation');
+      const heading = (name: string) => page.getByRole('heading', { name, exact: true }).waitFor();
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const title = (name: string) => page.getByTitle(name, { exact: true });
+      const dialog = page.getByRole('dialog');
+      const close = async () => {
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+      };
+      // Only this disposable workspace is pictured. No real accounts, device
+      // offers, system dialogs, server health dumps or native window chrome.
+      let frame = 0;
+      async function capture(name: string) {
+        if (process.platform === 'darwin') return; // No check-report artifact on this runner.
+        const file = String(++frame).padStart(2, '0') + '-' + name + '.png';
+        await page.mouse.move(1, 1);
+        await page.screenshot({
+          path: join(REPO_ROOT, 'output/check/desktop', file), animations: 'disabled', scale: 'css',
+          mask: [page.locator('input[type=password]')],
+        });
+      }
+      await heading('Overview');
+      await rail.getByText(pi.title, { exact: true }).waitFor();
+      await capture('overview');
+      await title('New session').click();
+      await dialog.locator('select[name=tool]').waitFor();
+      await capture('new-session');
+      await close();
+      await button('All servers').click();
+      await page.locator('.server-results').getByText(pi.title).waitFor();
+      await capture('all-servers');
+      await page.locator('.server-results').getByText(pi.title).click();
+      const draft = page.getByLabel('Message', { exact: true });
+      await page.locator('.transcript').getByText(/Where does the search/).waitFor();
+      await draft.fill('Check the watcher next.');
+      await capture('conversation');
+      for (const [label, name] of [
+        ['Session status', 'status'], ['Browse files', 'files'], ['Review changes', 'changes'], ['Terminal output', 'terminal'],
+      ] as const) {
+        await title(label).click();
+        await button('Close panel').waitFor();
+        if (name === 'files') await page.locator('.panel').getByText('README.md', { exact: true }).waitFor();
+        await capture(name);
+        await button('Close panel').click();
+      }
+      await title('Command palette').click();
+      await dialog.getByText('Rename session', { exact: true }).waitFor();
+      await capture('commands');
+      await close();
+      await rail.getByText('Search conversations').click();
+      await page.getByLabel('Search messages').fill('rebuilt');
+      await dialog.locator('mark').first().waitFor();
+      await capture('search');
+      await close();
+      for (const [label, name] of [['Notifications', 'inbox'], ['Scheduled sends', 'schedule'], ['Transfers', 'transfers']] as const) {
+        await rail.getByText(label, { exact: true }).click();
+        await heading(label);
+        if (name === 'schedule') await page.getByText('No scheduled messages.').waitFor();
+        await capture(name);
+      }
+      await title(broker.url).click();
+      await button('Connection routes').waitFor();
+      await capture('servers');
+      await close();
+      const settings = () => title('Settings').click();
+      await settings();
+      await heading('Settings');
+      await capture('settings');
+      await button('Usage and quota').click();
+      await heading('Usage and quota');
+      await capture('usage');
+      await settings();
+      await button('Updates').click();
+      await heading('Updates');
+      await capture('updates');
+      await settings();
+      await button('Keyboard shortcuts').click();
+      await heading('Keyboard shortcuts');
+      await capture('shortcuts');
+      await settings();
+      await page.getByRole('combobox', { name: 'Appearance' }).selectOption('dark');
+      await page.locator('html[data-theme=dark]').waitFor();
+      await capture('settings-dark');
+      await rail.locator('.brand').click();
+      await heading('Overview');
+      await capture('overview-dark');
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(560, 690));
+      await rail.waitFor({ state: 'hidden' });
+      await capture('overview-compact');
+      await title('Toggle sidebar').click();
+      await rail.getByText(pi.title, { exact: true }).click();
+      await draft.waitFor();
+      expect(await draft.inputValue()).toBe('Check the watcher next.');
+      await capture('conversation-compact');
+    });
+  } finally { await broker.stop(); }
+});
