@@ -103,6 +103,7 @@ export class Conversation {
   private openedAt = 0;
   private failure?: string;
   private refused = false;
+  private resuming = false;
   constructor(private client: Client, readonly ref: Ref) {}
   snapshot = () => this.value;
   get attachment() { return this.generation; }
@@ -151,6 +152,7 @@ export class Conversation {
     this.close();
     this.openedAt = performance.now();
     this.refused = false;
+    this.resuming = true;
     const generation = this.generation;
     this.publish({ status: 'Connecting', compatible: false, session: undefined, refusal: undefined, slow: false,
       paging: undefined, commands: [], historyMs: undefined, ...(this.attempt ? {} : { feedback: undefined }) });
@@ -162,6 +164,8 @@ export class Conversation {
   dismiss() { this.publish({ feedback: undefined }); }
   // A fresh attachment repeats the newest messages. When they overlap what is
   // already loaded, keep the earlier part so the reader does not lose a place.
+  // Another full history on the same attachment is a rewrite, such as undo or
+  // compaction, and a complete one has nothing before it. Neither keeps rows.
   private retained(incoming: Row[]) {
     const known = new Map(this.value.rows.map((item, i) => [item.key, i]));
     const first = incoming.findIndex(item => known.has(item.key));
@@ -169,9 +173,9 @@ export class Conversation {
     // are loaded already, directly before it.
     return first < 0 || this.value.newer ? [] : this.value.rows.slice(0, Math.max(0, known.get(incoming[first]!.key)! - first));
   }
-  private project(input: AgentMessage[], mode: 'older' | 'reset' | 'append' | 'newer') {
+  private project(input: AgentMessage[], mode: 'older' | 'reset' | 'append' | 'newer', keep = false) {
     const incoming = input.filter(m => !isRecord(m)).map(row);
-    let rows = mode === 'reset' ? this.retained(incoming) : this.value.rows.slice();
+    let rows = mode === 'reset' ? keep ? this.retained(incoming) : [] : this.value.rows.slice();
     const kept = mode === 'reset' && rows.length > 0;
     if (mode === 'reset') this.bytes = rows.reduce((size, item) => size + item.bytes, 0);
     // Evict only at a server-supplied boundary. A page may contain unkeyed
@@ -247,7 +251,8 @@ export class Conversation {
         clearTimeout(this.historyTimer);
         {
           const older = this.value.older;
-          const kept = this.project(event.messages, event.reset === false ? 'append' : 'reset');
+          const kept = this.project(event.messages, event.reset === false ? 'append' : 'reset', this.resuming && !!event.olderCursor);
+          this.resuming = false;
           this.publish({ older: kept ? older : event.olderCursor, newer: undefined, paging: undefined, interrupted: !!event.gap,
             total: event.truncated?.total, loaded: true, slow: false });
         }
