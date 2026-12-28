@@ -10163,9 +10163,16 @@ function codexQueuedSender(clientId: unknown, receiver: unknown): string | undef
   if (queuedAt === undefined || !receiver || codexThreadNames.size === 0) return undefined;
   const known = codexQueuedSenders.get(String(clientId));
   if (known !== undefined) return known ?? undefined;
-  const senders = new Set<string>();
-  for (const file of codexRolloutsWrittenAcross(queuedAt)) {
-    if (logsQueuedMessage(file.path, String(receiver), queuedAt)) senders.add(file.threadId);
+  const search = (): Set<string> => new Set(codexRolloutsWrittenAcross(queuedAt)
+    .filter((file) => logsQueuedMessage(file.path, String(receiver), queuedAt))
+    .map((file) => file.threadId));
+  const listing = codexRolloutSpans;
+  let senders = search();
+  // A listing made earlier can lack the log: its home may have been read only since. A miss counts
+  // only against a new one.
+  if (senders.size === 0 && codexRolloutSpans === listing) {
+    codexRolloutSpans = { at: 0, files: [] };
+    senders = search();
   }
   const sender = senders.size === 1 ? [...senders][0] : undefined;
   // A sender's log can still be on its way; once it cannot, the answer is final.
