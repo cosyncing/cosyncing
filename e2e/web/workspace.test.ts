@@ -50,6 +50,10 @@ test('review a live change, chat, inspect an isolated document and return throug
       try {
         await page.goto(broker.url + '/cosy/');
         const roster = page.getByRole('navigation');
+        const command = async (name: string) => {
+          await page.keyboard.press('Control+Shift+p');
+          await page.getByRole('dialog').getByText(name, { exact: true }).click();
+        };
         await roster.getByText('Release notes', { exact: true }).click();
         await page.getByText('Write the release notes', { exact: true }).waitFor();
         const duplicate = await context.newPage();
@@ -100,13 +104,16 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByLabel('Search messages').fill('Original planning request');
         await page.getByRole('dialog').getByText('Original planning request', { exact: true }).click();
         await page.locator('.transcript').getByText('Original planning request', { exact: true }).waitFor();
-        await roster.getByText('Search conversations').click();
+        await command('Search conversations');
         await page.getByLabel('Search messages').fill('ready to review');
         await page.getByLabel('Search messages').press('Enter');
         await page.getByText('Ready to review', { exact: true }).waitFor();
         expect(await editor.inputValue()).toBe('Unsent next step');
-        await page.keyboard.press('Control+Shift+p');
-        await page.getByRole('dialog').getByText('Diagnostics', { exact: true }).click();
+        await page.keyboard.press('Control+4');
+        await page.getByRole('button', { name: 'General', exact: true }).click();
+        await page.getByLabel('Show debug views').check();
+        await page.keyboard.press('Control+1');
+        await command('Diagnostics');
         await page.getByText('Retained messages').waitFor();
         const [report] = await Promise.all([page.waitForEvent('download'), page.getByText('Export measurements').click()]);
         const fields = JSON.parse(readFileSync((await report.path())!, 'utf8'));
@@ -114,7 +121,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         expect(fields['Input samples']).toBeGreaterThan(0);
         expect(Object.values(fields).every(value => typeof value === 'number')).toBe(true);
         expect(JSON.stringify(fields)).not.toContain('Release notes');
-        await page.getByTitle('Save layout').click();
+        await command('Save layout');
         await page.getByLabel('Name', { exact: true }).fill('Morning');
         await page.getByRole('button', { name: 'Save', exact: true }).click();
         await page.reload();
@@ -126,7 +133,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.keyboard.press('Alt+n');
         await page.getByText('Check pending approval', { exact: true }).waitFor();
         await other.emit({ t: 'permission-resolved', requestId: 'review', decision: 'reject' });
-        await page.getByText('Permission · reject', { exact: true }).waitFor();
+        await page.getByText(/^Permission · reject/).waitFor();
         await other.emit({ t: 'question-request', requestId: 'target', questions: [
           { question: 'Where should the report go?', options: ['Archive', 'Inbox'] },
         ] });
@@ -136,10 +143,10 @@ test('review a live change, chat, inspect an isolated document and return throug
           requestId: 'target', answers: [['Inbox']],
         });
         await other.emit({ t: 'question-resolved', requestId: 'target' });
-        await page.getByText('Question resolved', { exact: true }).waitFor();
-        await roster.getByText('Search conversations').click();
+        await page.getByText(/^Question resolved/).waitFor();
+        await command('Search conversations');
         await page.getByText('Clear local search history').click();
-        await roster.getByText('Search conversations').click();
+        await command('Search conversations');
         await page.getByText(/0 recently opened sessions/).waitFor();
         await page.keyboard.press('Escape');
         await page.keyboard.press('Control+5');
@@ -147,8 +154,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByRole('button', { name: 'Select all', exact: true }).click();
         await page.getByRole('button', { name: 'Clear finished', exact: true }).click();
         await page.getByText('No matching downloads in this window.').waitFor();
-        await page.keyboard.press('Control+Shift+p');
-        await page.getByRole('dialog').getByText('Schedule message', { exact: true }).click();
+        await command('Schedule message');
         const schedule = page.getByRole('dialog');
         await schedule.locator('textarea').fill('Review again tomorrow');
         const tomorrow = await page.evaluate(() => {
@@ -158,14 +164,14 @@ test('review a live change, chat, inspect an isolated document and return throug
         await schedule.locator('input[type=datetime-local]').fill(tomorrow);
         await schedule.getByRole('button', { name: 'Schedule', exact: true }).click();
         await schedule.waitFor({ state: 'hidden' });
-        await roster.getByText('Scheduled sends', { exact: true }).click();
+        await command('Scheduled sends');
         await page.getByText('Review again tomorrow', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'pause', exact: true }).click();
         await page.getByRole('button', { name: 'resume', exact: true }).waitFor();
         const scheduled = (await other.client.get('/api/schedules')).body.schedules;
         expect(scheduled).toHaveLength(1);
         expect(scheduled[0]).toMatchObject({ state: 'paused', sessionId: other.id, text: 'Review again tomorrow' });
-        await roster.getByRole('button', { name: 'Show older sessions', exact: true }).click();
+        await roster.getByRole('button', { name: 'Last 7 days', exact: true }).click();
         await roster.getByRole('img', { name: 'codex', exact: true }).click();
         await page.locator('.transcript').getByText('Milestones are ready', { exact: true }).waitFor();
         const activity = page.locator('.transcript .tool-action');

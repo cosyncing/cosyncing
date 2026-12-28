@@ -11,6 +11,20 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- The Electron and browser previews keep background agents, commands,
+  workflows, goals, plans and task lists pinned above the conversation.
+  The strip counts what is running, paused or failed. Open it to follow a
+  command's output, stop or pause work, and clear what has finished. These no
+  longer appear as ordinary messages.
+- The Electron preview can stay open when you close its window on Windows and
+  macOS, so an agent that needs you can still notify you. Turn this off in
+  **Settings › Notifications**.
+- Notifications in the previews can be chosen for each type of event and muted
+  for each server. Servers can be renamed, and you can sign in to one again
+  without losing its drafts and layouts.
+
 ### Changed
 
 - The Electron and browser previews now pair each tool with its result.
@@ -19,17 +33,25 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   agent icons and fewer dividers. Token counts use compact units with
   exact values on hover.
 - The Electron and browser previews have a redesigned workspace. Filter
-  Overview by running work, requests for input or unread completions, and
-  expand today’s activity when you need the usage report. Filter the sidebar
+  Overview by running work, requests for input or unread completions, next
+  to today’s activity and your usage limits. Filter the sidebar
   by agent, status and activity today. Start a session in a project from
   its folder row. Visiting Settings keeps your model, effort, speed and
   permission choices for the open conversation.
-- Settings now groups display, notifications, voice, servers, agents and
-  general preferences. You can set a default transcript mode, restore display
-  defaults, send a test notification and manage saved layouts.
+- Settings in the previews follow the mobile app: display, notifications,
+  servers, agents and quota, usage overview, and general. They cover message
+  size and spacing, which steps to show, session visibility, server health,
+  agent runtimes and usage by day, week, month or year.
+- The previews use less chrome: fewer borders, one row of session actions, and
+  the session's current model, effort and permission mode in the composer.
 
 ### Fixed
 
+- Sessions in the previews show why they could not be opened and offer
+  **Retry**, instead of reconnecting forever behind "No messages yet".
+  Routine confirmations no longer appear as errors, a refused action explains
+  itself once, and switching tabs or reconnecting keeps the messages
+  already loaded.
 - Usage in the Electron and browser previews now identifies agents even
   when the report omits their display names and shows the correct quota
   reset dates.
