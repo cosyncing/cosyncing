@@ -697,7 +697,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
     });
     writeFileSync(join(pi.cwd, 'README.md'), '# Atlas\n\nSearch index notes');
     const running = await PiBridgeSession.open(api, broker.paths.root, 'web', { title: 'Check accessible navigation' });
-    await running.emit({ t: 'run', key: 'audit', turnId: 'audit', status: 'running' });
+    await running.emit({ t: 'status', running: true });
     await PiBridgeSession.open(api, broker.paths.root, 'design', { title: 'Refresh the color palette' });
     await api.waitForSession(s => s.id === running.id && s.status === 'working');
     await desktop(broker, broker.url, async (app, page) => {
