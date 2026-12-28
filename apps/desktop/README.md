@@ -74,13 +74,16 @@ browser profile to avoid mixing caches with an existing installation.
 
 Ctrl/Cmd+P switches sessions. Add Shift to open the command palette. Ctrl/Cmd+F
 finds messages in the current session. Add Shift to filter the sidebar.
-Alt+N looks for a pending decision on connected servers. Save layout stores
-the open tabs, pane sizes and desktop window placement. Restore it by name
+Alt+N looks for a pending decision on connected servers. Open tabs retain
+their titles across reloads, including sessions older than seven days.
+Save layout stores the tabs, pane sizes and desktop window placement. Restore it by name
 in the palette. Drag a tab to reorder it. Use [ and ] outside the composer
 to switch tabs. Ctrl/Cmd+K focuses the composer. Ctrl/Cmd or Shift selects
 multiple tabs. Choose the active session title to see its status, related
 sessions, actions and transcript visibility. Open Overview → All servers
-to search connected rosters. Secure browsers with Web Locks allow one
+to search connected rosters. Recent matches appear while older sessions
+load. Searches reuse each server's results until you leave the page or
+refresh that server. Secure browsers with Web Locks allow one
 editor per session within a browser profile.
 
 Search conversations covers up to ten recently viewed histories in this

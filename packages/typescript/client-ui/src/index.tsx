@@ -24,10 +24,10 @@ type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Usa
   'Keyboard shortcuts' | 'All servers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Side = 'Files' | 'Changes' | 'Diagnostics' | 'Terminal' | 'Status';
-type Layout = { name: string; tabs: string[]; active: string; sidebar: number; width: number; collapsed: boolean;
+type Layout = { name: string; tabs: string[]; titles?: Record<string, string>; active: string; sidebar: number; width: number; collapsed: boolean;
   side?: Side; bounds?: import('@cosyncing/client-core').Bounds; file?: string };
 const empty: Layout = { name: '', tabs: [], active: '', sidebar: 258, width: 402, collapsed: false };
-type Destination = { account: Account; key: string; row?: string };
+type Destination = { account: Account; key: string; row?: string; title?: string };
 function deviceId(id: string) {
   const key = id + ':client';
   const existing = load<string>(key, '');
@@ -175,6 +175,22 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     message.type === 'file-artifact' && message.artifactKey === delivered.artifactKey &&
     message.name === delivered.name)?.message as Attachment | undefined;
   const session = state.session?.info ?? activeSession;
+  // Persist only the open tabs' labels. A restored inactive tab may be
+  // outside the recent window and will have no live stream to supply one.
+  const titles = useMemo(() => {
+    const names: Record<string, string> = {};
+    for (const key of tabs) {
+      const row = byKey.get(key) ?? allByKey.get(key);
+      const title = (key === active && session?.title) || row?.title || layout.titles?.[key] || row?.id;
+      if (title) names[key] = title;
+    }
+    return names;
+  }, [tabs, active, session?.title, byKey, allByKey, layout.titles]);
+  useEffect(() => {
+    if (Object.keys(titles).length === Object.keys(layout.titles ?? {}).length &&
+        tabs.every(key => titles[key] === layout.titles?.[key])) return;
+    update(current => current.tabs === tabs ? { ...current, titles } : current);
+  }, [titles, tabs, layout.titles]);
   const actionsAllowed = state.compatible && state.session?.authority?.canMutate;
   const ready = !!active && !!session;
   const closing = useRef(false);
@@ -265,7 +281,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   }
   useEffect(() => {
     if (destination?.account.id === id) {
-      open(destination.key);
+      open(destination.key, undefined, destination.title);
       if (destination.row) locate({ key: destination.row });
     }
     void refresh();
@@ -308,11 +324,12 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
     document.documentElement.style.fontSize = scale + 'px';
   }, [theme, scale, compact]);
   const quote = useCallback((text: string) => addQuote({ text }), []);
-  function open(key: string, options?: Attach) {
+  function open(key: string, options?: Attach, title?: string) {
     select([]);
     attach(options);
     if (key !== active) { inspect(undefined); locate(undefined); view(undefined); }
-    set({ active: key, tabs: tabs.includes(key) ? tabs : [...tabs, key] });
+    set({ active: key, tabs: tabs.includes(key) ? tabs : [...tabs, key],
+      ...(title && { titles: { ...titles, [key]: title } }) });
     visit(undefined);
     modal(undefined);
     toggle(false);
@@ -372,7 +389,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
   const working = useMemo(() => sessions.filter(s => s.status === 'working'), [sessions]);
   function go(to: Destination) {
     if (to.account.id !== id) { transfer(to); return; }
-    open(to.key);
+    open(to.key, undefined, to.title);
     if (to.row) locate({ key: to.row });
   }
   async function next() {
@@ -547,7 +564,7 @@ function Workspace({ host, account, servers, accounts, transfer, destination }: 
               const from = tabs.indexOf(active), to = tabs.indexOf(key);
               select(tabs.slice(Math.min(from, to), Math.max(from, to) + 1));
             } else open(key);
-          }}><span className="truncate">{(key === active && session?.title) || byKey.get(key)?.title || allByKey.get(key)?.title || 'Session'}</span></button>
+          }}><span className="truncate">{titles[key] || 'Session'}</span></button>
           <button title={t('Close session')} onClick={() => closeTab(key, selected.includes(key))}><X/></button></div>)}</div>
         <button onClick={() => modal('Commands')} title={t('Command palette')} aria-label={t('Command palette')}><Command/></button>
         <button onClick={() => modal('Save layout')} title={t('Save layout')}><LayoutPanelLeft/></button>

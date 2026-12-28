@@ -211,10 +211,52 @@ test('sign in to a protected broker and move the session to its own sandboxed wi
         { what: 'conditional seven-day refresh' });
       expect(primary.lists.every(r => r.window === '7d')).toBe(true);
       await sidebar.getByText('Backlog 2999', { exact: true }).waitFor();
-      const filter = first.getByLabel('Filter sessions', { exact: true });
-      await filter.fill('Archived investigation');
-      await sidebar.getByText('Archived investigation', { exact: true }).waitFor();
+      await sidebar.evaluate(node => { node.scrollTop = 0; });
+
+      // Hold the first all-time scan. The recent match must still be usable,
+      // and changing the query must reuse both pending and completed work.
+      await first.getByRole('button', { name: 'All servers', exact: true }).click();
+      const search = first.getByLabel('Search all servers');
+      const results = first.locator('.page');
+      const recent = results.getByText(pi.title, { exact: true });
+      const archive = 'Archived investigation';
+      const old = results.getByText(archive, { exact: true });
+      await recent.waitFor();
+      const discovery = primary.slowResponses();
+      try {
+        await search.fill(pi.title);
+        await eventually(() => discovery.refreshes > 0, { what: 'all servers history scan' });
+        await recent.waitFor();
+        expect(await results.locator('.overview-row').count()).toBe(1);
+        await search.fill('');
+        await results.getByText(large.title, { exact: true }).waitFor();
+        await search.fill(archive);
+        await recent.waitFor({ state: 'hidden' });
+        expect(await old.count()).toBe(0);
+      } finally { primary.releaseResponses(); }
+      await old.waitFor();
+      await search.fill('');
+      await recent.waitFor();
+      await search.fill(archive);
+      await old.click();
+      await first.locator('.tab.selected').getByText(archive, { exact: true }).waitFor();
+      await sidebar.getByText(pi.title, { exact: true }).click();
+      await first.getByText('Inspect the queue', { exact: true }).waitFor();
       expect(primary.lists.filter(r => r.window === 'all')).toHaveLength(1);
+
+      // Only the active session reconnects. Restore the other tab's name
+      // from the layout without issuing another all-time request.
+      await first.reload();
+      await first.getByText('Inspect the queue', { exact: true }).waitFor();
+      const inactive = first.locator('.tab:not(.selected)').filter({ hasText: archive });
+      await inactive.getByTitle('Close session').click();
+      await first.locator('.tab.selected').getByTitle('Close session').click();
+      await first.getByRole('heading', { name: 'Overview' }).waitFor();
+      expect(primary.lists.filter(r => r.window === 'all')).toHaveLength(1);
+      const filter = first.getByLabel('Filter sessions', { exact: true });
+      await filter.fill(archive);
+      await sidebar.getByText(archive, { exact: true }).waitFor();
+      expect(primary.lists.filter(r => r.window === 'all')).toHaveLength(2);
       await filter.fill('');
       const beforeHistory = primary.attachments;
       const paced = primary.throttleNextStream();
