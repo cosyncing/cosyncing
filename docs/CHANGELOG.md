@@ -21,6 +21,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - The Electron preview can stay open when you close its window on Windows and
   macOS, so an agent that needs you can still notify you. Turn this off in
   **Settings › Notifications**.
+- The previews color code in messages, tool results and files. Open a file from
+  the tool that read, searched or changed it, at the line it used. Dismiss a
+  question without answering, and press Esc to stop the current turn.
 - Notifications in the previews can be chosen for each type of event and muted
   for each server. Servers can be renamed, and you can sign in to one again
   without losing its drafts and layouts.

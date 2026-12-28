@@ -744,6 +744,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       ],
     });
     writeFileSync(join(pi.cwd, 'README.md'), '# Atlas\n\nSearch index notes');
+    mkdirSync(join(pi.cwd, 'src'));
+    writeFileSync(join(pi.cwd, 'src/index.ts'), Array.from({ length: 80 }, (_, i) =>
+      i === 40 ? 'init(); // startup' : 'const entry' + (i + 1) + ' = ' + i + ';').join('\n'));
     const running = await PiBridgeSession.open(api, broker.paths.root, 'web', { title: 'Check accessible navigation' });
     await running.emit({ t: 'status', running: true });
     await PiBridgeSession.open(api, broker.paths.root, 'design', { title: 'Refresh the color palette' });
@@ -857,7 +860,21 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await command.locator('summary').click();
       const file = actions.filter({ hasText: 'Read index.ts' });
       await file.locator('summary').click();
-      await file.getByText(/43 +watch\(rebuildIndex\)/).waitFor();
+      await file.getByText('watch(rebuildIndex);').waitFor();
+      expect(await file.locator('.lines').innerText()).toBe('41\n42\n43');
+      // A tool's own path opens the file at the line it read.
+      await file.getByRole('button', { name: 'src/index.ts:41' }).click();
+      const source = page.locator('.panel .source');
+      await source.locator('mark').waitFor();
+      expect(await source.evaluate(node => {
+        const row = node.querySelector('mark')!.getBoundingClientRect();
+        const view = node.getBoundingClientRect();
+        return [Math.round((row.top - node.querySelector('.lines')!.getBoundingClientRect().top) / row.height) + 1,
+          row.top >= view.top && row.bottom <= view.bottom];
+      })).toEqual([41, true]);
+      await source.locator('.syntax-comment').getByText('// startup').waitFor();
+      await capture('source');
+      await button('Close panel').click();
       await file.locator('summary').click();
       const docs = actions.filter({ hasText: 'index refresh' });
       await docs.locator('summary').click();

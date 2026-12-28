@@ -143,7 +143,18 @@ test('review a live change, chat, inspect an isolated document and return throug
           requestId: 'target', answers: [['Inbox']],
         });
         await other.emit({ t: 'question-resolved', requestId: 'target' });
-        await page.getByText(/^Question resolved/).waitFor();
+        await other.emit({ t: 'question-request', requestId: 'optional', questions: [
+          { question: 'Add a summary?', options: ['Yes', 'No'] },
+        ] });
+        await page.getByText('Add a summary?').waitFor();
+        await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+        expect((await other.commands()).find(c => c.kind === 'reject-question')).toMatchObject({ requestId: 'optional' });
+        await other.emit({ t: 'question-resolved', requestId: 'optional' }, { t: 'status', running: true });
+        await page.getByTitle('Stop', { exact: true }).waitFor();
+        await editor.press('Escape');
+        expect((await other.commands()).map(c => c.kind)).toEqual(['abort']);
+        await other.emit({ t: 'status', running: false });
+        await page.getByText(/^Question resolved/).first().waitFor();
         await command('Search conversations');
         await page.getByText('Clear local search history').click();
         await command('Search conversations');
