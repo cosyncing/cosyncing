@@ -130,6 +130,32 @@ void focusWorkspaceTabSelection(BuildContext context) {
   }
 }
 
+/// Lets a vertical wheel move a horizontal tab list. The inner scrollable
+/// gets first choice of horizontal and Shift-wheel events, so each gesture
+/// is applied once.
+void scrollWorkspaceTabs(
+  ScrollController controller,
+  PointerSignalEvent event,
+) {
+  if (event is! PointerScrollEvent || !controller.hasClients) return;
+  final keyboard = HardwareKeyboard.instance;
+  if (keyboard.isControlPressed || keyboard.isMetaPressed) return;
+  final position = controller.position;
+  if (!position.hasContentDimensions) return;
+  final delta = event.scrollDelta.dx != 0
+      ? event.scrollDelta.dx
+      : event.scrollDelta.dy;
+  if (delta == 0 ||
+      (delta < 0 && position.pixels <= position.minScrollExtent) ||
+      (delta > 0 && position.pixels >= position.maxScrollExtent)) {
+    return;
+  }
+  GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+    position.pointerScroll(delta);
+    event.respond(allowPlatformDefault: false);
+  });
+}
+
 /// Mouse reorder that checks modifiers at pointer-down rather than build time.
 class WorkspaceTabReorderListener extends StatelessWidget {
   /// Keeps touch scrolling and ordinary mouse dragging available.

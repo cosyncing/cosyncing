@@ -178,7 +178,7 @@ class _IconPickerState extends ConsumerState<_IconPicker> {
                   onTap: () =>
                       setState(() => _selected = serverIconSettingKey(profile)),
                 ),
-              const Divider(height: 24),
+              const SizedBox(height: 24),
               if (current != null) ...[
                 LayoutBuilder(
                   builder: (context, constraints) => Wrap(

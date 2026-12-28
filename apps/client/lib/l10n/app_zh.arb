@@ -2658,6 +2658,15 @@
     }
   },
   "workspaceCloseAllTabs": "关闭所有标签页",
+  "workspaceCloseAllSideTabs": "关闭此面板中的所有标签页",
+  "workspaceSideTabsClosed": "已关闭 {count} 个标签页",
+  "@workspaceSideTabsClosed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceTabsClosed": "标签页已关闭，会话继续运行。",
   "workspaceUndoCloseTabs": "撤销",
   "workspaceChildAttention": "{count} 个关联会话 · {waiting} 个等待回复 · {ready} 个最近完成",

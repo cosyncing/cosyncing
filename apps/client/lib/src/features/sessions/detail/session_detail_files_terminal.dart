@@ -306,9 +306,7 @@ class _FilesPanelState extends ConsumerState<_FilesPanel> {
               onCancelTransfer: widget.onCancelTransfer,
             ),
         ],
-        const SizedBox(height: 20),
-        const Divider(height: 1),
-        const SizedBox(height: 16),
+        const SizedBox(height: 24),
         Text(
           l10n.sessionFilesBrowse,
           key: const Key('session-detail-files-browse-heading'),
@@ -905,7 +903,7 @@ class _TerminalSurface extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             for (var index = 0; index < messages.length; index++) ...[
-              if (index > 0) const Divider(height: 1),
+              if (index > 0) const SizedBox(height: 4),
               _TerminalSurfaceMessage(
                 message: messages[index],
                 sourceId: '$index-${messages[index].id ?? 'live'}',

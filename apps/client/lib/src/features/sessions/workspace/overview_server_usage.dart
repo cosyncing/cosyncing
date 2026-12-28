@@ -512,7 +512,7 @@ class _UsageDetailsState extends ConsumerState<_UsageDetails> {
               ),
               if (report.isPartial)
                 Text(l.workspacePartialUsage(report.sourceErrors.join(', '))),
-              const Divider(height: 24),
+              const SizedBox(height: 24),
               line(
                 l.usageTokensLabel,
                 formatCompactCount(report.totals.tokens, locale: locale),
@@ -530,7 +530,7 @@ class _UsageDetailsState extends ConsumerState<_UsageDetails> {
                 formatUsageCount(report.totals.requests, locale: locale),
               ),
               if (report.tools.isNotEmpty) ...[
-                const Divider(height: 24),
+                const SizedBox(height: 24),
                 Text(l.usageByAgent, style: theme.titleSmall),
                 for (final tool in report.tools)
                   line(

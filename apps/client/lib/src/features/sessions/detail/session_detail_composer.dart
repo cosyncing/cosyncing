@@ -725,7 +725,7 @@ class _EffortPickerSheet extends StatelessWidget {
               ),
             ),
             if (serviceTiers.isNotEmpty) ...[
-              const Divider(height: 24),
+              const SizedBox(height: 24),
               _ServiceTierPicker(
                 tiers: serviceTiers,
                 initial: serviceTier,
@@ -1789,11 +1789,7 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
                 child: slashPalette,
               ),
-              Divider(
-                height: 8,
-                thickness: 1,
-                color: scheme.outlineVariant.withValues(alpha: 0.5),
-              ),
+              const SizedBox(height: 8),
             ],
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),

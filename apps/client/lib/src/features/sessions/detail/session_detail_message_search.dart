@@ -345,7 +345,7 @@ class _SessionSearchDialogState extends ConsumerState<_SessionSearchDialog> {
                   ),
                 ],
               ),
-              const Divider(height: 1),
+              const SizedBox(height: 4),
               Expanded(
                 child: ListView.builder(
                   key: ObjectKey(query),

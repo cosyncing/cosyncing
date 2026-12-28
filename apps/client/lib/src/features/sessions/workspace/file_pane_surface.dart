@@ -105,11 +105,14 @@ class FilePaneSurface extends ConsumerWidget {
           children: [
             if (showTabs)
               FileTabsStrip(
+                key: ValueKey(session),
                 panes: panes,
                 activeKey: activeFile?.key,
                 onSelect: (pane) => unawaited(controller.activate(pane)),
                 onClose: (pane) =>
                     unawaited(closeWorkspacePane(context, ref, pane)),
+                onCloseAll: () =>
+                    unawaited(closeWorkspacePanes(context, ref, panes)),
                 onReorder: (oldIndex, newIndex) =>
                     unawaited(controller.reorder(session, oldIndex, newIndex)),
               ),

@@ -447,7 +447,16 @@ class _FileViewerPaneState extends State<FileViewerPane> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _header(context, tokens, l10n, content, descriptor),
+              LayoutBuilder(
+                builder: (context, constraints) => _header(
+                  context,
+                  tokens,
+                  l10n,
+                  content,
+                  descriptor,
+                  constraints.maxWidth,
+                ),
+              ),
               ..._notices(context, tokens, l10n, content),
             ],
           ),
@@ -463,150 +472,164 @@ class _FileViewerPaneState extends State<FileViewerPane> {
     AppLocalizations l10n,
     FileViewerContent content,
     FileRendererDescriptor? descriptor,
+    double width,
   ) {
     final theme = Theme.of(context);
     final preview = content is FileViewerSource ? content.preview : null;
     final wrappable = descriptor != null && _wraps(descriptor);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: tokens.surface,
-        border: Border(bottom: BorderSide(color: tokens.separator)),
+    // A resizable panel can be much narrower than the window. Reserve room
+    // for the filename and path as well as the fixed-size action buttons.
+    final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    final compact = width < 384 || width < 384 * scale;
+    final renderer = preview != null && descriptor != null
+        ? _rendererLabel(l10n, descriptor, preview.path)
+        : null;
+    final size = preview != null && preview.size > 0
+        ? formatFileSize(l10n, preview.size)
+        : null;
+    final path = _MiddleElidedPath(
+      path: content.path,
+      style: theme.textTheme.labelSmall?.copyWith(
+        fontFamily: kMonoFontFamily,
+        fontFamilyFallback: kMonoFontFallback,
+        color: tokens.textSecondary,
       ),
+    );
+    return ColoredBox(
+      color: tokens.surface,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
             height: 40,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final width = constraints.maxWidth;
-                return Row(
-                  children: [
-                    const SizedBox(width: 12),
-                    FileMarkGlyph(
-                      color: tokens.textSecondary,
-                      foldColor: tokens.surface,
+            child: Row(
+              children: [
+                const SizedBox(width: 12),
+                if (!compact) ...[
+                  FileMarkGlyph(
+                    color: tokens.textSecondary,
+                    foldColor: tokens.surface,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                // The name outranks the owner for space. Sharing the
+                // row equally -- which two bare Flexibles do -- spent
+                // half of a 420dp pane on a session label and cut
+                // `coverage.html` to `cove…`, which is the one thing in
+                // this header a reader is actually looking for.
+                Flexible(
+                  flex: 5,
+                  child: Text(
+                    content.displayName,
+                    key: const Key('file-viewer-name'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: tokens.textPrimary,
                     ),
-                    const SizedBox(width: 8),
-                    // The name outranks the owner for space. Sharing the
-                    // row equally -- which two bare Flexibles do -- spent
-                    // half of a 420dp pane on a session label and cut
-                    // `coverage.html` to `cove…`, which is the one thing in
-                    // this header a reader is actually looking for.
-                    Flexible(
-                      flex: 5,
-                      child: Text(
-                        content.displayName,
-                        key: const Key('file-viewer-name'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: tokens.textPrimary,
-                        ),
+                  ),
+                ),
+                // Below this the owner yields the row entirely: an
+                // ellipsized session label says nothing that a truncated
+                // file name does not cost more. The pane is scoped to one
+                // session anyway, and the path row still names the file.
+                if (!compact && width >= _ownerLabelMinWidth) ...[
+                  const SizedBox(width: 8),
+                  // The owning session is named once, here, rather than
+                  // colour-coded onto every tab.
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: widget.toolColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    flex: 2,
+                    child: Text(
+                      l10n.fileViewerFromSession(widget.sessionLabel),
+                      key: const Key('file-viewer-owner'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: tokens.textTertiary,
                       ),
                     ),
-                    // Below this the owner yields the row entirely: an
-                    // ellipsized session label says nothing that a truncated
-                    // file name does not cost more. The pane is scoped to one
-                    // session anyway, and the path row still names the file.
-                    if (width >= _ownerLabelMinWidth) ...[
-                      const SizedBox(width: 8),
-                      // The owning session is named once, here, rather than
-                      // colour-coded onto every tab.
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: widget.toolColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        flex: 2,
-                        child: Text(
-                          l10n.fileViewerFromSession(widget.sessionLabel),
-                          key: const Key('file-viewer-owner'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: tokens.textTertiary,
-                          ),
-                        ),
-                      ),
-                    ],
-                    const Spacer(),
-                    if (descriptor != null && descriptor.modes.length > 1) ...[
-                      _ModeToggle(
-                        tokens: tokens,
-                        mode: _mode,
-                        onChanged: (mode) {
-                          _reportView();
-                          final offset =
-                              _modeOffsets[mode] ??
-                              widget.offsetForMode?.call(mode) ??
-                              0;
-                          setState(() {
-                            _mode = mode;
-                            _explicitMode = true;
-                            _renderFailed = false;
-                          });
-                          widget.onModeChanged?.call(mode);
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (!mounted) return;
-                            if (_vertical.hasClients) {
-                              _vertical.jumpTo(
-                                offset.clamp(
-                                  0,
-                                  _vertical.position.maxScrollExtent,
-                                ),
-                              );
-                            }
-                            // HTML owns its scroll inside the document, but its
-                            // explicit mode must still replace old Source
-                            // memory.
-                            _reportView();
-                          });
-                        },
-                        sourceLabel: l10n.fileViewerModeSource,
-                        renderedLabel: l10n.fileViewerModeRendered,
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    if (wrappable)
-                      _HeaderButton(
-                        iconKey: const Key('file-viewer-wrap'),
-                        icon: Icons.wrap_text,
-                        tooltip: l10n.fileViewerWrap,
-                        selected: _wrap,
-                        tokens: tokens,
-                        onPressed: () => setState(() => _wrap = !_wrap),
-                      ),
-                    ..._fileActions(
-                      context,
-                      tokens,
-                      l10n,
-                      content,
-                      // Folded only beside the mode toggle: that is the one
-                      // header that cannot fit three more buttons on a phone.
-                      fold:
-                          width < _inlineActionsMinWidth &&
-                          descriptor != null &&
-                          descriptor.modes.length > 1,
-                    ),
-                    if (widget.onClose case final close?)
-                      _HeaderButton(
-                        iconKey: const Key('file-viewer-close'),
-                        icon: Icons.close,
-                        tooltip: l10n.close,
-                        tokens: tokens,
-                        onPressed: close,
-                      ),
-                    const SizedBox(width: 8),
-                  ],
-                );
-              },
+                  ),
+                ],
+                const Spacer(),
+                if (descriptor != null && descriptor.modes.length > 1) ...[
+                  _ModeToggle(
+                    compact: compact,
+                    tokens: tokens,
+                    mode: _mode,
+                    onChanged: (mode) {
+                      _reportView();
+                      final offset =
+                          _modeOffsets[mode] ??
+                          widget.offsetForMode?.call(mode) ??
+                          0;
+                      setState(() {
+                        _mode = mode;
+                        _explicitMode = true;
+                        _renderFailed = false;
+                      });
+                      widget.onModeChanged?.call(mode);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (!mounted) return;
+                        if (_vertical.hasClients) {
+                          _vertical.jumpTo(
+                            offset.clamp(
+                              0,
+                              _vertical.position.maxScrollExtent,
+                            ),
+                          );
+                        }
+                        // HTML owns its scroll inside the document, but its
+                        // explicit mode must still replace old Source
+                        // memory.
+                        _reportView();
+                      });
+                    },
+                    sourceLabel: l10n.fileViewerModeSource,
+                    renderedLabel: l10n.fileViewerModeRendered,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                if (wrappable)
+                  _HeaderButton(
+                    iconKey: const Key('file-viewer-wrap'),
+                    icon: Icons.wrap_text,
+                    tooltip: l10n.fileViewerWrap,
+                    selected: _wrap,
+                    tokens: tokens,
+                    onPressed: () => setState(() => _wrap = !_wrap),
+                  ),
+                ..._fileActions(
+                  context,
+                  tokens,
+                  l10n,
+                  content,
+                  // Folded only beside the mode toggle: that is the one
+                  // header that cannot fit three more buttons on a phone.
+                  fold:
+                      (compact || width < _inlineActionsMinWidth) &&
+                      descriptor != null &&
+                      descriptor.modes.length > 1,
+                ),
+                if (widget.onClose case final close?)
+                  _HeaderButton(
+                    iconKey: const Key('file-viewer-close'),
+                    icon: Icons.close,
+                    tooltip: l10n.close,
+                    tokens: tokens,
+                    onPressed: close,
+                  ),
+                const SizedBox(width: 8),
+              ],
             ),
           ),
           SizedBox(
@@ -615,32 +638,35 @@ class _FileViewerPaneState extends State<FileViewerPane> {
               children: [
                 const SizedBox(width: 12),
                 Expanded(
-                  child: _MiddleElidedPath(
-                    path: content.path,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontFamily: kMonoFontFamily,
-                      fontFamilyFallback: kMonoFontFallback,
-                      color: tokens.textSecondary,
-                    ),
-                  ),
+                  child: compact
+                      ? Tooltip(
+                          message: [content.path, ?renderer, ?size].join(' · '),
+                          child: path,
+                        )
+                      : path,
                 ),
-                if (preview != null && descriptor != null) ...[
+                if (!compact && renderer != null) ...[
                   const SizedBox(width: 8),
                   MetadataChip(
                     key: const Key('file-viewer-renderer'),
-                    label: _rendererLabel(l10n, descriptor, preview.path),
+                    label: renderer,
                   ),
                 ],
-                if (preview != null && preview.size > 0) ...[
+                if (!compact && size != null) ...[
                   const SizedBox(width: 8),
-                  MetadataChip(label: formatFileSize(l10n, preview.size)),
+                  MetadataChip(label: size),
                 ],
                 const SizedBox(width: 8),
-                Text(
-                  l10n.fileViewerReadOnly,
-                  key: const Key('file-viewer-read-only'),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: tokens.textTertiary,
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: width * 0.45),
+                  child: Text(
+                    l10n.fileViewerReadOnly,
+                    key: const Key('file-viewer-read-only'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: tokens.textTertiary,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -1142,11 +1168,8 @@ class _Notice extends StatelessWidget {
     return Container(
       key: noticeKey,
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: tokens.surface2,
-        border: Border(bottom: BorderSide(color: tokens.separator)),
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      color: tokens.surface2,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1393,11 +1416,10 @@ class _StatePanel extends StatelessWidget {
 
 /// The Source/Rendered switch, shown only when a renderer offers both faces.
 ///
-/// A segmented pair rather than an icon: which face is showing is a fact the
-/// reader needs at a glance, and an icon that toggles state silently is how a
-/// rendered view gets mistaken for the file's actual bytes.
+/// Keep both choices visible even when the labels move into tooltips.
 class _ModeToggle extends StatelessWidget {
   const _ModeToggle({
+    required this.compact,
     required this.tokens,
     required this.mode,
     required this.onChanged,
@@ -1405,6 +1427,7 @@ class _ModeToggle extends StatelessWidget {
     required this.renderedLabel,
   });
 
+  final bool compact;
   final AppTokens tokens;
   final FileViewMode mode;
   final ValueChanged<FileViewMode> onChanged;
@@ -1416,6 +1439,21 @@ class _ModeToggle extends StatelessWidget {
     final theme = Theme.of(context);
     Widget segment(FileViewMode value, String label, Key key) {
       final selected = value == mode;
+      if (compact) {
+        return _HeaderButton(
+          iconKey: key,
+          icon: value == FileViewMode.source
+              ? Icons.code
+              : Icons.visibility_outlined,
+          tooltip: label,
+          selected: selected,
+          touchTarget: true,
+          tokens: tokens,
+          onPressed: () {
+            if (!selected) onChanged(value);
+          },
+        );
+      }
       return Semantics(
         button: true,
         selected: selected,
@@ -1438,7 +1476,7 @@ class _ModeToggle extends StatelessWidget {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        border: Border.all(color: tokens.separator),
+        border: compact ? null : Border.all(color: tokens.separator),
         borderRadius: BorderRadius.circular(tokens.radiusXs),
       ),
       child: Row(

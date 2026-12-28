@@ -60,7 +60,7 @@ Future<void> showAddServerChoices(BuildContext context) async {
             subtitle: textWithPairCommand(context, l10n.connectionPairBody),
             onTap: () => Navigator.pop(context, _AddServerChoice.pair),
           ),
-          const Divider(height: 12, indent: 52, endIndent: 16),
+          const SizedBox(height: 12),
           ListTile(
             key: const Key('servers-add-direct'),
             leading: const Icon(Icons.link),

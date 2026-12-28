@@ -161,29 +161,6 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
     return false;
   }
 
-  /// Maps a vertical wheel delta onto the strip's horizontal offset, VS Code
-  /// style.
-  ///
-  /// A trackpad emits horizontal pan deltas, which the list already consumes; a
-  /// mouse wheel emits `scrollDelta.dy` only, which a horizontal [ListView]
-  /// ignores outright — that is why the strip felt trackpad-only. Taking the
-  /// larger of the two axes keeps genuine horizontal wheels (and tilt wheels)
-  /// working instead of double-counting them.
-  void _onPointerSignal(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent) return;
-    if (!_controller.hasClients) return;
-    final position = _controller.position;
-    if (!position.hasContentDimensions) return;
-    final delta = event.scrollDelta;
-    final primary = delta.dx.abs() > delta.dy.abs() ? delta.dx : delta.dy;
-    if (primary == 0) return;
-    final target = (position.pixels + primary).clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    );
-    if (target != position.pixels) position.jumpTo(target);
-  }
-
   @override
   Widget build(BuildContext context) {
     final refs = widget.refs;
@@ -195,10 +172,6 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
     final tokens = context.tokens;
     final l10n = AppLocalizations.of(context);
     final compact = WindowSizeClass.of(context) != WindowSizeClass.expanded;
-    // The strip's old 1dp bottom hairline is now the scrollbar track: the same
-    // separator-colored line, but with a draggable VS Code-style thumb overlaid
-    // when the tabs overflow. It lives *inside* the strip (bottom-anchored in a
-    // Stack), so the swap adds no height.
     return WorkspaceTabSelectionRegion(
       region: 'sessions',
       activeKey: widget.activeKey,
@@ -230,7 +203,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                 key: const Key('workspace-overview-tab'),
                 label: l10n.workspaceOverview,
                 selected: widget.activeKey == null,
-                iconOnly: compact,
+                compact: compact,
                 onPressed: widget.onOverview!,
               ),
             Expanded(
@@ -238,7 +211,8 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                 children: [
                   Positioned.fill(
                     child: Listener(
-                      onPointerSignal: _onPointerSignal,
+                      onPointerSignal: (event) =>
+                          scrollWorkspaceTabs(_controller, event),
                       child: NotificationListener<ScrollMetricsNotification>(
                         onNotification: (notification) =>
                             _syncScrollGeometry(notification.metrics),
@@ -329,7 +303,6 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                       key: const Key('open-sessions-tab-scrollbar'),
                       controller: _controller,
                       geometry: _scrollGeometry,
-                      trackColor: tokens.canvas.withValues(alpha: 0),
                       thumbColor: tokens.textTertiary,
                       activeThumbColor: tokens.textSecondary,
                     ),
@@ -381,19 +354,11 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
   }
 }
 
-/// The strip's bottom hairline, doubling as a horizontal scrollbar.
-///
-/// When the tabs fit, this is exactly the 1dp separator line the strip always
-/// had. When they overflow, a slim thumb (2dp, 3dp while hovered or dragged)
-/// rides on that line showing scroll position and extent; dragging it scrolls
-/// the strip and tapping the track jumps there. The interactive band is 6dp
-/// tall — an overlay over the tabs' bottom inset, VS Code-style — so the strip
-/// itself never grows.
+/// Draggable scrollbar shown only when the session tabs overflow.
 class _StripScrollbar extends StatefulWidget {
   const _StripScrollbar({
     required this.controller,
     required this.geometry,
-    required this.trackColor,
     required this.thumbColor,
     required this.activeThumbColor,
     super.key,
@@ -411,7 +376,6 @@ class _StripScrollbar extends StatefulWidget {
   /// the first layout.
   final (double, double, double)? geometry;
 
-  final Color trackColor;
   final Color thumbColor;
   final Color activeThumbColor;
 
@@ -483,10 +447,10 @@ class _StripScrollbarState extends State<_StripScrollbar> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_overflows) return const SizedBox.shrink();
     final active = _hovered || _dragging;
     final painter = _StripScrollbarPainter(
       controller: widget.controller,
-      trackColor: widget.trackColor,
       thumbColor: active ? widget.activeThumbColor : widget.thumbColor,
       thumbHeight: active ? 3 : 2,
       minThumbWidth: _StripScrollbar.minThumbWidth,
@@ -497,28 +461,18 @@ class _StripScrollbarState extends State<_StripScrollbar> {
       child: MouseRegion(
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
-        hitTestBehavior: _overflows
-            ? HitTestBehavior.opaque
-            : HitTestBehavior.translucent,
-        child: _overflows
-            ? GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: _onTapDown,
-                onHorizontalDragStart: (_) => setState(() => _dragging = true),
-                onHorizontalDragUpdate: _onDragUpdate,
-                onHorizontalDragEnd: (_) => setState(() => _dragging = false),
-                onHorizontalDragCancel: () => setState(() => _dragging = false),
-                child: CustomPaint(
-                  size: const Size(double.infinity, _StripScrollbar.hitHeight),
-                  painter: painter,
-                ),
-              )
-            : IgnorePointer(
-                child: CustomPaint(
-                  size: const Size(double.infinity, _StripScrollbar.hitHeight),
-                  painter: painter,
-                ),
-              ),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: _onTapDown,
+          onHorizontalDragStart: (_) => setState(() => _dragging = true),
+          onHorizontalDragUpdate: _onDragUpdate,
+          onHorizontalDragEnd: (_) => setState(() => _dragging = false),
+          onHorizontalDragCancel: () => setState(() => _dragging = false),
+          child: CustomPaint(
+            size: const Size(double.infinity, _StripScrollbar.hitHeight),
+            painter: painter,
+          ),
+        ),
       ),
     );
   }
@@ -529,26 +483,18 @@ class _StripScrollbarPainter extends CustomPainter {
   /// thumb never lags the tabs.
   _StripScrollbarPainter({
     required this.controller,
-    required this.trackColor,
     required this.thumbColor,
     required this.thumbHeight,
     required this.minThumbWidth,
   }) : super(repaint: controller.hasClients ? controller.position : null);
 
   final ScrollController controller;
-  final Color trackColor;
   final Color thumbColor;
   final double thumbHeight;
   final double minThumbWidth;
 
   @override
   void paint(Canvas canvas, Size size) {
-    // The 1dp separator hairline, always — with no overflow this is all that
-    // paints and the strip looks exactly as it did before.
-    canvas.drawRect(
-      Rect.fromLTWH(0, size.height - 1, size.width, 1),
-      Paint()..color = trackColor,
-    );
     if (!controller.hasClients || size.width <= 0) return;
     final position = controller.position;
     if (!position.hasContentDimensions || position.maxScrollExtent <= 0) {
@@ -573,7 +519,6 @@ class _StripScrollbarPainter extends CustomPainter {
   @override
   bool shouldRepaint(_StripScrollbarPainter oldDelegate) {
     return controller != oldDelegate.controller ||
-        trackColor != oldDelegate.trackColor ||
         thumbColor != oldDelegate.thumbColor ||
         thumbHeight != oldDelegate.thumbHeight;
   }
@@ -778,44 +723,28 @@ class _Tab extends StatelessWidget {
   }
 }
 
-/// The strip's fixed home destination: the Overview, labelled on wide
-/// layouts and icon-only on compact ones.
+/// Fixed home destination with a localized tooltip and accessible name.
 class _OverviewTab extends StatelessWidget {
   const _OverviewTab({
     required this.label,
     required this.selected,
-    required this.iconOnly,
+    required this.compact,
     required this.onPressed,
     super.key,
   });
 
   final String label;
   final bool selected;
-  final bool iconOnly;
+  final bool compact;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final color = selected ? tokens.textPrimary : tokens.textSecondary;
-    final icon = StrokeIcon(StrokeGlyph.overview, color: color);
-    if (iconOnly) {
-      return IconButton(
-        style: IconButton.styleFrom(
-          fixedSize: const Size(40, 40),
-          minimumSize: const Size(40, 40),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-        tooltip: label,
-        isSelected: selected,
-        onPressed: onPressed,
-        icon: icon,
-      );
-    }
-    final radius = BorderRadius.circular(tokens.radiusMd);
-    // A container, so these flags stay on the tab instead of merging into the
-    // page around it; the tap is restated because its children are excluded.
+    final extent = compact
+        ? OpenSessionsTabStrip.compactHeight
+        : OpenSessionsTabStrip.tabHeight;
     return Semantics(
       container: true,
       selected: selected,
@@ -823,36 +752,22 @@ class _OverviewTab extends StatelessWidget {
       excludeSemantics: true,
       label: label,
       onTap: onPressed,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
-        child: Material(
-          color: selected ? tokens.surface2 : tokens.canvas,
-          borderRadius: radius,
-          child: InkWell(
-            onTap: onPressed,
-            borderRadius: radius,
-            hoverColor: tokens.surface2,
-            child: SizedBox(
-              height: OpenSessionsTabStrip.tabHeight,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    icon,
-                    const SizedBox(width: 8),
-                    Text(
-                      label,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodySmall?.copyWith(color: color),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+      child: IconButton(
+        tooltip: label,
+        onPressed: onPressed,
+        style: IconButton.styleFrom(
+          fixedSize: Size.square(extent),
+          minimumSize: Size.square(extent),
+          visualDensity: VisualDensity.standard,
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          backgroundColor: selected ? tokens.surface2 : tokens.canvas,
+          hoverColor: tokens.surface2,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(tokens.radiusMd),
           ),
         ),
+        icon: StrokeIcon(StrokeGlyph.overview, color: color),
       ),
     );
   }

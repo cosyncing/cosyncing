@@ -1678,6 +1678,15 @@
   "workspacePartialUsage": "Uso parcial: no hay lecturas de {sources}.",
   "workspaceCoverageUnknown": "La cobertura de fuentes no está disponible.",
   "workspaceCloseAllTabs": "Cerrar todas las pestañas",
+  "workspaceCloseAllSideTabs": "Cerrar todas las pestañas de este panel",
+  "workspaceSideTabsClosed": "Se cerraron {count} pestañas",
+  "@workspaceSideTabsClosed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceTabsClosed": "Pestañas cerradas. Las sesiones siguen ejecutándose.",
   "workspaceUndoCloseTabs": "Deshacer",
   "workspaceChildAttention": "{count} sesiones vinculadas · {waiting} necesitan respuesta · {ready} finalizadas recientemente",

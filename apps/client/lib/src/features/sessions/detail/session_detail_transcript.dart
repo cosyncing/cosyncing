@@ -4301,7 +4301,7 @@ _RowSignature? _rowSignature(
   _ChatHistoryGapItem() => null,
 };
 
-/// The line down the left of an open run of steps, under its header's icon.
+/// Indent an open run of steps under its header.
 class _OpenStepIndent extends StatelessWidget {
   const _OpenStepIndent({required this.child});
 
@@ -4309,13 +4309,8 @@ class _OpenStepIndent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(left: 12),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(left: BorderSide(color: context.tokens.separator)),
-      ),
-      child: Padding(padding: const EdgeInsets.only(left: 8), child: child),
-    ),
+    padding: const EdgeInsets.only(left: 20),
+    child: child,
   );
 }
 
