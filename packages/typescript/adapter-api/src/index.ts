@@ -388,6 +388,10 @@ export interface AgentBackend {
    *  `opts.reason` (additive) lets a resume attach carry its authenticated intent so the
    *  adapter can arbitrate restore-vs-takeover atomically; adapters may ignore it. */
   attach(sessionId: string, mode?: AttachMode, opts?: AttachOptions): Promise<SessionConnection>;
+  /** The id discovery lists this session under, where several ids name one session. The broker uses
+   *  it in place of the id a client sent, so one session has one owner. Called for every request
+   *  that names a session: keep it cheap. */
+  listedSessionId?(sessionId: string): string;
   /** Dynamic readiness for native title persistence. Hook presence describes the static
    * capability; this probe prevents clients from offering it while the runtime is gated. */
   canRenameNative?(): Promise<boolean> | boolean;

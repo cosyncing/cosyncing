@@ -13,6 +13,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- A message one Codex session sends to another with `codex queue` shows as
+  "Message from" and the sender's name. Before, it looked like your own message.
+- A rewound Codex conversation stays connected in an app that still holds the
+  address of one of its later files. Before, the server ended that connection
+  within seconds, and the transcript stopped updating.
 - The Electron preview keeps slow history downloads connected while data
   arrives. Desktop and browser sidebars refresh the last seven days, reuse
   unchanged lists and render rows as you scroll. Search or choose **Show
