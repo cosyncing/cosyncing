@@ -58,6 +58,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   Routine confirmations no longer appear as errors, a refused action explains
   itself once, and switching tabs or reconnecting keeps the messages
   already loaded.
+- The previews no longer show a red "Some sessions are unavailable" while a
+  server is still listing its sessions. A quiet line says so and clears by
+  itself.
 - Usage in the Electron and browser previews now identifies agents even
   when the report omits their display names and shows the correct quota
   reset dates.

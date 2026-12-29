@@ -134,7 +134,9 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
   const [filters, setFilters] = useSaved<Record<string, Mode>>(id + ':filters', {});
   const { names, rename, learn } = useNames(accounts);
   const [clientId] = useState(() => deviceId(id));
-  const [complete, setComplete] = useState(true);
+  // Answers in a row that arrived before every agent had reported.
+  const [partial, setPartial] = useState(0);
+  const complete = !partial;
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const recentTag = useRef<string>(undefined);
   const [full, setFull] = useState<Roster>();
@@ -306,7 +308,7 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
       authorize(true);
       if (result) {
         recentTag.current = result.etag;
-        setComplete(result.complete !== false);
+        setPartial(n => result.complete === false ? n + 1 : 0);
         setSessions(result.sessions);
       }
       fail('');
@@ -319,6 +321,13 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
       if (!closing.current && !inFlight.current) pending(false);
     }
   }
+  // A server answers its first request while agents are still reporting. Look
+  // again soon. An agent that never reports leaves it to the usual refresh.
+  useEffect(() => {
+    if (!partial || partial > 4) return;
+    const timer = setTimeout(() => void refresh(), 500 * 2 ** partial);
+    return () => clearTimeout(timer);
+  }, [partial]);
   useEffect(() => {
     if (destination?.account.id === id) {
       open(destination.key, undefined, destination.title);
@@ -651,6 +660,7 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
         <button className="range" aria-pressed={older} onClick={() => showOlder(!older)}>
           {older && loadingFull ? t('Loading…') : older ? t('All sessions') : t('Last 7 days')}</button></div>
       {roster}
+      {!complete && !expanded && <small className="hint" role="status" title={tr('sessionsIncompleteRosterBody')}>{tr('sessionsIncompleteRosterTitle')}</small>}
       {expanded && (fullError || full?.complete === false) && <small className="hint">{fullError || t('Incomplete list')}
         <button onClick={() => void loadFull(true)}>{t('Retry')}</button></small>}
       <div className="server"><button title={account.origin} onClick={() => navigate('Settings', 'Servers')}><Monitor/><span className="truncate">{name}</span>
@@ -681,7 +691,6 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
           <button title={t('Close session')} onClick={() => closeTab(key, selected.includes(key))}><X/></button></div>)}</div>
         <button onClick={() => modal('Commands')} title={t('Command palette')} aria-label={t('Command palette')}><Command/></button>
       </header>}
-      {!complete && <div className="banner" role="alert">{t('Some sessions are unavailable.')}<button onClick={() => refresh(true)}>{t('Retry')}</button></div>}
       {error && authorized && (page || !active || state.status === 'Online') && <div className="banner" role="alert">{error}<span className="spacer"/><button onClick={() => refresh(true)}>{t('Retry')}</button>
         <button title={t('Dismiss')} onClick={() => fail('')}><X/></button></div>}
       {undo && <div className="toast">{t('Tab closed')}<button onClick={() => { update(undo); backup(undefined); }}>{t('Undo')}</button>
