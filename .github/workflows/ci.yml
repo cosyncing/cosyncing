@@ -327,12 +327,13 @@ jobs:
           bun run scripts/desktop/package.ts
           bun run scripts/desktop/check-package.ts
       - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
+        if: ${{ always() }}
         with:
           name: desktop-windows-x64-unsigned
           path: |
             output/desktop/*-unsigned-Setup.exe
             output/desktop/installer-page.png
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 5
       - run: bun run check windows
       - name: Keep the check report

@@ -23,28 +23,36 @@ function silent(file: string, destination: string) {
 // Only a reader sees the page that asks about the server. A silent install skips it.
 const page = String.raw`
   $ErrorActionPreference = 'Stop'
-  Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
+  Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
   $element = [Windows.Automation.AutomationElement]
   $setup = Start-Process $env:SETUP -PassThru
+  function Picture($area) {
+    $picture = New-Object Drawing.Bitmap ([int]$area.Width), ([int]$area.Height)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen([int]$area.X, [int]$area.Y, 0, 0, $picture.Size)
+    $picture.Save($env:PICTURE)
+  }
   try {
-    $choice = New-Object Windows.Automation.AndCondition @(
-      (New-Object Windows.Automation.PropertyCondition $element::ProcessIdProperty, $setup.Id),
-      (New-Object Windows.Automation.PropertyCondition $element::ControlTypeProperty, ([Windows.Automation.ControlType]::CheckBox)))
+    $choice = New-Object Windows.Automation.PropertyCondition ($element::ControlTypeProperty), ([Windows.Automation.ControlType]::CheckBox)
     foreach ($i in 1..100) {
       Start-Sleep -Milliseconds 300
-      $box = $element::RootElement.FindFirst('Descendants', $choice)
+      $setup.Refresh()
+      if ($setup.HasExited) { throw 'The installer ended by itself: ' + $setup.ExitCode }
+      if ($setup.MainWindowHandle -eq 0) { continue }
+      $window = $element::FromHandle($setup.MainWindowHandle)
+      $box = $window.FindFirst('Descendants', $choice)
       if ($box) { break }
     }
-    if (!$box) { throw 'The installer did not ask about the server.' }
+    if (!$box) {
+      Picture ([Windows.Forms.Screen]::PrimaryScreen.Bounds)
+      $names = if ($window) { $window.FindAll('Subtree', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.ClassName + ' ' + $_.Current.Name } }
+      throw 'The installer did not ask about the server. It shows: ' + ($names -join '; ')
+    }
     Start-Sleep -Milliseconds 500
-    $setup.Refresh()
-    $bounds = $element::FromHandle($setup.MainWindowHandle).Current.BoundingRectangle
-    $picture = New-Object Drawing.Bitmap ([int]$bounds.Width), ([int]$bounds.Height)
-    [Drawing.Graphics]::FromImage($picture).CopyFromScreen([int]$bounds.X, [int]$bounds.Y, 0, 0, $picture.Size)
-    $picture.Save($env:PICTURE)
-    $state = $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
-    if ($state -ne 'On') { throw 'A new computer should offer the server.' }
-  } finally { Stop-Process -Id $setup.Id -Force }`;
+    Picture $window.Current.BoundingRectangle
+    if ($box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On') {
+      throw 'A new computer should offer the server.'
+    }
+  } finally { if (!$setup.HasExited) { Stop-Process -Id $setup.Id -Force } }`;
 try {
   if (windows) {
     execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', page],

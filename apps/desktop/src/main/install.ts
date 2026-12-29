@@ -54,7 +54,8 @@ export async function install(progress: (value?: InstallProgress) => void,
   try {
     const retry = current?.step;
     if (retry !== 'pair' && retry !== 'setup') {
-      if (!retry && !(await look()).canInstall) return;
+      // Something else set the computer up meanwhile. Let the page look again.
+      if (!retry && !(await look()).canInstall) return progress();
       lines.length = 0;
       report('running');
       controller.signal.throwIfAborted();

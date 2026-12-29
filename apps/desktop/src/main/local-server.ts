@@ -116,7 +116,8 @@ async function ready(command: Command) {
   return { origin: listener(report.listener.url), command };
 }
 
-// A stopped or damaged installation still belongs to the user.
+// Setup has finished here before. Files alone, placed by the installer or by an
+// attempt that was stopped, can still be set up.
 async function present(path: string) {
   try { await lstat(path); return true; }
   catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
@@ -127,7 +128,7 @@ export async function look() {
   const supported = windows ? process.arch === 'x64' && !app.runningUnderARM64Translation :
     process.platform === 'darwin' ? process.arch === 'arm64' :
     process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch);
-  const files = [bin, launcher, join(home, 'bin/cosyncing'), join(home, 'bootstrap-receipt'), join(home, 'install-state.json'), join(home, 'setup-state.json')];
+  const files = ['install-state.json', 'setup-state.json'].map(name => join(home, name));
   return { found, canInstall: supported && !found && !(await Promise.all(files.map(present))).some(Boolean) };
 }
 
