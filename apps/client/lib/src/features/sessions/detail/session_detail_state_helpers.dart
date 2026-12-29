@@ -164,16 +164,18 @@ extension _SessionDetailStateHelpers on SessionDetailController {
               if (prompt.echoKey case final String key) key: prompt,
           };
           var remaining = kMaxDeliveredOptimisticHolders;
-          final missing = <String>[];
+          SessionOptimisticPrompt? following;
+          final missing = <({String key, SessionOptimisticPrompt? before})>[];
           for (final row in rows.reversed) {
             if (!row.userMessageQueued) continue;
             final key = stableTranscriptMessageKey(row);
             if (key == null) continue;
             final existing = held[key];
             if (existing == null) {
-              missing.add(key);
-            } else if (existing.isLocal || existing.isDelivered) {
-              continue;
+              missing.add((key: key, before: following));
+            } else {
+              following = existing;
+              if (existing.isLocal || existing.isDelivered) continue;
             }
             // Count the queues already tracked too. Replaying the same
             // frame must not displace them with progressively older rows.
@@ -182,15 +184,19 @@ extension _SessionDetailStateHelpers on SessionDetailController {
           }
           if (missing.isNotEmpty) {
             final anchor = latestTranscriptAnchorKey(rows, skipQueued: true);
-            reconciled = [
-              ...reconciled,
-              for (final key in missing.reversed)
+            // A withdrawal can bring an older queue back inside the cap.
+            // Insert it before its next retained neighbour in replay order.
+            reconciled = [...reconciled];
+            for (final (:key, :before) in missing.reversed) {
+              reconciled.insert(
+                before == null ? reconciled.length : reconciled.indexOf(before),
                 SessionOptimisticPrompt.observedQueue(
                   key: key,
                   anchorMessageKey: anchor,
                   priorRun: SessionPromptRun(openKey),
                 ),
-            ];
+              );
+            }
           }
         }
         if (!reset) {

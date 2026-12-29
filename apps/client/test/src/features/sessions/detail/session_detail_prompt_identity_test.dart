@@ -410,6 +410,30 @@ void main() {
       );
     }
 
+    test('a background terminal cannot release a foreground queue', () async {
+      await attach();
+      await history([first, liveRunning]);
+      emitMessage({...retry, 'queued': true});
+      await history([
+        {
+          'type': 'run-summary',
+          'key': 'background',
+          'origin': 'background',
+          'status': 'done',
+        },
+      ], reset: false);
+      expect(read().optimisticPrompts.single.awaitingTurnEnd, isTrue);
+      emitMessage(error);
+      emitMessage(liveFailure);
+      emitMessage(retry);
+      await Future<void>.delayed(Duration.zero);
+      expect(projectedRows().where((r) => !r.startsWith('run-summary:')), [
+        'user-message:first',
+        'error:?',
+        'user-message:second',
+      ]);
+    });
+
     test('live terminal closes a run seen only in history', () async {
       await attach();
       await history([first, running]);
@@ -698,9 +722,14 @@ void main() {
             for (var i = 0; i < 100; i++) 'user-message:q$i:queued',
           ]);
         }
+        // Dropping the newest queue brings q91 back inside the cap.
+        await history(rows.sublist(0, rows.length - 1));
         emitMessage(failed);
         await Future<void>.delayed(Duration.zero);
-        expect(projectedRows().last, 'user-message:q99:queued');
+        expect(read().optimisticPrompts.first.echoKey, 'user-message:key:q91');
+        expect(projectedRows().where((r) => r.endsWith(':queued')), [
+          for (var i = 0; i < 99; i++) 'user-message:q$i:queued',
+        ]);
       },
     );
 
