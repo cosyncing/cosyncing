@@ -18,6 +18,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   to scroll, the app can load up to two more pages from the same gesture.
 - Older Codex messages stay accessible when two readers open a growing
   session at once or a queued message's sender becomes known later.
+  If a temporary read failure leaves only the newest messages available,
+  reconnecting or reopening the session asks for older history again.
 
 ## 0.16.5 — 2026-12-28
 
