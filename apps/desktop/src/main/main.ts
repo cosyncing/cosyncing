@@ -860,7 +860,8 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
   windows.add(window);
   byId.set(placement, window);
   recordPosition(placement, window);
-  const id = window.webContents.id;
+  const page = window.webContents;
+  const { id } = page;
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url) && url.length <= 2048) {
       const link = new URL(url);
@@ -885,7 +886,8 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   const cancelWait = () => waits.get(id)?.cancel();
   function release() {
-    previews.delete(window.webContents);
+    // The window no longer has its page once it is closed.
+    previews.delete(page);
     disconnect(id);
     cancelWait();
     ready.delete(window);
