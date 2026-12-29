@@ -51,8 +51,14 @@ extension _SessionDetailStateHelpers on SessionDetailController {
     List<SessionOptimisticPrompt> current,
     Map<String, String> currentClientKeys,
     WireEvent event,
-  ) {
-    if (current.isEmpty && currentClientKeys.isEmpty) {
+    TranscriptHistoryWindow window, {
+    required bool authoritativeDelta,
+  }) {
+    if (current.isEmpty &&
+        currentClientKeys.isEmpty &&
+        !(event is MessageWireEvent && event.message.userMessageQueued) &&
+        !(event is HistoryWireEvent &&
+            event.messages.any((row) => row.userMessageQueued))) {
       return (prompts: current, clientKeys: currentClientKeys);
     }
     if (event case MessageWireEvent(
@@ -76,11 +82,30 @@ extension _SessionDetailStateHelpers on SessionDetailController {
 
     switch (event) {
       case MessageWireEvent(:final message):
-        final reconciled = _reconcileOptimisticEchoes(
-          current,
+        var reconciled = _reconcileOptimisticEchoes(
+          _advanceQueuedPrompts(current, message),
           [message],
           recordLegacyDelivery,
         );
+        if (message.userMessageQueued) {
+          final key = stableTranscriptMessageKey(message);
+          final run = state.runningTranscriptKey;
+          if (run != null &&
+              key != null &&
+              !reconciled.any((p) => p.echoKey == key) &&
+              !state.canonicalTranscriptMessages.any(
+                (row) => stableTranscriptMessageKey(row) == key,
+              )) {
+            reconciled = [
+              ...reconciled,
+              SessionOptimisticPrompt.observedQueue(
+                key: key,
+                anchorMessageKey: state.transcriptAnchorKey,
+                priorRun: SessionPromptRun(run),
+              ),
+            ];
+          }
+        }
         return (
           prompts: identical(reconciled, current)
               ? current
@@ -88,11 +113,58 @@ extension _SessionDetailStateHelpers on SessionDetailController {
           clientKeys: updatedKeys ?? currentClientKeys,
         );
       case HistoryWireEvent(:final messages, :final reset):
-        final reconciled = _reconcileOptimisticEchoes(
+        var reconciled = _reconcileOptimisticEchoes(
           current,
           messages,
           recordLegacyDelivery,
+          history: window.transcriptMessages,
         );
+        // Even an older snapshot may deliver a previously unseen echo.
+        // Its run summaries cannot supersede newer live work.
+        if (!reset && !authoritativeDelta) {
+          return (
+            prompts: reconciled,
+            clientKeys: updatedKeys ?? currentClientKeys,
+          );
+        }
+        final rows = window.transcriptMessages;
+        final summaries = messages.where(
+          (row) => row.type == AgentMessageType.runSummary,
+        );
+        // A reset may contain many old turns. Only the last open run can
+        // be an alias for work still in flight on the previous connection.
+        final latest = summaries.lastOrNull;
+        final openKey = latest?.raw['status'] == 'running'
+            ? stableTranscriptMessageKey(latest!)
+            : null;
+        if (reconciled.any((p) => p.priorRun != null)) {
+          for (final summary in summaries) {
+            reconciled = _advanceQueuedPrompts(
+              reconciled,
+              summary,
+              history: rows,
+              latest: identical(summary, latest),
+            );
+          }
+        }
+        if (openKey != null) {
+          for (final row in rows.where((row) => row.userMessageQueued)) {
+            final key = stableTranscriptMessageKey(row);
+            if (key != null && !reconciled.any((p) => p.echoKey == key)) {
+              reconciled = [
+                ...reconciled,
+                SessionOptimisticPrompt.observedQueue(
+                  key: key,
+                  anchorMessageKey: latestTranscriptAnchorKey(
+                    rows,
+                    skipQueued: true,
+                  ),
+                  priorRun: SessionPromptRun(openKey),
+                ),
+              ];
+            }
+          }
+        }
         if (!reset) {
           return (
             prompts: identical(reconciled, current)
@@ -101,23 +173,35 @@ extension _SessionDetailStateHelpers on SessionDetailController {
             clientKeys: updatedKeys ?? currentClientKeys,
           );
         }
-        // The replay replaced the transcript. A delivered holder's job is
-        // done — the replay carries its echo in authoritative native order —
-        // while a still-pending prompt survives with its anchor re-pinned to
-        // the replay tail: visibly pending, newest, and in front of the
-        // answer that will stream in next. Its echo (live or in the next
-        // replay) still converges it by id. Identity decorations survive for
-        // exactly the echoes the authoritative replay still carries.
+        // Replay owns the order of delivered rows except for an early
+        // delivery while the preceding turn is still open. Keep pending
+        // sends visible even if their provisional echoes replay separately.
         final replayKeys = <String>{
           for (final message in messages)
             if (stableTranscriptMessageKey(message) case final String key) key,
         };
         final keys = updatedKeys ?? currentClientKeys;
-        final tailKey = latestTranscriptAnchorKey(messages);
+        final tailKey = latestTranscriptAnchorKey(
+          rows,
+          skipQueued: true,
+          excluding: {
+            for (final prompt in reconciled)
+              if (prompt.awaitingTurnEnd) ?prompt.echoKey,
+          },
+        );
+        bool keep(SessionOptimisticPrompt prompt) {
+          final present = replayKeys.contains(prompt.echoKey);
+          if (!prompt.isDelivered) return prompt.isLocal || present;
+          return present &&
+              openKey != null &&
+              prompt.awaitingTurnEnd &&
+              prompt.priorRun!.matches(openKey);
+        }
+
         return (
           prompts: List.unmodifiable([
             for (final prompt in reconciled)
-              if (!prompt.isDelivered) prompt.reAnchoredTo(tailKey),
+              if (keep(prompt)) prompt.reAnchoredTo(tailKey),
           ]),
           clientKeys: {
             for (final entry in keys.entries)
@@ -129,7 +213,100 @@ extension _SessionDetailStateHelpers on SessionDetailController {
     }
   }
 
-  /// Marks every prompt whose canonical echo is in [messages] as delivered.
+  // Claude can echo a queue before the previous result or after its own
+  // answer. Freeze the boundary at the previous terminal in either case.
+  List<SessionOptimisticPrompt> _advanceQueuedPrompts(
+    List<SessionOptimisticPrompt> current,
+    AgentMessage summary, {
+    List<AgentMessage>? history,
+    bool latest = true,
+  }) {
+    if (summary.type != AgentMessageType.runSummary ||
+        !current.any((prompt) => prompt.priorRun != null)) {
+      return current;
+    }
+    final key = stableTranscriptMessageKey(summary);
+    if (key == null) return current;
+    final status = summary.raw['status'];
+    final owner = summary.raw['userMessageKey'];
+    final ownerKey = owner == null ? null : 'user-message:key:$owner';
+    final echoKeys = {
+      for (final p in current)
+        if (p.priorRun != null) ?p.echoKey,
+    };
+    final rows = history ?? state.canonicalTranscriptMessages;
+    if (status == 'running') {
+      if (!latest) return current;
+      SessionOptimisticPrompt start(SessionOptimisticPrompt prompt) {
+        final run = prompt.priorRun;
+        if (run == null || run.matches(key)) return prompt;
+        final ownsRun = ownerKey != null && ownerKey == prompt.echoKey;
+        if (!run.closed && !ownsRun) {
+          return prompt.reAnchoredTo(
+            prompt.anchorMessageKey,
+            run: SessionPromptRun(run.key, alias: key),
+          );
+        }
+        // The first queued prompt owns the next run. The remaining
+        // prompts must wait for that run's output as well.
+        return prompt.reAnchoredTo(
+          prompt.anchorMessageKey,
+          run: SessionPromptRun(key),
+          clearRun: ownsRun || !run.hasEarlierPrompt,
+        );
+      }
+
+      return current.map(start).toList();
+    }
+    if (status != 'done' && status != 'error' && status != 'cancelled') {
+      return current;
+    }
+    // A live Drive result has no native owner. It can close a replayed
+    // turn even if this connection never saw the corresponding live start.
+    final liveResult =
+        history == null &&
+        owner == null &&
+        summary.raw['origin'] != 'background' &&
+        !rows.any((row) => stableTranscriptMessageKey(row) == key);
+    var earlier = false;
+    var next = current;
+    for (var i = 0; i < current.length; i++) {
+      final prompt = current[i];
+      final run = prompt.priorRun;
+      if (run == null ||
+          (!run.matches(key) && !(liveResult && !run.closed)) ||
+          (run.closed && prompt.isDelivered)) {
+        continue;
+      }
+      // When history also covers delivery, its following content belongs
+      // to the next prompt. Live early echoes, in contrast, may still be
+      // followed by output from the closing run.
+      final before = history != null && prompt.isDelivered
+          ? history.indexWhere(
+              (row) => stableTranscriptMessageKey(row) == prompt.echoKey,
+            )
+          : -1;
+      final anchor = latestTranscriptAnchorKey(
+        before < 0 ? rows : rows.sublist(0, before),
+        skipQueued: true,
+        excluding: echoKeys,
+      );
+      if (identical(next, current)) next = [...current];
+      next[i] = prompt.reAnchoredTo(
+        anchor,
+        run: SessionPromptRun(
+          run.key,
+          alias: run.matches(key) ? run.alias : key,
+          closed: true,
+          hasEarlierPrompt: run.closed ? run.hasEarlierPrompt : earlier,
+        ),
+      );
+      earlier = true;
+    }
+    return next;
+  }
+
+  /// Matches queue acknowledgements and delivered messages separately.
   ///
   /// Correlation is by `clientKey` — the broker-controlled app-send token the
   /// adapters stamp on the exact echo — never by comparing text between two
@@ -146,15 +323,17 @@ extension _SessionDetailStateHelpers on SessionDetailController {
   List<SessionOptimisticPrompt> _reconcileOptimisticEchoes(
     List<SessionOptimisticPrompt> current,
     List<AgentMessage> messages,
-    void Function(String echoKey, String clientMessageId) onLegacyDelivery,
-  ) {
+    void Function(String echoKey, String clientMessageId) onLegacyDelivery, {
+    List<AgentMessage>? history,
+  }) {
     var reconciled = current;
     // A legacy steering row has only its words to correlate by, so a
     // replay of one the transcript already carries has to be recognised by its
-    // key, also after the holder it claimed has retired. This runs before the
-    // event is folded in, so `state` is still the transcript as it was.
+    // key, even after the holder it claimed has retired. The controller
+    // has not published its new window yet, so state holds the prior rows.
     Set<String>? priorKeys;
     final steersInFrame = <String>{};
+    final usersInFrame = <String>{};
     bool transcriptHolds(String key) => (priorKeys ??= {
       for (final prior in state.canonicalTranscriptMessages)
         if (stableTranscriptMessageKey(prior) case final String priorKey)
@@ -183,7 +362,7 @@ extension _SessionDetailStateHelpers on SessionDetailController {
         final claimed =
             queuedKey != null &&
             (transcriptHolds(queuedKey) ||
-                reconciled.any((p) => p.deliveredMessageKey == queuedKey));
+                reconciled.any((p) => p.echoKey == queuedKey));
         if (echoKey != null) {
           final first = steersInFrame.add(echoKey);
           if (clientKey == null && (!first || transcriptHolds(echoKey))) {
@@ -191,13 +370,16 @@ extension _SessionDetailStateHelpers on SessionDetailController {
           }
         }
         final index = reconciled.indexWhere((prompt) {
+          if (claimed && prompt.echoKey == queuedKey) return true;
           if (clientKey != null) return prompt.clientMessageId == clientKey;
-          if (claimed) return prompt.deliveredMessageKey == queuedKey;
+          if (claimed) return false;
           return !prompt.isDelivered &&
               prompt.text == (steered?.text ?? message.raw['text']);
         });
         if (index < 0) continue;
-        if (steeringId != null && echoKey != null) {
+        if (steeringId != null &&
+            echoKey != null &&
+            reconciled[index].isLocal) {
           onLegacyDelivery(echoKey, reconciled[index].clientMessageId);
         }
         reconciled = [...reconciled]..removeAt(index);
@@ -205,33 +387,51 @@ extension _SessionDetailStateHelpers on SessionDetailController {
       }
       if (message.type != AgentMessageType.userMessage) continue;
       final echoKey = stableTranscriptMessageKey(message);
-      // A re-emit of an echo some holder already claimed (streamed update,
-      // replayed frame) must not claim a second row.
-      if (echoKey != null &&
-          reconciled.any((p) => p.deliveredMessageKey == echoKey)) {
-        continue;
-      }
       final clientKey = message.userMessageClientKey;
-      final int index;
-      if (clientKey != null) {
+      final first = echoKey == null || usersInFrame.add(echoKey);
+      // An exact queue binding wins even when the delivery has no client
+      // stamp. Otherwise a held/replayed row must never claim a new send.
+      var index = echoKey == null
+          ? -1
+          : reconciled.indexWhere((p) => p.echoKey == echoKey);
+      if (index >= 0) {
+        if (reconciled[index].isDelivered) continue;
+        // The queue overlay can be restated after a reset's durable frame.
+        if (message.userMessageQueued &&
+            echoKey != null &&
+            !transcriptHolds(echoKey)) {
+          reconciled = [...reconciled];
+          reconciled[index] = reconciled[index].reAnchoredTo(
+            latestTranscriptAnchorKey(
+              state.canonicalTranscriptMessages,
+              skipQueued: true,
+            ),
+          );
+        }
+      } else if (clientKey != null) {
         index = reconciled.indexWhere(
           (prompt) =>
               !prompt.isDelivered && prompt.clientMessageId == clientKey,
         );
       } else {
+        if (!first ||
+            (echoKey != null &&
+                (transcriptHolds(echoKey) ||
+                    state.transcriptClientKeys.containsKey(echoKey)))) {
+          continue;
+        }
         final rawText = message.raw['text'];
         if (rawText is! String) continue;
-        // Legacy no-id echo: exact text, or the adapter-appended attachment
-        // note after the exact text on its own line. Oldest pending row only.
         index = reconciled.indexWhere(
           (prompt) =>
-              !prompt.isDelivered &&
+              prompt.echoKey == null &&
               (rawText == prompt.text ||
-                  rawText.startsWith('${prompt.text}\n')),
+                  rawText.startsWith('${prompt.text}\n')) &&
+              (history == null || prompt.followsBoundary(history, message)),
         );
       }
       if (index < 0) continue;
-      if (clientKey == null && echoKey != null) {
+      if (clientKey == null && echoKey != null && reconciled[index].isLocal) {
         // The association exists only in this reconcile; record it so the
         // canonical row keeps its display identity after the holder retires.
         onLegacyDelivery(echoKey, reconciled[index].clientMessageId);
@@ -241,7 +441,13 @@ extension _SessionDetailStateHelpers on SessionDetailController {
           if (i != index)
             reconciled[i]
           else if (echoKey != null)
-            reconciled[i].deliveredBy(echoKey),
+            reconciled[i].matchedBy(
+              echoKey,
+              waiting: message.userMessageQueued,
+              runningKey: message.userMessageQueued
+                  ? state.runningTranscriptKey
+                  : null,
+            ),
       ];
     }
     return reconciled;

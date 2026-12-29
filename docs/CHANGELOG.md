@@ -18,6 +18,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - **This server** and **All servers** use bold text for the active scope.
   Inputs, chips, menus and panels use fewer outlines.
 
+### Fixed
+
+- Retrying a Claude Code prompt keeps the previous error above its finish
+  time. A queued prompt that starts the next turn follows the previous
+  turn’s work, even when its delivery and the failure arrive out of order.
+
 ## 0.16.5 — 2026-12-28
 
 ### Changed

@@ -87,7 +87,7 @@ void main() {
     container.dispose();
   });
 
-  const key = SessionDetailKey(tool: 'codex', sessionId: 'session-c1r');
+  var key = const SessionDetailKey(tool: 'codex', sessionId: 'session-c1r');
 
   SessionDetailState read() =>
       container.read(sessionDetailControllerProvider(key));
@@ -153,6 +153,390 @@ void main() {
     );
     await Future<void>.delayed(Duration.zero);
   }
+
+  group('turn boundaries during delivery', () {
+    setUp(() {
+      key = const SessionDetailKey(tool: 'claude', sessionId: 'session-c1r');
+    });
+
+    tearDown(() {
+      key = const SessionDetailKey(tool: 'codex', sessionId: 'session-c1r');
+    });
+
+    const first = {'type': 'user-message', 'key': 'first', 'text': 'retry'};
+    const run = {
+      'type': 'run-summary',
+      'key': 'run-a',
+      'userMessageKey': 'first',
+      'turnId': 'a',
+    };
+    const running = {...run, 'status': 'running'};
+    const failed = {
+      ...run,
+      'status': 'error',
+      'totalRuntimeMs': 9000,
+      'completedAt': 10000,
+    };
+    const live = {
+      'type': 'run-summary',
+      'key': 'live-run',
+      'turnId': 'live',
+    };
+    const liveRunning = {...live, 'status': 'running'};
+    const liveFailure = {...live, 'status': 'error'};
+    const error = {'type': 'error', 'message': 'Connection dropped'};
+    const retry = {
+      'type': 'user-message',
+      'text': 'retry',
+      'key': 'second',
+      'turnId': 'b',
+    };
+    const answer = {
+      'type': 'model-output',
+      'key': 'response',
+      'text': 'Next answer',
+      'final': true,
+    };
+
+    Future<void> history(
+      List<Map<String, dynamic>> rows, {
+      bool reset = true,
+    }) async {
+      fakeConnection.emitEvent(
+        HistoryWireEvent(
+          reset: reset,
+          messages: [for (final row in rows) message(row)],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    void expectTurns({bool answered = false}) {
+      for (final mode in [
+        ToolDisplayMode.responsive,
+        ToolDisplayMode.finalMessagesOnly,
+      ]) {
+        final turns = read()
+            .transcriptConversationSegments(mode)
+            .expand((segment) => segment.turns)
+            .toList();
+        expect(turns, hasLength(2));
+        expect(turns.first.userMessage?.userMessageKey, 'first');
+        expect(turns.first.runSummary?.totalRuntimeMs, 9000);
+        expect(
+          turns.first.content.whereType<MessageTranscriptDisplayEntry>().map(
+            (entry) => entry.message.type,
+          ),
+          [AgentMessageType.error],
+        );
+        expect(turns.last.userMessage?.raw['text'], 'retry');
+        expect(turns.last.runSummary, isNull);
+        expect(turns.last.modelText, answered ? 'Next answer' : isEmpty);
+        expect(turns.last.content, hasLength(answered ? 1 : 0));
+      }
+    }
+
+    for (final keyed in [false, true]) {
+      test(
+        'retry follows a failed turn from send to replay (keyed $keyed)',
+        () async {
+          final controller = await attach();
+          final failure = {...error, if (keyed) 'key': 'failure'};
+          await history([first, running, failure]);
+          emitMessage(failed);
+          await Future<void>.delayed(Duration.zero);
+          await controller.sendPrompt('retry');
+          expectTurns();
+          final id = fakeConnection.lastPromptClientMessageId!;
+          emitMessage(first);
+          await Future<void>.delayed(Duration.zero);
+          expect(read().optimisticPrompts.single.isDelivered, isFalse);
+          expectTurns();
+          await history([first, running, failure, failed], reset: false);
+          expectTurns();
+          expect(read().optimisticPrompts.single.isDelivered, isFalse);
+          await history([first, running, failure]);
+          emitMessage(failed);
+          await Future<void>.delayed(Duration.zero);
+          expectTurns();
+          expect(read().optimisticPrompts.single.isDelivered, isFalse);
+          emitMessage(retry);
+          emitMessage(answer);
+          await Future<void>.delayed(Duration.zero);
+          expectTurns(answered: true);
+          expect(read().optimisticPrompts, isEmpty);
+          expect(projectedRows(), contains('user-message:$id'));
+          await history([first, running, failure, failed, retry, answer]);
+          expectTurns(answered: true);
+        },
+      );
+    }
+
+    test('each finish time stays above the next question', () async {
+      final controller = await attach();
+      await history([
+        {'type': 'user-message', 'key': 'opening', 'text': 'Earlier'},
+        {
+          'type': 'run-summary',
+          'key': 'previous',
+          'userMessageKey': 'opening',
+          'status': 'done',
+          'completedAt': 500,
+        },
+        first,
+        running,
+        error,
+      ]);
+      emitMessage(failed);
+      await Future<void>.delayed(Duration.zero);
+      await controller.sendPrompt('a different question');
+      final turns = read()
+          .transcriptConversationSegments(ToolDisplayMode.responsive)
+          .expand((segment) => segment.turns)
+          .toList();
+      expect(turns.map((turn) => turn.userMessage?.raw['text']), [
+        'Earlier',
+        'retry',
+        'a different question',
+      ]);
+      expect(turns.map((turn) => turn.runSummary?.completedAt), [
+        500,
+        10000,
+        null,
+      ]);
+      expect(turns[1].content, hasLength(1));
+      expect(turns.last.content, isEmpty);
+    });
+
+    test(
+      'identical keyless rows keep their side of an unconfirmed send',
+      () async {
+        final controller = await attach();
+        await history([error, error]);
+        await controller.sendPrompt('retry');
+        final id = fakeConnection.lastPromptClientMessageId!;
+        emitMessage(error);
+        emitMessage(retry);
+        await Future<void>.delayed(Duration.zero);
+        expect(projectedRows(), [
+          'error:?',
+          'error:?',
+          'user-message:$id',
+          'error:?',
+        ]);
+      },
+    );
+
+    test('unstamped retry survives replay without the live error', () async {
+      final controller = await attach();
+      await history([first, running]);
+      emitMessage(error);
+      emitMessage(failed);
+      await Future<void>.delayed(Duration.zero);
+      await controller.sendPrompt('retry');
+      final id = fakeConnection.lastPromptClientMessageId!;
+      await history([first, failed, retry, answer]);
+      expect(read().optimisticPrompts, isEmpty);
+      expect(projectedRows(), [
+        'user-message:first',
+        'run-summary:run-a',
+        'user-message:$id',
+        'model-output:response',
+      ]);
+    });
+
+    for (final early in [false, true]) {
+      test('a live queue survives the native replay (early $early)', () async {
+        await attach();
+        await history([first, liveRunning]);
+        emitMessage({...retry, 'queued': true});
+        if (early) emitMessage(retry);
+        await Future<void>.delayed(Duration.zero);
+        await history([
+          first,
+          running,
+          {...retry, if (!early) 'queued': true},
+        ]);
+        expect(read().optimisticPrompts.single.isDelivered, early);
+        emitMessage(error);
+        emitMessage(failed);
+        await Future<void>.delayed(Duration.zero);
+        if (!early) emitMessage(retry);
+        emitMessage(answer);
+        await Future<void>.delayed(Duration.zero);
+        expectTurns(answered: true);
+      });
+    }
+
+    test('live terminal closes a run seen only in history', () async {
+      await attach();
+      await history([first, running]);
+      emitMessage({...retry, 'queued': true});
+      emitMessage(error);
+      emitMessage(liveFailure);
+      await Future<void>.delayed(Duration.zero);
+      emitMessage(retry);
+      emitMessage(answer);
+      await Future<void>.delayed(Duration.zero);
+      expect(projectedRows().where((r) => !r.startsWith('run-summary:')), [
+        'user-message:first',
+        'error:?',
+        'user-message:second',
+        'model-output:response',
+      ]);
+    });
+
+    test('a terminal inside a delta advances the queued send', () async {
+      await attach();
+      await history([first, running]);
+      emitMessage({...retry, 'queued': true});
+      await Future<void>.delayed(Duration.zero);
+      await history([
+        first,
+        answer,
+        {...run, 'status': 'done'},
+      ], reset: false);
+      Iterable<String> content() =>
+          projectedRows().where((row) => !row.startsWith('run-summary:'));
+      expect(content(), [
+        'user-message:first',
+        'model-output:response',
+        'user-message:second:queued',
+      ]);
+      emitMessage(retry);
+      await Future<void>.delayed(Duration.zero);
+      expect(content(), [
+        'user-message:first',
+        'model-output:response',
+        'user-message:second',
+      ]);
+    });
+
+    test('two queued releases wait for their respective runs', () async {
+      await attach();
+      await history([first, running]);
+      const third = {'type': 'user-message', 'key': 'third', 'text': 'more'};
+      const next = {
+        'type': 'run-summary',
+        'key': 'run-b',
+        'userMessageKey': 'second',
+        'turnId': 'b',
+      };
+      emitMessage({...retry, 'queued': true});
+      emitMessage({...third, 'queued': true});
+      emitMessage(error);
+      emitMessage(failed);
+      await Future<void>.delayed(Duration.zero);
+      emitMessage(retry);
+      emitMessage({...next, 'status': 'running'});
+      emitMessage(answer);
+      emitMessage({...next, 'status': 'done'});
+      await Future<void>.delayed(Duration.zero);
+      expect(projectedRows().last, 'user-message:third:queued');
+      emitMessage(third);
+      await Future<void>.delayed(Duration.zero);
+      expect(projectedRows().where((r) => !r.startsWith('run-summary:')), [
+        'user-message:first',
+        'error:?',
+        'user-message:second',
+        'model-output:response',
+        'user-message:third',
+      ]);
+    });
+
+    for (final echoFirst in [false, true]) {
+      test(
+        'queued release waits for its turn boundary (echo first $echoFirst)',
+        () async {
+          final controller = await attach();
+          await history([first, running]);
+          fakeConnection.emitSessionControl(
+            const {
+              'drive': {'state': 'driving', 'supported': true},
+              'terminalSync': {
+                'supported': false,
+                'syncAvailable': false,
+                'active': false,
+              },
+            },
+            status: 'working',
+          );
+          await Future<void>.delayed(Duration.zero);
+          await controller.sendPrompt('retry');
+          final id = fakeConnection.lastPromptClientMessageId!;
+          emitMessage({
+            'type': 'user-message',
+            'text': 'retry',
+            'key': 'second',
+            'queued': true,
+            'clientKey': id,
+          });
+          await Future<void>.delayed(Duration.zero);
+          expect(
+            projectedRows().where((r) => r.endsWith(':queued')),
+            hasLength(1),
+          );
+          if (echoFirst) emitMessage(retry);
+          emitMessage(error);
+          emitMessage(failed);
+          emitMessage(answer);
+          if (!echoFirst) emitMessage(retry);
+          await Future<void>.delayed(Duration.zero);
+          expectTurns(answered: true);
+          expect(
+            projectedRows().where((r) => r == 'user-message:$id'),
+            hasLength(1),
+          );
+          await history([
+            first,
+            running,
+            error,
+            failed,
+            retry,
+            answer,
+          ], reset: false);
+          expectTurns(answered: true);
+          expect(read().optimisticPrompts, isEmpty);
+        },
+      );
+    }
+
+    test('another viewer keeps the failure above a released queue', () async {
+      await attach();
+      await history([first, running]);
+      emitMessage({...retry, 'queued': true});
+      emitMessage(error);
+      emitMessage(failed);
+      emitMessage(retry);
+      emitMessage(answer);
+      await Future<void>.delayed(Duration.zero);
+      expectTurns(answered: true);
+      expect(projectedRows().last, 'model-output:response');
+      expect(
+        projectedRows().where((r) => r == 'user-message:second'),
+        hasLength(1),
+      );
+    });
+
+    test(
+      'an echo-only delta cannot strand the reply ahead of its prompt',
+      () async {
+        final controller = await attach();
+        await history([first, error, failed]);
+        await controller.sendPrompt('retry');
+        emitMessage(answer);
+        emitMessage(retry);
+        await Future<void>.delayed(Duration.zero);
+        expectTurns(answered: true);
+        await history([retry], reset: false);
+        expectTurns(answered: true);
+        await history([first, error, failed, answer, retry], reset: false);
+        // The frame now vouches for the intervening answer before the retry.
+        expect(read().optimisticPrompts, isEmpty);
+        expect(projectedRows().last, startsWith('user-message:'));
+      },
+    );
+  });
 
   group('C1R prompt identity and position', () {
     test(
@@ -1279,6 +1663,72 @@ void main() {
   );
 
   group('optimistic prompt run bucketing', () {
+    test('a delayed echo stays before its answer across a page split', () {
+      final window = TranscriptHistoryWindow.fromHistory(
+        HistoryWireEvent(
+          reset: true,
+          olderCursor: 'page-1',
+          hasEarlier: true,
+          messages: [
+            message(const {
+              'type': 'model-output',
+              'key': 'answer',
+              'text': 'New answer',
+              'final': true,
+            }),
+            message(const {
+              'type': 'user-message',
+              'key': 'echo',
+              'text': 'New question',
+            }),
+          ],
+        ),
+      );
+      final mutation = window.prependPage(
+        HistoryPageWireEvent(
+          messages: [
+            message(const {
+              'type': 'user-message',
+              'key': 'earlier',
+              'text': 'Earlier question',
+            }),
+            message(const {
+              'type': 'model-output',
+              'key': 'previous',
+              'text': 'Earlier answer',
+              'final': true,
+            }),
+          ],
+          hasMore: false,
+          endOfHistory: true,
+        ),
+        requestedCursor: 'page-1',
+      );
+      expect(mutation.accepted, isTrue);
+      final segments = mutation.window.transcriptConversationSegmentsWith(
+        const [
+          SessionOptimisticPrompt(
+            clientMessageId: 'cm-new',
+            text: 'New question',
+            sentAt: 1,
+            queued: false,
+            anchorMessageKey: 'model-output:key:previous',
+            deliveredMessageKey: 'user-message:key:echo',
+          ),
+        ],
+        const {},
+        mode: ToolDisplayMode.responsive,
+      );
+      expect(segments, hasLength(2));
+      final turns = segments.expand((segment) => segment.turns).toList();
+      expect(turns.map((turn) => turn.userMessage?.userMessageKey), [
+        'earlier',
+        'echo',
+      ]);
+      expect(turns.first.modelText, 'Earlier answer');
+      expect(turns.last.modelText, 'New answer');
+    });
+
     test('a delivered holder whose echo left the window claims no run and '
         'drags no later prompt into the tail run', () {
       final older = [

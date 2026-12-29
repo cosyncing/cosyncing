@@ -1950,11 +1950,7 @@ class SessionDetailController
         _onDraftContractNegotiated();
         unawaited(_persistBrokerHello(brokerProfileId, event));
       }
-      final optimisticAfterEvent = _optimisticPromptsAfterEvent(
-        state.optimisticPrompts,
-        state.transcriptClientKeys,
-        event,
-      );
+      var authoritativeDelta = false;
       final retryMutation = _transientRetryMutation(
         event,
         bootstrapAttempt: bootstrapAttempt,
@@ -2089,6 +2085,7 @@ class SessionDetailController
             event,
             preserveMessageKey: _historyViewportAnchorKey,
             catchUp: catchUp,
+            onCurrentDelta: () => authoritativeDelta = true,
           );
           _afterHistoryFrame(
             transcriptWindow.historyCursor,
@@ -2289,6 +2286,13 @@ class SessionDetailController
           wireHistoryStartReached &&
           transcriptWindow.olderHistoryCursor == null &&
           !transcriptWindow.leadingEdgeReleased;
+      final optimisticAfterEvent = _optimisticPromptsAfterEvent(
+        state.optimisticPrompts,
+        state.transcriptClientKeys,
+        event,
+        transcriptWindow,
+        authoritativeDelta: authoritativeDelta,
+      );
       state = state.copyWith(
         events: appendSessionDetailEventLog(state.events, event),
         transcriptWindow: transcriptWindow,
@@ -2334,10 +2338,13 @@ class SessionDetailController
       // keep more than the cap of out-of-order ones). Needs the post-event
       // canonical projection, hence after the state fold; reading the getter
       // here warms the same cache the UI reads.
-      if (state.optimisticPrompts.any((p) => p.isDelivered)) {
+      if (state.optimisticPrompts.any((p) => p.isDelivered || !p.isLocal)) {
         final retired = retireSettledOptimisticHolders(
           state.optimisticPrompts,
           state.canonicalTranscriptMessages,
+          authoritativeDelta: authoritativeDelta && event is HistoryWireEvent
+              ? event.messages
+              : null,
         );
         if (!identical(retired, state.optimisticPrompts)) {
           state = state.copyWith(optimisticPrompts: retired);
