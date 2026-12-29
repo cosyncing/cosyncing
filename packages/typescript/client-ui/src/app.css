@@ -175,6 +175,7 @@ nav>.search {position:relative}
 .row-tools svg,.note .pin svg {width:14px;height:14px}
 :is(.folder-line,.session-line):is(:hover,:focus-within) .row-tools {opacity:1;pointer-events:auto}
 .session-line.selected .row-tools {background:var(--active);box-shadow:-10px 0 8px -2px var(--active)}
+@media (hover:none) {.folder-line .row-tools {opacity:1;pointer-events:auto;background:none;box-shadow:none}}
 .session-line.top {padding-left:8px}
 .session-line .of {flex:none;max-width:40%;font-size:.82rem;color:var(--faint)}
 .land-before::before,.land-after::after {content:"";position:absolute;left:4px;right:4px;height:2px;border-radius:1px;background:var(--working);pointer-events:none}
