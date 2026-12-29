@@ -5,25 +5,27 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-Update the desktop app to use the new workspace controls. If you installed
-the desktop app and server together, run `cosy update`. For the web app,
-update the server and reload the page.
+Update the app for the Claude Code transcript fixes. Update the broker as
+well to open larger Codex sessions. If you installed the desktop app and
+server together, run `cosy update`. For the web app, update the server and
+reload the page.
 
 The broker contract stays at revision 35, the minimum client revision stays
 at 17, and the bundled Bun runtime stays at 1.4.3.
 
-## What's changed since 0.16.4
+## What's changed since 0.16.5
 
-- **More room for session names.** Overview keeps its icon and tooltip.
-  The line above the session tabs is gone, along with extra dividers
-  throughout the workspace.
-- **Scroll through side tabs.** When the tabs in the right panel overflow,
-  turn the mouse wheel over the tab row to scroll left or right.
-- **Close all side tabs at once.** Use **Close all** in the right panel to
-  close Files, Status and open previews for the current session. **Undo**
-  restores the tabs in their original order.
+- **Claude Code keeps turns in order.** When you retry, the previous error
+  stays above that turn’s finish time. A queued prompt that starts the next
+  turn appears after the previous turn ends, even if updates arrive out of order.
+- **Open longer Codex sessions.** The broker can page through up to 1 GiB
+  of history and 200,000 rows when the index fits in memory. Reopening an
+  unchanged session skips a scan. The first page can appear while the
+  current goal loads. Use **Load messages** to fill a gap in the transcript.
+- **More room for messages.** The desktop session bar is shorter, and bold
+  text marks the active server scope.
 
-See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.5/docs/CHANGELOG.md#0165--2026-12-28).
+See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.6/docs/CHANGELOG.md#0166--2026-12-29).
 
 ## Downloads
 

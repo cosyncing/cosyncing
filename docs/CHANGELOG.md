@@ -11,6 +11,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+## 0.16.6 — 2026-12-29
+
 ### Changed
 
 - Long Codex sessions can page through up to 1 GiB of combined history
