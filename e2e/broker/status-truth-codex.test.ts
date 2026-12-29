@@ -161,6 +161,29 @@ describe.skipIf(!posix)('Codex run state', () => {
     return stream;
   }
 
+  test('a live session delivers history while the optional goal read is still pending', async () => {
+    const id = thread();
+    const rollout = codex.writeRollout(id, [codexUser('ready to read')]);
+    let answer!: () => void;
+    const pending = new Promise<void>((resolve) => { answer = resolve; });
+    await hold(id, { goal: async () => {
+      await pending;
+      return { goal: { threadId: id, status: 'active', objective: 'Review the change' } };
+    } });
+    const stream = await client.attach('codex', rollout.id, { mode: 'live' });
+    try {
+      const history = await stream.waitForKind('history');
+      expect(conversation(history)).toEqual(['ready to read']);
+      // A broker that waited for the RPC timeout could still deliver history,
+      // but would then lose this reply.
+      answer();
+      await stream.waitForMessage((row) => row.type === 'goal-state' && row.title === 'Review the change');
+    } finally {
+      answer();
+      stream.close();
+    }
+  });
+
   test('a second Codex account uses its own title, daemon and live stream', async () => {
     const id = thread();
     const rollout = second.writeRollout(id);

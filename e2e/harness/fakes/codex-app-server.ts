@@ -46,6 +46,7 @@ export interface ThreadModel {
   turnsList?: (params: any) => unknown | Promise<unknown>;
   /** Replace the whole `thread/read` answer (to tell the activity probe and a turns read apart). */
   read?: (params: any) => unknown | Promise<unknown>;
+  goal?: () => unknown | Promise<unknown>;
 }
 
 const DAY = '2026-08-03';
@@ -126,6 +127,7 @@ export class CodexAppServer {
           },
         };
       },
+      goalResult: (params) => model(params)?.goal?.(),
       turnsResult: (params) => {
         const thread = model(params);
         if (thread?.turnsList) return thread.turnsList(params);

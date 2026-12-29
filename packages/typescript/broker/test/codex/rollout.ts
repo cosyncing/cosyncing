@@ -679,6 +679,43 @@ await (async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 })();
+// A new Observe owner must recover the exact same boundary without scanning
+// unchanged bytes. File growth and replacement must still seed a new boundary.
+{
+  const dir = codexTestRolloutDir('cosyncing-observe-reopen-');
+  const path = join(dir, 'rollout-reopen.jsonl');
+  const scans: number[] = [];
+  const adapter = new CodexAdapter({ onObserveBaselineScan: (bytes) => scans.push(bytes) });
+  const reopen = async () => {
+    const conn = await adapter.attach(Buffer.from(path).toString('base64url'), 'observe');
+    try {
+      return (await conn.getHistory()).filter((m) => m.type === 'user-message').map((m) => m.text);
+    } finally {
+      await conn.close();
+    }
+  };
+  const prompt = (message: string) => JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message } }) + '\n';
+  try {
+    const first = prompt('first');
+    const both = first + prompt('second');
+    writeFileSync(path, first);
+    const cold = await reopen();
+    const warm = await reopen();
+    appendFileSync(path, prompt('second'));
+    const grown = await reopen();
+    renameSync(path, join(dir, 'old.jsonl'));
+    writeFileSync(path, both.replace('first', 'other'));
+    const replaced = await reopen();
+    check(
+      'Observe skips only an unchanged baseline and sees both appends and same-size replacements',
+      JSON.stringify([cold, warm, grown, replaced]) === JSON.stringify([['first'], ['first'], ['first', 'second'], ['other', 'second']])
+        && JSON.stringify(scans) === JSON.stringify([first.length, both.length, both.length]),
+      JSON.stringify({ scans, cold, warm, grown, replaced }),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 // ── H1b: history messages and their identity come from ONE captured rollout prefix ─────────────
 // The broker used to read `getHistory()` and `getHistorySourceIdentity()` separately and then pair
 // them. A Codex rollout appends WHILE it is being indexed, so that pairing failed routinely and the

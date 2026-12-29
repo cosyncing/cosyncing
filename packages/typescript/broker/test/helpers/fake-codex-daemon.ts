@@ -130,6 +130,7 @@ export interface FakeCodexDaemonOptions {
   readResult?: (params: any) => unknown | Promise<unknown>;
   /** Result for `thread/turns/list`. */
   turnsResult?: (params: any) => unknown | Promise<unknown>;
+  goalResult?: (params: any) => unknown | Promise<unknown>;
   backgroundResult?: (params: any) => unknown | Promise<unknown>;
   itemsResult?: (params: any) => unknown | Promise<unknown>;
 }
@@ -207,6 +208,8 @@ export class FakeCodexDaemon {
         });
       case 'thread/read':
         return reply(this.options.readResult?.(message.params) ?? {});
+      case 'thread/goal/get':
+        return reply(this.options.goalResult?.(message.params) ?? {});
       case 'thread/turns/list':
         return reply(this.options.turnsResult?.(message.params) ?? { data: [] });
       case 'thread/backgroundTerminals/list':

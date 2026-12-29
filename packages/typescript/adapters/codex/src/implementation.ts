@@ -485,6 +485,8 @@ class CodexHomeAdapter implements AgentBackend {
     /** Test seam, never set by the broker runtime: the clock an Observe history read measures its
      *  wait for a trailing answer's paired record on (default `Date.now`). */
     historySettleClock?: () => number;
+    /** Test seam measuring source bytes scanned before Observe can open. */
+    onObserveBaselineScan?: (bytes: number) => void;
     /** Test seam, never set by the broker runtime: the clock a failed daemon read's memory ages on
      *  (default `Date.now`). */
     daemonReadClock?: () => number;
@@ -1368,7 +1370,7 @@ class CodexHomeAdapter implements AgentBackend {
         target,
         this.options.historySettleClock,
       );
-      await observeConn.start();
+      await observeConn.start(this.options.onObserveBaselineScan);
       return this.trackOwner(observeConn);
     }
     const transport = liveEligible ? 'daemon-proxy' : 'stdio';
@@ -3847,7 +3849,9 @@ class ActiveRolloutContextFolder {
   }
 
   private map(record: any, index: number, next: any): void {
-    mapLine(record, index, this.context.pendingCalls.entries, this.context.runtime, next);
+    // No row escapes this fold. Resolving a queue sender would read other
+    // threads just to discard the label, with no effect on turn bookkeeping.
+    mapLine(record, index, this.context.pendingCalls.entries, this.context.runtime, next, undefined, () => undefined);
     settlePendingCall(this.context.pendingCalls, record);
   }
 }
@@ -3867,6 +3871,12 @@ type ObserveTailBaseline = {
   openTaskTurnId?: string;
 };
 
+// An ordinary Observe open folds the whole transcript before the broker can
+// even consult its paging cache. Keep a few exact, independent boundary states
+// so reopening an unchanged session can skip that pass. No file handles or rows.
+const observeBaselines = new Map<string, ObserveTailBaseline & { revision: string }>();
+const OBSERVE_BASELINE_LIMIT = 4;
+
 /**
  * Establish the byte and line boundary inherited by a new observe tail.
  *
@@ -3878,12 +3888,23 @@ type ObserveTailBaseline = {
  * last synchronous whole-source scan, and a 256 MiB rollout being observed for
  * the first time held the broker's event loop for the whole read.
  */
-async function readObserveTailBaseline(rollout: CodexThreadRollout): Promise<ObserveTailBaseline | undefined> {
+async function readObserveTailBaseline(
+  rollout: CodexThreadRollout,
+  onScan?: (bytes: number) => void,
+): Promise<ObserveTailBaseline | undefined> {
   let source: CodexRolloutSource | undefined;
   try {
     source = CodexRolloutSource.open(rollout);
     const before = source.stat();
     const size = before.size;
+    const revision = size <= HISTORY_SNAPSHOT_MAX_SOURCE_BYTES ? source.baselineRevision(before) : undefined;
+    const cached = observeBaselines.get(rollout.path);
+    if (revision && cached?.revision === revision) {
+      if (!codexBaselineSourceIntact(before, source.stat(), rollout.stat(), size)) return undefined;
+      observeBaselines.delete(rollout.path);
+      observeBaselines.set(rollout.path, cached);
+      return { ...cached, context: cloneActiveRolloutContext(cached.context) };
+    }
     let startOffset = 0;
     let startRecordIndex = 0;
     let openTaskTurnId: string | undefined;
@@ -3951,7 +3972,14 @@ async function readObserveTailBaseline(rollout: CodexThreadRollout): Promise<Obs
     // Source fencing: see {@link codexBaselineSourceIntact} for why the PATH, not the descriptor,
     // is the thing whose identity has to be checked.
     if (!codexBaselineSourceIntact(before, source.stat(), rollout.stat(), size)) return undefined;
-    return { size, lineIndex, context: folder.finish(), scanned: true, ...(openTaskTurnId ? { openTaskTurnId } : {}) };
+    onScan?.(size - startOffset);
+    const baseline = { size, lineIndex, context: folder.finish(), scanned: true, ...(openTaskTurnId ? { openTaskTurnId } : {}) };
+    if (revision && scan.endedAtRecordBoundary && source.baselineRevision(source.stat()) === revision) {
+      observeBaselines.delete(rollout.path);
+      observeBaselines.set(rollout.path, { ...baseline, revision, context: cloneActiveRolloutContext(baseline.context) });
+      if (observeBaselines.size > OBSERVE_BASELINE_LIMIT) observeBaselines.delete(observeBaselines.keys().next().value!);
+    }
+    return baseline;
   } catch {
     return undefined;
   } finally {
@@ -4024,6 +4052,7 @@ function codexObserveNoteDeferredTail(): void {
  * dedupe in the app (no double-render across the attach window).
  */
 class CodexObserveConnection implements SessionConnection {
+  readonly historyUsesNativeOffsets = true;
   private readonly handlers = new Set<AgentMessageHandler>();
   private watcher?: FSWatcher;
   private offset = 0; // bytes of the joined history consumed by the live tail
@@ -4122,11 +4151,11 @@ class CodexObserveConnection implements SessionConnection {
    * observe connection was being opened. `subscribe` starts the tail lazily, and the adapter awaits
    * this before handing the connection out, so no line can be read before the boundary is known.
    */
-  async start(): Promise<void> {
+  async start(onScan?: (bytes: number) => void): Promise<void> {
     // Start the live tail from the CURRENT end of file so we only emit NEW lines. getHistory()
     // replays everything up to here; overlap (if the file grew between) dedupes via line-index keys.
     // The base index MUST match getHistory's segment indexing (splitRolloutLines) so the keys align.
-    const baseline = await readObserveTailBaseline(this.rollout);
+    const baseline = await readObserveTailBaseline(this.rollout, onScan);
     if (baseline) {
       this.offset = baseline.size;
       this.lineIndex = baseline.lineIndex;
@@ -4868,6 +4897,7 @@ let codexWaitingEpochCounter = 0;
  * adapter shape, but the event mapper is Codex-v2-specific.
  */
 class CodexResumeConnection implements SessionConnection {
+  readonly historyUsesNativeOffsets = true;
   private readonly handlers = new Set<AgentMessageHandler>();
   /** The thread's delivery capability, active for this connection while it is open. */
   private outbox?: CodexSessionOutboxCapability;
@@ -6514,7 +6544,7 @@ class CodexResumeConnection implements SessionConnection {
           // Codex 0.171+ stamps the item with `startedAtMs`, the instant its rollout record carries.
           sentAt: timestampToMs(item.createdAt ?? item.created_at ?? item.timestamp ?? item.startedAt ?? item.started_at ?? item.startedAtMs),
           ...(clientKey ? { clientKey } : {}),
-        }, item.clientId, this.threadId);
+        }, codexQueuedSender(item.clientId, this.threadId));
         this.emit(row);
         recheckQueuedMessage([row], item.clientId, this.threadId, (message) => this.emit(message));
       }
@@ -8206,6 +8236,7 @@ export function mapLine(
   runtime = new CodexRuntimeTracker(),
   next?: any,
   published?: CodexPublishedIdentities,
+  senderFor: (clientId: unknown, receiver: unknown) => string | undefined = codexQueuedSender,
 ): AgentMessage[] {
   const p = ln?.payload;
   if (!p) return [];
@@ -8295,7 +8326,7 @@ export function mapLine(
           turnId,
           sentAt: ts ?? timestampToMs(p.started_at_ms),
           ...(imageCount ? { imageCount } : {}),
-        }, item.client_id, p.thread_id), ...runtime.asyncQuestionResolutions(text, userKey)];
+        }, senderFor(item.client_id, p.thread_id)), ...runtime.asyncQuestionResolutions(text, userKey)];
       }
       case 'agent_message': {
         if (!p.message) return [];
@@ -8815,8 +8846,7 @@ function codexThreadDelivery(item: any, turnId: string): AgentMessage | undefine
  * log does (see {@link codexQueuedSender}). Without that proof the row stays the user's: they can run
  * `codex queue` themselves. The key and the turn's bookkeeping are the same either way.
  */
-function codexUserRow(row: UserMessageRow, clientId: unknown, receiver: unknown): AgentMessage {
-  const sender = codexQueuedSender(clientId, receiver);
+function codexUserRow(row: UserMessageRow, sender: string | undefined): AgentMessage {
   if (!sender) return row;
   const from = codexThreadName(sender);
   const payload: PeerMessagePayload = {
@@ -10035,6 +10065,15 @@ class CodexRolloutSource {
     return joinedRolloutStat(fstatSync(written.fd), written.start);
   }
 
+  /** A rewind keeps prefixes of other files. Any change to their identity,
+   * retained length or timestamps must invalidate the folded turn state too. */
+  baselineRevision(written: CodexRolloutStat): string {
+    return JSON.stringify([written, ...this.parts.slice(0, -1).map(({ fd, length }) => {
+      const st = fstatSync(fd);
+      return [length, st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs];
+    })]);
+  }
+
   /** `readSync` over the joined text: fewer than `length` bytes only at its end. */
   read(buffer: Buffer, offset: number, length: number, position: number): number {
     let done = 0;
@@ -10154,20 +10193,29 @@ const codexQueuedSenders = new Map<string, string | null>();
  * names the receiver and an id made within milliseconds of that one (measured on 0.180.0: 29 of 30
  * messages had exactly one such log, 0 to 6 ms apart; the last had none).
  */
-function codexQueuedSender(clientId: unknown, receiver: unknown): string | undefined {
+function codexQueuedSender(
+  clientId: unknown,
+  receiver: unknown,
+  listingAtStart = codexRolloutSpans,
+): string | undefined {
   const queuedAt = uuidV7Ms(clientId);
   // Without a known home there is no log to read, which proves nothing about the message.
   if (queuedAt === undefined || !receiver || codexThreadNames.size === 0) return undefined;
   const known = codexQueuedSenders.get(String(clientId));
   if (known !== undefined) return known ?? undefined;
+  // Reuse one search window across all candidate files. Only a matching
+  // window needs decoding, which avoids copying megabytes of unrelated text.
+  const buffer = Buffer.allocUnsafe(2 * 1024 * 1024);
   const search = (): Set<string> => new Set(codexRolloutsWrittenAcross(queuedAt)
-    .filter((file) => logsQueuedMessage(file.path, String(receiver), queuedAt))
+    .filter((file) => logsQueuedMessage(file.path, String(receiver), queuedAt, buffer))
     .map((file) => file.threadId));
   const listing = codexRolloutSpans;
   let senders = search();
-  // A listing made earlier can lack the log: its home may have been read only since. A miss counts
-  // only against a new one.
-  if (senders.size === 0 && codexRolloutSpans === listing) {
+  // A miss needs a listing made during this read. For settled messages
+  // one fresh listing covers an entire capture. Live deliveries and logs
+  // that could still arrive continue to probe independently.
+  const needsRefresh = listing === listingAtStart || Date.now() - queuedAt <= CODEX_QUEUE_LOG_MS;
+  if (senders.size === 0 && codexRolloutSpans === listing && needsRefresh) {
     codexRolloutSpans = { at: 0, files: [] };
     senders = search();
   }
@@ -10212,14 +10260,14 @@ function codexRolloutsWrittenAcross(time: number): CodexRolloutSpan[] {
 }
 
 /** Whether a rollout records `codex queue` queueing a message for [receiver] at [queuedAt]. */
-function logsQueuedMessage(path: string, receiver: string, queuedAt: number): boolean {
+function logsQueuedMessage(path: string, receiver: string, queuedAt: number, buffer: Buffer): boolean {
   let fd: number | undefined;
   try {
     fd = openRegularFileSync(path);
     const from = rolloutOffsetBefore(fd, queuedAt - 1000);
-    const text = readFdBytes(fd, from, 2 * 1024 * 1024).toString('utf8');
-    if (!text.includes(`for thread ${receiver}`)) return false;
-    return text.split('\n').some((raw) => {
+    const bytes = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, from));
+    if (!bytes.includes(`for thread ${receiver}`)) return false;
+    return bytes.toString('utf8').split('\n').some((raw) => {
       if (!raw.includes(`for thread ${receiver}`)) return false;
       const record = parseLineOrNull(raw);
       const item = record?.type === 'event_msg' && record.payload?.type === 'item_completed' ? record.payload.item : undefined;
@@ -10351,6 +10399,7 @@ async function readSessionIndexTitles(home: string, signal?: AbortSignal): Promi
   const index = join(home, 'session_index.jsonl');
   const result = await codexIndexTitles.readResult(index, signal);
   const names = new Map(result.facts.names);
+  if (!codexThreadNames.has(home)) codexRolloutSpans = { at: 0, files: [] };
   codexThreadNames.set(home, names);
   return Object.assign(names, { complete: result.complete || !existsSync(index) });
 }
@@ -12498,6 +12547,8 @@ export async function captureFileHistoryInto(
     let tailOpenTaskTurnId = resume?.openTaskTurnId;
     let pending: { record: any; index: number } | undefined;
     let refused = false;
+    const listingAtStart = codexRolloutSpans;
+    const senderFor = (id: unknown, receiver: unknown) => codexQueuedSender(id, receiver, listingAtStart);
     const emit = (record: any, at: number, next: any): boolean => {
       const typeOrdinals = new Map<AgentMessage['type'], number>();
       for (const message of mapLine(
@@ -12507,6 +12558,7 @@ export async function captureFileHistoryInto(
         runtime,
         next,
         published,
+        senderFor,
       )) {
         const typeOrdinal = typeOrdinals.get(message.type) ?? 0;
         typeOrdinals.set(message.type, typeOrdinal + 1);
