@@ -11,6 +11,7 @@ import 'package:cosyncing_client/src/features/sessions/list/new_session_controll
 import 'package:cosyncing_client/src/features/sessions/list/quick_return.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_repository.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_pin_store.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_pins_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_visibility_metadata.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/roster_snapshot_store.dart';
