@@ -245,8 +245,8 @@ nav>.search {margin:10px 0 4px;flex:none}
   max-width:calc(100vw - 8px);padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--shadow)}
 .tab-menu button {position:relative;gap:10px;padding:7px 9px}
 .tab-menu button:not(:has(svg,img)) {padding-left:35px}
-.tab-menu .group {margin-top:9px}
-.tab-menu .group:before {content:"";position:absolute;inset:-5px 9px auto;border-top:1px solid var(--line)}
+.tab-menu .divided {margin-top:9px}
+.tab-menu .divided:before {content:"";position:absolute;inset:-5px 9px auto;border-top:1px solid var(--line)}
 .tab-menu svg {width:16px;color:var(--muted)}
 .tab-menu kbd,.tab-menu small {margin-left:auto;font-size:.8rem;color:var(--faint)}
 .tab-menu small {white-space:normal;max-width:150px}

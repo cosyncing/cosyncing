@@ -1183,7 +1183,7 @@ function TabMenu({ menu, actions, close }: { menu: { x: number; y: number }; act
     else return;
     e.preventDefault();
     e.stopPropagation();
-  }}>{actions.map((action, i) => <button key={i} className={i && action.group ? 'group' : undefined} role="menuitem" aria-label={t(action.label)} disabled={!!action.disabled}
+  }}>{actions.map((action, i) => <button key={i} className={i && action.group ? 'divided' : undefined} role="menuitem" aria-label={t(action.label)} disabled={!!action.disabled}
     title={action.disabled && t(action.disabled)} onClick={() => { close(); action.run(); }}>
     {action.icon}<span>{t(action.label)}</span>{action.disabled ? <small>{t(action.disabled)}</small> : action.hint && <kbd>{action.hint}</kbd>}
   </button>)}</div>;
