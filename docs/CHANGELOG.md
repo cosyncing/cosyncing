@@ -13,6 +13,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- The desktop and browser previews show when OpenCode is retrying and
+  how long `/compact` has been summarizing your conversation.
 - Open up to four conversations side by side in the desktop and browser
   previews. Drag a session or tab to the edge of a pane, or right-click it. On
   desktop, move tabs between windows with their drafts and attachments, and

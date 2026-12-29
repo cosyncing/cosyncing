@@ -924,16 +924,31 @@ test('walk the desktop workspace from overview to settings with a draft open', a
     active_ms: 9_600_000, active_ms_sum: 10_000_000,
     by_tool: { codex: { tool_label: 'Codex', session_count: 2, active_ms: 10_000_000 } },
   }) });
+  const sessionID = 'ses_release';
+  const finish = Promise.withResolvers<void>();
+  const serve = new FakeOpenCodeServe({ record() {}, async intercept(request, next) {
+    if (new URL(request.url).pathname.endsWith('/summarize')) {
+      serve.setBusy(sessionID, true);
+      await finish.promise;
+      const response = await next(request);
+      serve.setBusy(sessionID, false);
+      return response;
+    }
+    return next(request);
+  } });
+  serve.start();
   const broker = await startBroker({ name: 'workspace-tour', token: true,
-    env: { COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_TOKDASH_URL: usage.url },
+    env: { COSYNCING_FS_REMOTE_ENABLED: '1', COSYNCING_TOKDASH_URL: usage.url, OPENCODE_URL: serve.url },
     setup: async paths => {
+      serve.seed({ id: sessionID, directory: paths.root, title: 'Review release notes', turns: 2,
+        model: { providerID: 'test-provider', modelID: 'model-a' } });
       const now = new Date().toISOString();
       for (const title of ['Compare query latency', 'Fix file watcher on Windows', 'Add a backfill for renamed documents']) {
         writeRollout(paths.home, { day: now.slice(0, 10), rows: [codexUser(title, now)] });
       }
       seedBackgroundWork(paths);
     },
-  }).catch(async error => { await usage.stop(); throw error; });
+  }).catch(async error => { serve.stop(); await usage.stop(); throw error; });
   try {
     const api = broker.client();
     const scan = { command: 'cd atlas && rg -n rebuildIndex src', description: 'Find the index entry points' };
@@ -1063,12 +1078,51 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.reload();
       await strip.getByText('3 running').waitFor();
       expect(await strip.innerText()).not.toContain('failed');
+      const draft = page.getByLabel('Message', { exact: true });
+      const transcript = page.locator('.transcript');
+      await rail.getByText('Review release notes').click();
+      await transcript.getByText('seeded answer 2').waitFor();
+      serve.setBusy(sessionID, true);
+      const message = 'The provider is busy. Please try again later.';
+      const retrying = (attempt: number) => serve.publish({ type: 'session.status',
+        properties: { sessionID, status: { type: 'retry', message, attempt } } });
+      retrying(2);
+      const retry = band.getByText('OpenCode is retrying.');
+      await retry.waitFor();
+      await band.getByTitle(message + ' (retry #2)').waitFor();
+      await capture('provider-retry');
+      serve.setBusy(sessionID, true);
+      await retry.waitFor({ state: 'hidden' });
+      retrying(3);
+      await band.getByTitle(message + ' (retry #3)').waitFor();
+      await title('Stop').click();
+      await retry.waitFor({ state: 'hidden' });
+      serve.setBusy(sessionID, false);
+      await title('Stop').waitFor({ state: 'hidden' });
+      await draft.fill('/compact');
+      await page.locator('.slash').getByText(/\/compact/).waitFor();
+      await title('Send prompt').click();
+      const summary = band.getByText('Summarizing the conversation to reduce context use…');
+      await summary.waitFor();
+      await title('Stop').waitFor();
+      await band.getByRole('timer').filter({ hasText: /[1-9]\d*s/ }).waitFor();
+      await capture('compact-progress');
+      await rail.getByText('Add CSV import').click();
+      await strip.getByText('3 running').waitFor();
+      await rail.getByText('Review release notes').click();
+      await summary.waitFor();
+      expect(await band.getByRole('timer').innerText()).not.toBe('0s');
+      finish.resolve();
+      await transcript.getByText('summary of the earlier conversation').waitFor();
+      await transcript.getByText('Compaction complete').waitFor();
+      await summary.waitFor({ state: 'hidden' });
+      await page.reload();
+      await transcript.getByText('summary of the earlier conversation').waitFor();
+      expect(await band.isVisible()).toBe(false);
       await palette(page, 'All servers');
       await page.locator('.server-results').getByText(pi.title).waitFor();
       await capture('all-servers');
       await page.locator('.server-results').getByText(pi.title).click();
-      const draft = page.getByLabel('Message', { exact: true });
-      const transcript = page.locator('.transcript');
       await transcript.getByText(/Where does the search/).waitFor();
       await draft.fill('Check the watcher next.');
       const group = transcript.locator('.tool-group');
@@ -1295,5 +1349,5 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await transcript.getByText('Where does the search index get rebuilt?').waitFor();
       } finally { await Promise.all([second.stop(), remote.stop()]); }
     });
-  } finally { await Promise.all([broker.stop(), usage.stop()]); }
+  } finally { finish.resolve(); serve.stop(); await Promise.all([broker.stop(), usage.stop()]); }
 });

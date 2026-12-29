@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Bot, Check, ChevronDown, Circle, CircleCheck, CircleDashed, CircleX, ListChecks, Target, Terminal, Workflow, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, Circle, CircleCheck, CircleDashed, CircleX, FoldVertical, ListChecks, RefreshCw, Target, Terminal, Workflow, X } from 'lucide-react';
 import type { PlanAction } from '@cosyncing/protocol';
 import { type Activity, type Conversation, type Goal, type LiveItem, type Phase, type Snapshot, type TaskList,
   errorText, finished, liveItems, sessionKey } from '@cosyncing/client-core';
 import { load, save } from './common';
 import { clock, compactCount } from './counts';
-import { formatMessage, t } from './i18n';
+import { formatMessage, t, tr } from './i18n';
 import { cleanText } from './tool-output';
 
 const phaseLabel: Record<Phase, string> = {
@@ -150,6 +150,22 @@ function TaskCard({ item, list, conversation, writable, dismiss }: {
   </section>;
 }
 
+function TurnNotices({ compact, retryDetail }: Snapshot['live']) {
+  const elapsed = useElapsed(!!compact, compact?.startedAt);
+  const summary = tr('compactionProgress');
+  // Keep the live regions mounted and the ticking clock outside them.
+  return <>
+    <div className="live-row turn-notice">
+      <div role="status">{compact && <><FoldVertical/><span className="truncate" title={summary}>{summary}</span></>}</div>
+      {compact && <small role="timer">{elapsed}</small>}
+    </div>
+    <div className="live-row turn-notice">
+      <div role="status">{retryDetail && <><RefreshCw/><span className="truncate">{tr('sessionOpenCodeRetrying')}</span>
+        <small className="truncate spacer" title={retryDetail}>{retryDetail}</small></>}</div>
+    </div>
+  </>;
+}
+
 const dismissalLimit = 256;
 // Work that is happening now stays above the conversation, however far the
 // reader scrolls. One strip stands for all of it and opens into the cards.
@@ -163,7 +179,6 @@ export function LiveBand({ account, state, conversation }: { account: string; st
   useEffect(() => { if (asking) toggle(true); }, [asking]);
   const [outcomes, unfold] = useState<boolean>();
   const front = items[0];
-  if (!front) return null;
   const live = items.filter(item => !finished(item));
   const ended = items.filter(finished);
   const unfolded = outcomes ?? !live.length;
@@ -182,10 +197,11 @@ export function LiveBand({ account, state, conversation }: { account: string; st
         writable={writable} command={goal} dismiss={close}/> :
         <TaskCard key={item.id} item={item} list={item.value} conversation={conversation} writable={writable} dismiss={close}/>;
   };
-  const kind = front.kind === 'goal' ? 'Goal' : front.kind === 'tasks' ? front.value.semantic ? 'Plan' : 'Tasks' :
+  const kind = !front ? '' : front.kind === 'goal' ? 'Goal' : front.kind === 'tasks' ? front.value.semantic ? 'Plan' : 'Tasks' :
     front.value.kind === 'subagent' ? 'Activity' : activityLabel[front.value.kind] ?? 'Activity';
-  return <section className="live-band" aria-label={t('Activity')}>
-    <div className="live-strip">
+  return <section className="live-band" aria-label={front ? t('Activity') : undefined}>
+    <TurnNotices {...state.live}/>
+    {front && <div className="live-strip">
       <button aria-expanded={open} onClick={() => toggle(!open)}>{mark(front)}<strong>{t(kind)}</strong>
         {items.length > 1 ? counted.map(([phase, label]) => {
           const count = items.filter(item => item.phase === phase).length;
@@ -195,8 +211,8 @@ export function LiveBand({ account, state, conversation }: { account: string; st
         <small className="truncate spacer">{front.title && cleanText(front.title)}</small><ChevronDown className="turn"/></button>
       {front.phase !== 'needs-input' && <button className="dismiss" title={t('Dismiss')} aria-label={t('Dismiss')}
         onClick={() => dismiss([front])}><X/></button>}
-    </div>
-    {open && <div className="live-cards">
+    </div>}
+    {front && open && <div className="live-cards">
       {live.map(card)}
       {items.length === 1 ? ended.map(card) : !!ended.length && <>
         <div className="live-ended"><button aria-expanded={unfolded} onClick={() => unfold(!unfolded)}>
