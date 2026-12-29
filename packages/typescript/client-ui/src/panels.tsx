@@ -1,9 +1,9 @@
 import { Code } from './code';
 import { formatMessage, t, tr } from './i18n';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Copy, GitFork, Undo2, Redo2, ChevronRight, Download, X } from 'lucide-react';
-import Markdown from 'react-markdown';
-import gfm from 'remark-gfm';
+import Markdown, { defaultUrlTransform } from 'react-markdown';
+import { useMarkdown } from './markdown';
 import type { Client } from '@cosyncing/broker-client';
 import type { AgentMessage, DiffBodyRef, FileChange, SessionInfo } from '@cosyncing/protocol';
 import { type Conversation, type Row, type Snapshot, errorText } from '@cosyncing/client-core';
@@ -77,16 +77,25 @@ export function SessionActions({ client, session, conversation, opened, disabled
 }
 const numberOfMiB = (bytes: number) => (bytes / 1048576).toFixed(1);
 
-export function RichText({ source }: { source: string }) {
-  return <Markdown remarkPlugins={[gfm]} components={{
+type Rich = { source: string; pictures?: Record<string, string> };
+export function RichText(props: Rich) {
+  // Show the formula's source until its renderer has loaded.
+  return <Suspense fallback={<Rendered {...props} plain/>}><Rendered {...props}/></Suspense>;
+}
+function Rendered({ source, pictures, plain }: Rich & { plain?: boolean }) {
+  return <Markdown {...useMarkdown(source, plain)} urlTransform={(url, key) => pictures && key === 'src' ? url : defaultUrlTransform(url)} components={{
     code: ({ className, children }) => {
       const language = /language-(\S+)/.exec(className ?? '')?.[1];
       return language && typeof children === 'string' ? <Code text={children} language={language}/> : <code>{children}</code>;
     },
-    img: ({ alt }) => <span>{alt}</span>,
+    img: ({ src, alt }) => {
+      if (!pictures || typeof src !== 'string') return <span>{alt}</span>;
+      const url = /^data:image\/(?:png|gif|webp|jpeg|svg\+xml)[;,]/i.test(src) ? src : Object.hasOwn(pictures, src) && pictures[src];
+      return url ? <img src={url} alt={alt}/> : <span>{alt}</span>;
+    },
     a: ({ href, children }) => href && /^https?:\/\//i.test(href) ?
       <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
-  }}>{source}</Markdown>;
+  }}/>;
 }
 export type Attachment = Extract<AgentMessage, { type: 'file-artifact' }>;
 export function changedFiles(rows: Row[]) {

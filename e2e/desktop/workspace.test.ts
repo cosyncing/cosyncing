@@ -8,6 +8,7 @@ import { REPO_ROOT, eventually, startBroker, type Broker } from '../harness/inde
 import { FakeOpenCodeServe } from '../adapters/kits/fakes/opencode-serve.ts';
 import { codexUser, writeRollout } from '../harness/fakes/codex-rollout.ts';
 import { installFakeClaudeCli, promptTexts, type FakeClaudeCli } from '../harness/fakes/claude-cli.ts';
+import { readFiles, writeReaderFiles } from '../harness/file-reader.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 import { activeTimeFixture, insightsFixture } from '../../packages/typescript/broker/test/fixtures/tokdash-report-fixtures.ts';
 import { quotaBucket, quotaProvider, quotaState, startFakeTokdash } from '../harness/fakes/tokdash.ts';
@@ -1034,13 +1035,14 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         { t: 'tool-call', callId: 'check', name: 'bash', args: check },
         { t: 'tool-result', callId: 'check', name: 'bash', args: check, isError: true, details: { exitCode: 1 },
           result: 'No matching test files found for watcher.test.ts' },
-        { t: 'final', key: 'answer', text: 'The index is rebuilt in **two places**.\n\n- On startup, the app reads the saved index.\n- When a document changes, only its own entry is updated.\n\nThe next step is to check the watcher in `src/index.ts`.' },
+        { t: 'final', key: 'answer', text: 'The index is rebuilt in **two places**.\n\n- On startup, the app reads the saved index.\n- When a document changes, only its own entry is updated.\n\nThe next step is to check the watcher in `src/index.ts`. A full scan costs $n^2$ comparisons.' },
         { t: 'run', key: 'review', turnId: 'review', status: 'done', assistantMessageKey: 'answer', totalRuntimeMs: 13200,
           tokens: { input: 126450, output: 12848, cacheRead: 1200000, cacheWrite: 875, cost: 0.0512 } },
         { t: 'runtime-totals', value: { turnCount: 1, agentRuntimeMs: 12000, totalRuntimeMs: 13200 } },
         { t: 'context-usage', value: { tokens: 160000, contextWindow: 200000 } },
       ],
     });
+    writeReaderFiles(pi.cwd);
     writeFileSync(join(pi.cwd, 'README.md'), '# Atlas\n\nSearch index notes');
     mkdirSync(join(pi.cwd, 'src'));
     writeFileSync(join(pi.cwd, 'src/index.ts'), Array.from({ length: 80 }, (_, i) =>
@@ -1209,6 +1211,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await failed.innerText()).toContain('Check the file watcher');
       expect(await transcript.locator('.tool-output').count()).toBe(0);
       expect(await transcript.locator('.run-summary data').textContent()).toBe('12.8k');
+      await transcript.locator('.katex-html').getByText('2', { exact: true }).waitFor();
       await capture('conversation');
       await rail.getByText(running.title, { exact: true }).click({ modifiers: ['ControlOrMeta'] });
       await page.locator('.pane.focus .toolbar').getByText(running.title).waitFor();
@@ -1300,6 +1303,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
           await button('File tree').click();
           await page.getByRole('treeitem', { name: 'index.ts' }).waitFor();
           await capture('expanded-reader');
+          await readFiles(page);
+          await page.getByRole('treeitem', { name: 'README.md' }).click();
+          await page.getByRole('heading', { name: 'Atlas' }).waitFor();
           await page.keyboard.press('Escape');
           await button('Expand reader').waitFor();
           await button('File tree').click();

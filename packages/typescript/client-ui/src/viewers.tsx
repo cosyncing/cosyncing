@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, Download, ExternalLink, FileArchive, List, Minus, Plus } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import { fileBlob, mediaType, type ReaderFile, type Position, type Transform } from './file-data';
@@ -10,8 +10,14 @@ import { Patch } from './diff';
 import { Source } from './source';
 import type { FileLocation } from './files';
 
-function HtmlPreview({ data }: { data: string }) {
+const Table = lazy(() => import('./table'));
+const Json = lazy(() => import('./json'));
+const Notebook = lazy(() => import('./notebook'));
+const Pdf = lazy(() => import('./pdf'));
+
+export function HtmlPreview({ data, inert }: { data: string; inert?: boolean }) {
   const [visible, set] = useState(!document.hidden);
+  const [height, resize] = useState<number>();
   const sent = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => {
     if (sent.current) {
@@ -24,11 +30,19 @@ function HtmlPreview({ data }: { data: string }) {
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
-  return visible ? <iframe title={t('HTML preview')} sandbox="allow-scripts" src="./preview.html"
+  useEffect(() => {
+    if (!inert) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.source === sent.current?.contentWindow && typeof e.data?.height === 'number') resize(Math.min(600, Math.max(24, e.data.height)));
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [inert]);
+  return visible ? <iframe style={{ height }} title={t('HTML preview')} sandbox="allow-scripts" src="./preview.html"
     referrerPolicy="no-referrer" onLoad={event => {
       if (sent.current !== event.currentTarget) {
         sent.current = event.currentTarget;
-        event.currentTarget.contentWindow?.postMessage({ documentText: data }, '*');
+        event.currentTarget.contentWindow?.postMessage({ documentText: data, static: inert }, '*');
       }
     }}/> : null;
 }
@@ -125,9 +139,20 @@ export function Reader({ file, cwd, position, location, find, client, target, op
     if (location?.line) change('Source');
     else if (location) change('Preview');
   }, [location]);
-  useLayoutEffect(() => { if (find) change('Source'); }, [find]);
   function viewer(): Viewer {
     if (!truncated && !file.downloadOnly) {
+      if (/\.pdf$/i.test(path)) return {
+        views: ['Preview'], render: () => <Pdf file={file} position={position} find={find}/>,
+      };
+      if (text && /\.(csv|tsv)$/i.test(path)) return {
+        views: ['Table', 'Source'], render: () => <Table file={file} position={position} find={find}/>,
+      };
+      if (text && /\.(jsonl?|ndjson)$/i.test(path)) return {
+        views: ['Tree', 'Source'], render: () => <Json text={data} path={path} position={position} quote={quote} find={find}/>,
+      };
+      if (text && /\.ipynb$/i.test(path)) return {
+        views: ['Preview', 'Source'], render: () => <Notebook text={data} position={position}/>,
+      };
       if (mediaType(file)) return {
         views: ['Preview'], render: () => <Media file={file} position={position}/>,
       };
@@ -152,6 +177,9 @@ export function Reader({ file, cwd, position, location, find, client, target, op
   }
   const { views, render } = viewer();
   const view = choice && views.includes(choice) ? choice : views[0];
+  useLayoutEffect(() => {
+    if (find && view !== 'Table' && views.includes('Source')) change('Source');
+  }, [find]);
   const parts = localPath(path, cwd).split('/');
   const name = parts.pop()!;
   const root = cwd?.split(/[\\/]/).filter(Boolean).pop() || t('Workspace');
@@ -172,6 +200,7 @@ export function Reader({ file, cwd, position, location, find, client, target, op
     </div>
     {truncated && <small>{view === 'Source' ? formatMessage('Showing the first {size}.', { size: bytes(file.limit ?? new Blob([data]).size) }) :
       t('Preview shortened. Download the original for the full file.')}</small>}
-    {view === 'Source' ? <Source text={data} path={path} location={location} find={find} position={position} quote={quote}/> : render()}
+    {view === 'Source' ? <Source text={data} path={path} location={location} find={find} position={position} quote={quote}/> :
+      <Suspense fallback={null}>{render()}</Suspense>}
   </>;
 }

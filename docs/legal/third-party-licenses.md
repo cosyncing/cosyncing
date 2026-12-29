@@ -40,6 +40,18 @@ If copied or adapted third-party material is added later, its source, version,
 license, modification status, and required notice must be recorded here before
 merge.
 
+## Desktop and browser file readers
+
+Both builds include `reader-licenses.txt` with the notices for these packages
+and the PDF fonts, character maps and image decoders.
+
+| Package | Version | License | Bundled resources |
+| --- | --- | --- | --- |
+| pdfjs-dist | 6.5.438 | Apache-2.0 | Worker, standard fonts, character maps, JavaScript JBIG2 and OpenJPEG decoders |
+| katex | 0.16.47 | MIT | Stylesheet with WOFF2 sources only and the WOFF2 fonts |
+| remark-math | 6.0.0 | MIT | Markdown math parser |
+| rehype-katex | 7.0.1 | MIT | Formula renderer |
+
 ## Copied or adapted material
 
 | Path | Source | Version | License | Modified |

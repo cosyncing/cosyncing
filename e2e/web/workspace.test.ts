@@ -7,6 +7,7 @@ import { openCodeRows, startFakeOpenCode } from '../harness/fakes/opencode-serve
 import { launchBrowser, newScenarioContext } from '../harness/browser.ts';
 import { startFakeTokdash } from '../harness/fakes/tokdash.ts';
 import { insightsFixture } from '../../packages/typescript/broker/test/fixtures/tokdash-report-fixtures.ts';
+import { readFiles, writeReaderFiles } from '../harness/file-reader.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 
 test('review a live change, chat, inspect an isolated document and return through local search', async () => {
@@ -41,10 +42,11 @@ test('review a live change, chat, inspect an isolated document and return throug
     await other.client.waitForSession(s => s.id === other.id && s.title === other.title);
     await pi.client.waitForSession(s => s.tool === 'codex');
     await pi.client.waitForSession(s => s.tool === 'opencode');
+    writeReaderFiles(pi.cwd);
     writeFileSync(join(pi.cwd, 'report.html'),
       '<button onclick="this.textContent=typeof window.workspace">Check preview</button>');
     writeFileSync(join(pi.cwd, 'notes.md'), [
-      '# Release', '## Changes', '[Milestones](milestones.txt#L2)', '## Charts',
+      '# Release', 'Prices of $5 and $10. Area is $x^2$.', '## Changes', '[Milestones](milestones.txt#L2)', '## Charts',
       '![Local chart](chart.svg)', '![External chart](https://example.invalid/plot.png)',
     ].join('\n\n'));
     writeFileSync(join(pi.cwd, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="56" height="30"/>' +
@@ -114,11 +116,17 @@ test('review a live change, chat, inspect an isolated document and return throug
         page.on('request', request => { if (request.url().includes('example.invalid')) external.push(request.url()); });
         await page.getByRole('treeitem', { name: 'notes.md' }).press('Enter');
         await page.getByLabel('Document outline').waitFor();
+        await page.getByText(/Prices of \$5 and \$10/).waitFor();
+        await page.locator('.katex-html').getByText('2', { exact: true }).waitFor();
         const chart = page.getByRole('img', { name: 'Local chart' });
         await chart.evaluate(node => (node as HTMLImageElement).decode());
         expect(await chart.getAttribute('src')).toStartWith('blob:');
         await page.getByText(/External chart.*example\.invalid/).waitFor();
         await page.getByTitle('Expand reader').click();
+        await page.getByTitle('File tree').click();
+        await readFiles(page);
+        await page.getByRole('treeitem', { name: 'notes.md' }).click();
+        await page.getByTitle('File tree').click();
         await page.getByRole('link', { name: 'Milestones' }).click();
         const selected = page.locator('.file-source [data-line="2"] code');
         await selected.filter({ hasText: 'Publish' }).waitFor();

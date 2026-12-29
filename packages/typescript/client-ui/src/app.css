@@ -893,7 +893,7 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 @container pane (max-width:740px) {
   .file-panel,.panel:has(>.panel-content>.changes) {width:100%}
 }
-.file-tree .search {position:sticky;top:0;z-index:1;min-height:32px;margin-bottom:8px;background:var(--hover)}
+.file-tree .search {position:sticky;top:0;z-index:1;min-height:32px;margin-bottom:8px;background:var(--hover);box-shadow:0 0 0 10px var(--nav)}
 .file-tree .search:focus-within,.outline-list:focus-within {outline:2px solid var(--working)}
 .file-tree .search input {font-size:inherit}
 .file-tree [role=treeitem] {display:flex;align-items:center;gap:7px;cursor:pointer;padding:3.5px 7px;border-radius:5px}
@@ -1003,3 +1003,67 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 .patch-line i[data-sign] {color:var(--ink)}
 .side-by-side>div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .side-by-side .patch-line {grid-template-columns:5ch 2ch minmax(0,1fr);width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Tables, tree and notebook */
+.source-tools.search input {flex:1;min-width:5em}
+.table-facts {display:flex;flex-wrap:wrap;gap:2px 16px;padding-left:6px;font-variant-numeric:tabular-nums}
+.data-grid,.json-tree,.pdf {flex:1;overflow:auto;overflow-anchor:none;min-height:0}
+.data-grid {font-size:.88rem;font-variant-numeric:tabular-nums}
+.data-grid>div {width:max-content;min-width:100%}
+.data-grid [role=rowgroup],.json-tree>div,.pdf>div {position:relative}
+.data-grid [role=row] {display:flex;position:absolute;min-width:100%;line-height:20px;border-bottom:1px solid var(--line)}
+.data-grid>div>[role=row] {position:sticky;top:0;z-index:2;background:var(--nav)}
+.data-grid [role=row]>span {flex:none;padding:5.5px 14px;white-space:pre;overflow:auto;scrollbar-width:thin}
+.data-grid [role=row]>span:first-child {position:sticky;left:0;z-index:1;color:var(--faint);text-align:right;background:var(--bg)}
+.data-grid [role=row]>[role=columnheader] {padding:0;background:var(--nav)}
+.data-grid [role=columnheader]:first-child {background:var(--nav)}
+.data-grid button {display:flex;width:100%;font:inherit;font-weight:600;gap:4px;padding:7px 14px;white-space:pre}
+.data-grid button svg {width:12px;height:12px}
+.data-grid .numeric {text-align:right;justify-content:flex-end}
+.data-grid [data-hit] {background:var(--active);outline:2px solid var(--working);outline-offset:-2px}
+.json-tree {padding:8px 0;font:13px/24px var(--mono)}
+.json-tree>div>div {position:absolute;display:flex;width:max-content;min-width:100%;white-space:pre;align-items:center;color:var(--muted)}
+.json-tree>div>div:hover {background:var(--nav)}
+.json-tree button {padding:0 4px;height:24px;font:inherit;gap:4px}
+.json-tree button:first-child {max-width:calc(100cqw - 48px)}
+.json-tree svg {width:12px;height:12px}
+.json-tree .syntax-name::after {content:':';color:var(--faint)}
+.json-tree button:first-child .truncate {color:var(--faint);margin-left:8px}
+.json-tree>div>div>span:first-child {padding-left:20px}
+.json-tree>div>div>span:last-child {position:sticky;right:8px;display:flex;opacity:0;background:var(--nav);margin-left:12px}
+.json-tree>div>div:is(:hover,:focus-within)>span:last-child {opacity:1}
+@media (hover:none) { .json-tree>div>div>span:last-child {opacity:1} }
+.notebook {flex:1;overflow:auto;padding:16px 18px 36px;font-size:.94rem}
+.notebook>div {max-width:840px;margin:auto}
+.notebook section {margin-bottom:12px}
+.notebook h1 {font-size:1.2em}
+.notebook section>:first-child {margin-top:0}
+.notebook-code {display:grid;grid-template-columns:36px minmax(0,1fr);gap:8px 6px}
+.notebook-code>:not(small) {grid-column:2}
+.notebook pre {margin:0;padding:9px 12px;font:13px/1.55 var(--mono)}
+.notebook pre:not(:first-of-type) {color:var(--muted)}
+.notebook pre.failed {color:var(--error)}
+.notebook img {max-width:100%;justify-self:start}
+.notebook iframe {height:60px}
+.katex-display {overflow:auto hidden;padding-block:3px}
+.katex svg {stroke-width:initial}
+
+/* The PDF text layer uses the same scale and origin as the page canvas. */
+.source-tools .page-number {flex:none;align-items:center;gap:5px;font-variant-numeric:tabular-nums}
+.source-tools .page-number input {appearance:textfield;background:none;padding-inline:0;text-align:right}
+.page-number input::-webkit-inner-spin-button {display:none}
+.pdf {background:var(--active);scrollbar-gutter:stable}
+.pdf>div {margin:auto}
+.pdf-page {position:absolute;left:16px;background:white;box-shadow:0 1px 6px #0003}
+.pdf-page a {position:absolute}
+.pdf-page a:hover {background:#2563eb20}
+.pdf-page canvas {display:block;width:100%}
+.pdf-page p {color:#111;padding:12px}
+.pdf-text {position:absolute;inset:0;transform-origin:0 0;overflow:clip;line-height:1;letter-spacing:normal;text-size-adjust:none;
+  --scale-round-x:1px;--scale-round-y:1px;--text-scale-factor:calc(var(--total-scale-factor) * var(--min-font-size))}
+.pdf-text[data-main-rotation="90"] {transform:rotate(90deg) translateY(-100%)}
+.pdf-text[data-main-rotation="180"] {transform:rotate(180deg) translate(-100%,-100%)}
+.pdf-text[data-main-rotation="270"] {transform:rotate(270deg) translateX(-100%)}
+.pdf-text :is(span,br) {color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0;user-select:text;
+  font-size:calc(var(--text-scale-factor) * var(--font-height));transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size)))}
+.pdf-text ::selection,.pdf-text mark {color:transparent;background:#2563eb40}

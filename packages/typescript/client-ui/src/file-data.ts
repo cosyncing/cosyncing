@@ -5,7 +5,12 @@ import { t } from './i18n';
 
 export type ReaderFile = BrowserFile & { size?: number; limit?: number; originalPath?: string; attachment?: Blob; whole?: Blob; downloadOnly?: boolean; summary?: string };
 export type Transform = { scale: number; x: number; y: number };
-export type Position = { view?: string; top?: number; left?: number; wrap?: boolean; document?: number; patch?: number; image?: Transform };
+export type Sort = { column: number; descending: boolean };
+export type Position = {
+  table?: { top: number; left: number; sort?: Sort };
+  json?: { top: number; depth: number; toggled: Set<number> }; notebook?: number; page?: number; pageOffset?: number; zoom?: number;
+  view?: string; top?: number; left?: number; wrap?: boolean; document?: number; patch?: number; image?: Transform;
+};
 
 // The server returns a generic MIME type for some media extensions.
 const media: Record<string, string> = {

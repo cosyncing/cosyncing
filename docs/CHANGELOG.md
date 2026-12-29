@@ -13,6 +13,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- On desktop and in the browser, sort and search CSV and TSV tables, explore
+  JSON, read notebooks and PDFs, and see formulas in Markdown and messages.
 - In the desktop and browser previews, open files in tabs beside the conversation
   or expand them to fill the pane. Search code, quote lines in a message, read
   Markdown with local pictures and review changes side by side.

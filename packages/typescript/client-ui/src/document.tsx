@@ -2,7 +2,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, typ
 import { Check, Copy, Link } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import Markdown from 'react-markdown';
-import gfm from 'remark-gfm';
+import { useMarkdown } from './markdown';
 import { Code } from './code';
 import { t } from './i18n';
 import type { FileLocation } from './files';
@@ -94,11 +94,16 @@ export const Document = memo(function Document({ path, text, client, target, ope
     return () => headings([]);
   }, [text]);
   useLayoutEffect(() => { if (hash) follow(hash); }, [hash]);
-  const content = useMemo(() => {
+  const frontMatter = useMemo(() => {
     const front = /^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
     const lines = front?.[1]?.split(/\r?\n/);
     const fields = lines?.map(row => /^([^:#\s][^:]*):\s*(.*)$/.exec(row));
     const table = front && fields?.some(Boolean);
+    return { lines, fields, table, body: table ? text.slice(front[0].length) : text };
+  }, [text]);
+  const markdown = useMarkdown(frontMatter.body);
+  const content = useMemo(() => {
+    const { lines, fields, table } = frontMatter;
     const heading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') => ({ children }: { children?: ReactNode }) =>
       <Tag>{children}<a className="heading-link" aria-label={t('Heading link')} href="#" onClick={e => {
         e.preventDefault();
@@ -107,7 +112,7 @@ export const Document = memo(function Document({ path, text, client, target, ope
     return <>
       {table && <div className="doc-table"><table className="front"><tbody>{fields!.map((field, i) =>
         <tr key={i}><th>{field?.[1]}</th><td>{field?.[2] ?? lines![i]}</td></tr>)}</tbody></table></div>}
-      <Markdown remarkPlugins={[gfm]} skipHtml urlTransform={url => url} components={{
+      <Markdown {...markdown} skipHtml urlTransform={url => url} components={{
         h1: heading('h1'), h2: heading('h2'), h3: heading('h3'), h4: heading('h4'), h5: heading('h5'), h6: heading('h6'),
         table: ({ children }) => <div className="doc-table"><table>{children}</table></div>,
         pre: Block,
@@ -133,7 +138,7 @@ export const Document = memo(function Document({ path, text, client, target, ope
             else opener.current(file ?? path, line ? { line: Number(line) } : { hash });
           }}>{children}</a>;
         },
-      }}>{table ? text.slice(front[0].length) : text}</Markdown>
+      }}/>
     </>;
   }, [text, path, read]);
   return <article ref={root} className="document" onScroll={e => { position.document = e.currentTarget.scrollTop; }}>

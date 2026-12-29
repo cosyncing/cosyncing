@@ -124,7 +124,7 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
         previewClick.current = false;
       }}
       onKeyDownCapture={e => {
-        if (e.key === 'Escape' && expanded) {
+        if (e.key === 'Escape' && expanded && !(e.target as Element).closest('.source-tools.search')) {
           e.stopPropagation(); e.preventDefault(); expand(false);
         }
       }}
@@ -137,7 +137,7 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
           else set({ side: undefined });
         } else if (e.key.toLowerCase() === 'f') {
           e.preventDefault();
-          if (tab && file?.encoding === 'utf8' && !mediaType(file) && !file.downloadOnly) {
+          if (tab && file && (file.encoding === 'utf8' || /\.pdf$/i.test(file.path) && !file.truncated) && !mediaType(file) && !file.downloadOnly) {
             if (panel.current!.clientWidth < 620) toggle(false);
             search(i => i + 1);
           } else {

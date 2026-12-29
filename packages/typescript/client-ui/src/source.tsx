@@ -1,11 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Quote, Search, WrapText, X } from 'lucide-react';
 import { Code, languageOf, multiline } from './code';
 import { t, tr } from './i18n';
 import type { Position } from './file-data';
 import type { FileLocation } from './files';
 
-function indexAt(starts: number[], offset: number) {
+export function indexAt(starts: ArrayLike<number>, offset: number) {
   let lo = 0, hi = starts.length;
   while (lo + 1 < hi) {
     const mid = (lo + hi) >>> 1;
@@ -34,18 +34,47 @@ function matches(text: string, query: string) {
   } };
 }
 
+export function FindTools({ children, find, query, change, count, hit, step, focus }: {
+  children: ReactNode; find: number; query: string; change(value: string): void;
+  count: number; hit: number; step(delta: number): void; focus(): void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [search, show] = useState(!!find);
+  useLayoutEffect(() => {
+    if (find) { show(true); input.current?.select(); }
+  }, [find]);
+  function close() { show(false); change(''); focus(); }
+  return <>
+    <div className="source-tools">
+      {children}
+      <button title={t('Find in file')} onClick={() => { show(true); input.current?.select(); }}><Search/></button>
+    </div>
+    {search && <div className="source-tools search">
+      <input autoFocus ref={input} aria-label={t('Find in file')} value={query} onChange={e => change(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === 'Enter') step(e.shiftKey ? -1 : 1);
+          else if (e.key === 'Escape') close();
+          else return;
+          e.preventDefault();
+        }}/>
+      <small role="status">{count ? hit + 1 : 0}/{count}</small>
+      <button title={t('Previous match')} disabled={!count} onClick={() => step(-1)}><ArrowUp/></button>
+      <button title={t('Next match')} disabled={!count} onClick={() => step(1)}><ArrowDown/></button>
+      <button title={t('Close')} onClick={close}><X/></button>
+    </div>}
+  </>;
+}
+
 const height = 21;
 export function Source({ text, path, location, position, find, quote }: {
   text: string; path: string; location?: FileLocation; position: Position; find: number; quote(text: string): void;
 }) {
   const view = useRef<HTMLPreElement>(null);
   const ruler = useRef<HTMLSpanElement>(null);
-  const input = useRef<HTMLInputElement>(null);
   const [wrap, toggle] = useState(!!position.wrap);
   const [dimensions, resize] = useState({ width: 0, height: 0, ch: 8 });
   const [offset, scroll] = useState({ top: position.top ?? 0, left: position.left ?? 0 });
   const [line, mark] = useState(location?.line);
-  const [search, show] = useState(!!find);
   const [query, setQuery] = useState('');
   const [hit, select] = useState(0);
   const [selection, selected] = useState<{ label: string; text: string }>();
@@ -109,9 +138,6 @@ export function Source({ text, path, location, position, find, quote }: {
     if (location?.line) go(Math.min(starts.length, location.line) - 1);
   }, [!!dimensions.width, location]);
   useLayoutEffect(() => {
-    if (find) { show(true); input.current?.select(); }
-  }, [find]);
-  useLayoutEffect(() => {
     if (match >= 0) {
       const n = indexAt(starts, match);
       go(n, match - starts[n]!);
@@ -146,7 +172,6 @@ export function Source({ text, path, location, position, find, quote }: {
       go(n, match - starts[n]!);
     } else if (results.count) select((hit + delta + results.count) % results.count);
   }
-  function close() { show(false); setQuery(''); view.current?.focus(); }
   const first = Math.max(0, Math.floor(offset.top / height) - 4);
   const last = Math.min(total, first + Math.ceil(dimensions.height / height) + 10);
   const visible = [];
@@ -168,7 +193,8 @@ export function Source({ text, path, location, position, find, quote }: {
     </div>);
   }
   return <>
-    <div className="source-tools">
+    <FindTools find={find} query={query} change={value => { select(0); setQuery(value); }} count={results.count}
+      hit={hit} step={step} focus={() => view.current?.focus()}>
       <form onSubmit={e => { e.preventDefault(); go(Number(new FormData(e.currentTarget).get('line')) - 1); view.current?.focus(); }}>
         <input type="number" required name="line" min={1} max={starts.length} aria-label={t('Go to line')} placeholder={t('Go to line')}/>
       </form>
@@ -177,21 +203,7 @@ export function Source({ text, path, location, position, find, quote }: {
         keep.current = rows ? indexAt(rows, top) : top;
         toggle(position.wrap = !wrap);
       }}><WrapText/></button>
-      <button title={t('Find in file')} onClick={() => { show(true); input.current?.select(); }}><Search/></button>
-    </div>
-    {search && <div className="source-tools search">
-      <input autoFocus ref={input} aria-label={t('Find in file')} value={query} onChange={e => { select(0); setQuery(e.target.value); }}
-        onKeyDown={e => {
-          if (e.key === 'Enter') step(e.shiftKey ? -1 : 1);
-          else if (e.key === 'Escape') close();
-          else return;
-          e.preventDefault();
-        }}/>
-      <small role="status">{results.count ? hit + 1 : 0}/{results.count}</small>
-      <button title={t('Previous match')} disabled={!results.count} onClick={() => step(-1)}><ArrowUp/></button>
-      <button title={t('Next match')} disabled={!results.count} onClick={() => step(1)}><ArrowDown/></button>
-      <button title={t('Close')} onClick={close}><X/></button>
-    </div>}
+    </FindTools>
     {selection && <button className="quote-lines" onMouseDown={e => e.preventDefault()} onClick={() => {
       window.getSelection()?.removeAllRanges();
       quote(selection.label + '\n' + selection.text);

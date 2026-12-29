@@ -71,13 +71,42 @@ for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {
 async function bundle(entry: string, dir: string, host = false) {
   const result = await Bun.build({
     entrypoints: [join(root, entry)], outdir: dir, target: host ? 'node' : 'browser',
-    format: host ? 'cjs' : 'iife', external: host ? ['electron', 'undici'] : [],
-    ...(host ? {} : { banner: '(() => {', footer: '})();' }),
-    naming: host ? '[name].cjs' : 'app.js', minify: !host,
+    format: host ? 'cjs' : 'esm', splitting: !host, external: host ? ['electron', 'undici'] : [],
+    naming: host ? '[name].cjs' : { entry: 'app.js', chunk: '[name]-[hash].js' }, minify: !host,
     define: { 'process.env.NODE_ENV': '"production"', WORKSPACE_CATALOGS: JSON.stringify(catalogs),
-      WORKSPACE_MARKS: JSON.stringify(marks), ...(host && { WORKSPACE_TRAY: JSON.stringify(tray) }) },
+      WORKSPACE_MARKS: JSON.stringify(marks), ...(host ? { WORKSPACE_TRAY: JSON.stringify(tray) } : { process: 'undefined' }) },
   });
   if (!result.success) throw new AggregateError(result.logs, entry);
+}
+
+const modules = join(ui, '../node_modules');
+const pdf = join(modules, 'pdfjs-dist');
+const katex = join(modules, 'katex/dist');
+
+async function readerAssets(dir: string) {
+  const worker = await Bun.build({ entrypoints: [join(ui, 'table-worker.ts')], target: 'browser', outdir: dir, minify: true });
+  if (!worker.success) throw new AggregateError(worker.logs);
+  await copyFile(join(pdf, 'build/pdf.worker.min.mjs'), join(dir, 'pdf-worker.js'));
+  for (const name of ['jbig2_nowasm_fallback.js', 'openjpeg_nowasm_fallback.js']) {
+    await copyFile(join(pdf, 'wasm', name), join(dir, name));
+  }
+  // Desktop blocks fetch, including file URLs. Import the data only when PDF.js asks for it.
+  for (const folder of ['standard_fonts', 'cmaps']) {
+    const files = (await readdir(join(pdf, folder))).filter(name => !name.startsWith('LICENSE')).sort();
+    const data = await Promise.all(files.map(async name => [name, (await readFile(join(pdf, folder, name))).toString('base64')]));
+    await writeFile(join(dir, folder + '.js'), 'export default ' + JSON.stringify(Object.fromEntries(data)));
+  }
+  const css = await readFile(join(katex, 'katex.min.css'), 'utf8');
+  await writeFile(join(dir, 'katex.css'), css.replace(/,url\(fonts[^}]+/g, ''));
+  await mkdir(join(dir, 'fonts'), { recursive: true });
+  for (const name of await readdir(join(katex, 'fonts'))) {
+    if (name.endsWith('.woff2')) await copyFile(join(katex, 'fonts', name), join(dir, 'fonts', name));
+  }
+  const notices = await Promise.all(['LICENSE', 'standard_fonts/LICENSE_FOXIT', 'standard_fonts/LICENSE_LIBERATION',
+    'cmaps/LICENSE', 'wasm/LICENSE_JBIG2', 'wasm/LICENSE_OPENJPEG', 'wasm/LICENSE_PDFJS_JBIG2', 'wasm/LICENSE_PDFJS_OPENJPEG',
+    '../katex/LICENSE'].map(async name => name + '\n' + await readFile(join(pdf, name), 'utf8')));
+  await writeFile(join(dir, 'reader-licenses.txt'), notices.join('\n') +
+    '\nremark-math and rehype-katex, MIT (same terms as KaTeX above), Copyright Junyoung Choi.\n');
 }
 
 // Only packaged resources load in the desktop renderer. Network requests
@@ -88,6 +117,7 @@ for (const [dir, entry] of [
 ] as const) {
   await mkdir(dir, { recursive: true });
   await bundle(entry, dir);
+  await readerAssets(dir);
   await copyFile(join(root, 'packages/typescript/client-ui/src/app.css'), join(dir, 'app.css'));
   for (const face of ['Regular', 'Semibold', 'Bold', 'Italic']) {
     await copyFile(join(root, 'apps/client/assets/fonts/Lato-' + face + '.ttf'), join(dir, 'Lato-' + face + '.ttf'));
@@ -97,21 +127,34 @@ for (const [dir, entry] of [
     await copyFile(join(root, 'apps/client/assets/brand/source', name), join(dir, name));
   }
   const connect = dir === web ? "'self' https: wss: http: ws:" : "'none'";
+  // Desktop loads this from a file URL. Modules and workers there need Electron's
+  // GrantFileProtocolExtraPrivileges fuse, which is on by default.
   await writeFile(join(dir, 'index.html'), `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src 'self'; connect-src ${connect}; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src 'self'; connect-src ${connect}; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>cosyncing</title><link rel="stylesheet" href="./app.css"></head>
-<body><div id="root">Starting workspace…</div><script defer src="./app.js"></script></body></html>`);
+<body><div id="root">Starting workspace…</div><script type="module" src="./app.js"></script></body></html>`);
   // Separate opaque, unprivileged wrapper. Document bytes only reach the
   // nested sandbox. Its policy precedes every byte of untrusted markup.
   await writeFile(join(dir, 'preview.html'), `<!doctype html>
 <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'none'; script-src 'unsafe-inline'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'">
-<style>html,body,iframe{border:0;width:100%;height:100%;margin:0;background:white}</style>
+<style>html,body,iframe{display:block;border:0;width:100%;height:100%;margin:0;background:white}</style>
 <iframe sandbox="allow-scripts" title="Document"></iframe>
 <script>addEventListener('message', e => {
   if (e.source !== parent || typeof e.data?.documentText !== 'string') return;
-  document.querySelector('iframe').srcdoc = e.data.documentText;
+  const frame = document.querySelector('iframe');
+  if (e.data.static) {
+    // Only the script that reports the height may run.
+    const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
+    addEventListener('message', e => {
+      if (e.source === frame.contentWindow && typeof e.data?.height === 'number') parent.postMessage({ height: e.data.height }, '*');
+    });
+    frame.srcdoc = \`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-\${nonce}'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'">
+<style>body{margin:8px;font:14px system-ui,sans-serif}table{border-collapse:collapse}th,td{padding:4px 10px}</style>
+<script nonce="\${nonce}">new ResizeObserver(() => { const root = document.documentElement;
+  parent.postMessage({ height: root.offsetHeight + (root.scrollWidth > innerWidth ? 16 : 0) }, '*'); }).observe(document.documentElement)<\\/script>\` + e.data.documentText;
+  } else frame.srcdoc = e.data.documentText;
 }, {once:true});</script>`);
 }
 await bundle('apps/desktop/src/main/main.ts', output, true);
