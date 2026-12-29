@@ -328,10 +328,9 @@ article:hover .row-actions,.row-actions:focus-within {opacity:1}
 .tool-output .bar button {margin-left:auto}
 .attachment {border:1px solid var(--border);max-width:100%;overflow:hidden}
 .start {display:block;text-align:center;padding-top:5px}
-.earlier,.tail {position:absolute;align-self:center;z-index:2;background:var(--bg)}
-.earlier {top:0;justify-content:center;font-size:.88rem;color:var(--muted)}
+.earlier {position:absolute;top:0;align-self:center;z-index:2;background:var(--bg);justify-content:center;font-size:.88rem;color:var(--muted)}
 .earlier button {color:var(--muted);font-size:.88rem}
-.tail {bottom:0;color:var(--muted);border-radius:20px;padding:3px 14px;font-size:.88rem}
+.tail {flex:none;align-self:center;color:var(--muted);border-radius:20px;padding:3px 14px;font-size:.88rem}
 .tail:hover:not(:disabled) {background:var(--hover)}
 .decision {border:1px solid var(--border);border-left:3px solid var(--amber);border-radius:8px;padding:14px 16px;margin:4px 0}
 .decision>small {color:var(--amber);font-weight:600}
