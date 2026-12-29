@@ -151,10 +151,9 @@ function Rhythm({ report, metric, hourly }: Activity & { hourly: boolean }) {
       tick: hourly ? i % 6 ? undefined : String(i).padStart(2, '0') : weekday(i) }))}/></section>;
 }
 
-function ReportView({ report, period, range, open, share }: ReportWindow & {
-  report: Report; open(date: string): void; share?: ReactNode;
+function ReportView({ report, period, range, metric, measure, open, share }: ReportWindow & {
+  report: Report; metric: Metric; measure(metric: Metric): void; open(date: string): void; share?: ReactNode;
 }) {
-  const [metric, measure] = useState<Metric>('tokens');
   if (!report.totals) return <p>{t('Totals unavailable for this period.')}</p>;
   const { activeTime, comparison } = report;
   const time = activeTime?.activeMsSum ?? activeTime?.activeMs;
@@ -196,6 +195,8 @@ export function Usage({ host, accounts, account, names }: { host: Host; accounts
   const [all, setAll] = useState(false);
   const [period, choose] = useState<Period>('week');
   const [back, step] = useState(0);
+  // Held here, so it survives the report being replaced for another period.
+  const [metric, measure] = useState<Metric>('tokens');
   const [sharing, share] = useState(false);
   const day = useRef<HTMLButtonElement>(null);
   const range = useMemo(() => windowOf(period, back), [period, back]);
@@ -228,7 +229,7 @@ export function Usage({ host, accounts, account, names }: { host: Host; accounts
     </div>
     <Resource name={id} key={id} query={() => query(range)}>{(result, retry) => <>
       {!!result.missing.length && <p className="hint" role="status">{formatMessage('Without {servers}, which did not answer.', { servers: result.missing.join(', ') })}</p>}
-      <ReportView report={result.data} period={period} range={range} open={open}
+      <ReportView metric={metric} measure={measure} report={result.data} period={period} range={range} open={open}
         share={<button className="outline" onClick={() => share(true)}><Share2/>{tr('usageShareTitle')}</button>}/>
       {sharing && <ShareUsage host={host} load={window => query(window).then(r => r.data)} scope={all ? 'all' : ''}
         report={result.data} period={period} range={range} close={() => share(false)}/>}
