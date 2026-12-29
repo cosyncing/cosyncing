@@ -272,7 +272,9 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     let found = pool.get(key);
     if (!found) {
       const [tool, session] = key ? JSON.parse(key) : ['', ''];
-      found = new Conversation(client, { tool, id: session });
+      const compact = id + ':compact:' + key;
+      found = new Conversation(client, { tool, id: session },
+        { load: () => load(compact, undefined), save: value => save(compact, value) });
     }
     pool.delete(key);
     pool.set(key, found);

@@ -6,7 +6,8 @@ export type TaskList = Extract<AgentMessage, { type: 'task-list-state' }>;
 
 export type LiveState = {
   retryDetail?: string;
-  compact?: { startedAt: number; id?: string };
+  // The last prompt when it started. Another one means that it is over.
+  compact?: { startedAt: number; id?: string; prompt?: string };
   goals: Goal[]; tasks: TaskList[]; activities: Activity[];
   // Frame ordinals, not clock times. Replay and live delivery assign them in
   // the same order, and no adapter has to report a start or end time.

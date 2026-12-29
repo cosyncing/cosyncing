@@ -1092,20 +1092,21 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await strip.innerText()).not.toContain('failed');
       const draft = page.getByLabel('Message', { exact: true });
       const transcript = page.locator('.transcript');
+      const message = 'The provider is busy. Please try again later.';
+      const retry = band.getByText('OpenCode is retrying.');
+      // The wait began before anyone opened the session, and goes on while it is left.
+      serve.setRetry(sessionID, 2, message);
       await rail.getByText('Review release notes').click();
       await transcript.getByText('seeded answer 2').waitFor();
-      serve.setBusy(sessionID, true);
-      const message = 'The provider is busy. Please try again later.';
-      const retrying = (attempt: number) => serve.publish({ type: 'session.status',
-        properties: { sessionID, status: { type: 'retry', message, attempt } } });
-      retrying(2);
-      const retry = band.getByText('OpenCode is retrying.');
-      await retry.waitFor();
+      await band.getByTitle(message + ' (retry #2)').waitFor();
+      await rail.getByText('Add CSV import').click();
+      await strip.getByText('3 running').waitFor();
+      await rail.getByText('Review release notes').click();
       await band.getByTitle(message + ' (retry #2)').waitFor();
       await capture('provider-retry');
       serve.setBusy(sessionID, true);
       await retry.waitFor({ state: 'hidden' });
-      retrying(3);
+      serve.setRetry(sessionID, 3, message);
       await band.getByTitle(message + ' (retry #3)').waitFor();
       await title('Stop').click();
       await retry.waitFor({ state: 'hidden' });
@@ -1122,6 +1123,8 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await rail.getByText('Add CSV import').click();
       await strip.getByText('3 running').waitFor();
       await rail.getByText('Review release notes').click();
+      await summary.waitFor();
+      await page.reload();
       await summary.waitFor();
       expect(await band.getByRole('timer').innerText()).not.toBe('0s');
       finish.resolve();
