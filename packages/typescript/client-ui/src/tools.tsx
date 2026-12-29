@@ -1,11 +1,12 @@
+import { useHistorySearch, type SearchSource } from './history-search';
 import { formatMessage, t, tr } from './i18n';
-import { PreviousApp } from './appearance';
+import { Welcome } from './previous';
 import { Copy, Group } from './fields';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { Bell, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
 import type { AttentionEventView, SessionInfo, ScheduleCreate, ScheduleRecord, ScheduleRetryPolicy, ModelOption } from '@cosyncing/protocol';
 import type { Client, Profile, Agent } from '@cosyncing/broker-client';
-import { errorText, type Account, type Host, type Row, words } from '@cosyncing/client-core';
+import { errorText, type Account, type Host, type Row } from '@cosyncing/client-core';
 import { StatusMark } from './session-list';
 import { Dialog, Resource } from './common';
 
@@ -40,8 +41,7 @@ export function Servers({ host, renew, choose, close }: {
       onChange={e => keep(e.target.checked)}/>{t('Remember on this computer')}</label>}
     {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{busy ? t('Connecting…') : t('Connect')}</button>
   </form>;
-  if (!close) return <main className="welcome"><img src="./cosyncing-lockup-horizontal.svg" alt="cosyncing"/>
-    <img src="./cosyncing-lockup-horizontal-reverse.svg" alt="cosyncing"/><PreviousApp host={host}/><h1>{t('Connect to a server')}</h1>{form}</main>;
+  if (!close) return <Welcome host={host}>{form}</Welcome>;
   return <Dialog title={renew ? t('Sign in again') : tr('serversAddTitle')} close={close}>{form}</Dialog>;
 }
 export type Action = { label: string; group?: boolean; hint?: string; disabled?: string; run: () => void; icon?: ReactNode };
@@ -104,9 +104,10 @@ export function Palette({ actions, close, title, find, changed, pending }: {
       {pending ? <p>{t('Loading…')}</p> : !filtered.length && <p>{t('No matches in the available results.')}</p>}</div>
   </Dialog>;
 }
-export function SearchHistory({ entries, go, close, more, clear }: {
+export function SearchHistory({ entries, go, close, more, clear, source, start }: {
+  source: SearchSource; start?: number;
   clear?: () => void;
-  entries: [string, { title: string; rows: Row[] }][]; go: (session: string, key: string, text: string) => void;
+  entries: [string, { title: string; rows: Row[] }][]; go: (session: string, key: string, text: string, position?: number) => void;
   close: () => void; more?: { older?: string; newer?: string; load: (newer: boolean) => void; pending: boolean; error?: 'older' | 'newer' };
 }) {
   const [query, set] = useState('');
@@ -115,24 +116,20 @@ export function SearchHistory({ entries, go, close, more, clear }: {
   const [auto, setAuto] = useState(true);
   const [excluded, exclude] = useState<string[]>([]);
   const needle = query.trim().toLowerCase();
-  const hits = entries.filter(([id]) => !excluded.includes(id)).flatMap(([id, entry]) => entry.rows.slice().reverse().flatMap(({ key, message }) => {
-    if (!needle || (message.type !== 'model-output' && message.type !== 'user-message')) return [];
-    const text = words(message);
-    const at = text.toLowerCase().indexOf(needle);
-    return at < 0 ? [] : [{ key, id, title: entry.title, text, at }];
-  })).slice(0, 100);
+  const { hits, choices, busy } = useHistorySearch(source, more ? entries[0]?.[0] : undefined,
+    composing ? '' : needle, excluded, entries, start);
   const active = Math.min(selected, hits.length - 1);
   function open(i: number) {
     const hit = hits[i];
-    if (hit) go(hit.id, hit.key, hit.text);
+    if (hit) go(hit.id, hit.key, hit.text, hit.position);
   }
   const lookup = useRef(more);
   lookup.current = more;
   useEffect(() => {
-    if (!needle || composing || hits.length || !auto || !more || more.error || !more.older && !more.newer || more.pending) return;
+    if (!needle || composing || busy || hits.length || !auto || !more || more.error || !more.older && !more.newer || more.pending) return;
     const timer = setTimeout(() => { setAuto(false); if (!document.hidden) lookup.current?.load(!lookup.current.older); }, 500);
     return () => clearTimeout(timer);
-  }, [needle, composing, hits.length, auto, more?.older, more?.newer, more?.pending, more?.error]);
+  }, [needle, composing, busy, hits.length, auto, more?.older, more?.newer, more?.pending, more?.error]);
   return <Dialog title={t(more ? 'Find in session' : 'Search conversations')} close={close}>
     <div className="search"><Search/><input autoFocus placeholder={t('Search messages')} aria-label={t('Search messages')} value={query}
       onCompositionStart={() => compose(true)} onCompositionEnd={() => compose(false)}
@@ -145,18 +142,19 @@ export function SearchHistory({ entries, go, close, more, clear }: {
           document.querySelectorAll('.choices button')[i]?.scrollIntoView({ block: 'nearest' });
         }
       }}/></div>
-    <p>{more ? t('Loaded prompts and replies') :
-      formatMessage('Local history from {count} recently opened sessions on this server', { count: entries.length })} · {' '}
+    <p>{more ? t('Saved and open messages') :
+      formatMessage('Local history from {count} sessions on this server', { count: choices.size })} · {' '}
       {formatMessage('{count} matches', { count: hits.length })}</p>
     {clear && <><details><summary>{t('Choose sessions')}</summary>
-      {entries.map(([id, { title, rows }]) => <label key={id} style={{ display: 'block' }}>
+      {[...choices].map(([id, { title, count }]) => <label key={id} style={{ display: 'block' }}>
         <input type="checkbox" checked={!excluded.includes(id)} onChange={e => {
           exclude(e.target.checked ? excluded.filter(k => k !== id) : [...excluded, id]); select(0);
-        }}/>{title} · {rows.length} messages</label>)}</details>
+        }}/>{title} · {count}</label>)}</details>
       <button onClick={clear}>{t('Clear local search history')}</button></>}
     <div className="choices">{hits.map(({ title, text, at }, i) => <button key={i}
       className={i === active ? 'selected' : ''} onClick={() => open(i)}><span>{text.slice(Math.max(at - 30, 0), at)}
       <mark>{text.slice(at, at + needle.length)}</mark>{text.slice(at + needle.length, at + needle.length + 60)}</span><small>{title}</small></button>)}</div>
+    {busy && <p role="status">{t('Searching…')}</p>}
     {more && (more.pending ? <p role="status">{t('Searching…')}</p> : more.error ?
       <p role="alert">{t('Could not load messages.')} <button onClick={() => more.load(more.error === 'newer')}>{t('Retry')}</button></p> : <>
         {more.older && <button onClick={() => more.load(false)}>{t('Search older messages')}</button>}

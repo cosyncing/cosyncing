@@ -119,23 +119,24 @@ export function Resource<T>({ name, server, query, children }: {
     {cache.has(name) ? children(cache.get(name) as T, retry) : !error && <Busy shape={shape}/>}
   </>;
 }
-export function Splitter({ left, value, set, sash }: {
-  left?: boolean; value: number; set(value: number): void;
+export function Splitter({ left, below, max: limit, value, set, sash }: {
+  left?: boolean; below?: boolean; max?: number; value: number; set(value: number): void;
   sash?: { style: CSSProperties; vertical: boolean; min: number; max: number; length: number };
 }) {
-  const min = sash?.min ?? (left ? 212 : 300), max = sash?.max ?? (left ? 460 : 900);
+  const min = sash?.min ?? (left ? 212 : below ? 160 : 300), max = Math.max(min, sash?.max ?? limit ?? (left ? 460 : 900));
+  const vertical = below || sash?.vertical;
   const direction = left || sash ? 1 : -1;
   const clamp = (value: number) => set(Math.round(Math.min(max, Math.max(min, value))));
   function start(e: PointerEvent<HTMLDivElement>) {
     const target = e.currentTarget;
-    const origin = sash?.vertical ? e.clientY : e.clientX;
+    const origin = vertical ? e.clientY : e.clientX;
     target.setPointerCapture(e.pointerId);
-    target.onpointermove = move => clamp(value + ((sash?.vertical ? move.clientY : move.clientX) - origin) * direction);
+    target.onpointermove = move => clamp(value + ((vertical ? move.clientY : move.clientX) - origin) * direction);
     target.onlostpointercapture = () => { target.onpointermove = null; };
   }
-  return <div role="separator" aria-label={t(sash ? 'Resize panes' : left ? 'Session list width' : 'Panel width')}
-    aria-orientation={sash?.vertical ? 'horizontal' : 'vertical'} aria-valuemin={min} aria-valuemax={max}
-    aria-valuenow={value} tabIndex={0} className={sash ? 'sash' : 'splitter'} style={sash?.style} onPointerDown={start}
+  return <div role="separator" aria-label={t(sash ? 'Resize panes' : left ? 'Session list width' : below ? 'Panel height' : 'Panel width')}
+    aria-orientation={vertical ? 'horizontal' : 'vertical'} aria-valuemin={min} aria-valuemax={max}
+    aria-valuenow={value} tabIndex={0} className={sash ? 'sash' : below ? 'splitter below' : 'splitter'} style={sash?.style} onPointerDown={start}
     onDoubleClick={() => { if (sash) set(sash.length / 2); }} onKeyDown={e => {
       if (sash && e.key === 'Enter') set(sash.length / 2);
       else if (e.key.startsWith('Arrow')) clamp(value + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 16 : -16) * direction);

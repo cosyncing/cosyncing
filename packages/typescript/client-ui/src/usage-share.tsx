@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Copy, Download } from 'lucide-react';
-import type { Client, Report } from '@cosyncing/broker-client';
+import type { Report } from '@cosyncing/broker-client';
 import type { Host } from '@cosyncing/client-core';
 import { Dialog, download, Resource } from './common';
 import { Choice, Toggle } from './fields';
@@ -105,8 +105,8 @@ function draw(canvas: HTMLCanvasElement, report: Report, { period, range, card, 
   canvas.setAttribute('aria-label', description.join(' · '));
 }
 
-export function ShareUsage({ host, client, report, period, range, close }: ReportWindow & {
-  host: Host; client: Client; report: Report; close(): void;
+export function ShareUsage({ host, load, scope, report, period, range, close }: ReportWindow & {
+  host: Host; load(range: ReportWindow['range']): Promise<Report>; scope: string; report: Report; close(): void;
 }) {
   const theme = document.documentElement.dataset.theme;
   const [options, set] = useState<Options>({ period, range, card: 'overview', cost: false,
@@ -124,7 +124,7 @@ export function ShareUsage({ host, client, report, period, range, close }: Repor
     <p className="hint">{t('No server, project or account names, paths or email addresses.')}</p>
     <div className="usage-share">
       {options.period === period ? preview(report) :
-        <Resource name={'usage:' + JSON.stringify(options.range)} key={options.period} query={() => client.request('usage', options.range)}>{result => preview(result.data)}</Resource>}
+        <Resource name={'share:' + scope + JSON.stringify(options.range)} key={options.period} query={() => load(options.range)}>{preview}</Resource>}
       <div className="share-options">
         <Choice title={t('Card')} value={options.card} disabled={busy} change={card => change({ card })}
           options={[['overview', tr('usageShareTierOverviewChip')], ['when', tr('usageWhenTitle')]]}/>

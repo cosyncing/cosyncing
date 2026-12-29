@@ -66,8 +66,9 @@ to review and import servers, settings and drafts. The desktop app reads a
 private copy while Flutter stays open. Existing choices stay in place.
 Sign-ins depend on access to the system credential store. **Choose the file**
 lets you select a database manually and leaves sign-ins behind.
-The installer can pair the app automatically. With an existing installation,
-choose **Connect to this computer** to request a fresh pairing link locally.
+The installer can pair the app automatically. When a server already runs on
+the same computer, the first screen and **Settings → Servers** offer to connect
+to it without an address or a token.
 
 `bun run workspace:build` also emits `apps/web/dist` for a separate review
 broker's `COSYNCING_WEB_DIR`. The app uses that broker's origin. Use a separate

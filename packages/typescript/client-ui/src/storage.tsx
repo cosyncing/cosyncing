@@ -3,7 +3,7 @@ import type { Client } from '@cosyncing/broker-client';
 import { errorText, newId, sessionKey, type Account, type Host } from '@cosyncing/client-core';
 import type { StorageCleanupJob, StorageCleanupPlan, StorageInventory, StorageReviewItem } from '@cosyncing/protocol';
 import { Busy, load, save, useAnswers } from './common';
-import { Choice, Copy, Group } from './fields';
+import { Copy, Group } from './fields';
 import { formatMessage, msg, t, tr } from './i18n';
 import { saveNow } from './saved';
 import { serverName, type Names } from './servers';
@@ -22,28 +22,35 @@ export function bytes(size: number | null) {
   return tr(units[unit]!, { value: size.toLocaleString(document.documentElement.lang, { maximumFractionDigits: 1 }) });
 }
 
-export function Storage({ host, account, accounts, names }: {
-  host: Host; account: Account; accounts: Account[]; names: Names;
-}) {
-  const [id, choose] = useState(account.id);
-  const selected = accounts.find(item => item.id === id) ?? account;
-  const name = serverName(selected, names);
-  return <>
-    {accounts.length > 1 && <Choice<string> title={tr('storageServer')} value={selected.id} change={choose}
-      options={accounts.map(item => [item.id, serverName(item, names)] as const)}/>}
-    <ServerStorage key={selected.id} name={name} host={host} account={selected} client={host.client(selected.id)}/>
-  </>;
-}
-
-function ServerStorage({ account, host, name, client }: { account: Account; host: Host; name: string; client: Client }) {
-  const { id } = account;
-  const cache = useAnswers(account);
+function Saved({ host, account, name }: { host: Host; account: Account; name: string }) {
   const [size, setSize] = useState<number | null>();
   useEffect(() => {
-    if (!account.readingId) return;
+    const { readingId } = account;
+    if (!readingId) return;
     saveNow(account);
-    void host.content(account.readingId, 'size').then(result => setSize(result.size), () => setSize(null));
-  }, []);
+    const channel = new BroadcastChannel('readings:' + readingId);
+    function update() {
+      void host.content(readingId!, 'size').then(result => setSize(result.size), () => setSize(null));
+    }
+    channel.onmessage = update;
+    update();
+    return () => channel.close();
+  }, [account.readingId]);
+  return <div className="setting"><Copy title={name} hint={!account.readingId ? t('Nothing is kept for a temporary sign-in.') : size === undefined ? '—' : bytes(size)}/>
+    {account.readingId && <button className="outline" disabled={!size} onClick={() => {
+      setSize(undefined);
+      void host.content(account.readingId!, 'clear').then(() => setSize(0), () => setSize(null));
+    }}>{tr('clear')}</button>}</div>;
+}
+export function DeviceStorage({ host, accounts, names }: { host: Host; accounts: Account[]; names: Names }) {
+  return <Group title={t('Conversations saved on this device')} hint={t('Lets sessions open at once and scroll without waiting. Clearing keeps them on the server.')}>
+    {accounts.map(account => <Saved key={account.id} host={host} account={account} name={serverName(account, names)}/>)}
+  </Group>;
+}
+
+export function ServerStorage({ account, name, client }: { account: Account; name: string; client: Client }) {
+  const { id } = account;
+  const cache = useAnswers(account);
   const key = id + ':cleanup';
   const [inventory, measure] = useState(cache.get('storage') as StorageInventory | undefined);
   useEffect(() => { if (inventory) cache.set('storage', inventory); }, [inventory]);
@@ -186,22 +193,14 @@ function ServerStorage({ account, host, name, client }: { account: Account; host
     finally { stop(false); }
   }
   return <div className="storage">
-    {account.readingId && <Group><div className="setting">
-      <Copy title={t('Saved on this device')} hint={size === undefined ? '—' : bytes(size)}/>
-      <button disabled={size === undefined || size === 0} onClick={() => {
-        setSize(undefined);
-        void host.content(account.readingId!, 'clear').then(() => setSize(0), () => { setSize(null); fail(tr('storageFailed')); });
-      }}>{tr('clear')}</button>
-    </div></Group>}
     <Group>
-      <div className="setting"><Copy title={name} hint={inventory && tr('storageMeasuredAt', {
+      <div className="setting storage-total"><Copy title={inventory ? tr(partial ? msg('storagePartialSummary') : msg('storageSummary'),
+        { bytes: bytes(total), removable: bytes(removable) }) : name} hint={inventory && tr('storageMeasuredAt', {
         time: new Date(inventory.measuredAt).toLocaleString(document.documentElement.lang),
-      })}/><button disabled={loading} onClick={refresh}>{tr('refresh')}</button></div>
+      })}/><button className="outline" disabled={loading} onClick={refresh}>{tr('refresh')}</button></div>
       {restricted && <p className="hint">{tr('storageOwnerRequired')}</p>}
       {error && <div role="alert" className="refresh-error">{error}<button onClick={refresh}>{t('Retry')}</button></div>}
       {inventory && <>
-        <strong className="storage-total">{tr(partial ? msg('storagePartialSummary') : msg('storageSummary'),
-          { bytes: bytes(total), removable: bytes(removable) })}</strong>
         {categories.map(c => {
           const category = c.id;
           const selectable = category === 'stored-files' || category === 'staging';

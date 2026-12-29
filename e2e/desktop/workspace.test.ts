@@ -454,6 +454,7 @@ test('All servers and the sidebar respect background and IDE settings without hi
           if (showIde) expected.push(ide.title || ide.id);
           expected.sort();
           await first.getByTitle('Settings', { exact: true }).click();
+          await first.getByRole('button', { name: 'Conversation', exact: true }).click();
           await first.getByLabel('Show background sessions').setChecked(background);
           await first.getByLabel('Show VS Code sessions').setChecked(showIde);
           await palette(first, 'All servers');
@@ -568,8 +569,9 @@ test('recover protected connections, keep transfers live and move the editor to 
       await replaceStaleStream(primary, 'resume');
       await first.getByTitle(primary.origin).click();
       await first.getByRole('menuitem', { name: 'Manage servers' }).click();
-      await first.getByTitle('Connection routes').click();
-      await first.getByRole('button', { name: 'Verify original server' }).click();
+      const manage = first.locator('.settings-panel .setting.go').filter({ hasText: primary.origin });
+      await manage.click();
+      await first.getByRole('button', { name: 'Add address' }).click();
       await first.getByLabel('I verified this key with the server owner').check();
       const alternate = first.getByLabel('Alternate address');
       const submit = first.getByRole('button', { name: 'Verify and add' });
@@ -586,21 +588,20 @@ test('recover protected connections, keep transfers live and move the editor to 
       } finally { foreign.stop(true); }
       await alternate.fill(backup.origin);
       await submit.click();
-      const secondary = first.locator('.routes > div').filter({ hasText: backup.origin });
-      await secondary.getByRole('button', { name: 'Use only this address' }).click();
+      const secondary = first.locator('.address').filter({ hasText: backup.origin });
+      const connection = first.getByRole('combobox', { name: 'Connection mode' });
+      await connection.selectOption(backup.origin);
       await secondary.getByText('Active address').waitFor();
-      await first.keyboard.press('Escape');
       const primaryStreams = primary.attachments;
       await replaceStaleStream(backup, 'online');
       expect(primary.attachments).toBe(primaryStreams);
       await first.getByTitle(primary.origin).click();
       await first.getByRole('menuitem', { name: 'Manage servers' }).click();
-      await first.getByTitle('Connection routes').click();
-      await secondary.getByRole('button', { name: 'Use only this address', pressed: true }).waitFor();
-      await first.getByRole('button', { name: 'Automatic recovery' }).click();
-      await first.getByRole('button', { name: 'Automatic recovery', pressed: true }).waitFor();
-      await first.locator('.routes > div').filter({ hasText: primary.origin }).getByText('Active address').waitFor();
-      await first.keyboard.press('Escape');
+      await manage.click();
+      await connection.waitFor();
+      expect(await connection.inputValue()).toBe(backup.origin);
+      await connection.selectOption({ label: 'Automatic' });
+      await first.locator('.address').filter({ hasText: primary.origin }).getByText('Active address').waitFor();
       await openQueue();
       const roster = (force = false) => first.evaluate(async force => {
         const api = Reflect.get(globalThis, 'workspace');
@@ -632,7 +633,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       expect(primary.ignored).toBe(dropped);
       await first.getByTitle(primary.origin).click();
       await first.getByRole('menuitem', { name: 'Manage servers' }).click();
-      await first.getByTitle('Connection routes').click();
+      await manage.click();
       await secondary.getByText('Active address').waitFor();
       await first.keyboard.press('Escape');
       const settings = join(broker.paths.root, 'newer.sqlite');
@@ -640,10 +641,13 @@ test('recover protected connections, keep transfers live and move the editor to 
       db.exec('PRAGMA user_version=999');
       db.close();
       await first.getByTitle('Settings', { exact: true }).click();
-      await first.getByRole('button', { name: 'General', exact: true }).click();
+      const page = (name: string) => first.locator('.settings-index').getByRole('button', { name, exact: true }).click();
+      await page('General');
       await chooseDatabase(app, first, settings);
       await first.getByText('This file needs a newer version of the desktop app.').waitFor();
+      await page('About');
       await first.getByLabel('Show debug views').check();
+      await page('Conversation');
       if (process.platform === 'win32') {
         await first.getByRole('button', { name: 'Check dictation language' }).click();
         const discovery = first.locator('.page [role=status]').filter({ hasText: /speech/i });
@@ -845,9 +849,10 @@ test('recover protected connections, keep transfers live and move the editor to 
       expect(paired.body.peers.some((p: { label?: string }) => p.label === 'Companion')).toBe(true);
       expect(await first.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
       await first.getByTitle('Settings', { exact: true }).click();
-      await first.locator('.settings-index').getByRole('button', { name: 'Storage' }).click();
+      await first.locator('.settings-index').getByRole('button', { name: 'Servers' }).click();
+      await first.locator('.settings-panel .setting.go').filter({ hasText: 'In use' }).click();
+      await first.locator('.settings-panel .segments').getByRole('button', { name: 'Storage' }).click();
       await first.getByText('Owner access required for server storage').waitFor();
-      expect(await first.getByText('Saved on this device').count()).toBe(0);
       expect(await first.getByRole('button', { name: 'Review cleanup' }).count()).toBe(0);
     });
   } finally { for (const path of relays) path.close(); await broker.stop(); }
@@ -859,7 +864,7 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
   const alternate = await relay(broker.port).catch(async error => { await broker.stop(); throw error; });
   try {
     const api = broker.client();
-    const left = await PiBridgeSession.open(api, broker.paths.root, 'index', { title: 'Review the index' });
+    const left = await reviewQueue(broker);
     const right = await PiBridgeSession.open(api, broker.paths.root, 'queries', { title: 'Compare the queries' });
     const notes = await PiBridgeSession.open(api, broker.paths.root, 'notes', { title: 'Write the summary' });
     await api.sessions({ refresh: true, window: '7d' });
@@ -871,6 +876,9 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       const panes = page.locator('.pane');
       // A pane this narrow shows the status without its words.
       await panes.first().locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
+      // Leave the conversation at the end while earlier messages arrive.
+      await panes.first().getByText('Start of session').waitFor({ state: 'attached' });
+      await panes.first().getByText('Inspect the queue', { exact: true }).waitFor();
       // Drop it on the right edge, as with a tab.
       const edge = (await panes.first().boundingBox())!;
       await roster.getByText(right.title).dragTo(panes.first(), { targetPosition: { x: edge.width - 40, y: edge.height / 2 } });
@@ -881,6 +889,11 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       ]);
       await panes.first().getByText('Index ready').waitFor();
       await panes.nth(1).getByText('Queries ready').waitFor();
+      // Half a window still has its buttons, and a panel leaves the message box in reach.
+      await panes.nth(1).getByTitle('Browse files').click();
+      await panes.nth(1).locator('.file-panel').waitFor();
+      await panes.nth(1).getByLabel('Message', { exact: true }).click();
+      await panes.nth(1).getByTitle('Browse files').click();
       for (const [i, session] of [left, right].entries()) {
         const pane = panes.nth(i);
         await pane.getByLabel('Message', { exact: true }).fill(session.title);
@@ -908,6 +921,14 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       const [main, other] = await first.locator('.toolbar').getByText(notes.title).count() ? [second, first] : [first, second];
       await main.locator('.toolbar').getByText(left.title).waitFor();
       await main.locator('.toolbar').getByText(right.title).waitFor();
+      await palette(main, 'Search conversations');
+      await main.getByLabel('Search messages').fill('Review item 40 in');
+      await main.getByRole('dialog').locator('mark').click();
+      await main.locator('.target').getByText(/^Review item 40 /).waitFor();
+      await main.keyboard.press('Control+Home');
+      await main.locator('.pane.focus .transcript').getByText(/^Review item 0 /).waitFor();
+      await main.keyboard.press('Control+End');
+      await main.locator('.pane.focus .transcript').getByText('Inspect the queue', { exact: true }).waitFor();
       await other.getByRole('button', { name: 'plans.txt' }).waitFor();
       expect(await message(other).inputValue()).toBe(summary);
       const emptied = other.waitForEvent('close');
@@ -917,7 +938,7 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       await emptied;
       await main.getByTitle('Settings', { exact: true }).click();
       await main.locator('.settings-index').getByRole('button', { name: 'Storage' }).click();
-      const saved = main.locator('.setting').filter({ hasText: 'Saved on this device' });
+      const saved = main.getByRole('region', { name: 'Conversations saved on this device' }).locator('.setting').first();
       await saved.getByRole('button', { name: 'Clear', exact: true }).click();
       await saved.getByText('0 bytes', { exact: true }).waitFor();
       await main.keyboard.press('Escape');
@@ -945,12 +966,11 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       await page.getByRole('button', { name: 'Recovered drafts' }).click();
       await versions.getByText(summary).click();
       await palette(page, 'Manage servers');
-      await page.getByTitle('Connection routes').click();
-      await page.locator('.routes').getByText(alternate.origin, { exact: true }).waitFor();
-      await page.keyboard.press('Escape');
+      await page.locator('.settings-panel .setting.go').first().click();
+      await page.locator('.address').getByText(alternate.origin, { exact: true }).waitFor();
       // Windows and macOS keep one profile for every run. Leave no server in it.
       page.once('dialog', confirm => void confirm.accept());
-      await page.getByTitle('Forget server').click();
+      await page.getByRole('button', { name: 'Forget server' }).click();
       await page.getByLabel('Server address').waitFor();
       // A window whose page process dies loads again instead of staying blank.
       await app.evaluate(({ BrowserWindow }) => new Promise<void>(done => {
@@ -1088,7 +1108,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       const overview = page.locator('.dashboard');
       const pools = page.locator('.quotas section').filter({ hasText: 'Antigravity' });
       await pools.getByText('Claude/GPT').waitFor();
-      expect(await pools.locator('.quota>span').allTextContents()).toEqual(['Gemini', 'Claude/GPT']);
+      expect(await pools.locator('.quota>.truncate').allTextContents()).toEqual(['Gemini', 'Claude/GPT']);
       expect(await pools.locator('.quota b').allTextContents()).toEqual(['48%', '62%']);
       const resetTime = pools.locator('time[datetime]').last();
       expect(await resetTime.innerText()).toMatch(/^[\d,]+ d$/);
@@ -1114,13 +1134,36 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await rail.getByLabel('Filter sessions').inputValue()).toBe('');
       await queue.getByRole('button', { name: 'Recent', exact: true }).click();
       await queue.getByText(pi.title).waitFor();
+      const listed = rail.locator('.session .truncate');
+      const pinned = rail.locator('.session-line').filter({ hasText: pi.title });
+      await pinned.hover();
+      await pinned.getByTitle('Pin', { exact: true }).click();
+      await rail.getByText('Pinned', { exact: true }).waitFor();
+      expect((await listed.allTextContents()).filter(name => name === pi.title)).toHaveLength(1);
+      // A pin stays in view whatever the filters say.
       await title('Filters').click();
-      await rail.getByLabel('Session status').selectOption('working');
-      await rail.getByRole('combobox', { name: 'Agent' }).selectOption('pi');
-      expect(await rail.locator('.session span').allTextContents()).toEqual([running.title]);
+      await rail.locator('.chip').filter({ hasText: 'Working' }).click();
+      await rail.locator('.chip').filter({ hasText: /^pi$/ }).click();
+      await rail.locator('.chip').filter({ hasText: 'Last hour' }).click();
+      await rail.getByText(running.title, { exact: true }).waitFor();
+      expect(await listed.allTextContents()).toEqual([pi.title, running.title]);
       await capture('filters-activity');
-      await rail.getByRole('button', { name: 'Reset', exact: true }).click();
-      await title('Filters').click();
+      await rail.locator('.chip').filter({ hasText: 'Yesterday' }).click();
+      await rail.getByRole('button', { name: 'Done' }).click();
+      await rail.getByText('No matching sessions').waitFor();
+      expect(await listed.allTextContents()).toEqual([pi.title]);
+      for (const name of ['Working', 'pi', 'Yesterday']) await rail.locator('.applied-filters').getByRole('button', { name }).click();
+      await rail.locator('.folder-line').filter({ hasText: 'web' }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
+      await pinned.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Move down' }).click();
+      expect(await listed.allTextContents().then(names => names.slice(0, 2))).toEqual([running.title, pi.title]);
+      await capture('pins');
+      await pinned.hover();
+      await pinned.getByTitle('Unpin').click();
+      await rail.locator('.folder-line').filter({ hasText: 'web' }).hover();
+      await rail.locator('.folder-line').filter({ hasText: 'web' }).getByTitle('Unpin').click();
+      await rail.getByText('Pinned', { exact: true }).waitFor({ state: 'hidden' });
       await title('New session in atlas').click();
       await dialog.locator('select[name=tool]').waitFor();
       expect(await dialog.getByLabel('Project directory').inputValue()).toBe(pi.cwd);
@@ -1340,23 +1383,30 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       }
       await title(broker.url).click();
       await page.getByRole('menuitem', { name: 'Manage servers' }).click();
-      await page.getByText('Persistence and storage checks are healthy.').waitFor();
+      const server = page.locator('.settings-panel .setting.go').first();
+      await server.getByText('Online').waitFor();
+      await capture('servers');
+      await server.click();
       await title('Rename').click();
       await page.getByLabel('Name', { exact: true }).fill('Studio');
       await button('Save').click();
       await rail.getByText('Studio').waitFor();
-      await capture('servers');
-      await title('Connection routes').click();
-      await button('Verify original server').waitFor();
-      await capture('routes');
-      await close();
+      await button('Add address').click();
+      await page.getByLabel('Alternate address').waitFor();
+      await capture('server');
       const settings = () => title('Settings').click();
       await settings();
       await heading('Settings');
       await capture('settings');
       const preferences = page.locator('.settings-index');
       const pick = (name: string) => preferences.getByRole('button', { name, exact: true }).click();
-      await pick('Storage');
+      await pick('Servers');
+      await server.click();
+      const part = (name: string) => page.locator('.settings-panel .segments').getByRole('button', { name }).click();
+      await part('Agents');
+      await button('Restart everything').waitFor();
+      await capture('server-agents');
+      await part('Storage');
       const files = page.getByRole('checkbox', { name: 'Files and artifacts' });
       await files.waitFor();
       expect(await files.isChecked()).toBe(false);
@@ -1370,31 +1420,33 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.locator('.storage').getByText(/0 bytes · 0 files/).first().waitFor();
       expect(readFileSync(report, 'utf8')).toBe('index entry '.repeat(100));
 
-      await pick('Connections');
+      await pick('Servers');
       await button('Add proxy profile').click();
       await dialog.getByLabel('Proxy name').fill('Office');
       await dialog.getByLabel('Proxy address').fill(broker.url);
       await dialog.getByRole('button', { name: 'Save' }).click();
       await page.locator('.settings-panel').getByText('Office').waitFor();
-      await capture('connections');
-      await page.locator('.settings-panel').getByRole('button', { name: 'Studio' }).click();
-      await button('Verify original server').click();
-      await dialog.locator('select[name=proxyId]').selectOption({ label: 'Office' });
-      expect(await dialog.locator('select[name=proxyId] option:checked').innerText()).toBe('Office');
-      await close();
-      await pick('Display');
+      await server.click();
+      await button('Add address').click();
+      await page.locator('select[name=proxyId]').selectOption({ label: 'Office' });
+      expect(await page.locator('select[name=proxyId] option:checked').innerText()).toBe('Office');
+      // Search leads to a setting on another page.
+      await page.getByLabel('Search settings').fill('assistant');
+      await preferences.getByRole('button', { name: /Assistant messages/ }).click();
       await page.getByRole('combobox', { name: 'Assistant messages' }).selectOption('final');
+      await page.getByLabel('Search settings').fill('');
+      await pick('Appearance');
       await page.getByRole('combobox', { name: 'Message text' }).selectOption('19');
       for (const [label, name] of [
-        ['Notifications', 'alerts'], ['Servers', 'devices'], ['Agents & Quota', 'agents'], ['General', 'general'],
+        ['Notifications', 'alerts'], ['Conversation', 'conversation'], ['Usage overview', 'agents'], ['General', 'general'],
       ] as const) {
         await pick(label);
         await page.locator('.settings-panel').getByRole('heading').first().waitFor();
         await page.locator('.settings-panel .empty').first().waitFor({ state: 'hidden' });
         if (name === 'alerts') {
           // Noisy types start off, as on every other client.
-          expect(await page.getByLabel('Permission requests').isChecked()).toBe(true);
-          expect(await page.getByLabel('Runtime updates').isChecked()).toBe(false);
+          expect(await page.getByLabel('Permission requests', { exact: true }).isChecked()).toBe(true);
+          expect(await page.getByLabel('Runtime updates', { exact: true }).isChecked()).toBe(false);
         }
         if (name === 'agents') {
           await pools.getByText('Claude/GPT').waitFor();
@@ -1404,18 +1456,23 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         }
         await capture('settings-' + name);
       }
-      await pick('Display');
+      await pick('Conversation');
       expect(await page.getByRole('combobox', { name: 'Assistant messages' }).inputValue()).toBe('final');
       await pick('Usage overview');
       await heading('Usage overview');
-      await page.getByLabel('View by').selectOption('tool');
-      await page.locator('.bars meter[aria-label="Codex"]').waitFor();
+      const agents = page.getByRole('region', { name: 'Agents' });
+      await agents.getByText('Codex', { exact: true }).waitFor();
       expect(await page.locator('.metrics data').allTextContents()).toEqual(['19.9B', '129K']);
-      expect(await page.locator('.bars data').first().textContent()).toBe('10.1B');
-      expect(await page.locator('.bars>div>span:first-child').allTextContents()).toEqual(['claude', 'Codex', 'openclaw']);
+      expect(await agents.locator('tbody th .truncate').allTextContents()).toEqual(['claude', 'Codex', 'openclaw']);
+      expect(await agents.locator('tbody td').first().textContent()).toBe('10.1B');
+      const opus = page.getByRole('region', { name: 'Models' }).getByRole('row', { name: /claude-opus-5/ });
+      expect(await opus.locator('td').allTextContents()).toEqual(['8.0B', '$5,147', '33.2K', '40%']);
+      // Usage nobody linked to a project is still counted, in a row of its own.
+      expect(await page.getByRole('region', { name: 'Projects' }).locator('tbody th').allTextContents())
+        .toEqual(['atlas', 'atlas_private', 'Without a project']);
       await capture('usage');
-      await page.locator('.metrics button').filter({ hasText: 'requests' }).click();
-      expect(await page.locator('.bars>div').filter({ hasText: 'openclaw' }).locator('span').last().textContent()).toBe('—');
+      await page.locator('.metrics button').filter({ hasText: 'Messages' }).click();
+      expect(await agents.getByRole('row', { name: /openclaw/ }).locator('td[aria-current]').textContent()).toBe('—');
       await page.getByRole('heading', { name: /Peak hour.*23:00/ }).waitFor();
       await button('Share').click();
       const preview = dialog.getByRole('img');
@@ -1441,26 +1498,25 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await preview.getAttribute('aria-label')).toContain('$12,976.51');
       await close();
       await title('Previous period').click();
-      const days = page.locator('.weeks button');
+      const days = page.locator('.over-time .hour');
       await days.nth(6).focus();
-      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('ArrowLeft');
       const reading = await days.nth(5).getAttribute('aria-label');
-      expect(reading).toMatch(/tokens.*requests/);
-      expect(await page.locator('.weeks button:focus').getAttribute('aria-label')).toBe(reading);
+      expect(reading).toMatch(/\d Messages$/);
+      expect(await page.locator('.over-time .hour:focus').getAttribute('aria-label')).toBe(reading);
       await page.keyboard.press('Enter');
       await page.locator('.usage-range').getByText(reading!.split(' · ')[0]!, { exact: true }).waitFor();
       expect(await button('Day').getAttribute('aria-pressed')).toBe('true');
-      await pick('General');
-      await button('Updates').click();
+      await pick('About');
+      await button('Update servers').click();
       await heading('Updates');
       await capture('updates');
       await settings();
-      await pick('General');
-      await button('Keyboard Shortcuts').click();
+      await pick('Keyboard Shortcuts');
       await heading('Keyboard Shortcuts');
       await capture('shortcuts');
-      await settings();
-      await page.getByRole('combobox', { name: 'Appearance mode' }).selectOption('dark');
+      await pick('Appearance');
+      await page.locator('.themes label').filter({ hasText: 'Dark' }).click();
       await page.locator('html[data-theme=dark]').waitFor();
       await capture('settings-dark');
       await rail.locator('.brand').click();
@@ -1480,12 +1536,14 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.keyboard.press('Control+4');
       await heading('Settings');
       await capture('settings-compact');
+      await pick('Appearance');
       await page.locator('.page').getByRole('button', { name: 'Reset appearance' }).click();
-      expect(await page.getByRole('combobox', { name: 'Appearance mode' }).inputValue()).toBe('system');
+      expect(await page.getByRole('radio', { name: 'System' }).isChecked()).toBe(true);
       await page.reload();
       await draft.waitFor();
       await page.keyboard.press('Control+4');
       await heading('Settings');
+      await pick('Conversation');
       expect(await page.getByRole('combobox', { name: 'Assistant messages' }).inputValue()).toBe('final');
 
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1480, 960));
@@ -1514,6 +1572,10 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await queue.locator('.queue-row').filter({ hasText: pi.title }).filter({ hasText: 'Studio' }).click();
         await title(broker.url).waitFor();
         await transcript.getByText('Where does the search index get rebuilt?').waitFor();
+        await settings();
+        await pick('Usage overview');
+        await page.locator('.usage-head').getByRole('button', { name: 'All servers' }).click();
+        await page.locator('.metrics data').getByText('39.8B', { exact: true }).waitFor();
       } finally { await Promise.all([second.stop(), remote.stop()]); }
     });
   } finally { finish.resolve(); serve.stop(); await Promise.all([broker.stop(), usage.stop()]); }
@@ -1560,13 +1622,12 @@ test('continue a draft from an open previous app and pair with a newly installed
       await desktop(broker, undefined, async (app, page) => {
         // Linux uses the isolated HOME. Other systems resolve native known folders.
         if (process.platform !== 'linux') await chooseDatabase(app, page, path);
-        await page.getByText('Work desk', { exact: true }).waitFor();
-        await page.getByText('Away desk', { exact: true }).waitFor();
-        const take = page.getByRole('button', { name: 'Import selected items' });
+        await page.getByText('Away desk, Work desk').waitFor();
+        const take = page.getByRole('button', { name: 'Bring over', exact: true });
         await take.click();
-        await page.getByText('Imported', { exact: true }).waitFor();
-        await page.getByText('Work desk · No saved sign-in').waitFor();
-        await page.getByText('Away desk · Sign in again').waitFor();
+        await page.getByText('2 servers added').waitFor();
+        await page.getByText('1 draft brought over').waitFor();
+        await page.getByText('Away desk needs you to sign in again').waitFor();
         await page.getByRole('button', { name: 'Done', exact: true }).click();
         const current = page.locator('.server > button[aria-haspopup=menu]');
         await page.locator('.scope').getByRole('button', { name: 'This server' }).click();
@@ -1584,9 +1645,10 @@ test('continue a draft from an open previous app and pair with a newly installed
         await message.fill('Keep this newer edit');
         await page.getByTitle('Settings', { exact: true }).click();
         await page.getByRole('button', { name: 'General', exact: true }).click();
-        await chooseDatabase(app, page, path);
+        if (process.platform === 'linux') await page.getByRole('button', { name: 'Review', exact: true }).click();
+        else await chooseDatabase(app, page, path);
         await take.click();
-        await page.getByText('Already here · Away desk, Work desk').waitFor();
+        await page.locator('.outcome').filter({ hasText: 'Already here' }).getByText('Away desk, Work desk').waitFor();
         await page.getByRole('button', { name: 'Done', exact: true }).click();
         await page.getByRole('navigation').getByText(session.title, { exact: true }).click();
         expect(await message.inputValue()).toBe('Keep this newer edit');
@@ -1621,8 +1683,9 @@ test('continue a draft from an open previous app and pair with a newly installed
             await current.click();
             await page.getByRole('menuitem', { name: 'Manage servers' }).click();
             page.once('dialog', confirm => void confirm.accept());
-            const row = page.locator('.setting.server-row').filter({ hasText: origin });
-            await row.getByTitle('Forget server').click();
+            const row = page.locator('.settings-panel .setting.go').filter({ hasText: origin });
+            await row.click();
+            await page.getByRole('button', { name: 'Forget server' }).click();
             await row.waitFor({ state: 'hidden' });
           }
           await page.getByLabel('Server address').waitFor();

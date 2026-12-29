@@ -28,9 +28,14 @@ function sum(values: (number | undefined)[]) {
   return reported.length ? reported.reduce((a, b) => a + b) : undefined;
 }
 
+function partialHistory(state: Snapshot) {
+  return state.older || state.newer || state.gap || state.interrupted || !state.loaded ||
+    state.disk && state.disk.start < state.disk.stop;
+}
+
 function Figures({ state, tool }: { state: Snapshot; tool: string }) {
   const { runtime, sessionUsage, usage, rows } = state;
-  const partial = state.older || state.newer || state.gap || state.interrupted || !state.loaded;
+  const partial = partialHistory(state);
   const runs = rows.flatMap(({ message }) => message.type === 'run-summary' ? [message] : []);
   const turns = new Set(runs.filter(r => !r.turnContinues).map(r => r.turnId || r.key));
   function tokens(value?: Partial<Snapshot['sessionUsage']>) {
@@ -171,7 +176,7 @@ export function StatusPanel({ client, conversation, session, state, node, server
     {!!files.size && <section>
       <header><h3>{t('Files changed')}</h3><small>{files.size}</small>
         <button onClick={() => review('')}>{tr('review')}<ChevronRight/></button></header>
-      {(state.older || state.newer || state.interrupted || state.gap) && <small>{t('In loaded messages')}</small>}
+      {partialHistory(state) && <small>{t('In loaded messages')}</small>}
       {[...files].slice(0, 6).map(([path, file]) => {
         const local = localPath(path, session?.cwd);
         const i = Math.max(local.lastIndexOf('/'), local.lastIndexOf('\\'));

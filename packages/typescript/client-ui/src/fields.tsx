@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react';
 
 // One row format for every setting: what it is, what it does, its control.
 export function Group({ title, hint, children }: { title?: string; hint?: string; children: ReactNode }) {
-  return <section className="group">{title && <h3>{title}</h3>}{hint && <p className="hint">{hint}</p>}{children}</section>;
+  return <section className="group" aria-label={title}>{title && <h3>{title}</h3>}{hint && <p className="hint">{hint}</p>}<div className="card">{children}</div></section>;
 }
 export function Copy({ title, hint }: { title: string; hint?: string }) {
   return <span className="setting-copy">{title}{hint && <small>{hint}</small>}</span>;

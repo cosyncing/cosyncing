@@ -1,9 +1,11 @@
 import { formatMessage, msg, t, tr } from './i18n';
 import { useEffect, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { isUpdateJobTerminal, type UpdateAcknowledgement, type UpdateCheckResponse, type UpdateInventory,
   type UpdateJob, type UpdatePlan } from '@cosyncing/protocol';
 import { type Account, type Host, errorText, newId } from '@cosyncing/client-core';
-import { Busy, Resource, load, save, useAnswers } from './common';
+import { Resource, load, save, useAnswers } from './common';
+import { Copy, Group } from './fields';
 import { serverName, type Names } from './servers';
 
 const phases: Record<UpdateJob['phase'], string> = {
@@ -12,7 +14,7 @@ const phases: Record<UpdateJob['phase'], string> = {
   needs_attention: msg('updatesNeedsAttention'), cancelled: msg('sessionTurnStatusCancelled'),
 };
 
-function ServerUpdates({ account, host, name: hostName }: { account: Account; host: Host; name: string }) {
+export function ServerUpdates({ account, host, name: hostName, title }: { account: Account; host: Host; name: string; title?: string }) {
   const local = account.id + ':prepared';
   const cache = useAnswers(account);
   const [inventory, show] = useState(cache.get('updates') as UpdateInventory | undefined);
@@ -93,40 +95,40 @@ function ServerUpdates({ account, host, name: hostName }: { account: Account; ho
   useEffect(() => { void run(refresh); }, []);
   const state = job ? tr(phases[job.phase]) : check?.status === 'update-available' ? tr('updatesAvailableBadge') + ' · ' + (release?.version ?? '') :
     check?.status === 'current' ? tr('updatesCurrent') : check ? tr('updatesCheckFailed') : '';
-  return <section><h3>{hostName}</h3>
-    {broker && <p className="hint">{tr('settingsBrokerVersionTitle', { version: broker.running.version ?? tr('settingsBrokerVersionUnknown') })}{state && ' · ' + state}</p>}
-    {pending && !broker && <Busy/>}
-    {history && <Resource name="updateHistory" server={account} query={() => host.client(account.id).request('updateHistory', null)}>{({ history }) =>
-      history.length ? history.map(h => <p className="hint" key={h.jobId}>{h.releaseId} · {h.result} · {new Date(h.finishedAt).toLocaleString(document.documentElement.lang)}</p>) :
-        <p>{t('No past updates.')}</p>}</Resource>}
+  return <Group title={title ?? tr('updatesTitle')}>
+    <div className="setting"><Copy title={broker ? tr('settingsBrokerVersionTitle', { version: broker.running.version ?? tr('settingsBrokerVersionUnknown') }) : tr('updatesTitle')}
+        hint={state || (pending ? tr('connectionCheckingTitle') : undefined)}/>
+      <button className="outline" disabled={pending} onClick={() => run(refresh)}>{t('Check for updates')}</button></div>
     {error && <div role="alert" className="refresh-error">{error}<button onClick={() => run(refresh)}>{t('Retry')}</button></div>}
     {broker && inventory && <>
       {!pending && !error && (inventory.busy.activeTurns > 0 || inventory.busy.pendingApprovals > 0) &&
         <p className="hint">{inventory.busy.activeTurns} {t('active turns')} · {inventory.busy.pendingApprovals} {t('pending decisions')}</p>}
       {broker.blockers.map((b, i) => <p className="hint" key={i}>{b.detail} {b.guidance}</p>)}
-      {!job && broker.canPlan && check?.status === 'update-available' && release?.releaseId && release.version &&
-        <button className="primary" disabled={pending} onClick={() => run(async () => { acknowledge([]); review(await requestPlan([])); })}>{t('Review broker update')}</button>}
-      {plan && <section><strong>{broker.running.version} → {release?.version}</strong>
+      {!job && !plan && broker.canPlan && check?.status === 'update-available' && release?.releaseId && release.version && <div className="setting-actions">
+        <button className="primary" disabled={pending} onClick={() => run(async () => { acknowledge([]); review(await requestPlan([])); })}>{t('Review broker update')}</button></div>}
+      {plan && <div className="setting-form"><strong>{broker.running.version} → {release?.version}</strong>
         <p>{plan.compatibility?.final.reason}</p>
         {plan.blockers.map((b, i) => <p key={i}>{b.detail} {b.guidance}</p>)}
         {plan.requiredAcknowledgements.map(item => <label key={item}><input type="checkbox" checked={accepted.includes(item)}
           onChange={e => acknowledge(e.target.checked ? [...accepted, item] : accepted.filter(a => a !== item))}/>
           {t('I understand')} · {item.replaceAll('-', ' ')}</label>)}
-        <button disabled={pending || !!plan.blockers.length || !plan.requiredAcknowledgements.every(a => accepted.includes(a))}
-          onClick={() => run(prepare)}>{t('Prepare update')}</button></section>}
-      {job && <section><p>{job.releaseId}</p>
-        <div className="bar"><button disabled={pending} onClick={() => run(() => operate('status'))}>{t('Refresh status')}</button>
-          {broker.canCancel && !isUpdateJobTerminal(job.phase) &&
-            <button disabled={pending} onClick={() => run(() => operate('cancel'))}>{t('Cancel update')}</button>}
-          {broker.canApply && job.phase === 'ready' && prepared.job === job.jobId && prepared.key &&
-            <button disabled={pending} onClick={() => run(() => operate('apply'))}>{t('Apply broker update')}</button>}</div></section>}
+        <button className="primary" disabled={pending || !!plan.blockers.length || !plan.requiredAcknowledgements.every(a => accepted.includes(a))}
+          onClick={() => run(prepare)}>{t('Prepare update')}</button></div>}
+      {job && <div className="setting"><Copy title={job.releaseId} hint={tr(phases[job.phase])}/>
+        <button disabled={pending} onClick={() => run(() => operate('status'))}>{t('Refresh status')}</button>
+        {broker.canCancel && !isUpdateJobTerminal(job.phase) &&
+          <button disabled={pending} onClick={() => run(() => operate('cancel'))}>{t('Cancel update')}</button>}
+        {broker.canApply && job.phase === 'ready' && prepared.job === job.jobId && prepared.key &&
+          <button className="primary" disabled={pending} onClick={() => run(() => operate('apply'))}>{t('Apply broker update')}</button>}</div>}
     </>}
-    <div className="setting-actions"><button className="outline" disabled={pending} onClick={() => run(refresh)}>{t('Check for updates')}</button>
-      <button onClick={() => expand(!history)}>{t('Update history')}</button></div>
-  </section>;
+    <details className="more-rows" onToggle={e => expand(e.currentTarget.open)}><summary>{t('Update history')}<ChevronRight/></summary>
+      {history && <Resource name="updateHistory" server={account} query={() => host.client(account.id).request('updateHistory', null)}>{({ history }) =>
+        history.length ? history.map(h => <p className="hint" key={h.jobId}>{h.releaseId} · {h.result} · {new Date(h.finishedAt).toLocaleString(document.documentElement.lang)}</p>) :
+          <p className="hint">{t('No past updates.')}</p>}</Resource>}</details>
+  </Group>;
 }
 export function Updates({ host, accounts, names }: { host: Host; accounts: Account[]; names: Names }) {
   return <><h2>{t('Updates')}</h2>
     {host.desktop && <p className="hint">{t('This preview app does not update itself yet. Servers are updated here.')}</p>}
-    {accounts.map(account => <ServerUpdates host={host} account={account} name={serverName(account, names)} key={account.id}/>)}</>;
+    {accounts.map(account => <ServerUpdates host={host} account={account} name={serverName(account, names)} title={serverName(account, names)} key={account.id}/>)}</>;
 }
