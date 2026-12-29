@@ -25,8 +25,11 @@ class MetadataChip extends StatelessWidget {
     final theme = Theme.of(context);
     final tokens = context.tokens;
     final limit = maxWidth;
-    final chip = Container(
-      constraints: const BoxConstraints(minHeight: 20),
+    return Container(
+      constraints: BoxConstraints(
+        minHeight: 20,
+        maxWidth: limit ?? double.infinity,
+      ),
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         color: tokens.surface2,
@@ -44,13 +47,6 @@ class MetadataChip extends StatelessWidget {
           overflow: limit != null ? TextOverflow.ellipsis : null,
         ),
       ),
-    );
-    if (limit == null) {
-      return chip;
-    }
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: limit),
-      child: chip,
     );
   }
 }

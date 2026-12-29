@@ -356,17 +356,19 @@ void main() {
   });
 
   group('MetadataChip', () {
-    testWidgets('shows its label unconstrained by default', (tester) async {
+    testWidgets('sizes the borderless chip to its label by default', (
+      tester,
+    ) async {
       await tester.pumpWidget(_host(const MetadataChip(label: 'gpt-5')));
 
-      expect(find.text('gpt-5'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byType(MetadataChip),
-          matching: find.byType(ConstrainedBox),
-        ),
-        findsNothing,
+      final chip = find.byType(MetadataChip);
+      final label = find.text('gpt-5');
+      expect(tester.getSize(chip).width, tester.getSize(label).width + 16);
+      expect(tester.widget<Text>(label).overflow, isNull);
+      final container = tester.widget<Container>(
+        find.descendant(of: chip, matching: find.byType(Container)),
       );
+      expect((container.decoration! as BoxDecoration).border, isNull);
     });
 
     testWidgets('constrains width and ellipsizes when maxWidth is set', (
@@ -376,13 +378,7 @@ void main() {
         _host(const MetadataChip(label: 'a-very-long-value', maxWidth: 80)),
       );
 
-      final box = tester.widget<ConstrainedBox>(
-        find.descendant(
-          of: find.byType(MetadataChip),
-          matching: find.byType(ConstrainedBox),
-        ),
-      );
-      expect(box.constraints.maxWidth, 80);
+      expect(tester.getSize(find.byType(MetadataChip)).width, 80);
       final text = tester.widget<Text>(find.text('a-very-long-value'));
       expect(text.overflow, TextOverflow.ellipsis);
     });
