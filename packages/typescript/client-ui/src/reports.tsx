@@ -221,17 +221,24 @@ function windowName(provider: string, { bucket, bucket_label: label = '' }: Buck
   if (['7d', 'seven_day', 'plan', 'weekly', 'weekly_all'].includes(id) || id.endsWith('_7d')) return tr('settingsQuotaWindowWeekly');
   return label || bucket || tr('settingsQuotaWindowGeneric');
 }
-function Reset({ seconds }: { seconds?: number | null }) {
+function Reset({ seconds, compact }: { seconds?: number | null; compact?: boolean }) {
   const at = new Date((seconds ?? NaN) * 1000);
   if (!seconds || !Number.isFinite(at.getTime())) return null;
   const minutes = Math.ceil((at.getTime() - Date.now()) / 60000);
   const text = minutes < 1 ? at.toLocaleDateString(document.documentElement.lang) : minutes < 60 ? tr('settingsQuotaResetsInMinutes', { count: minutes }) :
     minutes < 1440 ? tr('settingsQuotaResetsInHours', { count: Math.round(minutes / 60) }) :
       tr('settingsQuotaResetsInDays', { count: Math.round(minutes / 1440) });
+  if (compact && minutes > 0) {
+    const count = minutes < 60 ? minutes : Math.round(minutes / (minutes < 1440 ? 60 : 1440));
+    const unit = minutes < 60 ? 'minute' : minutes < 1440 ? 'hour' : 'day';
+    const short = new Intl.NumberFormat(document.documentElement.lang, { style: 'unit', unit, unitDisplay: 'narrow' })
+      .formatToParts(count).map(part => part.value.trim()).filter(Boolean).join(' ');
+    return <time dateTime={at.toISOString()} title={text} aria-label={text}>{short}</time>;
+  }
   return <time dateTime={at.toISOString()} title={at.toLocaleString(document.documentElement.lang)}>{text}</time>;
 }
 const providerName = (id: string) => providers[id] ?? title(id);
-export function Quotas({ sources }: { sources: { name: string; quota?: Quota | null; selected?: string[] }[] }) {
+export function Quotas({ sources, compact }: { compact?: boolean; sources: { name: string; quota?: Quota | null; selected?: string[] }[] }) {
   const { recent, old } = quotaCards(sources, Date.now() / 1000);
   const missing = sources.filter(s => s.quota === null).length;
   function grid(cards: typeof recent) {
@@ -243,13 +250,13 @@ export function Quotas({ sources }: { sources: { name: string; quota?: Quota | n
         const left = bucket.remaining_percent;
         const name = windowName(reading.id, bucket);
         const percent = left == null ? '—' : Math.round(left) + '%';
-        return <div className="quota" key={bucket.bucket}><span>{name}</span>
+        return <div className="quota" key={bucket.bucket}><span title={name}>{name}</span>
           {bucket.unlimited ? <b className="unlimited">{t('Unlimited')}</b> : <>
             {left == null ? <span/> : <meter aria-label={name} min={0} max={100} value={left}
               aria-valuetext={tr('settingsQuotaPercentRemaining', { percent: Math.round(left) })}
               data-low={left <= 10 ? 'critical' : left <= 25 ? 'low' : undefined}/>}
             <b>{percent}</b></>}
-          <small><Reset seconds={bucket.resets_at}/></small></div>;
+          <small><Reset compact={compact} seconds={bucket.resets_at}/></small></div>;
       })}
       {sources.length > 1 && <small>{servers.join(', ')}</small>}
     </section>)}</div>;
@@ -392,12 +399,11 @@ export function Today({ sources, usage }: {
               sum(key).toLocaleString(document.documentElement.lang)}</strong></button>)}</div>
       {available ? <>
         <div className="hours">
-          <small className="maximum">{format(max)}</small>
           {columns.map(({ h, label, known, parts, total, future }) => <div key={h}
             className={future || known ? 'hour' : 'hour unknown'} tabIndex={0} role="group"
             aria-label={label} aria-describedby={'hour-' + h}>
             {parts.slice().reverse().map(r => <i className={'series-' + r.color} key={r.color}
-              style={{ height: Math.max(1, (127 * total / max - 2 * (parts.length - 1)) * r.data[h]! / total) + 'px' }}/>)}
+              style={{ height: Math.max(1, (111 * total / max - 2 * (parts.length - 1)) * r.data[h]! / total) + 'px' }}/>)}
             <div className="hour-tip" id={'hour-' + h} role="tooltip"><b>{label}</b>
               {future ? '—' : stacks.map(r => <span key={r.color}><i className={'series-' + r.color}/>{r.name}
                 <em>{r.data[h] == null ? t('Unknown') : format(r.data[h])}</em></span>)}</div>
@@ -411,10 +417,10 @@ export function Today({ sources, usage }: {
               metric === 'cost' ? money(s.data[h]) : s.data[h].toLocaleString(document.documentElement.lang)}</td>)}</tr>)}</tbody>
         </table>
       </> : <p className="hint">{aligned ? t('Hourly data is unavailable.') : t('Different day boundaries prevent an hourly comparison.')}</p>}
-      <div className="legend">{stacks.map(r => r.color < 4 ?
+      {sources.length > 1 && <div className="legend">{stacks.map(r => r.color < 4 ?
         <span key={r.color}><i className={'series-' + r.color}/>{r.name}<b>{format(r.total)}</b></span> :
         <details key={r.color}><summary><i className="series-4"/>{r.name}<b>{format(r.total)}</b><ChevronRight/></summary>
-          {other.map(s => <span key={s.color}>{s.name}<b>{format(s.total)}</b></span>)}</details>)}</div>
+          {other.map(s => <span key={s.color}>{s.name}<b>{format(s.total)}</b></span>)}</details>)}</div>}
       {reports.some(r => r.report.sourceErrors?.length) && <p role="alert">{t('Some sources could not be included.')}</p>}
     </>}
   </section>;

@@ -67,7 +67,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         await overview.getByRole('tooltip').getByText('861M').waitFor();
         await overview.getByRole('meter', { name: 'Weekly' }).waitFor();
         await overview.locator('.queue').getByText('Release notes').waitFor();
-        // This width has one column, which shows only sections with something in them.
+        // Empty sections do not add headings above the day's activity.
         for (const name of ['Needs you', 'Scheduled']) expect(await overview.getByRole('heading', { name }).count()).toBe(0);
         const switcher = roster.locator('button[aria-haspopup=menu]');
         await switcher.click();
@@ -88,7 +88,12 @@ test('review a live change, chat, inspect an isolated document and return throug
           { t: 'delta', key: 'last', delta: 'review' },
           { t: 'final', text: 'Ready to review', key: 'last' });
         await page.getByText('Ready to review', { exact: true }).waitFor();
-        await page.getByTitle('Review changes').click();
+        await page.getByTitle('Session status', { exact: true }).click();
+        const panel = page.locator('.status-panel');
+        const change = panel.getByRole('button', { name: /notes.md/ });
+        expect(await change.innerText()).toMatch(/\+1\s*−1/);
+        await change.click();
+        expect(await page.getByLabel('Conversation turn').inputValue()).toBe('all');
         await page.getByText('+new headline', { exact: true }).waitFor();
         await page.getByText('Show in chat').click();
         await page.getByTitle('Browse files').click();
@@ -178,6 +183,11 @@ test('review a live change, chat, inspect an isolated document and return throug
         await other.emit({ t: 'question-request', requestId: 'target', questions: [
           { question: 'Where should the report go?', options: ['Archive', 'Inbox'] },
         ] });
+        await page.getByTitle('Session status', { exact: true }).click();
+        await panel.getByText('Waiting for you').waitFor();
+        await panel.getByRole('button', { name: 'Review', exact: true }).click();
+        await page.locator('.target').getByText('Where should the report go?').waitFor();
+        await page.getByRole('button', { name: 'Close panel' }).click();
         await page.getByLabel('Inbox', { exact: true }).check();
         await page.getByRole('button', { name: 'Send answer' }).click();
         expect((await other.commands()).find(c => c.kind === 'answer')).toMatchObject({
@@ -188,6 +198,10 @@ test('review a live change, chat, inspect an isolated document and return throug
           { question: 'Add a summary?', options: ['Yes', 'No'] },
         ] });
         await page.getByText('Add a summary?').waitFor();
+        await roster.getByRole('button', { name: 'Overview', exact: true }).click();
+        await roster.getByTitle('Refresh', { exact: true }).click();
+        await overview.getByRole('button', { name: /Question requires an answer.*Review/ }).click();
+        await page.locator('.target').getByText('Add a summary?').waitFor();
         await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
         expect((await other.commands()).find(c => c.kind === 'reject-question')).toMatchObject({ requestId: 'optional' });
         await other.emit({ t: 'question-resolved', requestId: 'optional' }, { t: 'status', running: true });

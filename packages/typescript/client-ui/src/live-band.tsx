@@ -34,7 +34,7 @@ function useNow(ticking: boolean) {
   }, [ticking]);
   return now;
 }
-function useElapsed(running: boolean, startedAt?: number, measured?: number) {
+export function useElapsed(running: boolean, startedAt?: number, measured?: number) {
   const [first] = useState(() => Date.now() - (measured ?? 0));
   const now = useNow(running);
   // A quiet agent reports nothing for minutes, so a running card follows the

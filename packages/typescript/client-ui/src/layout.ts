@@ -11,7 +11,7 @@ type Frame = { name: string; sidebar: number; collapsed: boolean; bounds?: Bound
 export type Layout = Frame & { tree: Tree; focus: string };
 export type SavedLayout = Layout | (Frame & Omit<Leaf, 'id'>);
 
-function blank(id: string): Leaf { return { id, tabs: [], active: '', width: 402 }; }
+function blank(id: string): Leaf { return { id, tabs: [], active: '', width: 440 }; }
 export function readLayout(saved?: SavedLayout, collapsed = false): Layout {
   if (!saved) return { name: '', sidebar: 258, collapsed, tree: blank('p0'), focus: 'p0' };
   if ('tree' in saved) return saved;

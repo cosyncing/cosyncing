@@ -1,5 +1,5 @@
 import { language, t, tr } from './i18n';
-import { Count } from './counts';
+import { StatusPanel } from './status-panel';
 import { Component, useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore, type DragEvent, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowLeft, Bell, CalendarClock, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal,
@@ -8,7 +8,7 @@ import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Roster } from '@cosyncing/broker-client';
 import { type Account, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
 import { Dialog, Busy, Splitter, load, save, useSaved, forgetSettings } from './common';
-import { Panel, Files, Changes, Diagnostics, SessionActions, TerminalOutput, type Attachment } from './panels';
+import { Panel, Files, Changes, Diagnostics, TerminalOutput, type Attachment } from './panels';
 import { Composer, Transcript, type Mode } from './conversation';
 import { LiveBand } from './live-band';
 import { forgetFiles, restoreFiles, filesPending } from './uploads';
@@ -1170,9 +1170,10 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   drop(ticket: string, item: Tab, target: Drop): void; find: boolean;
 }) {
   const { active, tabs, side, file } = pane;
+  const panelWidth = Math.max(300, pane.width);
   const client = useMemo(() => host.client(id, pane.id), [host, id, pane.id]);
   const activeSession = byKey.get(active) ?? allByKey.get(active);
-  const parent = lineage.get(active)?.parent;
+  const [review, reviewFile] = useState<string>();
   const [quoted, addQuote] = useState<{ text: string }>();
   const [delivered, view] = useState<Attachment>();
   const [line, anchor] = useState<number>();
@@ -1182,7 +1183,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   useLayoutEffect(() => {
     strip.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [active, box?.width, page]);
-  useLayoutEffect(() => { view(undefined); anchor(undefined); locate(undefined); }, [active]);
+  useLayoutEffect(() => { view(undefined); anchor(undefined); locate(undefined); reviewFile(undefined); }, [active]);
   useLayoutEffect(() => { if (request?.jump) locate(request.jump); }, [request]);
   const quote = useCallback((text: string) => addQuote({ text }), []);
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot);
@@ -1207,7 +1208,6 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
         tabs.every(key => titles[key] === pane.titles?.[key])) return;
     set({ titles });
   }, [titles, tabs, pane.titles]);
-  const actionsAllowed = state.compatible && state.session?.authority?.canMutate;
   useEffect(() => {
     if (!active || !authorized) return;
     conversation.open(request?.options ?? (offersLive(activeSession) ? { mode: 'live' } : undefined), client);
@@ -1229,6 +1229,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   }, [active, state.rows]);
   function panel(name: Side) {
     if (name === 'Files') view(undefined);
+    if (name === 'Changes') reviewFile(undefined);
     set({ side: side === name ? undefined : name });
   }
   const handed = useMemo(() => [...new Map(state.rows.flatMap(({ message: m }) => m.type === 'file-artifact' && !m.userMessageKey &&
@@ -1260,7 +1261,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   }
   return <div className={'pane' + (focused ? ' focus' : '') + (!box.y ? ' top' : '') + (right ? ' right' : '') + (!box.x && !sidebar ? ' left' : '')}
     data-pane={pane.id} tabIndex={-1} role="group" aria-label={titles[active] || t('Session')} onFocusCapture={focus} onPointerDownCapture={focus}
-    style={{ left: box.x, top: box.y, width: box.width, height: box.height, '--panel': pane.width + 'px' } as CSSProperties}
+    style={{ left: box.x, top: box.y, width: box.width, height: box.height, '--panel': panelWidth + 'px' } as CSSProperties}
     onDragOver={e => {
       const areaName = area(e);
       highlight(areaName);
@@ -1308,7 +1309,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
             <small className="truncate">{[session && project(session), session?.tool].filter(Boolean).join(' / ')}</small>
           </button>
           <small className={'control' + (state.status === 'Online' ? '' : ' waiting')}>
-            {session && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/> · </>}{control}</small>
+            {session && state.status === 'Online' && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/> · </>}{control}</small>
           {(state.status === 'Offline' || state.status === 'Ended') && <button className="reconnect" onClick={() => conversation.open()}>{t('Reconnect')}</button>}
           <button title={t('Find in session')} onClick={() => modal('Find')}><Search/></button>
           <button title={t('Review changes')} aria-pressed={side === 'Changes'} onClick={() => panel('Changes')}><GitCompare/></button>
@@ -1325,46 +1326,24 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
           <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation}
             client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
         </section>
-        {side && <><Splitter value={pane.width} set={width => set({ width })}/>
+        {side && <><Splitter value={panelWidth} set={width => set({ width })}/>
           <Panel title={t(side)} close={() => set({ side: undefined })}>
             {side === 'Diagnostics' ? <Diagnostics state={state} latency={latency}/> :
               side === 'Files' ? <Files key={active + (delivery?.artifactKey ?? file) + ':' + (line ?? '')} artifact={delivery} target={conversation.ref} initial={delivery?.name ?? file} line={line} delivered={handed} show={file => openFile(file.name, file)} client={client} openHtml={host.openHtml} transfers={transfers}
                 opened={path => { if (path !== file) { anchor(undefined); set({ file: path }); } remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20)); }}/> :
-              side === 'Changes' ? <Changes key={active} client={client} target={conversation.ref} rows={state.rows} jump={key => locate({ key })}/> :
+              side === 'Changes' ? <Changes key={active} initial={review} client={client} target={conversation.ref} rows={state.rows} jump={key => locate({ key })}/> :
               side === 'Terminal' ? <TerminalOutput rows={state.rows}/> :
-              <><dl className="facts">{([[t('Status'), control], [t('Project directory'), session?.cwd],
-                  [t('Agent'), [session?.tool, session?.currentAgent].filter(Boolean).join(' · ')],
-                  [t('Model'), [session?.currentModel?.label || session?.currentModel?.modelID || session?.model, session?.currentModel?.reasoningEffort, session?.currentServiceTier].filter(Boolean).join(' · ')],
-                  [t('Permission mode'), session?.currentMode], [t('Server'), name]] as const).map(([label, value]) =>
-                    value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-                {state.context && <div><dt>{tr('sessionDetailTelemetryContextUsed')}</dt><dd><Count session value={state.context.used}/>{state.context.max && <> / <Count session value={state.context.max}/></>}</dd></div>}</dl>
-                {[state.usage ?? state.rows.findLast(({ message: m }) => m.type === 'run-summary' && m.tokens)?.message].map(m =>
-                  m?.type === 'token-count' ? m : m?.type === 'run-summary' ? m.tokens : undefined).map(usage => usage && <section key="latest"><h3>{t('Latest token report')}</h3>
-                  <dl className="facts">{(['input', 'output', 'cacheRead', 'cacheWrite', 'cost'] as const).map(field =>
-                    usage[field] !== undefined && <div key={field}>
-                      <dt>{t({ input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write',
-                        cost: 'Estimated cost' }[field])}</dt><dd>{field === 'cost'
-                          ? usage[field]!.toLocaleString(document.documentElement.lang, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
-                          : <Count session value={usage[field]!}/>}</dd></div>)}</dl>
-                </section>)}
-                <label className="setting"><span className="setting-copy">{t('Transcript')}</span><select aria-label={t('Transcript')} value={filters[active] ?? ''} onChange={e => {
+              <StatusPanel key={active} client={client} conversation={conversation} session={session} state={state}
+                node={lineage.get(active)} server={name} open={open} fail={fail} mode={filters[active]}
+                change={mode => {
                   const next = { ...filters };
-                  const value = e.target.value;
-                  if (value === 'full' || value === 'answers' || value === 'concise') next[active] = value;
+                  if (mode) next[active] = mode;
                   else delete next[active];
                   setFilters(next);
-                }}><option value="">{t('Use global setting')}</option><option value="full">{t('Full detail')}</option>
-                  <option value="concise">{t('Hide routine tools')}</option><option value="answers">{t('Final answers')}</option>
-                </select></label>
-                {parent && <button onClick={() => open(parent.key)}>
-                  {t('Parent')} · {parent.session.title || parent.session.id}</button>}
-                {lineage.get(active)?.children.map(n => <button key={n.key} onClick={() => open(n.key)}>
-                  {t('Child')} · {n.session.title || n.session.id}</button>)}
-                {session && <SessionActions key={active} client={client} conversation={conversation} session={session}
-                  enabled={!!actionsAllowed} opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
-                {session?.terminalSyncHint && <pre>{session.terminalSyncHint.command}</pre>}
-                {actionsAllowed && session?.control?.drive.state === 'driving' && session.control.drive.handoffAvailable !== false &&
-                  <button className="outline" onClick={() => conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e)))}>{t('Hand back to terminal')}</button>}</>}
+                }}
+                review={path => { reviewFile(path); set({ side: 'Changes' }); }}
+                question={key => { locate({ key }); if (box.width <= 740) set({ side: undefined }); }}
+                opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
           </Panel></>}
       </div>)}
     {find && <SearchHistory close={() => { conversation.finishFind(); modal(undefined); }}

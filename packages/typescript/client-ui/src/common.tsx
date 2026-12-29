@@ -56,7 +56,7 @@ export function Splitter({ left, value, set, sash }: {
   left?: boolean; value: number; set(value: number): void;
   sash?: { style: CSSProperties; vertical: boolean; min: number; max: number; length: number };
 }) {
-  const min = sash?.min ?? 212, max = sash?.max ?? (left ? 460 : 900);
+  const min = sash?.min ?? (left ? 212 : 300), max = sash?.max ?? (left ? 460 : 900);
   const direction = left || sash ? 1 : -1;
   const clamp = (value: number) => set(Math.round(Math.min(max, Math.max(min, value))));
   function start(e: PointerEvent<HTMLDivElement>) {

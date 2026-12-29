@@ -192,6 +192,10 @@ function placeFiles(rows: Row[]) {
     return !files ? [row] : m.type === 'user-message' ? [{ ...row, files: files.map(file => file.message as Attachment) }] : [row, ...files];
   });
 }
+export function resolvedRequests(rows: Row[]) {
+  return new Set(rows.flatMap(({ message: m }) => m.type === 'permission-resolved' ||
+    m.type === 'question-resolved' ? [m.requestId] : []));
+}
 function displayRows(rows: Row[], mode: Mode, target?: string) {
   const answers = new Set<string>();
   if (mode === 'answers') {
@@ -207,8 +211,7 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
     }
     if (tail) answers.add(tail);
   }
-  const settled = new Set(rows.flatMap(({ message: m }) => m.type === 'permission-resolved' ||
-    m.type === 'question-resolved' ? [m.requestId] : []));
+  const settled = resolvedRequests(rows);
   const visible = placeFiles(rows).filter(({ message: m, key }) => {
     if (m.type === 'permission-request' || m.type === 'question-request') return !settled.has(m.requestId);
     if (m.type === 'terminal-output') return false;
@@ -537,6 +540,37 @@ function Pick({ label, name, value, chosen, options, change, disabled }: {
 // override or carry it into another connection, account or session.
 const choices = new WeakMap<Conversation, { model?: ModelOption; effort: string; speed: string; mode: string }>();
 
+export function sessionControls(state: Snapshot, conversation: Conversation, fail: (error: string) => void,
+  info = state.session?.info) {
+  const running = info?.currentModel;
+  const currentModel = state.options?.models.find(m => running && m.providerID === running.providerID &&
+    (m.modelID === running.modelID || m.resolvedModelID === running.modelID));
+  const max = state.context?.max ?? currentModel?.contextWindow;
+  const context = state.context && { used: state.context.used, max: max && max > 0 ? max : undefined };
+  const allowed = state.compatible && state.status === 'Online' && !!state.session?.authority?.canMutate &&
+    state.session.authority.prompt === 'full';
+  const command = allowed && info?.status === 'working' && state.commands.find(c => c.name === 'stop' || c.name === 'interrupt');
+  const stop = command ? () => conversation.act({ kind: 'command', name: command.name }).catch(e => fail(errorText(e))) : undefined;
+  const used = context?.max ? Math.min(100, Math.round(context.used / context.max * 100)) : undefined;
+  const drive = info?.control?.drive;
+  const takeover = state.compatible && state.status === 'Online' && !state.session?.authority?.canMutate && drive &&
+    (drive.takeoverAvailable ?? drive.supported);
+  const why = state.status === 'Ended' ? state.refusal || t('Session ended') : state.refusal || (state.status !== 'Online' ? '' :
+    !allowed && state.session?.authority?.prompt === 'answer-only' ? tr('sessionControlAnswersOnly') :
+    !allowed && !takeover ? drive?.reason || tr('sessionControlUnavailableDescription') :
+    takeover ? tr('sessionControlObservingDescription') : '');
+  const driveButton = !why || allowed ? null : state.session?.joinExisting ?
+    <button className="primary" onClick={() => conversation.open({ mode: 'resume', reason: 'join-existing',
+      owner: state.session?.joinExisting?.ownerRevision })}>{t('Join')}</button> :
+    state.session?.restoreDrive ? <button className="primary" onClick={() => conversation.open({
+      mode: 'resume', reason: 'app-restore' })}>{t('Drive')}</button> :
+    takeover ? <button className="primary" onClick={() => {
+      if (confirm(tr('sessionTakeoverTitle') + '\n\n' + tr('sessionTakeoverBody'))) conversation.open({
+        mode: drive.takeoverMode === 'live' ? 'live' : 'resume', reason: 'takeover' });
+    }}>{tr('sessionTakeOver')}</button> : null;
+  return { allowed, why, driveButton, stop, context, used, currentModel };
+}
+
 export function Composer({ account, conversation, client, state, quoted, dictate, desktop, schedule }: {
   desktop: boolean;
   dictate: import('@cosyncing/client-core').Host['dictate'];
@@ -565,7 +599,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pending = useRef(new Set<string>());
   const editing = useRef(!!text);
-  const allowed = state.compatible && state.session?.authority?.prompt === 'full';
+  const { allowed, why, driveButton, stop, context, used, currentModel } = sessionControls(state, conversation, fail);
   const rev = useRef(0);
   const lastQuote = useRef(quoted);
   const current = useRef(text);
@@ -674,37 +708,21 @@ export function Composer({ account, conversation, client, state, quoted, dictate
   }
   const suggestions = !text.startsWith('/') ? [] : state.commands.filter(c =>
     c.name.toLowerCase().includes(text.slice(1).toLowerCase()) && text !== '/' + c.name).slice(0, 8);
-  const stop = state.commands.find(c => c.name === 'stop' || c.name === 'interrupt');
   // Catalog frames carry new objects and can arrive in partial batches.
   // Keep the explicit selection visible even while its catalog reloads.
   const models = state.options?.models ?? [];
   const modes = state.options?.modes ?? [];
   const info = state.session?.info;
   const running = info?.currentModel;
-  const option = model ?? models.find(m => running && m.providerID === running.providerID && (m.modelID === running.modelID || m.resolvedModelID === running.modelID));
+  const option = model ?? currentModel;
   const speeds = option?.serviceTiers ?? [];
   // Effort and speed belong to a model. Choosing one keeps the running model.
   const refine = (next: { effort?: string; speed?: string }) => choose({ model: option, ...next });
-  const context = state.context;
-  const used = context?.max ? Math.min(100, Math.round(context.used / context.max * 100)) : undefined;
-  const drive = info?.control?.drive;
-  const takeover = state.compatible && state.status === 'Online' && !state.session?.authority?.canMutate && drive &&
-    (drive.takeoverAvailable ?? drive.supported);
-  const why = state.status === 'Ended' ? state.refusal || t('Session ended') : state.refusal || (state.status !== 'Online' ? '' :
-    !allowed && state.session?.authority?.prompt === 'answer-only' ? tr('sessionControlAnswersOnly') :
-    !allowed && !takeover ? drive?.reason || tr('sessionControlUnavailableDescription') :
-    takeover ? tr('sessionControlObservingDescription') : '');
   return <footer>
     {why && !allowed && <div className="observe-bar"><span title={why}>{why}</span>
       {info?.terminalSyncHint && <button title={info.terminalSyncHint.command} onClick={() =>
         void navigator.clipboard.writeText(info.terminalSyncHint!.command).catch(e => fail(errorText(e)))}><Copy/>{tr('sessionCopySyncCommand')}</button>}
-      {state.session?.joinExisting ? <button className="primary" onClick={() => conversation.open({ mode: 'resume', reason: 'join-existing',
-          owner: state.session?.joinExisting?.ownerRevision })}>{t('Join')}</button> :
-        state.session?.restoreDrive ? <button className="primary" onClick={() => conversation.open({ mode: 'resume', reason: 'app-restore' })}>{t('Drive')}</button> :
-        takeover ? <button className="primary" onClick={() => {
-          if (confirm(tr('sessionTakeoverTitle') + '\n\n' + tr('sessionTakeoverBody'))) conversation.open({
-            mode: drive.takeoverMode === 'live' ? 'live' : 'resume', reason: 'takeover' });
-        }}>{tr('sessionTakeOver')}</button> : null}
+      {driveButton}
     </div>}
     <section className="composer" aria-busy={busy} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
     onDrop={e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); if (!busy) attach(e.dataTransfer.files); }}>
@@ -765,10 +783,9 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       <span className="spacer"/>
       {context && <small className="context" title={context.max ? tr('sessionContextMeterTooltipExact', { used: context.used.toLocaleString(document.documentElement.lang),
         max: context.max.toLocaleString(document.documentElement.lang), percent: used! }) : undefined}>
-        {used !== undefined && <meter aria-hidden min={0} max={100} value={used} data-low={used >= 90 ? 'critical' : used >= 75 ? 'low' : undefined}/>}
+        {used !== undefined && <meter aria-hidden min={0} max={100} value={used} data-low={used >= 80 ? 'low' : undefined}/>}
         {compactCount(context.used, true)}{context.max && ' / ' + compactCount(context.max, true)}</small>}
-      {stop && info?.status === 'working' && allowed && <button title={t('Stop')} data-stop onClick={() =>
-        conversation.act({ kind: 'command', name: stop.name }).catch(e => fail(errorText(e)))}><Square/></button>}
+      {stop && <button title={t('Stop')} data-stop onClick={stop}><Square/></button>}
       <button className="primary" disabled={!allowed || restoring || busy || conflict || !(files.length || text.trim())}
         onClick={submit} title={t('Send prompt')} aria-label={t('Send prompt')}><ArrowUp/></button>
     </div></section></footer>;

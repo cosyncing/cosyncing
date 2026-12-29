@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- In the desktop and browser previews, open Status to see what the agent is
+  doing, check context and usage, and review changed files. Overview gives
+  requests and recent notifications more room beside your daily activity.
 - In the desktop and browser previews, explore daily usage and peak hours,
   then save or copy a share card. Cost stays hidden unless you turn it on.
 - On desktop, review files before clearing server storage, reuse named proxies

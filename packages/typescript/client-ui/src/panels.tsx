@@ -1,15 +1,13 @@
 import { Code, Source } from './code';
-import { formatMessage, t } from './i18n';
+import { formatMessage, t, tr } from './i18n';
 import { memo, useEffect, useState, useMemo, useRef, type ReactNode } from 'react';
-import { Paperclip, ArrowLeft, ChevronRight, Download, FileText, Folder, SquareArrowOutUpRight, X } from 'lucide-react';
+import { Paperclip, ArrowLeft, Copy, GitFork, Undo2, Redo2, ChevronRight, Download, FileText, Folder, SquareArrowOutUpRight, X } from 'lucide-react';
 import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
 import type { Ref, Client, BrowserFile } from '@cosyncing/broker-client';
-import type { AgentMessage, DiffBodyRef } from '@cosyncing/protocol';
-import { type Row, type Snapshot, words, errorText } from '@cosyncing/client-core';
+import type { AgentMessage, DiffBodyRef, FileChange, SessionInfo } from '@cosyncing/protocol';
+import { type Conversation, type Row, type Snapshot, words, errorText } from '@cosyncing/client-core';
 import { Resource, download } from './common';
-import type { Conversation } from '@cosyncing/client-core';
-import type { SessionInfo } from '@cosyncing/protocol';
 
 export function TerminalOutput({ rows }: { rows: Row[] }) {
   const [all, show] = useState(false);
@@ -22,14 +20,14 @@ export function TerminalOutput({ rows }: { rows: Row[] }) {
     <small>{result}</small></div><pre>{text || t('No output')}</pre></section>;
 }
 
-export function SessionActions({ client, session, conversation, opened, enabled }: {
-  client: Client; session: SessionInfo; conversation: Conversation; opened: (s: SessionInfo) => void; enabled: boolean;
+export function SessionActions({ client, session, conversation, opened, disabled }: {
+  client: Client; session: SessionInfo; conversation: Conversation; opened: (s: SessionInfo) => void; disabled?: string;
 }) {
   const [error, fail] = useState('');
   const [working, set] = useState(false);
   const ref = conversation.ref;
   const info = conversation.snapshot();
-  async function run(action: string) {
+  async function run(action: string, label: string) {
     if (working) return;
     fail(''); set(true);
     try {
@@ -45,7 +43,7 @@ export function SessionActions({ client, session, conversation, opened, enabled 
         const bytes = await client.request('artifact', { ...ref, url: artifact.fetchUrl });
         download(new Blob([new Uint8Array(bytes)]), artifact.name);
       } else {
-        if (!confirm(formatMessage('Confirm {action} for {session}?', { action, session: session.title || session.id }))) return;
+        if (!confirm(formatMessage('Confirm {action} for {session}?', { action: label, session: session.title || session.id }))) return;
         if (action === 'fork' || action === 'clone') {
           const result = await client.request(action, ref);
           if (result.session) opened(result.session);
@@ -54,18 +52,28 @@ export function SessionActions({ client, session, conversation, opened, enabled 
     } catch (e) { fail(errorText(e)); }
     finally { set(false); }
   }
-  return <section>
-    <h3>{t('Session actions')}</h3>
-    <Resource query={() => client.request('agents', null)}>{({ agents }) => {
-      const features = agents.find(a => a.id === ref.tool);
-      return <>{features?.canFork && <button disabled={working || !enabled} onClick={() => run('fork')}>{t('Fork')}</button>}
-        {features?.canClone && <button disabled={working || !enabled} onClick={() => run('clone')}>{t('Clone')}</button>}
-        {features?.canTranscriptExport && <button disabled={working} onClick={() => run('export')}>{t('Export transcript')}</button>}</>;
-    }}</Resource>
-    {info.commands.filter(c => ['compact', 'undo', 'redo'].includes(c.name)).map(c =>
-      <button key={c.name} disabled={working || !enabled} onClick={() => run(c.name)}>{c.name}</button>)}
+  function action(name: string, label: string, icon: ReactNode) {
+    const reason = working ? t('Action in progress') : name === 'export' ? undefined : disabled;
+    return <button className="outline" key={name} title={reason} disabled={!!reason}
+      aria-description={reason} onClick={() => run(name, label)}>{icon}{label}</button>;
+  }
+  return <>
+    <div className="bar" role="group" aria-label={t('Session actions')}>
+      <Resource query={() => client.request('agents', null)}>{({ agents }) => {
+        const features = agents.find(a => a.id === ref.tool);
+        return <>{features?.canFork && action('fork', t('Fork'), <GitFork/>)}
+          {features?.canClone && action('clone', t('Clone'), <Copy/>)}
+          {features?.canTranscriptExport && action('export', tr('export'), <Download/>)}</>;
+      }}</Resource>
+      {['undo', 'redo'].map(name => {
+        const command = info.commands.find(c => c.name.replace(/^\//, '') === name);
+        return command && (name === 'undo' ? action(command.name, tr('inboxEnhancementUndo'), <Undo2/>) :
+          action(command.name, t('Redo'), <Redo2/>));
+      })}
+    </div>
+    {working && <small role="status">{t('Action in progress')}</small>}
     {error && <p role="alert">{error}</p>}
-  </section>;
+  </>;
 }
 const numberOfMiB = (bytes: number) => (bytes / 1048576).toFixed(1);
 
@@ -222,26 +230,50 @@ export function DiffReference({ body, client, target }: { body: DiffBodyRef; cli
   return <Resource query={() => client.request('artifact', { ...target, url: body.fetchUrl })}>{bytes =>
     <>{body.truncated && <p>{t('Diff truncated')}</p>}<Lines diff={new TextDecoder().decode(bytes)}/></>}</Resource>;
 }
-export function Changes({ rows, jump, client, target }: {
-  rows: Row[]; jump: (key: string) => void; client: Client; target: Ref;
+export function changedFiles(rows: Row[]) {
+  const files = new Map<string, { items: { key: string; diff?: string; ref?: DiffBodyRef; truncated?: boolean; binary?: boolean }[];
+    additions?: number; deletions?: number }>();
+  for (const { message: m, key } of rows) {
+    if (m.type !== 'tool-result' && m.type !== 'fs-edit') continue;
+    const result = m.type === 'tool-result' ? m : undefined;
+    const changes: Omit<FileChange, 'operation'>[] = result?.fileChanges?.length ? result.fileChanges :
+      m.type === 'fs-edit' || m.diff || result?.diffRef ?
+        [{ path: m.path || t('Changes'), diff: m.diff, truncated: result?.truncated }] : [];
+    for (const file of changes) {
+      const group = files.get(file.path) ?? { items: [] };
+      group.items.push({ key, diff: file.diff, ref: result?.diffRef, truncated: file.truncated, binary: file.binary });
+      let { additions, deletions } = file;
+      if (changes.length === 1) {
+        additions ??= result?.additions;
+        deletions ??= result?.deletions;
+      }
+      if (file.diff && !file.binary && !file.truncated && (additions == null || deletions == null)) {
+        const patch = file.diff.slice(Math.max(0, file.diff.search(/^@@/m)));
+        additions ??= patch.match(/^\+/gm)?.length;
+        deletions ??= patch.match(/^-/gm)?.length;
+      }
+      if (additions != null) group.additions = (group.additions ?? 0) + additions;
+      if (deletions != null) group.deletions = (group.deletions ?? 0) + deletions;
+      files.set(file.path, group);
+    }
+  }
+  return files;
+}
+export function ChangeCount({ additions, deletions }: { additions?: number; deletions?: number }) {
+  return <span className="change-count">{!!additions && <span>+{additions}</span>}
+    {!!deletions && <span className="deletions">−{deletions}</span>}</span>;
+}
+export function Changes({ rows, jump, client, target, initial }: {
+  initial?: string; rows: Row[]; jump: (key: string) => void; client: Client; target: Ref;
 }) {
-  const groups = useMemo(() => turns(rows).reverse(), [rows]);
-  const [selection, select] = useState('');
+  const groups = useMemo(() => [...turns(rows).reverse(), { key: 'all', title: t('All loaded turns'), rows }], [rows]);
+  const [selection, select] = useState(initial === undefined ? '' : 'all');
   const index = Math.max(0, groups.findIndex(g => g.key === selection));
   const [hunk, go] = useState(-1);
   const panel = useRef<HTMLDivElement>(null);
-  const files = new Map<string, { key: string; diff?: string; ref?: DiffBodyRef; truncated?: boolean; binary?: boolean }[]>();
-  for (const { message: m, key } of groups[index]?.rows ?? []) {
-    if (m.type !== 'tool-result' && m.type !== 'fs-edit') continue;
-    const changes = m.type === 'tool-result' && m.fileChanges?.length ? m.fileChanges :
-      m.diff || (m.type === 'tool-result' && m.diffRef) ? [{ path: m.path ?? 'Changes', diff: m.diff }] : [];
-    for (const file of changes) {
-      const list = files.get(file.path) ?? [];
-      list.push({ key, diff: file.diff, ref: m.type === 'tool-result' ? m.diffRef : undefined,
-        truncated: 'truncated' in file && !!file.truncated, binary: 'binary' in file && !!file.binary });
-      files.set(file.path, list);
-    }
-  }
+  const files = useMemo(() => changedFiles(groups[index]!.rows), [groups, index]);
+  const selected = useRef<HTMLElement>(null);
+  useEffect(() => { selected.current?.scrollIntoView({ block: 'start' }); }, []);
   function step(by: number) {
     const hunks = panel.current!.querySelectorAll('[data-hunk]');
     if (!hunks.length) return;
@@ -255,7 +287,9 @@ export function Changes({ rows, jump, client, target }: {
     <p>{t('Changes in loaded messages only')}</p>
     {!files.size ? <p>{t('No changes in this turn.')}</p> : <div className="bar"><button onClick={() => step(-1)}>{t('Previous hunk')}</button>
       <button onClick={() => step(1)}>{t('Next hunk')}</button></div>}
-    {[...files].map(([path, items]) => <section key={path}><h3>{path}</h3>
+    {[...files].map(([path, { items, additions, deletions }]) =>
+      <section key={path} ref={path === initial ? selected : undefined}>
+      <h3>{path} <ChangeCount additions={additions} deletions={deletions}/></h3>
       {items.map(({ key, diff, ref, truncated, binary }, i) => <div key={key + i}><button onClick={() => jump(key)}><SquareArrowOutUpRight/>{t('Show in chat')}</button>
         {truncated && <p>{t('Partial diff')}</p>}
         {binary ? <p>{t('Binary change')}</p> : diff ? <Lines diff={diff}/> : ref ?

@@ -81,6 +81,9 @@ export type Snapshot = {
   // History arrived at least once, and whether the wait for it is overdue.
   loaded: boolean; slow?: boolean; gap?: boolean;
   usage?: Extract<AgentMessage, { type: 'token-count' }>; context?: { used: number; max?: number };
+  runtime?: { turns?: number; agentMs?: number; totalMs?: number };
+  sessionUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: number; inputIncludesCacheSubsets: boolean };
+  run?: Extract<AgentMessage, { type: 'run-summary' }>; lastCompletedAt?: number;
   outbox?: { id: string; text: string };
   options?: Extract<Frame, { kind: 'options' }>;
   commands: Extract<Frame, { kind: 'commands' }>['commands'];
@@ -329,17 +332,48 @@ export class Conversation {
       } catch { this.refreshCursor = this.refreshing = undefined; }
     }
   }
+  private observeTelemetry(message: AgentMessage) {
+    if (message.type === 'token-count') this.publish({ usage: message });
+    if (message.type === 'run-summary') {
+      if (message.status === 'running') this.publish({ run: message });
+      else this.publish({ ...(this.value.run?.key === message.key && { run: undefined }),
+        ...(!message.turnContinues && { lastCompletedAt: message.completedAt }) });
+    }
+    if (message.type === 'status' && ['idle', 'stopped', 'error'].includes(message.status)) this.publish({ run: undefined });
+    if (message.type !== 'metadata-update' || !message.value || typeof message.value !== 'object') return;
+    const value = message.value as Record<string, unknown>;
+    const number = (field: string) => {
+      const n = value[field];
+      return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : undefined;
+    };
+    switch (message.key) {
+      case 'contextUsage': case 'context-usage': case 'context': {
+        const used = number('used') ?? number('tokensUsed') ?? number('input') ?? number('current');
+        const max = number('max') ?? number('tokensTotal') ?? number('limit') ?? number('total');
+        if (used !== undefined) this.publish({ context: { used, max: max || undefined } });
+        break;
+      }
+      case 'runtimeTotals': case 'runtime-totals':
+        this.publish({ runtime: {
+          turns: number('turnCount') ?? number('turns') ?? this.value.runtime?.turns,
+          agentMs: number('agentRuntimeMs') ?? this.value.runtime?.agentMs,
+          totalMs: number('totalRuntimeMs') ?? number('runtimeMs') ?? this.value.runtime?.totalMs,
+        } });
+        break;
+      case 'sessionUsage': case 'session-usage': case 'clineSessionUsage':
+        // A snapshot replaces all buckets, including the cache accounting rule.
+        this.publish({ sessionUsage: value.windowClipped ? undefined : {
+          input: number('input') ?? number('inputTokens'), output: number('output') ?? number('outputTokens'),
+          cacheRead: number('cacheRead') ?? number('cacheReadTokens'), cacheWrite: number('cacheWrite') ?? number('cacheCreationTokens'),
+          cost: number('cost'), inputIncludesCacheSubsets: value.inputIncludesCacheSubsets === true } });
+    }
+  }
   // The session frame describes the moment of attaching. Follow live status
   // from there, or Stop and the activity marks go stale within one turn.
   private observeState(message: AgentMessage) {
     const live = applyLive(this.value.live, message, this.ref.tool);
     if (live !== this.value.live) this.publish({ live });
-    if (message.type === 'token-count') this.publish({ usage: message });
-    if (message.type === 'metadata-update' && message.key === 'contextUsage') {
-      const value = message.value as { used?: unknown; max?: unknown } | null;
-      if (typeof value?.used === 'number') this.publish({ context: { used: value.used,
-        max: typeof value.max === 'number' ? value.max : undefined } });
-    }
+    this.observeTelemetry(message);
     const { session } = this.value;
     if (message.type !== 'status' || !session) return;
     // Idle ends work in progress. It does not answer a pending question.
@@ -357,7 +391,7 @@ export class Conversation {
         this.attempt = 0;
         // A command acknowledgement can repeat idle before compaction starts.
         this.publish({ session: event, status: 'Online', occupied: false, attached: true, feedback: undefined,
-          ...(event.info.status !== 'working' && this.value.session?.info.status === 'working' && { live: endTurn(this.value.live) }) });
+          ...(event.info.status !== 'working' && this.value.session?.info.status === 'working' && { live: endTurn(this.value.live), run: undefined }) });
         break;
       case 'history': {
         if ('clientMessageId' in event && event.clientMessageId && event.reset === false) {
@@ -395,7 +429,9 @@ export class Conversation {
         this.publish({ paging: undefined, pageError: undefined, findPage: undefined,
           gap: !!event.gap || !!event.truncated && !event.olderCursor, ...(event.gap && { interrupted: true }),
           total: event.truncated?.total, loaded: true, slow: false, ...(event.reset !== false && { outbox: undefined }) });
-        for (const message of event.messages) if (message.type === 'token-count' || message.type === 'metadata-update') this.observeState(message);
+        if (event.reset !== false) this.publish({ run: undefined, lastCompletedAt: undefined, usage: undefined,
+          context: undefined, runtime: undefined, sessionUsage: undefined });
+        for (const message of event.messages) this.observeTelemetry(message);
         this.publish({ live });
         break;
       }

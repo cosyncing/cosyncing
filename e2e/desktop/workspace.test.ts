@@ -1022,6 +1022,8 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         { t: 'final', key: 'answer', text: 'The index is rebuilt in **two places**.\n\n- On startup, the app reads the saved index.\n- When a document changes, only its own entry is updated.\n\nThe next step is to check the watcher in `src/index.ts`.' },
         { t: 'run', key: 'review', turnId: 'review', status: 'done', assistantMessageKey: 'answer', totalRuntimeMs: 13200,
           tokens: { input: 126450, output: 12848, cacheRead: 1200000, cacheWrite: 875, cost: 0.0512 } },
+        { t: 'runtime-totals', value: { turnCount: 1, agentRuntimeMs: 12000, totalRuntimeMs: 13200 } },
+        { t: 'context-usage', value: { tokens: 160000, contextWindow: 200000 } },
       ],
     });
     writeFileSync(join(pi.cwd, 'README.md'), '# Atlas\n\nSearch index notes');
@@ -1071,6 +1073,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await pools.getByText('Claude/GPT').waitFor();
       expect(await pools.locator('.quota>span').allTextContents()).toEqual(['Gemini', 'Claude/GPT']);
       expect(await pools.locator('.quota b').allTextContents()).toEqual(['48%', '62%']);
+      const resetTime = pools.locator('time[datetime]').last();
+      expect(await resetTime.innerText()).toMatch(/^\d+ d$/);
+      expect(await resetTime.getAttribute('aria-label')).toMatch(/^Resets in /);
       const hours = overview.locator('.hour');
       expect(await hours.count()).toBe(24);
       await hours.first().hover();
@@ -1114,6 +1119,11 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.locator('.transcript').getByText('The checks are running.').waitFor();
       expect(await page.locator('.transcript').innerText()).not.toContain('Background agent');
       await capture('background-work');
+      await title('Session status').click();
+      const status = page.locator('.status-panel');
+      await status.getByText('Review the error messages').waitFor();
+      expect(await status.innerText()).not.toContain('Run the browser tests');
+      await button('Close panel').click();
       await strip.getByRole('button').first().click();
       const card = (name: string) => band.locator('.live-card').filter({ hasText: name });
       expect(await card('Review the error messages').innerText()).toMatch(/Background agent · \d+m \d+s[\s\S]*Running/);
@@ -1250,7 +1260,14 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await title(label).click();
         await button('Close panel').waitFor();
         if (name === 'status') {
-          expect(await page.locator('.panel data').allTextContents()).toEqual(['126.5k', '12.8k', '1.2M', '875']);
+          await status.getByRole('heading', { name: 'This conversation' }).waitFor();
+          expect(await status.getByRole('meter', { name: 'Context used' }).getAttribute('value')).toBe('80');
+          expect(await status.getByText('1.3M').getAttribute('value')).toBe('1340173');
+          await status.getByText('12s', { exact: true }).waitFor();
+          await status.getByText('$0.05', { exact: true }).waitFor();
+          await status.getByRole('button', { name: 'Answers' }).click();
+          expect(await status.getByRole('button', { name: 'Answers', pressed: true }).count()).toBe(1);
+          await status.getByTitle('Use global setting').click();
         }
         if (name === 'files') {
           // Files returns to the last file. Leave its folder for the workspace.
