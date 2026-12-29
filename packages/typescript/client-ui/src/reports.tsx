@@ -16,14 +16,15 @@ import { distribution, hourRange, hours, money, windowOf } from './usage';
 
 export type Reading = {
   day: string; usage?: Report | null; quota?: Quota | null;
-  pending: Set<Promise<void>>; saved?: boolean; failed?: boolean;
+  pending: Map<'usage' | 'quota', Promise<void>>; saved?: boolean; failed?: boolean;
 };
 
 // Keep in-flight reads across server switches. Each response can paint on its own.
-export function useReports(host: Host, accounts: Account[], cache: Map<string, Reading>, enabled: boolean, revision: number) {
+// The Usage page loads its own figures and only needs the limits.
+export function useReports(host: Host, accounts: Account[], cache: Map<string, Reading>, wanted: 'all' | 'quota' | undefined, revision: number) {
   const [, update] = useState(0);
   useEffect(() => {
-    if (!enabled) return;
+    if (!wanted) return;
     let active = true;
     function scan() {
       const range = windowOf('day');
@@ -31,24 +32,24 @@ export function useReports(host: Host, accounts: Account[], cache: Map<string, R
         const { id } = account;
         let reading = cache.get(id);
         if (!reading || reading.day !== range.from) {
-          reading = { day: range.from, pending: new Set(), quota: reading?.quota };
+          reading = { day: range.from, pending: new Map(), quota: reading?.quota };
           cache.set(id, reading);
         }
-        if (!reading.pending.size) {
-          const client = host.client(id);
-          reading.failed = false;
-          reading.pending.add(client.request('usage', range).then(({ data }) => {
+        const client = host.client(id);
+        if (!reading.pending.size) reading.failed = false;
+        if (wanted === 'all' && !reading.pending.has('usage'))
+          reading.pending.set('usage', client.request('usage', range).then(({ data }) => {
             reading.usage = data;
             if (cache.get(id) === reading) saveLater(host, account, 'usage', () => ({ day: range.from, usage: data }));
           }, () => { reading.usage ??= null; reading.failed = true; }));
-          reading.pending.add(client.request('quota', null).then(({ data }) => {
+        if (!reading.pending.has('quota'))
+          reading.pending.set('quota', client.request('quota', null).then(({ data }) => {
             reading.quota = data;
             if (cache.get(id) === reading) saveLater(host, account, 'quota', () => ({ quota: data }));
           }, () => { reading.quota ??= null; reading.failed = true; }));
-        }
-        for (const request of reading.pending) void request.then(() => {
-          reading.pending.delete(request);
-          if (!reading.pending.size) reading.saved = false;
+        for (const [kind, request] of reading.pending) void request.then(() => {
+          if (reading.pending.get(kind) === request) reading.pending.delete(kind);
+          if (!reading.pending.size && wanted === 'all') reading.saved = false;
           if (active) update(n => n + 1);
         });
       }
@@ -56,7 +57,7 @@ export function useReports(host: Host, accounts: Account[], cache: Map<string, R
     scan();
     const timer = setInterval(() => { if (!document.hidden) scan(); }, 60000);
     return () => { active = false; clearInterval(timer); };
-  }, [enabled, revision, accounts, host, cache]);
+  }, [wanted, revision, accounts, host, cache]);
 }
 
 const providers: Record<string, string> = { minimax: 'MiniMax', commandcode: 'Command Code', zai: 'Z.ai', opencode_go: 'OpenCode Go' };
