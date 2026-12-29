@@ -117,7 +117,7 @@ class _ArtifactMetadataChip extends StatelessWidget {
         ? viewportWidth
         : viewportWidth - 64;
 
-    return MetadataChip(label: label, maxWidth: maxChipWidth, bordered: true);
+    return MetadataChip(label: label, maxWidth: maxChipWidth);
   }
 }
 

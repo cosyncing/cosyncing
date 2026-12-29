@@ -1474,26 +1474,20 @@ class _ModeToggle extends StatelessWidget {
       );
     }
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: compact ? null : Border.all(color: tokens.separator),
-        borderRadius: BorderRadius.circular(tokens.radiusXs),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          segment(
-            FileViewMode.source,
-            sourceLabel,
-            const Key('file-viewer-mode-source'),
-          ),
-          segment(
-            FileViewMode.rendered,
-            renderedLabel,
-            const Key('file-viewer-mode-rendered'),
-          ),
-        ],
-      ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        segment(
+          FileViewMode.source,
+          sourceLabel,
+          const Key('file-viewer-mode-source'),
+        ),
+        segment(
+          FileViewMode.rendered,
+          renderedLabel,
+          const Key('file-viewer-mode-rendered'),
+        ),
+      ],
     );
   }
 }

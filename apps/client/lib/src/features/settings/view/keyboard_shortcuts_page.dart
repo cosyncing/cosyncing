@@ -1,6 +1,7 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/shortcuts/app_shortcuts.dart';
 import 'package:cosyncing_client/src/design/app_fonts.dart';
+import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:flutter/material.dart';
 
 /// Help screen documenting the app's real keyboard shortcuts.
@@ -214,10 +215,9 @@ class _ShortcutKeyPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: theme.colorScheme.outline),
+        borderRadius: BorderRadius.circular(context.tokens.radiusSm),
         color: theme.colorScheme.surfaceContainerHighest,
       ),
       child: Text(

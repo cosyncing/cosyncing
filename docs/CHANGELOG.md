@@ -9,6 +9,15 @@ channels. They can share a product version, but each channel retains its own
 publication and acceptance controls. Artifact-specific notes and downloads are
 available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases).
 
+## Unreleased
+
+### Changed
+
+- The desktop session bar and Overview button now match the 32 dp file
+  tab bar, giving conversations 20 dp more vertical space.
+- **This server** and **All servers** use bold text for the active scope.
+  Inputs, chips, menus and panels use fewer outlines.
+
 ## 0.16.5 — 2026-12-28
 
 ### Changed

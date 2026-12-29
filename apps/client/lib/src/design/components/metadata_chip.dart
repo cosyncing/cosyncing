@@ -11,7 +11,6 @@ class MetadataChip extends StatelessWidget {
   const MetadataChip({
     required this.label,
     this.maxWidth,
-    this.bordered = false,
     super.key,
   });
 
@@ -21,28 +20,29 @@ class MetadataChip extends StatelessWidget {
   /// Optional maximum width; when set the label ellipsizes on overflow.
   final double? maxWidth;
 
-  /// Whether to draw a hairline border in the separator color.
-  final bool bordered;
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = context.tokens;
     final limit = maxWidth;
     final chip = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      constraints: const BoxConstraints(minHeight: 20),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         color: tokens.surface2,
         borderRadius: BorderRadius.circular(tokens.radiusSm),
-        border: bordered ? Border.all(color: tokens.separator) : null,
       ),
-      child: Text(
-        label,
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: tokens.textSecondary,
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: tokens.textSecondary,
+          ),
+          maxLines: 1,
+          overflow: limit != null ? TextOverflow.ellipsis : null,
         ),
-        maxLines: 1,
-        overflow: limit != null ? TextOverflow.ellipsis : null,
       ),
     );
     if (limit == null) {

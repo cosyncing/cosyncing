@@ -611,7 +611,6 @@ class _TransferSearchField extends StatelessWidget {
         hintText: l10n.transferSearchLabel,
         labelText: l10n.transferSearchLabel,
         prefixIcon: const Icon(Icons.search),
-        border: const OutlineInputBorder(),
         suffixIcon: query.trim().isEmpty
             ? null
             : IconButton(
@@ -768,32 +767,22 @@ class _TransferSessionGroup extends StatelessWidget {
           style: theme.textTheme.titleSmall,
         ),
         const SizedBox(height: 8),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border.all(color: theme.colorScheme.outlineVariant),
-            borderRadius: BorderRadius.circular(8),
+        for (var index = 0; index < transfers.length; index++) ...[
+          if (index > 0) const SizedBox(height: 4),
+          _TransferRow(
+            transfer: transfers[index],
+            isOwningBrokerProfile: _isOwnedByActiveProfile(
+              transfers[index],
+              activeBrokerProfileId,
+            ),
+            hasActiveBrokerClient: hasActiveBrokerClient,
+            isSelected: selectedTransferIds.contains(transfers[index].id),
+            onSelectionChanged: onSelectionChanged,
+            onRetryTransfer: onRetryTransfer,
+            onCancelTransfer: onCancelTransfer,
+            onSelectFileToResumeUpload: onSelectFileToResumeUpload,
           ),
-          child: Column(
-            children: [
-              for (var index = 0; index < transfers.length; index++) ...[
-                if (index > 0) const SizedBox(height: 4),
-                _TransferRow(
-                  transfer: transfers[index],
-                  isOwningBrokerProfile: _isOwnedByActiveProfile(
-                    transfers[index],
-                    activeBrokerProfileId,
-                  ),
-                  hasActiveBrokerClient: hasActiveBrokerClient,
-                  isSelected: selectedTransferIds.contains(transfers[index].id),
-                  onSelectionChanged: onSelectionChanged,
-                  onRetryTransfer: onRetryTransfer,
-                  onCancelTransfer: onCancelTransfer,
-                  onSelectFileToResumeUpload: onSelectFileToResumeUpload,
-                ),
-              ],
-            ],
-          ),
-        ),
+        ],
       ],
     );
   }
