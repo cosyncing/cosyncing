@@ -295,6 +295,8 @@ pre code {padding:0;font:inherit;background:none}
 .row-actions {position:absolute;right:0;bottom:-6px;display:flex;opacity:0;background:var(--bg);color:var(--muted);border-radius:6px;z-index:1}
 .mine .row-actions {bottom:auto;top:100%}
 article:hover .row-actions,.row-actions:focus-within {opacity:1}
+/* The actions of a prompt reach into the next row, which is painted later. */
+.row:is(:hover,:focus-within) {z-index:1}
 .row-actions button {padding:5px}
 .row-actions svg {width:14px;height:14px}
 .row .run-summary {display:block;font-variant-numeric:tabular-nums;font-size:.86em;color:var(--faint)}
@@ -626,7 +628,7 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
   .splitter {display:none}
   .page {padding-block:22px 44px}
 }
-@media (hover:none) {.row-actions {opacity:1}}
+@media (hover:none) {.row-actions {opacity:1} .row:has(.mine) {z-index:1}}
 @media (max-width:970px) {.panel {position:absolute;inset:0;z-index:5;width:100%}}
 @media (prefers-reduced-motion:no-preference) {
   button {transition:background-color .1s}

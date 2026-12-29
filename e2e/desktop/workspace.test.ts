@@ -338,7 +338,9 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
         return { x: right - (width - el.clientWidth) / 2, top, bottom, width: width - el.clientWidth };
       });
       if (bar.width) {
-        await first.mouse.move(bar.x, bar.bottom - 22);
+        // Arrow buttons sit below the handle except on macOS, where it is
+        // shorter than this distance from the end.
+        await first.mouse.move(bar.x, bar.bottom - (process.platform === 'darwin' ? 9 : 22));
         await first.mouse.down();
         await first.mouse.move(bar.x, bar.top, { steps: 20 });
         await first.waitForFunction(() => document.querySelector('.transcript')?.scrollTop === 0);
