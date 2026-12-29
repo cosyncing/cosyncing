@@ -201,10 +201,12 @@ void main() {
     Future<void> history(
       List<Map<String, dynamic>> rows, {
       bool reset = true,
+      String? endCursor,
     }) async {
       fakeConnection.emitEvent(
         HistoryWireEvent(
           reset: reset,
+          endCursor: endCursor,
           messages: [for (final row in rows) message(row)],
         ),
       );
@@ -444,12 +446,16 @@ void main() {
       ]);
     });
 
-    for (final echoFirst in [false, true]) {
+    for (final (echoFirst, cursor) in [
+      (false, null),
+      (true, null),
+      (true, 'tail'),
+    ]) {
       test(
-        'queued release waits for its turn boundary (echo first $echoFirst)',
+        'queue waits for its turn (early $echoFirst, cursor $cursor)',
         () async {
           final controller = await attach();
-          await history([first, running]);
+          await history([first, running], endCursor: cursor);
           fakeConnection.emitSessionControl(
             const {
               'drive': {'state': 'driving', 'supported': true},
@@ -487,14 +493,18 @@ void main() {
             projectedRows().where((r) => r == 'user-message:$id'),
             hasLength(1),
           );
-          await history([
-            first,
-            running,
-            error,
-            failed,
-            retry,
-            answer,
-          ], reset: false);
+          await history(
+            [
+              first,
+              running,
+              error,
+              failed,
+              retry,
+              answer,
+            ],
+            reset: false,
+            endCursor: cursor == null ? null : 'next',
+          );
           expectTurns(answered: true);
           expect(read().optimisticPrompts, isEmpty);
         },

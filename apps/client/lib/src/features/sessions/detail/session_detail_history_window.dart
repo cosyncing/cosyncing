@@ -1289,10 +1289,15 @@ final class TranscriptHistoryWindow {
   /// with no gap: the broker confirmed that cursor, so the frame was only
   /// capped, and every retained page is still a range of the same history
   /// (see [_caughtUpWindow]).
+  ///
+  /// [provisionalKeys] are queue positions whose delivery order the client
+  /// still overrides. They cannot locate a keyless row across a replay.
+  /// [onCurrentDelta] fires only for a delta with current state readings.
   TranscriptHistoryWindow applyHistory(
     HistoryWireEvent event, {
     String? preserveMessageKey,
     bool catchUp = false,
+    Set<String> provisionalKeys = const {},
     void Function()? onCurrentDelta,
   }) {
     if (!initialized) {
@@ -1318,6 +1323,9 @@ final class TranscriptHistoryWindow {
         final matches = _matchRestatedKeylessRows(
           retained: retained,
           frame: event.messages,
+          isFixedRow: (i) => !provisionalKeys.contains(
+            stableTranscriptMessageKey(retained[i]),
+          ),
           anchorIndexByKey: {
             for (var i = 0; i < event.messages.length; i++)
               if (_isReconcilePositionAnchor(event.messages[i]))
@@ -1343,7 +1351,7 @@ final class TranscriptHistoryWindow {
     }
     var next = base;
     if (event.messages.isNotEmpty || event.endCursor != null) {
-      next = next._applyHistoryDelta(event, onCurrentDelta);
+      next = next._applyHistoryDelta(event, provisionalKeys, onCurrentDelta);
     }
     var nextPages = next.pages;
     final preservesUnavailablePaging =
@@ -1690,6 +1698,7 @@ final class TranscriptHistoryWindow {
   /// the release is healed.
   TranscriptHistoryWindow _applyHistoryDelta(
     HistoryWireEvent event,
+    Set<String> provisionalKeys,
     void Function()? onCurrentDelta,
   ) {
     final messages = event.messages;
@@ -1705,10 +1714,15 @@ final class TranscriptHistoryWindow {
       isLiveRow: tailBlockRows == null
           ? null
           : (index) => index >= tailBlockRows,
-      // The block's own rows: a frame placed each of them.
-      isFixedRow: tailBlockRows == null
-          ? null
-          : (index) => index < tailBlockRows && !tailLiveOnly.contains(index),
+      // Even without cursor metadata, a queue that is still being
+      // repositioned cannot bound a restated error on either side.
+      isFixedRow: (index) =>
+          (tailBlockRows == null ||
+              (index < tailBlockRows && !tailLiveOnly.contains(index))) &&
+          (provisionalKeys.isEmpty ||
+              !provisionalKeys.contains(
+                stableTranscriptMessageKey(tail.messages[index]),
+              )),
     );
     var nextQuestionState = base.questionState;
     if (!reconciled.frameSuperseded) {

@@ -2085,6 +2085,10 @@ class SessionDetailController
             event,
             preserveMessageKey: _historyViewportAnchorKey,
             catchUp: catchUp,
+            provisionalKeys: {
+              for (final prompt in state.optimisticPrompts)
+                if (prompt.queued) ?prompt.echoKey,
+            },
             onCurrentDelta: () => authoritativeDelta = true,
           );
           _afterHistoryFrame(
