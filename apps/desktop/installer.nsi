@@ -9,6 +9,7 @@ InstallDir "$LOCALAPPDATA\Programs\cosyncing-desktop-preview"
 InstallDirRegKey HKCU "${Registration}" "InstallLocation"
 !define Preview "app\${PRODUCT_FILENAME}.exe"
 AutoCloseWindow true
+BrandingText " "
 Page custom options rememberServer
 !insertmacro MUI_PAGE_INSTFILES
 UninstPage custom un.options un.rememberChoice

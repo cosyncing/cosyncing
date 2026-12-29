@@ -23,35 +23,43 @@ function silent(file: string, destination: string) {
 // Only a reader sees the page that asks about the server. A silent install skips it.
 const page = String.raw`
   $ErrorActionPreference = 'Stop'
-  Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
-  $element = [Windows.Automation.AutomationElement]
-  $setup = Start-Process $env:SETUP -PassThru
-  function Picture($area) {
-    $picture = New-Object Drawing.Bitmap ([int]$area.Width), ([int]$area.Height)
-    [Drawing.Graphics]::FromImage($picture).CopyFromScreen([int]$area.X, [int]$area.Y, 0, 0, $picture.Size)
-    $picture.Save($env:PICTURE)
+  Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+  Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Page {
+  delegate bool Each(IntPtr child, IntPtr unused);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Each each, IntPtr unused);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr a, IntPtr b);
+  // -1 without the question, otherwise whether it is on.
+  public static int Choice(IntPtr window) {
+    int state = -1;
+    EnumChildWindows(window, delegate(IntPtr child, IntPtr unused) {
+      StringBuilder text = new StringBuilder(200);
+      GetWindowText(child, text, 200);
+      if (text.ToString().StartsWith("Also set up the cosyncing server")) state = (int)SendMessage(child, 0xF0, IntPtr.Zero, IntPtr.Zero);
+      return true;
+    }, IntPtr.Zero);
+    return state;
   }
+}
+'@
+  $setup = Start-Process $env:SETUP -PassThru
   try {
-    $choice = New-Object Windows.Automation.PropertyCondition ($element::ControlTypeProperty), ([Windows.Automation.ControlType]::CheckBox)
+    $choice = -1
     foreach ($i in 1..100) {
       Start-Sleep -Milliseconds 300
       $setup.Refresh()
       if ($setup.HasExited) { throw 'The installer ended by itself: ' + $setup.ExitCode }
-      if ($setup.MainWindowHandle -eq 0) { continue }
-      $window = $element::FromHandle($setup.MainWindowHandle)
-      $box = $window.FindFirst('Descendants', $choice)
-      if ($box) { break }
-    }
-    if (!$box) {
-      Picture ([Windows.Forms.Screen]::PrimaryScreen.Bounds)
-      $names = if ($window) { $window.FindAll('Subtree', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.ClassName + ' ' + $_.Current.Name } }
-      throw 'The installer did not ask about the server. It shows: ' + ($names -join '; ')
+      if ($setup.MainWindowHandle -ne 0) { $choice = [Page]::Choice($setup.MainWindowHandle) }
+      if ($choice -ge 0) { break }
     }
     Start-Sleep -Milliseconds 500
-    Picture $window.Current.BoundingRectangle
-    if ($box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On') {
-      throw 'A new computer should offer the server.'
-    }
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = New-Object Drawing.Bitmap $screen.Width, $screen.Height
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+    $picture.Save($env:PICTURE)
+    if ($choice -ne 1) { throw 'The installer should offer the server on a new computer: ' + $choice }
   } finally { if (!$setup.HasExited) { Stop-Process -Id $setup.Id -Force } }`;
 try {
   if (windows) {
