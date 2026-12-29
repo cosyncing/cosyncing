@@ -2516,6 +2516,8 @@ export interface FsDirectoryResult {
 /** Result of a bounded workspace filename/path-suffix search. */
 export interface FsSearchResult {
   query: string;
+  /** Set when `partial=1` was honored: part of a name matches, or of a path when the query has a slash. */
+  partial?: true;
   matches: FsNodeInfo[];
   /** More matches may exist beyond the time, entry, depth or result budget. */
   truncated: boolean;
