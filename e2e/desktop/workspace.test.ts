@@ -883,6 +883,8 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
         expect((await session.commands()).filter(c => c.kind === 'prompt').map(c => c.text)).toEqual([session.title]);
       }
       await roster.getByText(notes.title).click();
+      // The pane changes once no other window claims the session.
+      await panes.nth(1).locator('.toolbar').getByText(notes.title).waitFor();
       await panes.nth(1).getByLabel('Message', { exact: true }).fill(summary);
       const created = app.waitForEvent('window');
       await palette(page, 'Move to new window');
