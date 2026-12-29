@@ -347,6 +347,9 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
         await first.mouse.move(bar.x, bar.bottom - (process.platform === 'darwin' ? 9 : 22));
         await first.mouse.down();
         await first.mouse.move(bar.x, bar.top, { steps: 20 });
+        // Chromium follows one move per frame and can skip the last of a burst.
+        await first.evaluate(() => new Promise(requestAnimationFrame));
+        await first.mouse.move(bar.x, bar.top - 1);
         await first.waitForFunction(() => document.querySelector('.transcript')?.scrollTop === 0);
         await first.mouse.up();
       } else await first.keyboard.press('Control+Home');
