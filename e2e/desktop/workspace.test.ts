@@ -1164,6 +1164,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await rail.locator('.folder-line').filter({ hasText: 'web' }).hover();
       await rail.locator('.folder-line').filter({ hasText: 'web' }).getByTitle('Unpin').click();
       await rail.getByText('Pinned', { exact: true }).waitFor({ state: 'hidden' });
+      await rail.locator('.folder-line').filter({ hasText: 'atlas' }).hover();
       await title('New session in atlas').click();
       await dialog.locator('select[name=tool]').waitFor();
       expect(await dialog.getByLabel('Project directory').inputValue()).toBe(pi.cwd);

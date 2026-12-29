@@ -254,6 +254,9 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   const [frozen, freeze] = useState<number>();
   const display = useCallback((rows: Row[]) => displayRows(rows, mode, jump?.key), [mode, jump?.key]);
   const lastJump = useRef<{ key: string }>(undefined);
+  // The row a jump is still moving to. Saved messages can arrive meanwhile and
+  // push it to another index.
+  const landing = useRef<{ index: number }>(undefined);
   const place = places.get(conversation);
   const { rows, near, glance, positions: savedPositions } = useHistoryWindow(conversation, state.disk, state.rows,
     display, frozen !== undefined, jump && jump !== lastJump.current ? jump.position : place?.position);
@@ -348,6 +351,8 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   }
   function latest() {
     stop();
+    list.cancelScroll();
+    landing.current = undefined;
     follow.current = true;
     setAway(false);
     reserve(0);
@@ -377,6 +382,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     direction.current = way;
     seek(way === 'start');
     list.cancelScroll();
+    landing.current = undefined;
     follow.current = way === 'newer' && !state.newer && !state.interrupted && el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
     setAway(!follow.current);
     // Folded pages can be shorter than a screen. Leave room below the
@@ -390,15 +396,19 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   useLayoutEffect(() => {
     const el = container.current!;
     if (held.current) return;
-    if (jump && lastJump.current !== jump) {
+    if (jump && (lastJump.current !== jump || landing.current !== undefined)) {
       let i = positions.get(jump.key) ?? -1;
       if (i < 0 && jump.text) i = rows.findIndex(r => !('from' in r) && words(r.message) === jump.text);
+      if (i !== -1 && lastJump.current === jump && landing.current?.index === i) return;
       if (i !== -1) {
         lastJump.current = jump;
+        const goal = landing.current = { index: i };
         stop();
         follow.current = false;
         setAway(true);
         list.scrollToIndex(i, { align: 'center', onSettled: landed => {
+          if (landing.current !== goal) return;
+          landing.current = undefined;
           if (landed && container.current) remember(container.current);
         } });
         requestAnimationFrame(() => {

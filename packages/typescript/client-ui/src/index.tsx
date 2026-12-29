@@ -103,7 +103,7 @@ function App({ host }: { host: Host }) {
         if (sessions) rosters.set(account.id, { sessions });
         const today = windowOf('day').from;
         if (quota || usage) reports.set(account.id, { day: today, usage: day === today ? usage : undefined,
-          quota, saved: true, pending: new Set() });
+          quota, saved: true, pending: new Map() });
       }));
       pick(active);
       list(accounts);
@@ -288,7 +288,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const home = page === 'Overview' || !page && !active && panes.length === 1;
   const multi = accounts.length > 1;
   const aggregate = all && multi;
-  useReports(host, accounts, reports, home || authorized && page === 'Settings' && category === 'Usage', revision);
+  useReports(host, accounts, reports, home ? 'all' : authorized && page === 'Settings' && category === 'Usage' ? 'quota' : undefined, revision);
   const previousRoute = useRef('');
   const restoringRoute = useRef(false);
   const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
