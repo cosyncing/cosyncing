@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- In the desktop and browser previews, pin projects and sessions above the
+  list and drag them into order; pins stay whatever the filters say. Filters
+  open in a panel, with last active from one hour to 30 days or your own dates.
 - In the desktop and browser previews, Settings has a search and calmer pages,
   and every server has a page of its own for updates, addresses, workspace
   access, agents, devices, storage and notifications.

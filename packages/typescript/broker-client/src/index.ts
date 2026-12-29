@@ -58,8 +58,11 @@ export type Agent = { id: string; displayName: string; canCreateSession?: boolea
   canFork?: boolean; canClone?: boolean; canTranscriptExport?: boolean };
 export type Health = {
   status?: string; machine?: string; principal?: { kind?: string };
-  features?: { httpWorkspaceBrowsing?: boolean }; [key: string]: unknown;
+  features?: { httpWorkspaceBrowsing?: boolean; pins?: boolean }; [key: string]: unknown;
 };
+// What the reader keeps above the list, in their order.
+export type Pin = { kind: 'session'; tool: string; id: string } | { kind: 'project'; path: string };
+export type Pins = { revision: number; items: Pin[] };
 type RosterQuery = { window: '7d' | 'all'; refresh?: boolean; etag?: string };
 export type Roster = { sessions: SessionInfo[]; revision?: number; complete?: boolean; etag?: string };
 export type RosterBatch = {
@@ -95,6 +98,9 @@ export type Operations = {
   } }];
   exportTranscript: [Ref & { nonce: string }, { artifact: Extract<AgentMessage, { type: 'file-artifact' }> }];
   visibility: [Ref & { hidden: boolean }, unknown];
+  pins: [null, Pins];
+  // A conflict answers with the list as it is now.
+  savePins: [{ baseRevision: number; items: Pin[] }, Pins & { conflict?: boolean }];
   files: [Ref & { path: string }, Directory];
   read: [Ref & { path: string }, BrowserFile];
   readWhole: [Ref & { path: string }, Uint8Array];
@@ -267,6 +273,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     }
     if (response.status === 304 && validator) return null;
     if (!response.ok) {
+      if (path === '/api/pins' && response.status === 409) return { ...await response.json() as Pins, conflict: true };
       if (path.startsWith('/api/storage') && [403, 404, 409].includes(response.status)) {
         await response.body?.cancel();
         throw Error('Storage ' + response.status);
@@ -362,6 +369,8 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       case 'prepareExport': return fetchBroker(pathOf(args) + '/export/preflight', 'POST', {});
       case 'exportTranscript': return fetchBroker(pathOf(args) + '/export', 'POST', { nonce: args.nonce });
       case 'visibility': return fetchBroker(pathOf(args) + '/visibility', 'PATCH', { hidden: args.hidden });
+      case 'pins': return fetchBroker('/api/pins');
+      case 'savePins': return fetchBroker('/api/pins', 'PUT', args);
       case 'files': return fetchBroker(pathOf(args) + '/fs?path=' + encodeURIComponent(args.path));
       case 'read': return fetchBroker(pathOf(args) + '/fs/read?path=' + encodeURIComponent(args.path) + '&maxBytes=8388608');
       case 'readWhole': return fetchBroker(pathOf(args) + '/fs/download?path=' + encodeURIComponent(args.path), 'GET', undefined, { binary: true });

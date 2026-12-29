@@ -128,9 +128,26 @@ nav [aria-current=page],.settings-index [aria-current=page],.session-line.select
 .search:focus-within {box-shadow:inset 0 0 0 1px var(--border)}
 nav>.search {margin:10px 0 4px;flex:none}
 .applied svg,.search button[aria-expanded=true] svg {color:var(--ink)}
-.roster-filters {display:grid;grid-template-columns:1fr auto;gap:2px 6px;padding:4px 0 6px;font-size:.9rem}
-.roster-filters select {grid-column:1/-1}
-.roster-filters label {align-self:center;padding-left:8px}
+nav>.search {position:relative}
+.filter-panel {position:absolute;top:calc(100% + 6px);left:0;z-index:9;width:300px;max-width:calc(100vw - 16px);display:grid;gap:14px;padding:14px;
+  border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--shadow);font-size:.9rem;max-height:calc(100dvh - 210px);overflow:auto}
+.filter-panel fieldset {border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+.filter-panel legend {padding:0;margin-bottom:6px;color:var(--muted);font-size:.86rem}
+.chip {display:inline-flex;align-items:center;gap:6px;padding:3px 10px;min-height:28px;border:1px solid var(--line);border-radius:14px;cursor:pointer;color:var(--muted);white-space:nowrap}
+.chip:hover {background:var(--hover)}
+.chip input {position:absolute;opacity:0;pointer-events:none}
+.chip:has(:checked) {background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.chip:has(:focus-visible) {outline:2px solid var(--working);outline-offset:1px}
+.chip .agent-mark {width:14px;height:14px}
+.chip:has(:checked) img.agent-mark {background:#fff;border-radius:3px}
+.dates {display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;margin-top:4px}
+.dates label {display:grid;gap:3px;color:var(--muted);font-size:.86rem;min-width:0}
+.dates input {min-width:0;padding:5px 7px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--ink);font-size:.88rem}
+.filter-panel footer {display:flex;justify-content:space-between;border:0;padding:0;max-height:none;overflow:visible}
+.filter-panel footer button {padding:5px 11px}
+.applied-filters {display:flex;flex-wrap:wrap;gap:4px;padding:2px 0 4px;flex:none}
+.applied-filters button {max-width:100%;padding:2px 7px 2px 10px;gap:4px;border-radius:12px;background:var(--active);font-size:.84rem;min-height:24px}
+.applied-filters svg {width:12px;height:12px;color:var(--muted)}
 .section-label {display:flex;align-items:center;justify-content:space-between;padding:10px 0 2px 8px}
 .section-label .range {font-size:.86rem;color:var(--muted);padding:3px 8px}
 .roster,.page,.strip,.panel-content,.choices,.live-cards {overflow:auto}
@@ -144,12 +161,26 @@ nav>.search {margin:10px 0 4px;flex:none}
 [data-density=compact] .roster button {min-height:27px;padding-block:2px}
 [data-density=spacious] .roster button {min-height:41px}
 .roster .folder {flex:1;gap:9px;color:var(--muted)}
+.folder-line {position:relative;display:flex;width:100%;border-radius:6px}
+.roster .section-label {width:100%;min-height:34px}
+.roster .section-label .range {width:auto;min-height:0;margin-left:auto}
+.roster .note {display:flex;align-items:center;width:100%;padding:0 8px 0 38px;min-height:28px;color:var(--faint);font-size:.88rem}
 .folder strong {font-weight:600;color:var(--ink);flex:1}
 .folder svg {width:16px;height:16px}
 .folder small {font-variant-numeric:tabular-nums}
-.roster .folder-add {position:absolute;right:0;width:30px;justify-content:center;color:var(--muted);opacity:0}
-.roster-row:hover .folder-add,.folder-add:focus-visible {opacity:1;background:var(--hover)}
-.session-line {width:100%;display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;border-radius:6px}
+/* Shown on the row under the pointer, over its time. */
+.row-tools {position:absolute;right:2px;top:0;bottom:0;display:flex;align-items:center;opacity:0;pointer-events:none;border-radius:6px;background:var(--hover);box-shadow:-10px 0 8px -2px var(--hover)}
+.roster .row-tools button,.roster .note .pin {width:26px;min-height:26px;padding:0;justify-content:center;color:var(--muted)}
+.roster .row-tools button:hover,.roster .note .pin:hover {color:var(--ink);background:var(--active)}
+.row-tools svg,.note .pin svg {width:14px;height:14px}
+:is(.folder-line,.session-line):is(:hover,:focus-within) .row-tools {opacity:1;pointer-events:auto}
+.session-line.selected .row-tools {background:var(--active);box-shadow:-10px 0 8px -2px var(--active)}
+.session-line.top {padding-left:8px}
+.session-line .of {flex:none;max-width:40%;font-size:.82rem;color:var(--faint)}
+.land-before::before,.land-after::after {content:"";position:absolute;left:4px;right:4px;height:2px;border-radius:1px;background:var(--working);pointer-events:none}
+.land-before::before {top:-1px}
+.land-after::after {bottom:-1px}
+.session-line {position:relative;width:100%;display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;border-radius:6px}
 .session-line.visible,.session-line:hover {background:var(--hover)}
 .roster .session {flex:1;gap:9px;padding-inline:0}
 .roster .session:hover:not(:disabled) {background:none}

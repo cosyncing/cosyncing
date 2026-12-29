@@ -2,10 +2,10 @@ import { language, t, tr } from './i18n';
 import { StatusPanel } from './status-panel';
 import { Component, useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore, type DragEvent, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal,
+import { ArrowLeft, Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, Pin as PinIcon, PinOff, MessageSquare, Monitor, MoreHorizontal,
   PanelLeft, PanelsTopLeft, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
-import type { Attach, Roster } from '@cosyncing/broker-client';
+import type { Pin, Attach, Roster } from '@cosyncing/broker-client';
 import { type Account, type ContentResult, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, savedTail, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
 import { identities, saveLater } from './saved';
 import { windowOf } from './usage';
@@ -26,14 +26,16 @@ import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './nav
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
 import { Preferences, type Category } from './settings';
-import { AgentMark, SessionList, groupRoster, noFilters, RosterFilters, StatusMark, unreadCompletions } from './session-list';
+import { AgentMark, SessionList, groupRoster, StatusMark, unreadCompletions } from './session-list';
+import { Applied, Filters, filtering, noFilters, reachesBack } from './filters';
+import { moveTo, pinKey, projectPin, sessionPin, shift, usePins, without } from './pins';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Notice, type Action } from './tools';
 import { arrange, leaves, patch, place, showFile, readLayout, remove, replace, splitReason, type Layout, type Leaf, type Edge, type Side, type SavedLayout } from './layout';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Transfers' | 'Updates' |
   'All servers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
-type Menu = { key: string; pane: string; x: number; y: number; roster?: boolean };
+type Menu = { key: string; pane: string; x: number; y: number; roster?: boolean; folder?: string };
 type Request = { key: string; jump?: { key: string; text?: string }; options?: Attach; preview?: Row[] | null };
 type Destination = { account: Account; key: string; row?: string; text?: string; path?: string; title?: string };
 type Target = Destination | { account: Account; page: Page; category?: Category; server?: string };
@@ -239,9 +241,12 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const [events, setEvents] = useState<AttentionEventView[]>([]);
   const [alerts, changeAlerts] = useAlerts();
   const [owner, own] = useState(false);
+  const [keepsPins, supportPins] = useState<boolean>();
   const [clearing, clear] = useState<Notice[]>([]);
   const [all, setAll] = useSaved('allServers', false);
   const [revision, rescan] = useState(0);
+  // Every refresh also asks whether another device changed the pins.
+  const [pinned, askPins] = useState(0);
   const feeds = useRef(new Map<string, AlertFeed>());
   const clickEvent = useRef<(e: AttentionEventView, from: Account) => void>(() => {});
   const [latency, setLatency] = useState(0);
@@ -262,7 +267,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const [filter, search] = useState('');
   const [refining, refine] = useState(false);
   const [criteria, apply] = useState(noFilters);
-  const filtered = !!(criteria.status || criteria.agent || criteria.today);
+  const filtered = filtering(criteria);
   const [showHidden, hidden] = useSaved(id + ':hidden', false);
   const [folded, fold] = useState<string[]>([]);
   const [undo, backup] = useState<Layout>();
@@ -278,13 +283,18 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
   const [recent, remember] = useState<{ path: string; key: string }[]>([]);
   const searchBox = useRef<HTMLInputElement>(null);
-  const expanded = older || !!filter.trim() || (searching && (pop === 'Switch session' || pop === 'Commands'));
+  const expanded = older || !!filter.trim() || reachesBack(criteria) || (searching && (pop === 'Switch session' || pop === 'Commands'));
   const byKey = useMemo(() => new Map(sessions.map(s => [sessionKey(s), s])), [sessions]);
   // Retain names for open tabs and back/forward navigation after search
   // closes. Fresh seven-day rows always take precedence over a past scan.
   const allByKey = useMemo(() => new Map(full?.sessions.map(s => [sessionKey(s), s])), [full]);
   const activeSession = byKey.get(active) ?? allByKey.get(active);
-  const listed = useMemo(() => withHistory(sessions, expanded ? full?.sessions : undefined), [sessions, expanded, full]);
+  const { pins, change: pin } = usePins(client, id, keepsPins, pinned, problem => fail(t(problem)));
+  const pinnedKeys = useMemo(() => new Set(pins.map(pinKey)), [pins]);
+  // A pinned session can be older than the list. Look it up once.
+  const lost = authorized && !loading && pins.some(p => p.kind === 'session' && !byKey.has(pinKey(p)));
+  const listed = useMemo(() => withHistory(sessions, expanded ? full?.sessions : full?.sessions.filter(s => pinnedKeys.has(sessionKey(s)))),
+    [sessions, expanded, full, pinnedKeys]);
   const [pool] = useState(() => new Map<string, Conversation>());
   function reader(key: string) {
     let found = pool.get(key);
@@ -380,12 +390,14 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       else setFullError(errorText(e));
     } finally { if (generation === fullRequest.current) setLoadingFull(false); }
   }
+  const wanted = expanded || lost && !full;
   useEffect(() => {
-    if (authorized && expanded) void loadFull();
+    if (authorized && wanted) void loadFull();
     return () => { fullRequest.current++; };
-  }, [authorized, expanded]);
+  }, [authorized, wanted]);
   async function refresh(force = false, periodic = false) {
     if (force) rescan(n => n + 1);
+    askPins(n => n + 1);
     if (force && authorized && expanded && !loadingFull) void loadFull(true);
     if (inFlight.current) return;
     const request = inFlight.current = Symbol();
@@ -530,6 +542,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     if (!authorized) return;
     void client.request('health', null).then(health => {
       own(health.principal?.kind !== 'peer');
+      supportPins(health.features?.pins === true);
       if (typeof health.machine === 'string') learn(id, health.machine);
     }, () => {});
   }, [authorized]);
@@ -847,9 +860,9 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const lineage = useMemo(() => listed === sessions ? recentLineage : rosterLineage(listed, showHidden),
     [listed, sessions, recentLineage, showHidden]);
   const finished = useMemo(() => unreadCompletions(events), [events]);
-  const { groups, kept } = useMemo(() => groupRoster(lineage, { hidden: showHidden, background, ide }, filter, criteria),
-    [filter, showHidden, lineage, background, ide, criteria]);
-  const sessionActions: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...groups.values()].flatMap(group =>
+  const { groups, kept, pinned: places } = useMemo(() => groupRoster(lineage, { hidden: showHidden, background, ide }, filter, criteria, pins),
+    [filter, showHidden, lineage, background, ide, criteria, pins]);
+  const sessionActions: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...places.values(), ...groups.values()].flatMap(group =>
     group.filter(node => kept.has(node)).map(({ session: s, key, status }) => ({
       label: s.title || s.id, hint: project(s) + ' · ' + s.tool,
       icon: <><MessageSquare/><StatusMark status={status} unread={finished.has(key)}/></>, run: () => open(key),
@@ -858,7 +871,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     if (to.id !== id) choose(to);
   }
   const quick: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...sessionActions,
-    ...[...groups].map(([path, group]) => ({ label: project(group[0]!.session), hint: path, icon: <Folder/>, run: () => {
+    ...[...pins.flatMap(p => p.kind === 'project' ? [p.path] : []), ...groups.keys()].map(path => ({ label: path.split(/[\\/]/).filter(Boolean).pop() ?? path, hint: path, icon: <Folder/>, run: () => {
       search(path); fold([]); toggle(true); set({ collapsed: false });
     } })),
     ...recent.map(f => ({ label: f.path, hint: t('Recent file'), icon: <FilesIcon/>, run: () => { go({ account, key: f.key, path: f.path }); } })),
@@ -881,6 +894,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     { label: 'Keyboard shortcuts', hint: 'F1', run: () => navigate('Settings', 'Shortcuts') },
     ...(ready ? [
       { label: 'Find in session', hint: 'Ctrl F', run: () => { visit(undefined); modal('Find'); } },
+      { label: pinnedKeys.has(active) ? 'Unpin' : 'Pin', hint: session.title, icon: undefined, run: () => pin(pinnedKeys.has(active) ? without(active) : moveTo(sessionPin(active))) },
       { label: 'Focus composer', hint: 'Ctrl K', run: () => { visit(undefined); requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus [data-prompt]')?.focus()); } },
       { label: 'Hand back to terminal', disabled: actionsAllowed && session.control?.drive.state === 'driving' &&
         session.control.drive.handoffAvailable !== false ? undefined : 'Requires an active, supported Drive session',
@@ -969,16 +983,21 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('wheel', zoom); };
   });
   const emptyList = !authorized ? '' : filter || filtered ? t('No matching sessions') : t('No sessions in the last seven days.');
-  const roster = useMemo(() => <SessionList groups={groups} kept={kept} unread={finished} folded={folded} fold={fold} filter={filtered ? JSON.stringify([filter, criteria]) : filter}
+  const preview = !authorized && !error.includes('rejected the credential') && !!rosters.get(id);
+  const heading = <div className="section-label"><small>{t('Projects')}</small>{preview && <small role="status">{t(reachable === false ? 'Offline' : 'Updating')}</small>}
+    {!criteria.since && <button className="range" aria-pressed={older} onClick={() => showOlder(!older)}>
+      {older && loadingFull ? t('Loading…') : older ? t('All sessions') : t('Last 7 days')}</button>}</div>;
+  const roster = useMemo(() => <SessionList groups={groups} kept={kept} pinned={places} pins={pins} pin={authorized ? pin : undefined} heading={heading}
+    settled={!!full && full.complete !== false} unread={finished} folded={folded} fold={fold} filter={filtered ? JSON.stringify([filter, criteria]) : filter}
     selected={page ? undefined : active} visible={page ? [] : panes.filter(p => boxes.has(p.id)).map(p => p.active)}
     open={(key, beside) => {
       const edge = beside && (['right', 'bottom'] as const).find(edge => !disabled(focused, edge));
       if (edge) split(focused, edge, key);
       else open(key);
     }} lift={(e, key) => lift(e, panes.find(p => p.tabs.includes(key)) ?? focused, key)} settle={settle}
-    menu={(key, x, y) => context({ key, x, y, pane: panes.find(p => p.tabs.includes(key))?.id ?? focused.id, roster: true })} create={authorized ? launch : undefined} density={density} scale={scale} empty={emptyList}
+    menu={(on, x, y) => context({ ...on, x, y, pane: panes.find(p => p.tabs.includes(on.key))?.id ?? focused.id, roster: true })} create={authorized ? launch : undefined} density={density} scale={scale} empty={emptyList}
     loading={loading || expanded && loadingFull}/>,
-    [groups, kept, finished, folded, page, layout, size, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
+    [groups, kept, places, pins, keepsPins, authorized, full, older, preview, reachable, finished, folded, page, layout, size, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
   const sidebar = narrow ? drawer : !layout.collapsed;
   const targets = aggregate ? accounts : [account];
   const scope = multi && <div className="segments scope">{[false, true].map(value =>
@@ -998,7 +1017,6 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const clearHistory = () => { cache.current.clear(); remember([]); modal(undefined); };
   const style = { '--sidebar': layout.sidebar + 'px' } as CSSProperties;
   const name = serverName(account, names);
-  const preview = !authorized && !error.includes('rejected the credential') && !!rosters.get(id);
   const readable = authorized || preview;
   const rejected = error.includes('rejected the credential');
   const refused = loading ? <Busy/> : <div className="empty problem" role="alert"><strong>{name}</strong><p>{error}</p><div className="bar">
@@ -1009,7 +1027,18 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const menuPane = panes.find(p => p.id === menu?.pane);
   const menuSession = menu && (byKey.get(menu.key) ?? allByKey.get(menu.key));
   const actions: Action[] = [];
-  if (menu && menuPane) {
+  function pinActions(key: string, item: Pin) {
+    const at = pins.findIndex(p => pinKey(p) === key);
+    actions.push({ label: at < 0 ? 'Pin' : 'Unpin', icon: at < 0 ? <PinIcon/> : <PinOff/>, group: true, run: () => pin(at < 0 ? moveTo(item) : without(key)) });
+    if (at > 0) actions.push({ label: 'Move up', run: () => pin(shift(key, -1)) });
+    if (at >= 0 && at < pins.length - 1) actions.push({ label: 'Move down', run: () => pin(shift(key, 1)) });
+  }
+  if (menu?.folder) {
+    const path = menu.folder;
+    actions.push({ label: 'New session', icon: <SquarePen/>, disabled: authorized ? undefined : 'Updating', run: () => launch(path) });
+    if (authorized) pinActions('folder:' + path, projectPin(path));
+    actions.push({ label: 'Copy path', group: true, run: () => void navigator.clipboard.writeText(path).catch(e => fail(errorText(e))) });
+  } else if (menu && menuPane) {
     const { key, roster } = menu;
     const opened = menuPane.tabs.includes(key);
     if (roster) actions.push({ label: 'Open', run: () => open(key) });
@@ -1030,6 +1059,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       actions.push({ label: opened ? 'Move to new window' : 'Open in new window', icon: <PanelsTopLeft/>, hint: roster ? undefined : 'Ctrl ⇧ N', run: () => move(menuPane, key, 'new') });
       if (detached) actions.push({ label: 'Move to main window', run: () => move(menuPane, key, 'main') });
     }
+    if (key && authorized) pinActions(key, sessionPin(key));
     if (key && authorized) {
       actions.push({ label: 'Rename', group: true, run: () => { renameTab(key); modal('Rename'); } },
         { label: menuSession?.appHidden ? 'Unhide session' : 'Hide session', run: () => {
@@ -1055,14 +1085,11 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         <Bell/><span>{t('Notifications')}</span>{!!unread && <small>{unread}</small>}</button>
       <div className="search"><Search/><input placeholder={tr('sessionRosterSearchHint')} aria-label={t('Filter sessions')} ref={searchBox}
         value={filter} onChange={e => search(e.target.value)}/>{filter && <button aria-label={t('Reset')} onClick={() => search('')}><X/></button>}
-        <button title={t('Filters')} aria-expanded={refining} className={filtered ? 'applied' : ''}
+        <button title={t('Filters')} aria-expanded={refining} aria-controls="roster-filters" className={filtered ? 'applied' : ''}
           onClick={() => refine(!refining)}><SlidersHorizontal/></button>
+        {refining && <Filters sessions={listed} value={criteria} change={apply} close={() => refine(false)}/>}
       </div>
-      {refining && <RosterFilters sessions={listed} value={criteria} change={apply}/>}
-      {filtered && !refining && <button className="applied" onClick={() => apply(noFilters)}><X/>{t('Clear filters')}</button>}
-      <div className="section-label"><small>{t('Projects')}</small>{preview && <small role="status">{t(reachable === false ? 'Offline' : 'Updating')}</small>}
-        <button className="range" aria-pressed={older} onClick={() => showOlder(!older)}>
-          {older && loadingFull ? t('Loading…') : older ? t('All sessions') : t('Last 7 days')}</button></div>
+      {filtered && <Applied value={criteria} change={apply}/>}
       {roster}
       {!complete && !expanded && <small className="hint" role="status" title={tr('sessionsIncompleteRosterBody')}>{tr('sessionsIncompleteRosterTitle')}</small>}
       {expanded && (fullError || full?.complete === false) && <small className="hint">{fullError || t('Incomplete list')}
@@ -1134,7 +1161,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
           usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Usage')}/>}
       </div> : !readable ? refused : null}</Guard>
     </main>
-    {menu && menuPane && <TabMenu menu={menu} actions={actions} close={() => context(undefined)}/>}
+    {menu && (menuPane || menu.folder) && <TabMenu menu={menu} actions={actions} close={() => context(undefined)}/>}
     {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={t(pop)}
       changed={query => setSearching(!!query.trim())} pending={searching && loadingFull}
       actions={pop === 'Commands' ? commands : quick} close={() => { setSearching(false); modal(undefined); }}/>}
