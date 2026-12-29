@@ -1114,6 +1114,7 @@ export class OpenCodeAdapter implements AgentBackend {
       this.sseReconnectMs,
       (current) => this.loadModelCatalog(current),
       modelHint,
+      this.tracker.retryDetail(info.id),
     );
     this.trackV1Connection(conn);
     conn.start();
@@ -2011,6 +2012,8 @@ class OpenCodeConnection implements SessionConnection {
       current?: SessionInfo['currentModel'],
     ) => Promise<ModelOption[]>,
     modelHint?: SessionInfo['currentModel'],
+    /** Set while OpenCode waits to call the model provider again. */
+    private retryDetail?: string,
   ) {
     this.liveSessionActive = info.status === 'working' || info.status === 'needs-input';
     if (modelHint && !info.currentModel) {
@@ -2381,6 +2384,8 @@ class OpenCodeConnection implements SessionConnection {
 
   subscribe(handler: AgentMessageHandler): Unsubscribe {
     this.handlers.add(handler);
+    // The event went out before this connection existed, and the next attempt can be minutes away.
+    if (this.retryDetail) handler({ type: 'status', status: 'running', detail: this.retryDetail });
     return () => this.handlers.delete(handler);
   }
 
@@ -2781,13 +2786,14 @@ class OpenCodeConnection implements SessionConnection {
       case 'session.status': {
         if (p.sessionID !== this.info.id) return;
         const stType = p.status?.type;
+        this.retryDetail = undefined;
         if (stType === 'retry') {
           // The API call is failing (connection refused / 429 rate-limit / 5xx) and opencode is
           // retrying. Keep the turn 'running' (it is NOT done — mapping to 'idle' made the app look
           // silently stalled and flap) and surface the reason + attempt so the app can warn.
           this.liveSessionActive = true;
           this.pendingTerminalFence = undefined;
-          const detail = normalizeOpenCodeRetryDetail(p.status?.message, p.status?.attempt);
+          const detail = this.retryDetail = normalizeOpenCodeRetryDetail(p.status?.message, p.status?.attempt);
           this.emit({ type: 'status', status: 'running', detail });
         } else if (stType === 'busy') {
           this.liveSessionActive = true;
@@ -2800,6 +2806,7 @@ class OpenCodeConnection implements SessionConnection {
       }
       case 'session.idle': {
         if (p.sessionID !== this.info.id) return;
+        this.retryDetail = undefined;
         this.fenceIdle();
         return;
       }
@@ -3382,6 +3389,8 @@ const OPENCODE_SHARING_DISCONTINUED_VERSION = '1.19.1';
  */
 class SessionStatusTracker {
   private readonly activity = new Map<string, Activity>();
+  /** sessionId → why OpenCode is waiting to call the model provider again. */
+  private readonly retries = new Map<string, string>();
   /** sessionId → set of unresolved blocking-request ids (permissions AND questions). */
   private readonly pendingPerm = new Map<string, Set<string>>();
   /** Top-level roster sessions and their directory scope, retained for reconnect reconciliation. */
@@ -3412,6 +3421,15 @@ class SessionStatusTracker {
     return this.hasPending(id) ? 'needs-input' : this.activity.get(id) ?? 'idle';
   }
 
+  retryDetail(id: string): string | undefined {
+    return this.retries.get(id);
+  }
+
+  private noteRetry(id: string, status?: { type?: string; message?: unknown; attempt?: unknown }): void {
+    if (status?.type === 'retry') this.retries.set(id, normalizeOpenCodeRetryDetail(status.message, status.attempt));
+    else this.retries.delete(id);
+  }
+
   /** Seed or refresh live state from OpenCode's point-in-time `/session/status` map. The route is
    *  directory-scoped, so group the roster exactly as discovery groups `/session` requests. A
    *  session omitted from the map is idle in OpenCode's lifecycle store; applying that absence is
@@ -3438,6 +3456,7 @@ class SessionStatusTracker {
       if (!liveIds.has(id)) {
         this.knownSessions.delete(id);
         this.activity.delete(id);
+        this.retries.delete(id);
         this.pendingPerm.delete(id);
         this.reconcileGeneration.delete(id);
       }
@@ -3501,7 +3520,7 @@ class SessionStatusTracker {
         signal: AbortSignal.any([AbortSignal.timeout(2500), this.abort.signal, ...(signal ? [signal] : [])]),
       });
       if (!res.ok) return; // inconclusive evidence must preserve the last confirmed state
-      const snapshot = (await res.json()) as Record<string, { type?: string }>;
+      const snapshot = (await res.json()) as Record<string, { type?: string; message?: unknown; attempt?: unknown }>;
       if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
       answered = true;
       for (const id of ids) {
@@ -3513,6 +3532,7 @@ class SessionStatusTracker {
         // OpenCode omits inactive entries, so absence is positive idle evidence. An unfamiliar
         // future status variant is not: preserve the last known state until its semantics are known.
         if (status && type !== 'idle' && type !== 'busy' && type !== 'retry') continue;
+        this.noteRetry(id, status);
         const next: Activity = type === 'busy' || type === 'retry' ? 'working' : 'idle';
         this.activity.set(id, this.hasPending(id) ? 'needs-input' : next);
       }
@@ -3591,12 +3611,15 @@ class SessionStatusTracker {
         const id = p.sessionID;
         if (!id) return;
         // a 'retry' (failing/throttled API call) is still an in-progress turn → keep 'working', not 'idle'
+        this.noteRetry(id, p.status);
         this.setFromEvent(id, p.status?.type === 'busy' || p.status?.type === 'retry' ? 'working' : 'idle');
         return;
       }
       case 'session.idle': {
         const id = p.sessionID;
-        if (id) this.setFromEvent(id, 'idle');
+        if (!id) return;
+        this.noteRetry(id);
+        this.setFromEvent(id, 'idle');
         return;
       }
       case 'session.deleted': {
@@ -3604,6 +3627,7 @@ class SessionStatusTracker {
         if (!id) return;
         this.noteEvent(id);
         this.activity.delete(id);
+        this.retries.delete(id);
         this.pendingPerm.delete(id);
         this.knownSessions.delete(id);
         this.reconcileGeneration.delete(id);

@@ -26,6 +26,8 @@ export interface FakeServeSession {
   info: Json;
   rows: OpenCodeRow[];
   busy: boolean;
+  /** The model provider failed, and the serve waits to call it again. */
+  retry?: { type: 'retry'; attempt: number; message: string };
   /** Turns run strictly in arrival order, as OpenCode's own prompt queue does. */
   chain: Promise<void>;
 }
@@ -307,6 +309,13 @@ export class FakeOpenCodeServe {
     this.#setBusy(this.session(id), busy);
   }
 
+  setRetry(id: string, attempt: number, message: string): void {
+    const session = this.session(id);
+    session.busy = true;
+    session.retry = { type: 'retry', attempt, message };
+    this.#publish({ type: 'session.status', properties: { sessionID: id, status: session.retry } });
+  }
+
   /** Append a row the way a native writer does and announce it on the bus. */
   addRow(id: string, row: OpenCodeRow): void {
     const session = this.session(id);
@@ -355,6 +364,7 @@ export class FakeOpenCodeServe {
 
   #setBusy(session: FakeServeSession, busy: boolean): void {
     session.busy = busy;
+    session.retry = undefined;
     this.#publish({ type: 'session.status', properties: { sessionID: session.info.id, status: { type: busy ? 'busy' : 'idle' } } });
     if (!busy && this.#options.emitSessionIdle) this.#publish({ type: 'session.idle', properties: { sessionID: session.info.id } });
   }
@@ -540,7 +550,7 @@ export class FakeOpenCodeServe {
       return Response.json(session.info);
     }
     if (path === '/session/status') {
-      const busy = Object.fromEntries([...this.sessions.values()].filter((session) => session.busy).map((session) => [session.info.id, { type: 'busy' }]));
+      const busy = Object.fromEntries([...this.sessions.values()].filter((session) => session.busy).map((session) => [session.info.id, session.retry ?? { type: 'busy' }]));
       return Response.json(busy);
     }
     if (path === '/provider') {

@@ -16,6 +16,7 @@ export function load<T>(key: string, initial: T): T {
 }
 export function save(key: string, value: unknown) {
   if (key.startsWith('memory-')) { temporary.set(key, value); return; }
+  if (value === undefined) { localStorage.removeItem('cosy:' + key); return; }
   localStorage.setItem('cosy:' + key, JSON.stringify(value));
 }
 export function useSaved<T>(key: string, initial: T) {

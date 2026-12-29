@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { BindingResolver, V2Binding } from '../binding.ts';
 import { boundedLineage } from '../lineage.ts';
 import { attachedV2TuiSessions, v2TuiPresenceSupported, TUI_PRESENCE_WATCH_MS } from '../tui-presence.ts';
-import { OpenCodeV2Connection } from './connection.ts';
+import { OpenCodeV2Connection, retryDetail } from './connection.ts';
 import { JOB_EVENT_MINIMUM_VERSION, JOB_LIST_MINIMUM_VERSION } from './jobs.ts';
 import { arrayData, compactAttachments, finite, formCard, isSession, modelsFrom, nativeId, newNativeId, object, OPENCODE_ARCHIVED_REASON, permissionCard, sessionInfo, type Native } from './mapping.ts';
 import { MAX_MESSAGE_RESPONSE_BYTES, MESSAGE_READ_BUDGET_MS, V2Error, V2ResponseTooLargeError, V2Transport, type V2Event } from './transport.ts';
@@ -33,6 +33,8 @@ export class OpenCodeV2Backend {
   transport?: V2Transport;
   readonly sessions = new Map<string, Native>();
   readonly active = new Set<string>();
+  /** sessionId → why OpenCode is waiting to call the model provider again. */
+  readonly retries = new Map<string, string>();
   readonly permissions = new Map<string, Native[]>();
   readonly forms = new Map<string, Native[]>();
   readonly clientKeys = new Map<string, string>();
@@ -102,6 +104,7 @@ export class OpenCodeV2Backend {
     this.watchPresence();
     this.streamReady = undefined;
     this.sequences.clear();
+    this.retries.clear();
     if (hadBinding) for (const connection of this.connections) connection.onGap(true);
   }
 
@@ -243,6 +246,7 @@ export class OpenCodeV2Backend {
       this.streamAbort?.abort();
       this.streamReady = undefined;
       this.sequences.clear();
+      this.retries.clear();
     }, Math.max(0, this.demandUntil - Date.now()));
     this.leaseTimer.unref?.();
   }
@@ -289,6 +293,7 @@ export class OpenCodeV2Backend {
       if (signal.aborted || epoch !== this.streamEpoch) return;
       first = false;
       this.resolver.invalidate();
+      this.retries.clear();
       for (const connection of this.connections) connection.onGap(false);
       const now = Date.now();
       failedAt ??= now;
@@ -306,6 +311,7 @@ export class OpenCodeV2Backend {
   }
 
   private recoverGap(): void {
+    this.retries.clear();
     for (const connection of this.connections) connection.onGap(false);
     void this.reconcile().then(() => Promise.all([...this.connections].map((connection) => connection.resnapshot()))).catch(() => {});
   }
@@ -328,6 +334,7 @@ export class OpenCodeV2Backend {
       }
       let changed = false;
       let pendingChanged = false;
+      if (/^session\.(?:deleted$|(?:execution|step|text|reasoning|tool|compaction)\.)/u.test(event.type)) this.retries.delete(id);
       if (event.type === 'session.execution.started') { changed = !this.active.has(id); this.active.add(id); }
       else if (['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'].includes(event.type)) changed = this.active.delete(id);
       else if (event.type === 'permission.asked') {
@@ -346,6 +353,7 @@ export class OpenCodeV2Backend {
         pendingChanged = true;
       } else if (event.type === 'session.status' && data.status?.type === 'retry') {
         changed = !this.active.has(id); this.active.add(id);
+        this.retries.set(id, retryDetail(data.status));
       } else if (event.type === 'session.renamed' && (typeof data.title === 'string' || data.title === null)) {
         const before = this.sessions.get(id);
         if (before) {
