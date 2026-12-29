@@ -662,12 +662,24 @@ class SessionDetailState {
       _activeTranscript.transcriptMessages;
 
   /// Insertion boundary a prompt accepted right now would pin itself after:
-  /// the newest canonical transcript message with a stable key.
+  /// the last content row, including a row without a broker key.
   ///
   /// Canonical only — pending optimistic rows are not anchors; concurrent
   /// pending prompts share a boundary and keep send order.
   String? get transcriptAnchorKey =>
       latestTranscriptAnchorKey(_activeTranscript.transcriptMessages);
+
+  /// Run whose terminal event can establish the end of preceding work.
+  String? get runningTranscriptKey {
+    for (final row in canonicalTranscriptMessages.reversed) {
+      if (row.type == AgentMessageType.runSummary) {
+        return row.raw['status'] == 'running'
+            ? stableTranscriptMessageKey(row)
+            : null;
+      }
+    }
+    return null;
+  }
 
   /// Terminal output messages from live and replayed history frames.
   List<AgentMessage> get terminalOutputMessages =>
@@ -1037,9 +1049,19 @@ final class ResolvedRequestAttribution {
   final PermissionReleaseReason? releaseReason;
 }
 
+/// Observes controller work that precedes the per-run rendering counters.
+@visibleForTesting
+TranscriptHistoryWorkCounter? debugTranscriptHistoryWork;
+
 /// Test-only counter for proving live-message work is independent of loaded
 /// history depth.
 final class TranscriptHistoryWorkCounter {
+  /// Full transcript merges across all retained pages, including cache misses.
+  int windowMerges = 0;
+
+  /// Full transcript position indexes built to retire prompt holders.
+  int retirementScans = 0;
+
   /// Number of messages inspected while finding an identity.
   int inspectedMessages = 0;
 
@@ -1328,10 +1350,11 @@ final class _TranscriptHistoryRunDerived {
   final List<TranscriptHistoryPage> pages;
   final List<AgentMessage> transcriptMessages;
   final Set<String> stableKeys;
+  late final positions = _PromptPositions(transcriptMessages);
   _TranscriptHistoryRunPresentation? _presentation;
 
   List<AgentMessage> present({
-    required List<SessionOptimisticPrompt> optimisticPrompts,
+    required List<_PromptPlacement> placements,
     required Map<String, String> clientKeys,
     TranscriptHistoryWorkCounter? work,
   }) {
@@ -1341,19 +1364,19 @@ final class _TranscriptHistoryRunDerived {
     };
     final cached = _presentation;
     if (cached != null &&
-        listEquals(cached.optimisticPrompts, optimisticPrompts) &&
+        listEquals(cached.placements, placements) &&
         mapEquals(cached.clientKeys, relevantClientKeys)) {
       return cached.messages;
     }
     work?.projectedMessages += transcriptMessages.length;
-    final messages = projectOptimisticTranscriptMessages(
+    final messages = _projectPrompts(
       transcriptMessages,
-      optimisticPrompts,
+      placements,
       relevantClientKeys,
     );
     _presentation = _TranscriptHistoryRunPresentation(
-      optimisticPrompts: List<SessionOptimisticPrompt>.unmodifiable(
-        optimisticPrompts,
+      placements: List<_PromptPlacement>.unmodifiable(
+        placements,
       ),
       clientKeys: Map<String, String>.unmodifiable(relevantClientKeys),
       messages: messages,
@@ -1364,12 +1387,12 @@ final class _TranscriptHistoryRunDerived {
 
 final class _TranscriptHistoryRunPresentation {
   const _TranscriptHistoryRunPresentation({
-    required this.optimisticPrompts,
+    required this.placements,
     required this.clientKeys,
     required this.messages,
   });
 
-  final List<SessionOptimisticPrompt> optimisticPrompts;
+  final List<_PromptPlacement> placements;
   final Map<String, String> clientKeys;
   final List<AgentMessage> messages;
 }
@@ -1545,12 +1568,13 @@ final class _TranscriptHistoryDerived {
     required this.canonicalMessages,
     required this.transcriptMessages,
     required this.gaps,
-    required this.segmentStartKeys,
+    required this.transcriptGroups,
   });
 
   factory _TranscriptHistoryDerived.fromWindow(
     TranscriptHistoryWindow window,
   ) {
+    debugTranscriptHistoryWork?.windowMerges++;
     final pageGroups = <List<TranscriptHistoryPage>>[];
     final gaps = <TranscriptHistoryGapSegment>[];
     for (final page in window.pages) {
@@ -1615,19 +1639,16 @@ final class _TranscriptHistoryDerived {
       canonicalMessages: canonical,
       transcriptMessages: transcript,
       gaps: List.unmodifiable(gaps),
-      segmentStartKeys: List.unmodifiable(
-        [
-          for (final group in transcriptGroups)
-            if (group.isNotEmpty) stableTranscriptMessageKey(group.first),
-        ].whereType<String>(),
-      ),
+      transcriptGroups: transcriptGroups.isEmpty
+          ? const [[]]
+          : List.unmodifiable(transcriptGroups),
     );
   }
 
   final List<AgentMessage> canonicalMessages;
   final List<AgentMessage> transcriptMessages;
   final List<TranscriptHistoryGapSegment> gaps;
-  final List<String> segmentStartKeys;
+  final List<List<AgentMessage>> transcriptGroups;
 }
 
 final class _TranscriptHistoryPresentation {
@@ -1710,64 +1731,157 @@ final class _SessionDetailProjection {
   final DraftWireEvent? latestDraft;
 }
 
-/// Adds optimistic position holders to one canonical transcript projection.
-List<AgentMessage> projectOptimisticTranscriptMessages(
+// Local occurrence tokens have no wire or merge semantics. Two identical
+// errors are two positions. Retaining a token never retains a page or body.
+final _promptOccurrences = Expando<String>('prompt boundary');
+const _occurrencePrefix = '@occurrence:';
+int _nextPromptOccurrence = 0;
+
+bool _promptContent(AgentMessage row) =>
+    row.type != AgentMessageType.status &&
+    row.type != AgentMessageType.runSummary &&
+    row.type != AgentMessageType.metadataUpdate &&
+    !isSessionLiveStateMessage(row) &&
+    !isSessionTelemetryMessage(row);
+
+String _promptPositionKey(AgentMessage row) =>
+    stableTranscriptMessageKey(row) ??
+    (_promptOccurrences[row] ??=
+        '$_occurrencePrefix${_nextPromptOccurrence++}');
+
+/// The last content row visible before a send. A summary can update at
+/// its original position and cannot identify where the turn ended.
+String? latestTranscriptAnchorKey(
+  List<AgentMessage> messages, {
+  bool skipQueued = false,
+  Set<String> excluding = const {},
+}) {
+  for (final message in messages.reversed) {
+    if (!_promptContent(message) || (skipQueued && message.userMessageQueued)) {
+      continue;
+    }
+    final key = _promptPositionKey(message);
+    if (!excluding.contains(key)) return key;
+  }
+  return null;
+}
+
+final class _PromptPositions {
+  _PromptPositions(this.rows) {
+    for (var i = 0; i < rows.length; i++) {
+      if (_promptContent(rows[i])) byKey[_promptPositionKey(rows[i])] = i;
+    }
+  }
+
+  final List<AgentMessage> rows;
+  final byKey = <String, int>{};
+
+  int? anchor(SessionOptimisticPrompt prompt) =>
+      prompt.anchorMessageKey == null ? -1 : byKey[prompt.anchorMessageKey];
+
+  int slot(SessionOptimisticPrompt prompt) =>
+      anchor(prompt) ?? byKey[prompt.echoKey] ?? rows.length - 1;
+}
+
+typedef _PromptPlacement = ({
+  SessionOptimisticPrompt prompt,
+  int? slot,
+  AgentMessage? echo,
+  int? hide,
+});
+
+// Resolve both ends once. A contiguous page split is only a caching
+// checkpoint: the override can sit in a different run from the hidden echo.
+// A real gap cannot be crossed, so the known echo position wins there.
+List<List<_PromptPlacement>> _placePrompts(
+  List<SessionOptimisticPrompt> prompts,
+  List<_PromptPositions> runs, {
+  required List<bool> contiguousBefore,
+}) {
+  final placements = [for (final _ in runs) <_PromptPlacement>[]];
+  if (runs.isEmpty) return placements;
+  var floorRun = 0;
+  var floorIndex = -1;
+  for (final prompt in prompts) {
+    if (!prompt._needsPlacement) continue;
+    final key = prompt.echoKey;
+    final source = key == null
+        ? -1
+        : runs.indexWhere((run) => run.byKey.containsKey(key));
+    if (source < 0 && (prompt.isDelivered || !prompt.isLocal)) continue;
+    var target = runs.indexWhere((run) => run.anchor(prompt) != null);
+    if (target < 0) target = source < 0 ? runs.length - 1 : source;
+    var slot = runs[target].slot(prompt);
+    // A still-queued observer row may follow the closing work, but must
+    // never jump ahead of older queue entries outside the tracking cap.
+    if (!prompt.isLocal && !prompt.isDelivered) {
+      final canonical = runs[source].byKey[key]!;
+      if (target < source || (target == source && slot < canonical)) {
+        target = source;
+        slot = canonical;
+      }
+    }
+    if (target < floorRun || (target == floorRun && slot < floorIndex)) {
+      target = floorRun;
+      slot = floorIndex;
+    }
+    if (source >= 0 && target != source) {
+      final start = target < source ? target : source;
+      final end = target < source ? source : target;
+      if (contiguousBefore.getRange(start + 1, end + 1).contains(false)) {
+        continue;
+      }
+    }
+    floorRun = target;
+    floorIndex = slot;
+    final hidden = source < 0 ? null : runs[source].byKey[key];
+    final echo = hidden == null ? null : runs[source].rows[hidden];
+    if (source >= 0 && source != target) {
+      placements[source].add((
+        prompt: prompt,
+        slot: null,
+        echo: null,
+        hide: hidden,
+      ));
+    }
+    placements[target].add((
+      prompt: prompt,
+      slot: slot,
+      echo: echo,
+      hide: source == target ? hidden : null,
+    ));
+  }
+  return placements;
+}
+
+List<AgentMessage> _projectPrompts(
   List<AgentMessage> transcriptMessages,
-  List<SessionOptimisticPrompt> optimisticPrompts,
+  List<_PromptPlacement> placements,
   Map<String, String> clientKeys,
 ) {
-  if (optimisticPrompts.isEmpty && clientKeys.isEmpty) {
-    return transcriptMessages;
-  }
-  final indexByKey = <String, int>{};
-  for (var i = 0; i < transcriptMessages.length; i++) {
-    final key = stableTranscriptMessageKey(transcriptMessages[i]);
-    if (key != null) indexByKey[key] = i;
-  }
+  if (placements.isEmpty && clientKeys.isEmpty) return transcriptMessages;
   final suppressedIndices = <int>{};
   final rowsBySlot = <int, List<AgentMessage>>{};
-  var slotFloor = -1;
-  for (final prompt in optimisticPrompts) {
-    final AgentMessage row;
-    final int? deliveredIndex;
-    if (prompt.deliveredMessageKey case final String deliveredKey?) {
-      final index = indexByKey[deliveredKey];
-      if (index == null) continue;
-      deliveredIndex = index;
-      suppressedIndices.add(index);
-      final delivered = transcriptMessages[index];
-      row = delivered.raw['clientKey'] is String
-          ? delivered
-          : AgentMessage(
-              type: delivered.type,
-              id: delivered.id,
-              seq: delivered.seq,
-              parentId: delivered.parentId,
-              timestamp: delivered.timestamp,
-              raw: <String, dynamic>{
-                ...delivered.raw,
-                'clientKey': prompt.clientMessageId,
-              },
-            );
-    } else {
-      deliveredIndex = null;
-      row = prompt.toAgentMessage();
-    }
-    final anchorKey = prompt.anchorMessageKey;
-    // A delivered holder whose anchored boundary has left the window falls
-    // back to its echo's canonical index — the only position still known to
-    // be correct. Falling back to the tail instead would displace the echo
-    // behind rows it precedes and, through the monotonic floor, drag every
-    // later prompt down with it. The last-index fallback is reserved for
-    // pending prompts that genuinely have no canonical row.
-    final slot = anchorKey == null
-        ? -1
-        : indexByKey[anchorKey] ??
-              deliveredIndex ??
-              transcriptMessages.length - 1;
-    final resolved = slot < slotFloor ? slotFloor : slot;
-    slotFloor = resolved;
-    (rowsBySlot[resolved] ??= []).add(row);
+  for (final placement in placements) {
+    final (:prompt, :slot, :echo, :hide) = placement;
+    if (hide != null) suppressedIndices.add(hide);
+    if (slot == null) continue;
+    final row = echo == null
+        ? prompt.toAgentMessage()
+        : !prompt.isLocal || echo.userMessageClientKey != null
+        ? echo
+        : AgentMessage(
+            type: echo.type,
+            id: echo.id,
+            seq: echo.seq,
+            parentId: echo.parentId,
+            timestamp: echo.timestamp,
+            raw: <String, dynamic>{
+              ...echo.raw,
+              'clientKey': prompt.clientMessageId,
+            },
+          );
+    (rowsBySlot[slot] ??= []).add(row);
   }
 
   AgentMessage canonicalRow(int index) {
@@ -2240,6 +2354,9 @@ reconcileTranscriptHistoryDeltaDetailed({
     anchorIndexByKey: anchorIndexByKey,
     isFixedRow: isFixedRow,
   );
+  // A matched occurrence keeps the same local boundary through a delta.
+  // This does not promote equal bodies to stable transcript identities.
+  _carryPromptOccurrences(retained, frame, keylessRestated);
   // The newest retained row whose place the frame names: a covered anchor or
   // a restated keyless row. Live rows after it arrived after everything the
   // frame covers, so they follow the whole frame (see `trailing` below).
@@ -2318,7 +2435,9 @@ reconcileTranscriptHistoryDeltaDetailed({
         (uncoveredAfter[group] ??= <AgentMessage>[]).add(row);
         previousGroup = group;
       }
-      if (_isReconcilePositionAnchor(row)) {
+      // A provisional queue overlay is not durable evidence that a
+      // frame ending the current run is stale. Delivery still counts.
+      if (_isReconcilePositionAnchor(row) && !_isQueuedPrompt(row)) {
         lastUncoveredAnchorRetainedIndex = r;
       }
       continue;
@@ -2396,6 +2515,17 @@ reconcileTranscriptHistoryDeltaDetailed({
     frameSuperseded: frameSuperseded,
     lastFrameIndex: lastFrameIndex,
   );
+}
+
+void _carryPromptOccurrences(
+  List<AgentMessage> retained,
+  List<AgentMessage> frame,
+  Map<int, int> matches,
+) {
+  for (final match in matches.entries) {
+    final token = _promptOccurrences[retained[match.key]];
+    if (token != null) _promptOccurrences[frame[match.value]] = token;
+  }
 }
 
 /// Retained rows without a stable key that [frame] restates, as retained
@@ -2536,6 +2666,11 @@ AgentMessage mergeStableTranscriptMessage(
     });
   }
   if (incoming.type == AgentMessageType.userMessage) {
+    if (incoming.userMessageQueued &&
+        previous.userMessageOpensTurn &&
+        previous.raw['turnId'] != null) {
+      return previous;
+    }
     // A delivered/replayed re-emit of the same user row can lack the app-send
     // correlation its first (stamped) emission carried; dropping it would
     // change the row's display identity mid-transition. Carry it forward.
@@ -2642,25 +2777,6 @@ AgentMessage _withCarriedFinality(
   );
 }
 
-/// Latest anchorable transcript identity in [messages], or `null` when none.
-///
-/// Scans backward for the newest message that renders in the transcript (state
-/// and telemetry frames are routed elsewhere) and carries a stable reduction
-/// key. This is the insertion boundary a newly accepted optimistic prompt
-/// pins itself after.
-String? latestTranscriptAnchorKey(List<AgentMessage> messages) {
-  for (var i = messages.length - 1; i >= 0; i--) {
-    final message = messages[i];
-    if (isSessionLiveStateMessage(message) ||
-        isSessionTelemetryMessage(message)) {
-      continue;
-    }
-    final key = stableTranscriptMessageKey(message);
-    if (key != null) return key;
-  }
-  return null;
-}
-
 /// Hard cap on retained delivered position holders.
 ///
 /// A holder normally retires as soon as its echo's canonical position matches
@@ -2675,16 +2791,12 @@ const int kMaxRetainedTranscriptClientKeys = 64;
 
 /// Retires delivered position holders whose work is done, oldest first.
 ///
-/// A delivered holder is redundant once rendering without it produces the same
-/// order — its canonical echo sits immediately after its anchored slot. It is
-/// equally redundant once its anchored boundary has left the window: the
-/// projection renders such an echo at its canonical index with or without the
-/// holder, so keeping it would change nothing while blocking every later
-/// holder from retiring behind it. Rows behind a retiring holder that were
-/// anchored before its echo are re-pinned to that echo, which is exactly the
-/// boundary the holder was enforcing for them, so the projected order never
-/// changes. A holder whose echo vanished from the canonical transcript renders
-/// nothing and is dropped outright.
+/// Once the preceding run closes, the echo can stand on its own if no
+/// content separates it from its anchor. Summaries and status updates are
+/// transparent. A current history delta can also establish a different order
+/// by covering the echo and all intervening content. A missing anchor or
+/// echo leaves no position to enforce. Later sends inherit the released
+/// echo as a lower bound so they stay in send order.
 ///
 /// Out-of-order echoes keep their holders (that IS the display guarantee), but
 /// never more than [kMaxDeliveredOptimisticHolders]: beyond the cap the oldest
@@ -2696,22 +2808,52 @@ const int kMaxRetainedTranscriptClientKeys = 64;
 /// Returns [prompts] (identical) when nothing retires.
 List<SessionOptimisticPrompt> retireSettledOptimisticHolders(
   List<SessionOptimisticPrompt> prompts,
-  List<AgentMessage> canonicalMessages,
-) {
-  if (!prompts.any((p) => p.isDelivered)) return prompts;
-  final indexByKey = <String, int>{};
-  for (var i = 0; i < canonicalMessages.length; i++) {
-    final key = stableTranscriptMessageKey(canonicalMessages[i]);
-    if (key != null) indexByKey[key] = i;
-  }
-  int slotOf(SessionOptimisticPrompt p) {
-    final anchorKey = p.anchorMessageKey;
-    if (anchorKey == null) return -1;
-    return indexByKey[anchorKey] ?? canonicalMessages.length - 1;
+  List<AgentMessage> canonicalMessages, {
+  List<AgentMessage>? authoritativeDelta,
+}) {
+  if (!prompts.any((p) => p.isDelivered || !p.isLocal)) return prompts;
+  debugTranscriptHistoryWork?.retirementScans++;
+  final positions = _PromptPositions(canonicalMessages);
+  final indexByKey = positions.byKey;
+  final frame = authoritativeDelta == null
+      ? null
+      : _PromptPositions(authoritativeDelta);
+
+  // A delta that names only the echo cannot say which side of an unconfirmed
+  // live reply it goes on. Require the frame to place all intervening content.
+  bool provedOrder(int anchor, int echo) {
+    if (frame == null || echo <= anchor) return false;
+    var previous = -1;
+    var covered = 0;
+    for (var i = anchor + 1; i <= echo; i++) {
+      final row = canonicalMessages[i];
+      if (!_promptContent(row)) continue;
+      final at = frame.byKey[_promptPositionKey(row)];
+      if (at == null || at <= previous || frame.rows[at].userMessageQueued) {
+        return false;
+      }
+      previous = at;
+      covered++;
+    }
+    return covered > 1;
   }
 
-  var result = prompts;
-  var mutated = false;
+  // Remote queue overlays have no outbox. Release references as soon as
+  // their canonical row disappears and bound the number of dormant queues.
+  var observed = 0;
+  final expired = <SessionOptimisticPrompt>{};
+  for (final prompt in prompts.reversed) {
+    if (prompt.isLocal || prompt.isDelivered) continue;
+    if (indexByKey.containsKey(prompt.echoKey)) {
+      observed++;
+      if (observed <= kMaxDeliveredOptimisticHolders) continue;
+    }
+    expired.add(prompt);
+  }
+  var result = expired.isEmpty
+      ? prompts
+      : prompts.where((p) => !expired.contains(p)).toList();
+  var mutated = expired.isNotEmpty;
 
   // Removes result[index]; rows behind it anchored before the released echo
   // re-pin to the echo so they cannot jump in front of it.
@@ -2722,7 +2864,7 @@ List<SessionOptimisticPrompt> retireSettledOptimisticHolders(
     result = [
       ...result.sublist(0, index),
       for (final p in result.sublist(index + 1))
-        if (echoIndex != null && slotOf(p) < echoIndex)
+        if (echoIndex != null && positions.slot(p) < echoIndex)
           p.reAnchoredTo(echoKey)
         else
           p,
@@ -2737,12 +2879,16 @@ List<SessionOptimisticPrompt> retireSettledOptimisticHolders(
     if (!head.isDelivered) break;
     final echoIndex = indexByKey[head.deliveredMessageKey!];
     if (echoIndex != null) {
-      final anchorKey = head.anchorMessageKey;
-      final anchorIndex = anchorKey == null ? -1 : indexByKey[anchorKey];
-      // An anchor the window no longer carries gives the holder nothing left
-      // to enforce: the echo renders at its canonical index either way. Only
-      // a resolved anchor with a displaced echo is still doing work.
-      if (anchorIndex != null && echoIndex != anchorIndex + 1) break;
+      final anchorIndex = positions.anchor(head);
+      if (head.awaitingTurnEnd ||
+          (anchorIndex != null &&
+              !provedOrder(anchorIndex, echoIndex) &&
+              (echoIndex <= anchorIndex ||
+                  canonicalMessages
+                      .getRange(anchorIndex + 1, echoIndex)
+                      .any(_promptContent)))) {
+        break;
+      }
     }
     release(0);
   }
@@ -2755,7 +2901,35 @@ List<SessionOptimisticPrompt> retireSettledOptimisticHolders(
   return mutated ? List<SessionOptimisticPrompt>.unmodifiable(result) : prompts;
 }
 
-/// One locally accepted prompt holding a stable logical transcript position.
+/// Prior work that must finish before a queued send can open its turn.
+/// A Drive run can have a live key and a separate transcript key on replay.
+@immutable
+final class SessionPromptRun {
+  /// Tracks a single turn, including its other name across a reconnect.
+  const SessionPromptRun(
+    this.key, {
+    this.alias,
+    this.closed = false,
+    this.hasEarlierPrompt = false,
+  });
+
+  /// Original run summary key.
+  final String key;
+
+  /// The same turn's replay or live key.
+  final String? alias;
+
+  /// Whether this run's terminal event has established a boundary.
+  final bool closed;
+
+  /// Another queued send gets the next run before this prompt.
+  final bool hasEarlierPrompt;
+
+  /// Whether a summary identifies this turn.
+  bool matches(String candidate) => candidate == key || candidate == alias;
+}
+
+/// A prompt holding a stable logical transcript position.
 ///
 /// The row exists from local acceptance until the transcript is replaced by an
 /// authoritative replay. While pending it renders its own optimistic bubble;
@@ -2772,10 +2946,28 @@ final class SessionOptimisticPrompt {
     required this.queued,
     this.anchorMessageKey,
     this.deliveredMessageKey,
+    this.queuedMessageKey,
+    this.priorRun,
   });
 
-  /// Durable outbox correlation id.
+  /// A queue observed from another seat borrows only the position logic.
+  /// Its canonical message owns the text, identity and lifetime.
+  const SessionOptimisticPrompt.observedQueue({
+    required String key,
+    required this.anchorMessageKey,
+    required this.priorRun,
+  }) : clientMessageId = '',
+       text = '',
+       sentAt = 0,
+       queued = true,
+       queuedMessageKey = key,
+       deliveredMessageKey = null;
+
+  /// Durable outbox correlation id. Empty for a queue observed remotely.
   final String clientMessageId;
+
+  /// Only a local send may synthesize a row or decorate an echo.
+  bool get isLocal => clientMessageId.isNotEmpty;
 
   /// Exact user-entered prompt text.
   final String text;
@@ -2786,11 +2978,12 @@ final class SessionOptimisticPrompt {
   /// Whether broker state said a turn was already working at send time.
   final bool queued;
 
-  /// Stable key of the canonical transcript message this prompt inserts after.
-  ///
-  /// Captured once when the send is accepted, so later appends cannot move the
-  /// row. `null` means the transcript was empty at send time.
+  /// Placement key of the last content row at acceptance or queue release.
+  /// Null means there was no content before this send.
   final String? anchorMessageKey;
+
+  bool get _hasOccurrenceAnchor =>
+      anchorMessageKey?.startsWith(_occurrencePrefix) ?? false;
 
   /// Stable key of the canonical echo that delivered this send, once known.
   ///
@@ -2799,32 +2992,78 @@ final class SessionOptimisticPrompt {
   /// keeps a delayed echo in front of its own answer.
   final String? deliveredMessageKey;
 
+  /// The provisional queue echo correlates this send but opens no turn.
+  final String? queuedMessageKey;
+
+  /// Work this queued prompt is waiting behind.
+  final SessionPromptRun? priorRun;
+
+  /// The one canonical row occupying this send's slot, if present.
+  String? get echoKey => deliveredMessageKey ?? queuedMessageKey;
+
   /// Whether the canonical echo for this send has arrived.
   bool get isDelivered => deliveredMessageKey != null;
 
-  /// Returns this prompt pinned to a new insertion boundary.
-  ///
-  /// Used only for canonical convergence after a full history replacement.
-  SessionOptimisticPrompt reAnchoredTo(String? anchorMessageKey) =>
-      SessionOptimisticPrompt(
-        clientMessageId: clientMessageId,
-        text: text,
-        sentAt: sentAt,
-        queued: queued,
-        anchorMessageKey: anchorMessageKey,
-        deliveredMessageKey: deliveredMessageKey,
-      );
+  // An observed queue is already on screen in canonical order. While
+  // the current run is open, tracking needs no presentation override.
+  bool get _needsPlacement => isLocal || isDelivered || !awaitingTurnEnd;
 
-  /// Returns this row converted into a position holder for its canonical echo.
-  SessionOptimisticPrompt deliveredBy(String messageKey) =>
-      SessionOptimisticPrompt(
-        clientMessageId: clientMessageId,
-        text: text,
-        sentAt: sentAt,
-        queued: queued,
-        anchorMessageKey: anchorMessageKey,
-        deliveredMessageKey: messageKey,
-      );
+  /// A queued delivery can precede the previous run's terminal event.
+  bool get awaitingTurnEnd => priorRun?.closed == false;
+
+  /// Moves the boundary without changing the send or receipt identity.
+  SessionOptimisticPrompt reAnchoredTo(
+    String? anchorMessageKey, {
+    SessionPromptRun? run,
+    bool clearRun = false,
+  }) => SessionOptimisticPrompt(
+    clientMessageId: clientMessageId,
+    text: text,
+    sentAt: sentAt,
+    queued: queued,
+    anchorMessageKey: anchorMessageKey,
+    deliveredMessageKey: deliveredMessageKey,
+    queuedMessageKey: queuedMessageKey,
+    priorRun: clearRun ? null : run ?? priorRun,
+  );
+
+  /// An unstamped replay cannot claim a pending row on the earlier side
+  /// of its send boundary.
+  bool followsBoundary(List<AgentMessage> rows, AgentMessage candidate) {
+    if (anchorMessageKey == null) return true;
+    final key = stableTranscriptMessageKey(candidate);
+    var seenCandidate = false;
+    for (final row in rows) {
+      if (identical(row, candidate) ||
+          (key != null && stableTranscriptMessageKey(row) == key)) {
+        seenCandidate = true;
+      }
+      if (_promptContent(row) && _promptPositionKey(row) == anchorMessageKey) {
+        return !seenCandidate;
+      }
+    }
+    // A capped replay or live-only error can omit the anchor. The old
+    // transcript's claimed keys still rule out a replay of the original.
+    return true;
+  }
+
+  /// Records a queue acknowledgement separately from actual delivery.
+  SessionOptimisticPrompt matchedBy(
+    String messageKey, {
+    required bool waiting,
+    String? runningKey,
+  }) => SessionOptimisticPrompt(
+    clientMessageId: clientMessageId,
+    text: text,
+    sentAt: sentAt,
+    queued: queued || waiting,
+    anchorMessageKey: anchorMessageKey,
+    deliveredMessageKey: waiting ? null : messageKey,
+    queuedMessageKey: waiting ? messageKey : queuedMessageKey,
+    priorRun:
+        priorRun ??
+        (waiting && runningKey != null ? SessionPromptRun(runningKey) : null),
+  );
 
   /// Creates the canonical renderer input without leaking transport concerns
   /// into widgets.
