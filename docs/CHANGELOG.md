@@ -19,6 +19,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Reopening an unchanged Codex session skips a transcript scan. Long
   conversations with queued messages do less work to identify senders.
   The first page can appear while current goal information is still loading.
+- Live updates keep visible transcript pages within the existing memory
+  allowance. Use **Load messages** to fill a gap without scrolling again.
 - The desktop session bar and Overview button now match the 32 dp file
   tab bar, giving conversations 20 dp more vertical space.
 - **This server** and **All servers** use bold text for the active scope.

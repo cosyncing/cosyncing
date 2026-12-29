@@ -2423,7 +2423,11 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   /// the rows below. The page then lands on the far side of the reader's row
   /// instead of pushing it away.
   ({GlobalKey<State<StatefulWidget>> key, String identity, _RowGeometry row})?
-  _readerRow(ScrollPosition position, {Set<String>? survivors}) {
+  _readerRow(
+    ScrollPosition position, {
+    Set<String>? survivors,
+    Set<String>? visibleKeys,
+  }) {
     if (!position.hasPixels || position.viewportDimension <= 0) return null;
     final viewportTop = position.pixels;
     final viewportBottom = viewportTop + position.viewportDimension;
@@ -2454,6 +2458,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       if (row.top + row.height <= viewportTop || row.top >= viewportBottom) {
         continue;
       }
+      if (visibleKeys != null) _collectRowKeys(entry.key, visibleKeys);
       final isMessage = _messageItemKeys.contains(entry.key);
       final onReaderSide =
           onScreenRange != null &&
@@ -2488,7 +2493,22 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   void _refreshReaderAnchor() {
     final position = _transcriptPosition();
     if (position == null || !position.hasContentDimensions) return;
-    final reader = _readerRow(position);
+    // Collect membership in the same layout walk as the anchor. A live
+    // event can arrive between requests, including just after a gap fills.
+    final reading =
+        _viewportKey != null &&
+        _viewportMembershipGeneration != null &&
+        !_followTail &&
+        !_semanticViewportRestorePending;
+    final visibleKeys = reading ? <String>{} : null;
+    final reader = _readerRow(position, visibleKeys: visibleKeys);
+    if (visibleKeys != null) {
+      widget.controller
+        ..historyViewportRowKeys = visibleKeys
+        ..historyReportView = widget.reportView;
+    } else if (!widget.state.historyPageLoading) {
+      widget.controller.historyViewportRowKeys = const {};
+    }
     if (reader == null) return;
     _anchorKey = reader.key;
     _anchorTop = reader.row.top;
@@ -2499,20 +2519,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     _anchorStart = position.pixels <= position.minScrollExtent + 0.5
         ? position.pixels
         : null;
-    if (_viewportKey != null &&
-        _viewportMembershipGeneration != null &&
-        !_followTail &&
-        !_semanticViewportRestorePending) {
+    if (reading) {
       final stableKey = _messageStableKeyByItemKey[reader.key];
       if (stableKey != null) {
         widget.controller.protectHistoryViewportAnchor(stableKey);
-      }
-      // What the page on its way must not release is what is on screen when
-      // it lands, not when it was asked for.
-      if (widget.state.historyPageLoading) {
-        widget.controller
-          ..historyViewportRowKeys = _visibleMessageKeys()
-          ..historyReportView = widget.reportView;
       }
     }
   }
@@ -3121,11 +3131,17 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       if (row == null) continue;
       final top = row.top - position.pixels;
       if (top + row.height <= 0 || top >= position.viewportDimension) continue;
-      keys
-        ..add(stableKey)
-        ..addAll(_closedSteps[entry.key]?.foldedMessageKeys ?? const {});
+      _collectRowKeys(entry.key, keys);
     }
     return keys;
+  }
+
+  void _collectRowKeys(GlobalKey<State<StatefulWidget>> key, Set<String> keys) {
+    final stableKey = _messageStableKeyByItemKey[key];
+    if (stableKey == null) return;
+    keys
+      ..add(stableKey)
+      ..addAll(_closedSteps[key]?.foldedMessageKeys ?? const {});
   }
 
   void _initializeSemanticViewport() {
@@ -3723,7 +3739,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
                       widget.state.historyPageErrorCode,
                     ) ||
                     widget.state.historyGapRefused(gap),
-                onRetry: gap.reloadCursor == null
+                onLoad:
+                    gap.reloadCursor == null || widget.state.historyPageLoading
                     ? null
                     : () {
                         // Asking explicitly is its own retry: whatever the
@@ -3731,11 +3748,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
                         // applies.
                         final key = 'gap:${gap.id}';
                         _prefetch.forgetFailure(key);
-                        _requestHistoryCursor(
-                          gap.reloadCursor!,
-                          leadingEdge: false,
+                        _roomAwaited = null;
+                        _requestGapFill(
+                          gap,
                           upward: !_gapBelowReader(gap),
-                          range: gap.id,
                           prefetchKey: key,
                         );
                       },
@@ -4602,7 +4618,7 @@ class _HistoryDecodedGapRow extends StatelessWidget {
     required this.loadingNewer,
     required this.failed,
     required this.terminalFailure,
-    required this.onRetry,
+    required this.onLoad,
     this.errorCode,
   });
 
@@ -4616,7 +4632,7 @@ class _HistoryDecodedGapRow extends StatelessWidget {
   final bool failed;
   final bool terminalFailure;
   final String? errorCode;
-  final VoidCallback? onRetry;
+  final VoidCallback? onLoad;
 
   @override
   Widget build(BuildContext context) {
@@ -4624,18 +4640,34 @@ class _HistoryDecodedGapRow extends StatelessWidget {
     final tokens = context.tokens;
     final reloadable = gap.kind == TranscriptHistoryGapKind.reloadable;
     final label = switch (gap.kind) {
+      TranscriptHistoryGapKind.reloadable when failed =>
+        _historyPagingFailureMessage(l10n, errorCode),
+      TranscriptHistoryGapKind.reloadable when loading =>
+        loadingNewer
+            ? l10n.sessionHistoryLoadingNewer
+            : l10n.sessionHistoryLoadingEarlier,
       TranscriptHistoryGapKind.reloadable => l10n.sessionHistoryDecodedGap,
       TranscriptHistoryGapKind.reconnectRequired =>
         l10n.sessionHistoryDecodedGapReconnect,
       TranscriptHistoryGapKind.unsavedReleased =>
         l10n.sessionHistoryUnsavedReleased,
     };
+    if (reloadable && connected && !failed && !loading) {
+      return Center(
+        key: Key(gap.id),
+        child: TextButton.icon(
+          onPressed: onLoad,
+          icon: const Icon(Icons.more_horiz, size: 16),
+          label: Text(l10n.sessionHistoryLoadGap),
+        ),
+      );
+    }
     return Semantics(
       container: true,
       label: label,
       child: ConstrainedBox(
         key: Key(gap.id),
-        constraints: const BoxConstraints(minHeight: 36),
+        constraints: const BoxConstraints(minHeight: 40),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           child: Row(
@@ -4657,15 +4689,7 @@ class _HistoryDecodedGapRow extends StatelessWidget {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  !reloadable
-                      ? label
-                      : failed
-                      ? _historyPagingFailureMessage(l10n, errorCode)
-                      : loading
-                      ? (loadingNewer
-                            ? l10n.sessionHistoryLoadingNewer
-                            : l10n.sessionHistoryLoadingEarlier)
-                      : label,
+                  label,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: failed && reloadable
                         ? tokens.statusError
@@ -4678,7 +4702,7 @@ class _HistoryDecodedGapRow extends StatelessWidget {
                 const SizedBox(width: 8),
                 TextButton(
                   key: Key('${gap.id}-reload'),
-                  onPressed: connected && !loading ? onRetry : null,
+                  onPressed: connected && !loading ? onLoad : null,
                   child: Text(l10n.sessionHistoryRetry),
                 ),
               ],

@@ -2088,6 +2088,7 @@ class SessionDetailController
           transcriptWindow = transcriptWindow.applyHistory(
             event,
             preserveMessageKey: _historyViewportAnchorKey,
+            inView: historyViewportRowKeys,
             catchUp: catchUp,
           );
           _afterHistoryFrame(
@@ -2137,6 +2138,7 @@ class SessionDetailController
           transcriptWindow = transcriptWindow.applyLiveMessage(
             message,
             protectedKey: _historyViewportAnchorKey,
+            inView: historyViewportRowKeys,
           );
         case _:
           break;
@@ -2885,9 +2887,8 @@ class SessionDetailController
     _historyViewportAnchorKey = stableMessageKey;
   }
 
-  /// The canonical rows on screen: a page taken in never releases one of them
-  /// (see [TranscriptHistoryPageRejection.noRoom]). This is local memory
-  /// policy only.
+  /// The canonical rows on screen. Paging and subsequent live updates
+  /// keep their pages within the bounded allowance for visible content.
   Set<String> historyViewportRowKeys = const {};
 
   /// Whether the transcript shows only what was said (tool calls hidden): a
