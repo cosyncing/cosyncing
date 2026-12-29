@@ -13,6 +13,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- Long Codex sessions can page through up to 1 GiB of combined history
+  and 200,000 indexed rows when the index fits in memory. Repeated command
+  details now load from disk as you scroll.
+
 - The desktop session bar and Overview button now match the 32 dp file
   tab bar, giving conversations 20 dp more vertical space.
 - **This server** and **All servers** use bold text for the active scope.

@@ -3695,7 +3695,11 @@ async function readHistoryPagePrefixUnrecorded(
   }
   if (typeof connection.captureHistorySnapshot === 'function') {
     noteHistoryRead('page-cache-miss', connection);
-    const indexedBuilder = new IndexedHistoryPageCacheBuilder();
+    // Codex can resolve tool and usage rows directly from its native file.
+    // The 32 MiB cap still includes the reader plus every cursor and offset.
+    const indexedBuilder = new IndexedHistoryPageCacheBuilder(
+      undefined, connection.info.tool === 'codex' ? 200_000 : undefined,
+    );
     const captured = await Promise.resolve(connection.captureHistorySnapshot(indexedBuilder, { artifactMode }))
       .catch(() => undefined);
     if (!captured) return { kind: 'source-changed' };

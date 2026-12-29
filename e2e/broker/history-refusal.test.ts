@@ -33,8 +33,8 @@ import { installFakeKiloBinary, kiloAssistantRow, startFakeKiloHost } from '../h
 
 const PAGE = 100;
 const ROWS = 900;
-/** Past the indexing ceiling (256 MiB); the rows live after a sparse hole. */
-const OVER_INDEX = 256 * MiB + 1;
+/** Past the eager Observe scan limit. The sparse hole forms a single record over 32 MiB. */
+const OVER_BASELINE = 256 * MiB + 1;
 
 /** The rule every refused frame keeps: never an authoritative empty history or a false start. */
 function expectTruthful(frame: any): void {
@@ -214,9 +214,9 @@ describe('a Codex history past its index ceilings', () => {
     expect(JSON.stringify(again.messages)).not.toContain(OLD);
   });
 
-  test('live output on an over-index session streams to the attached socket, and a refresh keeps its identity', async () => {
+  test('live output after an oversized native record streams to the attached socket, and a refresh keeps its identity', async () => {
     const big = writeRollout(broker.paths.home, {
-      sparseBytes: OVER_INDEX,
+      sparseBytes: OVER_BASELINE,
       rows: [
         ...Array.from({ length: 30 }, (_, index) => codexUser(`h1d live row ${index}`, '2026-08-01T00:00:00.000Z')),
         // An open turn: the mid-turn production shape.
@@ -253,7 +253,7 @@ describe('a Codex history past its index ceilings', () => {
 
   test('a row appended while the first capture runs reaches the socket once, under one identity', async () => {
     const race = writeRollout(broker.paths.home, {
-      sparseBytes: OVER_INDEX,
+      sparseBytes: OVER_BASELINE,
       rows: [
         ...Array.from({ length: 10 }, (_, index) => codexUser(`h1e seed row ${index}`, '2026-08-01T00:00:00.000Z')),
         codexTurnStarted('h1e-open-turn', '2026-08-01T00:59:00.000Z'),
@@ -296,7 +296,7 @@ describe('a Codex history past its index ceilings', () => {
     expect(rowKey(rows.post[0])).toBe(rowKey(postLive.message));
   });
 
-  test('a tail adopted from an over-index capture continues the turn it attached inside', async () => {
+  test('a tail adopted from a bounded-tail capture continues the turn it attached inside', async () => {
     // The tail's state at its boundary comes from the capture's watermark: a steer takes the turn's
     // next ordinal, a call keeps its detail, and a historical question keeps its partial answers.
     const turn = 'h1f-open-turn';
@@ -309,7 +309,7 @@ describe('a Codex history past its index ceilings', () => {
       }]) + '\n</send_user_message_question_reply>';
     const isResolution = (message: any) => message?.type === 'question-resolved' && message.requestId === requestId;
     const big = writeRollout(broker.paths.home, {
-      sparseBytes: OVER_INDEX,
+      sparseBytes: OVER_BASELINE,
       rows: [
         codexTurnStarted(turn, '2026-08-01T00:59:00.000Z'),
         codexUser('h1f opening prompt', '2026-08-01T00:59:01.000Z'),

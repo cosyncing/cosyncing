@@ -3870,12 +3870,9 @@ type ObserveTailBaseline = {
 /**
  * Establish the byte and line boundary inherited by a new observe tail.
  *
- * This used to allocate the complete rollout as both a Buffer and UTF-8
- * string, then retain a full split array before compact paging had a chance to
- * apply any limit. A chunked scan keeps only one bounded record. A source over
- * the capture ceiling is not read at all: compact capture will return its
- * typed resource refusal, and the synthetic line base merely keeps any later
- * live-only keys disjoint while no persisted history is attachable.
+ * The eager baseline scans at most 256 MiB. For larger sources, resume
+ * from a known watermark or wait for a streaming capture to supply one.
+ * Until then a synthetic line base keeps live-only keys disjoint.
  *
  * Asynchronous for the same reason the capture is (H1c round 3): this was the
  * last synchronous whole-source scan, and a 256 MiB rollout being observed for
@@ -4175,7 +4172,7 @@ class CodexObserveConnection implements SessionConnection {
    * An over-ceiling source fixes its tail base at the byte size, so every live-only key
    * (`c<byteOffset>`) disagrees with the line-index key a history read gives the same record —
    * the same message renders twice across a refresh. The attach that created this connection
-   * runs a bounded-tail capture moments later, and that capture knows the TRUE record count at
+   * runs an indexed or bounded-tail capture, and that capture knows the true record count at
    * its stop position. While the tail has consumed nothing, moving the base to the watermark is
    * pure relabeling: bytes between the old offset and the watermark were delivered by that same
    * capture as history, so the tail must skip them, and everything after keys identically to a
@@ -11347,21 +11344,11 @@ const HISTORY_SOURCE_REWRITE_PREFIX_BYTES = 1024;
  *  UTF-8 string, and the array `String.split` builds from it. */
 const HISTORY_SNAPSHOT_CHUNK_BYTES = 1 << 20;
 
-/** Hard ceiling on the native source a capture will read at all. Real Codex rollouts reach ~90 MB,
- *  so this is deliberately far above them: it exists to refuse a corrupt or pathological file with a
- *  typed answer, decided from the `fstat` alone, before any work starts. */
+// Keep eager Observe baselines and sinks that can retain whole messages at
+// 256 MiB. Native paging and the rolling tail both stream a joined rollout
+// under the same time, record and memory guards, up to 1 GiB in total.
 const HISTORY_SNAPSHOT_MAX_SOURCE_BYTES = 256 * 1024 * 1024;
-
-/** Hard ceiling on the native source a BOUNDED-TAIL read will stream (H1c).
- *
- *  The 256 MiB ceiling above guards INDEXING, where retention grows with the source. A sink that
- *  keeps a fixed newest window makes retention O(window) at any source size, so that ceiling has
- *  nothing left to protect — and applying it anyway is what left an over-contract session with no
- *  history whatsoever rather than a degraded one. What remains bounded here is TIME: this pass is
- *  two sequential streams, so it costs roughly `4 x size / disk throughput`. Four times the
- *  indexing ceiling puts the worst case at a few seconds on a spinning disk, which is a slow attach
- *  rather than a hung one; beyond it, refusing is the better answer. */
-const HISTORY_TAIL_READ_MAX_SOURCE_BYTES = 4 * HISTORY_SNAPSHOT_MAX_SOURCE_BYTES;
+const HISTORY_STREAM_MAX_SOURCE_BYTES = 1024 * 1024 * 1024;
 
 /** Substring every line that can enrich a tool result must contain.
  *
@@ -11381,10 +11368,7 @@ const CODEX_ENRICH_LINE_MARKER = 'call_id';
  *  admitted ~96 MiB of source under a "32 MiB" claim. */
 const HISTORY_SNAPSHOT_MAX_RECORD_BYTES = 32 * 1024 * 1024;
 
-/** Hard ceiling on enrichment entries retained by the pre-pass.
- *
- *  Aligned with the broker's 50k-message cap: every enriched call produces at least one mapped
- *  message, so a source with more call ids than the message budget cannot fit the cache either. */
+// Bound distinct enriched calls independently of the normalized row count.
 const HISTORY_SNAPSHOT_MAX_ENRICH_ENTRIES = 50_000;
 
 /** Hard ceiling on UTF-8 bytes the enrichment map RETAINS (names, paths, titles, diff bodies).
@@ -11609,17 +11593,8 @@ type ScanOutcome = {
   endedAtRecordBoundary: boolean;
 };
 
-/** Compact native paging metadata retained after a Codex index build.
- *
- *  Aligned with the broker's per-entry paging budget, exactly like
- *  {@link HISTORY_SNAPSHOT_MAX_RECORD_BYTES} and
- *  {@link HISTORY_SNAPSHOT_MAX_ENRICH_BYTES}. It was 8 MiB — a private number
- *  below every public bound — and the real 137.8 MiB `cosyncing-orch` rollout
- *  retains 9.2 MiB of descriptors and offsets, so a source squarely inside the
- *  advertised 256 MiB / 50,000-message contract was refused by a ceiling the
- *  contract never states (H1c). Construction stays streaming and bounded:
- *  {@link CodexHistoryPageReaderBuilder.register} measures every descriptor as
- *  it is created and still stops the capture at the ceiling. */
+// The broker also charges its cursor metadata against this same 32 MiB.
+// Keep the independent record, enrichment and per-page ceilings in force.
 const CODEX_HISTORY_READER_MAX_BYTES = 32 * 1024 * 1024;
 const CODEX_HISTORY_READER_MAX_RECORDS = 250_000;
 const CODEX_HISTORY_READER_MAX_CALL_IDS = 50_000;
@@ -11639,6 +11614,41 @@ type CodexHistoryDescriptor =
       typeOrdinal: number;
       templateJson: string;
     };
+
+// These rows are completely determined by a record and its captured call
+// references. Store just (record, type) in one array slot. In particular,
+// command lines can appear four times across two titles and two semantics.
+const CODEX_REPLAY_TYPES = ['tool-call', 'tool-result', 'token-count', 'metadata-update'] as const;
+type CodexHistoryLocation = CodexHistoryDescriptor | number;
+type CodexHistoryRecord = { type?: string; payload?: { type?: string; item?: { type?: string } } };
+
+function codexHistoryLocation(
+  message: AgentMessage,
+  record: number,
+  typeOrdinal: number,
+  source: CodexHistoryRecord,
+  recordBytes: number,
+): CodexHistoryLocation {
+  if (typeOrdinal === 0) {
+    const payload = source.payload;
+    if ((message.type === 'tool-call' || message.type === 'tool-result')
+      && (source.type === 'response_item' || payload?.item?.type === 'CommandExecution')) {
+      return record * CODEX_REPLAY_TYPES.length + CODEX_REPLAY_TYPES.indexOf(message.type);
+    }
+    // A usage reading is small even if the surrounding native event is
+    // huge. Keep those outliers inline so a page cannot exhaust its read
+    // budget just retrieving usage.
+    if ((message.type === 'token-count' || message.type === 'metadata-update')
+      && payload?.type === 'token_count' && recordBytes <= 8 * 1024) {
+      return record * CODEX_REPLAY_TYPES.length + CODEX_REPLAY_TYPES.indexOf(message.type);
+    }
+  }
+  // Retain the captured key and turn for text, and the full state for rows
+  // whose value depends on earlier records or live published identities.
+  return CODEX_HISTORY_NATIVE_TYPES.has(message.type)
+    ? { kind: 'native', record, type: message.type, typeOrdinal, templateJson: codexHistoryMessageTemplate(message) }
+    : { kind: 'inline', json: JSON.stringify(message) };
+}
 
 const CODEX_HISTORY_NATIVE_TYPES = new Set<AgentMessage['type']>([
   'model-output',
@@ -11660,7 +11670,7 @@ function codexHistoryMessageTemplate(message: AgentMessage): string {
 }
 
 class CodexHistoryPageReaderBuilder {
-  private readonly descriptors: CodexHistoryDescriptor[] = [];
+  private readonly descriptors: CodexHistoryLocation[] = [];
   private readonly nativeIndexBytes: number;
   private descriptorBytes = 0;
   private overflowed = false;
@@ -11702,28 +11712,20 @@ class CodexHistoryPageReaderBuilder {
     message: AgentMessage,
     record: number,
     typeOrdinal: number,
+    source: CodexHistoryRecord,
   ): number | undefined {
     if (this.overflowed) return undefined;
-    // Transcript bodies always remain source-backed, even when individually
-    // small. Inline descriptors are reserved for bounded state/control
-    // metadata that cannot be reconstructed from an isolated record without
-    // replaying the entire runtime tracker.
-    const descriptor: CodexHistoryDescriptor =
-      CODEX_HISTORY_NATIVE_TYPES.has(message.type)
-        ? {
-            kind: 'native',
-            record,
-            type: message.type,
-            typeOrdinal,
-            templateJson: codexHistoryMessageTemplate(message),
-          }
-        : { kind: 'inline', json: JSON.stringify(message) };
-    const retained = descriptor.kind === 'inline'
-      ? Buffer.byteLength(descriptor.json, 'utf8') + 64
-      : Buffer.byteLength(descriptor.templateJson, 'utf8') + 96;
-    this.descriptorBytes += retained;
+    const descriptor = codexHistoryLocation(
+      message, record, typeOrdinal, source, this.recordEnds[record]! - this.recordStarts[record]!,
+    );
+    // Include array growth as well as the numeric slot.
+    this.descriptorBytes += typeof descriptor === 'number'
+      ? 16
+      : descriptor.kind === 'inline'
+        ? Buffer.byteLength(descriptor.json, 'utf8') + 64
+        : Buffer.byteLength(descriptor.templateJson, 'utf8') + 96;
     if (
-      this.descriptors.length >= HISTORY_SNAPSHOT_MAX_ENRICH_ENTRIES
+      this.descriptors.length >= CODEX_HISTORY_READER_MAX_RECORDS
       || this.retainedBytesEstimate() > CODEX_HISTORY_READER_MAX_BYTES
     ) {
       this.overflowed = true;
@@ -11783,7 +11785,7 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
   private readonly recordStarts: Uint32Array;
   private readonly recordEnds: Uint32Array;
   private readonly callRecords: ReadonlyMap<string, Uint32Array>;
-  private readonly descriptors: readonly CodexHistoryDescriptor[];
+  private readonly descriptors: readonly CodexHistoryLocation[];
   private readonly beforePageRecordReads?: () => void;
 
   constructor(parts: {
@@ -11798,7 +11800,7 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
     recordStarts: Uint32Array;
     recordEnds: Uint32Array;
     callRecords: ReadonlyMap<string, Uint32Array>;
-    descriptors: readonly CodexHistoryDescriptor[];
+    descriptors: readonly CodexHistoryLocation[];
     retainedBytes: number;
     beforePageRecordReads?: () => void;
   }) {
@@ -11878,9 +11880,17 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
         return { kind: 'record', raw };
       };
 
-      const requested = locations.map((location) => {
+      const requested = locations.map((location): CodexHistoryDescriptor | undefined => {
         if (!Number.isSafeInteger(location) || location < 0) return undefined;
-        return this.descriptors[location];
+        const saved = this.descriptors[location];
+        if (typeof saved !== 'number') return saved;
+        return {
+          kind: 'native',
+          record: Math.floor(saved / CODEX_REPLAY_TYPES.length),
+          type: CODEX_REPLAY_TYPES[saved % CODEX_REPLAY_TYPES.length]!,
+          typeOrdinal: 0,
+          templateJson: '{}',
+        };
       });
       if (requested.some((descriptor) => descriptor === undefined)) {
         return undefined;
@@ -11890,7 +11900,8 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
       for (const descriptor of requested) {
         if (descriptor?.kind === 'native') {
           targetRecords.add(descriptor.record);
-          if (descriptor.record + 1 < this.recordStarts.length) {
+          // Only assistant text uses lookahead to recover its native identity.
+          if (descriptor.type === 'model-output' && descriptor.record + 1 < this.recordStarts.length) {
             targetRecords.add(descriptor.record + 1);
           }
         }
@@ -12176,9 +12187,9 @@ async function scanFileLinesAsync(
 }
 
 /**
- * Wall-clock budget for ONE bounded-tail capture, across both of its passes.
+ * Wall-clock budget for one capture across both passes.
  *
- * With the scan yielding, {@link HISTORY_TAIL_READ_MAX_SOURCE_BYTES} no longer bounds anything a
+ * With the scan yielding, {@link HISTORY_STREAM_MAX_SOURCE_BYTES} no longer bounds anything a
  * user feels: a 1 GiB source no longer stalls the broker, it just takes a while for the one client
  * that asked. The cost that remains is an open descriptor and a CPU held for an unbounded time, so
  * the bound moves from bytes to seconds — which is what the byte ceiling was always a proxy for,
@@ -12346,13 +12357,11 @@ export async function captureFileHistoryInto(
     source = CodexRolloutSource.open(rollout);
     const stat = source.stat();
     const size = stat.size;
-    // A sink that retains only a bounded newest window does not grow with the
-    // source, so the indexing ceiling has nothing left to protect for it; only
-    // the streaming TIME still needs a limit (H1c).
     const tailOnly = sink.readsBoundedTailOnly === true;
     // Decided from the stat, before a single byte is read.
-    const sourceCeiling = tailOnly
-      ? HISTORY_TAIL_READ_MAX_SOURCE_BYTES
+    const wantsLocations = sink.acceptsLocations === true;
+    const sourceCeiling = tailOnly || wantsLocations
+      ? HISTORY_STREAM_MAX_SOURCE_BYTES
       : HISTORY_SNAPSHOT_MAX_SOURCE_BYTES;
     if (size > sourceCeiling) return { refusal: 'resource-limit' };
     // Both passes share ONE budget: the pair is what an attach waits on.
@@ -12389,7 +12398,6 @@ export async function captureFileHistoryInto(
     hooks?.beforeFirstPass?.();
 
     // Pass 1 — tool enrichment, under its own count and retained-byte ceilings.
-    const wantsLocations = sink.acceptsLocations === true;
     const recordStarts: number[] = [];
     const recordEnds: number[] = [];
     const callRecords = new Map<string, number[]>();
@@ -12483,9 +12491,9 @@ export async function captureFileHistoryInto(
 
     // Pass 2 — map and emit. Resident: one record, its lookahead, and the run tracker.
     const runtime = resume?.runtime ?? new CodexRuntimeTracker();
-    // Folded beside the mapping so an over-ceiling observe tail can later inherit this mapping
-    // state and the exact record count from this capture instead of a synthetic byte-based line
-    // base (see {@link readObserveTailBaseline}). The tracker is the mapping's own.
+    // Like the bounded tail, a large indexed capture must hand Observe the
+    // exact line base and pending calls when its eager scan hit the smaller cap.
+    const trackTail = tailOnly || size > HISTORY_SNAPSHOT_MAX_SOURCE_BYTES;
     const pendingCalls = resume ? resume.pendingCalls.clone() : new CodexEnrichStore();
     let tailOpenTaskTurnId = resume?.openTaskTurnId;
     let pending: { record: any; index: number } | undefined;
@@ -12506,6 +12514,7 @@ export async function captureFileHistoryInto(
           message,
           at,
           typeOrdinal,
+          record,
         );
         if (
           (readerBuilder && location === undefined)
@@ -12518,7 +12527,7 @@ export async function captureFileHistoryInto(
       return true;
     };
     const mapScan = await scanFileLinesAsync(source, size, (raw, _start, _end, at) => {
-      if (tailOnly) {
+      if (trackTail) {
         const marker = rolloutTaskMarker(raw);
         if (marker?.kind === 'start') tailOpenTaskTurnId = marker.turnId;
         else if (
@@ -12530,7 +12539,7 @@ export async function captureFileHistoryInto(
       }
       const record = parseLineOrNull(raw);
       if (!record) return true;
-      if (tailOnly) {
+      if (trackTail) {
         notePendingCall(pendingCalls, record);
         settlePendingCall(pendingCalls, record);
       }
@@ -12590,11 +12599,11 @@ export async function captureFileHistoryInto(
     });
     const reader = readerBuilder?.finish(identity);
     if (wantsLocations && !reader) return { refusal: 'resource-limit' };
-    // Freeze the watermark for this sink and for later observe baselines — but only at a clean
+    // Freeze the watermark for later Observe baselines and tail resumes only at a clean
     // record boundary. A torn final line would make a resumed pass read the rest of that line
     // as a new record and shift every later index; leaving no resume entry makes the next
     // capture on this sink answer `undefined`, and the caller retries on a fresh sink.
-    if (tailOnly && mapScan.endedAtRecordBoundary) {
+    if (trackTail && mapScan.endedAtRecordBoundary) {
       const watermark = {
         rewriteToken: identity.rewriteToken,
         prefixLength: prefixBytes,
@@ -12603,7 +12612,7 @@ export async function captureFileHistoryInto(
         ctimeMs: stat.ctimeMs,
         recordIndex: mapScan.nextRecordIndex,
       };
-      codexTailCaptureResumes.set(sink, {
+      if (tailOnly) codexTailCaptureResumes.set(sink, {
         sourceDevIno: devIno,
         ...watermark,
         skippedRecords: totalSkippedRecords,

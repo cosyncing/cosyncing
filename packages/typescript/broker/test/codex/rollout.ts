@@ -768,7 +768,8 @@ await (async () => {
       } finally {
         closeSync(hugeFd);
       }
-      // Memory, not wall time, shows the source was never read: reading it would hold 256 MiB.
+      // A whole-message sink retains its lower limit. Native paging can
+      // stream larger sources, but still rejects over 1 GiB before scanning.
       const attachRssBefore = process.memoryUsage().rss;
       const hugeConn: any = await adapter.attach(
         Buffer.from(huge, 'utf8').toString('base64url'),
@@ -802,8 +803,23 @@ await (async () => {
         );
       } finally {
         await hugeConn.close().catch(() => {});
-        rmSync(huge, { force: true });
       }
+
+      const oversized = openSync(huge, 'r+');
+      try {
+        ftruncateSync(oversized, 1024 * 1024 * 1024 + 1);
+      } finally {
+        closeSync(oversized);
+      }
+      let scanned = false;
+      const indexed = await captureFileHistoryInto(huge, new IndexedHistoryPageCacheBuilder(), undefined, {
+        beforeFirstPass: () => { scanned = true; },
+      });
+      check(
+        'native paging rejects a source past 1 GiB before scanning',
+        isHistorySnapshotRefusal(indexed) && !scanned,
+        `scanned=${scanned}`,
+      );
     } finally {
       await conn.close().catch(() => {});
     }
