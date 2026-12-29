@@ -42,12 +42,8 @@ class OpenSessionsTabStrip extends ConsumerStatefulWidget {
     super.key,
   });
 
-  /// Desktop bar height. The 36dp tabs sit centred in it, level with the
-  /// sidebar's brand row; compact layouts use a 40dp touch strip.
-  static const double height = 52;
-
-  /// Desktop tab height inside [height].
-  static const double tabHeight = 36;
+  /// Desktop tabs fill the same 32 dp row as the adjacent file tabs.
+  static const double height = 32;
 
   /// Compact strip height.
   static const double compactHeight = 40;
@@ -299,6 +295,8 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                     left: 0,
                     right: 0,
                     bottom: 0,
+                    // Leave 28 dp for desktop tabs above the draggable band.
+                    height: compact ? 8 : 4,
                     child: _StripScrollbar(
                       key: const Key('open-sessions-tab-scrollbar'),
                       controller: _controller,
@@ -329,7 +327,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                   onPressed:
                       widget.onCloseSelected ??
                       () => unawaited(closeWorkspaceTabSelection(context, ref)),
-                  icon: const StrokeIcon(StrokeGlyph.close),
+                  icon: StrokeIcon(StrokeGlyph.close, size: compact ? 18 : 16),
                 ),
               ),
             if (refs.isNotEmpty && widget.onCloseAll != null)
@@ -345,7 +343,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                     : null,
                 tooltip: l10n.workspaceCloseAllTabs,
                 onPressed: widget.onCloseAll,
-                icon: const StrokeIcon(StrokeGlyph.closeAll),
+                icon: StrokeIcon(StrokeGlyph.closeAll, size: compact ? 18 : 16),
               ),
           ],
         ),
@@ -363,9 +361,6 @@ class _StripScrollbar extends StatefulWidget {
     required this.activeThumbColor,
     super.key,
   });
-
-  /// Height of the hover/drag hit band (painting stays within 1–3dp).
-  static const double hitHeight = 8;
 
   /// Minimum thumb length, so a long tab set still leaves something to grab.
   static const double minThumbWidth = 32;
@@ -469,7 +464,6 @@ class _StripScrollbarState extends State<_StripScrollbar> {
           onHorizontalDragEnd: (_) => setState(() => _dragging = false),
           onHorizontalDragCancel: () => setState(() => _dragging = false),
           child: CustomPaint(
-            size: const Size(double.infinity, _StripScrollbar.hitHeight),
             painter: painter,
           ),
         ),
@@ -575,135 +569,126 @@ class _Tab extends StatelessWidget {
       tool: ref.tool,
       sessionId: ref.id,
       title: ref.title,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          vertical: compact
-              ? 0
-              : (OpenSessionsTabStrip.height - OpenSessionsTabStrip.tabHeight) /
-                    2,
-          horizontal: compact ? 0 : 2,
-        ),
-        // Middle-click closes the tab. This Chrome tab affordance needs
-        // no chord and no reservation, so it works identically on native and on
-        // web. A `Listener` rather than a gesture recognizer because Flutter's
-        // tap recognizers only report the primary button; the auxiliary button
-        // is readable on the raw pointer event and nowhere else.
-        child: Listener(
-          onPointerDown: (event) {
-            if (event.kind != PointerDeviceKind.mouse) return;
-            if (event.buttons & kMiddleMouseButton == 0) return;
-            onClose();
-          },
-          child: Material(
-            color: selected
-                ? tokens.surface2
-                : grouped
-                ? tokens.surfaceHover
-                : tokens.canvas,
+      // Middle-click closes the tab. This Chrome tab affordance needs
+      // no chord and no reservation, so it works identically on native and on
+      // web. A `Listener` rather than a gesture recognizer because Flutter's
+      // tap recognizers only report the primary button; the auxiliary button
+      // is readable on the raw pointer event and nowhere else.
+      child: Listener(
+        onPointerDown: (event) {
+          if (event.kind != PointerDeviceKind.mouse) return;
+          if (event.buttons & kMiddleMouseButton == 0) return;
+          onClose();
+        },
+        child: Material(
+          color: selected
+              ? tokens.surface2
+              : grouped
+              ? tokens.surfaceHover
+              : tokens.canvas,
+          borderRadius: radius,
+          child: InkWell(
+            onTap: () {
+              focusWorkspaceTabSelection(context);
+              onSelect();
+            },
             borderRadius: radius,
-            child: InkWell(
-              onTap: () {
-                focusWorkspaceTabSelection(context);
-                onSelect();
-              },
-              borderRadius: radius,
-              hoverColor: tokens.surface2,
-              child: Container(
-                constraints: BoxConstraints(
-                  maxWidth: compact
-                      ? MediaQuery.sizeOf(context).width - 140
-                      : 240,
-                ),
-                padding: EdgeInsets.only(
-                  left: compact ? 8 : 12,
-                  right: compact ? 0 : 4,
-                ),
-                child: Stack(
-                  alignment: AlignmentDirectional.centerStart,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Hover names the harness; the tab's accessible name
-                        // stays its title, as the logo's label and tooltip
-                        // would otherwise read the harness twice before it.
-                        ExcludeSemantics(
-                          child: SessionHarnessLogo(tool: ref.tool, size: 12),
+            hoverColor: tokens.surface2,
+            child: Container(
+              constraints: BoxConstraints(
+                maxWidth: compact
+                    ? MediaQuery.sizeOf(context).width - 140
+                    : 240,
+              ),
+              padding: EdgeInsets.only(
+                left: compact ? 8 : 12,
+                right: compact ? 0 : 4,
+              ),
+              child: Stack(
+                alignment: AlignmentDirectional.centerStart,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Hover names the harness; the tab's accessible name
+                      // stays its title, as the logo's label and tooltip
+                      // would otherwise read the harness twice before it.
+                      ExcludeSemantics(
+                        child: SessionHarnessLogo(tool: ref.tool, size: 12),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: MarqueeText(
+                          label,
+                          playOnTap: true,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: selected
+                                ? tokens.textPrimary
+                                : tokens.textSecondary,
+                            fontWeight: needsInput || selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
                         ),
+                      ),
+                      if (status == SessionStatus.working ||
+                          status == SessionStatus.needsInput) ...[
                         const SizedBox(width: 8),
-                        Flexible(
-                          child: MarqueeText(
-                            label,
-                            playOnTap: true,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: selected
-                                  ? tokens.textPrimary
-                                  : tokens.textSecondary,
-                              fontWeight: needsInput || selected
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
+                        SessionStatusMark(status!, size: 14),
+                      ],
+                      if (unreadCompletion) ...[
+                        const SizedBox(width: 4),
+                        Tooltip(
+                          message: l10n.workspaceUnreadCompletions,
+                          child: StatusDot(
+                            key: Key('open-session-tab-unread-${ref.key}'),
+                            color: tokens.statusError,
+                            size: 4,
                           ),
                         ),
-                        if (status == SessionStatus.working ||
-                            status == SessionStatus.needsInput) ...[
-                          const SizedBox(width: 8),
-                          SessionStatusMark(status!, size: 14),
-                        ],
-                        if (unreadCompletion) ...[
-                          const SizedBox(width: 4),
-                          Tooltip(
-                            message: l10n.workspaceUnreadCompletions,
-                            child: StatusDot(
-                              key: Key('open-session-tab-unread-${ref.key}'),
-                              color: tokens.statusError,
-                              size: 4,
-                            ),
-                          ),
-                        ],
-                        const SizedBox(width: 4),
-                        SizedBox.square(
-                          dimension: closeExtent,
-                          child: IconButton(
-                            key: Key('open-session-tab-close-${ref.key}'),
-                            onPressed: onClose,
-                            icon: const StrokeIcon(StrokeGlyph.close, size: 14),
-                            tooltip: l10n.close,
-                            color: tokens.textTertiary,
-                            style: IconButton.styleFrom(
-                              padding: EdgeInsets.zero,
-                              visualDensity: VisualDensity.standard,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              minimumSize: Size.square(closeExtent),
-                              maximumSize: Size.square(closeExtent),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(
-                                  tokens.radiusSm,
-                                ),
+                      ],
+                      const SizedBox(width: 4),
+                      SizedBox.square(
+                        dimension: closeExtent,
+                        child: IconButton(
+                          key: Key('open-session-tab-close-${ref.key}'),
+                          onPressed: onClose,
+                          icon: const StrokeIcon(StrokeGlyph.close, size: 14),
+                          tooltip: l10n.close,
+                          color: tokens.textTertiary,
+                          style: IconButton.styleFrom(
+                            padding: EdgeInsets.zero,
+                            visualDensity: VisualDensity.standard,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            minimumSize: Size.square(closeExtent),
+                            maximumSize: Size.square(closeExtent),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                tokens.radiusSm,
                               ),
                             ),
                           ),
                         ),
-                      ],
-                    ),
-                    // The prompt-target underline remains separate from the
-                    // harness artwork and trailing attention markers.
-                    if (promptTarget)
-                      Positioned(
-                        key: Key('open-session-tab-prompt-target-${ref.key}'),
-                        left: 0,
-                        right: 8,
-                        bottom: 1,
-                        height: 2,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: tokens.accent,
-                            borderRadius: BorderRadius.circular(1),
-                          ),
+                      ),
+                    ],
+                  ),
+                  // The prompt-target underline remains separate from the
+                  // harness artwork and trailing attention markers.
+                  if (promptTarget)
+                    Positioned(
+                      key: Key('open-session-tab-prompt-target-${ref.key}'),
+                      left: 0,
+                      right: 8,
+                      bottom: 1,
+                      height: 2,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: tokens.accent,
+                          borderRadius: BorderRadius.circular(1),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -744,7 +729,7 @@ class _OverviewTab extends StatelessWidget {
     final color = selected ? tokens.textPrimary : tokens.textSecondary;
     final extent = compact
         ? OpenSessionsTabStrip.compactHeight
-        : OpenSessionsTabStrip.tabHeight;
+        : OpenSessionsTabStrip.height;
     return Semantics(
       container: true,
       selected: selected,
@@ -767,7 +752,11 @@ class _OverviewTab extends StatelessWidget {
             borderRadius: BorderRadius.circular(tokens.radiusMd),
           ),
         ),
-        icon: StrokeIcon(StrokeGlyph.overview, color: color),
+        icon: StrokeIcon(
+          StrokeGlyph.overview,
+          size: compact ? 18 : 16,
+          color: color,
+        ),
       ),
     );
   }

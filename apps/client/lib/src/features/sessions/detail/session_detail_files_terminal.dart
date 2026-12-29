@@ -964,9 +964,8 @@ class _TerminalSurfaceMessage extends StatelessWidget {
               key: ValueKey('session-detail-terminal-output-$sourceId'),
               width: double.infinity,
               decoration: BoxDecoration(
-                color: theme.colorScheme.surface,
-                border: Border.all(color: theme.colorScheme.outline),
-                borderRadius: BorderRadius.circular(8),
+                color: context.tokens.surface2,
+                borderRadius: BorderRadius.circular(context.tokens.radiusSm),
               ),
               padding: const EdgeInsets.all(8),
               child: SelectableText(

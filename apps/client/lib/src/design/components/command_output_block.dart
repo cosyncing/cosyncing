@@ -61,7 +61,6 @@ class CommandOutputBlock extends StatelessWidget {
       width: double.infinity,
       decoration: BoxDecoration(
         color: tokens.canvas,
-        border: Border.all(color: tokens.separator),
         borderRadius: BorderRadius.circular(tokens.radiusSm),
       ),
       padding: const EdgeInsets.all(8),

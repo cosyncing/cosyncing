@@ -251,7 +251,6 @@ class _ManagedRuntimeOwnershipNotice extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: tokens.surface2,
-        border: Border.all(color: tokens.separator),
         borderRadius: BorderRadius.circular(tokens.radiusLg),
       ),
       child: Padding(
@@ -319,7 +318,6 @@ class _BrokerUrlForm extends StatelessWidget {
             enabled: isEnabled,
             decoration: const InputDecoration(
               hintText: _ConnectionPageState._defaultBrokerUrl,
-              border: OutlineInputBorder(),
               prefixIcon: Icon(Icons.link),
             ),
             keyboardType: TextInputType.url,

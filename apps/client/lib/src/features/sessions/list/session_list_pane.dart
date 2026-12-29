@@ -1080,11 +1080,11 @@ class _RosterFilterMenu extends StatelessWidget {
                     width: width,
                     child: Material(
                       color: context.tokens.surface,
+                      elevation: 4,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(
                           context.tokens.radiusLg,
                         ),
-                        side: BorderSide(color: context.tokens.separator),
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: ConstrainedBox(

@@ -105,19 +105,17 @@ class WorkspaceServerSwitcher extends ConsumerWidget {
         final width = math.max(constraints.maxWidth, minMenuWidth);
         return MenuAnchor(
           style: MenuStyle(
-            backgroundColor: WidgetStatePropertyAll(tokens.surface),
+            backgroundColor: WidgetStatePropertyAll(
+              theme.brightness == Brightness.dark
+                  ? tokens.surface2
+                  : tokens.surface,
+            ),
             surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
             elevation: const WidgetStatePropertyAll(8),
             minimumSize: WidgetStatePropertyAll(Size(width, 0)),
             maximumSize: WidgetStatePropertyAll(Size(width, 480)),
             padding: const WidgetStatePropertyAll(
               EdgeInsets.symmetric(vertical: 8),
-            ),
-            // A shadow alone vanishes against a dark sidebar.
-            side: WidgetStatePropertyAll(
-              theme.brightness == Brightness.dark
-                  ? BorderSide(color: tokens.separator)
-                  : BorderSide.none,
             ),
             shape: WidgetStatePropertyAll(
               RoundedRectangleBorder(

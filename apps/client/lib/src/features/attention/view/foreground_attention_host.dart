@@ -219,7 +219,6 @@ class _ForegroundAttentionBanner extends StatelessWidget {
         elevation: 4,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(tokens.radiusMd),
-          side: BorderSide(color: tokens.separator),
         ),
         clipBehavior: Clip.antiAlias,
         child: Padding(

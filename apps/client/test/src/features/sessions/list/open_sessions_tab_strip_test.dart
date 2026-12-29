@@ -73,7 +73,7 @@ void main() {
       final tab = find.byKey(const Key('workspace-overview-tab'));
       expect(find.text('Overview'), findsNothing);
       expect(find.byTooltip('Overview'), findsOneWidget);
-      expect(tester.getSize(tab).width, OpenSessionsTabStrip.tabHeight);
+      expect(tester.getSize(tab), const Size.square(32));
       final node = tester.getSemantics(tab);
       // Its flags once merged into the page around it, which then announced
       // itself as one selected "Overview" button with nothing to tap.

@@ -565,7 +565,7 @@ void main() {
         await tester.pumpAndSettle();
         await _expand(tester);
 
-        // One bordered box per file (not a single aggregate box), both visible.
+        // Both files have their own visible diff panel.
         expect(find.byKey(const Key('tool-diff-ref-file-0')), findsOneWidget);
         expect(find.byKey(const Key('tool-diff-ref-file-1')), findsOneWidget);
         expect(find.byKey(const Key('tool-diff-ref-body')), findsNothing);

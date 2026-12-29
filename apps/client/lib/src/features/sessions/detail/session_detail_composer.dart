@@ -601,7 +601,6 @@ class _ModelPickerSheetState extends State<_ModelPickerSheet> {
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.search),
                 hintText: l10n.searchModels,
-                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 8),
@@ -1377,25 +1376,17 @@ class _ObserveComposerBarState extends ConsumerState<_ObserveComposerBar> {
 class _PromptComposerState extends ConsumerState<_PromptComposer>
     with _SlashPaletteHost, _SessionAttachmentIntakeComposerHost {
   bool _voiceWasRequested = false;
-  bool _focused = false;
-  bool _hovered = false;
+
   @override
   void initState() {
     super.initState();
-    _focused = widget.focusNode.hasFocus;
     _initializeAttachmentIntake();
-    widget.focusNode.addListener(_onFocusChanged);
     _attachPaletteListener();
   }
 
   @override
   void didUpdateWidget(covariant _PromptComposer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.focusNode != widget.focusNode) {
-      oldWidget.focusNode.removeListener(_onFocusChanged);
-      widget.focusNode.addListener(_onFocusChanged);
-      _focused = widget.focusNode.hasFocus;
-    }
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_syncSlashPalette);
       _attachPaletteListener();
@@ -1405,23 +1396,9 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
 
   @override
   void dispose() {
-    widget.focusNode.removeListener(_onFocusChanged);
     _disposeAttachmentIntake();
     _detachPaletteListener();
     super.dispose();
-  }
-
-  void _onFocusChanged() {
-    final focused = widget.focusNode.hasFocus;
-    if (focused != _focused && mounted) {
-      setState(() => _focused = focused);
-    }
-  }
-
-  void _setHovered(bool hovered) {
-    if (hovered != _hovered && mounted) {
-      setState(() => _hovered = hovered);
-    }
   }
 
   Future<void> _onMicTap() async {
@@ -1560,11 +1537,6 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
 
     final effectiveCanSend = _canSend(voiceState);
     final effectiveCanAttach = canAttach && !voiceActive;
-
-    // Variant A: one rounded container reads as a single object. The 1dp
-    // separator border only shows on focus/hover; a transparent 1dp border at
-    // rest keeps the size stable so the field does not jump.
-    final borderActive = (_focused || _hovered) && widget.enabled;
 
     // Non-null only while the prompt is a leading-slash command in progress.
     final slashPalette = _buildSlashPalette();
@@ -1767,187 +1739,178 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
         ? widget.sessionLabel
         : null;
 
-    final composer = MouseRegion(
-      onEnter: (_) => _setHovered(true),
-      onExit: (_) => _setHovered(false),
-      child: Container(
-        key: const Key('session-detail-composer'),
-        decoration: BoxDecoration(
-          color: isDark ? scheme.surfaceContainerHigh : scheme.surface,
-          borderRadius: BorderRadius.circular(tokens.radiusLg),
-          border: Border.all(
-            color: borderActive
-                ? scheme.outlineVariant.withValues(alpha: 0.6)
-                : tokens.surface.withValues(alpha: 0),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (slashPalette != null) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                child: slashPalette,
-              ),
-              const SizedBox(height: 8),
-            ],
+    final composer = Container(
+      key: const Key('session-detail-composer'),
+      decoration: BoxDecoration(
+        color: isDark ? scheme.surfaceContainerHigh : scheme.surface,
+        borderRadius: BorderRadius.circular(tokens.radiusLg),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (slashPalette != null) ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-              child: LayoutBuilder(
-                builder: (context, constraints) => ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 40),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Focus(
-                          // Sits below the app-level default shortcuts in the
-                          // focus
-                          // chain, so palette keys win over
-                          // caret/newline/traversal.
-                          canRequestFocus: false,
-                          skipTraversal: true,
-                          onKeyEvent: _onComposerKey,
-                          child: TextField(
-                            key: const Key('session-detail-prompt-input'),
-                            groupId: widget.focusNode,
-                            controller: widget.controller,
-                            focusNode: widget.focusNode,
-                            minLines: 1,
-                            maxLines: widget.maxLines,
-                            // Keep drafting the next turn while the submitted
-                            // snapshot
-                            // waits for its terminal receipt. Send/attachment
-                            // controls
-                            // remain guarded by [isSubmitting].
-                            enabled: widget.enabled,
-                            keyboardType: TextInputType.multiline,
-                            textInputAction: TextInputAction.newline,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontSize: touch ? 16 : 15,
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+              child: slashPalette,
+            ),
+            const SizedBox(height: 8),
+          ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: LayoutBuilder(
+              builder: (context, constraints) => ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 40),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Focus(
+                        // Sits below the app-level default shortcuts in the
+                        // focus
+                        // chain, so palette keys win over
+                        // caret/newline/traversal.
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onKeyEvent: _onComposerKey,
+                        child: TextField(
+                          key: const Key('session-detail-prompt-input'),
+                          groupId: widget.focusNode,
+                          controller: widget.controller,
+                          focusNode: widget.focusNode,
+                          minLines: 1,
+                          maxLines: widget.maxLines,
+                          // Keep drafting the next turn while the submitted
+                          // snapshot
+                          // waits for its terminal receipt. Send/attachment
+                          // controls
+                          // remain guarded by [isSubmitting].
+                          enabled: widget.enabled,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontSize: touch ? 16 : 15,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: widget.controlsEnabled
+                                ? l10n.sessionComposerPromptHint
+                                : l10n.sessionComposerDraftHint,
+                            hintStyle: theme.textTheme.bodyMedium?.copyWith(
+                              color: scheme.onSurfaceVariant.withValues(
+                                alpha: 0.7,
+                              ),
                             ),
-                            decoration: InputDecoration(
-                              hintText: widget.controlsEnabled
-                                  ? l10n.sessionComposerPromptHint
-                                  : l10n.sessionComposerDraftHint,
-                              hintStyle: theme.textTheme.bodyMedium?.copyWith(
-                                color: scheme.onSurfaceVariant.withValues(
-                                  alpha: 0.7,
-                                ),
-                              ),
-                              // Borderless: the container edge is the only
-                              // boundary.
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              disabledBorder: InputBorder.none,
-                              filled: false,
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                vertical: 4,
-                              ),
+                            // Borderless: the container edge is the only
+                            // boundary.
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
+                            filled: false,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              vertical: 4,
                             ),
                           ),
                         ),
                       ),
-                      SessionContextMeter(
-                        telemetry: widget.telemetry,
-                        lastKnown: widget.telemetryLastKnown,
-                        style: constraints.maxWidth < kComposerCollapseWidth
-                            ? SessionContextMeterStyle.ring
-                            : SessionContextMeterStyle.verbose,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            if (voiceState.isListening || voiceState.isProcessing)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: VoiceInputPanel(
-                  state: voiceState,
-                  onStop: () =>
-                      ref.read(voiceInputControllerProvider.notifier).stop(),
-                  onCancel: () =>
-                      ref.read(voiceInputControllerProvider.notifier).cancel(),
-                ),
-              ),
-            if (voiceStatus != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: SelectableText(
-                  key: const Key('voice-input-status'),
-                  voiceStatus,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.error,
-                  ),
-                ),
-              ),
-            // DR1: text past the durable-draft cap is never truncated to fit —
-            // persistence is refused and the user is told the recovery copies
-            // do not cover it. Derived from the live controller value so it
-            // needs no controller round trip and can never go stale.
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: widget.controller,
-              builder: (context, value, _) {
-                if (value.text.length <= maxLocalDraftTextChars) {
-                  return const SizedBox.shrink();
-                }
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  child: Text(
-                    key: const Key('session-draft-too-long-status'),
-                    l10n.sessionDraftTooLongStatus,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
                     ),
-                  ),
-                );
-              },
-            ),
-            if (hasAttachments)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: _AttachmentChipWrap(
-                  attachments: widget.stagedAttachments,
-                  touch: touch,
-                  busy: widget.isSubmitting || widget.isPickingAttachments,
-                  onReplace: widget.onReplaceAttachment,
-                  onRemove: widget.onRemoveAttachment,
-                ),
-              ),
-            if (promptTargetLabel != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.subdirectory_arrow_right,
-                      size: 12,
-                      color: tokens.accent,
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        key: const Key('session-composer-prompt-target'),
-                        l10n.workspacePromptTargetNote(promptTargetLabel),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: tokens.textSecondary,
-                        ),
-                      ),
+                    SessionContextMeter(
+                      telemetry: widget.telemetry,
+                      lastKnown: widget.telemetryLastKnown,
+                      style: constraints.maxWidth < kComposerCollapseWidth
+                          ? SessionContextMeterStyle.ring
+                          : SessionContextMeterStyle.verbose,
                     ),
                   ],
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-              child: controlRow,
             ),
-          ],
-        ),
+          ),
+          if (voiceState.isListening || voiceState.isProcessing)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: VoiceInputPanel(
+                state: voiceState,
+                onStop: () =>
+                    ref.read(voiceInputControllerProvider.notifier).stop(),
+                onCancel: () =>
+                    ref.read(voiceInputControllerProvider.notifier).cancel(),
+              ),
+            ),
+          if (voiceStatus != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: SelectableText(
+                key: const Key('voice-input-status'),
+                voiceStatus,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.error,
+                ),
+              ),
+            ),
+          // DR1: text past the durable-draft cap is never truncated to fit —
+          // persistence is refused and the user is told the recovery copies
+          // do not cover it. Derived from the live controller value so it
+          // needs no controller round trip and can never go stale.
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: widget.controller,
+            builder: (context, value, _) {
+              if (value.text.length <= maxLocalDraftTextChars) {
+                return const SizedBox.shrink();
+              }
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Text(
+                  key: const Key('session-draft-too-long-status'),
+                  l10n.sessionDraftTooLongStatus,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              );
+            },
+          ),
+          if (hasAttachments)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: _AttachmentChipWrap(
+                attachments: widget.stagedAttachments,
+                touch: touch,
+                busy: widget.isSubmitting || widget.isPickingAttachments,
+                onReplace: widget.onReplaceAttachment,
+                onRemove: widget.onRemoveAttachment,
+              ),
+            ),
+          if (promptTargetLabel != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.subdirectory_arrow_right,
+                    size: 12,
+                    color: tokens.accent,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      key: const Key('session-composer-prompt-target'),
+                      l10n.workspacePromptTargetNote(promptTargetLabel),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+            child: controlRow,
+          ),
+        ],
       ),
     );
     // Send and the other inline controls belong to this editor. In particular,
@@ -2042,9 +2005,6 @@ class _AttachmentChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: tokens.surface2,
           borderRadius: BorderRadius.circular(tokens.radiusSm),
-          border: Border.all(
-            color: isError ? tokens.statusError : tokens.separator,
-          ),
         ),
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: target, maxWidth: 360),
@@ -2298,10 +2258,9 @@ class _CommandPickerSheetState extends State<_CommandPickerSheet> {
                   hintText: l10n.sessionComposerCommandArgsHint,
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 10,
+                    horizontal: 12,
                     vertical: 8,
                   ),
-                  border: const OutlineInputBorder(),
                   errorText: argsError,
                 ),
               ),
@@ -2408,7 +2367,6 @@ class _DraftConflictBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.surface2,
         borderRadius: BorderRadius.circular(tokens.radiusSm),
-        border: Border.all(color: tokens.statusNeedsInput),
       ),
       child: Padding(
         padding: const EdgeInsets.all(12),
