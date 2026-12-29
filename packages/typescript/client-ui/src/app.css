@@ -665,7 +665,8 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 
 @container (max-width:520px) {
   .toolbar>button:not(.session-heading,.reconnect) {display:none}
-  .toolbar .control {font-size:0;padding:0;gap:0}
+  /* A lost connection keeps its words. */
+  .toolbar .control:not(.waiting) {font-size:0;padding:0;gap:0}
   .toolbar .control .status-mark {margin-inline:6px}
   .composer .bar {gap:0}
   .composer .bar>select {max-width:108px}

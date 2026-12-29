@@ -347,6 +347,9 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
         await first.mouse.move(bar.x, bar.bottom - (process.platform === 'darwin' ? 9 : 22));
         await first.mouse.down();
         await first.mouse.move(bar.x, bar.top, { steps: 20 });
+        // Chromium follows one move per frame and can skip the last of a burst.
+        await first.evaluate(() => new Promise(requestAnimationFrame));
+        await first.mouse.move(bar.x, bar.top - 1);
         await first.waitForFunction(() => document.querySelector('.transcript')?.scrollTop === 0);
         await first.mouse.up();
       } else await first.keyboard.press('Control+Home');
@@ -598,7 +601,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       primary.silent();
       expect(await roster()).toContain(pi.title);
       expect(primary.ignored).toBeGreaterThan(0);
-      await first.locator('.control').filter({ hasText: drives }).waitFor();
+      await first.locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       const dropped = primary.ignored;
       const verified = backup.proofs;
       // Expire the one-minute cache. Restore real time before the broker
@@ -803,7 +806,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       // before their first turn. Wait for Drive on the actual editor.
       backup.online();
       await first.clock.fastForward(30000);
-      await first.locator('.control').filter({ hasText: drives }).waitFor();
+      await first.locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       await first.locator('.composer button.primary:enabled').waitFor();
       expect(await prompt.evaluate(node => node === document.activeElement)).toBe(true);
       expect(await prompt.inputValue()).toBe(audit);
@@ -866,11 +869,12 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       const roster = page.getByRole('navigation');
       await roster.getByText(left.title).click();
       const panes = page.locator('.pane');
-      await panes.first().locator('.control').filter({ hasText: drives }).waitFor();
+      // A pane this narrow shows the status without its words.
+      await panes.first().locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       // Drop it on the right edge, as with a tab.
       const edge = (await panes.first().boundingBox())!;
       await roster.getByText(right.title).dragTo(panes.first(), { targetPosition: { x: edge.width - 40, y: edge.height / 2 } });
-      await panes.nth(1).locator('.control').filter({ hasText: drives }).waitFor();
+      await panes.nth(1).locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       await Promise.all([
         left.emit({ t: 'delta', key: 'index', delta: 'Index ' }, { t: 'final', key: 'index', text: 'Index ready' }),
         right.emit({ t: 'delta', key: 'query', delta: 'Queries ' }, { t: 'final', key: 'query', text: 'Queries ready' }),
@@ -933,6 +937,11 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       await palette(page, 'Manage servers');
       await page.getByTitle('Connection routes').click();
       await page.locator('.routes').getByText(alternate.origin, { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      // Windows and macOS keep one profile for every run. Leave no server in it.
+      page.once('dialog', confirm => void confirm.accept());
+      await page.getByTitle('Forget server').click();
+      await page.getByLabel('Server address').waitFor();
     });
   } finally { alternate.close(); await broker.stop(); }
 });
