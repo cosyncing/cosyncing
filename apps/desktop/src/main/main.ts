@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, session, screen, shell, Tray, type IpcMainInvokeEvent, type Rectangle } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, session, screen, shell, Tray, type IpcMainInvokeEvent, type Rectangle } from 'electron';
 import { mkdir, mkdtemp, readFile, rename, writeFile, unlink, rmdir } from 'node:fs/promises';
 import { writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -352,6 +352,29 @@ ipcMain.handle('open-html', async (event, text: string) => {
     throw Error('Unable to open the preview.');
   }
 });
+ipcMain.handle('usage-image', async (event, action: string, png: ArrayBuffer) => {
+  verify(event);
+  if ((action !== 'save' && action !== 'copy') || !(png instanceof ArrayBuffer) ||
+      png.byteLength < 24 || png.byteLength > 4 * 1024 * 1024) throw Error('Invalid usage image.');
+  const bytes = Buffer.from(png);
+  if (bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
+      bytes.readUInt32BE(16) !== 720 || bytes.readUInt32BE(20) !== 1280) throw Error('Invalid usage image.');
+  const image = nativeImage.createFromBuffer(bytes);
+  if (image.isEmpty()) throw Error('Invalid usage image.');
+  if (action === 'copy') {
+    const blob = new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' });
+    await clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return true;
+  }
+  const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender)!, {
+    defaultPath: 'cosyncing-usage.png', filters: [{ name: 'PNG', extensions: ['png'] }],
+  });
+  if (result.canceled) return false;
+  // Only write decoded pixels to the path chosen in the native dialog.
+  await writeFile(result.filePath, image.toPNG());
+  return true;
+});
+
 ipcMain.handle('placement', (event, rect?: Rectangle) => {
   verify(event);
   const window = BrowserWindow.fromWebContents(event.sender)!;

@@ -908,7 +908,13 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
 
 test('walk the desktop workspace from overview to settings with a draft open', async () => {
   const usage = startFakeTokdash();
+  const today = new Date();
+  const daily = Array.from({ length: 28 }, (_, i) => ({
+    date: new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate() - 27 + i)).toISOString().slice(0, 10),
+    tokens: (i % 4 + 1) * 1000000, messages: i + 1, cost: i + 1, intensity: i % 4 + 1,
+  }));
   const insights = insightsFixture({ range: undefined, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    daily,
     hourly: { buckets: Array.from({ length: 24 }, (_, hour) => ({
       hour, tokens: 1000000 * (hour % 5 + 1), cost: hour + 1, messages: hour + 12,
     })) } });
@@ -1285,6 +1291,40 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await capture('usage');
       await page.locator('.metrics button').filter({ hasText: 'requests' }).click();
       expect(await page.locator('.bars>div').filter({ hasText: 'openclaw' }).locator('span').last().textContent()).toBe('—');
+      await page.getByRole('heading', { name: /Peak hour.*23:00/ }).waitFor();
+      await button('Share').click();
+      const preview = dialog.getByRole('img');
+      const cost = dialog.getByRole('switch', { name: 'Show cost' });
+      expect(await cost.isChecked()).toBe(false);
+      expect(await preview.getAttribute('aria-label')).toContain('19.9B');
+      expect(await preview.getAttribute('aria-label')).not.toMatch(/cost|\$|Studio|atlas/i);
+      await capture('usage-share');
+      const image = join(broker.paths.root, 'usage.png');
+      await app.evaluate(({ dialog }, filePath) => {
+        const previous = dialog.showSaveDialog;
+        Object.assign(dialog, { showSaveDialog: async () => {
+          dialog.showSaveDialog = previous;
+          return { canceled: false, filePath };
+        } });
+      }, image);
+      await button('Save image').click();
+      await dialog.getByText('Image saved').waitFor();
+      expect(readFileSync(image).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+      expect(await app.evaluate(({ nativeImage }, file) => nativeImage.createFromPath(file).getSize(), image))
+        .toEqual({ width: 720, height: 1280 });
+      await cost.click();
+      expect(await preview.getAttribute('aria-label')).toContain('$12,976.51');
+      await close();
+      await title('Previous period').click();
+      const days = page.locator('.weeks button');
+      await days.nth(6).focus();
+      await page.keyboard.press('ArrowUp');
+      const reading = await days.nth(5).getAttribute('aria-label');
+      expect(reading).toMatch(/tokens.*requests/);
+      expect(await page.locator('.weeks button:focus').getAttribute('aria-label')).toBe(reading);
+      await page.keyboard.press('Enter');
+      await page.locator('.usage-range').getByText(reading!.split(' · ')[0]!, { exact: true }).waitFor();
+      expect(await button('Day').getAttribute('aria-pressed')).toBe('true');
       await pick('General');
       await button('Updates').click();
       await heading('Updates');

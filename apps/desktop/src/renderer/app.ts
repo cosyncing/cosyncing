@@ -8,6 +8,7 @@ const api = (window as unknown as { workspace: Omit<Host, 'client'> & {
   attach: (id: string, pane: string, ...args: Parameters<Client['attach']>) => ReturnType<Client['attach']>;
 } }).workspace;
 mount({
+  usageImage: api.usageImage,
   openHtml: api.openHtml,
   routes: api.routes,
   importAppearance: api.importAppearance, dictate: api.dictate,

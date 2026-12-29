@@ -1,95 +1,141 @@
 import { formatMessage, t, tr, msg } from './i18n';
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock, Download, RefreshCw, RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Clock, RefreshCw, RotateCcw, Share2 } from 'lucide-react';
 import { compactCount, Count, elapsed } from './counts';
 import type { AgentRuntimeUpdateStatus } from '@cosyncing/protocol';
 import type { Client, Report, Totals } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host } from '@cosyncing/client-core';
 import { quotaCards, type Bucket, type Quota } from './quota';
 import { quotaSelection } from './preferences';
-import { Resource, download, save } from './common';
+import { Resource, save } from './common';
 import { when } from './tools';
 import { AgentMark } from './session-list';
 import { serverName, type Names } from './servers';
 import { Choice, Group, Toggle } from './fields';
+import { calendar, dayMs, distribution, hourLabel, hourRange, hours, money, periods, rangeLabel, shades,
+  weekday, weekdays, windowOf, type Period, type ReportWindow } from './usage';
+import { ShareUsage } from './usage-share';
 
-const money = (n: number) => Number.isFinite(n) ? n.toLocaleString(document.documentElement.lang,
-  { style: 'currency', currency: 'USD', maximumFractionDigits: n && Math.abs(n) < .01 ? 4 : 2 }) : '—';
 const delta = (n?: number | null) => n == null ? '' : (n > 0 ? '+' : '') + n + '%';
 
-// Calendar arithmetic runs on UTC midnights built from the local date, so a
-// daylight-saving change can never move a boundary by a day.
-export const periods = [['day', msg('usageEnhancementDay')], ['week', msg('usagePeriodWeek')], ['month', msg('usagePeriodMonth')],
-  ['year', msg('usagePeriodYear')], ['all', msg('usagePeriodAllTime')]] as const;
-export type Period = typeof periods[number][0];
-const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
-export function windowOf(period: Period, back = 0, now = new Date()) {
-  const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
-  const today = Date.UTC(y, m, d);
-  const until = (end: number) => iso(Math.min(end, today));
-  if (period === 'day') return { from: iso(Date.UTC(y, m, d - back)), to: iso(Date.UTC(y, m, d - back)) };
-  if (period === 'week') {
-    const monday = d - (now.getDay() + 6) % 7 - 7 * back;
-    return { from: iso(Date.UTC(y, m, monday)), to: until(Date.UTC(y, m, monday + 6)) };
-  }
-  if (period === 'month') return { from: iso(Date.UTC(y, m - back, 1)), to: until(Date.UTC(y, m - back + 1, 0)) };
-  if (period === 'year') return { from: iso(Date.UTC(y - back, 0, 1)), to: until(Date.UTC(y - back, 11, 31)) };
-  return { from: '2000-01-01', to: iso(today) };
+type Activity = { report: Report; metric: keyof Totals };
+
+function Heatmap({ report, metric, period, range, open }: Activity & ReportWindow & { open(date: string): void }) {
+  const cells = useMemo(() => {
+    const dates = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'medium', timeZone: 'UTC' });
+    const full = new Intl.NumberFormat(document.documentElement.lang);
+    return calendar(report, period, range, metric).map(cell => {
+      const { date, day } = cell;
+      const lines = [dates.format(Date.parse(date))];
+      if (day) {
+        lines.push(full.format(day.tokens) + ' ' + t('tokens'), full.format(day.requests) + ' ' + t('requests'));
+        if (metric === 'cost') lines.push(money(day.cost));
+      } else lines.push(tr('usageEnhancementNoReading'));
+      return { ...cell, lines };
+    });
+  }, [report, period, range, metric]);
+  const [focus, move] = useState(() => Math.max(0, cells.findLastIndex(c => c.day)));
+  const [hover, point] = useState<number>();
+  const current = cells[hover ?? focus];
+  return <section className="calendar">
+    <h3>{tr('usageEnhancementActivity')}</h3>
+    {!report.daily || !current ? <small>{tr('usageEnhancementNoReading')}</small> : <>
+      <div className="weeks" onMouseLeave={() => point(undefined)}>
+        {weekdays.map(i => <small key={i} style={{ gridRow: i + 1, gridColumn: 1 }}>{weekday(i)}</small>)}
+        {cells.map((cell, i) => <button key={cell.date} aria-label={cell.lines.join(' · ')} disabled={cell.future}
+          tabIndex={focus === i ? 0 : -1} style={{ gridRow: cell.row + 1, gridColumn: cell.column + 2, backgroundColor: fill(cell.shade) }}
+          onMouseEnter={() => point(cell.future ? undefined : i)} onFocus={() => { move(i); point(undefined); }} onClick={() => open(cell.date)}
+          onKeyDown={e => {
+            const step = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }[e.key];
+            if (!step) return;
+            e.preventDefault();
+            e.currentTarget.parentElement!.querySelectorAll('button')[i + step]?.focus();
+          }}/>)}
+      </div>
+      <div className="calendar-detail">
+        <small>{current.lines.map((line, i) => <span key={i}>{line}</span>)}</small>
+        <small className="heat-scale">{tr('usageLegendLess')}{shades.map(shade =>
+          <i key={shade} style={{ backgroundColor: fill(shade) }}/>)}{tr('usageLegendMore')}</small></div>
+    </>}
+  </section>;
 }
-function png(data: Report, includeCost: boolean, range: string) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1200;
-  canvas.height = 630;
-  const ctx = canvas.getContext('2d')!;
-  function line(text: string, y: number, size: number, color = '#ffffff') {
-    ctx.fillStyle = color;
-    ctx.font = size + 'px Lato, system-ui';
-    ctx.fillText(text, 80, y, 1040);
-  }
-  ctx.fillStyle = '#0a0a0a';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  line('cosyncing   /   ' + range, 105, 30, '#a3a3a3');
-  line(compactCount(data.totals.tokens), 245, 100);
-  line('tokens across ' + compactCount(data.totals.requests) + ' requests', 306, 36);
-  const days = data.daily ?? [];
-  const max = Math.max(1, ...days.map(d => d.tokens));
-  ctx.fillStyle = '#60a5fa';
-  days.forEach((d, i) => {
-    const w = 1040 / days.length, h = d.tokens / max * 115;
-    ctx.fillRect(80 + i * w, 485 - h, w * .85, h);
-  });
-  line(includeCost ? 'Estimated cost  ' + money(data.totals.cost) : 'Daily tokens', 560, 26, '#a3a3a3');
-  canvas.toBlob(blob => { if (blob) download(blob, 'usage.png'); });
+const fill = (shade: number) => 'color-mix(in srgb, var(--working) ' + shade * 100 + '%, var(--active))';
+
+function Rhythm({ report, metric, hourly }: Activity & { hourly: boolean }) {
+  const { data, peak, max } = distribution(report, metric, hourly);
+  const [focus, move] = useState<number>();
+  const label = (i: number) => hourly ? hourRange(i) : weekday(i, 'long');
+  const value = (n: number | null) => n == null ? t('Unknown') : metric === 'cost' ? money(n) :
+    n.toLocaleString(document.documentElement.lang) + ' ' + t(metric);
+  const title = hourly ? tr('usageWhenPeakHour') : tr('usageWhenPeakDay');
+  return <section>
+    <h4>{title}{peak >= 0 && <strong>{label(peak)}</strong>}</h4>
+    {data.every(n => n == null) ? <small>{tr('usageEnhancementNoReading')}</small> : <>
+      <div className={hourly ? 'hours' : 'hours weekdays'}>
+        <small className="maximum">{peak < 0 ? '—' : value(max)}</small>
+        {data.map((n, i) => <div key={i} className={n == null ? 'hour unknown' : 'hour'} role="group"
+          aria-label={label(i) + ' · ' + value(n)} tabIndex={i === (focus ?? Math.max(0, peak)) ? 0 : -1} onFocus={() => move(i)}
+          onKeyDown={e => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const next = e.key === 'ArrowLeft' ? e.currentTarget.previousElementSibling : e.currentTarget.nextElementSibling;
+            if (next instanceof HTMLElement) next.focus();
+          }}>
+          {!!n && <i className={i === peak ? 'peak' : ''} style={{ height: Math.max(2, n / max * 100) + '%' }}/>}
+          <div className="hour-tip" aria-hidden="true"><b>{label(i)}</b>{value(n)}</div>
+        </div>)}
+      </div>
+      <div className="axis" aria-hidden="true">{(hourly ? ['00', '06', '12', '18', '23'] : weekdays.map(i => weekday(i)))
+        .map((text, i) => <small key={i}>{text}</small>)}</div>
+    </>}
+  </section>;
 }
-function Breakdown({ report, range }: { report: Report; range: string }) {
-  const [cost, include] = useState(false);
-  const [group, choose] = useState('day');
-  const [metric, measure] = useState<keyof Totals>('tokens');
+
+function Breakdown({ report, period, range, open, host, client, metric, measure }: Activity & ReportWindow & {
+  open(date: string): void; host: Host; client: Client; measure(metric: keyof Totals): void;
+}) {
+  const [share, sharing] = useState(false);
+  const [group, choose] = useState(period === 'day' ? 'hour' : 'day');
   if (!report.totals) return <p>{t('Totals unavailable for this period.')}</p>;
   const rows = group === 'hour' ? report.hourly?.buckets.map(x =>
-    ({ key: x.hour, label: String(x.hour).padStart(2, '0') + ':00', value: x[metric] })) :
+    ({ key: x.hour, label: hourLabel(x.hour), value: x[metric] })) :
     group === 'tool' ? report.tools?.map(x => ({ key: x.tool, label: x.label || x.tool, value: x[metric] })) :
-      report.daily?.map(x => ({ key: x.date, label: x.date, value: x[metric] }));
+      report.daily?.filter(x => x.date >= range.from && x.date <= range.to).map(x => ({ key: x.date, label: x.date, value: x[metric] }));
   const max = Math.max(1, ...(rows?.map(x => x.value ?? 0) ?? []));
   return <>
-    <div className="metrics">{(['tokens', 'requests', 'cost'] as const).map(m => <button key={m} aria-pressed={metric === m}
-      onClick={() => measure(m)}><b>{m === 'cost' ? money(report.totals[m]) : <Count value={report.totals[m]}/>}</b>
-      <span>{m === 'cost' ? t('Estimated cost') : t(m)}</span><small>{delta(report.comparison?.[(m + 'Pct') as keyof NonNullable<Report['comparison']>])}</small>
-    </button>)}</div>
-    <div className="bar"><select aria-label={t('View by')} value={group} onChange={e => choose(e.target.value)}>
-      <option value="day">{t('By day')}</option><option value="hour">{t('By hour')}</option><option value="tool">{t('By agent')}</option>
-    </select><small>{report.timezone} {report.activeTime?.activeMs != null && ' · ' + elapsed(report.activeTime.activeMs)}</small></div>
-    <div className="bars">{rows?.map(({ key, label, value }) => <div key={key}><span>{label}</span>
-      {value == null ? <span/> : <meter aria-label={label} min={0} max={max} value={value}/>}
-      <span>{value == null ? '—' : metric === 'cost' ? money(value) : <Count value={value}/>}</span></div>)}</div>
+    <div className="report-summary">
+      <div className="metrics">{(['tokens', 'requests', 'cost'] as const).map(m =>
+        <button key={m} aria-pressed={metric === m} onClick={() => measure(m)}>
+          <b>{m === 'cost' ? money(report.totals[m]) : <Count value={report.totals[m]}/>}</b>
+          <span>{m === 'cost' ? t('Estimated cost') : t(m)}</span>
+          <small>{delta(report.comparison?.[(m + 'Pct') as keyof NonNullable<Report['comparison']>])}</small>
+        </button>)}</div>
+      <button onClick={() => sharing(true)}><Share2/>{tr('usageShareTitle')}</button>
+    </div>
+    {share && <ShareUsage host={host} client={client} report={report} period={period} range={range} close={() => sharing(false)}/>}
+    <section className="rhythm">
+      <header><h3>{tr('usageWhenTitle')}</h3>{report.timezone && <small>{tr('usageWhenTz', { zone: report.timezone })}</small>}</header>
+      <div><Rhythm report={report} metric={metric} hourly/>
+        {period !== 'day' && <Rhythm report={report} metric={metric} hourly={false}/>}</div>
+    </section>
+    <div className={period === 'week' || period === 'month' ? 'usage-detail short' : 'usage-detail'}>
+      {period !== 'day' && <Heatmap report={report} period={period} metric={metric} range={range} open={open}/>}
+      <section>
+        <div className="bar"><select aria-label={t('View by')} value={group} onChange={e => choose(e.target.value)}>
+          <option value="day">{t('By day')}</option><option value="hour">{t('By hour')}</option><option value="tool">{t('By agent')}</option>
+        </select><small>{report.activeTime?.activeMs != null && t('Agent time') + ' · ' + elapsed(report.activeTime.activeMs)}</small></div>
+        <div className="bars">{rows?.map(({ key, label, value }) => <div key={key}><span>{label}</span>
+          {value == null ? <span/> : <meter aria-label={label} min={0} max={max} value={value}/>}
+          <span>{value == null ? '—' : metric === 'cost' ? money(value) : <Count value={value}/>}</span></div>)}</div>
+      </section>
+    </div>
     {!!report.sourceErrors?.length && <p role="alert">{t('Some sources could not be included.')}</p>}
-    <div className="bar"><button onClick={() => png(report, cost, range)}><Download/>{t('Save PNG')}</button>
-      <label><input type="checkbox" checked={cost} onChange={e => include(e.target.checked)}/>{t('Include cost in image')}</label></div>
   </>;
 }
-function ServerReport({ client, from, to }: { client: Client; from: string; to: string }) {
-  return <Resource query={() => client.request('usage', { from, to })}>{(result, retry) => <>
-    <Breakdown report={result.data} range={from === to ? from : from + ' – ' + to}/>
+function ServerReport({ client, ...props }: ReportWindow & { host: Host; client: Client; open(date: string): void }) {
+  const [metric, measure] = useState<keyof Totals>('tokens');
+  return <Resource key={props.period + props.range.from} query={() => client.request('usage', props.range)}>{(result, retry) => <>
+    <Breakdown report={result.data} client={client} metric={metric} measure={measure} {...props}/>
     <div className="bar"><small>{formatMessage('Updated {time}', { time: new Date(result.cachedAt).toLocaleString(document.documentElement.lang) })}</small>
       {result.recapUrl && /^https?:\/\//i.test(result.recapUrl) && <a target="_blank" rel="noopener noreferrer" href={result.recapUrl}>{t('Tokdash recap')}</a>}
       <span className="spacer"/><button onClick={retry} title={t('Refresh report')}><RefreshCw/></button></div>
@@ -99,22 +145,27 @@ export function Usage({ host, accounts, account, names }: { host: Host; accounts
   const [all, setAll] = useState(false);
   const [period, choose] = useState<Period>('week');
   const [back, step] = useState(0);
+  const day = useRef<HTMLButtonElement>(null);
   const range = useMemo(() => windowOf(period, back), [period, back]);
   const targets = all ? [...new Map([...accounts, account].map(a => [a.origin, a])).values()] : [account];
-  const day = (value: string) => new Date(value + 'T00:00:00').toLocaleDateString(document.documentElement.lang,
-    { day: 'numeric', month: 'short', year: 'numeric' });
+  function open(date: string) {
+    step((Date.parse(windowOf('day').from) - Date.parse(date)) / dayMs);
+    choose('day');
+    day.current?.focus();
+    day.current?.scrollIntoView({ block: 'nearest' });
+  }
   return <><h2>{tr('usageHubTileTitle')}</h2>
     <div className="bar usage-range">
       <div className="segments">{periods.map(([id, label]) =>
-        <button key={id} aria-pressed={period === id} onClick={() => { choose(id); step(0); }}>{tr(label)}</button>)}</div>
-      {period !== 'all' && <><button title={t('Previous period')} onClick={() => step(back + 1)}><ChevronLeft/></button>
-        <small>{range.from === range.to ? day(range.from) : day(range.from) + ' – ' + day(range.to)}</small>
-        <button title={t('Next period')} disabled={!back} onClick={() => step(back - 1)}><ChevronRight/></button></>}
+        <button key={id} ref={id === 'day' ? day : undefined} aria-pressed={period === id} onClick={() => { choose(id); step(0); }}>{tr(label)}</button>)}</div>
+      {period !== 'all' && <div className="usage-dates"><button title={t('Previous period')} onClick={() => step(back + 1)}><ChevronLeft/></button>
+        <small>{rangeLabel(range)}</small>
+        <button title={t('Next period')} disabled={!back} onClick={() => step(back - 1)}><ChevronRight/></button></div>}
       <span className="spacer"/>
       {accounts.length > 1 && <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>{t('All servers')}</label>}
     </div>
-    {targets.map(a => <section key={a.id}>{all && <h3>{serverName(a, names)}</h3>}
-      <ServerReport key={range.from + range.to} client={host.client(a.id)} {...range}/></section>)}</>;
+    {targets.map(a => <section className="usage-report" key={a.id}>{all && <h3>{serverName(a, names)}</h3>}
+      <ServerReport host={host} client={host.client(a.id)} range={range} period={period} open={open}/></section>)}</>;
 }
 
 export type Reading = {
@@ -291,9 +342,6 @@ function sameDay(report: Report, now: Date) {
   return !!timezone && zone(timezone) === zone(Intl.DateTimeFormat().resolvedOptions().timeZone);
 }
 
-const hourLabel = (hour: number) => String(hour).padStart(2, '0') + ':00';
-const hours = Array.from({ length: 24 }, (_, i) => i);
-
 export function Today({ sources, usage }: {
   sources: { name: string; color: number; usage?: Report | null }[]; usage(): void;
 }) {
@@ -311,12 +359,7 @@ export function Today({ sources, usage }: {
   const format = (n: number) => metric === 'cost' ? money(n) : metric === 'tokens' ? compactCount(n) : n.toLocaleString(document.documentElement.lang);
   const aligned = sources.length === 1 || reports.every(r => sameDay(r.report, now));
   const series = reports.map(({ name, color, report }) => {
-    const values = new Map<number, number | null>();
-    for (const b of report.hourly?.buckets ?? []) values.set(b.hour, values.has(b.hour) ? null : b[metric]);
-    const data = hours.map(h => {
-      const n = values.get(h);
-      return n != null && Number.isFinite(n) && n >= 0 ? n : null;
-    });
+    const { data } = distribution(report, metric, true);
     return { name, color, total: report.totals[metric], data };
   });
   // Keep the first four saved positions even when a server is offline.
@@ -329,7 +372,7 @@ export function Today({ sources, usage }: {
     const known = stacks.every(r => r.data[h] != null);
     const parts = future || !known ? [] : stacks.filter(r => r.data[h]! > 0);
     const total = parts.reduce((n, r) => n + r.data[h]!, 0);
-    const label = hourLabel(h) + ' – ' + hourLabel(h + 1);
+    const label = hourRange(h);
     return { h, label, future, known, parts, total };
   });
   const max = Math.max(...columns.map(c => c.total));

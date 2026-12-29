@@ -49,6 +49,7 @@ export interface Host {
   // Desktop only: whether the system can store a credential safely.
   canRemember?(): Promise<boolean>;
   placement?(rect?: Bounds): Promise<Bounds>;
+  usageImage?(action: 'save' | 'copy', png: ArrayBuffer): Promise<boolean>;
   openHtml?(text: string): Promise<void>;
   list(): Promise<Account[]>;
   // Give an account to sign in to again. It keeps its drafts and layouts.

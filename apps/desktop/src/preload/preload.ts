@@ -42,6 +42,7 @@ if (process.isMainFrame) {
       return { result, cancel: () => { void invoke('stop-dictation', key); } };
     } : undefined,
     placement: (rect?: Electron.Rectangle) => invoke('placement', rect),
+    usageImage: (action: 'save' | 'copy', png: ArrayBuffer) => invoke('usage-image', action, png),
     openHtml: (text: string) => invoke('open-html', text),
     add: (profile: Profile, remember: boolean, renew?: string) => invoke('add', profile, remember, renew),
     remove: (id: string) => invoke('forget', id),
