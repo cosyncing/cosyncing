@@ -20,10 +20,9 @@ import { forgetFiles, restoreFiles, filesPending } from './uploads';
 import { Transfers, useTransfers } from './transfers';
 import { Playback, stopReading } from './voice';
 import { Updates } from './updates';
-import { Addresses } from './routes';
 import { AlertFeed, quotaSelection, useAlerts, useDisplay } from './preferences';
 import { moveServers, serverName, useNames } from './servers';
-import { AllServers, ShortcutHelp, ServerSwitcher, serverShortcut } from './navigation';
+import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './navigation';
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
 import { Preferences, type Category } from './settings';
@@ -32,12 +31,12 @@ import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Notice,
 import { arrange, leaves, patch, place, showFile, readLayout, remove, replace, splitReason, type Layout, type Leaf, type Edge, type Side, type SavedLayout } from './layout';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Transfers' | 'Updates' |
-  'Keyboard shortcuts' | 'All servers';
+  'All servers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Menu = { key: string; pane: string; x: number; y: number; roster?: boolean };
 type Request = { key: string; jump?: { key: string; text?: string }; options?: Attach; preview?: Row[] | null };
 type Destination = { account: Account; key: string; row?: string; text?: string; path?: string; title?: string };
-type Target = Destination | { account: Account; page: Page; category?: Category };
+type Target = Destination | { account: Account; page: Page; category?: Category; server?: string };
 function deviceId(id: string) {
   const key = id + ':client';
   const existing = load<string>(key, '');
@@ -240,7 +239,6 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const [events, setEvents] = useState<AttentionEventView[]>([]);
   const [alerts, changeAlerts] = useAlerts();
   const [owner, own] = useState(false);
-  const [routing, manage] = useState<Account>();
   const [clearing, clear] = useState<Notice[]>([]);
   const [all, setAll] = useSaved('allServers', false);
   const [revision, rescan] = useState(0);
@@ -258,7 +256,9 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     modal('New');
   }
   const [page, visit] = useState<Page>();
-  const [category, selectCategory] = useState<Category>('Display');
+  const [category, selectCategory] = useState<Category>('General');
+  // The server whose own page is open in Settings.
+  const [inspected, inspect] = useState<string>();
   const [filter, search] = useState('');
   const [refining, refine] = useState(false);
   const [criteria, apply] = useState(noFilters);
@@ -272,7 +272,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const home = page === 'Overview' || !page && !active && panes.length === 1;
   const multi = accounts.length > 1;
   const aggregate = all && multi;
-  useReports(host, accounts, reports, home || authorized && page === 'Settings' && category === 'Agents', revision);
+  useReports(host, accounts, reports, home || authorized && page === 'Settings' && category === 'Usage', revision);
   const previousRoute = useRef('');
   const restoringRoute = useRef(false);
   const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
@@ -319,7 +319,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const set = (patch: Partial<Layout>) => update(l => ({ ...l, ...patch }));
   useEffect(() => {
     if (!authorized) return;
-    const route = { id, active, page, category: page === 'Settings' ? category : undefined, side, file };
+    const route = { id, active, page, ...(page === 'Settings' && { category, server: inspected }), side, file };
     const key = JSON.stringify(route);
     if (previousRoute.current !== key) {
       if (!previousRoute.current || restoringRoute.current) history.replaceState(route, '');
@@ -336,11 +336,11 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       else visit(state.page ?? 'Overview');
       modal(undefined);
       if (state.page) visit(state.page);
-      if (state.category) selectCategory(state.category);
+      if (state.category) { selectCategory(state.category); inspect(state.server); }
     }
     window.addEventListener('popstate', popstate);
     return () => window.removeEventListener('popstate', popstate);
-  }, [authorized, active, page, category, side, file, byKey, allByKey, panes]);
+  }, [authorized, active, page, category, inspected, side, file, byKey, allByKey, panes]);
   function listFailure(error: unknown) {
     const message = errorText(error);
     if (message.includes('rejected the credential')) {
@@ -491,7 +491,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   }, [partial]);
   useEffect(() => {
     if (destination?.account.id === id) {
-      if ('page' in destination) navigate(destination.page, destination.category);
+      if ('page' in destination) navigate(destination.page, destination.category, destination.server);
       else go(destination);
     }
     void refresh();
@@ -587,8 +587,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     backup(layout);
     update(remove(layout, keys, emptyPane));
   }
-  function navigate(where: Page, section: Category = 'Display') {
-    if (where === 'Settings') selectCategory(section);
+  function navigate(where: Page, section: Category = 'General', server?: string) {
+    if (where === 'Settings') { selectCategory(section); inspect(server); }
     modal(undefined); toggle(false); visit(where);
   }
   function panel(name: Side) {
@@ -697,9 +697,10 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       return;
     }
     const page = action.kind === 'open-attention-inbox' ? 'Notifications' : 'Settings';
-    const category = action.kind === 'open-usage-report' ? 'Usage' : action.kind === 'open-broker-health' ? 'Servers' : 'Agents';
-    if (from.id === id) navigate(page, category);
-    else choose(from, { account: from, page, category });
+    const category = action.kind === 'open-broker-health' ? 'Servers' : 'Usage';
+    const server = category === 'Servers' ? from.id : undefined;
+    if (from.id === id) navigate(page, category, server);
+    else choose(from, { account: from, page, category, server });
   }
   function markEvent({ account: from, event }: Notice, dismiss: boolean) {
     void host.client(from.id).request('event', { clientId: deviceId(from.id), id: event.id, revision: event.revision, dismiss })
@@ -874,9 +875,10 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       hint: edge === 'right' ? 'Ctrl \\' : 'Ctrl Shift \\', disabled: disabled(focused, edge), run: () => split(focused, edge) })),
     { label: 'Save layout', run: () => modal('Save layout') },
     ...layouts.map(l => ({ label: t('Restore') + ' ' + l.name, icon: <LayoutPanelLeft/>, run: () => restoreLayout(l) })),
-    ...(['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Settings', 'Updates', 'Keyboard shortcuts'] as Page[])
+    ...(['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Settings', 'Updates'] as Page[])
       .map(p => ({ label: p, run: () => navigate(p) })),
     { label: 'Usage', run: () => navigate('Settings', 'Usage') },
+    { label: 'Keyboard shortcuts', hint: 'F1', run: () => navigate('Settings', 'Shortcuts') },
     ...(ready ? [
       { label: 'Find in session', hint: 'Ctrl F', run: () => { visit(undefined); modal('Find'); } },
       { label: 'Focus composer', hint: 'Ctrl K', run: () => { visit(undefined); requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus [data-prompt]')?.focus()); } },
@@ -923,7 +925,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         visit(undefined);
         requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus')?.focus());
       }
-      else if (k === 'f1') navigate('Keyboard shortcuts');
+      else if (k === 'f1') navigate('Settings', 'Shortcuts');
       else if (mod && (k === '=' || k === '+' || k === '-' || k === '0') && host.desktop) {
         change({ scale: k === '0' ? 15 : Math.max(13, Math.min(22, scale + (k === '-' ? -1 : 1))) });
       }
@@ -1097,16 +1099,16 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       {undo && <div className="toast">{t('Tab closed')}<button onClick={() => { update(undo); backup(undefined); }}>{t('Undo')}</button>
         <button title={t('Dismiss')} onClick={() => backup(undefined)}><X/></button></div>}
       <Guard key={currentPage}>{currentPage ? <div className="page" key={currentPage}>
-        {back && <button className="back" onClick={() => page === 'All servers' ? navigate('Overview') : navigate('Settings', 'General')}>
+        {back && <button className="back" onClick={() => page === 'All servers' ? navigate('Overview') : page === 'Updates' ? navigate('Settings', 'Servers') : navigate('Settings', 'General')}>
           <ArrowLeft/>{t(page === 'All servers' ? 'Overview' : 'Settings')}</button>}
-        {page === 'Settings' ? <Preferences quota={reports.get(id)?.quota} category={category} select={selectCategory} navigate={navigate} host={host} account={account}
-          accounts={accounts} client={authorized ? client : undefined} owner={owner} display={display} change={change} locale={locale} relocate={setLocale}
+        {page === 'Settings' ? <Preferences quota={of => reports.get(of)?.quota} category={category} server={inspected} select={(to, server) => navigate('Settings', to, server)}
+          navigate={navigate} host={host} account={account} running={new Map(accounts.map(a =>
+            [a.id, countSessions((a.id === id ? sessions : others.get(a.id)?.sessions) ?? [], { hidden: showHidden, background, ide }).running]))} accounts={accounts} client={authorized ? client : undefined} display={display} change={change} locale={locale} relocate={setLocale}
           hidden={showHidden} showHidden={hidden} overrides={Object.keys(filters).length} resetOverrides={() => setFilters({})}
           alerts={alerts} changeAlerts={changeAlerts} names={names} rename={rename} choose={to => { if (to.id !== id) choose(to); }}
-          add={() => servers()} routes={host.routes && manage} forget={forget}
+          add={() => servers()} forget={forget}
           layouts={layouts} saveLayout={() => modal('Save layout')} restore={name => { const found = layouts.find(l => l.name === name); if (found) restoreLayout(found); }}
           drop={name => setLayouts(layouts.filter(l => l.name !== name))} clearHistory={clearHistory} historyEmpty={!cache.current.size && !recent.length}/> :
-        page === 'Keyboard shortcuts' ? <ShortcutHelp desktop={host.desktop}/> :
         page === 'Transfers' ? <Transfers manager={transfers}/> :
         page === 'Updates' ? <Updates accounts={accounts} host={host} names={names}/> :
         page === 'All servers' ? <section className="overview"><header className="page-title"><h2>{t(page)}</h2></header>
@@ -1129,11 +1131,10 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
           scope={scope} host={host} accounts={accounts} revision={revision} notices={notices} loading={loadingNotices}
           hidden={showHidden} background={background} ide={ide} open={go} read={n => markEvent(n, false)}
           inbox={() => navigate('Notifications')} scheduled={() => navigate('Scheduled sends')}
-          usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Agents')}/>}
+          usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Usage')}/>}
       </div> : !readable ? refused : null}</Guard>
     </main>
     {menu && menuPane && <TabMenu menu={menu} actions={actions} close={() => context(undefined)}/>}
-    {routing && host.routes && <Addresses proxies={host.proxies} account={routing} edit={host.routes} back={() => manage(undefined)} close={() => manage(undefined)}/>}
     {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={t(pop)}
       changed={query => setSearching(!!query.trim())} pending={searching && loadingFull}
       actions={pop === 'Commands' ? commands : quick} close={() => { setSearching(false); modal(undefined); }}/>}

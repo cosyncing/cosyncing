@@ -10,6 +10,8 @@ import { serverName, type Names } from './servers';
 import { calendar, combine, dayMs, distribution, hourRange, money, periods, rangeLabel, shades,
   timeline, weekday, weekdays, windowOf, type Period, type ReportWindow } from './usage';
 import { ShareUsage } from './usage-share';
+import type { Quota } from './quota';
+import { Limits } from './reports';
 
 type Metric = keyof Totals;
 type Activity = { report: Report; metric: Metric };
@@ -192,7 +194,9 @@ function ReportView({ report, period, range, open, share }: ReportWindow & {
   </>;
 }
 
-export function Usage({ host, accounts, account, names }: { host: Host; accounts: Account[]; account: Account; names: Names }) {
+export function Usage({ host, accounts, account, names, quota }: {
+  host: Host; accounts: Account[]; account: Account; names: Names; quota(id: string): Quota | null | undefined;
+}) {
   const [all, setAll] = useState(false);
   const [period, choose] = useState<Period>('week');
   const [back, step] = useState(0);
@@ -219,6 +223,7 @@ export function Usage({ host, accounts, account, names }: { host: Host; accounts
   return <div className="usage-report"><header className="usage-head"><h2>{tr('usageHubTileTitle')}</h2>
       {accounts.length > 1 && <div className="segments scope">{[t('This server'), tr('serverScopeAll')].map((label, i) =>
         <button key={i} aria-pressed={all === !!i} onClick={() => setAll(!!i)}>{label}</button>)}</div>}</header>
+    <Limits key={String(all)} id={account.id} sources={targets.map(a => ({ name: serverName(a, names), quota: quota(a.id) }))}/>
     <div className="bar usage-range">
       <div className="segments">{periods.map(([id, label]) =>
         <button key={id} ref={id === 'day' ? day : undefined} aria-pressed={period === id} onClick={() => { choose(id); step(0); }}>{tr(label)}</button>)}</div>

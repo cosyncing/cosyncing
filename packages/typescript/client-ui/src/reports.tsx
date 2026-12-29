@@ -140,9 +140,22 @@ function blockers(r: AgentRuntimeUpdateStatus) {
   if (r.state === 'current') return tr('settingsRuntimeNoRestartNeeded');
   return r.autoRestartReady ? tr('settingsRuntimeNoBlockingSessions') : tr('settingsRuntimeActivityUnavailable');
 }
-export function AgentSettings({ client, owner, id, quota }: { client: Client; owner: boolean; id: string; quota?: Quota | null }) {
+// What each account has left, with the choice of what Overview shows.
+export function Limits({ sources, id }: { sources: { name: string; quota?: Quota | null }[]; id: string }) {
   const [selected, select] = useState(() => quotaSelection(id));
-  const options = [...new Set([...Object.keys(quota?.providers ?? {}), ...(selected ?? [])])];
+  const options = [...new Set([...sources.flatMap(s => Object.keys(s.quota?.providers ?? {})), ...(selected ?? [])])];
+  return <section className="limits"><h3>{tr('settingsQuotaPanelTitle')}</h3>
+    <Quotas sources={sources}/>
+    {sources.some(s => s.quota?.enabled) && !!options.length && <details className="older"><summary><ChevronRight/>{t('Overview')} · {tr('overviewQuotaChoose')}</summary>
+      {options.map(key => <label className="bar" key={key}><input type="checkbox" checked={!selected || selected.includes(key)}
+        onChange={e => {
+          const next = e.target.checked ? [...(selected ?? []), key] : (selected ?? options).filter(k => k !== key);
+          save(id + ':quota', next);
+          select(next);
+        }}/>{providerName(key)}</label>)}</details>}
+  </section>;
+}
+export function AgentSettings({ client, owner }: { client: Client; owner: boolean }) {
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
   const [fresh, probe] = useState(0);
@@ -181,19 +194,6 @@ export function AgentSettings({ client, owner, id, quota }: { client: Client; ow
           if (confirm(tr('settingsRestartEverythingConfirmTitle') + '\n\n' + tr('settingsRestartEverythingConfirmBody')))
             void change(() => client.request('restartAll', null), () => {});
         }}><RotateCcw/>{tr('settingsRestartEverythingAction')}</button>}</div>
-    </Group>
-    <Group title={tr('settingsQuotaPanelTitle')} hint={tr('settingsQuotaReadOnlyNote')}>
-      <Quotas sources={[{ name: '', quota }]}/>
-      {quota?.enabled && !!options.length && <details className="older"><summary><ChevronRight/>{t('Overview')} · {tr('overviewQuotaChoose')}</summary>
-        {options.map(key => <label className="bar" key={key}><input type="checkbox" checked={!selected || selected.includes(key)}
-          onChange={e => {
-            const next = e.target.checked ? [...(selected ?? []), key] : (selected ?? options).filter(k => k !== key);
-            save(id + ':quota', next);
-            select(next);
-          }}/>{providerName(key)}</label>)}</details>}
-      {owner && <Resource name="warnings" query={() => client.request('warnings', null)}>{(data, reload) =>
-        <Toggle title={tr('settingsQuotaWarningsTitle')} hint={tr('settingsQuotaWarningsSubtitle')} checked={data.enabled} disabled={busy}
-          change={value => void change(() => client.request('warnings', value), reload)}/>}</Resource>}
     </Group>
   </>;
 }

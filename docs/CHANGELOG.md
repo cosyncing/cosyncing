@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- In the desktop and browser previews, Settings has a search and calmer pages,
+  and every server has a page of its own for updates, addresses, workspace
+  access, agents, devices, storage and notifications.
 - In the desktop and browser previews, the usage page shows tokens, cost and
   messages by agent, model and project, what was read from cache, and all
   servers added together. Usage limits are rings again, also in Overview.
