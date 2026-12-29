@@ -66,10 +66,9 @@ test('review a live change, chat, inspect an isolated document and return throug
         await overview.locator('.hour').first().hover();
         await overview.getByRole('tooltip').getByText('861M').waitFor();
         await overview.getByRole('meter', { name: 'Weekly' }).waitFor();
-        await overview.getByRole('heading', { name: 'Scheduled' }).waitFor();
-        // This width has one column, which shows only sections with something in them.
-        expect(await overview.getByRole('heading', { name: 'Needs you' }).count()).toBe(0);
         await overview.locator('.queue').getByText('Release notes').waitFor();
+        // This width has one column, which shows only sections with something in them.
+        for (const name of ['Needs you', 'Scheduled']) expect(await overview.getByRole('heading', { name }).count()).toBe(0);
         const switcher = roster.locator('button[aria-haspopup=menu]');
         await switcher.click();
         await page.getByRole('menuitemradio', { checked: true }).press('Escape');
