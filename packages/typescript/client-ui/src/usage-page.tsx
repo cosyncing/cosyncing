@@ -15,8 +15,8 @@ type Metric = keyof Totals;
 type Activity = { report: Report; metric: Metric };
 const metrics = ['tokens', 'cost', 'requests'] as const;
 const metricName = (metric: Metric) => metric === 'cost' ? t('Estimated cost') : metric === 'requests' ? t('Messages') : t('Tokens');
-const reading = (n: number | null | undefined, metric: Metric, full = false) => n == null ? '—' : metric === 'cost' ? money(n) :
-  full ? n.toLocaleString(document.documentElement.lang) : compactCount(n);
+const reading = (n: number | null | undefined, metric: Metric, full = false) => n == null ? '—' :
+  metric === 'cost' ? full || n < 1000 ? money(n) : money(Math.round(n)).replace(/[.,]00(?=\D*$)/, '') : full ? n.toLocaleString(document.documentElement.lang) : compactCount(n);
 
 // A share is a part of a whole, so it is drawn as one.
 function Share({ part }: { part: number }) {
@@ -35,7 +35,7 @@ function Bars({ bars, metric, height }: { bars: Bar[]; metric: Metric; height: n
   const max = Math.max(0, ...bars.map(b => b.value ?? 0));
   const peak = max ? bars.findIndex(b => b.value === max) : -1;
   const [focus, move] = useState<number>();
-  if (bars.every(b => b.value == null)) return <p className="hint">{tr('usageEnhancementNoReading')}</p>;
+  if (!max) return <p className="hint">{tr('usageEnhancementNoReading')}</p>;
   return <div className="timeline" style={{ gridTemplateColumns: `repeat(${bars.length},minmax(0,1fr))` }}>
     <small className="maximum">{reading(max, metric)}</small>
     {bars.map((bar, i) => <div key={bar.key} className={'hour' + (i >= bars.length / 2 ? ' late' : '')} role={bar.open ? 'button' : 'group'} style={{ height }}

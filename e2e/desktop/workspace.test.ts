@@ -1435,7 +1435,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await agents.locator('tbody th .truncate').allTextContents()).toEqual(['claude', 'Codex', 'openclaw']);
       expect(await agents.locator('tbody td').first().textContent()).toBe('10.1B');
       const opus = page.getByRole('region', { name: 'Models' }).getByRole('row', { name: /claude-opus-5/ });
-      expect(await opus.locator('td').allTextContents()).toEqual(['8.0B', '$5,146.76', '33.2K', '40%']);
+      expect(await opus.locator('td').allTextContents()).toEqual(['8.0B', '$5,147', '33.2K', '40%']);
       // Usage nobody linked to a project is still counted, in a row of its own.
       expect(await page.getByRole('region', { name: 'Projects' }).locator('tbody th').allTextContents())
         .toEqual(['atlas', 'atlas_private', 'Without a project']);
