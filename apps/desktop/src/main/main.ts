@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
 import { mkdir, mkdtemp, readFile, rename, writeFile, unlink, rmdir } from 'node:fs/promises';
 import { writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { connect, originOf, type Client, type Profile, type Ref, type Stream, type Attach,
   type Operation, type Arguments, type Outgoing } from '@cosyncing/broker-client';
@@ -24,7 +24,10 @@ const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
 app.setPath('userData', home);
 const resources = join(app.getAppPath(), 'dist');
 const index = join(resources, 'index.html');
-const trusted = pathToFileURL(index).href;
+// Compare files, not addresses: Node and Chromium write "~" and "[" differently.
+function trusted(url: string) {
+  try { return fileURLToPath(url) === index; } catch { return false; }
+}
 const records = join(home, 'servers.json');
 const proxyFile = join(home, 'proxies.json');
 type Saved = Account & { needsSignIn?: boolean; sealed?: string; policy?: Access['policy']; boundKey?: string };
@@ -91,7 +94,7 @@ function disconnectServer(id: string) {
 function verify(event: IpcMainInvokeEvent) {
   const { sender, senderFrame } = event;
   if (!senderFrame || senderFrame !== sender.mainFrame ||
-      senderFrame.url.split('#')[0] !== trusted ||
+      !trusted(senderFrame.url) ||
       ![...windows].some(w => w.webContents === sender)) throw Error('Untrusted document.');
   return sender.id;
 }
@@ -552,7 +555,7 @@ ipcMain.handle('local-look', async event => {
 
 function publishProgress(value?: InstallProgress) {
   for (const window of windows) {
-    if (!window.isDestroyed() && window.webContents.getURL().split('#')[0] === trusted) {
+    if (!window.isDestroyed() && trusted(window.webContents.getURL())) {
       window.webContents.send('local-progress', value);
     }
   }
@@ -875,7 +878,7 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
     return { action: 'deny' };
   });
   // The page may reload itself. It never leaves this file.
-  window.webContents.on('will-navigate', event => { if (event.url !== trusted) event.preventDefault(); });
+  window.webContents.on('will-navigate', event => { if (!trusted(event.url)) event.preventDefault(); });
   window.webContents.on('context-menu', (_event, context) => {
     const items: Electron.MenuItemConstructorOptions[] = [];
     if (context.isEditable) items.push({ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' });
@@ -938,7 +941,7 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
     byId.delete(placement);
     if (!quitting) recordPosition(placement);
   });
-  void window.loadFile(index).catch(error => {
+  void window.loadURL(pathToFileURL(index).href).catch(error => {
     // A reload can replace the first load, by hand or after a crash.
     if (error.code === 'ERR_ABORTED') return;
     console.error('Could not load packaged workspace.');
