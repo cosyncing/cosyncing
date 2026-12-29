@@ -54,19 +54,27 @@ extension _SessionDetailStateHelpers on SessionDetailController {
     TranscriptHistoryWindow window, {
     required bool authoritativeDelta,
   }) {
-    if (current.isEmpty &&
-        currentClientKeys.isEmpty &&
-        !(event is MessageWireEvent && event.message.userMessageQueued) &&
+    if (event case MessageWireEvent(:final message)) {
+      if (message.type == AgentMessageType.historyReset) {
+        return (prompts: const [], clientKeys: const {});
+      }
+      // Neither streamed text nor status readings can claim a prompt.
+      if (message.type == AgentMessageType.runSummary) {
+        return (
+          prompts: _advanceQueuedPrompts(current, message),
+          clientKeys: currentClientKeys,
+        );
+      }
+      if ((current.isEmpty && !message.userMessageQueued) ||
+          (message.type != AgentMessageType.userMessage &&
+              message.eventName != kSteeringMessageEvent)) {
+        return (prompts: current, clientKeys: currentClientKeys);
+      }
+    } else if (current.isEmpty &&
         !(event is HistoryWireEvent &&
-            event.messages.any((row) => row.userMessageQueued))) {
+            ((event.reset && currentClientKeys.isNotEmpty) ||
+                event.messages.any((row) => row.userMessageQueued)))) {
       return (prompts: current, clientKeys: currentClientKeys);
-    }
-    if (event case MessageWireEvent(
-      message: AgentMessage(type: AgentMessageType.historyReset),
-    )) {
-      // The conversation itself was cleared; a pending prompt has nothing to
-      // converge into and every decorated echo row is gone.
-      return (prompts: const [], clientKeys: const {});
     }
     // Copy-on-write recorder for legacy (unstamped) deliveries, bounded and
     // insertion-ordered so display identity survives holder retirement.
@@ -83,7 +91,7 @@ extension _SessionDetailStateHelpers on SessionDetailController {
     switch (event) {
       case MessageWireEvent(:final message):
         var reconciled = _reconcileOptimisticEchoes(
-          _advanceQueuedPrompts(current, message),
+          current,
           [message],
           recordLegacyDelivery,
         );
@@ -107,18 +115,19 @@ extension _SessionDetailStateHelpers on SessionDetailController {
           }
         }
         return (
-          prompts: identical(reconciled, current)
-              ? current
-              : List.unmodifiable(reconciled),
+          prompts: reconciled,
           clientKeys: updatedKeys ?? currentClientKeys,
         );
       case HistoryWireEvent(:final messages, :final reset):
-        var reconciled = _reconcileOptimisticEchoes(
-          current,
-          messages,
-          recordLegacyDelivery,
-          history: window.transcriptMessages,
-        );
+        late final rows = window.transcriptMessages;
+        var reconciled = current.isEmpty
+            ? current
+            : _reconcileOptimisticEchoes(
+                current,
+                messages,
+                recordLegacyDelivery,
+                history: rows,
+              );
         // Even an older snapshot may deliver a previously unseen echo.
         // Its run summaries cannot supersede newer live work.
         if (!reset && !authoritativeDelta) {
@@ -127,7 +136,6 @@ extension _SessionDetailStateHelpers on SessionDetailController {
             clientKeys: updatedKeys ?? currentClientKeys,
           );
         }
-        final rows = window.transcriptMessages;
         final summaries = messages.where(
           (row) => row.type == AgentMessageType.runSummary,
         );
@@ -144,32 +152,50 @@ extension _SessionDetailStateHelpers on SessionDetailController {
               summary,
               history: rows,
               latest: identical(summary, latest),
+              attaching: event.clientMessageId == null,
             );
           }
         }
         if (openKey != null) {
-          for (final row in rows.where((row) => row.userMessageQueued)) {
+          // A long history may contain many undelivered queues. Collect
+          // only the newest missing keys before allocating any holders.
+          final held = {
+            for (final prompt in reconciled)
+              if (prompt.echoKey case final String key) key: prompt,
+          };
+          var remaining = kMaxDeliveredOptimisticHolders;
+          final missing = <String>[];
+          for (final row in rows.reversed) {
+            if (!row.userMessageQueued) continue;
             final key = stableTranscriptMessageKey(row);
-            if (key != null && !reconciled.any((p) => p.echoKey == key)) {
-              reconciled = [
-                ...reconciled,
+            if (key == null) continue;
+            final existing = held[key];
+            if (existing == null) {
+              missing.add(key);
+            } else if (existing.isLocal || existing.isDelivered) {
+              continue;
+            }
+            // Count the queues already tracked too. Replaying the same
+            // frame must not displace them with progressively older rows.
+            remaining--;
+            if (remaining == 0) break;
+          }
+          if (missing.isNotEmpty) {
+            final anchor = latestTranscriptAnchorKey(rows, skipQueued: true);
+            reconciled = [
+              ...reconciled,
+              for (final key in missing.reversed)
                 SessionOptimisticPrompt.observedQueue(
                   key: key,
-                  anchorMessageKey: latestTranscriptAnchorKey(
-                    rows,
-                    skipQueued: true,
-                  ),
+                  anchorMessageKey: anchor,
                   priorRun: SessionPromptRun(openKey),
                 ),
-              ];
-            }
+            ];
           }
         }
         if (!reset) {
           return (
-            prompts: identical(reconciled, current)
-                ? current
-                : List.unmodifiable(reconciled),
+            prompts: reconciled,
             clientKeys: updatedKeys ?? currentClientKeys,
           );
         }
@@ -181,7 +207,7 @@ extension _SessionDetailStateHelpers on SessionDetailController {
             if (stableTranscriptMessageKey(message) case final String key) key,
         };
         final keys = updatedKeys ?? currentClientKeys;
-        final tailKey = latestTranscriptAnchorKey(
+        late final tailKey = latestTranscriptAnchorKey(
           rows,
           skipQueued: true,
           excluding: {
@@ -220,9 +246,9 @@ extension _SessionDetailStateHelpers on SessionDetailController {
     AgentMessage summary, {
     List<AgentMessage>? history,
     bool latest = true,
+    bool attaching = false,
   }) {
-    if (summary.type != AgentMessageType.runSummary ||
-        !current.any((prompt) => prompt.priorRun != null)) {
+    if (!current.any((prompt) => prompt.priorRun != null)) {
       return current;
     }
     final key = stableTranscriptMessageKey(summary);
@@ -230,13 +256,10 @@ extension _SessionDetailStateHelpers on SessionDetailController {
     final status = summary.raw['status'];
     final owner = summary.raw['userMessageKey'];
     final ownerKey = owner == null ? null : 'user-message:key:$owner';
-    final echoKeys = {
-      for (final p in current)
-        if (p.priorRun != null) ?p.echoKey,
-    };
-    final rows = history ?? state.canonicalTranscriptMessages;
     if (status == 'running') {
-      if (!latest) return current;
+      if (!latest || current.every((p) => p.priorRun?.matches(key) ?? true)) {
+        return current;
+      }
       SessionOptimisticPrompt start(SessionOptimisticPrompt prompt) {
         final run = prompt.priorRun;
         if (run == null || run.matches(key)) return prompt;
@@ -261,6 +284,16 @@ extension _SessionDetailStateHelpers on SessionDetailController {
     if (status != 'done' && status != 'error' && status != 'cancelled') {
       return current;
     }
+    final rows = history ?? state.canonicalTranscriptMessages;
+    late final echoKeys = {
+      for (final p in current)
+        if (p.priorRun != null) ?p.echoKey,
+    };
+    late final tailKey = latestTranscriptAnchorKey(
+      rows,
+      skipQueued: true,
+      excluding: echoKeys,
+    );
     // A live Drive result has no native owner. It can close a replayed
     // turn even if this connection never saw the corresponding live start.
     final liveResult =
@@ -268,13 +301,19 @@ extension _SessionDetailStateHelpers on SessionDetailController {
         owner == null &&
         summary.raw['origin'] != 'background' &&
         !rows.any((row) => stableTranscriptMessageKey(row) == key);
+    // Drive can finish while disconnected. Its last native terminal on
+    // attach closes the outstanding live run even if the keys differ.
+    // A partial refresh, older summary or background result cannot do so.
+    final attachResult =
+        attaching && latest && summary.raw['origin'] != 'background';
     var earlier = false;
     var next = current;
     for (var i = 0; i < current.length; i++) {
       final prompt = current[i];
       final run = prompt.priorRun;
       if (run == null ||
-          (!run.matches(key) && !(liveResult && !run.closed)) ||
+          (!run.matches(key) &&
+              (run.closed || !(liveResult || attachResult))) ||
           (run.closed && prompt.isDelivered)) {
         continue;
       }
@@ -286,11 +325,13 @@ extension _SessionDetailStateHelpers on SessionDetailController {
               (row) => stableTranscriptMessageKey(row) == prompt.echoKey,
             )
           : -1;
-      final anchor = latestTranscriptAnchorKey(
-        before < 0 ? rows : rows.sublist(0, before),
-        skipQueued: true,
-        excluding: echoKeys,
-      );
+      final anchor = before < 0
+          ? tailKey
+          : latestTranscriptAnchorKey(
+              rows.sublist(0, before),
+              skipQueued: true,
+              excluding: echoKeys,
+            );
       if (identical(next, current)) next = [...current];
       next[i] = prompt.reAnchoredTo(
         anchor,
@@ -326,6 +367,7 @@ extension _SessionDetailStateHelpers on SessionDetailController {
     void Function(String echoKey, String clientMessageId) onLegacyDelivery, {
     List<AgentMessage>? history,
   }) {
+    if (current.isEmpty) return current;
     var reconciled = current;
     // A legacy steering row has only its words to correlate by, so a
     // replay of one the transcript already carries has to be recognised by its

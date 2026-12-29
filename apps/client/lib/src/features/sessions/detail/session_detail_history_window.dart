@@ -1138,7 +1138,7 @@ final class TranscriptHistoryWindow {
       for (var index = 0; index < pageRuns.length; index++)
         index > 0 && gapsBeforeRuns[index] == null,
     ];
-    final placements = optimisticPrompts.isEmpty
+    final placements = !optimisticPrompts.any((p) => p._needsPlacement)
         ? null
         : _placePrompts(
             optimisticPrompts,
@@ -1202,7 +1202,7 @@ final class TranscriptHistoryWindow {
       return cached;
     }
     final groups = _derived.transcriptGroups;
-    final placements = optimisticPrompts.isEmpty
+    final placements = !optimisticPrompts.any((p) => p._needsPlacement)
         ? null
         : _placePrompts(
             optimisticPrompts,
@@ -1292,15 +1292,15 @@ final class TranscriptHistoryWindow {
   /// capped, and every retained page is still a range of the same history
   /// (see [_caughtUpWindow]).
   ///
-  /// [provisionalKeys] are queue positions whose delivery order the client
-  /// still overrides. They cannot locate a keyless row across a replay.
+  /// [optimisticPrompts] identify provisional queue positions and any
+  /// pending send that still needs a keyless boundary across a replay.
   /// [onCurrentDelta] fires only for a delta with current state readings.
   TranscriptHistoryWindow applyHistory(
     HistoryWireEvent event, {
     String? preserveMessageKey,
     Set<String> inView = const {},
     bool catchUp = false,
-    Set<String> provisionalKeys = const {},
+    List<SessionOptimisticPrompt> optimisticPrompts = const [],
     void Function()? onCurrentDelta,
   }) {
     if (!initialized) {
@@ -1316,11 +1316,16 @@ final class TranscriptHistoryWindow {
     final base = identical(attached, questionState)
         ? this
         : _with(questionState: attached);
+    final provisionalKeys = <String>{
+      for (final prompt in optimisticPrompts)
+        if (prompt.queued) ?prompt.echoKey,
+    };
     if (event.reset) {
+      // Replays re-anchor surviving prompts. Only correlation of a pending
+      // unstamped echo can still consult the old boundary during the reset.
       if (event.messages.isNotEmpty &&
-          base.pages.any(
-            (page) =>
-                page.messages.any((row) => _promptOccurrences[row] != null),
+          optimisticPrompts.any(
+            (prompt) => prompt.echoKey == null && prompt._hasOccurrenceAnchor,
           )) {
         final retained = base.transcriptMessages;
         final matches = _matchRestatedKeylessRows(
@@ -1593,11 +1598,13 @@ final class TranscriptHistoryWindow {
   /// goes (see [_withoutLiveTailRowsHeld]).
   ///
   /// [protectedKey] names the reader's row, which no release discards.
+  /// [onRowsReleased] reports a loss of rows while fitting the budget.
   TranscriptHistoryWindow applyLiveMessage(
     AgentMessage incomingMessage, {
     TranscriptHistoryWorkCounter? work,
     String? protectedKey,
     Set<String> inView = const {},
+    void Function()? onRowsReleased,
   }) {
     final base = _tailWritableBase;
     final nextQuestionState = base.questionState
@@ -1666,7 +1673,7 @@ final class TranscriptHistoryWindow {
       messages: nextMessages,
       estimatedBytes: nextBytes,
     );
-    return base
+    final updated = base
         ._with(
           pages: identical(nextQuestionState, base.questionState)
               ? nextPages
@@ -1676,8 +1683,18 @@ final class TranscriptHistoryWindow {
           telemetry: base.telemetry.applyMessage(message),
           questionState: nextQuestionState,
         )
-        ._retireSteeredQueues([message])
-        ._fitted(protectedKey: protectedKey, inView: inView, work: work);
+        ._retireSteeredQueues([message]);
+    final fitted = updated._fitted(
+      protectedKey: protectedKey,
+      inView: inView,
+      work: work,
+    );
+    if (onRowsReleased != null &&
+        !identical(fitted, updated) &&
+        fitted.messageCount < updated.messageCount) {
+      onRowsReleased();
+    }
+    return fitted;
   }
 
   /// Applies one authoritative incremental history frame to the recent tail.

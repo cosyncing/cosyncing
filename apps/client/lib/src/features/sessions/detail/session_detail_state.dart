@@ -1049,9 +1049,19 @@ final class ResolvedRequestAttribution {
   final PermissionReleaseReason? releaseReason;
 }
 
+/// Observes controller work that precedes the per-run rendering counters.
+@visibleForTesting
+TranscriptHistoryWorkCounter? debugTranscriptHistoryWork;
+
 /// Test-only counter for proving live-message work is independent of loaded
 /// history depth.
 final class TranscriptHistoryWorkCounter {
+  /// Full transcript merges across all retained pages, including cache misses.
+  int windowMerges = 0;
+
+  /// Full transcript position indexes built to retire prompt holders.
+  int retirementScans = 0;
+
   /// Number of messages inspected while finding an identity.
   int inspectedMessages = 0;
 
@@ -1564,6 +1574,7 @@ final class _TranscriptHistoryDerived {
   factory _TranscriptHistoryDerived.fromWindow(
     TranscriptHistoryWindow window,
   ) {
+    debugTranscriptHistoryWork?.windowMerges++;
     final pageGroups = <List<TranscriptHistoryPage>>[];
     final gaps = <TranscriptHistoryGapSegment>[];
     for (final page in window.pages) {
@@ -1723,6 +1734,7 @@ final class _SessionDetailProjection {
 // Local occurrence tokens have no wire or merge semantics. Two identical
 // errors are two positions. Retaining a token never retains a page or body.
 final _promptOccurrences = Expando<String>('prompt boundary');
+const _occurrencePrefix = '@occurrence:';
 int _nextPromptOccurrence = 0;
 
 bool _promptContent(AgentMessage row) =>
@@ -1734,7 +1746,8 @@ bool _promptContent(AgentMessage row) =>
 
 String _promptPositionKey(AgentMessage row) =>
     stableTranscriptMessageKey(row) ??
-    (_promptOccurrences[row] ??= '@occurrence:${_nextPromptOccurrence++}');
+    (_promptOccurrences[row] ??=
+        '$_occurrencePrefix${_nextPromptOccurrence++}');
 
 /// The last content row visible before a send. A summary can update at
 /// its original position and cannot identify where the turn ended.
@@ -1790,6 +1803,7 @@ List<List<_PromptPlacement>> _placePrompts(
   var floorRun = 0;
   var floorIndex = -1;
   for (final prompt in prompts) {
+    if (!prompt._needsPlacement) continue;
     final key = prompt.echoKey;
     final source = key == null
         ? -1
@@ -1798,6 +1812,15 @@ List<List<_PromptPlacement>> _placePrompts(
     var target = runs.indexWhere((run) => run.anchor(prompt) != null);
     if (target < 0) target = source < 0 ? runs.length - 1 : source;
     var slot = runs[target].slot(prompt);
+    // A still-queued observer row may follow the closing work, but must
+    // never jump ahead of older queue entries outside the tracking cap.
+    if (!prompt.isLocal && !prompt.isDelivered) {
+      final canonical = runs[source].byKey[key]!;
+      if (target < source || (target == source && slot < canonical)) {
+        target = source;
+        slot = canonical;
+      }
+    }
     if (target < floorRun || (target == floorRun && slot < floorIndex)) {
       target = floorRun;
       slot = floorIndex;
@@ -2789,6 +2812,7 @@ List<SessionOptimisticPrompt> retireSettledOptimisticHolders(
   List<AgentMessage>? authoritativeDelta,
 }) {
   if (!prompts.any((p) => p.isDelivered || !p.isLocal)) return prompts;
+  debugTranscriptHistoryWork?.retirementScans++;
   final positions = _PromptPositions(canonicalMessages);
   final indexByKey = positions.byKey;
   final frame = authoritativeDelta == null
@@ -2958,6 +2982,9 @@ final class SessionOptimisticPrompt {
   /// Null means there was no content before this send.
   final String? anchorMessageKey;
 
+  bool get _hasOccurrenceAnchor =>
+      anchorMessageKey?.startsWith(_occurrencePrefix) ?? false;
+
   /// Stable key of the canonical echo that delivered this send, once known.
   ///
   /// While set, the projection renders that canonical message here (at the
@@ -2976,6 +3003,10 @@ final class SessionOptimisticPrompt {
 
   /// Whether the canonical echo for this send has arrived.
   bool get isDelivered => deliveredMessageKey != null;
+
+  // An observed queue is already on screen in canonical order. While
+  // the current run is open, tracking needs no presentation override.
+  bool get _needsPlacement => isLocal || isDelivered || !awaitingTurnEnd;
 
   /// A queued delivery can precede the previous run's terminal event.
   bool get awaitingTurnEnd => priorRun?.closed == false;

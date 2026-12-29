@@ -1951,6 +1951,7 @@ class SessionDetailController
         unawaited(_persistBrokerHello(brokerProfileId, event));
       }
       var authoritativeDelta = false;
+      var rowsReleased = false;
       final retryMutation = _transientRetryMutation(
         event,
         bootstrapAttempt: bootstrapAttempt,
@@ -2086,10 +2087,7 @@ class SessionDetailController
             preserveMessageKey: _historyViewportAnchorKey,
             inView: liveHistoryViewportRowKeys,
             catchUp: catchUp,
-            provisionalKeys: {
-              for (final prompt in state.optimisticPrompts)
-                if (prompt.queued) ?prompt.echoKey,
-            },
+            optimisticPrompts: state.optimisticPrompts,
             onCurrentDelta: () => authoritativeDelta = true,
           );
           _afterHistoryFrame(
@@ -2140,12 +2138,14 @@ class SessionDetailController
             message,
             protectedKey: _historyViewportAnchorKey,
             inView: liveHistoryViewportRowKeys,
+            onRowsReleased: () => rowsReleased = true,
           );
         case _:
           break;
       }
       // With tool calls shown, no row stays a shell beyond the page asked for
       // to replace the reader's (see [setHistoryReportView]).
+      final beforeNavigation = transcriptWindow;
       if (_promptNavigation != null &&
           !identical(transcriptWindow, state.transcriptWindow)) {
         transcriptWindow = transcriptWindow.reservePromptNavigation(
@@ -2157,6 +2157,10 @@ class SessionDetailController
           _hiddenRowRefresh == null &&
           transcriptWindow.holdsHiddenRowShells) {
         transcriptWindow = transcriptWindow.releaseHiddenRowShells().window;
+      }
+      if (!identical(beforeNavigation, transcriptWindow) &&
+          transcriptWindow.messageCount < beforeNavigation.messageCount) {
+        rowsReleased = true;
       }
       final acceptedHistoryPage =
           pageRejection == TranscriptHistoryPageRejection.none;
@@ -2299,6 +2303,23 @@ class SessionDetailController
         transcriptWindow,
         authoritativeDelta: authoritativeDelta,
       );
+      // Streaming an existing row or appending to the tail cannot change
+      // the relative order of a prompt and its anchor. A budget release
+      // can remove either, even on a size-only update of an existing row.
+      var prompts = optimisticAfterEvent.prompts;
+      if ((rowsReleased ||
+              event is HistoryWireEvent ||
+              event is HistoryPageWireEvent ||
+              !identical(prompts, state.optimisticPrompts)) &&
+          prompts.any((p) => p.isDelivered || !p.isLocal)) {
+        prompts = retireSettledOptimisticHolders(
+          prompts,
+          transcriptWindow.transcriptMessages,
+          authoritativeDelta: authoritativeDelta && event is HistoryWireEvent
+              ? event.messages
+              : null,
+        );
+      }
       state = state.copyWith(
         events: appendSessionDetailEventLog(state.events, event),
         transcriptWindow: transcriptWindow,
@@ -2318,8 +2339,16 @@ class SessionDetailController
         restoreDrive: restoreDrive,
         clearRestoreDrive: event is SessionWireEvent && restoreDrive == null,
         interruptPhase: effectiveInterruptPhase,
-        optimisticPrompts: optimisticAfterEvent.prompts,
-        transcriptClientKeys: optimisticAfterEvent.clientKeys,
+        optimisticPrompts: identical(prompts, state.optimisticPrompts)
+            ? null
+            : prompts,
+        transcriptClientKeys:
+            identical(
+              optimisticAfterEvent.clientKeys,
+              state.transcriptClientKeys,
+            )
+            ? null
+            : optimisticAfterEvent.clientKeys,
         clearCommandProgress: clearCommandProgress,
         historyPageLoading: historyPageLoading,
         historyPageError: historyPageError,
@@ -2339,23 +2368,6 @@ class SessionDetailController
         clearTransientRetryStatus:
             retryMutation.replace && retryMutation.status == null,
       );
-      // Bounded-state pass: a delivered holder whose echo already sits at its
-      // anchored boundary changes nothing by existing — release it (and never
-      // keep more than the cap of out-of-order ones). Needs the post-event
-      // canonical projection, hence after the state fold; reading the getter
-      // here warms the same cache the UI reads.
-      if (state.optimisticPrompts.any((p) => p.isDelivered || !p.isLocal)) {
-        final retired = retireSettledOptimisticHolders(
-          state.optimisticPrompts,
-          state.canonicalTranscriptMessages,
-          authoritativeDelta: authoritativeDelta && event is HistoryWireEvent
-              ? event.messages
-              : null,
-        );
-        if (!identical(retired, state.optimisticPrompts)) {
-          state = state.copyWith(optimisticPrompts: retired);
-        }
-      }
       if (event is SessionWireEvent) {
         if (_liveAttachArmed && !nextControl.canMutate) {
           // A live owner can be demoted after the socket opens (for example,

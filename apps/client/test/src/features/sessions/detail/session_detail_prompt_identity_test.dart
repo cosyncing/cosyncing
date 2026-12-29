@@ -370,6 +370,46 @@ void main() {
       });
     }
 
+    for (final reset in [false, true]) {
+      test(
+        'a run finished offline cannot claim the retry (reset $reset)',
+        () async {
+          final controller = await attach();
+          await history([first, liveRunning]);
+          fakeConnection.emitSessionControl(
+            const {
+              'drive': {'state': 'driving', 'supported': true},
+              'terminalSync': {
+                'supported': false,
+                'syncAvailable': false,
+                'active': false,
+              },
+            },
+            status: 'working',
+          );
+          await Future<void>.delayed(Duration.zero);
+          await controller.sendPrompt('retry');
+          final id = fakeConnection.lastPromptClientMessageId!;
+          expect(read().optimisticPrompts.single.awaitingTurnEnd, isTrue);
+          await history([first, error, failed], reset: reset);
+          expect(read().optimisticPrompts.single.awaitingTurnEnd, isFalse);
+
+          const next = {
+            'type': 'run-summary',
+            'key': 'live-next',
+            'turnId': 'next',
+          };
+          emitMessage({...next, 'status': 'running'});
+          emitMessage({...retry, 'clientKey': id});
+          emitMessage(answer);
+          emitMessage({...next, 'status': 'done'});
+          await Future<void>.delayed(Duration.zero);
+          expectTurns(answered: true);
+          expect(read().optimisticPrompts, isEmpty);
+        },
+      );
+    }
+
     test('live terminal closes a run seen only in history', () async {
       await attach();
       await history([first, running]);
@@ -510,6 +550,159 @@ void main() {
         },
       );
     }
+
+    test('streaming past a queue does not rescan retained pages', () async {
+      final controller = await attach();
+      AgentMessage earlier(int i) => message({
+        'type': 'model-output',
+        'key': 'old-$i',
+        'text': 'Earlier output',
+      });
+      fakeConnection.emitEvent(
+        HistoryWireEvent(
+          reset: true,
+          cursor: 'tail',
+          olderCursor: 'before-4',
+          hasEarlier: true,
+          messages: [
+            for (var i = 400; i < 496; i++) earlier(i),
+            message(first),
+            message(running),
+          ],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      for (var page = 3; page >= 0; page--) {
+        expect(await controller.loadEarlierHistory(), isTrue);
+        fakeConnection.emitEvent(
+          HistoryPageWireEvent(
+            messages: [for (var i = 0; i < 100; i++) earlier(100 * page + i)],
+            cursor: 'before-$page',
+            hasMore: page > 0,
+            endOfHistory: page == 0,
+            clientMessageId: fakeConnection.lastHistoryPageClientMessageId,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+      }
+      const partial = {'type': 'model-output', 'key': 'partial', 'text': 'A'};
+      emitMessage({...retry, 'queued': true});
+      emitMessage(partial);
+      await Future<void>.delayed(Duration.zero);
+      expect(read().transcriptWindow.messageCount, 500);
+      expect(read().optimisticPrompts.single.isLocal, isFalse);
+      final work = TranscriptHistoryWorkCounter();
+      debugTranscriptHistoryWork = work;
+      addTearDown(() => debugTranscriptHistoryWork = null);
+
+      Future<void> stream(String outputKey) async {
+        final merges = work.windowMerges;
+        final scans = work.retirementScans;
+        final prompts = read().optimisticPrompts;
+        for (var i = 0; i < 200; i++) {
+          emitMessage({
+            'type': 'model-output',
+            'key': outputKey,
+            'delta': 'x',
+          });
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(read().optimisticPrompts, same(prompts));
+        expect(work.windowMerges, merges);
+        expect(work.retirementScans, scans);
+        expect(
+          read().transcriptWindow.pages.last.messages.last.modelOutputText,
+          endsWith('x' * 200),
+        );
+      }
+
+      await stream('partial');
+      emitMessage(retry);
+      await Future<void>.delayed(Duration.zero);
+      expect(read().optimisticPrompts.single.awaitingTurnEnd, isTrue);
+      expect(read().optimisticPrompts.single.isDelivered, isTrue);
+      emitMessage(running);
+      await stream('partial');
+      emitMessage(failed);
+      emitMessage({'type': 'model-output', 'key': 'next', 'text': 'B'});
+      await Future<void>.delayed(Duration.zero);
+      expect(read().optimisticPrompts.single.awaitingTurnEnd, isFalse);
+      await stream('next');
+      expect(
+        projectedRows().skipWhile((row) => row != 'model-output:partial'),
+        [
+          'model-output:partial',
+          'user-message:second',
+          'model-output:next',
+        ],
+      );
+      expect(work.retirementScans, greaterThan(0));
+      await history([
+        first,
+        partial,
+        failed,
+        retry,
+        {'type': 'model-output', 'key': 'next', 'text': 'B'},
+      ], reset: false);
+      expect(read().optimisticPrompts, isEmpty);
+    });
+
+    test('growing a reply can evict the anchor without adding a row', () async {
+      final controller = await attach();
+      final body = 'x' * 450000;
+      Map<String, dynamic> output(String key) => {
+        'type': 'model-output',
+        'key': key,
+        'text': body,
+      };
+      await history([output('anchor')]);
+      await controller.sendPrompt('retry');
+      emitMessage(output('one'));
+      emitMessage(output('two'));
+      emitMessage({'type': 'model-output', 'key': 'three', 'text': 'short'});
+      emitMessage(retry);
+      await Future<void>.delayed(Duration.zero);
+      expect(read().optimisticPrompts.single.isDelivered, isTrue);
+      expect(read().transcriptWindow.messageCount, 5);
+      emitMessage(output('three'));
+      await Future<void>.delayed(Duration.zero);
+      expect(read().transcriptWindow.messageCount, 4);
+      expect(read().optimisticPrompts, isEmpty);
+      expect(projectedRows().first, 'model-output:one');
+      expect(projectedRows().last, startsWith('user-message:'));
+    });
+
+    test(
+      'opening a long queue bounds the number of tracked positions',
+      () async {
+        await attach();
+        final rows = [
+          first,
+          running,
+          for (var i = 0; i < 100; i++)
+            {
+              'type': 'user-message',
+              'key': 'q$i',
+              'text': 'old',
+              'queued': true,
+            },
+        ];
+        for (var replay = 0; replay < 2; replay++) {
+          await history(rows);
+          expect(
+            read().optimisticPrompts,
+            hasLength(kMaxDeliveredOptimisticHolders),
+          );
+          expect(read().optimisticPrompts.last.echoKey, 'user-message:key:q99');
+          expect(projectedRows().where((r) => r.endsWith(':queued')), [
+            for (var i = 0; i < 100; i++) 'user-message:q$i:queued',
+          ]);
+        }
+        emitMessage(failed);
+        await Future<void>.delayed(Duration.zero);
+        expect(projectedRows().last, 'user-message:q99:queued');
+      },
+    );
 
     test('another viewer keeps the failure above a released queue', () async {
       await attach();
