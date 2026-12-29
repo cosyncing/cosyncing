@@ -585,7 +585,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         key: entryKey(entry),
         pinned: pinned,
         menu: pinned && projection.pinned.length >= 2
-            ? PinOrderMenu(pins: pins!, visible: projection.pinned)
+            ? PinOrderButton(pins: pins!, visible: projection.pinned)
             : null,
         activity: _filters.activity,
         customDays: _filters.customDays,
@@ -1222,6 +1222,19 @@ class _RosterSectionLabel extends StatelessWidget {
     final style = Theme.of(
       context,
     ).textTheme.labelMedium?.copyWith(color: tokens.textTertiary);
+    if (menu != null) {
+      return Row(
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 20, 12, 8),
+              child: Text(l10n.filePinned, style: style),
+            ),
+          ),
+          menu!,
+        ],
+      );
+    }
     // A wrap, not a row: at a large text size the window moves under the
     // caption instead of overflowing the pane.
     return Padding(
@@ -1236,7 +1249,6 @@ class _RosterSectionLabel extends StatelessWidget {
             pinned ? l10n.filePinned : l10n.sessionRosterProjectsLabel,
             style: style,
           ),
-          if (menu != null) menu!,
           if (!pinned)
             Text(
               rosterWindowLabel(
@@ -1423,7 +1435,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
         if (cwd != null && widget.pins != null)
           PopupMenuItem<VoidCallback>(
             value: _togglePin,
-            child: pinMenuLabel(_pinLabel(l10n)),
+            child: Text(_pinLabel(l10n)),
           ),
         if (widget.onNew case final onNew?)
           PopupMenuItem<VoidCallback>(

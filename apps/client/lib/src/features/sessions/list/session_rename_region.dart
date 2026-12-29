@@ -139,7 +139,7 @@ class SessionRenameRegion extends StatelessWidget {
         if (pins != null)
           PopupMenuItem(
             value: 'pin',
-            child: pinMenuLabel(
+            child: Text(
               pins.items.contains(item)
                   ? l10n.sessionRosterUnpin
                   : l10n.sessionRosterPin,

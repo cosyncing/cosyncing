@@ -3,22 +3,11 @@ import 'dart:async';
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
-import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_pins_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-/// The first action in both project and session menus.
-Widget pinMenuLabel(String label) => Row(
-  mainAxisSize: MainAxisSize.min,
-  children: [
-    const Icon(Icons.push_pin_outlined, size: 20),
-    const SizedBox(width: 12),
-    Flexible(child: Text(label)),
-  ],
-);
 
 /// Adds a pin at the end, or removes it without moving the other pins.
 void toggleRosterPin(BuildContext context, RosterPins pins, RosterPin item) {
@@ -44,12 +33,12 @@ Future<void> _save(
   }
 }
 
-/// The section's only menu, available when at least two pins can move.
-class PinOrderMenu extends StatelessWidget {
+/// Opens the order of the pins. Shown when at least two of them can move.
+class PinOrderButton extends StatelessWidget {
   /// Reorders the visible slots, preserving hidden pins in place.
-  const PinOrderMenu({required this.pins, required this.visible, super.key});
+  const PinOrderButton({required this.pins, required this.visible, super.key});
 
-  /// Full list at the time the menu opened.
+  /// Full list at the time the sheet opened.
   final RosterPins pins;
 
   /// Pin labels and rows that survive search and hiding.
@@ -62,6 +51,7 @@ class PinOrderMenu extends StatelessWidget {
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
+        minimum: const EdgeInsets.only(bottom: 12),
         child: StatefulBuilder(
           builder: (context, setState) => Column(
             mainAxisSize: MainAxisSize.min,
@@ -137,16 +127,18 @@ class PinOrderMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = AppLocalizations.of(context).sessionRosterReorder;
-    return PopupMenuButton<String>(
-      icon: StrokeIcon(
-        StrokeGlyph.more,
-        size: 20,
-        color: context.tokens.textTertiary,
+    return InkWell(
+      onTap: () => unawaited(_reorder(context)),
+      child: Padding(
+        // The same line and height as the section's name.
+        padding: const EdgeInsets.fromLTRB(12, 20, 12, 8),
+        child: Text(
+          AppLocalizations.of(context).sessionRosterReorder,
+          style: Theme.of(
+            context,
+          ).textTheme.labelMedium?.copyWith(color: context.tokens.textTertiary),
+        ),
       ),
-      padding: EdgeInsets.zero,
-      onSelected: (_) => unawaited(_reorder(context)),
-      itemBuilder: (_) => [PopupMenuItem(value: 'reorder', child: Text(label))],
     );
   }
 }
