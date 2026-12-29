@@ -166,6 +166,7 @@ import {
   historySourceStillContainsSnapshot,
   IndexedHistoryPageCacheBuilder,
   type HistoryPageCache,
+  type HistoryPageCacheOutcome,
   HistoryPageCachePool,
   historyFitsEncodedPageCache,
   sameHistorySourceIdentity,
@@ -3433,14 +3434,14 @@ const historyPageCaches = new HistoryPageCachePool();
  * behind. A snapshot read while a turn ran may end on rows the turn has rewritten since, so frames
  * and pages served from it stop at the running-turn hold even once the turn is over.
  */
-type PooledHistoryRead = { mc: ManagedConn; liveWrites: number; turnRunning: boolean; sequence: number };
+type PooledHistoryRead = { mc: ManagedConn; epoch: number; liveWrites: number; turnRunning: boolean; sequence: number };
 const pooledHistoryReads = new WeakMap<HistoryPageCache, PooledHistoryRead>();
 /** Counts pooled reads as they begin, so a request can tell a snapshot read for it from an older one. */
 let pooledHistoryReadSequence = 0;
 
 function beginPooledHistoryRead(mc: ManagedConn | undefined): PooledHistoryRead | undefined {
   return mc
-    ? { mc, liveWrites: mc.liveHistoryWrites, turnRunning: mc.turnInFlight(), sequence: ++pooledHistoryReadSequence }
+    ? { mc, epoch: mc.historyReplacementEpoch, liveWrites: mc.liveHistoryWrites, turnRunning: mc.turnInFlight(), sequence: ++pooledHistoryReadSequence }
     : undefined;
 }
 
@@ -3463,14 +3464,15 @@ function notePooledHistoryRead(cache: HistoryPageCache, read: PooledHistoryRead 
 }
 
 /**
- * Whether a pooled generic snapshot is behind its session (see {@link PooledHistoryRead}). A native
- * capture is one observation of an immutable prefix, identified exactly, so it is never judged
- * stale this way.
+ * A native index survives ordinary live writes. A history reset can change the
+ * interpretation of an unchanged file, e.g. when another Codex thread's log
+ * identifies the sender of a queued message.
  */
 function pooledHistoryCacheBehind(cache: HistoryPageCache, mc: ManagedConn): boolean {
-  if (cache.kind !== 'encoded') return false;
   const read = pooledHistoryReads.get(cache);
   if (!read) return false;
+  if (read.epoch !== read.mc.historyReplacementEpoch) return true;
+  if (cache.kind !== 'encoded') return false;
   return read.mc !== mc || mc.liveHistoryWrites > read.liveWrites;
 }
 
@@ -3637,22 +3639,6 @@ function seedHistoryPageCache(options: {
   notePooledHistoryRead(cache, read);
   return 'seeded';
 }
-
-/**
- * Why one page-cache build did not produce a cache (H1b).
- *
- * These used to be one `undefined`, which the socket then reported as
- * `HISTORY_PAGE_RESOURCE_LIMIT` and remembered as permanently unavailable. An
- * active Codex rollout appends while it is being indexed, so an ordinary append
- * read as "this history is too large" and poisoned paging for the connection.
- */
-type HistoryPageCacheOutcome =
-  /** A usable index for the requested source. */
-  | { kind: 'cache'; cache: HistoryPageCache }
-  /** The source moved while it was being read. Transient: retry is meaningful. */
-  | { kind: 'source-changed' }
-  /** Measured entry/count/byte overflow. Terminal for this source revision. */
-  | { kind: 'resource-limit' };
 
 /**
  * Read one immutable native prefix and index it, or say precisely why not.
@@ -3997,23 +3983,12 @@ async function buildCurrentHistoryPageCache(options: {
   const { scope, source, connection, artifactMode, mc } = options;
   const pooled = mc ? historyPageCaches.getExact(scope, source) : undefined;
   if (pooled && mc && pooledHistoryCacheBehind(pooled, mc)) historyPageCaches.delete(scope);
-  // The pool stores only successful builds, so the typed failure is carried
-  // beside the single-flight promise rather than inside it. It starts as the
-  // transient outcome so a build this caller coalesced onto — or one another
-  // caller superseded — reports "retry", never "too large".
-  let failure: Exclude<HistoryPageCacheOutcome, { kind: 'cache' }> = { kind: 'source-changed' };
-  const cache = await historyPageCaches.getOrCreate(
+  return historyPageCaches.getOrCreate(
     scope,
     source,
-    async () => {
-      const outcome = await readHistoryPagePrefix({ source, connection, artifactMode, mc });
-      if (outcome.kind === 'cache') return outcome.cache;
-      failure = outcome;
-      return undefined;
-    },
+    () => readHistoryPagePrefix({ source, connection, artifactMode, mc }),
     { exact: true },
   );
-  return cache ? { kind: 'cache', cache } : failure;
 }
 
 /**
@@ -4511,6 +4486,10 @@ async function handleHistoryPage(ws: ServerWebSocket<WsData>, msg: any): Promise
   };
 
   let cache = historyPageCaches.get(scope, currentSource);
+  if (cache?.kind === 'indexed' && pooledHistoryCacheBehind(cache, mc)) {
+    historyPageCaches.delete(scope);
+    cache = undefined;
+  }
   // A pooled snapshot the session has written past since it was read is an ancestor of the current
   // source, whatever its revision says (see PooledHistoryRead).
   let cacheIsCurrent = (candidate: HistoryPageCache) =>

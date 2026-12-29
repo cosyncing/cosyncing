@@ -2276,6 +2276,13 @@ final class TranscriptHistoryWindow {
         // The attach-tail count no longer describes the active page table once
         // one older page is present. Explicit gaps carry the truthful scope.
         latestHistoryTruncation: null,
+        // A transient attach failure can leave a usable older cursor in the
+        // retained window. Once it works, the notice at that edge is stale.
+        latestHistoryGap:
+            insertionIndex == 0 &&
+                latestHistoryGap?.code == 'HISTORY_PAGE_SOURCE_CHANGED'
+            ? null
+            : latestHistoryGap,
         releasedRanges: fitted.released,
       )._retireSteeredQueues(event.messages),
       adoptedSessionStart: exactReload && released!.olderCursor == null,

@@ -211,7 +211,12 @@ extension _SessionDetailBootstrap on SessionDetailController {
           tool: arg.tool,
           sessionId: arg.sessionId,
         );
-    final reconnectCursor = state.historyCursor;
+    // A saved fallback tail has no backward boundary. An incremental
+    // reconnect would leave older rows unreachable even after recovery.
+    final needsFreshHistory =
+        state.olderHistoryCursor == null &&
+        state.latestHistoryGap?.code == 'HISTORY_PAGE_SOURCE_CHANGED';
+    final reconnectCursor = needsFreshHistory ? null : state.historyCursor;
     final historyConnection = connection is SessionHistoryConnection
         ? connection as SessionHistoryConnection
         : null;
@@ -535,6 +540,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
         // count/byte budget evicts its own prefix during the build, and an
         // evicted head cannot support the start-of-session claim.
         historyStartReached:
+            !isHistoryUnavailableGapCode(snapshot.gap?.code) &&
             !snapshot.hasEarlier &&
             snapshot.truncation == null &&
             transcriptWindow.olderHistoryCursor == null &&

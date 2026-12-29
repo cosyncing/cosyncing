@@ -194,8 +194,7 @@ try {
       measured.cache.sourceIdentity,
       async () => {
         indexBuilds += 1;
-        await Bun.sleep(1);
-        return measured.cache;
+        return { kind: 'cache', cache: measured.cache };
       },
       { exact: true },
     ),
@@ -204,13 +203,13 @@ try {
       measured.cache.sourceIdentity,
       async () => {
         indexBuilds += 1;
-        return measured.cache;
+        return { kind: 'cache', cache: measured.cache };
       },
       { exact: true },
     ),
   ]);
   assert.equal(indexBuilds, 1, 'concurrent index construction must single-flight');
-  assert(coalesced.every((cache) => cache === measured.cache));
+  assert(coalesced.every((result) => result.kind === 'cache' && result.cache === measured.cache));
   assert.equal(retentionPool.size, 1);
   assert.equal(retentionPool.encodedBytes, measured.cache.encodedBytes);
   retentionPool.clear();

@@ -524,6 +524,48 @@ void main() {
     });
   });
 
+  for (final restart in [false, true]) {
+    final action = restart ? 'reopening' : 'reconnecting';
+    featureTest('$action restores paging after a temporary tail-only replay', (
+      f,
+    ) async {
+      final (first, paging) = await openPaging(f, total: 200);
+      paging.socket.emit(
+        historyFrame(
+          [for (var index = 100; index < 200; index++) markedRow(index)],
+          reset: true,
+          cursor: 'r200',
+          hasEarlier: true,
+          truncated: const {'shown': 100, 'total': 200},
+          gap: const {
+            'code': 'HISTORY_PAGE_SOURCE_CHANGED',
+            'reason': 'source-changed',
+            'message': 'Only the newest messages could be read.',
+          },
+        ),
+      );
+      await first.settle();
+      await first.jumpToStart();
+      final notice = find.byKey(const Key('session-history-gap-text'));
+      expect(notice, findsOneWidget);
+      var app = first;
+      if (restart) {
+        await first.elapse(const Duration(seconds: 5));
+        await f.quit();
+        app = await f.restart();
+        await app.go('/sessions/codex/s1');
+      } else {
+        await reconnect(first, paging.broker, 's1');
+      }
+      expect(paging.attaches.last['ticket'], isNull);
+      await app.readBack(paging, 1);
+      await app.jumpToStart();
+      expect(paging.older.single.cursor, 'b100');
+      expect(app.topOf(0), isNotNull);
+      expect(notice, findsNothing);
+    });
+  }
+
   group('a reconnect that missed more rows than the broker will replay', () {
     for (final (name, newerHistory, hello) in [
       ('a revision-28 broker', true, null),

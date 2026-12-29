@@ -152,6 +152,7 @@ class SessionConnection {
   String? _olderCursor;
   bool _hasEarlier = false;
   HistoryGap? _lastHistoryGap;
+  bool _needsFreshHistory = false;
   HelloWireEvent? _hello;
   int _clientMessageCounter = 0;
 
@@ -686,12 +687,17 @@ class SessionConnection {
   // --- Internal ---
 
   Future<String> _streamUrl() async {
+    // A fallback tail can have a valid end cursor but no way to page back.
+    // A delta from that cursor cannot restore the missing boundary. Ask for
+    // a fresh bounded window on the next attach, keeping the cursor for
+    // refreshes on the current socket.
+    final ticket = _needsFreshHistory ? null : _cursor;
     final params = _resolver.streamAttachParameters(
       mode: _mode,
       reason: _reason,
       readOnly: _readOnly,
       ownerRevision: _ownerRevision,
-      ticket: _cursor,
+      ticket: ticket,
       initialHistory: _initialHistory,
       artifactMode: _artifactMode,
     );
@@ -722,7 +728,7 @@ class SessionConnection {
       reason: _reason,
       readOnly: _readOnly,
       ownerRevision: _ownerRevision,
-      ticket: _cursor,
+      ticket: ticket,
       initialHistory: _initialHistory,
       artifactMode: _artifactMode,
       wsAuthTicket: wsAuthTicket,
@@ -902,6 +908,9 @@ class SessionConnection {
         if (reset || event.olderCursor != null) {
           _olderCursor = event.olderCursor;
           _hasEarlier = event.hasEarlier && event.olderCursor != null;
+          _needsFreshHistory =
+              event.olderCursor == null &&
+              event.gap?.code == 'HISTORY_PAGE_SOURCE_CHANGED';
         }
         _lastHistoryGap = event.gap;
       case HistoryPageWireEvent(:final clientMessageId)

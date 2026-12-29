@@ -58,6 +58,52 @@ void main() {
       );
     });
 
+    featureTest('successive wheel ticks ask for history before the reader '
+        'reaches the last viewport', (f) async {
+      final (app, broker) = await openPaging(
+        f,
+        total: 3000,
+        row: shortPagingRow,
+        latency: const Duration(milliseconds: 250),
+      );
+      final viewport = app.position.viewportDimension;
+      await app.placeBelowStart(2.5);
+      for (var tick = 1; tick <= 7; tick++) {
+        await app.wheel(
+          -viewport / 10,
+          timeStamp: Duration(milliseconds: tick * 16),
+        );
+        await f.tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(app.distanceToStart, greaterThan(1.5 * viewport));
+      expect(broker.older, hasLength(1));
+      await app.frames();
+      expect(broker.older, hasLength(1));
+    });
+
+    featureTest('a delayed page that folds into the only line keeps loading '
+        'until there is room to scroll', (f) async {
+      final (app, broker) = await openPaging(
+        f,
+        total: 500,
+        latency: const Duration(milliseconds: 400),
+        row: (index) {
+          if (index < 300) return shortPagingRow(index);
+          final id = 'command-${index ~/ 2}';
+          return index.isEven ? toolCallRow(id) : toolResultRow(id);
+        },
+      );
+      expect(broker.older, isEmpty);
+      await app.wheel(-40);
+      expect(broker.older, hasLength(1));
+      await app.pumpFor(const Duration(seconds: 2));
+      expect(broker.older.map((request) => request.cursor), ['b400', 'b300']);
+      expect(
+        app.position.maxScrollExtent,
+        greaterThan(app.position.minScrollExtent),
+      );
+    });
+
     featureTest('a page is asked for once while it is on its way, and the '
         'wait the reader sat through is what is learned', (f) async {
       final (app, broker) = await openPaging(
