@@ -21,6 +21,7 @@ export function changeLanguage(value: string) {
 }
 const extra: Record<string, [string, string, string, string]> = {
   "Updating": ["正在更新", "更新中", "업데이트 중", "Actualizando"],
+  "Saving": ["正在保存", "保存中", "저장 중", "Guardando"],
   "Saved on this device": ["已保存在此设备上", "この端末に保存済み", "이 기기에 저장됨", "Guardado en este dispositivo"],
   "Ready": ["就绪", "準備完了", "준비됨", "Listo"],
   "Working for {time}": ["已运行 {time}", "{time} 実行中", "{time} 동안 실행 중", "En curso desde hace {time}"],

@@ -914,7 +914,8 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       await panes.nth(1).locator('.toolbar').getByText(right.title).waitFor();
       await other.locator('.composer button:enabled').and(other.getByTitle('Attach files')).waitFor();
       await other.locator('input[type=file]').setInputFiles({ name: 'plans.txt', mimeType: 'text/plain', buffer: Buffer.from('plans') });
-      await other.getByRole('button', { name: 'plans.txt' }).waitFor();
+      // The app closes next, and it keeps only what is stored.
+      await other.locator('.chips[aria-busy=false]').getByRole('button', { name: 'plans.txt' }).waitFor();
     });
     await desktop(broker, undefined, async (app, first) => {
       await eventually(() => app.windows().length === 2, { what: 'both workspace windows' });

@@ -419,6 +419,7 @@ button[title] svg.lucide-square {fill:currentColor;width:13px;height:13px}
 .context meter {width:36px}
 .chips {display:flex;flex-wrap:wrap;gap:6px;padding:2px 4px 6px}
 .chips button {background:var(--hover);max-width:100%;overflow:hidden}
+.chips[aria-busy=true] {opacity:.55;transition:opacity 0s .2s}
 .slash {display:grid;padding-bottom:6px;max-height:240px;overflow:auto}
 .slash button {width:100%}
 .playback {display:flex;padding:4px 16px}

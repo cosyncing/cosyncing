@@ -613,6 +613,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
   const [choosing, chooseDraft] = useState(() => copies.length > 0 && !load(recovery + ':seen', false));
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [restoring, restore] = useState(true);
+  const [saving, retain] = useState<PendingFile[]>();
   const upload = useRef<AbortController>(undefined);
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -730,7 +731,9 @@ export function Composer({ account, conversation, client, state, quoted, dictate
   }
   function replace(next: PendingFile[]) {
     setFiles(next);
-    void retainFiles(key, next).catch(e => fail(errorText(e)));
+    // A large file takes a while to store. Until then, closing the app loses it.
+    retain(next);
+    void retainFiles(key, next).catch(e => fail(errorText(e))).finally(() => retain(value => value === next ? undefined : value));
   }
   function attach(list: FileList | null) {
     if (restoring || busy) return;
@@ -777,7 +780,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       <button onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>{t('Use remote draft')}</button></div>}
     {error && <div role="alert">{error}<button title={t('Dismiss')} onClick={() => fail('')}><X/></button></div>}
     {progress && <small>{progress}<button onClick={() => upload.current?.abort(Error(t('Upload paused. Send to resume.')))}>{t('Pause upload')}</button></small>}
-    {!!files.length && <div className="chips">{files.map(({ file, uploadId }, i) => <button key={i} disabled={busy} onClick={() => {
+    {!!files.length && <div className="chips" aria-busy={!!saving} title={saving && t('Saving')}>{files.map(({ file, uploadId }, i) => <button key={i} disabled={busy} onClick={() => {
       replace(files.filter((_, n) => n !== i));
       if (uploadId) void client.request('discard', { ...conversation.ref, uploadId }).catch(e => fail(errorText(e)));
     }}><Paperclip/>{file.name}<X/></button>)}</div>}
