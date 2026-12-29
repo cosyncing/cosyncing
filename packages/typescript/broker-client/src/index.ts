@@ -17,20 +17,20 @@ export function newId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
 }
 export type Profile = { origin: string; peer?: boolean; token?: string; offer?: string };
-export type Attach = { mode?: 'observe' | 'live' | 'resume'; reason?: 'join-existing' | 'app-restore' | 'takeover' | 'create'; owner?: SessionOwnerRevision };
+export type Attach = { since?: string; historyOnly?: boolean; mode?: 'observe' | 'live' | 'resume'; reason?: 'join-existing' | 'app-restore' | 'takeover' | 'create'; owner?: SessionOwnerRevision };
 export type Frame =
   | { kind: 'hello'; compatibility: BrokerClientCompatibility }
   | { kind: 'session'; info: SessionInfo; authority?: SessionConnectionAuthority;
       joinExisting?: { ownerRevision: SessionOwnerRevision }; restoreDrive?: { reason: 'app-restore' } }
-  | { kind: 'history'; messages: AgentMessage[]; olderCursor?: string; endCursor?: string; reset?: boolean; attachTicket?: string;
-      gap?: { message: string }; newerHistory?: boolean; truncated?: { shown: number; total: number } }
+  | { kind: 'history'; messages: AgentMessage[]; olderCursor?: string; endCursor?: string; reset?: boolean; cursor?: string; attachTicket?: string;
+      gap?: { message: string }; hasEarlier?: boolean; newerHistory?: boolean; truncated?: { shown: number; total: number } }
   | { kind: 'history-page'; messages: AgentMessage[]; cursor?: string; hasMore: boolean; clientMessageId?: string; direction?: 'newer' }
   | { kind: 'message'; message: AgentMessage; seq: number }
   | { kind: 'commands'; commands: Array<{ name: string; description?: string; kind?: 'action' | 'prompt' }> }
   | { kind: 'options'; models: ModelOption[]; modes?: ModeOption[]; agents: { name: string }[] }
   | { kind: 'draft'; text: string; revision: number; updateId?: string }
   | { kind: 'ack'; clientMessageId?: string; pending?: boolean; draftCleared?: boolean; draftRevision?: number }
-  | { kind: 'nack' | 'error' | 'notice' | 'attach-conflict'; clientMessageId?: string; message: string }
+  | { kind: 'nack' | 'error' | 'notice' | 'attach-conflict'; clientMessageId?: string; code?: string; message: string }
   | { kind: 'ended' | 'disconnected'; reason?: string; occupied?: boolean };
 export type Outgoing = { kind: ClientMessageKind; clientMessageId?: string; [key: string]: unknown };
 export type BrowserFile = { path: string; data: string; encoding: string; mimeType: string; truncated: boolean };
@@ -465,6 +465,8 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
           contractSurfaceHash: BROKER_CONTRACT_SURFACE_HASH,
         };
         if (options.mode) params.mode = options.mode;
+        if (options.since) params.since = options.since;
+        if (options.historyOnly) params.readOnly = '1';
         if (options.reason) params.reason = options.reason;
         if (options.owner) {
           params.ownerEpoch = options.owner.epoch;

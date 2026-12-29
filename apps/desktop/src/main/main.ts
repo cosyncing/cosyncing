@@ -370,7 +370,7 @@ async function clearContent(id: string) {
 ipcMain.handle('content', (event, readingId: string, edit: ContentEdit) => {
   verify(event);
   const id = [...readingIds].find(([, key]) => key === readingId)?.[0];
-  if (!id) return {};
+  if (!id || typeof edit === 'object' && 'transcript' in edit && !validKey(edit.transcript)) return {};
   return content(home, id, edit, () => readingIds.get(id) === readingId && saved.has(id) && !sessionOnly.has(id));
 });
 ipcMain.handle('profiles', event => {
@@ -481,28 +481,55 @@ const targetKey = (id: string, key: string) => JSON.stringify([id, key]);
 const owners = new Map<string, { window: BrowserWindow; server: string; pane: string }>();
 ipcMain.handle('attach', (event, id: string, pane: string, key: string, ref: Ref, options: Attach) => {
   const win = verify(event);
-  if (!validPane(pane) || typeof key !== 'string' || !/^[a-f0-9-]{36}$/.test(key)) throw Error('Invalid attachment.');
+  const background = pane === 'history';
+  if (!background && !validPane(pane) || typeof key !== 'string' || !/^[a-f0-9-]{36}$/.test(key)) throw Error('Invalid attachment.');
   const target = targetKey(id, sessionKey(ref));
   const owner = owners.get(target);
-  if (owner?.window.webContents !== event.sender || owner.pane !== pane) throw Error('Stale tab.');
+  if (background) {
+    if (!readingIds.has(id) || owner && owner.window.webContents !== event.sender ||
+        [...streams.values()].some(entries => [...entries.values()].some(s => s.target === target)))
+      throw Error('History unavailable.');
+    options = { mode: 'observe', historyOnly: true, since: options.since };
+  } else {
+    if (owner?.window.webContents !== event.sender || owner.pane !== pane) throw Error('Stale tab.');
+    for (const [other, streamsByPane] of streams) {
+      const reader = streamsByPane.get('history');
+      if (reader?.target !== target) continue;
+      disconnect(other, 'history');
+      const sender = [...windows].find(w => w.webContents.id === other);
+      sender?.webContents.send('frame-' + reader.key, { kind: 'disconnected' });
+    }
+  }
   const entries = streams.get(win) ?? new Map<string, Connection>();
   streams.set(win, entries);
   disconnect(win, pane);
   for (const [other, stream] of entries) if (stream.target === target) disconnect(win, other);
-  if (entries.size >= 4) throw Error('Too many panes.');
+  if (!background && [...entries.keys()].filter(validPane).length >= 4) throw Error('Too many panes.');
   const socket = client(id).attach(ref, options, frame => {
-    if (entries.get(pane)?.key === key && !event.sender.isDestroyed()) event.sender.send('frame-' + key, frame);
+    if (entries.get(pane)?.key !== key || event.sender.isDestroyed()) return;
+    if (background && !['session', 'history', 'history-page', 'nack', 'error', 'ended', 'disconnected'].includes(frame.kind)) return;
+    // Backward pages have a count limit but no wire byte limit.
+    if (frame.kind === 'history-page') {
+      const text = JSON.stringify(frame);
+      if (text.length > 512 * 1024) {
+        for (let i = 0; i < text.length; i += 512 * 1024)
+          event.sender.send('frame-' + key, text.slice(i, i + 512 * 1024), i + 512 * 1024 >= text.length);
+        return;
+      }
+    }
+    event.sender.send('frame-' + key, frame);
   });
   entries.set(pane, { id, key, socket, target });
 });
 ipcMain.handle('send', (event, pane: string, key: string, message: Outgoing) => {
   const stream = streams.get(verify(event))?.get(pane);
-  if (!validPane(pane) || !stream || stream.key !== key) throw Error('Stale session.');
+  if (pane === 'history' ? message.kind !== 'history-page' : !validPane(pane)) throw Error('Invalid request.');
+  if (!stream || stream.key !== key) throw Error('Stale session.');
   stream.socket.send(message);
 });
 ipcMain.handle('close', (event, pane: string, key: string) => {
   const id = verify(event);
-  if (validPane(pane) && streams.get(id)?.get(pane)?.key === key) disconnect(id, pane);
+  if ((validPane(pane) || pane === 'history') && streams.get(id)?.get(pane)?.key === key) disconnect(id, pane);
 });
 
 ipcMain.handle('notify', (event, input: Alert, ticket: string) => {
@@ -729,16 +756,16 @@ ipcMain.handle('tabs', (event, server: string, tabs: [string, string][]) => {
   }
   for (const [pane, stream] of streams.get(event.sender.id) ?? []) {
     const owner = owners.get(stream.target);
-    if (stream.id === server && (owner?.window !== window || owner.pane !== pane)) disconnect(event.sender.id, pane);
+    if (pane !== 'history' && stream.id === server && (owner?.window !== window || owner.pane !== pane)) disconnect(event.sender.id, pane);
   }
   return occupied;
 });
-ipcMain.handle('focus-tab', (event, server: string, key: string, row?: string, text?: string, path?: string) => {
+ipcMain.handle('focus-tab', (event, server: string, key: string, row?: string, text?: string, path?: string, position?: number) => {
   const window = senderWindow(event);
   const owner = owners.get(targetKey(server, key));
   if (!owner || owner.window === window) return false;
   focusWindow(owner.window);
-  send(owner.window, { kind: 'focus', tab: { server, key, source: owner.pane }, row, text, path });
+  send(owner.window, { kind: 'focus', tab: { server, key, source: owner.pane }, row, text, path, position });
   return true;
 });
 

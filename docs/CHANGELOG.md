@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- On desktop and in the browser, remembered servers now save whole conversations
+  in the background so you can scroll back and search earlier messages.
+
 - Desktop and browser previews now show recent conversations and usage figures
   while they refresh. Clear saved content in Settings under Storage.
 

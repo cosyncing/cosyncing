@@ -64,8 +64,8 @@ if (process.isMainFrame) {
         return () => { ipcRenderer.removeListener('tab-event', listener); };
       },
       register: (server: string, tabs: [string, string][]) => invoke('tabs', server, tabs),
-      focus: (server: string, key: string, row?: string, text?: string, path?: string) =>
-        invoke('focus-tab', server, key, row, text, path),
+      focus: (server: string, key: string, row?: string, text?: string, path?: string, position?: number) =>
+        invoke('focus-tab', server, key, row, text, path, position),
       move: (tab: Tab, to: string) => invoke('move-tab', tab, to),
       confirm: (ticket: string, pane?: string) => invoke('confirm-tab', ticket, pane),
       drag: (tab: Tab, ticket: string) => { void invoke('drag-tab', tab, ticket); },
@@ -75,7 +75,16 @@ if (process.isMainFrame) {
     attach(id: string, pane: string, ref: Ref, options: Attach, receive: (frame: Frame) => void) {
       const key = crypto.randomUUID();
       const channel = 'frame-' + key;
-      const onFrame = (_event: unknown, frame: Frame) => receive(frame);
+      let parts = '';
+      const onFrame = (_event: unknown, frame: Frame | string, last?: boolean) => {
+        if (typeof frame !== 'string') return receive(frame);
+        parts += frame;
+        if (last) {
+          const page = JSON.parse(parts);
+          parts = '';
+          receive(page);
+        }
+      };
       ipcRenderer.on(channel, onFrame);
       void invoke('attach', id, pane, key, ref, options).catch(() => {
         receive({ kind: 'disconnected', reason: 'Connection unavailable.' });

@@ -40,10 +40,17 @@ function ServerStorage({ account, host, name, client }: { account: Account; host
   const cache = useAnswers(account);
   const [size, setSize] = useState<number | null>();
   useEffect(() => {
-    if (!account.readingId) return;
+    const { readingId } = account;
+    if (!readingId) return;
     saveNow(account);
-    void host.content(account.readingId, 'size').then(result => setSize(result.size), () => setSize(null));
-  }, []);
+    const channel = new BroadcastChannel('readings:' + readingId);
+    function update() {
+      void host.content(readingId!, 'size').then(result => setSize(result.size), () => setSize(null));
+    }
+    channel.onmessage = update;
+    update();
+    return () => channel.close();
+  }, [account.readingId]);
   const key = id + ':cleanup';
   const [inventory, measure] = useState(cache.get('storage') as StorageInventory | undefined);
   useEffect(() => { if (inventory) cache.set('storage', inventory); }, [inventory]);

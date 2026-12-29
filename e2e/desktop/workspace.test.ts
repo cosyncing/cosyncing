@@ -875,7 +875,7 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
   const alternate = await relay(broker.port).catch(async error => { await broker.stop(); throw error; });
   try {
     const api = broker.client();
-    const left = await PiBridgeSession.open(api, broker.paths.root, 'index', { title: 'Review the index' });
+    const left = await reviewQueue(broker);
     const right = await PiBridgeSession.open(api, broker.paths.root, 'queries', { title: 'Compare the queries' });
     const notes = await PiBridgeSession.open(api, broker.paths.root, 'notes', { title: 'Write the summary' });
     await api.sessions({ refresh: true, window: '7d' });
@@ -887,6 +887,9 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       const panes = page.locator('.pane');
       // A pane this narrow shows the status without its words.
       await panes.first().locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
+      // Leave the conversation at the end while earlier messages arrive.
+      await panes.first().getByText('Start of session').waitFor({ state: 'attached' });
+      await panes.first().getByText('Inspect the queue', { exact: true }).waitFor();
       // Drop it on the right edge, as with a tab.
       const edge = (await panes.first().boundingBox())!;
       await roster.getByText(right.title).dragTo(panes.first(), { targetPosition: { x: edge.width - 40, y: edge.height / 2 } });
@@ -924,6 +927,14 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       const [main, other] = await first.locator('.toolbar').getByText(notes.title).count() ? [second, first] : [first, second];
       await main.locator('.toolbar').getByText(left.title).waitFor();
       await main.locator('.toolbar').getByText(right.title).waitFor();
+      await palette(main, 'Search conversations');
+      await main.getByLabel('Search messages').fill('Review item 40 in');
+      await main.getByRole('dialog').locator('mark').click();
+      await main.locator('.target').getByText(/^Review item 40 /).waitFor();
+      await main.keyboard.press('Control+Home');
+      await main.locator('.pane.focus .transcript').getByText(/^Review item 0 /).waitFor();
+      await main.keyboard.press('Control+End');
+      await main.locator('.pane.focus .transcript').getByText('Inspect the queue', { exact: true }).waitFor();
       await other.getByRole('button', { name: 'plans.txt' }).waitFor();
       expect(await message(other).inputValue()).toBe(summary);
       const emptied = other.waitForEvent('close');

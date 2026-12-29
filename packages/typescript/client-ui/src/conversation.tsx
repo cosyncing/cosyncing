@@ -2,7 +2,7 @@ import { t, tr } from './i18n';
 import { clock, compactCount } from './counts';
 import { ToolAction, ToolGroup, toolRows, type DisplayRow } from './tool-activity';
 import { StructuredValue, Workspace } from './tool-output';
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
 import { CONTEXT_INJECTION_EVENT, PEER_MESSAGE_EVENT, STEERING_MESSAGE_EVENT, type AgentMessage, type ContextInjectionPayload,
@@ -11,6 +11,7 @@ import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { measureInput, RichText, type Attachment } from './panels';
 import { Dictation, readText, stopReading } from './voice';
+import { useHistoryWindow, type PaperRow } from './history-window';
 import { Busy, Dialog, load, save } from './common';
 import { restoreFiles, retainFiles, attachFiles, stageFiles, type PendingFile } from './uploads';
 
@@ -224,7 +225,8 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
   });
   return toolRows(visible, mode === 'full', target);
 }
-function* messageKeys(row: DisplayRow) {
+function* messageKeys(row: PaperRow) {
+  if ('from' in row) return;
   yield row.key;
   if (row.action?.resultKey) yield row.action.resultKey;
   for (const step of row.steps ?? []) {
@@ -234,10 +236,10 @@ function* messageKeys(row: DisplayRow) {
 }
 // Keep a message and its distance above the viewport. Its display row can
 // change when a call, its result and the rest of the group arrive separately.
-type Place = { key: string; top: number; block?: number; offset?: number; previewY?: number };
+type Place = { key: string; top: number; position?: number; block?: number; offset?: number; previewY?: number };
 const places = new WeakMap<Conversation, Place>();
 export function Transcript({ state, updating, conversation, client, jump, openFile, quote, mode }: {
-  updating: boolean; client: Client; state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment, line?: number) => void;
+  updating: boolean; client: Client; state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string; position?: number }; openFile: (path: string, file?: Attachment, line?: number) => void;
   quote: (text: string) => void; mode: Mode;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -248,7 +250,13 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   const lastTop = useRef(0);
   const nearby = useRef<Place[]>([]);
   const [space, reserve] = useState(0);
-  const rows = useMemo(() => displayRows(state.rows, mode, jump?.key), [state.rows, mode, jump?.key]);
+  const held = useRef(false);
+  const [frozen, freeze] = useState<number>();
+  const display = useCallback((rows: Row[]) => displayRows(rows, mode, jump?.key), [mode, jump?.key]);
+  const lastJump = useRef<{ key: string }>(undefined);
+  const place = places.get(conversation);
+  const { rows, near, positions: savedPositions } = useHistoryWindow(conversation, state.disk, state.rows,
+    display, frozen !== undefined, jump && jump !== lastJump.current ? jump.position : place?.position);
   const positions = useMemo(() => {
     const indices = new Map<string, number>();
     rows.forEach((row, i) => {
@@ -258,13 +266,14 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   }, [rows]);
   // The browser measures a drag of the scroll bar from where it began. Moving
   // the view or resizing the page meanwhile keeps it from reaching the top.
-  const held = useRef(false);
-  const [frozen, freeze] = useState<number>();
   const tail = useRef(false);
   if (frozen === undefined) tail.current = away || !!state.interrupted || !!state.newer;
   const list = useVirtualizer({
     initialRect: { width: window.innerWidth, height: window.innerHeight },
-    count: rows.length, getScrollElement: () => container.current, estimateSize: i => rows[i]?.steps ? 36 : 96,
+    count: rows.length, getScrollElement: () => container.current, estimateSize: i => {
+      const row = rows[i]!;
+      return 'from' in row ? row.count * 96 : row.steps ? 36 : 96;
+    },
     getItemKey: i => rows[i]!.key, overscan: 5, paddingStart: 36, paddingEnd: 14 + space,
     anchorTo: 'end', scrollEndThreshold: follow.current ? 1 : -1,
     scrollToFn(offset, options, view) {
@@ -287,7 +296,6 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   opener.current = openFile;
   const workspace = useMemo(() => ({ client, target: conversation.ref,
     open: (path: string, line?: number) => opener.current(path, undefined, line) }), [client, conversation]);
-  const lastJump = useRef<{ key: string }>(undefined);
 
   function remember(el: HTMLElement, keep = false) {
     lastTop.current = el.scrollTop;
@@ -295,12 +303,14 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     if (follow.current) { places.delete(conversation); return; }
     const first = list.getVirtualItemForOffset(el.scrollTop);
     if (!first) return;
+    near(first.index, el.scrollTop - first.start);
     const last = list.getVirtualItemForOffset(el.scrollTop + el.clientHeight)!;
     for (let i = Math.max(0, first.index - 1); i <= Math.min(rows.length - 1, last.index + 1); i++) {
       for (const key of messageKeys(rows[i]!)) conversation.reading.add(key);
     }
     if (keep) return;
     const row = rows[first.index]!;
+    if ('from' in row) { places.delete(conversation); return; }
     let key = row.key;
     let top = el.scrollTop - first.start;
     if (row.steps && top > 0) {
@@ -319,7 +329,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     const block = reply ? [...reply.children].findLastIndex(child => (child as HTMLElement).offsetTop <= top) : undefined;
     const offset = block !== undefined ? (reply?.children[block] as HTMLElement | undefined)?.offsetTop : undefined;
     const previewY = updating ? el.getBoundingClientRect().top : undefined;
-    places.set(conversation, { key, top, block, offset, previewY });
+    places.set(conversation, { key, top, block, offset, previewY, position: savedPositions.get(row.key) });
     // The first visible row may be an unkeyed notice or a tool group that
     // changes shape. Anchor to another visible message in that case.
     if (updating) nearby.current = list.getVirtualItems().filter(r => r.index > first.index && r.index <= last.index)
@@ -374,9 +384,10 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   }
   useLayoutEffect(() => {
     const el = container.current!;
+    if (held.current) return;
     if (jump && lastJump.current !== jump) {
       let i = positions.get(jump.key) ?? -1;
-      if (i < 0 && jump.text) i = rows.findIndex(r => words(r.message) === jump.text);
+      if (i < 0 && jump.text) i = rows.findIndex(r => !('from' in r) && words(r.message) === jump.text);
       if (i !== -1) {
         lastJump.current = jump;
         stop();
@@ -395,11 +406,13 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
       }
     }
     let place = places.get(conversation);
+    if (place?.position !== undefined && state.disk && !positions.has(place.key) &&
+        place.position >= state.disk.start && place.position < state.disk.stop && !savedPositions.has(place.key)) return;
     if (!updating && place?.previewY !== undefined && !positions.has(place.key)) {
       place = nearby.current.find(item => positions.has(item.key));
       if (place) places.set(conversation, place);
     }
-    if (direction.current === 'start') el.scrollTop = 0;
+    if (direction.current === 'start' || !follow.current && lastTop.current === 0 && !place) el.scrollTop = 0;
     else if (!follow.current && place) {
       const index = positions.get(place.key);
       if (index !== undefined) {
@@ -418,7 +431,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
       }
     }
     remember(el);
-  }, [rows, jump, updating]);
+  }, [rows, jump, updating, frozen]);
   useLayoutEffect(() => {
     const el = container.current!;
     if (follow.current && rows.length) el.scrollTop = el.scrollHeight;
@@ -477,7 +490,8 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
       follow.current = !state.newer && !state.interrupted && el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
       setAway(!follow.current);
       remember(el);
-      loadMore();
+      if (el.scrollTop === 0 && state.disk && !state.older) move('start');
+      else loadMore();
     }
     function interrupt(e: Event) {
       const pane = container.current?.closest('.pane');
@@ -534,9 +548,11 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
           <p>{tr('sessionDetailBootstrapTimeoutBody')}</p><button className="outline" onClick={() => conversation.open()}>{t('Retry')}</button></div> :
         <Busy shape="chat-lines"/>)}
       <Workspace.Provider value={workspace}><div className="paper" style={{ height: rows.length ? frozen ?? total : 0 }}>
-        {!!rows.length && !updating && !state.older && !state.gap && <small className="start">{t('Start of session')}</small>}
+        {!!rows.length && (!updating || !!state.disk) && !state.older && !state.gap && !('from' in rows[0]!) && <small className="start">{t('Start of session')}</small>}
         {list.getVirtualItems().map(item => {
-          const { message: m, key, action, steps, files } = rows[item.index]!;
+          const row = rows[item.index]!;
+          if ('from' in row) return null;
+          const { message: m, key, action, steps, files } = row;
           return <div key={key} data-index={item.index} ref={list.measureElement}
             className={'row' + (jump?.key === key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>
             {steps ? <ToolGroup steps={steps}/> : action ? <ToolAction key={jump?.key === key ? 'selected' : 'tool'}

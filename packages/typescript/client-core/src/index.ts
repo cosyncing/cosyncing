@@ -1,3 +1,5 @@
+import { Archive, type DiskRange } from './archive';
+export * from './archive';
 import type { ContentEdit, ContentResult } from './content';
 import type { AgentMessage, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Client, Frame, Outgoing, Profile, Ref, Stream } from '@cosyncing/broker-client';
@@ -5,6 +7,7 @@ import { newId } from '@cosyncing/broker-client';
 import { applyLive, compactTimeout, emptyLive, endTurn, isLiveMessage, type LiveState } from './live';
 
 export * from './content';
+export * from './transcripts';
 export * from './live';
 export * from './roster';
 
@@ -29,7 +32,7 @@ export type Appearance = { theme: string; language: string; scale: number; compa
 export type Tab = { server: string; key: string; source: string; title?: string };
 export type Drop = { pane: string; edge?: 'left' | 'right' | 'top' | 'bottom'; before?: string };
 export type WindowEvent =
-  | { kind: 'focus'; tab: Tab; row?: string; text?: string; path?: string }
+  | { kind: 'focus'; tab: Tab; row?: string; text?: string; path?: string; position?: number }
   | { kind: 'offer'; tab: Tab; ticket: string; drop?: Drop }
   | { kind: 'remove' | 'failed'; tab: Tab };
 export interface Host {
@@ -40,7 +43,7 @@ export interface Host {
     overlay(dark: boolean): void;
     listen(receive: (event: WindowEvent) => void): () => void;
     register(server: string, tabs: [string, string][]): Promise<string[]>;
-    focus(server: string, key: string, row?: string, text?: string, path?: string): Promise<boolean>;
+    focus(server: string, key: string, row?: string, text?: string, path?: string, position?: number): Promise<boolean>;
     move(tab: Tab, to: 'main' | 'new'): Promise<void>;
     confirm(ticket: string, pane?: string): Promise<boolean>;
     drag(tab: Tab, ticket: string): void;
@@ -74,7 +77,7 @@ export { newId };
 export type Row = { key: string; message: AgentMessage; bytes: number };
 type HistoryPage = { rows: Row[]; older?: string; newer?: string; end?: string };
 export type Snapshot = {
-  live: LiveState;
+  live: LiveState; disk?: DiskRange;
   rows: Row[]; older?: string; newer?: string; paging?: string; pageError?: 'older' | 'newer';
   total?: number; historyMs?: number; findPage?: HistoryPage;
   session?: Extract<Frame, { kind: 'session' }>; compatible: boolean;
@@ -135,6 +138,9 @@ export class Conversation {
   private value: Snapshot = { status: 'Connecting', rows: [], live: emptyLive, loaded: false, compatible: false, commands: [], reconnects: 0 };
   private paint?: number;
   private canPageForward = false;
+  private resume?: { since: string; rows: Row[]; end: string };
+  private preparing?: Promise<void>;
+  private fill?: { id: string; cursor: string; done(ok?: boolean): void };
   private requested?: { cursor: string; newer: boolean; find: boolean };
   // Each cursor separates rows [0, index) from the next page or the live tail.
   private boundaries: { index: number; cursor: string }[] = [];
@@ -150,7 +156,29 @@ export class Conversation {
   // `kept` can outlive this reader, so a reload does not lose a running compaction.
   constructor(private client: Client, readonly ref: Ref, private kept: { load(): Compact; save(value: Compact): void } = {
     load: () => this.remembered, save: value => { this.remembered = value; },
-  }) {}
+  }, readonly archive?: Archive) {}
+  clearSaved() {
+    this.archive?.clear();
+    this.resume = undefined;
+    this.fill?.done(true);
+    this.publish({ disk: undefined, gap: this.value.gap || !!this.value.disk && this.value.disk.start < this.value.disk.stop });
+  }
+  prepare() {
+    if (!this.archive) return Promise.resolve();
+    if (!this.preparing) this.preparing = this.archive.open().then(({ index, rows, live }) => {
+      if (!index) {
+        if (this.value.disk) this.publish({ disk: undefined, gap: true });
+        return;
+      }
+      if (index.since && index.end) this.resume = { since: index.since, end: index.end, rows };
+      if (this.archive?.background) { this.publish({ older: index.older }); return; }
+      const preview = new Map(rows.map(r => [r.key, r]));
+      for (const item of live ?? []) preview.set(item.key, item);
+      this.publish({ rows: [...preview.values()], disk: this.archive?.range, older: index.older, gap: index.gap,
+        interrupted: false, newer: undefined, pageError: undefined });
+    }).catch(() => {});
+    return this.preparing;
+  }
   snapshot = () => this.value;
   get attachment() { return this.generation; }
   subscribe = (listener: () => void) => {
@@ -180,6 +208,7 @@ export class Conversation {
     }
     this.replies.forEach(r => r.fail(Error('Delivery uncertain. Check the conversation before retrying.')));
     this.replies.clear();
+    this.fill?.done();
     clearTimeout(this.pageTimer);
     clearTimeout(this.historyTimer);
   }
@@ -192,8 +221,13 @@ export class Conversation {
     if (this.paint !== undefined) cancelAnimationFrame(this.paint);
     this.paint = undefined;
     // A pooled reader can be painted again before the next attach effect.
-    if (leaving) this.value = { ...this.value, session: undefined, compatible: false, historyMs: undefined, attached: false,
-      status: 'Connecting', occupied: false, feedback: undefined, findPage: undefined };
+    if (leaving) {
+      this.archive?.flush();
+      this.preparing = undefined;
+      this.resume = undefined;
+      this.value = { ...this.value, session: undefined, compatible: false, historyMs: undefined, attached: false,
+        status: 'Connecting', occupied: false, feedback: undefined, findPage: undefined };
+    }
   }
   open(options?: Attach, client = this.client) {
     this.client = client;
@@ -212,6 +246,11 @@ export class Conversation {
     this.open({ mode: 'resume', reason: 'app-restore' });
   }
   private connect(options: Attach = this.observe ? { mode: 'observe' } : {}) {
+    const boundary = this.boundaries.at(-1);
+    if (!this.resuming && !this.tailMissing && this.value.historyMs !== undefined &&
+        this.value.disk && this.refreshCursor && boundary) {
+      this.resume = { since: this.refreshCursor, end: boundary.cursor, rows: this.value.rows.slice(0, boundary.index) };
+    }
     this.close(false);
     this.openedAt = performance.now();
     this.refused = false;
@@ -221,7 +260,7 @@ export class Conversation {
     this.publish({ status: 'Connecting', compatible: false, session: undefined, refusal: undefined, slow: false,
       paging: undefined, findPage: undefined, commands: [], ...(this.attempt ? {} : { feedback: undefined }) });
     this.historyTimer = setTimeout(() => this.publish({ slow: true }), 20000);
-    this.socket = this.client.attach(this.ref, options, event => {
+    this.socket = this.client.attach(this.ref, this.resume ? { ...options, since: this.resume.since } : options, event => {
       if (this.generation === generation) this.receive(event);
     });
   }
@@ -241,9 +280,9 @@ export class Conversation {
     let rows = previous.rows.slice();
     let cuts = this.boundaries.slice();
     if (mode === 'reset') {
-      const keep = this.resuming && cursor && !this.tailMissing ? this.retained(incoming) : 0;
+      const keep = !this.archive && this.resuming && cursor && !this.tailMissing ? this.retained(incoming) : 0;
       // A returning tab may be several windows away from the latest frame.
-      if (this.resuming && cursor && !keep && rows.length && this.reading.size &&
+      if (!this.archive && this.resuming && cursor && !keep && rows.length && this.reading.size &&
           !incoming.some(item => this.reading.has(item.key))) {
         this.tailMissing = true;
         newer = this.canPageForward ? newer ?? cuts.find(c => c.index === rows.length)?.cursor : undefined;
@@ -319,7 +358,9 @@ export class Conversation {
       } else {
         rows = rows.slice(cut.index);
         cuts = cuts.slice(1).map(c => ({ ...c, index: c.index - cut.index }));
-        older = cut.cursor;
+        const releasedToDisk = this.archive?.release(cut.cursor);
+        if (releasedToDisk) this.publish({ disk: releasedToDisk });
+        else older = cut.cursor;
       }
     }
     this.tailMissing = missing;
@@ -412,12 +453,13 @@ export class Conversation {
           if (!prefix.length || !prefix.every((item, i) => item.key === live[i]?.key ||
               JSON.stringify(item.message) === JSON.stringify(live[i]?.message))) break;
           this.boundaries.push({ index: start + prefix.length, cursor: event.endCursor });
-          if ('cursor' in event && typeof event.cursor === 'string') this.refreshCursor = event.cursor;
+          void this.archive?.history(event, prefix, this.value.session?.info.title);
+          this.refreshCursor = event.cursor;
           break;
         }
         this.refreshing = undefined;
         this.canPageForward = !!event.newerHistory && !!event.endCursor;
-        this.refreshCursor = this.canPageForward ? event.attachTicket : undefined;
+        this.refreshCursor = this.canPageForward ? event.cursor ?? event.attachTicket : undefined;
         if (this.value.historyMs === undefined) this.publish({ historyMs: Math.round(performance.now() - this.openedAt) });
         clearTimeout(this.historyTimer);
         clearTimeout(this.pageTimer);
@@ -425,15 +467,34 @@ export class Conversation {
         const working = this.resuming && this.value.session?.info.status === 'working';
         const compact = this.kept.load();
         this.kept.save(undefined);
-        const base = event.reset === false ? this.value.live : emptyLive;
+        const base = event.reset === false && !this.resuming ? this.value.live : emptyLive;
         let live = event.messages.reduce((s, m) => applyLive(s, m, working ? this.ref.tool : undefined), base);
-        this.project(event.messages, event.reset === false ? 'append' : 'reset', event.olderCursor, event.endCursor);
+        this.fill?.done(true);
+        const resume = this.resume;
+        this.resume = undefined;
+        const unavailable = event.reset === false && !!event.gap && !event.endCursor;
+        if (event.reset === false && resume && !unavailable) {
+          this.boundaries = [{ index: resume.rows.length, cursor: resume.end }];
+          this.tailMissing = false;
+          this.publish({ rows: resume.rows, interrupted: false, newer: undefined });
+        }
+        if (this.archive && event.reset !== false) this.publish({ disk: undefined });
+        if (!unavailable) this.project(event.messages, event.reset === false ? 'append' : 'reset', event.olderCursor, event.endCursor);
+        if (this.archive && !unavailable) {
+          const rows = event.reset === false ? this.value.rows.slice(resume?.rows.length ?? 0) : this.value.rows;
+          const generation = this.generation;
+          void this.archive.history(event, rows, this.value.session?.info.title).then(() => {
+            if (generation === this.generation) this.publish({ disk: this.archive?.range });
+          });
+        }
         // Some commands have no transcript echo. Keep their clock only until the last prompt changes.
         if (working && compact?.prompt && !event.gap && !this.tailMissing && compact.prompt === lastPrompt(this.value.rows) &&
             Date.now() - compact.startedAt < compactTimeout) live = { ...live, compact };
         this.resuming = false;
         this.publish({ paging: undefined, pageError: undefined, findPage: undefined,
-          gap: !!event.gap || !!event.truncated && !event.olderCursor, ...(event.gap && { interrupted: true }),
+          gap: event.reset === false ? unavailable || this.value.gap :
+            !!(event.truncated || event.hasEarlier) && !event.olderCursor || !!event.gap && !event.endCursor,
+          ...(event.gap && !event.endCursor && { interrupted: true, older: undefined }),
           total: event.truncated?.total, loaded: true, slow: false, ...(event.reset !== false && { outbox: undefined }) });
         if (event.reset !== false) this.publish({ run: undefined, lastCompletedAt: undefined, usage: undefined,
           context: undefined, runtime: undefined, sessionUsage: undefined });
@@ -442,6 +503,22 @@ export class Conversation {
         break;
       }
       case 'history-page': {
+        const fill = this.fill;
+        if (fill && fill.id === event.clientMessageId) {
+          const older = event.hasMore ? event.cursor : undefined;
+          if (event.direction || event.hasMore && (!older || older === fill.cursor)) { fill.done(); break; }
+          const rows = event.messages.filter(m => !isRecord(m)).map(row);
+          void this.archive!.before(rows, older).then(disk => {
+            if (this.fill !== fill) return;
+            if (disk) this.publish({ disk, older, pageError: undefined });
+            else {
+              this.publish({ disk: undefined });
+              this.project(event.messages, 'older', older);
+            }
+            fill.done(true);
+          });
+          break;
+        }
         if (!this.value.paging || this.value.paging !== event.clientMessageId) break;
         clearTimeout(this.pageTimer);
         const newer = event.direction === 'newer';
@@ -475,6 +552,8 @@ export class Conversation {
           break;
         }
         this.project([event.message], 'append');
+        if (!this.tailMissing && this.archive)
+          this.archive.live(this.value.rows.slice(this.boundaries.at(-1)?.index ?? 0));
         break;
       case 'options': this.publish({ options: event }); break;
       case 'commands': this.publish({ commands: event.commands }); break;
@@ -496,6 +575,15 @@ export class Conversation {
         if (!this.value.loaded || this.value.status !== 'Online') this.publish({ refusal: event.message });
         break;
       case 'nack': case 'error': {
+        if (this.fill && event.clientMessageId === this.fill.id) {
+          if (event.code === 'HISTORY_CURSOR_DIVERGED' || event.code === 'HISTORY_CURSOR_GONE') {
+            this.fill.done(true);
+            // Only a new authoritative frame can replace a rewritten log.
+            this.refreshCursor = undefined;
+            this.connect(this.archive?.background ? { mode: 'observe', historyOnly: true } : undefined);
+          } else this.fill.done();
+          break;
+        }
         if (event.clientMessageId && event.clientMessageId === this.refreshing) {
           this.refreshing = this.refreshCursor = undefined;
           break;
@@ -530,7 +618,7 @@ export class Conversation {
         // whose server cannot be reached yet.
         this.publish({ status: this.refused && !this.value.attached ? 'Failed' : 'Offline', compatible: false, session: undefined,
           feedback: this.value.feedback ?? event.reason, occupied: event.occupied });
-        if (event.occupied || this.value.status === 'Failed') break;
+        if (this.archive?.background || event.occupied || this.value.status === 'Failed') break;
         this.retry = setTimeout(() => {
           this.publish({ reconnects: this.value.reconnects + 1 });
           this.connect();
@@ -555,10 +643,47 @@ export class Conversation {
     }
     this.publish({ findPage: undefined });
   }
+  private queued?: Promise<void>;
+  fillOlder(background = true) {
+    if (this.queued) {
+      if (!background && this.fill) this.publish({ paging: this.fill.id });
+      return this.queued;
+    }
+    const cursor = this.value.older;
+    if (!this.archive || !this.value.disk || !cursor || this.value.paging || this.resuming) return;
+    const generation = this.generation;
+    const id = newId();
+    if (!background) this.publish({ paging: id, pageError: undefined });
+    const request = async () => {
+      if (this.generation !== generation || this.value.older !== cursor || !this.socket) return;
+      await new Promise<void>(resolve => {
+        const done = (ok = false) => {
+          clearTimeout(this.pageTimer);
+          this.fill = undefined;
+          if (!ok && this.generation === generation) this.publish({ pageError: 'older' });
+          if (this.value.paging === id) this.publish({ paging: undefined });
+          resolve();
+        };
+        this.fill = { id, cursor, done };
+        this.pageTimer = setTimeout(done, 30000);
+        try { this.socket!.send({ kind: 'history-page', cursor, limit: 100, clientMessageId: id }); }
+        catch { done(); }
+      });
+    };
+    const locks = globalThis.navigator?.locks;
+    const name = 'history:' + this.archive.server;
+    this.queued = (!locks ? request() : background ?
+      locks.request(name, { ifAvailable: true }, lock => lock ? request() : undefined) :
+      locks.request(name, request)).then(() => {})
+      .finally(() => { this.queued = undefined; });
+    return this.queued;
+  }
   page(newer = false, find = false) {
+    if (this.value.status !== 'Online' || this.value.historyMs === undefined || this.resuming) return;
+    if (!newer && this.value.disk) { void this.fillOlder(false); return; }
     const source = find && this.value.findPage ? this.value.findPage : this.value;
     const cursor = newer ? source.newer : source.older;
-    if (!cursor || this.value.paging || this.value.status !== 'Online') return;
+    if (!cursor || this.value.paging) return;
     const id = newId();
     this.requested = { cursor, newer, find };
     try {
@@ -572,7 +697,7 @@ export class Conversation {
   }
   send(event: Outgoing) {
     const { session, compatible, status } = this.value;
-    if (!this.socket || status !== 'Online' || !compatible || !session?.authority?.canMutate ||
+    if (!this.socket || this.resuming || this.value.historyMs === undefined || status !== 'Online' || !compatible || !session?.authority?.canMutate ||
         (event.kind === 'prompt' && session.authority.prompt !== 'full')) throw Error('Read-only session.');
     this.socket.send(event);
     if (event.kind === 'handoff') this.observe = true;

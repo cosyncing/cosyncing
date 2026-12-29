@@ -213,6 +213,10 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByRole('dialog').getByText('Original planning request', { exact: true }).click();
         await page.locator('.transcript').getByText('Original planning request', { exact: true }).waitFor();
         await command('Search conversations');
+        await page.getByLabel('Search messages').fill('Follow-up 17');
+        await page.getByRole('dialog').locator('mark').filter({ hasText: 'Follow-up 17' }).first().click();
+        await page.locator('.target').getByText('Follow-up 17', { exact: true }).waitFor();
+        await command('Search conversations');
         await page.getByLabel('Search messages').fill('ready to review');
         await page.getByLabel('Search messages').press('Enter');
         await page.getByText('Ready to review', { exact: true }).waitFor();
@@ -276,7 +280,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         await command('Search conversations');
         await page.getByText('Clear local search history').click();
         await command('Search conversations');
-        await page.getByText(/0 recently opened sessions/).waitFor();
+        await page.getByText(/0 sessions on this server/).waitFor();
         await page.keyboard.press('Escape');
         await page.keyboard.press('Control+5');
         await page.getByText('report.html', { exact: true }).waitFor();

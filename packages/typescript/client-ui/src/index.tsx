@@ -6,7 +6,8 @@ import { ArrowLeft, Bell, CalendarClock, Command, Columns2, Rows2, Files as File
   PanelLeft, PanelsTopLeft, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Roster } from '@cosyncing/broker-client';
-import { type Account, type ContentResult, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, savedTail, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
+import { type Account, type ContentResult, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
+import { useHistory } from './history';
 import { identities, saveLater } from './saved';
 import { windowOf } from './usage';
 import { Dialog, Busy, Server, forgetAnswers, Splitter, localPath, load, save, useSaved, forgetSettings } from './common';
@@ -34,8 +35,8 @@ type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Tra
   'Keyboard shortcuts' | 'All servers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Menu = { key: string; pane: string; x: number; y: number; roster?: boolean };
-type Request = { key: string; jump?: { key: string; text?: string }; options?: Attach; preview?: Row[] | null };
-type Destination = { account: Account; key: string; row?: string; text?: string; path?: string; title?: string };
+type Request = { key: string; jump?: { key: string; text?: string; position?: number }; options?: Attach };
+type Destination = { account: Account; key: string; row?: string; position?: number; text?: string; path?: string; title?: string };
 type Target = Destination | { account: Account; page: Page; category?: Category };
 function deviceId(id: string) {
   const key = id + ':client';
@@ -66,6 +67,16 @@ class Guard extends Component<{ children: ReactNode }, { error?: unknown }> {
 }
 export function mount(host: Host) {
   document.documentElement.dataset.platform = host.windows?.platform ?? '';
+  const content = host.content;
+  host.content = async (id, edit) => {
+    const result = await content(id, edit);
+    if (edit === 'clear' || typeof edit === 'object' && ('write' in edit || 'key' in edit || 'remove' in edit)) {
+      const channel = new BroadcastChannel('readings:' + id);
+      channel.postMessage(edit === 'clear' ? 'clear' : 'changed');
+      channel.close();
+    }
+    return result;
+  };
   createRoot(document.getElementById('root')!).render(<App host={host}/>);
 }
 function App({ host }: { host: Host }) {
@@ -291,7 +302,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       const [tool, session] = key ? JSON.parse(key) : ['', ''];
       const compact = id + ':compact:' + key;
       found = new Conversation(client, { tool, id: session },
-        { load: () => load(compact, undefined), save: value => save(compact, value) });
+        { load: () => load(compact, undefined), save: value => save(compact, value) },
+        key && account.readingId ? new Archive(host, account.readingId, key) : undefined);
     }
     pool.delete(key);
     pool.set(key, found);
@@ -303,6 +315,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   }
   // Commands sample the focused reader. Only its pane subscribes to frames.
   const conversation = reader(active);
+  useHistory(host, account, pool, panes, sessions, authorized && reachable !== false);
   const state = conversation.snapshot();
   const session = state.session?.info ?? activeSession;
   const actionsAllowed = state.historyMs !== undefined && state.compatible && state.session?.authority?.canMutate;
@@ -550,7 +563,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   } = {}) {
     const existing = panes.find(p => p.tabs.includes(key));
     title ??= byKey.get(key)?.title ?? allByKey.get(key)?.title;
-    function here(preview?: Row[] | null) {
+    function here() {
       if (closing.current) return;
       const current = latest.current;
       const panes = leaves(current.tree);
@@ -563,17 +576,15 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         next = patch(next, next.focus, values.file && !values.file.startsWith('\0')
           ? { ...values, ...showFile(target, { path: values.file }) } : values);
       }
-      showRequest(current => ({ ...current, [next.focus]: { key, options, jump, preview } }));
+      showRequest(current => ({ ...current, [next.focus]: { key, options, jump } }));
       showLayout(next);
     }
     if (!windows || existing || options) here();
     else void Promise.all([
-      windows.focus(id, key, jump?.key, jump?.text, values?.file),
-      account.readingId && !pool.get(key)?.snapshot().loaded
-        ? host.content(account.readingId, { read: key }).then(({ rows }) => rows ?? null, () => null)
-        : undefined,
-    ]).then(([elsewhere, rows]) => {
-      if (!elsewhere) here(rows);
+      windows.focus(id, key, jump?.key, jump?.text, values?.file, jump?.position),
+      reader(key).prepare(),
+    ]).then(([elsewhere]) => {
+      if (!elsewhere) here();
       else modal(undefined);
     }, e => fail(errorText(e)));
   }
@@ -655,7 +666,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     }
     const from = accounts.find(a => a.id === server) ?? (await host.list()).find(a => a.id === server);
     if (event.kind === 'focus') {
-      if (from) go({ account: from, key, row: event.row, text: event.text, path: event.path });
+      if (from) go({ account: from, key, row: event.row, text: event.text, position: event.position, path: event.path });
       return;
     }
     if (event.kind !== 'offer') return;
@@ -803,12 +814,12 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   function go(to: Destination) {
     if (to.account.id !== id) {
       if (!windows) choose(to.account, to);
-      else void windows.focus(to.account.id, to.key, to.row, to.text, to.path).then(elsewhere => {
+      else void windows.focus(to.account.id, to.key, to.row, to.text, to.path, to.position).then(elsewhere => {
         if (!elsewhere && !closing.current) choose(to.account, to);
       }, e => fail(errorText(e)));
       return;
     }
-    open(to.key, { title: to.title, jump: to.row ? { key: to.row, text: to.text } : undefined,
+    open(to.key, { title: to.title, jump: to.row ? { key: to.row, text: to.text, position: to.position } : undefined,
       values: to.path ? { side: 'Files', file: to.path } : undefined });
   }
   async function next() {
@@ -992,7 +1003,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     [home, aggregate, accounts, others, showHidden]);
   const currentPage = home ? 'Overview' : page;
   const unread = targets.reduce((n, a) => n + (a.id === id ? events : otherEvents.get(a.id) ?? []).filter(e => !e.readAt).length, 0);
-  const clearHistory = () => { cache.current.clear(); remember([]); modal(undefined); };
+  const clearedSearch = useRef(0);
+  const clearHistory = () => { clearedSearch.current = Date.now(); cache.current.clear(); remember([]); modal(undefined); };
   const style = { '--sidebar': layout.sidebar + 'px' } as CSSProperties;
   const name = serverName(account, names);
   const preview = !authorized && !error.includes('rejected the credential') && !!rosters.get(id);
@@ -1136,8 +1148,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={t(pop)}
       changed={query => setSearching(!!query.trim())} pending={searching && loadingFull}
       actions={pop === 'Commands' ? commands : quick} close={() => { setSearching(false); modal(undefined); }}/>}
-    {pop === 'Search' && <SearchHistory close={() => modal(undefined)} entries={[...cache.current].reverse()}
-      clear={clearHistory} go={(key, row, text) => open(key, { jump: { key: row, text } })}/>}
+    {pop === 'Search' && <SearchHistory source={{ host, server: account.readingId, after: clearedSearch.current }} close={() => modal(undefined)} entries={[...cache.current].reverse()}
+      clear={clearHistory} go={(key, row, text, position) => open(key, { jump: { key: row, text, position } })}/>}
     {(pop === 'New' || pop === 'Schedule' || pop === 'Schedule new') && <Launch client={client} session={pop === 'Schedule new' ? undefined : session}
       directory={pop === 'New' ? directory : undefined}
       schedule={pop !== 'New'} close={() => modal(undefined)} created={(s, mode, draft) => {
@@ -1229,36 +1241,23 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   useLayoutEffect(() => { if (request?.jump) locate(request.jump); }, [request]);
   const quote = useCallback((text: string) => addQuote({ text }), []);
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot);
-  const [saved, restore] = useState<{ key: string; rows: Row[] }>();
   useLayoutEffect(() => {
-    restore(undefined);
-    if (!active || request?.preview !== undefined || !account.readingId || conversation.snapshot().loaded || (!preview && !authorized)) return;
-    let current = true;
-    void host.content(account.readingId, { read: active }).then(({ rows }) => {
-      if (current && rows?.length && !conversation.snapshot().loaded) restore({ key: active, rows });
-    }, () => {});
-    return () => { current = false; };
-  }, [active, conversation, preview || authorized, request?.preview]);
+    if (active && (preview || authorized)) void conversation.prepare();
+  }, [conversation, preview, authorized]);
   // Until the first history since opening. A dropped connection keeps the page.
   const updating = state.historyMs === undefined;
   const expanded = side === 'Files' && full && !updating;
-  const prior = useMemo(() => !updating ? undefined : state.loaded ? previewRows(state.rows) :
-    request?.preview ?? (saved?.key === active ? saved.rows : undefined), [active, updating, state.loaded, state.rows, saved, request?.preview]);
-  const reading = prior ? { ...state, rows: prior, compatible: false, older: undefined,
-    newer: undefined, outbox: undefined, paging: undefined, pageError: undefined } : state;
+  const prior = useMemo(() => updating && state.rows.length ? previewRows(state.rows) : undefined, [updating, state.rows]);
+  const reading = prior ? { ...state, rows: prior, compatible: false, outbox: undefined } : state;
   const searchWindow = state.findPage ?? reading;
   // Deleted since it was saved. A session seen in this window keeps its tab.
   const gone = !!prior && !state.loaded && !byKey.has(active) && !!state.feedback && /session (not found|does not exist)|unknown session/i.test(state.feedback);
   useLayoutEffect(() => {
     if (!gone) return;
     setSessions(list => list.filter(s => sessionKey(s) !== active));
-    saveLater(host, account, active, () => ({ rows: [] }));
+    if (account.readingId) void host.content(account.readingId, { transcript: active, remove: true }).catch(() => {});
     close([active]);
   }, [gone]);
-  useEffect(() => {
-    if (!active || updating || state.newer || state.interrupted || !authorized) return;
-    saveLater(host, account, active, () => ({ rows: savedTail(state.rows) }));
-  }, [active, updating, state.rows, state.newer, state.interrupted, authorized]);
   const session = state.session?.info ?? activeSession;
   // Persist only the open tabs' labels. A restored inactive tab may be
   // outside the recent window and will have no live stream to supply one.
@@ -1278,8 +1277,11 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   }, [titles, tabs, pane.titles]);
   useEffect(() => {
     if (!active || !authorized) return;
-    conversation.open(request?.options ?? (offersLive(activeSession) ? { mode: 'live' } : undefined), client);
-    return () => { conversation.close(); stopReading(); };
+    let current = true;
+    void conversation.prepare().then(() => {
+      if (current) conversation.open(request?.options ?? (offersLive(activeSession) ? { mode: 'live' } : undefined), client);
+    });
+    return () => { current = false; conversation.close(); stopReading(); };
   }, [conversation, authorized]);
   useEffect(() => {
     if (!active || !authorized || page || !box || !state.session?.restoreDrive) return;
@@ -1291,7 +1293,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   useEffect(() => {
     if (!active || !state.rows.length) return;
     cache.delete(active);
-    const searchable = state.rows.filter(({ message: m }) => m.type === 'user-message' || m.type === 'model-output');
+    const searchable = account.readingId ? previewRows(state.rows.slice(-100)) : previewRows(state.rows);
     cache.set(active, { title: session?.title || 'Session', rows: searchable });
     if (cache.size > 10) cache.delete(cache.keys().next().value!);
   }, [active, state.rows]);
@@ -1435,10 +1437,10 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
                 opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
           </Panel>}</>}
       </div>)}
-    {find && <SearchHistory close={() => { conversation.finishFind(); modal(undefined); }}
+    {find && <SearchHistory source={{ host, server: account.readingId }} start={state.disk?.start} close={() => { conversation.finishFind(); modal(undefined); }}
       more={{ older: searchWindow.older, newer: searchWindow.newer, pending: !!state.paging,
         error: state.pageError, load: newer => conversation.page(newer, true) }}
       entries={[[active, { title: session?.title || '', rows: searchWindow.rows }]]}
-      go={(_key, row, text) => { conversation.finishFind(row); locate({ key: row, text }); modal(undefined); }}/>}
+      go={(_key, row, text, position) => { conversation.finishFind(row); locate({ key: row, text, position }); modal(undefined); }}/>}
   </div>;
 }

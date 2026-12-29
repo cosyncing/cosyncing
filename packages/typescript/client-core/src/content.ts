@@ -1,6 +1,7 @@
 import type { Report, Result } from '@cosyncing/broker-client';
 import { decodeSessionInfo, type SessionInfo } from '@cosyncing/protocol';
 import { sessionKey } from './roster';
+import type { TranscriptEdit, TranscriptResult } from './transcripts';
 import type { Row } from './index';
 
 export type Reading = {
@@ -8,14 +9,12 @@ export type Reading = {
   day?: string;
   usage?: Report;
   quota?: Result<'quota'>['data'];
-  rows?: Row[];
 };
-export type ContentEdit = 'clear' | 'size' | 'overview' | { read: string } | { key: string; at: number; value: Reading };
-export type ContentResult = Reading & { size?: number };
+export type ContentEdit = TranscriptEdit | { catalog: number } | 'clear' | 'size' | 'overview' | { key: string; at: number; value: Reading };
+export type ContentResult = Reading & TranscriptResult & { size?: number };
 type Entry = Extract<ContentEdit, { key: string }>;
 const encoder = new TextEncoder();
 const size = (text: string) => encoder.encode(text).length;
-const tailLimit = 256 * 1024;
 export const contentLimit = 8 * 1024 * 1024;
 
 // Only transcript content. Decisions, live state, attachments and terminal output
@@ -35,22 +34,11 @@ function previewRow({ message: m }: Row, done: Set<string>) {
     case 'run-summary': return m.status !== 'running';
     case 'tool-call': return finished(m) || done.has(m.callId);
     case 'tool-result': return finished(m);
-    case 'fs-edit': case 'history-reset': case 'notice': return true;
+    case 'permission-resolved': case 'question-resolved': case 'event':
+    case 'fs-edit': case 'history-reset': case 'notice': case 'error': return true;
     default: return false;
   }
 }
-export function savedTail(rows: Row[]) {
-  const tail: Row[] = [];
-  let remaining = tailLimit - 2;
-  for (const row of previewRows(rows).reverse()) {
-    if (tail.length === 60) break;
-    remaining -= size(JSON.stringify(row)) + 1;
-    if (remaining < 0) break;
-    tail.push(row);
-  }
-  return tail.reverse();
-}
-
 function valid({ key, at, value }: Entry) {
   if (!Number.isSafeInteger(at) || !value || typeof key !== 'string') return false;
   if (Object.keys(value).length !== (key === 'usage' ? 2 : 1)) return false;
@@ -61,14 +49,11 @@ function valid({ key, at, value }: Entry) {
       value.usage.hourly.buckets.every(b => Number.isInteger(b.hour)));
   if (key === 'quota') return typeof value.quota?.enabled === 'boolean' && Object.values(value.quota.providers ?? {})
     .every(p => !p.buckets || Array.isArray(p.buckets) && p.buckets.every(b => typeof b.bucket === 'string'));
-  const rows = value.rows;
-  return key.startsWith('[') && Array.isArray(rows) && rows.length <= 60 && size(JSON.stringify(rows)) <= tailLimit &&
-    rows.every(r => typeof r.key === 'string' && Number.isFinite(r.bytes)) && previewRows(rows).length === rows.length &&
-    new Set(rows.map(r => r.key)).size === rows.length;
+  return false;
 }
 
 // A conversation that merely aged out of the recent window can still be opened.
-function missingRecent(previous: SessionInfo[] = [], sessions: SessionInfo[]) {
+export function missingRecent(previous: SessionInfo[] = [], sessions: SessionInfo[]) {
   const keys = new Set(sessions.map(sessionKey));
   const cutoff = Date.now() - 7 * 86400000;
   return new Set(previous.filter(s => !keys.has(sessionKey(s)) && (s.updatedAt ?? s.createdAt ?? Infinity) > cutoff).map(sessionKey));
@@ -85,32 +70,27 @@ export class SavedContent {
     if (bytes > contentLimit) return;
     try {
       const [version, ...entries]: [number, ...Entry[]] = JSON.parse(text);
-      if (version !== 1 || entries.length > 33 || !entries.every(valid) ||
-          entries.filter(e => e.value.rows).length > 30 || new Set(entries.map(e => e.key)).size !== entries.length) return;
+      if (version !== 2 || entries.length > 3 || !entries.every(valid) ||
+          new Set(entries.map(e => e.key)).size !== entries.length) return;
       this.entries = entries;
       this.bytes = bytes;
     } catch { /* Discard an unreadable snapshot. */ }
   }
-  read(edit: 'size' | 'overview' | { read: string }): ContentResult {
+  read(edit: 'size' | 'overview'): ContentResult {
     if (edit === 'size') return { size: this.bytes };
-    if (edit !== 'overview') return this.entries.find(e => e.key === edit.read)?.value ?? {};
     const result: Reading = {};
-    for (const { value } of this.entries) if (!value.rows) Object.assign(result, value);
+    for (const { value } of this.entries) Object.assign(result, value);
     return result;
   }
   write(entry: Entry) {
     if (!valid(entry) || this.entries.some(e => e.key === entry.key && e.at > entry.at)) return;
-    const missing = entry.value.sessions && missingRecent(this.entries.find(e => e.key === 'list')?.value.sessions, entry.value.sessions);
-    const entries = [entry, ...this.entries.filter(e => e.key !== entry.key && !missing?.has(e.key))]
-      .sort((a, b) => Number(!!a.value.rows) - Number(!!b.value.rows) || b.at - a.at);
-    let bytes = 3, count = 0;
-    const parts = ['1'];
+    const entries = [entry, ...this.entries.filter(e => e.key !== entry.key)];
+    let bytes = 3;
+    const parts = ['2'];
     this.entries = entries.filter(e => {
-      if (e.value.rows && (!e.value.rows.length || count >= 30)) return false;
       const part = JSON.stringify(e);
       const length = size(part) + 1;
       if (bytes + length > contentLimit) return false;
-      if (e.value.rows) count++;
       bytes += length;
       parts.push(part);
       return true;
