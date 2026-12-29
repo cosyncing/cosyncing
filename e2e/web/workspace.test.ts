@@ -218,7 +218,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByText('Ready to review', { exact: true }).waitFor();
         expect(await editor.inputValue()).toBe('Unsent next step');
         await page.keyboard.press('Control+4');
-        await page.getByRole('button', { name: 'General', exact: true }).click();
+        await page.getByRole('button', { name: 'About', exact: true }).click();
         await page.getByLabel('Show debug views').check();
         await page.keyboard.press('Control+1');
         await command('Diagnostics');

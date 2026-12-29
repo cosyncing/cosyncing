@@ -453,6 +453,7 @@ test('All servers and the sidebar respect background and IDE settings without hi
           if (showIde) expected.push(ide.title || ide.id);
           expected.sort();
           await first.getByTitle('Settings', { exact: true }).click();
+          await first.getByRole('button', { name: 'Conversation', exact: true }).click();
           await first.getByLabel('Show background sessions').setChecked(background);
           await first.getByLabel('Show VS Code sessions').setChecked(showIde);
           await palette(first, 'All servers');
