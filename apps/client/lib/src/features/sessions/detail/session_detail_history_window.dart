@@ -1259,12 +1259,14 @@ final class TranscriptHistoryWindow {
 
   TranscriptHistoryWindow _fitted({
     String? protectedKey,
+    Set<String> inView = const {},
     TranscriptHistoryWorkCounter? work,
   }) {
     final fitted = _fitTranscriptBudget(
       pages,
       releasedRanges,
       protectedKey: protectedKey,
+      inView: inView,
       notWaiting: questionState.withdrawnRequestIds,
       work: work,
     );
@@ -1296,6 +1298,7 @@ final class TranscriptHistoryWindow {
   TranscriptHistoryWindow applyHistory(
     HistoryWireEvent event, {
     String? preserveMessageKey,
+    Set<String> inView = const {},
     bool catchUp = false,
     Set<String> provisionalKeys = const {},
     void Function()? onCurrentDelta,
@@ -1385,7 +1388,7 @@ final class TranscriptHistoryWindow {
               event.truncated ?? next.latestHistoryTruncation,
         )
         ._retireSteeredQueues(event.messages)
-        ._fitted(protectedKey: preserveMessageKey);
+        ._fitted(protectedKey: preserveMessageKey, inView: inView);
   }
 
   TranscriptHistoryWindow _applyReset(
@@ -1594,6 +1597,7 @@ final class TranscriptHistoryWindow {
     AgentMessage incomingMessage, {
     TranscriptHistoryWorkCounter? work,
     String? protectedKey,
+    Set<String> inView = const {},
   }) {
     final base = _tailWritableBase;
     final nextQuestionState = base.questionState
@@ -1673,7 +1677,7 @@ final class TranscriptHistoryWindow {
           questionState: nextQuestionState,
         )
         ._retireSteeredQueues([message])
-        ._fitted(protectedKey: protectedKey, work: work);
+        ._fitted(protectedKey: protectedKey, inView: inView, work: work);
   }
 
   /// Applies one authoritative incremental history frame to the recent tail.
@@ -2360,9 +2364,9 @@ TranscriptHistoryPageRejection _unfitPageRejection(
 /// Steps 1 and 2 still release the pages and blocks such a card was saved in,
 /// since a reload returns it.
 ///
-/// The reader's page is the one exception to the budget, and while [pinned] is
-/// taken in, so is every page holding a row of [inView]: what is on screen
-/// stays, since the reader may have nowhere left to move, up to
+/// The reader's page is the first exception to the budget. For a page
+/// load or a live update, pages holding a row of [inView] can also stay.
+/// Content on screen can occupy up to
 /// [kMaxInViewTranscriptDecodedBytes] with the reader's page. Phase 1 still
 /// counts them, so other older pages give way first (they reload exactly),
 /// but phases 2 and 3 and the refusal below measure everything EXCEPT a
@@ -2504,8 +2508,13 @@ _fitTranscriptBudget(
 
   measureExempt();
 
-  // While [pinned] is taken in, the pages the reader can see.
-  final screening = keepReaderRows && pinned != null && inView.isNotEmpty;
+  // The first live row after a page lands must not open a gap in that
+  // page again. Use the same on-screen allowance during live updates, but
+  // always make room for the live tail when it reaches its own limit.
+  var screening =
+      keepReaderRows &&
+      inView.isNotEmpty &&
+      (pinned != null || (protectedKey != null && !tailOver(input)));
   bool onScreen(TranscriptHistoryPage page) =>
       screening && page.messages.any(visibleRow);
 
@@ -2563,9 +2572,6 @@ _fitTranscriptBudget(
         ? tailAt
         : pages.length - 1;
     final keeps = keepReaderRows && pinnedAt >= 0;
-    // The pages the reader can see.
-    bool inSight(int index) =>
-        keeps && inView.isNotEmpty && pages[index].messages.any(visibleRow);
     // The pages the reader reaches before [pinned]. One the report view
     // draws nothing of is never reached: its range draws nothing there either.
     bool ahead(int index) =>
@@ -2589,7 +2595,7 @@ _fitTranscriptBudget(
           candidate.isReleasedResidueMarker) {
         continue;
       }
-      if (inSight(index)) continue;
+      if (onScreen(candidate)) continue;
       if (ahead(index)) {
         keptAhead = true;
         continue;
@@ -2600,7 +2606,16 @@ _fitTranscriptBudget(
         victimDistance = distance;
       }
     }
-    if (victim < 0) break;
+    if (victim < 0) {
+      // A page request can wait for room. A live event cannot. If even
+      // the bounded screen allowance is full, release ordinary pages
+      // before shedding anything that only exists in the live tail.
+      if (screening && pinned == null && overBeyond(readerPage())) {
+        screening = false;
+        continue;
+      }
+      break;
+    }
     final freed = _releaseTranscriptPage(
       pages,
       victim,

@@ -4372,9 +4372,9 @@
   "@sessionHistoryCapped": {
     "description": "Fallback summary when a capped history total is unavailable."
   },
-  "sessionHistoryDecodedGap": "Some decoded messages were released to stay within the active history limit.",
+  "sessionHistoryDecodedGap": "Reconnect to load these messages.",
   "@sessionHistoryDecodedGap": {
-    "description": "Explicit marker between retained transcript segments."
+    "description": "Offline hint where a page of messages can be loaded once the session reconnects."
   },
   "sessionHistoryDecodedGapReconnect": "Some recent messages were released. Reconnect to restore them.",
   "@sessionHistoryDecodedGapReconnect": {
@@ -4384,7 +4384,7 @@
   "@sessionHistoryUnsavedReleased": {
     "description": "Notice where rows no history holds (a resolved approval card, a prompt not yet saved) were released to fit the memory budget; neither reloading nor reconnecting can restore them, so no action is offered."
   },
-  "sessionHistoryLoadGap": "Load gap",
+  "sessionHistoryLoadGap": "Load messages",
   "@sessionHistoryLoadGap": {
     "description": "Button that reloads one page at an evicted transcript gap."
   },

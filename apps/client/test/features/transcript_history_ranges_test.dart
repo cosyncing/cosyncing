@@ -211,6 +211,35 @@ void main() {
   });
 
   group('moving toward a released range', () {
+    featureTest(
+      'tapping a gap fills it from the reader’s side without scrolling',
+      (f) async {
+        final (app, broker) = await openPaging(f);
+        await app.readBack(broker, 8);
+        await app.bringRangeToLowerHalf();
+        // Bring the whole button on screen without starting a scroll request.
+        final viewport = f.tester.getRect(transcriptList);
+        final top = app.firstRangeTop!;
+        app.position.jumpTo(
+          app.position.pixels + top - viewport.top - viewport.height * 0.7,
+        );
+        await app.frames();
+        final before = app.reading;
+        broker.holding = true;
+        final asked = broker.older.length;
+        final load = find.text('Load messages').hitTestable();
+        expect(load, findsOneWidget);
+        await f.tester.tap(load);
+        await app.frames();
+        expect(broker.newer, hasLength(1));
+        expect(broker.older, hasLength(asked));
+        expect(load, findsNothing);
+        broker.release();
+        await app.frames();
+        app.expectHeld(before, when: 'after explicitly filling the gap');
+      },
+    );
+
     featureTest('down, it fills from its older edge with a newer page', (
       f,
     ) async {

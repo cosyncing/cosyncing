@@ -3695,7 +3695,11 @@ async function readHistoryPagePrefixUnrecorded(
   }
   if (typeof connection.captureHistorySnapshot === 'function') {
     noteHistoryRead('page-cache-miss', connection);
-    const indexedBuilder = new IndexedHistoryPageCacheBuilder();
+    // Offset-backed readers can resolve rows directly from the native file.
+    // The 32 MiB cap still includes the reader plus every cursor and offset.
+    const indexedBuilder = new IndexedHistoryPageCacheBuilder(
+      undefined, connection.historyUsesNativeOffsets ? 200_000 : undefined,
+    );
     const captured = await Promise.resolve(connection.captureHistorySnapshot(indexedBuilder, { artifactMode }))
       .catch(() => undefined);
     if (!captured) return { kind: 'source-changed' };
@@ -9152,6 +9156,7 @@ server = Bun.serve<WsData>({
         let hasEarlier = false;
         let compactDeliveredText: ReadonlyMap<string, number> | undefined;
         let usedCompactAttach = false;
+        let replayOverlays = false;
         let nativeHistoryAuthoritative = true;
 
         // A native random-access capture builds only compact cursor/location
@@ -9172,6 +9177,8 @@ server = Bun.serve<WsData>({
             } = {},
           ): void => {
             durableHistory = attached.messages;
+            derivedHistory = attached.derivedMessages;
+            replayOverlays = true;
             delta = {
               messages: attached.messages,
               reset: attached.reset,
@@ -9230,11 +9237,6 @@ server = Bun.serve<WsData>({
             requireHistoryBootstrapActive();
             if (fallback) {
               const attached = fallback.replay.attach(since, initialLimit, mc.turnInFlight());
-              const overlays = typeof mc.conn.getHistoryOverlays === 'function'
-                ? await mc.conn.getHistoryOverlays({ artifactMode }).catch(() => [])
-                : [];
-              requireHistoryBootstrapActive();
-              derivedHistory = [...attached.derivedMessages, ...overlays];
               // No `olderCursor`: the window is real, but nothing behind it can
               // be paged, and offering a reload that can only fail is exactly
               // the kind of false affordance this lane removes.
@@ -9295,11 +9297,6 @@ server = Bun.serve<WsData>({
             requireHistoryBootstrapActive();
             if (!('kind' in attached)) {
               usedCompactAttach = true;
-              const overlays = typeof mc.conn.getHistoryOverlays === 'function'
-                ? await mc.conn.getHistoryOverlays({ artifactMode }).catch(() => [])
-                : [];
-              requireHistoryBootstrapActive();
-              derivedHistory = [...attached.derivedMessages, ...overlays];
               acceptCompactAttach(attached, {
                 olderCursor: attached.olderCursor,
                 endCursor: attached.endCursor,
@@ -9437,6 +9434,13 @@ server = Bun.serve<WsData>({
         // Seed resync reconciliation from a cursor the client has actually accepted. Reads started
         // after replay recording begins cannot serve as a pre-race baseline.
         if (nativeHistoryAuthoritative) mc.acceptResyncHistoryCursor(delta.cursor);
+        // Current cards can require a separate RPC. Deliver the transcript first, then
+        // replay the cards in their original order while live events are still queued.
+        if (replayOverlays && mc.conn.getHistoryOverlays) {
+          const overlays = await mc.conn.getHistoryOverlays({ artifactMode }).catch(() => []);
+          requireHistoryBootstrapActive();
+          derivedHistory = [...derivedHistory, ...overlays];
+        }
         // An open request card can be BOTH in the adapter's history (non-durable, so it rides here)
         // and in the live snapshot or `getPending` below. Each goes out once per attach: the live
         // snapshot keeps its own copy, and whatever this sends the pending replay skips.
