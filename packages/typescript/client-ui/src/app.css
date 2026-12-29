@@ -452,7 +452,7 @@ iframe {width:100%;border:0;flex:1;background:white}
 .panel img:not(.agent-mark),.panel audio,.panel video {max-width:100%;display:block;margin:10px auto}
 
 /* Pages */
-.page {flex:1;width:100%;overflow:auto;padding:4px var(--gutter) 60px;container-type:inline-size}
+.page {flex:1;width:100%;overflow:auto;padding:20px var(--gutter) 60px;container-type:inline-size}
 .page>* {flex-shrink:0;min-width:0}
 .page>.back {align-self:flex-start;margin:-14px 0 14px -8px;color:var(--muted)}
 .page-title {margin-bottom:22px;gap:10px;flex-wrap:wrap}
@@ -647,7 +647,13 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 .form .primary {justify-self:start}
 .routes {overflow-wrap:anywhere}
 .routes .form {padding-top:8px}
-.routes details label {display:block;margin-top:8px}
+.draft-choice {width:100%;margin-top:12px;white-space:pre-wrap;overflow-wrap:anywhere;display:block;text-align:left;background:var(--hover)}
+.storage {display:grid;grid-template-columns:minmax(0,1fr);gap:26px;font-variant-numeric:tabular-nums}
+.storage-total {margin:14px 0 8px;font-size:1.13rem}
+.storage ul {margin:12px 0 0;padding:0 10px 0 0;max-height:34vh;overflow:auto}
+.storage .setting-copy small {font-size:.88rem}
+.storage progress {width:min(60%,320px);accent-color:var(--working)}
+.storage button {white-space:normal}
 .welcome {width:min(420px,92vw);margin:auto;padding:48px 0;min-height:100dvh;justify-content:center;gap:18px}
 .welcome img {width:150px}
 :is([data-platform=win32],[data-platform=darwin]) .welcome:before {content:"";position:fixed;inset:0 0 auto;height:40px;-webkit-app-region:drag}

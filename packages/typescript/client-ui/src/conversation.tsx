@@ -11,7 +11,7 @@ import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { measureInput, RichText, type Attachment } from './panels';
 import { Dictation, readText, stopReading } from './voice';
-import { load, save } from './common';
+import { Dialog, load, save } from './common';
 import { restoreFiles, retainFiles, attachFiles, stageFiles, type PendingFile } from './uploads';
 
 type Request = Extract<AgentMessage, { type: 'permission-request' | 'question-request' }>;
@@ -544,6 +544,9 @@ export function Composer({ account, conversation, client, state, quoted, dictate
 }) {
   const key = account + ':draft:' + sessionKey(conversation.ref);
   const [text, setText] = useState(() => load(key, ''));
+  const recovery = account + ':recovered:' + sessionKey(conversation.ref);
+  const [copies, keep] = useState(() => load<string[]>(recovery, []));
+  const [choosing, chooseDraft] = useState(() => copies.length > 0 && !load(recovery + ':seen', false));
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [restoring, restore] = useState(true);
   const upload = useRef<AbortController>(undefined);
@@ -705,6 +708,22 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     </div>}
     <section className="composer" aria-busy={busy} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
     onDrop={e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); if (!busy) attach(e.dataTransfer.files); }}>
+    {copies.length > 0 && <div className="chips recovered"><button onClick={() => chooseDraft(true)}>{tr('routesRecoveredTitle')}</button>
+      <button title={t('Dismiss')} aria-label={t('Dismiss')} onClick={() => { save(recovery, []); keep([]); }}><X/></button></div>}
+    {choosing && <Dialog title={tr('routesRecoveredTitle')} close={() => chooseDraft(false)}>
+      <p>{t('Which draft should open? Both will stay on this device.')}</p>
+      {[...new Set([text, ...copies])].filter(Boolean).map((draft, index) =>
+        <button className="draft-choice" key={index} onClick={() => {
+          const versions = [...new Set([...copies, text])].filter(Boolean);
+          save(recovery, versions);
+          keep(versions);
+          if (draft !== text) edit(draft, false);
+          editing.current = true;
+          setConflict(false);
+          save(recovery + ':seen', true);
+          chooseDraft(false);
+        }}>{draft}</button>)}
+    </Dialog>}
     {conflict && <div role="alert">{t('Draft changed on another device.')}
       <button onClick={() => { setConflict(false); edit(text); }}>{t('Keep mine')}</button>
       <button onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>{t('Use remote draft')}</button></div>}

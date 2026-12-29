@@ -839,6 +839,10 @@ test('recover protected connections, keep transfers live and move the editor to 
       const paired = await pi.client.get('/api/transport/peers');
       expect(paired.body.peers.some((p: { label?: string }) => p.label === 'Companion')).toBe(true);
       expect(await first.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
+      await first.getByTitle('Settings', { exact: true }).click();
+      await first.locator('.settings-index').getByRole('button', { name: 'Storage' }).click();
+      await first.getByText('Owner access required for server storage').waitFor();
+      expect(await first.getByRole('button', { name: 'Review cleanup' }).count()).toBe(0);
     });
   } finally { for (const path of relays) path.close(); await broker.stop(); }
 });
@@ -846,6 +850,7 @@ test('recover protected connections, keep transfers live and move the editor to 
 test('work in two panes, carry a draft between windows and reopen the workspace', async () => {
   // A local account without a token can be remembered even without an OS vault.
   const broker = await startBroker({ name: 'workspace-panes' });
+  const alternate = await relay(broker.port).catch(async error => { await broker.stop(); throw error; });
   try {
     const api = broker.client();
     const left = await PiBridgeSession.open(api, broker.paths.root, 'index', { title: 'Review the index' });
@@ -900,8 +905,33 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       await main.locator('.pane.focus').getByRole('button', { name: 'plans.txt' }).waitFor();
       expect(await main.locator('.pane.focus').getByLabel('Message', { exact: true }).inputValue()).toBe(summary);
       await emptied;
+      // Until this origin is advertised, the second login proves no match.
+      await main.getByTitle(broker.url, { exact: true }).click();
+      await main.getByRole('menuitem', { name: 'Add server' }).click();
+      await main.getByLabel('Server address').fill(alternate.origin);
+      await main.locator('input[name=remember]:enabled').check();
+      await main.getByRole('button', { name: 'Connect', exact: true }).click();
+      await main.getByTitle(alternate.origin, { exact: true }).waitFor();
+      await main.getByRole('navigation').getByText(notes.title).click();
+      await message(main).fill('Also compare the timings');
+      const configuration = (await api.get('/api/connection/configuration')).body;
+      expect((await api.post('/api/connection/configuration', {
+        ...configuration, advertisedOrigins: [broker.url, alternate.origin],
+      })).status).toBe(200);
     });
-  } finally { await broker.stop(); }
+    await desktop(broker, undefined, async (_app, page) => {
+      const versions = page.getByRole('dialog', { name: 'Recovered drafts' });
+      await versions.getByText(summary).waitFor();
+      await versions.getByText('Also compare the timings').click();
+      expect(await page.locator('.pane.focus').getByLabel('Message', { exact: true }).inputValue()).toBe('Also compare the timings');
+      await page.getByRole('button', { name: 'plans.txt' }).waitFor();
+      await page.getByRole('button', { name: 'Recovered drafts' }).click();
+      await versions.getByText(summary).click();
+      await palette(page, 'Manage servers');
+      await page.getByTitle('Connection routes').click();
+      await page.locator('.routes').getByText(alternate.origin, { exact: true }).waitFor();
+    });
+  } finally { alternate.close(); await broker.stop(); }
 });
 
 test('walk the desktop workspace from overview to settings with a draft open', async () => {
@@ -1156,6 +1186,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await capture(name);
         await button('Close panel').click();
       }
+      const report = join(pi.cwd, 'index-report.txt');
+      writeFileSync(report, 'index entry '.repeat(100));
+      expect((await api.post('/pi/bridge/send-file', { id: pi.id, path: report })).status).toBe(200);
       await page.locator('.tabs').getByTitle('More actions').click();
       await page.getByRole('menuitem', { name: 'Command palette' }).click();
       await dialog.getByText('Rename session', { exact: true }).waitFor();
@@ -1196,6 +1229,33 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await capture('settings');
       const preferences = page.locator('.settings-index');
       const pick = (name: string) => preferences.getByRole('button', { name, exact: true }).click();
+      await pick('Storage');
+      const files = page.getByRole('checkbox', { name: 'Files and artifacts' });
+      await files.waitFor();
+      expect(await files.isChecked()).toBe(false);
+      expect(await button('Review cleanup').isDisabled()).toBe(true);
+      await files.check();
+      await button('Review cleanup').click();
+      await page.locator('.storage li').getByText('index-report.txt').waitFor();
+      await capture('storage-review');
+      await button('Remove 1.2 KB').click();
+      await page.getByText(/Removed 1 .*Failed 0 .*Freed 1.2 KB/).waitFor();
+      await page.locator('.storage').getByText(/0 bytes · 0 files/).first().waitFor();
+      expect(readFileSync(report, 'utf8')).toBe('index entry '.repeat(100));
+
+      await pick('Connections');
+      await button('Add proxy profile').click();
+      await dialog.getByLabel('Proxy name').fill('Office');
+      await dialog.getByLabel('Proxy address').fill(broker.url);
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await page.locator('.settings-panel').getByText('Office').waitFor();
+      await capture('connections');
+      await page.locator('.settings-panel').getByRole('button', { name: 'Studio' }).click();
+      await button('Verify original server').click();
+      await dialog.locator('select[name=proxyId]').selectOption({ label: 'Office' });
+      expect(await dialog.locator('select[name=proxyId] option:checked').innerText()).toBe('Office');
+      await close();
+      await pick('Display');
       await page.getByRole('combobox', { name: 'Assistant messages' }).selectOption('final');
       await page.getByRole('combobox', { name: 'Message text' }).selectOption('19');
       for (const [label, name] of [

@@ -20,6 +20,16 @@ export function changeLanguage(value: string) {
   select(value);
 }
 const extra: Record<string, [string, string, string, string]> = {
+  "Connections": ["连接", "接続", "연결", "Conexiones"],
+  "Review cleanup": ["检查清理内容", "削除内容を確認", "정리 항목 검토", "Revisar limpieza"],
+  "Remove {size}": ["移除 {size}", "{size} を削除", "{size} 삭제", "Eliminar {size}"],
+  "Leave both fields blank to keep the saved sign-in.": ["两项均留空可保留已保存的登录信息。", "両方を空欄にすると保存済みの認証情報を維持します。", "저장된 로그인 정보를 유지하려면 두 필드를 모두 비워 두세요.", "Deja los dos campos en blanco para conservar las credenciales."],
+  "Remove saved sign-in": ["移除已保存的登录信息", "保存済みの認証情報を削除", "저장된 로그인 정보 삭제", "Eliminar las credenciales guardadas"],
+  "Unknown proxy.": ["未知代理。", "不明なプロキシです。", "알 수 없는 프록시입니다.", "Proxy desconocido."],
+  "Proxy is in use or a server is locked.": ["代理正在使用中或有服务器已锁定。", "プロキシが使用中か、サーバーがロックされています。", "프록시가 사용 중이거나 서버가 잠겨 있습니다.", "El proxy está en uso o hay un servidor bloqueado."],
+  "Choose a unique proxy name.": ["请选择未使用的代理名称。", "別のプロキシ名を指定してください。", "다른 프록시 이름을 선택하세요.", "Elige un nombre de proxy único."],
+  "Enter credentials for the new proxy address.": ["请输入新代理地址的登录信息。", "新しいプロキシアドレスの認証情報を入力してください。", "새 프록시 주소의 로그인 정보를 입력하세요.", "Introduce las credenciales de la nueva dirección del proxy."],
+  "Which draft should open? Both will stay on this device.": ["要打开哪份草稿？两份都将保留在此设备上。", "どちらの下書きを開きますか？両方ともこの端末に残ります。", "어떤 초안을 열까요? 두 초안 모두 이 기기에 보관됩니다.", "¿Qué borrador quieres abrir? Ambos se conservarán en este dispositivo."],
   "Messages": ["消息数", "メッセージ数", "메시지 수", "Mensajes"],
   "Unknown": ["未知", "不明", "알 수 없음", "Sin datos"],
   "Agent time": ["智能体用时", "エージェント時間", "에이전트 시간", "Tiempo de agente"],

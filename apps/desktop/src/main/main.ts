@@ -9,11 +9,11 @@ import { connect, originOf, type Client, type Profile, type Ref, type Stream, ty
 import { sessionKey, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
 import { redeem } from './pairing';
 import { downloadsFor } from './downloads';
-import { Routes, type Access } from './routes';
+import { Routes, local, proxies, type Access, type Binding, type Proxy } from './routes';
 import { recheckStreams } from './stream-health';
 import { reviewAppearance } from './import';
 import { dictate, speechAvailable, stopCapture } from './speech';
-import type { RouteEdit } from '@cosyncing/client-core';
+import type { ProxyEdit, RouteEdit } from '@cosyncing/client-core';
 
 const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
 app.setPath('userData', home);
@@ -21,7 +21,9 @@ const resources = join(app.getAppPath(), 'dist');
 const index = join(resources, 'index.html');
 const trusted = pathToFileURL(index).href;
 const records = join(home, 'servers.json');
-type Saved = Account & { sealed?: string; peer?: boolean };
+const proxyFile = join(home, 'proxies.json');
+type Saved = Account & { sealed?: string; policy?: Access['policy']; boundKey?: string };
+const sessionOnly = new Set<string>();
 const saved = new Map<string, Saved>();
 const clients = new Map<string, Client>();
 const routing = new Map<string, Routes>();
@@ -98,14 +100,107 @@ async function vaultAvailable() {
   return hasVault() && await safeStorage.isAsyncEncryptionAvailable();
 }
 ipcMain.handle('can-remember', event => { verify(event); return hasVault(); });
+// Serialize profile edits across windows, including verification and publishing.
 let writing = Promise.resolve();
-function persist() {
-  writing = writing.catch(() => {}).then(async () => {
-    await writeFile(records + '.new', JSON.stringify([...saved.values()]), { mode: 0o600 });
-    await rename(records + '.new', records);
-  });
-  return writing;
+function change<T>(edit: () => Promise<T>) {
+  const result = writing.then(edit);
+  writing = result.then(() => {}, () => {});
+  return result;
 }
+async function store(file: string, rows: unknown[]) {
+  await writeFile(file + '.new', JSON.stringify(rows), { mode: 0o600 });
+  await rename(file + '.new', file);
+}
+// Servers refer to proxies, so those go first. A separate file keeps the
+// server list readable to earlier versions.
+async function persist() {
+  await store(proxyFile, [...proxies.values()].map(({ id, name, origin, sealed }) => ({ id, name, origin, sealed })));
+  await store(records, [...saved.values()]);
+}
+async function readRows<T>(file: string): Promise<T[]> {
+  try { return JSON.parse(await readFile(file, 'utf8')); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+}
+async function seal(value: string) {
+  if (!await vaultAvailable()) throw Error('Unlock OS credential storage or uncheck Remember.');
+  return (await safeStorage.encryptStringAsync(value)).toString('base64');
+}
+async function unseal(value: string) {
+  if (!await vaultAvailable()) throw Error('Unlock OS credential storage.');
+  return (await safeStorage.decryptStringAsync(Buffer.from(value, 'base64'))).result;
+}
+async function record(id: string, access: Access, merged = saved.get(id)?.merged): Promise<Saved> {
+  const { origin, policy, boundKey } = access;
+  return access.token ? { id, origin, merged, sealed: await seal(JSON.stringify(access)) } : { id, origin, merged, policy, boundKey };
+}
+function dependents(id: string) {
+  return [...routing.values()].flatMap(routes => routes.addresses.filter(a => a.proxyId === id).map(a => a.origin));
+}
+function proxyList() {
+  return [...proxies.values()].map(({ id, name, origin, sealed }) =>
+    ({ id, name, origin, authenticated: !!sealed, addresses: dependents(id) }));
+}
+ipcMain.handle('proxies', (event, edit: ProxyEdit) => {
+  verify(event);
+  if (edit.action === 'list') return proxyList();
+  return change(async () => {
+    const id = edit.id ?? randomUUID();
+    const previous = proxies.get(id);
+    if (edit.id !== undefined && !previous) throw Error('Unknown proxy.');
+    let next: Proxy | undefined;
+    if (edit.action === 'remove') {
+      if (dependents(id).length || [...saved.keys()].some(key => !routing.has(key) || sessionOnly.has(key))) {
+        throw Error('Proxy is in use or a server is locked.');
+      }
+    } else if (edit.action === 'save') {
+      const name = edit.name.trim(), origin = originOf(edit.origin);
+      if (!name || name.length > 80 || [...proxies.values()].some(p => p.id !== id && p.name === name)) throw Error('Choose a unique proxy name.');
+      if (edit.username.includes(':') || (edit.password && !edit.username)) throw Error('Check the proxy username.');
+      const keep = !edit.clear && !edit.username && previous?.sealed;
+      if (keep && previous.origin !== origin) throw Error('Enter credentials for the new proxy address.');
+      if (edit.username && !origin.startsWith('https:') && !local(origin)) throw Error('Use HTTPS for proxy credentials.');
+      const authorization = edit.username ? 'Basic ' + Buffer.from(edit.username + ':' + edit.password).toString('base64') :
+        keep ? previous.authorization : undefined;
+      next = { id, name, origin, authorization, sealed: keep || (authorization ? await seal(JSON.stringify({ origin, authorization })) : undefined) };
+    } else throw Error('Unknown proxy.');
+    if (next) proxies.set(id, next); else proxies.delete(id);
+    try { await persist(); }
+    catch (error) { if (previous) proxies.set(id, previous); else proxies.delete(id); throw error; }
+    if (previous?.origin !== next?.origin || previous?.sealed !== next?.sealed) {
+      for (const [server, routes] of routing) if (routes.addresses.some(a => a.proxyId === id)) {
+        routing.set(server, new Routes(routes.access, server.replace(/^temporary-/, '')));
+        routes.destroy();
+      }
+    }
+    return proxyList();
+  });
+});
+
+async function migrateProxies(access: Access) {
+  let changed = false;
+  for (const address of access.policy?.addresses ?? []) {
+    const old = address as typeof address & { proxy?: string; authorization?: string };
+    if (!old.proxy) continue;
+    const origin = originOf(old.proxy);
+    let proxy = [...proxies.values()].find(p => p.origin === origin && p.authorization === old.authorization && !!p.sealed === !!old.authorization);
+    if (!proxy) {
+      const base = new URL(origin).host;
+      let name = base, suffix = 1;
+      while ([...proxies.values()].some(p => p.name === name)) name = base + ' (' + ++suffix + ')';
+      proxy = { id: randomUUID(), origin, name, authorization: old.authorization, sealed: old.authorization ? await seal(JSON.stringify({ origin, authorization: old.authorization })) : undefined };
+      proxies.set(proxy.id, proxy);
+    }
+    address.proxyId = proxy.id;
+    delete old.proxy;
+    delete old.authorization;
+    changed = true;
+  }
+  return changed;
+}
+
 async function restore() {
   await mkdir(home, { recursive: true, mode: 0o700 });
   try {
@@ -115,21 +210,96 @@ async function restore() {
       }
     }
   } catch { /* Missing or unreadable positions use the primary monitor. */ }
-  const data = await readFile(records, 'utf8').catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return '[]';
-    throw error;
-  });
-  for (const record of JSON.parse(data) as Saved[]) {
-    saved.set(record.id, record);
+  for (const proxy of await readRows<Proxy>(proxyFile)) {
+    const { id, name, origin, sealed } = proxy;
+    const profile: Proxy = { id, name, origin, sealed };
+    proxies.set(id, profile);
+    if (sealed) {
+      try {
+        const credentials = JSON.parse(await unseal(sealed));
+        if (credentials.origin === origin) profile.authorization = credentials.authorization;
+      } catch { /* Keep this proxy blocked until the user signs in again. */ }
+    }
+  }
+  let changed = false;
+  for (const row of await readRows<Saved>(records)) {
+    saved.set(row.id, row);
     try {
-      if (record.sealed && !await vaultAvailable()) continue;
-      const credentials = record.sealed ?
-        JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(record.sealed, 'base64'))).result) as Access :
-        { origin: record.origin };
-      if (credentials.origin !== record.origin) continue;
-      clients.set(record.id, accountClient(credentials, record.id));
+      const access: Access = row.sealed ? JSON.parse(await unseal(row.sealed)) :
+        { origin: row.origin, policy: row.policy, boundKey: row.boundKey };
+      if (access.origin !== row.origin) continue;
+      if (await migrateProxies(access)) {
+        saved.set(row.id, await record(row.id, access));
+        changed = true;
+      }
+      clients.set(row.id, accountClient(access, row.id));
     } catch { /* Leave inaccessible credentials locked until the user signs in again. */ }
   }
+  if (changed) await persist();
+}
+
+// The oldest id owns preferences and window layouts. A fresh, accepted
+// credential can replace its access without moving those preferences.
+async function groupServers(added?: string) {
+  type Entry = { id: string; routes: Routes; key?: string; binding?: Binding };
+  const entries: Entry[] = [];
+  for (const id of saved.keys()) {
+    const routes = routing.get(id);
+    if (routes && !sessionOnly.has(id)) entries.push({ id, routes, key: routes.key });
+  }
+  const ask = async (item: Entry) => {
+    const { key, binding } = await item.routes.identify();
+    item.key = key ?? item.key;
+    item.binding = binding;
+  };
+  // Ask only for an unknown identity. A server that is asleep must not hold
+  // up the one being added.
+  await Promise.all(entries.filter(item => !item.key && (!added || item.id === added)).map(ask));
+  const groups = new Map<string, Entry[]>();
+  let joined: Account | undefined;
+  for (const item of entries) {
+    if (!item.key) continue;
+    if (item.binding && !item.routes.key) {
+      item.routes.access.boundKey = item.key;
+      saved.set(item.id, await record(item.id, item.routes.access));
+      await persist();
+    }
+    groups.set(item.key, [...groups.get(item.key) ?? [], item]);
+  }
+  for (const [key, group] of groups) {
+    if (group.length < 2 || added && !group.some(item => item.id === added)) continue;
+    await Promise.all(group.filter(item => !item.binding).map(ask));
+    const [older, ...others] = group as [Entry, ...Entry[]];
+    for (const item of others) {
+      if (added && item.id !== added) continue;
+      const winner = !older.binding || item.binding?.principalId === 'owner' && older.binding.principalId !== 'owner' ? item : older;
+      if (!winner.binding) continue;
+      const kept = saved.get(older.id)!, other = saved.get(item.id)!;
+      const addresses = [...older.routes.addresses];
+      for (const address of item.routes.addresses) {
+        if (!addresses.some(a => a.origin === address.origin)) addresses.push(address);
+      }
+      // A join must not give an HTTPS credential a cleartext route.
+      if (addresses.some(a => !a.origin.startsWith('https:') && (!local(a.origin) || winner.routes.access.origin.startsWith('https:')))) continue;
+      const access: Access = { ...winner.routes.access, origin: kept.origin, boundKey: key,
+        policy: { addresses, binding: winner.binding, fixed: older.routes.access.policy?.fixed } };
+      const merged = added ? kept.merged : [...kept.merged ?? [], item.id, ...other.merged ?? []];
+      const next = await record(older.id, access, merged);
+      saved.set(older.id, next);
+      saved.delete(item.id);
+      try { await persist(); }
+      catch (error) { saved.set(older.id, kept); saved.set(item.id, other); throw error; }
+      item.routes.destroy();
+      routing.delete(item.id);
+      clients.delete(item.id);
+      older.routes.destroy();
+      clients.set(older.id, accountClient(access, older.id));
+      older.routes = routing.get(older.id)!;
+      older.binding = winner.binding;
+      joined = { id: kept.id, origin: kept.origin };
+    }
+  }
+  return joined;
 }
 // Closing the window can leave the app in the notification area or the Dock,
 // so an agent that needs an answer can still say so. Linux desktops do not
@@ -181,7 +351,7 @@ ipcMain.handle('dictate', (event, key: string, language: string) => {
 ipcMain.handle('stop-dictation', (event, key: string) => stopCapture(verify(event), key));
 ipcMain.handle('profiles', event => {
   verify(event);
-  return [...saved.values(), ...temporary.values()].map(({ origin, id }) => ({ origin, id }));
+  return [...saved.values(), ...temporary.values()].map(({ origin, id, merged }) => ({ origin, id, merged }));
 });
 ipcMain.handle('network-change', event => {
   verify(event);
@@ -189,62 +359,75 @@ ipcMain.handle('network-change', event => {
 });
 ipcMain.handle('add', async (event, profile: Profile, remember: boolean, renew?: string) => {
   verify(event);
-  const origin = originOf(profile.origin);
-  // Signing in again replaces the credential and keeps everything filed
-  // under the account. It must still be the same server.
-  const known = renew === undefined ? undefined : saved.get(renew) ?? temporary.get(renew);
-  if (renew !== undefined && known?.origin !== origin) throw Error('Profile changed.');
-  if (remember && (profile.token || profile.offer) && !await vaultAvailable()) {
-    throw Error('Unlock OS credential storage or uncheck Remember.');
-  }
-  const access = profile.offer ? await redeem(origin, profile.offer) :
-    { origin, peer: profile.peer === true, token: profile.token };
-  const identity = known?.id.replace(/^temporary-/, '') ?? randomUUID();
-  const id = known?.id ?? (remember ? identity : 'temporary-' + identity);
-  await connect(access, identity).request('roster', false);
-  if (known) {
-    disconnectServer(id);
-    routing.get(id)?.destroy();
-  }
-  if (remember && !id.startsWith('temporary-')) {
-    const previous = saved.get(id);
-    const sealed = access.token ? (await safeStorage.encryptStringAsync(JSON.stringify(access))).toString('base64') : undefined;
-    saved.set(id, { id, origin, sealed });
-    try { await persist(); } catch (error) { if (previous) saved.set(id, previous); else saved.delete(id); throw error; }
-  } else if (!saved.has(id)) temporary.set(id, { id, origin });
-  clients.set(id, accountClient(access, id));
-  return { id, origin };
+  return change(async () => {
+    const origin = originOf(profile.origin);
+    const known = renew === undefined ? undefined : saved.get(renew) ?? temporary.get(renew);
+    if (renew !== undefined && known?.origin !== origin) throw Error('Profile changed.');
+    if (remember && (profile.token || profile.offer) && !await vaultAvailable()) {
+      throw Error('Unlock OS credential storage or uncheck Remember.');
+    }
+    const identity = known?.id.replace(/^temporary-/, '') ?? randomUUID();
+    const id = known?.id ?? (remember ? identity : 'temporary-' + identity);
+    const current = routing.get(id);
+    const policy = current?.access.policy;
+    const pinned = policy?.binding.identityPublicKey ?? current?.access.boundKey;
+    const access: Access = profile.offer ? await redeem(origin, profile.offer, current?.original()) :
+      { origin, peer: profile.peer === true, token: profile.token };
+    if (current && pinned) {
+      if (access.boundKey && access.boundKey !== pinned) throw Error('Server identity mismatch.');
+      access.boundKey = pinned;
+      const { binding } = await current.identify(access);
+      if (!binding) throw Error('Could not verify this connection');
+      if (policy) access.policy = { ...policy, binding };
+    } else await connect(access, identity).request('roster', false);
+    if (remember && !id.startsWith('temporary-')) {
+      const previous = saved.get(id);
+      saved.set(id, await record(id, access));
+      try { await persist(); } catch (error) { if (previous) saved.set(id, previous); else saved.delete(id); throw error; }
+      sessionOnly.delete(id);
+    } else if (!saved.has(id)) temporary.set(id, { id, origin });
+    else sessionOnly.add(id);
+    if (known) {
+      disconnectServer(id);
+      current?.destroy();
+    }
+    clients.set(id, accountClient(access, id));
+    if (!known && saved.has(id)) {
+      const joined = await groupServers(id);
+      if (joined) return joined;
+    }
+    return { id, origin };
+  });
 });
 ipcMain.handle('routes', async (event, id: string, edit: RouteEdit) => {
   verify(event);
-  const current = routing.get(id);
-  if (!current) throw Error('Reconnect to this server.');
-  return current.edit(edit, async (access, next) => {
-    const previous = saved.get(id);
-    if (previous) {
-      if (!await vaultAvailable()) throw Error('Unlock OS credential storage.');
-      const sealed = (await safeStorage.encryptStringAsync(JSON.stringify(access))).toString('base64');
-      if (saved.get(id) !== previous) throw Error('Profile changed.');
-      const record = { ...previous, sealed };
-      saved.set(id, record);
-      try { await persist(); }
-      catch (error) { if (saved.get(id) === record) saved.set(id, previous); throw error; }
-    }
-    if (routing.get(id) !== current) throw Error('Profile changed.');
-    routing.set(id, next);
+  return change(async () => {
+    const current = routing.get(id);
+    if (!current) throw Error('Reconnect to this server.');
+    return current.edit(edit, async (access, next) => {
+      const previous = saved.get(id);
+      if (previous && !sessionOnly.has(id)) {
+        saved.set(id, await record(id, access));
+        try { await persist(); } catch (error) { saved.set(id, previous); throw error; }
+      }
+      routing.set(id, next);
+    });
   });
 });
 ipcMain.handle('forget', async (event, id: string) => {
   verify(event);
-  for (const [key, alert] of alerts) if (key.startsWith(id + ':')) { alert.close(); alerts.delete(key); }
-  disconnectServer(id);
-  clients.delete(id);
-  routing.get(id)?.destroy();
-  routing.delete(id);
-  temporary.delete(id);
-  saved.delete(id);
-  await persist();
-  for (const window of windows) window.webContents.reload();
+  return change(async () => {
+    sessionOnly.delete(id);
+    for (const [key, alert] of alerts) if (key.startsWith(id + ':')) { alert.close(); alerts.delete(key); }
+    disconnectServer(id);
+    clients.delete(id);
+    routing.get(id)?.destroy();
+    routing.delete(id);
+    temporary.delete(id);
+    saved.delete(id);
+    await persist();
+    for (const window of windows) window.webContents.reload();
+  });
 });
 ipcMain.handle('request', (event, id: string, op: Operation, input: Arguments<Operation>) => {
   verify(event);
@@ -610,6 +793,11 @@ else {
     });
     if (positions.size) for (const key of positions.keys()) createWindow(key);
     else createWindow();
+    // Saved before it was known to be the same server. Reloading moves its
+    // drafts and tabs over.
+    void change(() => groupServers()).then(joined => {
+      if (joined) for (const window of windows) window.webContents.reload();
+    }, () => { console.warn('Could not compare saved servers.'); });
     app.on('activate', reveal);
   }).catch(() => { console.error('Could not open the desktop profile.'); app.quit(); });
 }

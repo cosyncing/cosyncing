@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Attach, Frame, Operation, Outgoing, Profile, Ref } from '@cosyncing/broker-client';
-import type { Alert, RouteEdit, WindowEvent, Tab, Drop } from '@cosyncing/client-core';
+import type { Alert, ProxyEdit, RouteEdit, WindowEvent, Tab, Drop } from '@cosyncing/client-core';
 
 async function invoke(channel: string, ...args: unknown[]) {
   try { return await ipcRenderer.invoke(channel, ...args); }
@@ -30,6 +30,7 @@ if (process.isMainFrame) {
       (value?: boolean) => invoke('keep-running', value) : undefined,
     canRemember: () => invoke('can-remember'),
     list: () => invoke('profiles'),
+    proxies: (edit: ProxyEdit) => invoke('proxies', edit),
     routes: (id: string, edit: RouteEdit) => invoke('routes', id, edit),
     importAppearance: () => invoke('import-appearance'),
     speechAvailable: process.platform === 'win32' ?

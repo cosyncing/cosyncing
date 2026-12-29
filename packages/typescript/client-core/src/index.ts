@@ -6,15 +6,21 @@ import { applyLive, emptyLive, isLiveMessage, type LiveState } from './live';
 export * from './live';
 export * from './roster';
 
-export type Account = { origin: string; id: string };
+export type Account = { origin: string; id: string; merged?: string[] };
 export type Bounds = { x: number; y: number; width: number; height: number };
 export type Alert = { id: string; tag: string; title: string; body: string; silent: boolean };
+export type ProxyProfile = { id: string; name: string; origin: string; authenticated: boolean; addresses: string[] };
+export type ProxyEdit =
+  | { action: 'list' }
+  | { action: 'remove'; id: string }
+  | { action: 'save'; id?: string; name: string; origin: string; username: string; password: string; clear: boolean };
 export type RouteEdit =
   | { action: 'list' | 'verify' | 'automatic' }
   | { action: 'select' | 'remove'; origin: string }
-  | { action: 'add'; origin: string; key: string; proxy?: string; username?: string; password?: string };
+  | { action: 'proxy'; origin: string; proxyId?: string }
+  | { action: 'add'; origin: string; key: string; proxyId?: string };
 export type RouteStatus = {
-  origins: { origin: string; proxy?: string; ms?: number }[];
+  origins: { origin: string; proxyId?: string; ms?: number }[];
   key?: string; active?: string; fixed?: string;
 };
 export type Appearance = { theme: string; language: string; scale: number; compact: boolean };
@@ -38,6 +44,7 @@ export interface Host {
     end(ticket: string, outside: boolean): void;
     drop(ticket: string, drop: Drop): void;
   };
+  proxies?(edit: ProxyEdit): Promise<ProxyProfile[]>;
   routes?(id: string, edit: RouteEdit): Promise<RouteStatus>;
   importAppearance?(): Promise<Partial<Appearance> | undefined>;
   speechAvailable?(language: string): Promise<boolean>;
