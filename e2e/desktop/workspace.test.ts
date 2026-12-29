@@ -1101,8 +1101,8 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await retry.waitFor({ state: 'hidden' });
       serve.setBusy(sessionID, false);
       await title('Stop').waitFor({ state: 'hidden' });
-      await draft.fill('/compact');
-      await page.locator('.slash').getByText(/\/compact/).waitFor();
+      await draft.fill('/comp');
+      await page.locator('.slash').getByText('/compact').click();
       await title('Send prompt').click();
       const summary = band.getByText('Summarizing the conversation to reduce context use…');
       await summary.waitFor();
