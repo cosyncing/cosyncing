@@ -663,7 +663,9 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       .finally(() => { if (active) restore(false); });
     return () => { active = false; clearTimeout(timer.current); upload.current?.abort(); };
   }, []);
-  useEffect(() => {
+  // In the same frame as the reader closing, so nothing typed or read in
+  // between misses the quote.
+  useLayoutEffect(() => {
     if (quoted && lastQuote.current !== quoted) {
       lastQuote.current = quoted;
       edit((text ? text + '\n\n' : '') + quoted.text.split('\n').map(s => '> ' + s).join('\n') + '\n\n');
