@@ -104,3 +104,7 @@ export class AlertFeed {
     }).slice(0, 3);
   }
 }
+
+export function quotaSelection(id: string) {
+  return load<string[] | undefined>(id + ':quota', undefined);
+}

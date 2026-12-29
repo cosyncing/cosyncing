@@ -11,7 +11,7 @@ import { t, tr } from './i18n';
 declare const WORKSPACE_MARKS: string[];
 const marks = new Set(WORKSPACE_MARKS);
 export function AgentMark({ tool }: { tool: string }) {
-  const file = (tool === 'pi' ? 'pi_agent' : tool.replaceAll('-', '_')) + '.png';
+  const file = (tool === 'pi' ? 'pi_agent' : tool === 'antigravity' ? 'antigravity_cli' : tool.replaceAll('-', '_')) + '.png';
   return marks.has(file) ? <img className="agent-mark" alt={tool} title={tool} src={'agent-' + file}/> :
     <Bot className="agent-mark" aria-label={tool}/>;
 }
@@ -26,14 +26,14 @@ export function unreadCompletions(events: AttentionEventView[]) {
   return keys;
 }
 
-type Status = SessionInfo['status'] | 'unread';
+type Status = SessionInfo['status'] | 'unread' | 'failed';
 export function StatusMark({ status, unread, words, title }: { status?: Status; unread?: boolean; words?: boolean; title?: string }) {
   if (!status) return null;
   const state = status === 'idle' && unread ? 'unread' : status;
-  const label = title ?? (state === 'working' ? tr('sessionRosterStatusWorking') : state === 'needs-input' ? tr('sessionRosterStatusNeedsInput') :
+  const label = title ?? (state === 'failed' ? t('Failed') : state === 'working' ? tr('sessionRosterStatusWorking') : state === 'needs-input' ? tr('sessionRosterStatusNeedsInput') :
     state === 'unread' ? tr('sessionRosterReadyToReview') : tr('sessionRosterStatusIdle'));
   return <>{state !== 'idle' && <i className={'status-mark ' + state} title={label} role="img" aria-label={label} aria-hidden={words}>
-    {state === 'working' ? <><b/><b/><b/></> : state === 'needs-input' ? '?' : null}
+    {state === 'working' ? <><b/><b/><b/></> : state === 'needs-input' ? '?' : state === 'failed' ? '!' : null}
   </i>}{words && label}</>;
 }
 

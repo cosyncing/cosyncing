@@ -9,8 +9,8 @@ import { FakeOpenCodeServe } from '../adapters/kits/fakes/opencode-serve.ts';
 import { codexUser, writeRollout } from '../harness/fakes/codex-rollout.ts';
 import { installFakeClaudeCli, promptTexts, type FakeClaudeCli } from '../harness/fakes/claude-cli.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
-import { activeTimeFixture } from '../../packages/typescript/broker/test/fixtures/tokdash-report-fixtures.ts';
-import { startFakeTokdash } from '../harness/fakes/tokdash.ts';
+import { activeTimeFixture, insightsFixture } from '../../packages/typescript/broker/test/fixtures/tokdash-report-fixtures.ts';
+import { quotaBucket, quotaProvider, quotaState, startFakeTokdash } from '../harness/fakes/tokdash.ts';
 import { seedBackgroundWork } from '../adapters/kits/fakes/claude-background-work.ts';
 import { createOffer } from '../harness/pairing.ts';
 import { OpencodeStore } from '../adapters/kits/fakes/opencode-cli.ts';
@@ -829,6 +829,20 @@ test('recover protected connections, keep transfers live and move the editor to 
 
 test('walk the desktop workspace from overview to settings with a draft open', async () => {
   const usage = startFakeTokdash();
+  const insights = insightsFixture({ range: undefined, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    hourly: { buckets: Array.from({ length: 24 }, (_, hour) => ({
+      hour, tokens: 1000000 * (hour % 5 + 1), cost: hour + 1, messages: hour + 12,
+    })) } });
+  usage.answer('insights', { json: insights });
+  usage.answer('quota', { json: quotaState({
+    codex: quotaProvider('codex', [quotaBucket('5h', 60, { account: 'default' })]),
+    antigravity: quotaProvider('antigravity', [
+      quotaBucket('gemini-old', 2, { resets_at: 1 }), quotaBucket('gemini-new', 74, { bucket_label: 'Pro' }),
+      quotaBucket('model', 48, { bucket_label: 'Gemini Flash' }), quotaBucket('claude', 88), quotaBucket('gpt', 62),
+      quotaBucket('chat_other', 1),
+      // Signing in to the provider expired, but its windows are still running.
+    ].map(b => ({ ...b, captured_at: Date.now() / 1000 - 3600 })), { status: 'stale_token' }),
+  }) });
   usage.answer('active-time', { json: activeTimeFixture({
     active_ms: 9_600_000, active_ms_sum: 10_000_000,
     by_tool: { codex: { tool_label: 'Codex', session_count: 2, active_ms: 10_000_000 } },
@@ -910,6 +924,23 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await dailyTokens.waitFor();
       expect(await dailyTokens.textContent()).toBe('19.9B');
       expect(await dailyTokens.getAttribute('value')).toBe('19893991786');
+      const overview = page.locator('.dashboard');
+      const pools = page.locator('.quotas section').filter({ hasText: 'Antigravity' });
+      await pools.getByText('Claude/GPT').waitFor();
+      expect(await pools.locator('.quota>span').allTextContents()).toEqual(['Gemini', 'Claude/GPT']);
+      expect(await pools.locator('.quota b').allTextContents()).toEqual(['48%', '62%']);
+      const hours = overview.locator('.hour');
+      expect(await hours.count()).toBe(24);
+      await hours.first().hover();
+      await hours.first().getByRole('tooltip').getByText('1.0M').waitFor();
+      await overview.getByRole('button', { name: /Messages/ }).click();
+      await hours.first().focus();
+      await hours.first().getByRole('tooltip').getByText('12', { exact: true }).waitFor();
+      await overview.getByRole('button', { name: /Tokens/ }).click();
+      const tops = await overview.locator('.queues, .activity, .limits, .queue').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().top));
+      expect(tops).toHaveLength(4);
+      expect(tops).toEqual([...tops].sort((a, b) => a - b));
       await capture('overview');
       const queue = page.locator('.queue');
       await page.locator('.queues').getByText('Running').click();
@@ -917,7 +948,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       // The Claude session counts too: its agent still runs after its turn.
       expect(await queue.locator('.queue-row').count()).toBe(2);
       expect(await rail.getByLabel('Filter sessions').inputValue()).toBe('');
-      await page.locator('.queues').getByText('Running').click();
+      await queue.getByRole('button', { name: 'Recent', exact: true }).click();
       await queue.getByText(pi.title).waitFor();
       await title('Filters').click();
       await rail.getByLabel('Session status').selectOption('working');
@@ -1093,6 +1124,8 @@ test('walk the desktop workspace from overview to settings with a draft open', a
           expect(await page.getByLabel('Runtime updates').isChecked()).toBe(false);
         }
         if (name === 'agents') {
+          await pools.getByText('Claude/GPT').waitFor();
+          expect(await pools.locator('.quota b').allTextContents()).toEqual(['48%', '62%']);
           const reset = page.locator('.quotas time').first();
           expect(await reset.getAttribute('datetime')).toBe(new Date(1_900_000_000_000).toISOString());
         }
@@ -1147,6 +1180,34 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.keyboard.press('Control+4');
       await heading('Settings');
       expect(await page.getByRole('combobox', { name: 'Assistant messages' }).inputValue()).toBe('final');
+
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1480, 960));
+      const remote = startFakeTokdash();
+      remote.answer('insights', { json: insights });
+      remote.answer('quota', { json: quotaState({ codex: quotaProvider('codex', [
+        quotaBucket('5h', 8, { account: 'default', resets_at: 1_900_000_030, captured_at: 1_799_999_900 }),
+      ], { status: 'failed', updated_at: 1_800_000_100 }) }) });
+      const second = await startBroker({ name: 'workspace-reports', token: true, env: { COSYNCING_TOKDASH_URL: remote.url } })
+        .catch(async e => { await remote.stop(); throw e; });
+      try {
+        await title(broker.url).click();
+        await page.getByRole('menuitem', { name: 'Add server' }).click();
+        await forget(page);
+        await page.getByLabel('Server address').fill(second.url);
+        await page.getByLabel('Access token').fill(second.token!);
+        await button('Connect').click();
+        await overview.getByRole('button', { name: 'All servers' }).click();
+        const codex = overview.locator('.quotas section').filter({ hasText: 'Codex' });
+        await codex.getByText(/Studio, /).waitFor();
+        expect(await codex.count()).toBe(1);
+        expect(await codex.locator('.quota b').innerText()).toBe('60%');
+        await overview.getByText('2 of 2 reporting').waitFor();
+        expect(await hours.first().locator(':scope > i').count()).toBe(2);
+        await capture('overview-all');
+        await queue.locator('.queue-row').filter({ hasText: pi.title }).filter({ hasText: 'Studio' }).click();
+        await title(broker.url).waitFor();
+        await transcript.getByText('Where does the search index get rebuilt?').waitFor();
+      } finally { await Promise.all([second.stop(), remote.stop()]); }
     });
   } finally { await Promise.all([broker.stop(), usage.stop()]); }
 });

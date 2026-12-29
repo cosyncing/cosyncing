@@ -2,7 +2,7 @@ import { language, t, tr } from './i18n';
 import { Count } from './counts';
 import { Component, useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Bell, Command, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal,
+import { ArrowLeft, Bell, CalendarClock, Command, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal,
   PanelLeft, PanelsTopLeft, Plus, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Roster } from '@cosyncing/broker-client';
@@ -16,13 +16,14 @@ import { Transfers, useTransfers } from './transfers';
 import { Playback, stopReading } from './voice';
 import { Updates } from './updates';
 import { Addresses } from './routes';
-import { AlertFeed, useAlerts, useDisplay } from './preferences';
+import { AlertFeed, quotaSelection, useAlerts, useDisplay } from './preferences';
 import { serverName, useNames } from './servers';
 import { AllServers, ShortcutHelp, ServerSwitcher, serverShortcut } from './navigation';
+import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
 import { Preferences, type Category } from './settings';
 import { SessionList, groupRoster, noFilters, RosterFilters, StatusMark, unreadCompletions } from './session-list';
-import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Action } from './tools';
+import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Notice, type Action } from './tools';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Transfers' | 'Updates' |
   'Keyboard shortcuts' | 'All servers';
@@ -32,6 +33,7 @@ type Layout = { name: string; tabs: string[]; titles?: Record<string, string>; a
   side?: Side; bounds?: import('@cosyncing/client-core').Bounds; file?: string };
 const empty: Layout = { name: '', tabs: [], active: '', sidebar: 258, width: 402, collapsed: false };
 type Destination = { account: Account; key: string; row?: string; title?: string };
+type Target = Destination | { account: Account; page: Page; category?: Category };
 function deviceId(id: string) {
   const key = id + ':client';
   const existing = load<string>(key, '');
@@ -67,11 +69,12 @@ export function mount(host: Host) {
   createRoot(document.getElementById('root')!).render(<App host={host}/>);
 }
 function App({ host }: { host: Host }) {
+  const [reports] = useState(() => new Map<string, Reading>());
   const [rosters] = useState(() => new Map<string, Roster>());
   const [accounts, list] = useState<Account[]>();
   const [active, pick] = useState(initial?.[0] ?? load('active', ''));
   const [adding, show] = useState<{ renew?: Account }>();
-  const [destination, target] = useState<Destination>();
+  const [destination, target] = useState<Target>();
   const [epoch, reload] = useState(0);
   const [error, fail] = useState('');
   useEffect(() => {
@@ -89,7 +92,8 @@ function App({ host }: { host: Host }) {
     }, err => fail(errorText(err)));
   }, []);
   const account = accounts?.find(a => a.id === active) ?? (initial ? undefined : accounts?.[0]);
-  const choose = (a: Account, next?: Destination) => {
+  const choose = (a: Account, next?: Target) => {
+    if (adding?.renew) reports.delete(a.id);
     target(next);
     list(prev => prev?.some(x => x.id === a.id) ? prev : [...(prev ?? []), a]);
     pick(a.id);
@@ -100,6 +104,7 @@ function App({ host }: { host: Host }) {
   async function forget(id: string) {
     const cleanup = forgetFiles(id).catch(() => false);
     rosters.delete(id);
+    reports.delete(id);
     forgetSettings(id);
     await host.remove(id);
     list(await host.list());
@@ -108,7 +113,7 @@ function App({ host }: { host: Host }) {
   if (error) return <p role="alert">{error}</p>;
   if (!accounts) return <Busy/>;
   if (!account) return <Servers host={host} choose={choose}/>;
-  return <><div className="workspace"><Workspace rosters={rosters} key={account.id + ':' + epoch} account={account} host={host} accounts={accounts}
+  return <><div className="workspace"><Workspace reports={reports} rosters={rosters} key={account.id + ':' + epoch} account={account} host={host} accounts={accounts}
     choose={(to, next) => choose(to, next)} destination={destination} servers={renew => show({ renew })}
     forget={id => void forget(id).catch(e => fail(errorText(e)))}/></div>
     {adding && <Servers host={host} renew={adding.renew} choose={choose} close={() => show(undefined)}/>}</>;
@@ -119,9 +124,9 @@ function offersLive(s?: SessionInfo) {
   const sync = s?.control?.terminalSync;
   return s?.attachMode === 'live' || s?.tool === 'claude' && !!sync?.supported && !!sync.active && sync.input !== 'answer-only';
 }
-function Workspace({ host, rosters, account, servers, accounts, choose, forget, destination }: {
-  host: Host; rosters: Map<string, Roster>; account: Account; servers: (renew?: Account) => void; accounts: Account[];
-  choose: (account: Account, to?: Destination) => void; forget(id: string): void; destination?: Destination;
+function Workspace({ host, reports, rosters, account, servers, accounts, choose, forget, destination }: {
+  host: Host; reports: Map<string, Reading>; rosters: Map<string, Roster>; account: Account; servers: (renew?: Account) => void; accounts: Account[];
+  choose: (account: Account, to?: Target) => void; forget(id: string): void; destination?: Target;
 }) {
   const { id } = account;
   const client = useMemo(() => host.client(id), [host, id]);
@@ -156,7 +161,9 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
   const [alerts, changeAlerts] = useAlerts();
   const [owner, own] = useState(false);
   const [routing, manage] = useState<Account>();
-  const [clearing, clear] = useState<AttentionEventView[]>([]);
+  const [clearing, clear] = useState<Notice[]>([]);
+  const [all, setAll] = useSaved('allServers', false);
+  const [revision, rescan] = useState(0);
   const feeds = useRef(new Map<string, AlertFeed>());
   const clickEvent = useRef<(e: AttentionEventView, from: Account) => void>(() => {});
   const [latency, setLatency] = useState(0);
@@ -187,6 +194,10 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
   const [narrow, resize] = useState(window.innerWidth < 810);
   const [drawer, toggle] = useState(false);
   const { active, tabs, side } = layout;
+  const home = page === 'Overview' || !page && !active;
+  const multi = accounts.length > 1;
+  const aggregate = all && multi;
+  useReports(host, accounts, reports, home && (authorized || multi) || authorized && page === 'Settings' && category === 'Agents', revision);
   const previousRoute = useRef('');
   const restoringRoute = useRef(false);
   const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
@@ -267,6 +278,7 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
     if (message.includes('rejected the credential')) {
       setReachable(false);
       rosters.delete(id);
+      reports.delete(id);
       recentTag.current = undefined;
       cursor.current = undefined;
       setBaseline(undefined);
@@ -302,6 +314,10 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
     return () => { fullRequest.current++; };
   }, [authorized, expanded]);
   async function refresh(force = false, periodic = false) {
+    if (force) {
+      for (const reading of reports.values()) reading.at = 0;
+      rescan(n => n + 1);
+    }
     if (force && authorized && expanded && !loadingFull) void loadFull(true);
     if (inFlight.current) return;
     const request = inFlight.current = Symbol();
@@ -405,8 +421,8 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
   }, [partial]);
   useEffect(() => {
     if (destination?.account.id === id) {
-      open(destination.key, undefined, destination.title);
-      if (destination.row) locate({ key: destination.row });
+      if ('page' in destination) navigate(destination.page, destination.category);
+      else go(destination);
     }
     void refresh();
     let ticks = 0;
@@ -505,22 +521,29 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
     inspect(!attachment && cwd && flat(path).startsWith(root) ? flat(path).slice(root.length) : path);
     view(attachment); anchor(line); set({ side: 'Files' });
   }
-  function chooseEvent(event: AttentionEventView) {
+  function chooseEvent(event: AttentionEventView, from: Account) {
     const action = event.action;
-    if (action.kind === 'open-session') open(sessionKey({ id: action.sessionId, tool: action.tool }));
-    else if (action.kind === 'open-usage-report') navigate('Settings', 'Usage');
-    else if (action.kind === 'open-attention-inbox') navigate('Notifications');
-    else navigate('Settings', action.kind === 'open-broker-health' ? 'Servers' : 'Agents');
+    if (action.kind === 'open-session') {
+      const type = event.kind === 'permission-required' ? 'permission-request' : event.kind === 'question-required' ? 'question-request' : undefined;
+      go({ account: from, key: sessionKey({ id: action.sessionId, tool: action.tool }), title: event.sessionTitle,
+        row: type && event.requestId && JSON.stringify([type, event.requestId]) });
+      return;
+    }
+    const page = action.kind === 'open-attention-inbox' ? 'Notifications' : 'Settings';
+    const category = action.kind === 'open-usage-report' ? 'Usage' : action.kind === 'open-broker-health' ? 'Servers' : 'Agents';
+    if (from.id === id) navigate(page, category);
+    else choose(from, { account: from, page, category });
   }
-  function markEvent(event: AttentionEventView, dismiss: boolean) {
-    void client.request('event', { clientId, id: event.id, revision: event.revision, dismiss })
-      .then(() => refresh(), e => fail(errorText(e)));
+  function markEvent({ account: from, event }: Notice, dismiss: boolean) {
+    void host.client(from.id).request('event', { clientId: deviceId(from.id), id: event.id, revision: event.revision, dismiss })
+      .then(() => {
+        if (closing.current) return;
+        if (from.id === id) void refresh();
+        else void readAttention(from);
+      }, e => fail(errorText(e)));
+    if (!dismiss) chooseEvent(event, from);
   }
-  clickEvent.current = (event, from) => {
-    if (from.id === id) chooseEvent(event);
-    else choose(from, event.action.kind === 'open-session' ?
-      { account: from, key: sessionKey({ id: event.action.sessionId, tool: event.action.tool }) } : undefined);
-  };
+  clickEvent.current = chooseEvent;
   function announce(from: Account, list: AttentionEventView[]) {
     const feed = feeds.current.get(from.id) ?? new AlertFeed();
     feeds.current.set(from.id, feed);
@@ -537,7 +560,24 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
   announcing.current = announce;
   const reads = useRef(new Map<string, symbol>());
   const [others, setOthers] = useState(new Map<string, Roster | null>());
-  const [otherUnread, setOtherUnread] = useState(new Map<string, Set<string>>());
+  const [otherEvents, setOtherEvents] = useState(new Map<string, AttentionEventView[] | null>());
+  const otherUnread = useMemo(() => new Map([...otherEvents].map(([key, list]) => [key, unreadCompletions(list ?? [])])), [otherEvents]);
+  const attentionReads = useRef(new Map<string, symbol>());
+  async function readAttention(other: Account, notify = false) {
+    const key = other.id;
+    const request = Symbol();
+    attentionReads.current.set(key, request);
+    const current = () => !closing.current && attentionReads.current.get(key) === request;
+    try {
+      const { events } = await host.client(key).request('attention', { clientId: deviceId(key) });
+      if (!current()) return;
+      const list = events.filter(e => !e.dismissedAt);
+      setOtherEvents(prev => new Map(prev).set(key, list));
+      if (notify) announcing.current(other, list);
+    } catch {
+      if (current()) setOtherEvents(prev => new Map(prev).set(key, null));
+    } finally { if (current()) attentionReads.current.delete(key); }
+  }
   async function readOther(other: Account, force = false) {
     const key = other.id;
     const cached = rosters.get(key);
@@ -552,34 +592,38 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
       setOthers(prev => new Map(prev).set(key, roster));
     } catch (e) {
       if (!current()) return;
-      if (errorText(e).includes('rejected the credential')) rosters.delete(key);
+      if (errorText(e).includes('rejected the credential')) { rosters.delete(key); reports.delete(key); }
       setOthers(prev => new Map(prev).set(key, null));
     } finally { if (current()) reads.current.delete(key); }
   }
+  const followAttention = home || page === 'Notifications' || page === 'All servers';
   useEffect(() => {
     const saved = accounts.filter(a => a.id !== id);
     if (!saved.length) return;
-    let current = true;
     function poll() {
       for (const other of saved) {
         if (!document.hidden && !reads.current.has(other.id)) void readOther(other);
         const notify = !detached && alerts.enabled && !alerts.muted.includes(other.id);
-        if (notify || page === 'All servers') void host.client(other.id).request('attention', { clientId: deviceId(other.id) }).then(({ events }) => {
-          if (!current) return;
-          setOtherUnread(prev => new Map(prev).set(other.id, unreadCompletions(events)));
-          if (notify) announcing.current(other, events.filter(e => !e.dismissedAt));
-        }, () => {});
+        if ((notify || followAttention && !document.hidden) && !attentionReads.current.has(other.id)) void readAttention(other, notify);
       }
     }
     poll();
     const timer = setInterval(poll, 30000);
-    return () => { current = false; clearInterval(timer); };
-  }, [alerts.enabled, alerts.muted, accounts, page === 'All servers']);
+    return () => clearInterval(timer);
+  }, [alerts.enabled, alerts.muted, accounts, followAttention, revision]);
   useEffect(() => {
     if (!clearing.length) return;
     const timer = setTimeout(() => {
-      void client.request('clearEvents', { clientId, events: clearing.map(e => ({ eventId: e.id, revision: e.revision })) })
-        .then(async () => { await refresh(); clear([]); }, e => { fail(errorText(e)); clear([]); });
+      const groups = Map.groupBy(clearing, n => n.account.id);
+      for (const [key, rows] of groups) {
+        void host.client(key).request('clearEvents', { clientId: deviceId(key),
+          events: rows.map(({ event }) => ({ eventId: event.id, revision: event.revision })) })
+          .then(() => key === id ? refresh() : readAttention(rows[0]!.account), e => fail(errorText(e)))
+          .finally(() => {
+            groups.delete(key);
+            if (!groups.size) clear(current => current === clearing ? [] : current);
+          });
+      }
     }, 6000);
     return () => clearTimeout(timer);
   }, [clearing]);
@@ -732,9 +776,20 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
     loading={loading || expanded && loadingFull}/>,
     [groups, kept, finished, folded, page, active, tabs, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
   const sidebar = narrow ? drawer : !layout.collapsed;
-  const home = page === 'Overview' || !page && !active;
+  const targets = aggregate ? accounts : [account];
+  const scope = multi && <div className="segments scope">{[false, true].map(value =>
+    <button key={String(value)} aria-pressed={aggregate === value} onClick={() => setAll(value)}>
+      {value ? tr('serverScopeAll') : tr('serverScopeCurrent')}</button>)}</div>;
+  const notices = !home && page !== 'Notifications' ? [] : targets.flatMap(from =>
+    (from.id === id ? events : otherEvents.get(from.id) ?? []).map(event =>
+      ({ account: from, event, name: multi ? serverName(from, names) : '' })))
+    .filter(n => !clearing.some(c => c.account.id === n.account.id && c.event.id === n.event.id && c.event.revision === n.event.revision))
+    .sort((a, b) => b.event.updatedAt - a.event.updatedAt);
+  const loadingNotices = loading || targets.some(a => a.id !== id && !otherEvents.has(a.id));
+  const otherLineage = useMemo(() => new Map((home && aggregate ? [...others] : []).map(([key, roster]) =>
+    [key, rosterLineage(roster?.sessions ?? [], showHidden)])), [home, aggregate, others, showHidden]);
   const currentPage = home ? 'Overview' : page;
-  const unread = events.filter(e => !e.readAt).length;
+  const unread = targets.reduce((n, a) => n + (a.id === id ? events : otherEvents.get(a.id) ?? []).filter(e => !e.readAt).length, 0);
   const clearHistory = () => { cache.current.clear(); remember([]); modal(undefined); };
   const style = { '--sidebar': layout.sidebar + 'px', '--panel': layout.width + 'px' } as CSSProperties;
   const name = serverName(account, names);
@@ -744,6 +799,7 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
     state.session?.authority?.prompt === 'answer-only' ? t('Answer only') : state.session?.authority?.prompt !== 'full' ? tr('sessionControlObserving') :
       session?.control?.terminalSync?.active ? tr('sessionControlSynced') : tr('sessionControlDriving');
   const refused = loading ? <Busy/> : <div className="empty problem" role="alert"><strong>{name}</strong><p>{error}</p><div className="bar">
+    {(home || page === 'Notifications') && scope}
     {rejected && <button className="primary" onClick={() => servers(account)}>{t('Sign in again')}</button>}
     <button className="outline" onClick={() => refresh(true)}>{t('Retry')}</button>
     <button onClick={() => navigate('Settings', 'Servers')}>{t('Servers')}</button></div></div>;
@@ -808,7 +864,7 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
       <Guard key={currentPage ?? active}>{page || !active ? <div className="page" key={currentPage}>
         {back && <button className="back" onClick={() => page === 'All servers' ? navigate('Overview') : navigate('Settings', 'General')}>
           <ArrowLeft/>{t(page === 'All servers' ? 'Overview' : 'Settings')}</button>}
-        {page === 'Settings' ? <Preferences category={category} select={selectCategory} navigate={navigate} host={host} account={account}
+        {page === 'Settings' ? <Preferences quota={reports.get(id)?.quota} category={category} select={selectCategory} navigate={navigate} host={host} account={account}
           accounts={accounts} client={authorized ? client : undefined} owner={owner} display={display} change={change} locale={locale} relocate={setLocale}
           hidden={showHidden} showHidden={hidden} overrides={Object.keys(filters).length} resetOverrides={() => setFilters({})}
           alerts={alerts} changeAlerts={changeAlerts} names={names} rename={rename} choose={to => { if (to.id !== id) choose(to); }}
@@ -822,16 +878,23 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
           <AllServers accounts={accounts} host={host} active={id} recent={reachable === false ? null : { sessions, complete }} others={others}
             reload={to => to.id === id ? refresh(true) : readOther(to, true)}
             unread={finished} otherUnread={otherUnread} open={go} background={background} ide={ide} scale={scale}/></section> :
-        !authorized ? refused :
-        page === 'Notifications' ? <Inbox events={events.filter(e => !clearing.some(c => c.id === e.id && c.revision === e.revision))}
-          refresh={() => refresh(true)} open={chooseEvent} act={markEvent}
+        !authorized && !((home || page === 'Notifications') && (aggregate || loading)) ? refused :
+        page === 'Notifications' ? <Inbox notices={notices} loading={loadingNotices} scope={scope}
+          refresh={() => refresh(true)} act={markEvent}
           clear={clearing.length ? <button onClick={() => clear([])}>{t('Undo clear')} · {clearing.length}</button> :
-            events.some(e => e.state !== 'active') && <button onClick={() => clear(events.filter(e => e.state !== 'active'))}>{t('Clear resolved notifications')}</button>}/> :
-        page === 'Scheduled sends' ? <Schedules client={client} add={() => modal('Schedule new')}/> :
-        <Overview client={client} lineage={recentLineage} unread={finished} events={events} complete={complete}
-          hidden={showHidden} background={background} ide={ide} open={open} all={accounts.length > 1 ? () => navigate('All servers') : undefined}
-          usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Agents')}
-          read={event => { chooseEvent(event); markEvent(event, false); }}/>}
+            notices.some(n => n.event.state !== 'active') &&
+              <button onClick={() => clear(notices.filter(n => n.event.state !== 'active'))}>{t('Clear resolved notifications')}</button>}/> :
+        page === 'Scheduled sends' ? <section><header className="page-title"><h2>{t('Scheduled sends')}</h2>{scope}
+          <button className="primary" onClick={() => modal('Schedule new')}><CalendarClock/>{t('Schedule new session')}</button></header>
+          {targets.map(a => <Schedules key={a.id} client={host.client(a.id)} name={aggregate ? serverName(a, names) : ''}/>)}</section> :
+        <Overview sources={targets.map(a => ({ ...reports.get(a.id), account: a, name: serverName(a, names), color: accounts.indexOf(a),
+          lineage: a.id === id ? recentLineage : otherLineage.get(a.id) ?? new Map(),
+          complete: a.id === id ? authorized && complete : !!others.get(a.id) && others.get(a.id)?.complete !== false,
+          selected: quotaSelection(a.id) ?? quotaSelection(id), unread: a.id === id ? finished : otherUnread.get(a.id) }))}
+          scope={scope} host={host} accounts={accounts} revision={revision} notices={notices} loading={loadingNotices}
+          hidden={showHidden} background={background} ide={ide} open={go} read={n => markEvent(n, false)}
+          inbox={() => navigate('Notifications')} scheduled={() => navigate('Scheduled sends')}
+          usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Agents')}/>}
       </div> : !authorized ? refused : <div className="body">
         <section className="chat"><header className="toolbar">
           <button className="session-heading" title={t('Session status')} aria-pressed={side === 'Status'} onClick={() => panel('Status')}>

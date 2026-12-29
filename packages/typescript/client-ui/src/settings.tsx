@@ -7,6 +7,7 @@ import { changeLanguage, languages, msg, t, tr } from './i18n';
 import { Resource } from './common';
 import { Choice, Copy, Go, Group, Toggle } from './fields';
 import { AppearanceImport } from './appearance';
+import type { Quota } from './quota';
 import { AgentSettings, Usage } from './reports';
 import { Devices } from './tools';
 import { VoiceSettings } from './voice';
@@ -56,7 +57,7 @@ function DisplaySettings({ display, change, locale, relocate, overrides, resetOv
         options={[['all', tr('toolsAssistantAll')], ['final', tr('toolDisplayFinalTitle')]]}/>
     </Group>
     <Group title={tr('settingsSessionVisibilityTitle')}>
-      <Toggle title={tr('settingsShowBackgroundSessionsTitle')} hint={tr('settingsShowBackgroundSessionsSubtitle')}
+      <Toggle title={tr('settingsShowBackgroundSessionsTitle')} hint={t('Show automated runs and subagents without a parent session. Linked subagents always appear under their parent.')}
         checked={display.background} change={background => change({ background })}/>
       <Toggle title={tr('settingsShowVscodeSessionsTitle')} hint={tr('settingsShowVscodeSessionsSubtitle')}
         checked={display.ide} change={ide => change({ ide })}/>
@@ -182,7 +183,7 @@ function ServerSettings({ accounts, account, names, rename, choose, add, routes,
 
 export type SettingsProps = {
   category: Category; select(value: Category): void; navigate(page: Destination): void;
-  host: Host; account: Account; accounts: Account[]; client?: Client; owner: boolean;
+  host: Host; account: Account; accounts: Account[]; client?: Client; owner: boolean; quota?: Quota | null;
   display: Display; change(patch: Partial<Display>): void; locale: string; relocate(value: string): void;
   hidden: boolean; showHidden(value: boolean): void; overrides: number; resetOverrides(): void;
   alerts: Alerts; changeAlerts(patch: Partial<Alerts>): void;
@@ -206,7 +207,7 @@ export function Preferences(p: SettingsProps) {
         {category === 'Display' && <DisplaySettings {...p}/>}
         {category === 'Notifications' && <NotificationSettings alerts={p.alerts} change={p.changeAlerts} host={host} accounts={accounts} names={p.names}/>}
         {category === 'Servers' && <ServerSettings {...p} client={client}/>}
-        {category === 'Agents' && (client ? <AgentSettings client={client} owner={p.owner}/> : offline)}
+        {category === 'Agents' && (client ? <AgentSettings client={client} owner={p.owner} id={account.id} quota={p.quota}/> : offline)}
         {category === 'Usage' && (client ? <Usage host={host} account={account} accounts={accounts} names={p.names}/> : offline)}
         {category === 'General' && <>
           <Group>

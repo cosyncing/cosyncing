@@ -1,81 +1,141 @@
-import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Server } from 'lucide-react';
-import type { AttentionEventView } from '@cosyncing/protocol';
-import type { Client } from '@cosyncing/broker-client';
-import { project, sessionKey, type RosterNode } from '@cosyncing/client-core';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
+import type { ScheduleRecord } from '@cosyncing/protocol';
+import { project, sessionKey, type Account, type Host, type RosterNode } from '@cosyncing/client-core';
 import { AgentMark, StatusMark, ownSessions, type Visibility } from './session-list';
-import { Quotas, Today } from './reports';
-import { msg, t, tr } from './i18n';
+import { Quotas, Today, type Reading } from './reports';
+import { eventStatus, when, type Notice } from './tools';
+import { t, tr } from './i18n';
 
-function lastActive(timestamp: number | undefined) {
-  if (!timestamp) return null;
-  const date = new Date(timestamp);
-  if (!Number.isFinite(date.getTime())) return null;
-  const locale = document.documentElement.lang;
-  const options: Intl.DateTimeFormatOptions = date.toDateString() === new Date().toDateString() ? { hour: 'numeric', minute: '2-digit' } :
-    { day: 'numeric', month: 'short' };
-  return <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>
-    {date.toLocaleString(locale, options)}
-  </time>;
-}
-
-const queues = [
-  { label: msg('attentionPageRecent'), hint: undefined, mark: undefined }, { label: msg('workspaceRunning'), hint: msg('workspaceRunningDetail'), mark: 'working' },
-  { label: msg('workspaceWaiting'), hint: msg('workspaceWaitingDetail'), mark: 'needs-input' },
-  { label: msg('workspaceUnreadCompletions'), hint: msg('workspaceCompletionsDetail'), mark: 'unread' },
-] as const;
+type Source = Pick<Reading, 'usage' | 'quota'> & {
+  account: Account; name: string; color: number; lineage: Map<string, RosterNode>; complete: boolean;
+  unread?: Set<string>; selected?: string[];
+};
 const pageSize = 10;
-export function Overview({ lineage, unread, events, complete, background, ide, hidden, open, read, all, usage, quota, client }: Visibility & {
-  lineage: Map<string, RosterNode>; unread: Set<string>; events: AttentionEventView[]; complete: boolean; client: Client; all?(): void;
-  open(key: string): void; read(event: AttentionEventView): void; usage(): void; quota(): void;
+const marks = ['working', 'needs-input', 'unread'] as const;
+
+export function Overview({ sources, scope, notices, loading, host, accounts, revision, open, read, inbox, scheduled, usage, quota, ...visibility }: Visibility & {
+  sources: Source[]; scope: ReactNode; notices: Notice[]; loading: boolean; host: Host; accounts: Account[]; revision: number;
+  open(to: { account: Account; key: string; title: string }): void; read(n: Notice): void;
+  inbox(): void; scheduled(): void; usage(): void; quota(): void;
 }) {
   const [category, select] = useState(0);
   const [offset, start] = useState(0);
-  const rows = useMemo(() => {
-    const recent = ownSessions(lineage, { background, ide, hidden })
-      .map(n => n.status === n.session.status ? n.session : { ...n.session, status: n.status })
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    return [recent, recent.filter(s => s.status === 'working'), recent.filter(s => s.status === 'needs-input')];
-  }, [lineage, background, ide, hidden]);
-  const completions = useMemo(() => events.filter(e =>
-    (e.kind === 'run-finished' || e.kind === 'goal-finished') && !e.readAt && !e.dismissedAt), [events]);
-  const current = rows[category];
-  const count = current?.length ?? completions.length;
+  const queue = useRef<HTMLElement>(null);
+  const [schedules, setSchedules] = useState(new Map<string, ScheduleRecord[] | null>());
+  useEffect(() => {
+    let current = true;
+    function load() {
+      for (const { id } of accounts) {
+        void host.client(id).request('schedules', null).then(result => result.schedules, () => null).then(list => {
+          if (current) setSchedules(prev => new Map(prev).set(id, list));
+        });
+      }
+    }
+    load();
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+    return () => { current = false; clearInterval(timer); };
+  }, [host, accounts, revision]);
+
+  const all = sources.length > 1;
+  const complete = sources.every(s => s.complete);
+  const recent = sources.flatMap(source => ownSessions(source.lineage, visibility).map(node => ({ node, source })))
+    .sort((a, b) => (b.node.session.updatedAt ?? 0) - (a.node.session.updatedAt ?? 0));
+  const rows = [recent, recent.filter(r => r.node.status === 'working'), recent.filter(r => r.node.status === 'needs-input'),
+    recent.filter(r => r.source.unread?.has(r.node.key))];
+  const labels = [tr('attentionPageRecent'), tr('workspaceRunning'), t('Waiting'), tr('sessionTurnTelemetryFinishedLabel')];
+  const current = rows[category]!;
+  const count = current.length;
   const from = Math.min(offset, Math.max(0, Math.ceil(count / pageSize) - 1) * pageSize);
   const end = from + pageSize;
-  return <section className="overview dashboard">
+  function show(index: number) {
+    select(index);
+    start(0);
+  }
+  const requests = notices.filter(n => eventStatus(n.event) === 'needs-input');
+  const notifications = notices.filter(({ event }) => eventStatus(event) === 'failed' ||
+    !event.readAt && event.kind !== 'permission-required' && event.kind !== 'question-required');
+  function note(n: Notice) {
+    const { account, event, name } = n;
+    const action = event.action;
+    const node = action.kind === 'open-session' ? sources.find(s => s.account.id === account.id)?.lineage
+      .get(sessionKey({ tool: action.tool, id: action.sessionId })) : undefined;
+    const title = node?.session.title || event.sessionTitle;
+    const where = [node && project(node.session), all && name].filter(Boolean).join(' · ');
+    return <button className="note" key={account.id + ':' + event.id} onClick={() => read(n)}>
+      <StatusMark status={eventStatus(event)}/><span><strong>{title || event.title}</strong>
+        <small>{title ? event.title : event.summary}</small>{where && <small>{where}</small>}</span>{when(event.updatedAt)}
+    </button>;
+  }
+  const upcoming = sources.flatMap(({ account, name, lineage }) => (schedules.get(account.id) ?? [])
+    .filter(s => s.state === 'scheduled').map(s => {
+      const session = s.sessionId && lineage.get(sessionKey({ tool: s.tool, id: s.sessionId }))?.session;
+      const folder = session ? project(session) : s.directory?.split(/[\\/]/).filter(Boolean).pop();
+      return { key: account.id + ':' + s.id, title: s.title || s.sessionTitle || s.text, at: s.nextRetryAt ?? s.at,
+        where: [folder || s.tool, all && name].filter(Boolean).join(' · ') };
+    })).sort((a, b) => a.at - b.at);
+  return <section className="dashboard">
     <header className="page-title"><div><small>{new Date().toLocaleDateString(document.documentElement.lang,
-      { weekday: 'long', day: 'numeric', month: 'long' })}</small><h1>{tr('workspaceOverviewHeading')}</h1></div>
-      {all && <button onClick={all}><Server/>{t('All servers')}</button>}
-    </header>
-    <div className="queues">{queues.map(({ label, hint, mark }, i) => {
-      const total = rows[i]?.length ?? completions.length;
-      return i > 0 && <button key={label} aria-pressed={i === category} onClick={() => { select(i === category ? 0 : i); start(0); }}>
-        <strong>{rows[i] && !complete && !total ? '—' : total}</strong><span><StatusMark status={mark}/>{tr(label)}</span><small>{tr(hint!)}</small>
+      { weekday: 'long', day: 'numeric', month: 'long' })}</small><h1>{tr('workspaceOverviewHeading')}</h1></div>{scope}</header>
+    <div className="queues">{marks.map((mark, i) => {
+      const total = rows[i + 1]!.length;
+      const pending = i === 2 ? loading : !complete;
+      return <button key={mark} aria-pressed={i + 1 === category} onClick={() => {
+        show(i + 1);
+        queue.current?.focus({ preventScroll: true });
+        queue.current?.scrollIntoView({ block: 'start' });
+      }}>
+        {!!total && <StatusMark status={mark}/>}<b>{!total && pending ? '—' : total}</b>
+        <span>{i === 1 ? tr('workspaceWaiting') : labels[i + 1]}</span>
       </button>;
     })}</div>
-    <section className="activity"><header><h3>{tr('workspaceToday')}</h3><button onClick={usage}>{tr('workspaceUsageDetails')}<ChevronRight/></button></header>
-      <Today client={client}/></section>
-    <section className="queue" aria-label={tr(queues[category]!.label)}>
-      <header><h3>{tr(queues[category]!.label)}</h3>{category > 0 && <button onClick={() => { select(0); start(0); }}>{tr(queues[0]!.label)}</button>}</header>
-      {current ? current.slice(from, end).map(s =>
-        <button key={sessionKey(s)} className="queue-row" onClick={() => open(sessionKey(s))}>
-          <AgentMark tool={s.tool}/><strong className="truncate">{s.title || s.id}</strong>
-          <StatusMark status={s.status} unread={unread.has(sessionKey(s))}/>
-          <small className="truncate">{project(s)}</small>{lastActive(s.updatedAt)}
-        </button>) : completions.slice(from, end).map(e =>
-        <button key={e.id} className="queue-row" onClick={() => read(e)}>
-          <StatusMark status="unread"/><strong className="truncate">{e.sessionTitle || e.title}</strong>
-          <small className="truncate">{e.sessionTitle ? e.title : e.summary}</small>{lastActive(e.updatedAt)}
-        </button>)}
-      {!count && <p className="hint">{!complete && current ? t('Incomplete list') : tr('workspaceNothingHere')}</p>}
-    </section>
-    {count > pageSize && <div className="pager">
-      <button disabled={!from} title={t('Previous page')} onClick={() => start(from - pageSize)}><ChevronLeft/></button>
-      <small aria-live="polite">{from + 1}–{Math.min(count, end)} / {count}</small>
-      <button disabled={end >= count} title={t('Next page')} onClick={() => start(end)}><ChevronRight/></button>
-    </div>}
-    <section className="limits"><header><h3>{tr('settingsQuotaPanelTitle')}</h3><button onClick={quota}>{tr('settingsEnhancementAgentsQuota')}<ChevronRight/></button></header>
-      <Quotas client={client}/></section>
+    <div className="columns">
+      <div className="main-column">
+        <Today sources={sources} usage={usage}/>
+        <section className="limits"><header><h3>{tr('settingsQuotaPanelTitle')}</h3><small>{tr('settingsQuotaRemainingLegend')}</small>
+          <button onClick={quota}>{tr('settingsEnhancementAgentsQuota')}<ChevronRight/></button></header>
+          <Quotas sources={sources}/>
+        </section>
+        <section className="queue" aria-label={tr('sessionsTitle')} ref={queue} tabIndex={-1}>
+          <div className="views">{labels.map((label, i) => <button key={i} aria-pressed={i === category} onClick={() => show(i)}>
+            {label}{i > 0 && <small>{rows[i]!.length}</small>}</button>)}</div>
+          {current.slice(from, end).map(({ node: { session, key, status }, source }) =>
+            <button key={source.account.id + ':' + key} className="queue-row"
+              onClick={() => {
+                const completion = source.unread?.has(key) && notifications.find(({ account, event }) =>
+                  account.id === source.account.id && (event.kind === 'run-finished' || event.kind === 'goal-finished') &&
+                  event.action.kind === 'open-session' && event.action.sessionId === session.id && event.action.tool === session.tool);
+                if (completion) read(completion);
+                else open({ account: source.account, key, title: session.title || session.id });
+              }}>
+              <AgentMark tool={session.tool}/><strong className="truncate">{session.title || session.id}</strong>
+              <small className="truncate">{project(session)}{all && ' · ' + source.name}</small>
+              <StatusMark status={status} unread={source.unread?.has(key)}/>{when(session.updatedAt)}
+            </button>)}
+          {!count && <p className="hint">{!complete ? t('Incomplete list') : tr('workspaceNothingHere')}</p>}
+          {count > pageSize && <div className="pager">
+            <button disabled={!from} title={t('Previous page')} onClick={() => start(from - pageSize)}><ChevronLeft/></button>
+            <small aria-live="polite">{from + 1}–{Math.min(count, end)} / {count}</small>
+            <button disabled={end >= count} title={t('Next page')} onClick={() => start(end)}><ChevronRight/></button>
+          </div>}
+        </section>
+      </div>
+      <aside className="rail">
+        <section><header><h3>{t('Needs you')}</h3>{requests.length > 3 && <button onClick={inbox}>{t('View all')}</button>}</header>
+          {requests.slice(0, 5).map(note)}
+          {!requests.length && <small>{loading ? t('Loading…') : t('No pending decisions.')}</small>}
+        </section>
+        <section><header><h3>{t('Notifications')}</h3><button onClick={inbox}>{t('View all')}</button></header>
+          {notifications.slice(0, 5).map(note)}
+          {!notifications.length && <small>{loading ? t('Loading…') : t('No notifications')}</small>}
+        </section>
+        <section><header><h3>{tr('scheduleStateScheduled')}</h3><button onClick={scheduled}>{t('View all')}</button></header>
+          {upcoming.slice(0, 5).map(s => <button className="note" key={s.key} onClick={scheduled}><Clock/>
+            <span><strong className="truncate">{s.title}</strong><small>{s.where}</small></span>{when(s.at)}</button>)}
+          {!upcoming.length && <small>{sources.some(s => !schedules.has(s.account.id)) ? t('Loading…') :
+            sources.some(s => !schedules.get(s.account.id)) ? t('Incomplete list') : t('No scheduled messages.')}</small>}
+        </section>
+      </aside>
+    </div>
   </section>;
 }

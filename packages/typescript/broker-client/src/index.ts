@@ -36,7 +36,8 @@ export type BrowserFile = { path: string; data: string; encoding: string; mimeTy
 export type Directory = { path: string; entries?: { name: string; type: string }[]; stat: { type: string } };
 export type Totals = { tokens: number; cost: number; requests: number };
 export type Report = {
-  timezone?: string | null; totals: Totals; activeTime?: { activeMs: number | null } | null;
+  timezone?: string | null; day?: { start: number; end: number }; range?: { from: string; to: string; recognized: boolean };
+  totals: Totals; activeTime?: { activeMs: number | null; activeMsSum?: number | null } | null;
   tools?: { tool: string; label: string | null; tokens: number; cost: number; requests: number | null }[];
   daily?: (Totals & { date: string })[] | null;
   hourly?: { buckets: (Totals & { hour: number })[] } | null; sourceErrors?: unknown[];
@@ -97,7 +98,9 @@ export type Operations = {
   scheduleAction: [{ id: string; expectedRevision: number; action: ScheduleAction | 'cancel' }, unknown];
   usage: [{ from: string; to: string }, { data: Report; cachedAt: number; servedFromCache: boolean; recapUrl?: string }];
   quota: [null, { data: { enabled: boolean; providers?: Record<string, {
-    status: string; buckets?: { bucket: string; bucket_label?: string; remaining_percent?: number | null; resets_at?: number | null }[]
+    plan?: string | null; status: string; status_at?: number | null; updated_at?: number | null;
+    buckets?: { bucket: string; bucket_label?: string; remaining_percent?: number | null; resets_at?: number | null;
+      account?: string; captured_at?: number; status?: string; unlimited?: boolean }[]
   }> } }];
   warnings: [boolean | null, { enabled: boolean }];
   health: [null, Health];

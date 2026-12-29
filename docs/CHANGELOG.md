@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- In the desktop and browser previews, Overview shows hourly activity,
+  usage limits, sessions, notifications and scheduled messages across your
+  servers. Shared accounts appear once, and Antigravity shows two limits.
 - The desktop and browser previews show live subagent activity under each
   parent session. Select the child count to see finished work. Switch servers
   from the sidebar or with Ctrl+Shift+1–9 (⌘⇧1–9 on Mac).

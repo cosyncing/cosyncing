@@ -5,6 +5,7 @@ import { Bell, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react
 import type { AttentionEventView, SessionInfo, ScheduleCreate, ScheduleRecord, ScheduleRetryPolicy, ModelOption } from '@cosyncing/protocol';
 import type { Client, Profile, Agent } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host, type Row, words } from '@cosyncing/client-core';
+import { StatusMark } from './session-list';
 import { Dialog, Resource } from './common';
 
 export function Servers({ host, renew, choose, close }: {
@@ -162,30 +163,37 @@ export function SearchHistory({ entries, go, close, more, clear }: {
       </>)}
   </Dialog>;
 }
-const when = (time?: number) => {
+export const when = (time?: number) => {
   if (!time) return null;
   const date = new Date(time);
   const locale = document.documentElement.lang;
   return <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>{date.toLocaleString(locale,
-    date.toDateString() === new Date().toDateString() ? { hour: 'numeric', minute: '2-digit' } : { day: 'numeric', month: 'short' })}</time>;
+    date.toDateString() === new Date().toDateString() ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : { day: 'numeric', month: 'short' })}</time>;
 };
-export function Inbox({ events, open, act, refresh, clear }: { events: AttentionEventView[]; clear: ReactNode;
-  open(event: AttentionEventView): void; act(event: AttentionEventView, dismiss: boolean): void; refresh(): void }) {
+export type Notice = { account: Account; name: string; event: AttentionEventView };
+export function eventStatus(event: AttentionEventView) {
+  if (event.kind === 'run-failed' || event.kind === 'scheduled-send-failed') return 'failed';
+  if (event.state === 'active' && (event.kind === 'question-required' || event.kind === 'permission-required')) return 'needs-input';
+  return event.readAt ? undefined : 'unread';
+}
+export function Inbox({ notices, act, refresh, clear, scope, loading }: { notices: Notice[]; clear: ReactNode; scope: ReactNode;
+  loading: boolean; act(notice: Notice, dismiss: boolean): void; refresh(): void }) {
   const [unread, filter] = useState(false);
-  const visible = unread ? events.filter(e => !e.readAt) : events;
-  return <section><header className="page-title"><h2>{t('Notifications')}</h2>
-    {clear}<button onClick={refresh} title={t('Refresh')}><RefreshCw/></button></header>
-    <div className="segments">{[false, true].map(value =>
+  const fresh = notices.filter(n => !n.event.readAt);
+  const visible = unread ? fresh : notices;
+  return <section><header className="page-title"><h2>{t('Notifications')}</h2>{scope}</header>
+    <div className="bar"><div className="segments">{[false, true].map(value =>
       <button key={String(value)} aria-pressed={unread === value} onClick={() => filter(value)}>
-        {t(value ? 'Unread' : 'All')}<small>{value ? events.filter(e => !e.readAt).length : events.length}</small>
-      </button>)}</div>
-    {!visible.length && <div className="empty"><Bell/>{t('No notifications')}</div>}
-    {visible.map(event => <div className={'notice' + (event.readAt ? '' : ' fresh')} key={event.id}>
-      <button className="queue-row" onClick={() => { open(event); act(event, false); }}>
-        <i className={event.readAt ? '' : event.severity === 'action-required' ? 'needs-input' : 'unread'}/>
-        <strong className="truncate">{event.sessionTitle || event.title}</strong>
-        <small className="truncate">{event.sessionTitle ? event.title : event.summary}</small>{when(event.updatedAt)}</button>
-      <button title={t('Dismiss')} onClick={() => act(event, true)}><X/></button>
+        {t(value ? 'Unread' : 'All')}<small>{value ? fresh.length : notices.length}</small>
+      </button>)}</div><span className="spacer"/>{clear}<button onClick={refresh} title={t('Refresh')}><RefreshCw/></button></div>
+    {!visible.length && <div className="empty"><Bell/>{loading ? t('Loading…') : t('No notifications')}</div>}
+    {visible.map(n => <div className={'notice' + (n.event.readAt ? '' : ' fresh')} key={n.account.id + ':' + n.event.id}>
+      <button className="queue-row" onClick={() => act(n, false)}>
+        <StatusMark status={eventStatus(n.event)}/>
+        <strong className="truncate">{n.event.sessionTitle || n.event.title}</strong>
+        <small className="truncate">{n.event.sessionTitle ? n.event.title : n.event.summary}</small>
+        {n.name && <small className="truncate" title={n.name}>{n.name}</small>}{when(n.event.updatedAt)}</button>
+      <button title={t('Dismiss')} onClick={() => act(n, true)}><X/></button>
     </div>)}</section>;
 }
 function RetryFields({ policy }: { policy?: ScheduleRetryPolicy }) {
@@ -276,7 +284,7 @@ export function Launch({ client, session, schedule, directory, created, close }:
     </form>
   </Dialog>;
 }
-export function Schedules({ client, add }: { client: Client; add: () => void }) {
+export function Schedules({ client, name }: { client: Client; name: string }) {
   const [error, fail] = useState('');
   const [editing, edit] = useState<ScheduleRecord>();
   const [busy, setBusy] = useState(false);
@@ -286,8 +294,7 @@ export function Schedules({ client, add }: { client: Client; add: () => void }) 
     catch (e) { fail(errorText(e) + ' Refresh to review any changes before retrying.'); }
     finally { setBusy(false); }
   }
-  return <section><header className="page-title"><h2>{t('Scheduled sends')}</h2>
-    <button className="primary" onClick={add}><CalendarClock/>{t('Schedule new session')}</button></header>
+  return <section>{name && <h3>{name}</h3>}
     {error && <p role="alert">{error}</p>}
     <Resource query={() => client.request('schedules', null)}>{({ schedules }, reload) => <>
       <button onClick={reload}><RefreshCw/>{t('Refresh')}</button>

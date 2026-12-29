@@ -5,9 +5,13 @@ import { REPO_ROOT, eventually, startBroker } from '../harness/index.ts';
 import { codexAgent, codexUser, writeRollout } from '../harness/fakes/codex-rollout.ts';
 import { openCodeRows, startFakeOpenCode } from '../harness/fakes/opencode-server.ts';
 import { launchBrowser, newScenarioContext } from '../harness/browser.ts';
+import { startFakeTokdash } from '../harness/fakes/tokdash.ts';
+import { insightsFixture } from '../../packages/typescript/broker/test/fixtures/tokdash-report-fixtures.ts';
 import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 
 test('review a live change, chat, inspect an isolated document and return through local search', async () => {
+  const usage = startFakeTokdash();
+  usage.answer('insights', { json: insightsFixture({ range: undefined, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
   let openCode!: ReturnType<typeof startFakeOpenCode>;
   const broker = await startBroker({ name: 'workspace-browser', env: paths => {
     const item = (payload: Record<string, unknown>) => ({
@@ -24,8 +28,8 @@ test('review a live change, chat, inspect an isolated document and return throug
     ] });
     openCode = startFakeOpenCode(paths.root);
     openCode.setRows([openCodeRows.user('msg_initial', 1, 'Check the release branch')]);
-    return { COSYNCING_WEB_DIR: join(REPO_ROOT, 'apps/web/dist'), COSYNCING_FS_REMOTE_ENABLED: '1', OPENCODE_URL: openCode.url };
-  } }).catch(error => { openCode?.stop(); throw error; });
+    return { COSYNCING_TOKDASH_URL: usage.url, COSYNCING_WEB_DIR: join(REPO_ROOT, 'apps/web/dist'), COSYNCING_FS_REMOTE_ENABLED: '1', OPENCODE_URL: openCode.url };
+  } }).catch(async error => { await usage.stop(); openCode?.stop(); throw error; });
   try {
     const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'notes', { title: 'Release notes',
       history: [{ t: 'user', text: 'Write the release notes', key: 'first' }] });
@@ -54,6 +58,17 @@ test('review a live change, chat, inspect an isolated document and return throug
           await page.keyboard.press('Control+Shift+p');
           await page.getByRole('dialog').getByText(name, { exact: true }).click();
         };
+        const overview = page.locator('.dashboard');
+        await overview.getByRole('heading', { name: 'Your day, in sync.' }).waitFor();
+        expect(await overview.getByRole('button', { name: 'All servers' }).count()).toBe(0);
+        await overview.getByRole('table').waitFor({ state: 'attached' });
+        expect(await overview.getByRole('row').count()).toBe(25);
+        await overview.locator('.hour').first().hover();
+        await overview.getByRole('tooltip').getByText('861M').waitFor();
+        await overview.getByRole('meter', { name: 'Weekly' }).waitFor();
+        await overview.getByRole('heading', { name: 'Needs you' }).waitFor();
+        await overview.getByRole('heading', { name: 'Scheduled' }).waitFor();
+        await overview.locator('.queue').getByText('Release notes').waitFor();
         const switcher = roster.locator('button[aria-haspopup=menu]');
         await switcher.click();
         await page.getByRole('menuitemradio', { checked: true }).press('Escape');
@@ -239,5 +254,5 @@ test('review a live change, chat, inspect an isolated document and return throug
         throw error;
       } finally { await context.close(); }
     } finally { await browser.close(); }
-  } finally { openCode.stop(); await broker.stop(); }
+  } finally { openCode.stop(); await broker.stop(); await usage.stop(); }
 });

@@ -20,6 +20,24 @@ export function changeLanguage(value: string) {
   select(value);
 }
 const extra: Record<string, [string, string, string, string]> = {
+  "Messages": ["消息数", "メッセージ数", "메시지 수", "Mensajes"],
+  "Unknown": ["未知", "不明", "알 수 없음", "Sin datos"],
+  "Agent time": ["智能体用时", "エージェント時間", "에이전트 시간", "Tiempo de agente"],
+  "Other": ["其他", "その他", "기타", "Otros"],
+  "Waiting": ["等待中", "待機中", "대기 중", "En espera"],
+  "Needs you": ["需要你处理", "対応が必要", "응답 필요", "Necesita tu atención"],
+  "View all": ["查看全部", "すべて表示", "모두 보기", "Ver todo"],
+  "Unlimited": ["无限制", "無制限", "무제한", "Sin límite"],
+  "Could not update. This is the last reading.": ["更新失败，显示的是上次数据。", "更新できませんでした。前回のデータです。", "업데이트하지 못했습니다. 마지막 데이터입니다.", "No se pudo actualizar. Es el último dato."],
+  "1 agent without a recent reading": ["1 个智能体没有近期数据", "最新データがないエージェント 1 件", "최근 데이터가 없는 에이전트 1개", "1 agente sin datos recientes"],
+  "{count} agents without a recent reading": ["{count} 个智能体没有近期数据", "最新データがないエージェント {count} 件", "최근 데이터가 없는 에이전트 {count}개", "{count} agentes sin datos recientes"],
+  "Hourly data is unavailable.": ["暂无每小时数据。", "時間別データがありません。", "시간별 데이터가 없습니다.", "No hay datos por hora."],
+  "Different day boundaries prevent an hourly comparison.": ["每日起止时间不同，无法按小时比较。", "1 日の区切りが異なるため、時間別に比較できません。", "하루의 시작과 끝이 달라 시간별로 비교할 수 없습니다.", "Los días empiezan a distintas horas y no se pueden comparar por hora."],
+  "Show automated runs and subagents without a parent session. Linked subagents always appear under their parent.": [
+    "显示自动运行和没有父会话的子智能体。已关联的子智能体始终显示在父会话下方。",
+    "自動実行と親セッションのないサブエージェントを表示します。親がある場合は常にその下に表示されます。",
+    "자동 실행과 상위 세션이 없는 하위 에이전트를 표시합니다. 연결된 하위 에이전트는 항상 상위 세션 아래에 표시됩니다.",
+    "Muestra ejecuciones automáticas y subagentes sin sesión principal. Los subagentes vinculados siempre aparecen debajo de su sesión principal."],
   "Another server needs input": ["其他服务器需要你回应", "別のサーバーで入力が必要です", "다른 서버에서 입력이 필요합니다", "Otro servidor necesita tu respuesta"],
   "{count} waiting": ["{count} 个待处理", "{count} 件の応答待ち", "{count}개 대기 중", "{count} en espera"],
   "{count} steps": ["{count} 个步骤", "{count} ステップ", "{count}단계", "{count} pasos"],
