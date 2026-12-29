@@ -388,7 +388,6 @@ class _TokenEntryForm extends StatelessWidget {
             readOnly: true,
             autofillHints: const [AutofillHints.username],
             decoration: InputDecoration(
-              border: const OutlineInputBorder(),
               labelText: l10n.brokerGateBrokerFieldLabel,
             ),
           ),
@@ -399,7 +398,6 @@ class _TokenEntryForm extends StatelessWidget {
             obscureText: true,
             autofillHints: const [AutofillHints.password],
             decoration: InputDecoration(
-              border: const OutlineInputBorder(),
               labelText: l10n.brokerGateTokenFieldLabel,
             ),
             keyboardType: TextInputType.visiblePassword,

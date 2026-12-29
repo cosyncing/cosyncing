@@ -260,7 +260,7 @@ bool looksLikeBinaryDiff(String patch) {
 /// file, in order — the client mirror of the broker's `splitUnifiedDiffFiles`,
 /// used to restore per-file rendering after fetching a referenced oversized
 /// diff (the aggregate arrives as one body, but a multi-file result must still
-/// show one bordered box per file). Boundaries: a `diff `/`diff --git` line, or
+/// show one panel per file). Boundaries: a `diff `/`diff --git` line, or
 /// a `--- `/`+++ ` header pair once the current file has body content already —
 /// the same range-safe rule as [parseUnifiedDiff]. Returns `[patch]` unchanged
 /// when it holds a single file (or no detectable boundary).
@@ -437,8 +437,8 @@ class _DiffBodyRefView {
 }
 
 /// Renders the expanded diff area of an edit tool-result. Chooses between an
-/// oversized-diff fetch reference, a multi-file `fileChanges` set (one bordered
-/// diff per file), or a single inline unified diff — in that order.
+/// oversized-diff fetch reference, a multi-file `fileChanges` set (one diff
+/// panel per file), or a single inline unified diff — in that order.
 class _ToolDiffSection extends StatelessWidget {
   const _ToolDiffSection({
     this.diff,
@@ -577,7 +577,7 @@ class _DiffRefViewState extends ConsumerState<_DiffRefView> {
     Widget shell(Widget child, {Key? key}) => Container(
       key: key,
       decoration: BoxDecoration(
-        border: Border.all(color: theme.colorScheme.outlineVariant),
+        color: tokens.surface2,
         borderRadius: BorderRadius.circular(tokens.radiusMd),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -657,7 +657,7 @@ class _DiffRefViewState extends ConsumerState<_DiffRefView> {
   }
 
   /// Renders the fetched aggregate. A multi-file result is re-split back into
-  /// one bordered box per file (operation, rename source, and label come from
+  /// one panel per file (operation, rename source, and label come from
   /// the kept `fileChanges` metadata), so a referenced diff looks like an
   /// inline one (finding 3). If the broker clipped the aggregate mid-list, the
   /// dropped files still get an explicit "N files not shown" note rather than
@@ -819,7 +819,7 @@ class _DiffViewState extends State<_DiffView> {
     return Container(
       key: const Key('tool-diff-view'),
       decoration: BoxDecoration(
-        border: Border.all(color: theme.colorScheme.outlineVariant),
+        color: tokens.surface2,
         borderRadius: BorderRadius.circular(tokens.radiusMd),
       ),
       clipBehavior: Clip.antiAlias,

@@ -30,6 +30,8 @@ ThemeData buildAppTheme(
     onPrimaryContainer: t.textPrimary,
     secondary: t.accent,
     onSecondary: t.accentInk,
+    secondaryContainer: t.accentSurface,
+    onSecondaryContainer: t.textPrimary,
     tertiary: t.accent,
     onTertiary: t.accentInk,
     error: t.statusError,
@@ -68,9 +70,34 @@ ThemeData buildAppTheme(
       surfaceTintColor: Colors.transparent,
       elevation: 0,
     ),
-    // The scheme leaves secondaryContainer to default to secondary, the
-    // accent, which is also the bar's fill: every determinate bar drew full
-    // whatever its value. The separator is the unfilled hairline instead.
+    // Keep borders off the controls themselves. Focus, errors and selection
+    // still have their own foregrounds, state layers and labels.
+    inputDecorationTheme: InputDecorationThemeData(
+      filled: true,
+      fillColor: t.surface2,
+      border: InputBorder.none,
+    ),
+    outlinedButtonTheme: const OutlinedButtonThemeData(
+      style: ButtonStyle(side: WidgetStatePropertyAll(BorderSide.none)),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        side: const WidgetStatePropertyAll(BorderSide.none),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(t.radiusSm),
+          ),
+        ),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      side: BorderSide.none,
+      backgroundColor: t.surface2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(t.radiusSm),
+      ),
+    ),
+    // A determinate track needs its own color, distinct from the filled bar.
     progressIndicatorTheme: ProgressIndicatorThemeData(
       linearTrackColor: t.separator,
     ),
@@ -94,11 +121,9 @@ ThemeData buildAppTheme(
     primaryTextTheme: _untracked(theme.primaryTextTheme),
     // Material draws a notice as an inverse bar: white in dark mode, with its
     // button in the accent, which here is the bar's own color. It is a raised
-    // plane of the active brightness instead, like a menu. The hairline marks
-    // its edge where a dark theme hides the shadow.
+    // plane of the active brightness instead, like a menu.
     snackBarTheme: SnackBarThemeData(
       backgroundColor: t.surface2,
-      shape: Border(top: BorderSide(color: t.separator)),
       // Sizes join a theme's text styles only once it is localized, so the
       // notice's style brings the body geometry itself.
       contentTextStyle: Typography.englishLike2021.bodyMedium!

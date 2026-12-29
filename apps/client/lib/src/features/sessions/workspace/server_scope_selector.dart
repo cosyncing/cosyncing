@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 /// Two independent scopes share the same control in Overview and the roster.
 ///
-/// Only the selected side is filled; there is no track behind the pair.
+/// Weight and color distinguish the selected scope on the surrounding surface.
 class ServerScopeSelector extends StatelessWidget {
   /// Creates a server scope control.
   const ServerScopeSelector({
@@ -27,103 +27,51 @@ class ServerScopeSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final l = AppLocalizations.of(context);
-    final radius = BorderRadius.circular(tokens.radiusMd);
     final scope = compact ? 'usage' : 'roster';
-    if (compact) {
-      final touch = switch (Theme.of(context).platform) {
-        TargetPlatform.android ||
-        TargetPlatform.iOS ||
-        TargetPlatform.fuchsia => true,
-        _ => false,
-      };
-      // The selected fill is slimmer than the touch target around it.
-      final inset = EdgeInsets.symmetric(vertical: touch ? 4 : 0);
-      return Material(
-        type: MaterialType.transparency,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final value in [false, true])
-              // Large text wraps instead of leaving a narrow phone.
-              Flexible(
-                child: Semantics(
-                  selected: all == value,
-                  button: true,
-                  child: InkWell(
-                    key: Key('$scope-scope-${value ? 'all' : 'current'}'),
-                    borderRadius: radius,
-                    onTap: () => onChanged(value),
-                    child: Padding(
-                      padding: inset,
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 32),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: value == all ? tokens.accentSurface : null,
-                          borderRadius: radius,
-                        ),
-                        child: Center(
-                          widthFactor: 1,
-                          heightFactor: 1,
-                          child: Text(
-                            value ? l.serverScopeAll : l.serverScopeCurrent,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(
-                                  color: value == all
-                                      ? tokens.textPrimary
-                                      : tokens.textSecondary,
-                                ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      );
-    }
+    final touch = switch (Theme.of(context).platform) {
+      TargetPlatform.android ||
+      TargetPlatform.iOS ||
+      TargetPlatform.fuchsia => true,
+      _ => false,
+    };
+    final label = Theme.of(context).textTheme.labelMedium;
     return Material(
       type: MaterialType.transparency,
       child: Row(
+        mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
         children: [
           for (final value in [false, true])
-            Expanded(
+            Flexible(
+              fit: compact ? FlexFit.loose : FlexFit.tight,
               child: Semantics(
                 selected: all == value,
                 button: true,
-                child: Material(
-                  borderRadius: radius,
-                  color: value == all
-                      ? tokens.accentSurface
-                      : Colors.transparent,
-                  child: InkWell(
-                    key: Key(
-                      '$scope-scope-${value ? 'all' : 'current'}',
+                child: InkWell(
+                  key: Key('$scope-scope-${value ? 'all' : 'current'}'),
+                  onTap: () => onChanged(value),
+                  hoverColor: tokens.surfaceHover,
+                  child: Container(
+                    constraints: BoxConstraints(
+                      minHeight: compact && !touch ? 32 : 40,
                     ),
-                    borderRadius: radius,
-                    onTap: () => onChanged(value),
-                    child: Container(
-                      alignment: Alignment.center,
-                      constraints: const BoxConstraints(minHeight: 40),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 4,
-                      ),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 12 : 4,
+                      vertical: 4,
+                    ),
+                    child: Center(
+                      widthFactor: compact ? 1 : null,
+                      heightFactor: 1,
                       child: Text(
                         value ? l.serverScopeAll : l.serverScopeCurrent,
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(
-                              color: value == all
-                                  ? tokens.textPrimary
-                                  : tokens.textSecondary,
-                            ),
                         textAlign: TextAlign.center,
+                        style: label?.copyWith(
+                          color: all == value
+                              ? tokens.textPrimary
+                              : tokens.textSecondary,
+                          fontWeight: all == value
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                        ),
                       ),
                     ),
                   ),

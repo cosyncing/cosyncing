@@ -819,7 +819,6 @@ class _CompatibilityNotice extends StatelessWidget {
       decoration: BoxDecoration(
         color: colors.tertiaryContainer.withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(tokens.radiusMd),
-        border: Border.all(color: colors.tertiary),
       ),
       child: SelectionArea(
         child: Row(

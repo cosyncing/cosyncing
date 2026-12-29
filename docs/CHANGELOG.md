@@ -11,8 +11,17 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
 - In Overview, **All servers** now shows usage limits across saved servers.
   Shared accounts appear once with the latest reading and the server names.
+
+### Changed
+
+- The desktop session bar and Overview button now match the 32 dp file
+  tab bar, giving conversations 20 dp more vertical space.
+- **This server** and **All servers** use bold text for the active scope.
+  Inputs, chips, menus and panels use fewer outlines.
 
 ## 0.16.5 — 2026-12-28
 

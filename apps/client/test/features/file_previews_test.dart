@@ -206,6 +206,20 @@ void main() {
       app.tester.view.physicalSize = const Size(1440, 900);
       await app.settle();
       final tabs = find.byKey(const Key('file-tabs-strip'));
+      final right = app.tester.getRect(tabs);
+      final overview = app.tester.getRect(
+        find.byKey(const Key('workspace-overview-tab')),
+      );
+      expect(right.height, 32);
+      expect(overview.size, const Size.square(32));
+      expect(overview.top, right.top);
+      expect(overview.bottom, right.bottom);
+      expect(
+        app.tester
+            .getCenter(find.byKey(const Key('workspace-close-all-tabs')))
+            .dy,
+        right.center.dy,
+      );
       Finder fileTab(String name) =>
           find.descendant(of: tabs, matching: find.text(name));
       await app.tap(fileTab('plan.md'));

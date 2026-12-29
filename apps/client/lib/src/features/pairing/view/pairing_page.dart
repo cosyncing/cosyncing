@@ -142,7 +142,6 @@ class _PairingFormState extends ConsumerState<PairingForm>
           enabled: !state.isBusy,
           decoration: InputDecoration(
             labelText: l10n.pairingFieldLabel,
-            border: const OutlineInputBorder(),
             hintText: l10n.pairingFieldHint,
             alignLabelWithHint: true,
           ),
@@ -155,7 +154,6 @@ class _PairingFormState extends ConsumerState<PairingForm>
           enabled: !state.isBusy,
           decoration: InputDecoration(
             labelText: l10n.pairingBrokerUrlLabel,
-            border: const OutlineInputBorder(),
             hintText: l10n.pairingBrokerUrlHint,
             helperText: l10n.pairingBrokerUrlHelp,
             helperMaxLines: 3,
