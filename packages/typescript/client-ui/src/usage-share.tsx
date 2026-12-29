@@ -85,10 +85,13 @@ function draw(canvas: HTMLCanvasElement, report: Report, { period, range, card, 
       bars(cells.map(c => c.day?.tokens ?? null), cells.map(c => weekday(c.row)), 519);
     } else {
       const columns = cells.at(-1)!.column + 1;
-      const step = Math.min(17, 312 / columns);
+      // A year in one strip is too small to read. Fold it into two.
+      const folds = columns > 30 ? 2 : 1, width = Math.ceil(columns / folds);
+      const step = folds > 1 ? 10 : Math.min(17, 312 / width);
       for (const { column, row, shade } of cells) {
-        const x = 180 + (column - columns / 2) * step;
-        const y = 480 + (row - 3.5) * step;
+        const fold = Math.floor(column / width);
+        const x = 180 + (column % width - width / 2) * step;
+        const y = 480 + (row - 3.5) * step + (folds > 1 ? (fold - .5) * 78 : 0);
         block(x, y, step * .8, step * .8, surface);
         ctx.globalAlpha = shade;
         block(x, y, step * .8, step * .8, accent);

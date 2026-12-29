@@ -347,9 +347,12 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
         await first.mouse.move(bar.x, bar.bottom - (process.platform === 'darwin' ? 9 : 22));
         await first.mouse.down();
         await first.mouse.move(bar.x, bar.top, { steps: 20 });
+        // Chromium follows one move per frame and can skip the last of a burst.
+        await first.evaluate(() => new Promise(requestAnimationFrame));
+        await first.mouse.move(bar.x, bar.top - 1);
         await first.waitForFunction(() => document.querySelector('.transcript')?.scrollTop === 0);
         await first.mouse.up();
-      }
+      } else await first.keyboard.press('Control+Home');
       await sidebar.getByText(steps.title, { exact: true }).click();
       await transcript.getByText('Checked batch 24').waitFor();
       await wheelToStart(/^Review batch 0$/);
@@ -368,7 +371,8 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       await first.keyboard.press('Control+Home');
       await transcript.getByText('Review batch 0', { exact: true }).waitFor();
       await first.locator('.tab.selected').getByTitle('Close session').click();
-      await transcript.getByText('Inspect the queue').waitFor();
+      // The other tab is still where it was being read.
+      await transcript.getByText(/^Review item 0 /).waitFor();
 
       // Only the active session reconnects. Restore the other tab's name
       // from the layout without issuing another all-time request.
@@ -597,7 +601,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       primary.silent();
       expect(await roster()).toContain(pi.title);
       expect(primary.ignored).toBeGreaterThan(0);
-      await first.locator('.control').filter({ hasText: drives }).waitFor();
+      await first.locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       const dropped = primary.ignored;
       const verified = backup.proofs;
       // Expire the one-minute cache. Restore real time before the broker
@@ -802,7 +806,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       // before their first turn. Wait for Drive on the actual editor.
       backup.online();
       await first.clock.fastForward(30000);
-      await first.locator('.control').filter({ hasText: drives }).waitFor();
+      await first.locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       await first.locator('.composer button.primary:enabled').waitFor();
       expect(await prompt.evaluate(node => node === document.activeElement)).toBe(true);
       expect(await prompt.inputValue()).toBe(audit);
@@ -841,6 +845,10 @@ test('recover protected connections, keep transfers live and move the editor to 
       const paired = await pi.client.get('/api/transport/peers');
       expect(paired.body.peers.some((p: { label?: string }) => p.label === 'Companion')).toBe(true);
       expect(await first.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
+      await first.getByTitle('Settings', { exact: true }).click();
+      await first.locator('.settings-index').getByRole('button', { name: 'Storage' }).click();
+      await first.getByText('Owner access required for server storage').waitFor();
+      expect(await first.getByRole('button', { name: 'Review cleanup' }).count()).toBe(0);
     });
   } finally { for (const path of relays) path.close(); await broker.stop(); }
 });
@@ -848,6 +856,7 @@ test('recover protected connections, keep transfers live and move the editor to 
 test('work in two panes, carry a draft between windows and reopen the workspace', async () => {
   // A local account without a token can be remembered even without an OS vault.
   const broker = await startBroker({ name: 'workspace-panes' });
+  const alternate = await relay(broker.port).catch(async error => { await broker.stop(); throw error; });
   try {
     const api = broker.client();
     const left = await PiBridgeSession.open(api, broker.paths.root, 'index', { title: 'Review the index' });
@@ -860,11 +869,12 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       const roster = page.getByRole('navigation');
       await roster.getByText(left.title).click();
       const panes = page.locator('.pane');
-      await panes.first().locator('.control').filter({ hasText: drives }).waitFor();
+      // A pane this narrow shows the status without its words.
+      await panes.first().locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       // Drop it on the right edge, as with a tab.
       const edge = (await panes.first().boundingBox())!;
       await roster.getByText(right.title).dragTo(panes.first(), { targetPosition: { x: edge.width - 40, y: edge.height / 2 } });
-      await panes.nth(1).locator('.control').filter({ hasText: drives }).waitFor();
+      await panes.nth(1).locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       await Promise.all([
         left.emit({ t: 'delta', key: 'index', delta: 'Index ' }, { t: 'final', key: 'index', text: 'Index ready' }),
         right.emit({ t: 'delta', key: 'query', delta: 'Queries ' }, { t: 'final', key: 'query', text: 'Queries ready' }),
@@ -902,8 +912,38 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       await main.locator('.pane.focus').getByRole('button', { name: 'plans.txt' }).waitFor();
       expect(await main.locator('.pane.focus').getByLabel('Message', { exact: true }).inputValue()).toBe(summary);
       await emptied;
+      // Until this origin is advertised, the second login proves no match.
+      await main.getByTitle(broker.url, { exact: true }).click();
+      await main.getByRole('menuitem', { name: 'Add server' }).click();
+      await main.getByLabel('Server address').fill(alternate.origin);
+      await main.locator('input[name=remember]:enabled').check();
+      await main.getByRole('button', { name: 'Connect', exact: true }).click();
+      await main.getByTitle(alternate.origin, { exact: true }).waitFor();
+      await main.getByRole('navigation').getByText(notes.title).click();
+      await message(main).fill('Also compare the timings');
+      const configuration = (await api.get('/api/connection/configuration')).body;
+      expect((await api.post('/api/connection/configuration', {
+        ...configuration, advertisedOrigins: [broker.url, alternate.origin],
+      })).status).toBe(200);
     });
-  } finally { await broker.stop(); }
+    await desktop(broker, undefined, async (_app, page) => {
+      const versions = page.getByRole('dialog', { name: 'Recovered drafts' });
+      await versions.getByText(summary).waitFor();
+      await versions.getByText('Also compare the timings').click();
+      expect(await page.locator('.pane.focus').getByLabel('Message', { exact: true }).inputValue()).toBe('Also compare the timings');
+      await page.getByRole('button', { name: 'plans.txt' }).waitFor();
+      await page.getByRole('button', { name: 'Recovered drafts' }).click();
+      await versions.getByText(summary).click();
+      await palette(page, 'Manage servers');
+      await page.getByTitle('Connection routes').click();
+      await page.locator('.routes').getByText(alternate.origin, { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      // Windows and macOS keep one profile for every run. Leave no server in it.
+      page.once('dialog', confirm => void confirm.accept());
+      await page.getByTitle('Forget server').click();
+      await page.getByLabel('Server address').waitFor();
+    });
+  } finally { alternate.close(); await broker.stop(); }
 });
 
 test('walk the desktop workspace from overview to settings with a draft open', async () => {
@@ -1218,6 +1258,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await capture(name);
         await button('Close panel').click();
       }
+      const report = join(pi.cwd, 'index-report.txt');
+      writeFileSync(report, 'index entry '.repeat(100));
+      expect((await api.post('/pi/bridge/send-file', { id: pi.id, path: report })).status).toBe(200);
       await page.locator('.tabs').getByTitle('More actions').click();
       await page.getByRole('menuitem', { name: 'Command palette' }).click();
       await dialog.getByText('Rename session', { exact: true }).waitFor();
@@ -1258,6 +1301,33 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await capture('settings');
       const preferences = page.locator('.settings-index');
       const pick = (name: string) => preferences.getByRole('button', { name, exact: true }).click();
+      await pick('Storage');
+      const files = page.getByRole('checkbox', { name: 'Files and artifacts' });
+      await files.waitFor();
+      expect(await files.isChecked()).toBe(false);
+      expect(await button('Review cleanup').isDisabled()).toBe(true);
+      await files.check();
+      await button('Review cleanup').click();
+      await page.locator('.storage li').getByText('index-report.txt').waitFor();
+      await capture('storage-review');
+      await button('Remove 1.2 KB').click();
+      await page.getByText(/Removed 1 .*Failed 0 .*Freed 1.2 KB/).waitFor();
+      await page.locator('.storage').getByText(/0 bytes · 0 files/).first().waitFor();
+      expect(readFileSync(report, 'utf8')).toBe('index entry '.repeat(100));
+
+      await pick('Connections');
+      await button('Add proxy profile').click();
+      await dialog.getByLabel('Proxy name').fill('Office');
+      await dialog.getByLabel('Proxy address').fill(broker.url);
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await page.locator('.settings-panel').getByText('Office').waitFor();
+      await capture('connections');
+      await page.locator('.settings-panel').getByRole('button', { name: 'Studio' }).click();
+      await button('Verify original server').click();
+      await dialog.locator('select[name=proxyId]').selectOption({ label: 'Office' });
+      expect(await dialog.locator('select[name=proxyId] option:checked').innerText()).toBe('Office');
+      await close();
+      await pick('Display');
       await page.getByRole('combobox', { name: 'Assistant messages' }).selectOption('final');
       await page.getByRole('combobox', { name: 'Message text' }).selectOption('19');
       for (const [label, name] of [

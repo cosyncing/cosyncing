@@ -10,13 +10,16 @@ import { AppearanceImport } from './appearance';
 import type { Quota } from './quota';
 import { AgentSettings, Usage } from './reports';
 import { Devices } from './tools';
+import { Storage } from './storage';
+import { ProxyProfiles } from './routes';
 import { VoiceSettings } from './voice';
 import { alertRule, alertTypes, densities, displayDefaults, spacings, textSizes, type Alerts, type Display } from './preferences';
 import { serverName, type Names } from './servers';
 
 const categories = [
   ['Display', Palette, msg('settingsCategoryDisplayTitle')], ['Notifications', Bell, msg('settingsCategoryNotificationsTitle')],
-  ['Servers', Monitor, msg('settingsCategoryBrokerTitle')], ['Agents', Bot, msg('settingsEnhancementAgentsQuota')],
+  ['Servers', Monitor, msg('settingsCategoryBrokerTitle')], ['Connections', Route, 'Connections'],
+  ['Storage', HardDrive, msg('storageTitle')], ['Agents', Bot, msg('settingsEnhancementAgentsQuota')],
   ['Usage', ChartNoAxesColumn, msg('usageHubTileTitle')], ['General', Settings2, msg('settingsCategoryGeneralTitle')],
 ] as const;
 export type Category = typeof categories[number][0];
@@ -199,7 +202,7 @@ export function Preferences(p: SettingsProps) {
     <h2>{t('Settings')}</h2>
     <div className="settings-layout">
       <div className="settings-index" role="group" aria-label={t('Settings')}>
-        {categories.map(([name, Icon, id]) =>
+        {categories.filter(([name]) => name !== 'Connections' || host.proxies).map(([name, Icon, id]) =>
           <button key={name} aria-current={category === name ? 'page' : undefined} onClick={() => p.select(name)}><Icon/>{tr(id)}</button>)}
       </div>
       <div className="settings-panel" key={category}>
@@ -207,6 +210,14 @@ export function Preferences(p: SettingsProps) {
         {category === 'Display' && <DisplaySettings {...p}/>}
         {category === 'Notifications' && <NotificationSettings alerts={p.alerts} change={p.changeAlerts} host={host} accounts={accounts} names={p.names}/>}
         {category === 'Servers' && <ServerSettings {...p} client={client}/>}
+        {category === 'Connections' && host.proxies && <>
+          <Group title={tr('routesTitle')}>
+            {accounts.map(item => <Go key={item.id} icon={<Route/>} title={serverName(item, p.names)} hint={item.origin}
+              open={() => p.routes?.(item)}/>)}
+          </Group>
+          <ProxyProfiles edit={host.proxies}/>
+        </>}
+        {category === 'Storage' && <Storage {...p}/>}
         {category === 'Agents' && (client ? <AgentSettings client={client} owner={p.owner} id={account.id} quota={p.quota}/> : offline)}
         {category === 'Usage' && (client ? <Usage host={host} account={account} accounts={accounts} names={p.names}/> : offline)}
         {category === 'General' && <>

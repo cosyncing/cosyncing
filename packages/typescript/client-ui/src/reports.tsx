@@ -95,7 +95,8 @@ function Breakdown({ report, period, range, open, host, client, metric, measure 
   open(date: string): void; host: Host; client: Client; measure(metric: keyof Totals): void;
 }) {
   const [share, sharing] = useState(false);
-  const [group, choose] = useState(period === 'day' ? 'hour' : 'day');
+  // The heatmap already shows each day of a long period.
+  const [group, choose] = useState(period === 'day' ? 'hour' : period === 'week' || period === 'month' ? 'day' : 'tool');
   if (!report.totals) return <p>{t('Totals unavailable for this period.')}</p>;
   const rows = group === 'hour' ? report.hourly?.buckets.map(x =>
     ({ key: x.hour, label: hourLabel(x.hour), value: x[metric] })) :

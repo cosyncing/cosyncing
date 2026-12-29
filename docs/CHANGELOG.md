@@ -15,6 +15,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 - In the desktop and browser previews, explore daily usage and peak hours,
   then save or copy a share card. Cost stays hidden unless you turn it on.
+- On desktop, review files before clearing server storage, reuse named proxies
+  across addresses, and keep drafts and tabs when duplicate servers are joined.
 - The desktop and browser previews show when OpenCode is retrying and
   how long `/compact` has been summarizing your conversation.
 - Open up to four conversations side by side in the desktop and browser

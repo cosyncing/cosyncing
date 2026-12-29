@@ -17,7 +17,7 @@ import { Playback, stopReading } from './voice';
 import { Updates } from './updates';
 import { Addresses } from './routes';
 import { AlertFeed, quotaSelection, useAlerts, useDisplay } from './preferences';
-import { serverName, useNames } from './servers';
+import { moveServers, serverName, useNames } from './servers';
 import { AllServers, ShortcutHelp, ServerSwitcher, serverShortcut } from './navigation';
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
@@ -76,7 +76,10 @@ function App({ host }: { host: Host }) {
   const [epoch, reload] = useState(0);
   const [error, fail] = useState('');
   useEffect(() => {
-    void host.list().then(accounts => {
+    void host.list().then(async accounts => {
+      await moveServers(accounts);
+      const active = load(activeKey, '');
+      pick(active);
       list(accounts);
       if (!host.windows) return;
       for (const account of accounts) {
@@ -109,7 +112,7 @@ function App({ host }: { host: Host }) {
           alert(t('Some temporary attachments could not be cleared. Check local storage.'));
         });
       }
-    }, err => fail(errorText(err)));
+    }).catch(err => fail(errorText(err)));
   }, []);
   const account = accounts?.find(a => a.id === active) ?? accounts?.[0];
   const choose = (a: Account, next?: Target) => {
@@ -1088,7 +1091,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       </div> : !authorized ? refused : null}</Guard>
     </main>
     {menu && menuPane && <TabMenu menu={menu} actions={actions} close={() => context(undefined)}/>}
-    {routing && host.routes && <Addresses account={routing} edit={host.routes} back={() => manage(undefined)} close={() => manage(undefined)}/>}
+    {routing && host.routes && <Addresses proxies={host.proxies} account={routing} edit={host.routes} back={() => manage(undefined)} close={() => manage(undefined)}/>}
     {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={t(pop)}
       changed={query => setSearching(!!query.trim())} pending={searching && loadingFull}
       actions={pop === 'Commands' ? commands : quick} close={() => { setSearching(false); modal(undefined); }}/>}

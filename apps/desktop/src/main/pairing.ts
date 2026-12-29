@@ -1,11 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { generateIdentityKeyPair, generateX25519KeyPair, pairingAcceptanceProofBytes, parseQrPairingPayload,
   unwrapDataKey, verifySignature, type QrPairingPayloadV3 } from '@cosyncing/crypto';
-import { originOf } from '@cosyncing/broker-client';
+import { originOf, type Endpoint } from '@cosyncing/broker-client';
 
 // The person pairing confirms the address independently of the QR. Never
 // redirect an acceptance request, forward the offer, or persist the link.
-export async function redeem(origin: string, link: string) {
+export async function redeem(origin: string, link: string, endpoint?: Endpoint) {
   let offer;
   try { offer = parseQrPairingPayload(link); } catch { throw Error('Invalid pairing link.'); }
   if (offer.version !== 3 || offer.transport.kind !== 'broker-url') throw Error('Request a new direct pairing link.');
@@ -14,11 +14,13 @@ export async function redeem(origin: string, link: string) {
   const identity = generateIdentityKeyPair();
   const exchange = generateX25519KeyPair();
   const client = { peerId: 'desktop-' + randomUUID(), identityPublicKey: identity.publicKey, exchangePublicKey: exchange.publicKey };
-  const response = await fetch(origin + '/api/transport/pairings/' + encodeURIComponent(pairingId) + '/accept', {
+  const path = '/api/transport/pairings/' + encodeURIComponent(pairingId) + '/accept';
+  const options: RequestInit = {
     method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(20000),
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...client, peerToken: randomBytes(32).toString('base64url') }),
-  });
+  };
+  const response = await (endpoint ? endpoint.fetch(path, options) : fetch(origin + path, options));
   if (!response.ok) throw Error('Pairing declined. Check the address and request a fresh link.');
   try {
     const { broker, brokerProof, wrappedDataKey } = await response.json() as {

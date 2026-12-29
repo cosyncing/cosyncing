@@ -6,7 +6,8 @@ import {
   type SessionConnectionAuthority, type ModelOption, type ModeOption, type SessionOwnerRevision,
   type BrokerClientCompatibility, type ClientMessageKind, type AgentRuntimeUpdateStatus, type CodexRuntimeUpdatePolicy,
   type UpdateInventory, type UpdateCheckResponse, type UpdatePlan, type UpdatePlanRequest, type UpdateJob,
-  type UpdateJobSubmission, type UpdateHistoryEntry,
+  type UpdateJobSubmission, type UpdateHistoryEntry, type StorageInventory, type StorageReviewItem,
+  type StorageCleanupJob, type StorageCleanupPlan,
 } from '@cosyncing/protocol';
 
 export type Ref = Pick<SessionInfo, 'id' | 'tool'>;
@@ -58,7 +59,16 @@ export type RosterBatch = {
   revision: number; resetRequired?: boolean;
   deltas: { revision: number; tool: string; sessionId: string; changedFields?: string[]; session?: SessionInfo; removed?: boolean }[];
 };
+type StorageScan = { scanId: string; state: string; inventoryId?: string };
+type StorageFilter = { category: 'stored-files' | 'staging'; failedJob?: string };
 export type Operations = {
+  storage: [null, StorageInventory];
+  storageScan: [string | null, StorageScan];
+  storageItems: [StorageFilter & { inventoryId: string; cursor?: string }, { items: StorageReviewItem[]; nextCursor?: string }];
+  storagePlan: [{ inventoryId: string; filter: StorageFilter }, StorageCleanupPlan];
+  cleanup: [{ planId: string; idempotencyKey: string }, StorageCleanupJob];
+  cleanupJob: [string, StorageCleanupJob];
+  cancelCleanup: [string, StorageCleanupJob];
   // A conditional read returns null on 304. Never send unchanged rows
   // through desktop IPC, or share a validator between windows or profiles.
   roster: [boolean | RosterQuery, Roster | null];
@@ -249,6 +259,10 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     }
     if (response.status === 304 && validator) return null;
     if (!response.ok) {
+      if (path.startsWith('/api/storage') && [403, 404, 409].includes(response.status)) {
+        await response.body?.cancel();
+        throw Error('Storage ' + response.status);
+      }
       if (response.status === 401) {
         await response.body?.cancel();
         throw Error('Server rejected the credential. Check access.');
@@ -299,6 +313,25 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
   type Call = { [K in Operation]: [K, Arguments<K>] }[Operation];
   async function request(...[op, args]: Call) {
     switch (op) {
+      case 'storage': return fetchBroker('/api/storage');
+      case 'storageScan': return args === null ? fetchBroker('/api/storage/scans', 'POST') :
+        fetchBroker('/api/storage/scans/' + encode(args) + '?waitMs=10000');
+      case 'storageItems': {
+        const { inventoryId, category, cursor, failedJob } = args;
+        const query = new URLSearchParams({ inventoryId, category, limit: '200' });
+        if (cursor) query.set('cursor', cursor);
+        if (failedJob) query.set('failedJob', failedJob);
+        return fetchBroker('/api/storage/items?' + query);
+      }
+      case 'storagePlan': return fetchBroker('/api/storage/cleanup-plans', 'POST', {
+        inventoryId: args.inventoryId, mode: args.filter.category === 'staging' ? 'cache' : 'stored-files',
+        filter: args.filter, selectAll: true,
+      });
+      case 'cleanup': return fetchBroker('/api/storage/cleanup-jobs', 'POST', {
+        planId: args.planId, idempotencyKey: args.idempotencyKey,
+      });
+      case 'cleanupJob': return fetchBroker('/api/storage/cleanup-jobs/' + encode(args) + '?waitMs=10000');
+      case 'cancelCleanup': return fetchBroker('/api/storage/cleanup-jobs/' + encode(args) + '/cancel', 'POST');
       case 'health': return fetchBroker('/api/broker/health');
       case 'version': return fetchBroker('/api/health');
       case 'restartAll': return fetchBroker('/api/broker/restart-all', 'POST', { confirmRestart: true });
