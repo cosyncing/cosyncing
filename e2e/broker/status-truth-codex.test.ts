@@ -39,6 +39,7 @@ import {
   type ThreadModel,
 } from '../harness/fakes/codex-app-server.ts';
 import { codexAgent, codexUser } from '../harness/fakes/codex-rollout.ts';
+import { ask } from '../harness/history.ts';
 import { RosterFeed } from '../harness/roster.ts';
 
 const posix = process.platform !== 'win32';
@@ -335,15 +336,23 @@ describe.skipIf(!posix)('Codex run state', () => {
         messages.filter((row) => row.name === 'peer.message').map((row) => row.payload);
 
       const before = Date.now() - 120_000;
+      const late = Date.now() - 20_000;
       const log = codex.writeRollout(sender, [codexStart('sending'), command(before)]);
       const rollout = codex.writeRollout(receiver, [
         codexStart('t1'), message(before, 't1', 'from the planner'), codexComplete('t1'),
         codexStart('t2'), message(before + 500, 't2', 'queued by hand'), codexComplete('t2'),
+        codexStart('late'), message(late, 'late', 'sender still writing'), codexComplete('late'),
       ]);
       const stream = await open(rollout, { mode });
       const saved = stream.ofKind('history')[0]!;
       expect(peers(saved.messages as any[])).toEqual([peer('t1', 'from the planner')]);
-      expect(conversation(saved)).toEqual(['queued by hand']);
+      expect(conversation(saved)).toEqual(['queued by hand', 'sender still writing']);
+      // Reading an existing page must not reclassify one of its rows under
+      // the same cursor just because the sender's file has changed.
+      log.append(command(late));
+      const page = await ask(stream, { kind: 'history-page', cursor: saved.endCursor, limit: 100 });
+      expect(page.kind).toBe('history-page');
+      expect(conversation(page)).toEqual(conversation(saved));
 
       const deliver = (time: number, turnId: string, text: string): void => {
         rollout.append(codexStart(turnId), message(time, turnId, text), codexComplete(turnId));
@@ -365,6 +374,10 @@ describe.skipIf(!posix)('Codex run state', () => {
       const now = Date.now();
       deliver(now, 't4', 'arrives first');
       await stream.waitForMessage((row) => row.type === 'user-message' && row.text === 'arrives first');
+      // Cache the receiver's current revision while the prompt has no sender.
+      const other = await open(rollout, { mode });
+      expect(conversation(other.ofKind('history')[0]!)).toEqual(['queued by hand', 'arrives first']);
+      other.close();
       const after = stream.frames.length;
       log.append(command(now));
       const reloaded = await stream.waitForFrame((frame) => frame.kind === 'history'
@@ -375,6 +388,10 @@ describe.skipIf(!posix)('Codex run state', () => {
       expect(reloaded.reset).toBe(true);
       expect(peers(reloaded.messages as any[]).at(-1)).toEqual(peer('t4', 'arrives first'));
       expect(conversation(reloaded)).toEqual(['queued by hand']);
+      // The reset changed the sender without changing the receiver's file.
+      const updated = await ask(stream, { kind: 'history-page', cursor: reloaded.endCursor, limit: 100 });
+      expect(updated.kind).toBe('history-page');
+      expect(peers(updated.messages as any[])).toEqual(peers(reloaded.messages as any[]));
       stream.close();
     });
   }

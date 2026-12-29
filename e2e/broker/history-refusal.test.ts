@@ -251,6 +251,42 @@ describe('a Codex history past its index ceilings', () => {
     expect(sessionReads(broker, 'codex', big.id, 'bounded-tail-fallback')).toBe(1);
   });
 
+  test('two readers opening across a Codex append can both scroll back', async () => {
+    const rollout = writeRollout(broker.paths.home, {
+      generate: { count: 3 * PAGE, row: userRow('overlap') },
+    });
+    const readers: SessionStream[] = [];
+    writeFileSync(holdFile, '1');
+    try {
+      for (const count of [1, 2]) {
+        if (count === 2) rollout.append([codexUser('next prompt')]);
+        const reader = await broker.client().attach('codex', rollout.id, {
+          mode: 'observe', artifactMode: 'reference', initialHistory: PAGE,
+        });
+        readers.push(reader);
+        streams.push(reader);
+        await eventually(() => sessionReads(broker, 'codex', rollout.id, 'page-cache-miss') === count, {
+          what: `Codex capture ${count} waiting on the same growing rollout`,
+        });
+      }
+    } finally {
+      rmSync(holdFile, { force: true });
+    }
+    // Both captures read the appended file. Only the newer build enters the pool.
+    const frames = await Promise.all(readers.map((reader) => attachFrame(reader)));
+    for (const [index, frame] of frames.entries()) {
+      expect(frame.gap).toBeUndefined();
+      expect(frame.messages.at(-1).text).toBe('next prompt');
+      expect(typeof frame.olderCursor).toBe('string');
+      const page = await ask(readers[index]!, { kind: 'history-page', cursor: frame.olderCursor, limit: PAGE });
+      expect(page.kind).toBe('history-page');
+      expect(page.messages[0].text).toStartWith(`overlap row ${PAGE + 1} `);
+      expect(page.messages.at(-1).text).toStartWith(`overlap row ${2 * PAGE} `);
+    }
+    expect(sessionReads(broker, 'codex', rollout.id, 'bounded-tail-fallback')).toBe(0);
+    expect(sessionReads(broker, 'codex', rollout.id, 'page-cache-miss')).toBe(2);
+  });
+
   test('a row appended while the first capture runs reaches the socket once, under one identity', async () => {
     const race = writeRollout(broker.paths.home, {
       sparseBytes: OVER_INDEX,

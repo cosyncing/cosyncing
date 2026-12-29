@@ -11928,6 +11928,15 @@ class CodexHistoryPageReader implements HistorySnapshotPageReader {
         if (!mapped) {
           const record = parseLineOrNull(rawByRecord.get(descriptor.record) ?? '');
           if (!record) return undefined;
+          // A sender's log can appear after capture. Rechecking it here would
+          // turn an indexed user message into a peer event, leaving no row of
+          // the requested type. The snapshot owns the classification; only
+          // the text comes from the record. A history reset picks up the sender.
+          if (descriptor.type === 'user-message' && record.type === 'event_msg'
+            && record.payload?.type === 'item_completed' && record.payload.item?.type === 'UserMessage') {
+            const text = userInputText(record.payload.item.content);
+            return text ? { ...JSON.parse(descriptor.templateJson), text } : undefined;
+          }
           const next = parseLineOrNull(
             rawByRecord.get(descriptor.record + 1) ?? '',
           );

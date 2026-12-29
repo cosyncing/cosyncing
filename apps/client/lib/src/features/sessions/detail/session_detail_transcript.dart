@@ -1794,7 +1794,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _scheduleProgressRefresh();
       if (notification is ScrollEndNotification) {
         _userDrivenScroll = false;
-        _movementSamples.clear();
+        // Flutter ends each wheel tick separately. Keep the recent samples
+        // until the gesture settles so the next tick sees the reader's speed.
         _scheduleSemanticViewportCapture();
       }
     }
@@ -1823,6 +1824,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     if (_movingToward != direction) _movementSamples.clear();
     _movingToward = direction;
     if (time != null && delta != 0) {
+      if (_movementSamples.isNotEmpty && time <= _movementSamples.last.time) {
+        _movementSamples.clear();
+      }
       _movementSamples.addLast((time: time, delta: delta));
       while (_movementSamples.length > 1 &&
           time - _movementSamples.first.time > _velocityWindow) {
@@ -3580,7 +3584,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
           // list and the layout-time anchor placed it already.
           if (_historyPageWasLoading && !historyLoading) {
             _forgetFillingRangeAfterFrame();
-            if (!_followTail) _schedulePrefetchEvaluation();
+            // A whole page of finished steps can fold into the existing row.
+            // A list that still fits on screen is at both ends at once.
+            _schedulePrefetchEvaluation();
           }
           _historyPageWasLoading = historyLoading;
           // Which way the page in flight extends the list, and which range it

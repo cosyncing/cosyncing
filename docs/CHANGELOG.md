@@ -9,6 +9,16 @@ channels. They can share a product version, but each channel retains its own
 publication and acceptance controls. Artifact-specific notes and downloads are
 available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases).
 
+## Unreleased
+
+### Fixed
+
+- Scrolling quickly with a mouse wheel loads earlier messages sooner. When a
+  slow page folds into the same line of finished steps and leaves no room
+  to scroll, the app can load up to two more pages from the same gesture.
+- Older Codex messages stay accessible when two readers open a growing
+  session at once or a queued message's sender becomes known later.
+
 ## 0.16.5 — 2026-12-28
 
 ### Changed

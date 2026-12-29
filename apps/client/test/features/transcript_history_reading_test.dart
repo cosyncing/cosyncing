@@ -961,6 +961,37 @@ void main() {
       expect(find.byKey(const Key('session-history-gap-text')), findsOneWidget);
     });
 
+    featureTest('loading older rows clears a transient reconnect notice', (
+      f,
+    ) async {
+      final (app, broker) = await openPaging(f, total: 200);
+      broker.socket.emit(
+        historyFrame(
+          const [],
+          hasEarlier: true,
+          gap: const {
+            'code': 'HISTORY_PAGE_SOURCE_CHANGED',
+            'reason': 'source-changed',
+            'message': 'The session was still writing.',
+          },
+        ),
+      );
+      await app.frames();
+      await app.jumpToStart();
+      final notice = find.byKey(const Key('session-history-gap-text'));
+      expect(notice, findsOneWidget);
+      await app.wheel(-40);
+      await app.frames();
+      await app.jumpToStart();
+      expect(broker.older.single.cursor, 'b100');
+      expect(app.topOf(0), isNotNull);
+      expect(
+        find.byKey(const Key('session-history-start-marker')),
+        findsOneWidget,
+      );
+      expect(notice, findsNothing);
+    });
+
     featureTest('a refusal retracts a start the session had proven', (f) async {
       final (app, studio) = await launchWithTranscript(
         f,

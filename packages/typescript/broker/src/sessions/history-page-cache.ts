@@ -2552,6 +2552,12 @@ export type HistoryPageCache =
   | EncodedHistoryPageCache
   | IndexedHistoryPageCache;
 
+/** All callers sharing a build must see the same result, including a measured overflow. */
+export type HistoryPageCacheOutcome =
+  | { kind: 'cache'; cache: HistoryPageCache }
+  | { kind: 'source-changed' }
+  | { kind: 'resource-limit' };
+
 type CacheEntry = {
   scope: string;
   cache: HistoryPageCache;
@@ -2562,7 +2568,7 @@ type CacheEntry = {
 
 type CacheBuild = {
   sourceIdentity: Readonly<HistorySourceIdentity>;
-  promise: Promise<HistoryPageCache | undefined>;
+  promise: Promise<HistoryPageCacheOutcome>;
 };
 
 /**
@@ -2666,23 +2672,17 @@ export class HistoryPageCachePool {
   }
 
   /** Builds at most one native snapshot per scope/source revision. */
-  async getOrCreate<T extends HistoryPageCache>(
-    scope: string,
-    sourceIdentity: Readonly<HistorySourceIdentity>,
-    create: () => Promise<T | undefined>,
-    options?: { exact?: boolean },
-  ): Promise<T | undefined>;
   async getOrCreate(
     scope: string,
     sourceIdentity: Readonly<HistorySourceIdentity>,
-    create: () => Promise<HistoryPageCache | undefined>,
+    create: () => Promise<HistoryPageCacheOutcome>,
     options: { exact?: boolean } = {},
-  ): Promise<HistoryPageCache | undefined> {
+  ): Promise<HistoryPageCacheOutcome> {
     const exact = options.exact === true;
     const cached = exact
       ? this.getExact(scope, sourceIdentity)
       : this.get(scope, sourceIdentity);
-    if (cached) return cached;
+    if (cached) return { kind: 'cache', cache: cached };
     const inFlight = this.builds.get(scope);
     if (
       inFlight
@@ -2695,11 +2695,23 @@ export class HistoryPageCachePool {
     ) {
       return inFlight.promise;
     }
-    const promise = create().then((cache) => {
+    const promise = create().then((outcome): HistoryPageCacheOutcome => {
       const current = this.builds.get(scope);
-      if (current?.promise !== promise) return undefined;
-      if (cache) this.put(scope, cache);
-      return cache;
+      if (current?.promise === promise) {
+        if (outcome.kind === 'cache') this.put(scope, outcome.cache);
+        return outcome;
+      }
+      // Another attach or refresh started after an append. Only the newer build
+      // may populate the pool, but the first reader can still use its own
+      // validated native prefix. Capture may have started after both probes.
+      const newer = current?.sourceIdentity ?? this.entries.get(scope)?.cache.sourceIdentity;
+      if (newer && historySourceStillContainsSnapshot(sourceIdentity, newer)
+        && outcome.kind === 'cache' && outcome.cache.kind === 'indexed'
+        && (historySourceStillContainsSnapshot(outcome.cache.sourceIdentity, newer)
+          || historySourceStillContainsSnapshot(newer, outcome.cache.sourceIdentity))) {
+        return outcome;
+      }
+      return { kind: 'source-changed' };
     }).finally(() => {
       const current = this.builds.get(scope);
       if (current?.promise === promise) this.builds.delete(scope);
