@@ -1109,7 +1109,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       const overview = page.locator('.dashboard');
       const pools = page.locator('.quotas section').filter({ hasText: 'Antigravity' });
       await pools.getByText('Claude/GPT').waitFor();
-      expect(await pools.locator('.quota>span').allTextContents()).toEqual(['Gemini', 'Claude/GPT']);
+      expect(await pools.locator('.quota>.truncate').allTextContents()).toEqual(['Gemini', 'Claude/GPT']);
       expect(await pools.locator('.quota b').allTextContents()).toEqual(['48%', '62%']);
       const resetTime = pools.locator('time[datetime]').last();
       expect(await resetTime.innerText()).toMatch(/^[\d,]+ d$/);
