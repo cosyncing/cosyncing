@@ -1,7 +1,7 @@
 import { t } from './i18n';
-import { useState, useEffect, useRef, type ReactNode, type CSSProperties, type PointerEvent } from 'react';
-import { X, LoaderCircle } from 'lucide-react';
-import { errorText } from '@cosyncing/client-core';
+import { createContext, useContext, useState, useEffect, useRef, type ReactNode, type CSSProperties, type PointerEvent } from 'react';
+import { X } from 'lucide-react';
+import { errorText, type Account } from '@cosyncing/client-core';
 
 export function localPath(path: string, cwd = '') {
   if (/^[A-Za-z]:/.test(cwd)) {
@@ -56,19 +56,68 @@ export function Dialog({ title, children, close }: { title: string; children: Re
     if (e.target === e.currentTarget) close();
   }}><section><header><h2>{title}</h2><button aria-label={t('Close dialog')} onClick={close}><X /></button></header>{children}</section></dialog>;
 }
-export function Busy() { return <div className="empty" role="status"><LoaderCircle className="spin"/>{t('Loading…')}</div>; }
-export function Resource<T>({ query, children }: { query: () => Promise<T>; children: (value: T, reload: () => void) => ReactNode }) {
-  const [result, set] = useState<{ value: T } | { error: string }>();
+const shapes = {
+  'chat-lines': [46, 88, 81, 54, 30, 37, 100, 76, 62],
+  list: [48, 84, 66, 42, 75, 89, 55, 80],
+  chart: [76, 100],
+  report: [80, 26, 100, 64, 92, 71],
+  quota: [42, 86, 70],
+  lines: [42, 78, 60, 84, 52],
+  line: [66],
+};
+export function Busy({ shape = 'lines', delay = 150 }: { shape?: keyof typeof shapes; delay?: number }) {
+  const [visible, show] = useState(!delay);
+  useEffect(() => {
+    if (!delay) return;
+    const timer = setTimeout(() => show(true), delay);
+    return () => clearTimeout(timer);
+  }, [delay]);
+  return <div className={'skeleton ' + shape} role="status" aria-label={t('Loading…')} style={{ visibility: visible ? 'visible' : 'hidden' }}>
+    {shapes[shape].map((width, i) => <i key={i} style={{ width: width + '%' }}/>)}
+  </div>;
+}
+
+const answers = new WeakMap<Account, Map<string, unknown>>();
+export const Server = createContext<Account | undefined>(undefined);
+export function useAnswers(server?: Account) {
+  const active = useContext(Server);
+  return answersFor(server ?? active!);
+}
+export function answersFor(account: Account) {
+  let items = answers.get(account);
+  if (!items) answers.set(account, items = new Map());
+  return items;
+}
+export function forgetAnswers(account: Account) {
+  answers.get(account)?.clear();
+  answers.delete(account);
+}
+
+export function Resource<T>({ name, server, query, children }: {
+  name: string; server?: Account; query: () => Promise<T>; children: (value: T, reload: () => void) => ReactNode;
+}) {
+  const cache = useAnswers(server);
   const [epoch, setEpoch] = useState(0);
+  const [error, fail] = useState('');
+  const [, changed] = useState(0);
   const retry = () => setEpoch(i => i + 1);
   useEffect(() => {
     let current = true;
-    set(undefined);
-    void Promise.resolve().then(query).then(value => { if (current) set({ value }); }, err => { if (current) set({ error: errorText(err) }); });
+    fail('');
+    void Promise.resolve().then(query).then(value => {
+      if (!current) return;
+      cache.set(name, value);
+      changed(i => i + 1);
+    }, err => { if (current) fail(errorText(err)); });
     return () => { current = false; };
-  }, [epoch]);
-  return result ? 'error' in result ? <div role="alert">{result.error} <button onClick={retry}>{t('Retry')}</button></div> :
-    children(result.value, retry) : <Busy/>;
+  }, [cache, name, epoch]);
+  const shape = name.startsWith('usage:') ? 'report' :
+    ['health', 'peers', 'runtimes', 'schedules', 'updateHistory'].includes(name) ? 'lines' : 'line';
+  return <>
+    {error && <div className="refresh-error" role="alert"><span className="truncate" title={error}>{error}</span>
+      <button onClick={retry}>{t('Retry')}</button></div>}
+    {cache.has(name) ? children(cache.get(name) as T, retry) : !error && <Busy shape={shape}/>}
+  </>;
 }
 export function Splitter({ left, value, set, sash }: {
   left?: boolean; value: number; set(value: number): void;

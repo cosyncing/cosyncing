@@ -59,7 +59,7 @@ export function SessionActions({ client, session, conversation, opened, disabled
   }
   return <>
     <div className="bar" role="group" aria-label={t('Session actions')}>
-      <Resource query={() => client.request('agents', null)}>{({ agents }) => {
+      <Resource name="agents" query={() => client.request('agents', null)}>{({ agents }) => {
         const features = agents.find(a => a.id === ref.tool);
         return <>{features?.canFork && action('fork', t('Fork'), <GitFork/>)}
           {features?.canClone && action('clone', t('Clone'), <Copy/>)}

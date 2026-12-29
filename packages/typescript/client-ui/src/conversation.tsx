@@ -11,7 +11,7 @@ import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { measureInput, RichText, type Attachment } from './panels';
 import { Dictation, readText, stopReading } from './voice';
-import { Dialog, load, save } from './common';
+import { Busy, Dialog, load, save } from './common';
 import { restoreFiles, retainFiles, attachFiles, stageFiles, type PendingFile } from './uploads';
 
 type Request = Extract<AgentMessage, { type: 'permission-request' | 'question-request' }>;
@@ -234,9 +234,10 @@ function* messageKeys(row: DisplayRow) {
 }
 // Keep a message and its distance above the viewport. Its display row can
 // change when a call, its result and the rest of the group arrive separately.
-const places = new WeakMap<Conversation, { key: string; top: number }>();
-export function Transcript({ state, conversation, client, jump, openFile, quote, mode }: {
-  client: Client; state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment, line?: number) => void;
+type Place = { key: string; top: number; block?: number; offset?: number; previewY?: number };
+const places = new WeakMap<Conversation, Place>();
+export function Transcript({ state, updating, conversation, client, jump, openFile, quote, mode }: {
+  updating: boolean; client: Client; state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment, line?: number) => void;
   quote: (text: string) => void; mode: Mode;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -245,6 +246,7 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
   const direction = useRef<'older' | 'newer' | 'start'>(undefined);
   const [seeking, seek] = useState(false);
   const lastTop = useRef(0);
+  const nearby = useRef<Place[]>([]);
   const [space, reserve] = useState(0);
   const rows = useMemo(() => displayRows(state.rows, mode, jump?.key), [state.rows, mode, jump?.key]);
   const positions = useMemo(() => {
@@ -261,6 +263,7 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
   const tail = useRef(false);
   if (frozen === undefined) tail.current = away || !!state.interrupted || !!state.newer;
   const list = useVirtualizer({
+    initialRect: { width: window.innerWidth, height: window.innerHeight },
     count: rows.length, getScrollElement: () => container.current, estimateSize: i => rows[i]?.steps ? 36 : 96,
     getItemKey: i => rows[i]!.key, overscan: 5, paddingStart: 36, paddingEnd: 14 + space,
     anchorTo: 'end', scrollEndThreshold: follow.current ? 1 : -1,
@@ -311,7 +314,16 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
         }
       }
     }
-    places.set(conversation, { key, top });
+    // A formula can change the height of a paragraph in this very row.
+    const reply = list.elementsCache.get(row.key)?.querySelector<HTMLElement>('.reply');
+    const block = reply ? [...reply.children].findLastIndex(child => (child as HTMLElement).offsetTop <= top) : undefined;
+    const offset = block !== undefined ? (reply?.children[block] as HTMLElement | undefined)?.offsetTop : undefined;
+    const previewY = updating ? el.getBoundingClientRect().top : undefined;
+    places.set(conversation, { key, top, block, offset, previewY });
+    // The first visible row may be an unkeyed notice or a tool group that
+    // changes shape. Anchor to another visible message in that case.
+    if (updating) nearby.current = list.getVirtualItems().filter(r => r.index > first.index && r.index <= last.index)
+      .map(r => ({ key: rows[r.index]!.key, top: el.scrollTop - r.start, previewY }));
   }
   function stop() {
     direction.current = undefined;
@@ -382,7 +394,11 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
         return;
       }
     }
-    const place = places.get(conversation);
+    let place = places.get(conversation);
+    if (!updating && place?.previewY !== undefined && !positions.has(place.key)) {
+      place = nearby.current.find(item => positions.has(item.key));
+      if (place) places.set(conversation, place);
+    }
     if (direction.current === 'start') el.scrollTop = 0;
     else if (!follow.current && place) {
       const index = positions.get(place.key);
@@ -392,18 +408,32 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
           list.elementsCache.get(row.key)?.querySelector<HTMLElement>('[data-step="' + CSS.escape(place.key) + '"]') : undefined;
         // Refs mounted in this commit may already have corrected estimates.
         list.getTotalSize();
+        if (!updating && place.previewY !== undefined) {
+          place.top += el.getBoundingClientRect().top - place.previewY;
+          place.previewY = undefined;
+        }
         el.scrollTop = list.measurementsCache[index]!.start + (step?.offsetTop ?? 0) + place.top;
         remember(el, true);
         return;
       }
     }
     remember(el);
-  }, [rows, jump]);
+  }, [rows, jump, updating]);
   useLayoutEffect(() => {
     const el = container.current!;
     if (follow.current && rows.length) el.scrollTop = el.scrollHeight;
+    const place = places.get(conversation);
+    if (!held.current && place?.block !== undefined && place.offset !== undefined) {
+      const block = list.elementsCache.get(place.key)?.querySelector('.reply')?.children[place.block] as HTMLElement | undefined;
+      if (block && block.offsetTop !== place.offset) {
+        const delta = block.offsetTop - place.offset;
+        place.offset = block.offsetTop;
+        place.top += delta;
+        el.scrollTop += delta;
+      }
+    }
     lastTop.current = el.scrollTop;
-  }, [total, rows, list.scrollRect?.height, state.outbox]);
+  }, [total, rows, list.scrollRect?.height, state.outbox, updating]);
   useEffect(() => {
     if (state.status !== 'Online') stop();
     else loadMore();
@@ -411,7 +441,7 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (!container.current?.closest('.pane.focus') || document.querySelector('.tab-menu')) return;
+      if (!container.current?.closest('.pane.focus') || container.current.closest('[inert]') || document.querySelector('.tab-menu')) return;
       stop();
       const target = e.target as HTMLElement;
       if (target.closest('.files')) return;
@@ -502,10 +532,9 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
         state.occupied ? null : state.loaded ? <div className="empty">{t('No messages yet')}</div> :
         state.slow ? <div className="empty problem"><strong>{tr('sessionDetailBootstrapTimeoutTitle')}</strong>
           <p>{tr('sessionDetailBootstrapTimeoutBody')}</p><button className="outline" onClick={() => conversation.open()}>{t('Retry')}</button></div> :
-        <div className="empty" role="status"><LoaderCircle className="spin"/>{state.status === 'Offline' ? tr('sessionControlReconnecting') :
-          tr('sessionDetailBootstrapLoadingTitle')}</div>)}
+        <Busy shape="chat-lines"/>)}
       <Workspace.Provider value={workspace}><div className="paper" style={{ height: rows.length ? frozen ?? total : 0 }}>
-        {!!rows.length && !state.older && !state.gap && <small className="start">{t('Start of session')}</small>}
+        {!!rows.length && !updating && !state.older && !state.gap && <small className="start">{t('Start of session')}</small>}
         {list.getVirtualItems().map(item => {
           const { message: m, key, action, steps, files } = rows[item.index]!;
           return <div key={key} data-index={item.index} ref={list.measureElement}

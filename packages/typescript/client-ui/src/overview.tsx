@@ -5,30 +5,38 @@ import { project, sessionKey, type Account, type Host, type RosterNode } from '@
 import { AgentMark, StatusMark, ownSessions, type Visibility } from './session-list';
 import { Quotas, Today, type Reading } from './reports';
 import { eventStatus, when, type Notice } from './tools';
+import { answersFor, Busy, load, save } from './common';
 import { t, tr } from './i18n';
 
-type Source = Pick<Reading, 'usage' | 'quota'> & {
+type Source = Pick<Reading, 'usage' | 'quota' | 'saved' | 'failed'> & {
   account: Account; name: string; color: number; lineage: Map<string, RosterNode>; complete: boolean;
   unread?: Set<string>; selected?: string[];
 };
 const pageSize = 10;
 const marks = ['working', 'needs-input', 'unread'] as const;
 
-export function Overview({ sources, scope, notices, loading, host, accounts, revision, open, read, inbox, scheduled, usage, quota, ...visibility }: Visibility & {
-  sources: Source[]; scope: ReactNode; notices: Notice[]; loading: boolean; host: Host; accounts: Account[]; revision: number;
+export function Overview({ updating, offline, retry, sources, scope, notices, loading, host, accounts, revision, open, read, inbox, scheduled, usage, quota, ...visibility }: Visibility & {
+  updating: boolean; offline: boolean; retry(): void; sources: Source[]; scope: ReactNode; notices: Notice[]; loading: boolean; host: Host; accounts: Account[]; revision: number;
   open(to: { account: Account; key: string; title: string }): void; read(n: Notice): void;
   inbox(): void; scheduled(): void; usage(): void; quota(): void;
 }) {
   const [category, select] = useState(0);
   const [offset, start] = useState(0);
   const queue = useRef<HTMLElement>(null);
-  const [schedules, setSchedules] = useState(new Map<string, ScheduleRecord[] | null>());
+  const [failed, setFailed] = useState(new Set<string>());
   useEffect(() => {
     let current = true;
     function load() {
-      for (const { id } of accounts) {
-        void host.client(id).request('schedules', null).then(result => result.schedules, () => null).then(list => {
-          if (current) setSchedules(prev => new Map(prev).set(id, list));
+      for (const account of accounts) {
+        const { id } = account;
+        void host.client(id).request('schedules', null).catch(() => null).then(list => {
+          if (!current) return;
+          if (list) answersFor(account).set('schedules', list);
+          setFailed(prev => {
+            const next = new Set(prev);
+            if (list) next.delete(id); else next.add(id);
+            return next;
+          });
         });
       }
     }
@@ -52,9 +60,9 @@ export function Overview({ sources, scope, notices, loading, host, accounts, rev
     select(index);
     start(0);
   }
-  const requests = notices.filter(n => eventStatus(n.event) === 'needs-input');
+  const requests = updating ? [] : notices.filter(n => eventStatus(n.event) === 'needs-input');
   const weekAgo = Date.now() - 7 * 86400000;
-  const notifications = notices.filter(({ event }) => eventStatus(event) !== 'needs-input' &&
+  const notifications = updating ? [] : notices.filter(({ event }) => eventStatus(event) !== 'needs-input' &&
     (!event.readAt || event.updatedAt >= weekAgo));
   function note(n: Notice) {
     const { account, event, name } = n;
@@ -73,17 +81,23 @@ export function Overview({ sources, scope, notices, loading, host, accounts, rev
       {request ? <b>{tr('review')}</b> : when(event.updatedAt)}
     </button>;
   }
-  const upcoming = sources.flatMap(({ account, name, lineage }) => (schedules.get(account.id) ?? [])
-    .filter(s => s.state === 'scheduled').map(s => {
+  const upcoming = sources.flatMap(({ account, name, lineage }) => {
+    const result = answersFor(account).get('schedules') as { schedules: ScheduleRecord[] } | undefined;
+    return (result?.schedules ?? []).filter(s => s.state === 'scheduled').map(s => {
       const session = s.sessionId && lineage.get(sessionKey({ tool: s.tool, id: s.sessionId }))?.session;
       const folder = session ? project(session) : s.directory?.split(/[\\/]/).filter(Boolean).pop();
       return { key: account.id + ':' + s.id, title: s.title || s.sessionTitle || s.text, at: s.nextRetryAt ?? s.at,
         where: [folder || s.tool, all && name].filter(Boolean).join(' · ') };
-    })).sort((a, b) => a.at - b.at);
-  // With nothing to report, the sessions take the second column.
-  const quiet = !loading && !requests.length && !notifications.length && !upcoming.length && sources.every(s => schedules.has(s.account.id));
+    });
+  }).sort((a, b) => a.at - b.at);
+  // With nothing to report, the sessions take the second column. Until that is
+  // known, keep the last arrangement so the page does not change under the reader.
+  const settled = !loading && !updating && sources.every(s => failed.has(s.account.id) || answersFor(s.account).has('schedules'));
+  const nothing = !requests.length && !notifications.length && !upcoming.length;
+  useEffect(() => { if (settled) save('overview-quiet', nothing); }, [settled, nothing]);
+  const quiet = nothing && (settled || load('overview-quiet', false));
   const queueList = <section className="queue" aria-label={tr('sessionsTitle')} ref={queue} tabIndex={-1}>
-    <div className="views">{labels.map((label, i) => <button key={i} aria-pressed={i === category} onClick={() => show(i)}>
+    <div className="views">{labels.slice(0, updating ? 1 : undefined).map((label, i) => <button key={i} aria-pressed={i === category} onClick={() => show(i)}>
       {label}{i > 0 && <small>{rows[i]!.length}</small>}</button>)}</div>
     {current.slice(from, end).map(({ node: { session, key, status }, source }) =>
       <button key={source.account.id + ':' + key} className="queue-row"
@@ -98,7 +112,7 @@ export function Overview({ sources, scope, notices, loading, host, accounts, rev
         <small className="truncate">{project(session)}{all && ' · ' + source.name}</small>
         <StatusMark status={status} unread={source.unread?.has(key)}/>{when(session.updatedAt)}
       </button>)}
-    {!count && <p className="hint">{!complete ? t('Incomplete list') : tr('workspaceNothingHere')}</p>}
+    {!count && loading ? <Busy shape="list"/> : !count && <p className="hint">{!complete ? t('Incomplete list') : tr('workspaceNothingHere')}</p>}
     {count > pageSize && <div className="pager">
       <button disabled={!from} title={t('Previous page')} onClick={() => start(from - pageSize)}><ChevronLeft/></button>
       <small aria-live="polite">{from + 1}–{Math.min(count, end)} / {count}</small>
@@ -108,7 +122,8 @@ export function Overview({ sources, scope, notices, loading, host, accounts, rev
   return <section className="dashboard">
     <header className="page-title"><div><small>{new Date().toLocaleDateString(document.documentElement.lang,
       { weekday: 'long', day: 'numeric', month: 'long' })}</small><h1>{tr('workspaceOverviewHeading')}</h1></div>
-      <div className="queues">{marks.map((mark, i) => {
+      {(updating || sources.some(s => s.saved)) && <small role="status">{t(updating && offline ? 'Offline' : 'Updating')}</small>}
+      <div className="queues">{!updating && marks.map((mark, i) => {
         const total = rows[i + 1]!.length;
         const pending = i === 2 ? loading : !complete;
         const label = i === 1 ? tr('workspaceWaiting') : labels[i + 1];
@@ -122,6 +137,9 @@ export function Overview({ sources, scope, notices, loading, host, accounts, rev
         </button>;
       })}</div>{scope}
     </header>
+    {/* The banner already says that the server cannot be reached. */}
+    {!updating && sources.some(s => s.failed) && <div role="alert" className="refresh-error">{t('Could not update. This is the last reading.')}
+      <button onClick={retry}>{t('Retry')}</button></div>}
     <div className="columns">
       <div className="main-column">
         <Today sources={sources} usage={usage}/>
@@ -135,7 +153,7 @@ export function Overview({ sources, scope, notices, loading, host, accounts, rev
         {requests.length ? <section className="requests"><header><h3>{t('Needs you')}</h3>
           {requests.length > 5 && <button onClick={inbox}>{t('View all')}<ChevronRight/></button>}</header>
           {requests.slice(0, 5).map(note)}
-        </section> : quiet ? queueList : loading && !notifications.length && <small role="status">{t('Loading…')}</small>}
+        </section> : quiet ? queueList : nothing && <Busy shape="list"/>}
         {!!notifications.length && <section className="notifications"><header><h3>{t('Notifications')}</h3>
           <button onClick={inbox}>{t('View all')}<ChevronRight/></button></header>
           {notifications.slice(0, 8).map(note)}
@@ -145,7 +163,8 @@ export function Overview({ sources, scope, notices, loading, host, accounts, rev
           {upcoming.slice(0, 5).map(s => <button className="note" key={s.key} onClick={scheduled}><Clock/>
             <span><strong className="truncate" title={s.title}>{s.title}</strong><small title={s.where}>{s.where}</small></span>{when(s.at)}</button>)}
         </section>}
-        {sources.some(s => schedules.get(s.account.id) === null) && <small>{t('Incomplete list')}</small>}
+        {!updating && sources.some(s => failed.has(s.account.id)) && <div role="alert" className="refresh-error">{t('Incomplete list')}
+          <button onClick={retry}>{t('Retry')}</button></div>}
       </aside>
     </div>
   </section>;

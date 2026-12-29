@@ -818,7 +818,7 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 @container (max-width:520px) {
   .toolbar>button:not(.session-heading,.reconnect) {display:none}
   /* A lost connection keeps its words. */
-  .toolbar .control:not(.waiting) {font-size:0;padding:0;gap:0}
+  .toolbar .control:not(.waiting,.updating) {font-size:0;padding:0;gap:0}
   .toolbar .control .status-mark {margin-inline:6px}
   .composer .bar {gap:0}
   .composer .bar>select {max-width:108px}
@@ -1067,3 +1067,27 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 .pdf-text :is(span,br) {color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0;user-select:text;
   font-size:calc(var(--text-scale-factor) * var(--font-height));transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size)))}
 .pdf-text ::selection,.pdf-text mark {color:transparent;background:#2563eb40}
+
+/* Reserve the space during the short delay, even with reduced motion. */
+.skeleton {display:flex;flex-direction:column;gap:14px;padding-block:14px;overflow:hidden;min-width:0;width:100%}
+.skeleton>i {display:block;background:var(--hover);height:13px;border-radius:5px;flex:none}
+:is(.chat,.transcript) .skeleton.chat-lines {margin-inline:auto}
+.chat>div>.skeleton.chat-lines {padding-inline:var(--gutter)}
+[data-reading=comfortable] .skeleton.chat-lines {max-width:1200px}
+[data-reading=narrow] .skeleton.chat-lines {max-width:900px}
+.skeleton.chat-lines>i:first-child {height:38px;border-radius:10px;align-self:flex-end}
+.skeleton.chat-lines>i:nth-child(5) {margin-top:14px}
+.skeleton.chat-lines>i:nth-child(7) {margin-top:10px;height:84px;border-radius:8px}
+.skeleton.list {gap:19px;padding:10px 8px}
+.skeleton.list>i:not(:nth-child(3n+1)) {margin-left:20px;max-width:calc(100% - 20px)}
+.skeleton.line {padding-block:10px;min-width:60px;flex:1}
+.skeleton.lines {gap:24px}
+.skeleton.chart {grid-column:1/-1}
+.skeleton.chart>i:first-child,.skeleton.report>i:first-child {height:52px}
+.skeleton.chart>i:last-child {height:112px;margin-bottom:18px}
+.skeleton.report>i:nth-child(3) {height:140px;margin-block:10px 24px}
+.skeleton.report>i:nth-child(5) {height:114px}
+.refresh-error {display:flex;align-items:center;gap:8px;color:var(--muted);font-size:.93rem}
+.refresh-error button {flex:none;color:var(--ink)}
+.composer-space {flex:none;height:min(7.25rem,30%)}
+.chat [inert] .decision {display:none}

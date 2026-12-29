@@ -1,12 +1,14 @@
+import type { ContentEdit, ContentResult } from './content';
 import type { AgentMessage, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Client, Frame, Outgoing, Profile, Ref, Stream } from '@cosyncing/broker-client';
 import { newId } from '@cosyncing/broker-client';
 import { applyLive, compactTimeout, emptyLive, endTurn, isLiveMessage, type LiveState } from './live';
 
+export * from './content';
 export * from './live';
 export * from './roster';
 
-export type Account = { origin: string; id: string; merged?: string[] };
+export type Account = { origin: string; id: string; merged?: string[]; readingId?: string };
 export type Bounds = { x: number; y: number; width: number; height: number };
 export type Alert = { id: string; tag: string; title: string; body: string; silent: boolean };
 export type ProxyProfile = { id: string; name: string; origin: string; authenticated: boolean; addresses: string[] };
@@ -31,6 +33,7 @@ export type WindowEvent =
   | { kind: 'offer'; tab: Tab; ticket: string; drop?: Drop }
   | { kind: 'remove' | 'failed'; tab: Tab };
 export interface Host {
+  content(readingId: string, edit: ContentEdit): Promise<ContentResult>;
   windows?: {
     id: string;
     platform: string;
@@ -180,7 +183,7 @@ export class Conversation {
     clearTimeout(this.pageTimer);
     clearTimeout(this.historyTimer);
   }
-  close() {
+  close(leaving = true) {
     this.generation++;
     clearTimeout(this.retry);
     this.socket?.close();
@@ -188,6 +191,9 @@ export class Conversation {
     this.interrupt();
     if (this.paint !== undefined) cancelAnimationFrame(this.paint);
     this.paint = undefined;
+    // A pooled reader can be painted again before the next attach effect.
+    if (leaving) this.value = { ...this.value, session: undefined, compatible: false, historyMs: undefined, attached: false,
+      status: 'Connecting', occupied: false, feedback: undefined, findPage: undefined };
   }
   open(options?: Attach, client = this.client) {
     this.client = client;
@@ -206,7 +212,7 @@ export class Conversation {
     this.open({ mode: 'resume', reason: 'app-restore' });
   }
   private connect(options: Attach = this.observe ? { mode: 'observe' } : {}) {
-    this.close();
+    this.close(false);
     this.openedAt = performance.now();
     this.refused = false;
     this.resuming = true;
@@ -237,7 +243,7 @@ export class Conversation {
     if (mode === 'reset') {
       const keep = this.resuming && cursor && !this.tailMissing ? this.retained(incoming) : 0;
       // A returning tab may be several windows away from the latest frame.
-      if (this.resuming && cursor && !keep && this.reading.size &&
+      if (this.resuming && cursor && !keep && rows.length && this.reading.size &&
           !incoming.some(item => this.reading.has(item.key))) {
         this.tailMissing = true;
         newer = this.canPageForward ? newer ?? cuts.find(c => c.index === rows.length)?.cursor : undefined;
@@ -510,7 +516,7 @@ export class Conversation {
         break;
       }
       case 'ended':
-        this.close();
+        this.close(false);
         this.kept.save(undefined);
         this.publish({ status: 'Ended', session: undefined, compatible: false, refusal: event.reason });
         break;

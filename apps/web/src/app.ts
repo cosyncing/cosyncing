@@ -1,3 +1,4 @@
+import { content } from './content';
 import { connect, newId, originOf, type Client, type Stream } from '@cosyncing/broker-client';
 import { mount } from '@cosyncing/client-ui';
 
@@ -39,7 +40,7 @@ function withOwnership(client: Client, origin: string): Client {
 // Access stays in memory. Reloading an authenticated browser asks for access again.
 const profiles = new Map([[location.origin, { origin: location.origin, client: connect({ origin: location.origin }) }]]);
 mount({
-  desktop: false,
+  desktop: false, content,
   async notify({ title, body, silent, id, tag }, clicked) {
     if (!('Notification' in window) || Notification.permission !== 'granted') return 'failed';
     const n = new Notification(title, { body, silent, tag: id + ':' + tag });
@@ -50,7 +51,7 @@ mount({
       setTimeout(() => settle('failed'), 5000);
     });
   },
-  async list() { return [...profiles].map(([id, { origin }]) => ({ id, origin })); },
+  async list() { return [...profiles].map(([id, { origin }]) => ({ id, origin, readingId: id === location.origin ? id : undefined })); },
   async add(input, _remember, renew) {
     const origin = originOf(input.origin);
     const known = renew?.startsWith('memory-') && profiles.get(renew)?.origin === origin ? renew : undefined;
@@ -58,10 +59,11 @@ mount({
     const id = known ?? (input.token ? 'memory-' + identity : origin);
     const client = connect(input, identity);
     await client.request('roster', false);
+    if (input.token && origin === location.origin) await content(origin, 'clear').catch(() => {});
     profiles.set(id, { client, origin });
-    return { id, origin };
+    return { id, origin, readingId: id === location.origin ? id : undefined };
   },
-  async remove(id) { profiles.delete(id); },
+  async remove(id) { await content(id, 'clear'); profiles.delete(id); },
   client(id) {
     const client = profiles.get(id);
     if (!client) throw Error('Sign in again.');

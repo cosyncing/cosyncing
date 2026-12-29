@@ -103,7 +103,7 @@ function NotificationSettings({ alerts, change, host, accounts, names }: {
       <Toggle title={tr('settingsSystemNotificationsTitle')} hint={tr('settingsSystemNotificationsSubtitle')} checked={alerts.enabled}
         change={async enabled => { if (!enabled || await permitted()) change({ enabled }); }}/>
       {refused && <p role="alert">{tr('settingsNotificationDeniedHelpWeb')}</p>}
-      {host.keepRunning && <Resource query={() => host.keepRunning!()}>{(value, reload) =>
+      {host.keepRunning && <Resource name="keepRunning" query={() => host.keepRunning!()}>{(value, reload) =>
         <Toggle title={tr('desktopKeepRunningTitle')} checked={value} change={next => { void host.keepRunning!(next).then(reload); }}
           hint={navigator.userAgent.includes('Mac') ? tr('desktopKeepRunningSubtitleMacos') : tr('desktopKeepRunningSubtitleWindows')}/>}</Resource>}
       <div className="setting-actions"><button className="outline" onClick={() => void test()}>{tr('settingsNotificationSendTest')}</button>
@@ -156,7 +156,7 @@ function ServerSettings({ accounts, account, names, rename, choose, add, routes,
           }}><Trash2/></button></div>)}
       <div className="setting-actions"><button className="primary" onClick={add}><Plus/>{tr('serversAddTitle')}</button></div>
     </Group>
-    {client && <Resource query={() => Promise.all([client.request('health', null) as Promise<Health>, client.request('version', null)])}>
+    {client && <Resource name="health" query={() => Promise.all([client.request('health', null) as Promise<Health>, client.request('version', null)])}>
       {([health, build], reload) => {
         const owner = health.principal?.kind !== 'peer';
         const browsing = health.features?.httpWorkspaceBrowsing;

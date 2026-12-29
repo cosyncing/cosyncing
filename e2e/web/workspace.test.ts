@@ -161,9 +161,21 @@ test('review a live change, chat, inspect an isolated document and return throug
         const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.getByTitle('Attach files').click()]);
         await picker.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: payload });
         await page.getByRole('button', { name: 'notes.txt' }).waitFor();
-        await page.reload();
+        const rosterReply = Promise.withResolvers<void>();
+        await page.route('**/api/sessions?*', async route => {
+          await rosterReply.promise;
+          await route.continue();
+        }, { times: 1 });
+        const answer = page.locator('.transcript').getByText('Ready to review', { exact: true });
+        try {
+          await page.reload();
+          await roster.getByText('Release notes', { exact: true }).waitFor();
+          await answer.waitFor();
+          await page.locator('.control').filter({ hasText: 'Updating' }).waitFor();
+          expect(await page.locator('.status-mark, [data-prompt], [data-decision]').count()).toBe(0);
+        } finally { rosterReply.resolve(); }
         await page.getByRole('button', { name: 'notes.txt' }).waitFor();
-        await page.getByText('Ready to review', { exact: true }).waitFor();
+        expect(await answer.count()).toBe(1);
         await editor.fill('Please publish a draft');
         await editor.press('Enter');
         const sent = (await pi.commands()).find(c => c.kind === 'prompt');
@@ -316,6 +328,22 @@ test('review a live change, chat, inspect an isolated document and return throug
         await conversation.getByText('Summary so far', { exact: true }).waitFor();
         expect(await conversation.getByText('Write the release notes', { exact: true }).count()).toBe(0);
         await page.getByTitle('Settings', { exact: true }).click();
+        const settings = page.locator('.settings-index');
+        const usagePage = settings.getByRole('button', { name: 'Usage overview' });
+        await usagePage.click();
+        const figures = page.locator('.metrics');
+        await figures.waitFor();
+        const totals = await figures.innerText();
+        await settings.getByRole('button', { name: 'Display' }).click();
+        await page.route('**/api/tokdash/report?*', route => route.fulfill({ status: 503 }), { times: 1 });
+        await usagePage.click();
+        const retry = page.getByRole('alert').getByRole('button', { name: 'Retry' });
+        await retry.waitFor();
+        expect(await figures.innerText()).toBe(totals);
+        await Promise.all([page.waitForResponse(r => r.ok() && new URL(r.url()).pathname === '/api/tokdash/report'), retry.click()]);
+        await retry.waitFor({ state: 'hidden' });
+        expect(await figures.innerText()).toBe(totals);
+        await settings.getByRole('button', { name: 'Display' }).click();
         for (const [locale, heading, general, display] of [
           ['zh', '设置', '通用', '显示'], ['ja', '設定', '一般', '表示'], ['ko', '설정', '일반', '화면'], ['es', 'Ajustes', 'General', 'Pantalla'], ['en', 'Settings', 'General', 'Display'],
         ] as const) {

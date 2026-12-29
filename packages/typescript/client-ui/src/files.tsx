@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import { Download, Maximize2, Minimize2, PanelLeft, X } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import { errorText, type Row } from '@cosyncing/client-core';
-import { Busy, Middle, download, localPath } from './common';
+import { Busy, Middle, useAnswers, download, localPath } from './common';
 import { changedFiles, type Attachment } from './panels';
 import { fileId, openFiles, showFile, type FileTab, type Leaf } from './layout';
 import { FileTree } from './file-tree';
@@ -30,7 +30,9 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
   const [tree, toggle] = useState(!tab);
   const [reveal, show] = useState<{ path: string }>();
   const [find, search] = useState(0);
-  const [result, store] = useState<{ id: string; file: ReaderFile }>();
+  const cache = useAnswers();
+  const fileKey = JSON.stringify(['file', pane.active, selected]);
+  const [current, store] = useState<{ key: string; file: ReaderFile }>();
   const [error, fail] = useState('');
   const [pending, offer] = useState(false);
   const [revision, reload] = useState(0);
@@ -52,7 +54,7 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
   }, [rows, cwd]);
   const artifact = tab?.artifact ? attachments.get(tab.artifact) : undefined;
   const url = !artifact?.removedAt && artifact?.fetchUrl;
-  const file = result?.id === selected && (!tab?.artifact || url) ? result?.file : undefined;
+  const file = tab?.artifact && !url ? undefined : current?.key === fileKey ? current.file : cache.get(fileKey) as ReaderFile | undefined;
   const last = selected ? changes.get(selected)?.items.at(-1) : undefined;
   const transfer = transfers.list.find(j => j.source.path === selected && j.source.id === target.id && j.source.tool === target.tool);
   function focusTab() {
@@ -74,8 +76,8 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
   useEffect(() => {
     let current = true;
     fail(''); offer(false);
-    if (!tab || !selected) { store(undefined); return; }
-    if (tab.artifact && (!artifact || !url)) { store(undefined); fail(t('Attachment unavailable.')); return; }
+    if (!tab || !selected) return;
+    if (tab.artifact && (!artifact || !url)) { cache.delete(fileKey); store(undefined); fail(t('Attachment unavailable.')); return; }
     function hasSelection() {
       const selection = window.getSelection();
       return file && selection && !selection.isCollapsed && panel.current?.querySelector('.reader')?.contains(selection.anchorNode);
@@ -86,7 +88,13 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
     void request.then(value => {
       if (!current) return;
       if (hasSelection()) offer(true);
-      else store({ id: selected, file: value });
+      else {
+        store({ key: fileKey, file: value });
+        // Keep the last few files for a quick return, but nothing large.
+        cache.delete(fileKey);
+        if ((value.size ?? value.data.length) <= 2 * 1024 * 1024) cache.set(fileKey, value);
+        for (const old of [...cache.keys()].filter(key => key.startsWith('["file"')).slice(0, -12)) cache.delete(old);
+      }
     }, e => { if (current) fail(readError(e)); });
     return () => { current = false; };
   }, [selected, url, last?.key, last?.diff, revision]);
@@ -184,12 +192,12 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
         <FileTree client={client} target={target} selected={selected} changes={changes}
           reveal={reveal} delivered={delivered} open={open}/>
         {tab && <div className="reader" role="tabpanel" id={uid} aria-labelledby={uid + '-' + index} tabIndex={0}>
-          {(pending || error) && <div role="alert">{error || t('This file has changed.')}
+          {(pending || error) && <div role="alert" className="refresh-error">{error || t('This file has changed.')}
             <button onClick={() => { window.getSelection()?.removeAllRanges(); reload(n => n + 1); }}>{t(pending ? 'Reload' : 'Retry')}</button></div>}
           {file ? <Reader key={selected} file={file} position={position} cwd={cwd} location={location?.path === tab.path ? location : undefined} find={find}
             client={client} target={target} open={(path, to) => open({ path }, to)} quote={quote}
             folder={path => { show({ path }); toggle(true); }} save={canSave ? save : undefined}
-            openHtml={openHtml && (text => openHtml(text).catch(e => fail(errorText(e))))}/> : !error && <Busy/>}
+            openHtml={openHtml && (text => openHtml(text).catch(e => fail(errorText(e))))}/> : !error && <Busy shape="list"/>}
           {transfer && <small role="status">{transfer.error || t(transfer.status)}</small>}
         </div>}
       </div>

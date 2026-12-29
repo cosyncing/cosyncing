@@ -7,7 +7,8 @@ import type { Client, Report, Totals } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host } from '@cosyncing/client-core';
 import { quotaCards, type Bucket, type Quota } from './quota';
 import { quotaSelection } from './preferences';
-import { Resource, save } from './common';
+import { Busy, Resource, Server, save } from './common';
+import { saveLater } from './saved';
 import { when } from './tools';
 import { AgentMark } from './session-list';
 import { serverName, type Names } from './servers';
@@ -135,7 +136,7 @@ function Breakdown({ report, period, range, open, host, client, metric, measure 
 }
 function ServerReport({ client, ...props }: ReportWindow & { host: Host; client: Client; open(date: string): void }) {
   const [metric, measure] = useState<keyof Totals>('tokens');
-  return <Resource key={props.period + props.range.from} query={() => client.request('usage', props.range)}>{(result, retry) => <>
+  return <Resource name={'usage:' + JSON.stringify(props.range)} key={props.period + props.range.from} query={() => client.request('usage', props.range)}>{(result, retry) => <>
     <Breakdown report={result.data} client={client} metric={metric} measure={measure} {...props}/>
     <div className="bar"><small>{formatMessage('Updated {time}', { time: new Date(result.cachedAt).toLocaleString(document.documentElement.lang) })}</small>
       {result.recapUrl && /^https?:\/\//i.test(result.recapUrl) && <a target="_blank" rel="noopener noreferrer" href={result.recapUrl}>{t('Tokdash recap')}</a>}
@@ -166,12 +167,12 @@ export function Usage({ host, accounts, account, names }: { host: Host; accounts
       {accounts.length > 1 && <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>{t('All servers')}</label>}
     </div>
     {targets.map(a => <section className="usage-report" key={a.id}>{all && <h3>{serverName(a, names)}</h3>}
-      <ServerReport host={host} client={host.client(a.id)} range={range} period={period} open={open}/></section>)}</>;
+      <Server.Provider value={a}><ServerReport host={host} client={host.client(a.id)} range={range} period={period} open={open}/></Server.Provider></section>)}</>;
 }
 
 export type Reading = {
-  day: string; at: number; usage?: Report | null; quota?: Quota | null;
-  pending: Set<Promise<void>>;
+  day: string; usage?: Report | null; quota?: Quota | null;
+  pending: Set<Promise<void>>; saved?: boolean; failed?: boolean;
 };
 
 // Keep in-flight reads across server switches. Each response can paint on its own.
@@ -182,20 +183,28 @@ export function useReports(host: Host, accounts: Account[], cache: Map<string, R
     let active = true;
     function scan() {
       const range = windowOf('day');
-      for (const { id } of accounts) {
+      for (const account of accounts) {
+        const { id } = account;
         let reading = cache.get(id);
         if (!reading || reading.day !== range.from) {
-          reading = { day: range.from, at: 0, pending: new Set(), quota: reading?.quota };
+          reading = { day: range.from, pending: new Set(), quota: reading?.quota };
           cache.set(id, reading);
         }
-        if (!reading.pending.size && Date.now() - reading.at >= 60000) {
-          reading.at = Date.now();
+        if (!reading.pending.size) {
           const client = host.client(id);
-          reading.pending.add(client.request('usage', range).then(({ data }) => { reading.usage = data; }, () => { reading.usage = null; }));
-          reading.pending.add(client.request('quota', null).then(({ data }) => { reading.quota = data; }, () => { reading.quota = null; }));
+          reading.failed = false;
+          reading.pending.add(client.request('usage', range).then(({ data }) => {
+            reading.usage = data;
+            if (cache.get(id) === reading) saveLater(host, account, 'usage', () => ({ day: range.from, usage: data }));
+          }, () => { reading.usage ??= null; reading.failed = true; }));
+          reading.pending.add(client.request('quota', null).then(({ data }) => {
+            reading.quota = data;
+            if (cache.get(id) === reading) saveLater(host, account, 'quota', () => ({ quota: data }));
+          }, () => { reading.quota ??= null; reading.failed = true; }));
         }
         for (const request of reading.pending) void request.then(() => {
           reading.pending.delete(request);
+          if (!reading.pending.size) reading.saved = false;
           if (active) update(n => n + 1);
         });
       }
@@ -270,8 +279,8 @@ export function Quotas({ sources, compact }: { compact?: boolean; sources: { nam
       <small>{[...new Set(old.map(c => providerName(c.reading.id)))].join(', ')}</small></summary>{grid(old)}</details>}
     {missing > 0 && <p className="hint">{sources.length === 1 ? tr('settingsQuotaUnavailable') :
       tr('serverReporting', { count: sources.filter(s => s.quota).length, total: sources.length })}</p>}
-    {!recent.length && !old.length && !missing && <p className="hint">{sources.some(s => s.quota === undefined) ?
-      tr('settingsQuotaLoading') : sources.some(s => s.quota?.enabled) ? tr('settingsQuotaNoReadings') : tr('settingsQuotaMonitoringOff')}</p>}
+    {!recent.length && !old.length && !missing && (sources.some(s => s.quota === undefined) ?
+      <Busy shape="quota"/> : <p className="hint">{sources.some(s => s.quota?.enabled) ? tr('settingsQuotaNoReadings') : tr('settingsQuotaMonitoringOff')}</p>)}
   </>;
 }
 
@@ -299,7 +308,7 @@ export function AgentSettings({ client, owner, id, quota }: { client: Client; ow
   return <>
     {error && <p role="alert">{error}</p>}
     <Group title={tr('settingsManagedAgentRuntimesTitle')} hint={tr('settingsRuntimeOwnershipNotice')}>
-      <Resource key={fresh} query={() => client.request('runtimes', fresh ? 'fresh' : null)}>{({ updates }) => <>
+      <Resource name="runtimes" key={fresh} query={() => client.request('runtimes', fresh ? 'fresh' : null)}>{({ updates }) => <>
         {updates.map(r => {
           const pending = r.updateAvailable || r.state === 'pending' || !!r.pendingChanges?.length;
           return <div key={r.agent} className="setting"><AgentMark tool={r.agent}/>
@@ -315,7 +324,7 @@ export function AgentSettings({ client, owner, id, quota }: { client: Client; ow
         })}
         {!updates.length && <p className="hint">{t('This server manages no agent runtimes.')}</p>}
       </>}</Resource>
-      {owner && <Resource query={() => client.request('policy', null)}>{(data, reload) =>
+      {owner && <Resource name="policy" query={() => client.request('policy', null)}>{(data, reload) =>
         <Choice title={tr('settingsAutomaticUpdatePolicyLabel')} hint={tr('settingsAutomaticUpdatePolicyHint')} disabled={busy}
           value={data.codexUpdatePolicy} options={[['when-detached', tr('settingsPolicyWhenDetached')], ['when-idle', tr('settingsPolicyWhenIdle')]]}
           change={policy => {
@@ -337,7 +346,7 @@ export function AgentSettings({ client, owner, id, quota }: { client: Client; ow
             save(id + ':quota', next);
             select(next);
           }}/>{providerName(key)}</label>)}</details>}
-      {owner && <Resource query={() => client.request('warnings', null)}>{(data, reload) =>
+      {owner && <Resource name="warnings" query={() => client.request('warnings', null)}>{(data, reload) =>
         <Toggle title={tr('settingsQuotaWarningsTitle')} hint={tr('settingsQuotaWarningsSubtitle')} checked={data.enabled} disabled={busy}
           change={value => void change(() => client.request('warnings', value), reload)}/>}</Resource>}
     </Group>
@@ -391,7 +400,7 @@ export function Today({ sources, usage }: {
     <header><h3>{tr('workspaceToday')}</h3>
       {sources.length > 1 && <small>{tr('serverReporting', { count: reports.length, total: sources.length })}</small>}
       <button onClick={usage}>{tr('workspaceUsageDetails')}<ChevronRight/></button></header>
-    {!reports.length ? <p className="hint">{loading ? t('Loading…') : t('Totals unavailable for this period.')}</p> : <>
+    {!reports.length ? loading ? <Busy shape="chart"/> : <p className="hint">{t('Totals unavailable for this period.')}</p> : <>
       <div className="figures">{(['tokens', 'time', 'cost', 'requests'] as const).map(key =>
         key === 'time' ? <div key={key}><small>{labels.time}</small><strong>{times.some(ms => ms == null) ? '—' :
           elapsed(times.reduce<number>((n, ms) => n + ms!, 0))}</strong></div> :

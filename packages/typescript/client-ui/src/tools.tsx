@@ -54,7 +54,7 @@ export function Devices({ client, origin }: { client: Client; origin: string }) 
     return () => clearTimeout(timer);
   }, [offer]);
   return <Group title={t('Paired devices')}>
-    <Resource query={() => client.request('peers', null)}>{({ peers }, refresh) => <>
+    <Resource name="peers" query={() => client.request('peers', null)}>{({ peers }, refresh) => <>
       {peers.map(p => <div key={p.peerId} className="setting"><Copy title={p.label || p.peerId}
         hint={p.roles.join(', ') + ' · ' + new Date(p.acceptedAt).toLocaleDateString(document.documentElement.lang)}/><button className="danger" onClick={() => {
           if (!confirm(formatMessage('Revoke access for {device}?', { device: p.label || p.peerId }))) return;
@@ -246,14 +246,14 @@ export function Launch({ client, session, schedule, directory, created, close }:
   return <Dialog title={t(schedule ? 'Schedule a message' : 'New session')} close={close}>
     <form className="form" onSubmit={e => { e.preventDefault(); void submit(new FormData(e.currentTarget)); }}>
       {existing ? <h3>{session.title}</h3> : <>
-        <Resource query={() => client.request('agents', null)}>{data =>
+        <Resource name="agents" query={() => client.request('agents', null)}>{data =>
           <label>{t('Agent')}<select required name="tool" value={selected?.id ?? ''} onChange={e => {
             choose(undefined); select(data.agents.find(a => a.id === e.target.value));
           }}>
             <option value="">{t('Select an agent')}</option>{data.agents.map(a =>
               <option key={a.id} value={a.id} disabled={!a.canCreateSession}>{a.displayName || a.id}{a.canCreateSession ? '' : ' · ' + t('Unavailable')}</option>)}
           </select></label>}</Resource>
-        {selected?.canSelectModelAtCreation && <Resource key={'models' + selected.id} query={() => client.request('models', selected.id)}>
+        {selected?.canSelectModelAtCreation && <Resource name={'models:' + selected.id} key={'models' + selected.id} query={() => client.request('models', selected.id)}>
           {({ models }) => <label>{t('Model')}<select name="model" defaultValue="-1" onChange={e => choose(models[+e.target.value])}>
             <option value="-1">{t('Agent default')}</option>
             {models.map((m, i) => <option key={i} value={i}>{m.label}</option>)}</select></label>}</Resource>}
@@ -265,7 +265,7 @@ export function Launch({ client, session, schedule, directory, created, close }:
             <option value="">{t('Default')}</option>{model.serviceTiers.map(tier => <option key={tier.id} value={tier.id}>{tier.label}</option>)}
           </select></label>}
         </div>}
-        {!schedule && selected?.canSelectPermissionModeAtCreation && <Resource key={'modes' + selected.id} query={() => client.request('modes', selected.id)}>
+        {!schedule && selected?.canSelectPermissionModeAtCreation && <Resource name={'modes:' + selected.id} key={'modes' + selected.id} query={() => client.request('modes', selected.id)}>
           {({ modes }) => <label>{t('Permission mode')}<select name="mode"><option value="">{t('Agent default')}</option>
             {modes.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>}</Resource>}
         <label>{t('Project directory')}<input name="directory" defaultValue={directory ?? session?.cwd}/></label>
@@ -284,7 +284,7 @@ export function Launch({ client, session, schedule, directory, created, close }:
     </form>
   </Dialog>;
 }
-export function Schedules({ client, name }: { client: Client; name: string }) {
+export function Schedules({ client, name, account }: { account: Account; client: Client; name: string }) {
   const [error, fail] = useState('');
   const [editing, edit] = useState<ScheduleRecord>();
   const [busy, setBusy] = useState(false);
@@ -296,7 +296,7 @@ export function Schedules({ client, name }: { client: Client; name: string }) {
   }
   return <section>{name && <h3>{name}</h3>}
     {error && <p role="alert">{error}</p>}
-    <Resource query={() => client.request('schedules', null)}>{({ schedules }, reload) => <>
+    <Resource name="schedules" server={account} query={() => client.request('schedules', null)}>{({ schedules }, reload) => <>
       <button onClick={reload}><RefreshCw/>{t('Refresh')}</button>
       {!schedules.length && <div className="empty"><CalendarClock/>{t('No scheduled messages.')}</div>}
       {schedules.map(s => <section key={s.id}><h3>{s.title || s.sessionTitle || s.tool}</h3><p>{s.text}</p>

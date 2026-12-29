@@ -5,13 +5,17 @@ import type { SessionInfo } from '@cosyncing/protocol';
 import { errorText, project, sessionKey, withHistory, rosterLineage, type Account, type Host } from '@cosyncing/client-core';
 import { formatMessage, t, tr } from './i18n';
 import { AgentMark, StatusMark, ownSessions, sessionVisible, VirtualRows, type Visibility } from './session-list';
+import { useAnswers } from './common';
+import { identities } from './saved';
 import { serverName, type Names } from './servers';
 
 type OpenResult = (target: { account: Account; key: string; title: string }) => void;
 type View = { host: Host; reload(to: Account): Promise<void>; open: OpenResult; background: boolean; ide: boolean; scale: number };
 
-function useServerHistory(host: Host, id: string, enabled: boolean) {
-  const [roster, setRoster] = useState<Roster>();
+function useServerHistory(host: Host, account: Account, enabled: boolean) {
+  const { id } = account;
+  const cache = useAnswers(account);
+  const [roster, setRoster] = useState(cache.get('history') as Roster | undefined);
   const [error, fail] = useState('');
   const [pending, loading] = useState(false);
   const [revision, retry] = useState(0);
@@ -23,7 +27,10 @@ function useServerHistory(host: Host, id: string, enabled: boolean) {
       fail('');
       try {
         const result = await host.client(id).request('roster', { window: 'all', refresh: true });
-        if (current && result) setRoster(result);
+        if (current && result) {
+          cache.set('history', { sessions: identities(result.sessions) });
+          setRoster(result);
+        }
       } catch (e) {
         if (current) fail(errorText(e));
       } finally { if (current) loading(false); }
@@ -37,7 +44,7 @@ function useServerHistory(host: Host, id: string, enabled: boolean) {
 function ServerResults({ account, snapshot, unread, host, reload, open, needle, searched, hidden, status, background, ide, scale }: View & {
   account: Account; snapshot?: Roster | null; unread?: Set<string>; needle: string; searched: boolean; hidden: boolean; status: string;
 }) {
-  const full = useServerHistory(host, account.id, searched);
+  const full = useServerHistory(host, account, searched);
   const [loading, setLoading] = useState(false);
   const pending = needle ? full.pending : loading || snapshot === undefined;
   const error = needle ? full.error : snapshot === null && t('Offline');

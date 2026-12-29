@@ -6,8 +6,10 @@ import { ArrowLeft, Bell, CalendarClock, Command, Columns2, Rows2, Files as File
   PanelLeft, PanelsTopLeft, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Roster } from '@cosyncing/broker-client';
-import { type Account, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
-import { Dialog, Busy, Splitter, localPath, load, save, useSaved, forgetSettings } from './common';
+import { type Account, type ContentResult, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, savedTail, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
+import { identities, saveLater } from './saved';
+import { windowOf } from './usage';
+import { Dialog, Busy, Server, forgetAnswers, Splitter, localPath, load, save, useSaved, forgetSettings } from './common';
 import { Files, type FileLocation } from './files';
 import { Changes } from './diff';
 import { Panel, Diagnostics, TerminalOutput, type Attachment } from './panels';
@@ -32,7 +34,7 @@ type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Tra
   'Keyboard shortcuts' | 'All servers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Menu = { key: string; pane: string; x: number; y: number; roster?: boolean };
-type Request = { key: string; jump?: { key: string; text?: string }; options?: Attach };
+type Request = { key: string; jump?: { key: string; text?: string }; options?: Attach; preview?: Row[] | null };
 type Destination = { account: Account; key: string; row?: string; text?: string; path?: string; title?: string };
 type Target = Destination | { account: Account; page: Page; category?: Category };
 function deviceId(id: string) {
@@ -81,6 +83,15 @@ function App({ host }: { host: Host }) {
     void host.list().then(async accounts => {
       await moveServers(accounts);
       const active = load(activeKey, '');
+      await Promise.all(accounts.map(async account => {
+        const { readingId } = account;
+        if (!readingId) return;
+        const { sessions, day, usage, quota } = await host.content(readingId, 'overview').catch(() => ({} as ContentResult));
+        if (sessions) rosters.set(account.id, { sessions });
+        const today = windowOf('day').from;
+        if (quota || usage) reports.set(account.id, { day: today, usage: day === today ? usage : undefined,
+          quota, saved: true, pending: new Set() });
+      }));
       pick(active);
       list(accounts);
       if (!host.windows) return;
@@ -118,9 +129,9 @@ function App({ host }: { host: Host }) {
   }, []);
   const account = accounts?.find(a => a.id === active) ?? accounts?.[0];
   const choose = (a: Account, next?: Target) => {
-    if (adding?.renew) reports.delete(a.id);
+    if (adding) { reports.delete(a.id); rosters.delete(a.id); }
     target(next);
-    list(prev => prev?.some(x => x.id === a.id) ? prev : [...(prev ?? []), a]);
+    list(prev => prev?.some(x => x.id === a.id) ? prev.map(x => x.id === a.id ? a : x) : [...(prev ?? []), a]);
     pick(a.id);
     if (!a.id.startsWith('memory-')) save(activeKey, a.id);
     reload(n => n + 1);
@@ -132,15 +143,15 @@ function App({ host }: { host: Host }) {
     reports.delete(id);
     forgetSettings(id);
     await host.remove(id);
-    list(await host.list());
+    list(current => current?.filter(a => a.id !== id));
     if (await cleanup === false) alert(t('Server removed. Local attachment cleanup failed. Clear application storage before sharing this device.'));
   }
   if (error) return <p role="alert">{error}</p>;
   if (!accounts) return <Busy/>;
   if (!account) return <Servers host={host} choose={choose}/>;
-  return <><div className="workspace"><Workspace reports={reports} rosters={rosters} key={account.id + ':' + epoch} account={account} host={host} accounts={accounts}
+  return <><div className="workspace"><Server.Provider value={account}><Workspace reports={reports} rosters={rosters} key={account.id + ':' + epoch} account={account} host={host} accounts={accounts}
     choose={(to, next) => choose(to, next)} destination={destination} servers={renew => show({ renew })}
-    forget={id => void forget(id).catch(e => fail(errorText(e)))}/></div>
+    forget={id => void forget(id).catch(e => fail(errorText(e)))}/></Server.Provider></div>
     {adding && <Servers host={host} renew={adding.renew} choose={choose} close={() => show(undefined)}/>}</>;
 }
 // The broker names the rows an app may join as a second writer. Claude keeps
@@ -212,7 +223,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   // Answers in a row that arrived before every agent had reported.
   const [partial, setPartial] = useState(0);
   const complete = !partial;
-  const [sessions, setSessions] = useState<SessionInfo[]>(() => rosters.get(id)?.sessions ?? []);
+  const [sessions, setSessions] = useState<SessionInfo[]>(() => identities(rosters.get(id)?.sessions ?? []));
   const recentTag = useRef(rosters.get(id)?.etag);
   const [baseline, setBaseline] = useState<Roster>();
   const [reachable, setReachable] = useState<boolean>();
@@ -241,6 +252,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const [pop, modal] = useState<Pop>();
   const [directory, prefill] = useState<string>();
   function launch(path?: string) {
+    if (!authorized) return;
     prefill(path);
     modal('New');
   }
@@ -259,7 +271,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const home = page === 'Overview' || !page && !active && panes.length === 1;
   const multi = accounts.length > 1;
   const aggregate = all && multi;
-  useReports(host, accounts, reports, home && (authorized || multi) || authorized && page === 'Settings' && category === 'Agents', revision);
+  useReports(host, accounts, reports, home || authorized && page === 'Settings' && category === 'Agents', revision);
   const previousRoute = useRef('');
   const restoringRoute = useRef(false);
   const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
@@ -293,8 +305,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const conversation = reader(active);
   const state = conversation.snapshot();
   const session = state.session?.info ?? activeSession;
-  const actionsAllowed = state.compatible && state.session?.authority?.canMutate;
-  const ready = !!active && !!session;
+  const actionsAllowed = state.historyMs !== undefined && state.compatible && state.session?.authority?.canMutate;
+  const ready = authorized && !!active && !!session;
   const title = session?.title || focused.titles?.[active] || session?.id;
   useEffect(() => {
     document.title = title ? title + ' · cosyncing' : 'cosyncing';
@@ -331,6 +343,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   function listFailure(error: unknown) {
     const message = errorText(error);
     if (message.includes('rejected the credential')) {
+      forgetAnswers(account);
+      if (account.readingId) void host.content(account.readingId, 'clear').catch(() => {});
       setReachable(false);
       rosters.delete(id);
       reports.delete(id);
@@ -346,6 +360,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       setEvents([]);
       cache.current.clear();
       pool.clear();
+      showRequest({});
     }
     fail(message);
   }
@@ -369,10 +384,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     return () => { fullRequest.current++; };
   }, [authorized, expanded]);
   async function refresh(force = false, periodic = false) {
-    if (force) {
-      for (const reading of reports.values()) reading.at = 0;
-      rescan(n => n + 1);
-    }
+    if (force) rescan(n => n + 1);
     if (force && authorized && expanded && !loadingFull) void loadFull(true);
     if (inFlight.current) return;
     const request = inFlight.current = Symbol();
@@ -408,7 +420,9 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     }
   }
   useEffect(() => {
-    if (authorized) rosters.set(id, { sessions, complete, etag: recentTag.current, revision: cursor.current });
+    if (!authorized) return;
+    rosters.set(id, { sessions, complete, etag: recentTag.current, revision: cursor.current });
+    if (complete) saveLater(host, account, 'list', () => ({ sessions: identities(sessions) }));
   }, [authorized, sessions, complete]);
   useEffect(() => {
     if (!baseline || !Number.isSafeInteger(baseline.revision) || unsupported.current) return;
@@ -535,7 +549,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     options?: Attach; title?: string; jump?: Request['jump']; values?: Partial<Leaf>; into?: string; edge?: Edge; before?: string;
   } = {}) {
     const existing = panes.find(p => p.tabs.includes(key));
-    function here() {
+    title ??= byKey.get(key)?.title ?? allByKey.get(key)?.title;
+    function here(preview?: Row[] | null) {
       if (closing.current) return;
       const current = latest.current;
       const panes = leaves(current.tree);
@@ -548,12 +563,17 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         next = patch(next, next.focus, values.file && !values.file.startsWith('\0')
           ? { ...values, ...showFile(target, { path: values.file }) } : values);
       }
-      showRequest(current => ({ ...current, [next.focus]: { key, options, jump } }));
+      showRequest(current => ({ ...current, [next.focus]: { key, options, jump, preview } }));
       showLayout(next);
     }
     if (!windows || existing || options) here();
-    else void windows.focus(id, key, jump?.key, jump?.text, values?.file).then(elsewhere => {
-      if (!elsewhere) here();
+    else void Promise.all([
+      windows.focus(id, key, jump?.key, jump?.text, values?.file),
+      account.readingId && !pool.get(key)?.snapshot().loaded
+        ? host.content(account.readingId, { read: key }).then(({ rows }) => rows ?? null, () => null)
+        : undefined,
+    ]).then(([elsewhere, rows]) => {
+      if (!elsewhere) here(rows);
       else modal(undefined);
     }, e => fail(errorText(e)));
   }
@@ -735,10 +755,16 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       const roster = result ?? cached;
       if (!current() || !roster) return;
       rosters.set(key, roster);
+      if (result && roster.complete !== false) saveLater(host, other, 'list', () => ({ sessions: identities(roster.sessions) }));
       setOthers(prev => new Map(prev).set(key, roster));
     } catch (e) {
       if (!current()) return;
-      if (errorText(e).includes('rejected the credential')) { rosters.delete(key); reports.delete(key); }
+      if (errorText(e).includes('rejected the credential')) {
+        rosters.delete(key);
+        reports.delete(key);
+        forgetAnswers(other);
+        if (other.readingId) void host.content(other.readingId, 'clear').catch(() => {});
+      }
       setOthers(prev => new Map(prev).set(key, null));
     } finally { if (current()) reads.current.delete(key); }
   }
@@ -836,7 +862,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     ...recent.map(f => ({ label: f.path, hint: t('Recent file'), icon: <FilesIcon/>, run: () => { go({ account, key: f.key, path: f.path }); } })),
   ];
   const commands: Action[] = pop !== 'Commands' ? [] : [
-    { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl Alt N', run: () => launch() },
+    { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl Alt N', disabled: authorized ? undefined : 'Updating', run: () => launch() },
     ...(!ready ? [{ label: 'Find in session', disabled: 'Open a session first', run: () => {} }] : []),
     { label: 'Next pending decision', hint: 'Alt N', run: next },
     { label: 'Search conversations', run: () => modal('Search') },
@@ -859,7 +885,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       { label: 'Rename session', run: () => { renameTab(active); modal('Rename'); } },
       ...(windows ? [{ label: 'Move to new window', hint: 'Ctrl Shift N', run: () => move(focused, active, 'new') },
         ...(detached ? [{ label: 'Move to main window', run: () => move(focused, active, 'main') }] : [])] : []),
-      { label: 'Schedule message', run: () => modal('Schedule') },
+      { label: 'Schedule message', disabled: state.historyMs === undefined ? 'Updating' : undefined, run: () => modal('Schedule') },
       { label: session.appHidden ? 'Unhide session' : 'Hide session', run: () => {
         void client.request('visibility', { ...conversation.ref, hidden: !session.appHidden }).then(() => refresh(), e => fail(errorText(e)));
       } },
@@ -947,7 +973,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       if (edge) split(focused, edge, key);
       else open(key);
     }} lift={(e, key) => lift(e, panes.find(p => p.tabs.includes(key)) ?? focused, key)} settle={settle}
-    menu={(key, x, y) => context({ key, x, y, pane: panes.find(p => p.tabs.includes(key))?.id ?? focused.id, roster: true })} create={launch} density={density} scale={scale} empty={emptyList}
+    menu={(key, x, y) => context({ key, x, y, pane: panes.find(p => p.tabs.includes(key))?.id ?? focused.id, roster: true })} create={authorized ? launch : undefined} density={density} scale={scale} empty={emptyList}
     loading={loading || expanded && loadingFull}/>,
     [groups, kept, finished, folded, page, layout, size, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
   const sidebar = narrow ? drawer : !layout.collapsed;
@@ -961,13 +987,16 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     .filter(n => !clearing.some(c => c.account.id === n.account.id && c.event.id === n.event.id && c.event.revision === n.event.revision))
     .sort((a, b) => b.event.updatedAt - a.event.updatedAt);
   const loadingNotices = loading || targets.some(a => a.id !== id && !otherEvents.has(a.id));
-  const otherLineage = useMemo(() => new Map((home && aggregate ? [...others] : []).map(([key, roster]) =>
-    [key, rosterLineage(roster?.sessions ?? [], showHidden)])), [home, aggregate, others, showHidden]);
+  const otherLineage = useMemo(() => new Map((home && aggregate ? accounts : []).map(({ id }) =>
+    [id, rosterLineage(others.get(id)?.sessions ?? identities(rosters.get(id)?.sessions ?? []), showHidden)])),
+    [home, aggregate, accounts, others, showHidden]);
   const currentPage = home ? 'Overview' : page;
   const unread = targets.reduce((n, a) => n + (a.id === id ? events : otherEvents.get(a.id) ?? []).filter(e => !e.readAt).length, 0);
   const clearHistory = () => { cache.current.clear(); remember([]); modal(undefined); };
   const style = { '--sidebar': layout.sidebar + 'px' } as CSSProperties;
   const name = serverName(account, names);
+  const preview = !authorized && !error.includes('rejected the credential') && !!rosters.get(id);
+  const readable = authorized || preview;
   const rejected = error.includes('rejected the credential');
   const refused = loading ? <Busy/> : <div className="empty problem" role="alert"><strong>{name}</strong><p>{error}</p><div className="bar">
     {(home || page === 'Notifications') && scope}
@@ -998,7 +1027,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       actions.push({ label: opened ? 'Move to new window' : 'Open in new window', icon: <PanelsTopLeft/>, hint: roster ? undefined : 'Ctrl ⇧ N', run: () => move(menuPane, key, 'new') });
       if (detached) actions.push({ label: 'Move to main window', run: () => move(menuPane, key, 'main') });
     }
-    if (key) {
+    if (key && authorized) {
       actions.push({ label: 'Rename', group: true, run: () => { renameTab(key); modal('Rename'); } },
         { label: menuSession?.appHidden ? 'Unhide session' : 'Hide session', run: () => {
           void client.request('visibility', { ...reader(key).ref, hidden: !menuSession?.appHidden }).then(() => refresh(), e => fail(errorText(e)));
@@ -1028,7 +1057,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       </div>
       {refining && <RosterFilters sessions={listed} value={criteria} change={apply}/>}
       {filtered && !refining && <button className="applied" onClick={() => apply(noFilters)}><X/>{t('Clear filters')}</button>}
-      <div className="section-label"><small>{t('Projects')}</small>
+      <div className="section-label"><small>{t('Projects')}</small>{preview && <small role="status">{t(reachable === false ? 'Offline' : 'Updating')}</small>}
         <button className="range" aria-pressed={older} onClick={() => showOlder(!older)}>
           {older && loadingFull ? t('Loading…') : older ? t('All sessions') : t('Last 7 days')}</button></div>
       {roster}
@@ -1041,13 +1070,13 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         <button title={t('Settings')} aria-current={page === 'Settings' ? 'page' : undefined} onClick={() => navigate('Settings')}><Settings/></button></div>
     </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
     <main style={style} ref={main}>
-      <div className={'panes' + (currentPage || !authorized ? ' above' : '')}>
+      <div className={'panes' + (currentPage || !readable ? ' above' : '')}>
         {panes.map(pane => {
-          const box = currentPage || !authorized ? pane === focused ? { x: 0, y: 0, width: size.width, height: 40 } : undefined : boxes.get(pane.id);
+          const box = currentPage || !readable ? pane === focused ? { x: 0, y: 0, width: size.width, height: 40 } : undefined : boxes.get(pane.id);
           return <Guard key={pane.id}><Pane pane={pane} box={box} disabled={edge => disabled(pane, edge)} focused={focused === pane}
             right={!!box && box.x + box.width === size.width} sidebar={sidebar} page={!!currentPage}
             toggle={() => narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed })}
-            host={host} id={id} name={name} authorized={authorized} conversation={reader(pane.active)}
+            host={host} account={account} name={name} authorized={authorized} preview={preview} offline={reachable === false} conversation={reader(pane.active)}
             request={requests[pane.id]?.key === pane.active ? requests[pane.id] : undefined} cache={cache.current}
             byKey={byKey} allByKey={allByKey} lineage={lineage} finished={finished} transfers={transfers}
             latency={latency} filters={filters} setFilters={setFilters} display={display} fail={fail} setSessions={setSessions}
@@ -1058,11 +1087,11 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
             lift={lift} settle={settle} drop={drop} find={pop === 'Find' && pane === focused}/>
           </Guard>;
         })}
-        {!currentPage && authorized && sashes.map(({ node, box, length, offset, min, max }, index) =>
+        {!currentPage && readable && sashes.map(({ node, box, length, offset, min, max }, index) =>
           <Splitter key={index} value={offset} set={value => set({ tree: replace(layout.tree, node, { ...node, ratio: value / length }) })}
             sash={{ vertical: node.vertical, min, max, length, style: { left: box.x, top: box.y, width: box.width, height: box.height } }}/>)}
       </div>
-      {error && authorized && <div className="banner" role="alert">{error}<span className="spacer"/><button onClick={() => refresh(true)}>{t('Retry')}</button>
+      {error && readable && <div className="banner" role="alert">{error}<span className="spacer"/><button onClick={() => refresh(true)}>{t('Retry')}</button>
         <button title={t('Dismiss')} onClick={() => fail('')}><X/></button></div>}
       {undo && <div className="toast">{t('Tab closed')}<button onClick={() => { update(undo); backup(undefined); }}>{t('Undo')}</button>
         <button title={t('Dismiss')} onClick={() => backup(undefined)}><X/></button></div>}
@@ -1083,7 +1112,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
           <AllServers accounts={accounts} host={host} active={id} recent={reachable === false ? null : { sessions, complete }} others={others}
             reload={to => to.id === id ? refresh(true) : readOther(to, true)}
             unread={finished} otherUnread={otherUnread} open={go} background={background} ide={ide} scale={scale}/></section> :
-        !authorized && !((home || page === 'Notifications') && (aggregate || loading)) ? refused :
+        !authorized && !(home && preview) && !((home || page === 'Notifications') && (aggregate || loading)) ? refused :
         page === 'Notifications' ? <Inbox notices={notices} loading={loadingNotices} scope={scope}
           refresh={() => refresh(true)} act={markEvent}
           clear={clearing.length ? <button onClick={() => clear([])}>{t('Undo clear')} · {clearing.length}</button> :
@@ -1091,8 +1120,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
               <button onClick={() => clear(notices.filter(n => n.event.state !== 'active'))}>{t('Clear resolved notifications')}</button>}/> :
         page === 'Scheduled sends' ? <section><header className="page-title"><h2>{t('Scheduled sends')}</h2>{scope}
           <button className="primary" onClick={() => modal('Schedule new')}><CalendarClock/>{t('Schedule new session')}</button></header>
-          {targets.map(a => <Schedules key={a.id} client={host.client(a.id)} name={aggregate ? serverName(a, names) : ''}/>)}</section> :
-        <Overview sources={targets.map(a => ({ ...reports.get(a.id), account: a, name: serverName(a, names), color: accounts.indexOf(a),
+          {targets.map(a => <Schedules account={a} key={a.id} client={host.client(a.id)} name={aggregate ? serverName(a, names) : ''}/>)}</section> :
+        <Overview updating={preview} offline={reachable === false} retry={() => refresh(true)} sources={targets.map(a => ({ ...reports.get(a.id), account: a, name: serverName(a, names), color: accounts.indexOf(a),
           lineage: a.id === id ? recentLineage : otherLineage.get(a.id) ?? new Map(),
           complete: a.id === id ? authorized && complete : !!others.get(a.id) && others.get(a.id)?.complete !== false,
           selected: quotaSelection(a.id) ?? quotaSelection(id), unread: a.id === id ? finished : otherUnread.get(a.id) }))}
@@ -1100,7 +1129,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
           hidden={showHidden} background={background} ide={ide} open={go} read={n => markEvent(n, false)}
           inbox={() => navigate('Notifications')} scheduled={() => navigate('Scheduled sends')}
           usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Agents')}/>}
-      </div> : !authorized ? refused : null}</Guard>
+      </div> : !readable ? refused : null}</Guard>
     </main>
     {menu && menuPane && <TabMenu menu={menu} actions={actions} close={() => context(undefined)}/>}
     {routing && host.routes && <Addresses proxies={host.proxies} account={routing} edit={host.routes} back={() => manage(undefined)} close={() => manage(undefined)}/>}
@@ -1164,11 +1193,11 @@ function movingBlocked(id: string, pane: Leaf, key: string) {
   return filesPending(id + ':draft:' + key) || key === pane.active &&
     !!document.querySelector('[data-pane="' + pane.id + '"] .composer[aria-busy=true]');
 }
-function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host, id, name, authorized, conversation,
+function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host, account, name, authorized, preview, offline, conversation,
   request, cache, byKey, allByKey, lineage, finished, transfers, latency, filters, setFilters, display, fail, setSessions,
   recent, remember, modal, open, context, focus, close, split, set, selected, select, lift, settle, drop, find }: {
   pane: Leaf; box?: Bounds; disabled(edge: Edge): string | undefined; focused: boolean; right: boolean; sidebar: boolean; page: boolean; toggle(): void;
-  host: Host; id: string; name: string; authorized: boolean; conversation: Conversation; request?: Request;
+  host: Host; account: Account; name: string; authorized: boolean; preview: boolean; offline: boolean; conversation: Conversation; request?: Request;
   cache: Map<string, { title: string; rows: Row[] }>; byKey: Map<string, SessionInfo>; allByKey: Map<string, SessionInfo>;
   lineage: ReturnType<typeof rosterLineage>; finished: Set<string>; transfers: ReturnType<typeof useTransfers>; latency: number;
   filters: Record<string, Mode>; setFilters(value: Record<string, Mode>): void; display: ReturnType<typeof useDisplay>[0];
@@ -1179,6 +1208,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   lift(e: DragEvent, pane: Leaf, key: string): void; settle(e: DragEvent): void;
   drop(ticket: string, item: Tab, target: Drop): void; find: boolean;
 }) {
+  const { id } = account;
   const { active, tabs, side } = pane;
   const panelWidth = Math.max(300, pane.width);
   const client = useMemo(() => host.client(id, pane.id), [host, id, pane.id]);
@@ -1187,7 +1217,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   const [quoted, addQuote] = useState<{ text: string }>();
   const [location, anchor] = useState<FileLocation>();
   const [full, expand] = useState(false);
-  const expanded = side === 'Files' && full;
+
   const [jump, locate] = useState<Request['jump']>();
   const [zone, highlight] = useState<Edge | 'strip'>();
   const strip = useRef<HTMLDivElement>(null);
@@ -1199,7 +1229,35 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   useLayoutEffect(() => { if (request?.jump) locate(request.jump); }, [request]);
   const quote = useCallback((text: string) => addQuote({ text }), []);
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot);
-  const searchWindow = state.findPage ?? state;
+  const [saved, restore] = useState<{ key: string; rows: Row[] }>();
+  useLayoutEffect(() => {
+    restore(undefined);
+    if (!active || request?.preview !== undefined || !account.readingId || conversation.snapshot().loaded || (!preview && !authorized)) return;
+    let current = true;
+    void host.content(account.readingId, { read: active }).then(({ rows }) => {
+      if (current && rows?.length && !conversation.snapshot().loaded) restore({ key: active, rows });
+    }, () => {});
+    return () => { current = false; };
+  }, [active, conversation, preview || authorized, request?.preview]);
+  const updating = state.historyMs === undefined;
+  const expanded = side === 'Files' && full && !updating;
+  const prior = useMemo(() => !updating ? undefined : state.loaded ? previewRows(state.rows) :
+    request?.preview ?? (saved?.key === active ? saved.rows : undefined), [active, updating, state.loaded, state.rows, saved, request?.preview]);
+  const reading = prior ? { ...state, rows: prior, compatible: false, older: undefined,
+    newer: undefined, outbox: undefined, paging: undefined, pageError: undefined } : state;
+  const searchWindow = state.findPage ?? reading;
+  // Deleted since it was saved. A session seen in this window keeps its tab.
+  const gone = !!prior && !state.loaded && !byKey.has(active) && !!state.feedback && /session (not found|does not exist)|unknown session/i.test(state.feedback);
+  useLayoutEffect(() => {
+    if (!gone) return;
+    setSessions(list => list.filter(s => sessionKey(s) !== active));
+    saveLater(host, account, active, () => ({ rows: [] }));
+    close([active]);
+  }, [gone]);
+  useEffect(() => {
+    if (!active || updating || state.newer || state.interrupted || !authorized) return;
+    saveLater(host, account, active, () => ({ rows: savedTail(state.rows) }));
+  }, [active, updating, state.rows, state.newer, state.interrupted, authorized]);
   const session = state.session?.info ?? activeSession;
   // Persist only the open tabs' labels. A restored inactive tab may be
   // outside the recent window and will have no live stream to supply one.
@@ -1251,6 +1309,21 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
     state.session?.authority?.prompt === 'answer-only' ? t('Answer only') : state.session?.authority?.prompt !== 'full' ? tr('sessionControlObserving') :
       session?.control?.terminalSync?.active ? tr('sessionControlSynced') : tr('sessionControlDriving');
 
+  const transcript = <Transcript key={active} client={client} state={reading} conversation={conversation} jump={jump}
+    openFile={openFile} quote={quote} mode={shows} updating={updating}/>;
+  const previous = useRef<{ key: string; transcript: ReactNode }>(undefined);
+  const [expired, expire] = useState(false);
+  const switching = previous.current && previous.current.key !== active && !reading.rows.length &&
+    !state.loaded && (state.status === 'Connecting' || state.status === 'Online') && !page && authorized;
+  useLayoutEffect(() => {
+    if (!switching) previous.current = !page && reading.rows.length ? { key: active, transcript } : undefined;
+  });
+  useLayoutEffect(() => {
+    if (!switching) return;
+    expire(false);
+    const timer = setTimeout(() => expire(true), 120);
+    return () => clearTimeout(timer);
+  }, [switching, conversation]);
   if (!box) return null;
   const reason = disabled('right');
   function area(event: DragEvent<HTMLDivElement>) {
@@ -1293,7 +1366,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
             select(tabs.slice(Math.min(from, to), Math.max(from, to) + 1));
           } else open(key);
         }}><AgentMark tool={JSON.parse(key)[0]}/><span className="truncate">{titles[key] || t('Session')}</span>
-          <StatusMark status={lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/></button>
+          {!(key === active && prior?.length) && <StatusMark status={lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/>}</button>
         <button title={t('Close session')} onClick={() => close(selected.includes(key) ? selected : [key])}><X/></button></div>)}</div>
       {!page && <button title={t(reason ?? 'Split right')} aria-label={t('Split right')} disabled={!!reason} onClick={() => split('right')}><Columns2/></button>}
       <button title={t('More actions')} aria-haspopup="menu" onClick={e => {
@@ -1302,17 +1375,17 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
       }}><MoreHorizontal/></button>
     </header>
     {zone && <div className={'drop ' + zone}>{t('Open here')}</div>}
-    {!page && authorized && (!active ? <div className="empty">
+    {!page && (authorized || preview) && (!active ? <div className="empty">
       <button onClick={() => modal('Switch session')}>{t('Switch session')}</button>
       <button title={t('Close')} onClick={() => close([], pane.id)}><X/></button>
     </div> : <div className="body">
         <section className="chat" inert={expanded}><header className="toolbar">
           <button className="session-heading" title={t('Session status')} aria-pressed={side === 'Status'} onClick={() => panel('Status')}>
-            <strong className="truncate">{session?.title || t(state.status === 'Failed' ? 'Session' : 'Opening session…')}</strong>
+            <strong className="truncate">{session?.title || titles[active] || t(state.status === 'Failed' ? 'Session' : 'Opening session…')}</strong>
             <small className="truncate">{[session && project(session), session?.tool].filter(Boolean).join(' / ')}</small>
           </button>
-          <small className={'control' + (state.status === 'Online' ? '' : ' waiting')}>
-            {session && state.status === 'Online' && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/> · </>}{control}</small>
+          <small className={'control' + (prior?.length ? ' updating' : state.status === 'Online' ? '' : ' waiting')}>
+            {!updating && session && state.status === 'Online' && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/> · </>}{updating && prior?.length ? t(offline || state.status === 'Offline' ? 'Offline' : 'Updating') : control}</small>
           {(state.status === 'Offline' || state.status === 'Ended') && <button className="reconnect" onClick={() => conversation.open()}>{t('Reconnect')}</button>}
           <button title={t('Find in session')} onClick={() => modal('Find')}><Search/></button>
           <button title={t('Review changes')} aria-pressed={side === 'Changes'} onClick={() => panel('Changes')}><GitCompare/></button>
@@ -1320,16 +1393,22 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
           {(side === 'Terminal' || state.rows.some(r => r.message.type === 'terminal-output')) &&
             <button title={t('Terminal output')} aria-pressed={side === 'Terminal'} onClick={() => panel('Terminal')}><Terminal/></button>}
         </header>
-        {state.feedback && state.status !== 'Failed' && <div className="banner" role="status">{state.feedback}<span className="spacer"/>
+        {state.feedback && (state.status !== 'Failed' || !!prior?.length) && <div className="banner" role="status">{state.feedback}<span className="spacer"/>
+          {state.status === 'Failed' && <button onClick={() => conversation.open()}>{t('Retry')}</button>}
           <button title={t('Dismiss')} onClick={() => conversation.dismiss()}><X/></button></div>}
         {focused && <Playback/>}
-        <LiveBand key={'live' + active} account={id} state={state} conversation={conversation}/>
-        <Transcript key={active} client={client} state={state} conversation={conversation} jump={jump} openFile={openFile} quote={quote} mode={shows}/>
-        {!state.occupied && (state.attached || state.status === 'Offline') &&
+        {/* Returning to a session keeps the band's space, but shows it only once it is current. */}
+        <div style={{ display: 'contents', visibility: updating ? 'hidden' : undefined }} inert={updating}>
+          {(!updating || state.loaded) && <LiveBand key={'live' + active} account={id} state={state} conversation={conversation}/>}</div>
+        <div style={{ display: 'contents' }} inert={!!switching}>{switching ? expired ?
+          <Busy shape="chat-lines" delay={0}/> : previous.current!.transcript : transcript}</div>
+        {(switching || !!prior?.length) && <div className="composer-space" aria-hidden="true"/>}
+        {authorized && (!updating || !prior && state.status === 'Offline') && !switching && !state.occupied && (state.attached || state.status === 'Offline') &&
           <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation}
             client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
         </section>
-        {side && <><Splitter value={panelWidth} set={width => set({ width })}/>
+        {side && updating && <aside className="panel"><Busy shape="list"/></aside>}
+        {side && !updating && <><Splitter value={panelWidth} set={width => set({ width })}/>
           {side === 'Files' ? <Files key={active} account={id} pane={pane} set={set} target={conversation.ref} client={client}
             rows={state.rows} cwd={session?.cwd} location={location} anchor={anchor} expanded={expanded} expand={expand}
             openHtml={host.openHtml} transfers={transfers} quote={text => {

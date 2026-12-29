@@ -9,6 +9,7 @@ const api = (window as unknown as { workspace: Omit<Host, 'client'> & {
 } }).workspace;
 mount({
   usageImage: api.usageImage,
+  content: api.content,
   openHtml: api.openHtml,
   routes: api.routes, proxies: api.proxies,
   importAppearance: api.importAppearance, dictate: api.dictate,

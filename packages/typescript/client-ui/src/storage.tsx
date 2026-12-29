@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Client } from '@cosyncing/broker-client';
 import { errorText, newId, sessionKey, type Account, type Host } from '@cosyncing/client-core';
 import type { StorageCleanupJob, StorageCleanupPlan, StorageInventory, StorageReviewItem } from '@cosyncing/protocol';
-import { load, save } from './common';
+import { Busy, load, save, useAnswers } from './common';
 import { Choice, Copy, Group } from './fields';
 import { formatMessage, msg, t, tr } from './i18n';
 import { serverName, type Names } from './servers';
@@ -30,13 +30,20 @@ export function Storage({ host, account, accounts, names }: {
   return <>
     {accounts.length > 1 && <Choice<string> title={tr('storageServer')} value={selected.id} change={choose}
       options={accounts.map(item => [item.id, serverName(item, names)] as const)}/>}
-    <ServerStorage key={selected.id} name={name} id={selected.id} client={host.client(selected.id)}/>
+    <ServerStorage key={selected.id} name={name} host={host} account={selected} client={host.client(selected.id)}/>
   </>;
 }
 
-function ServerStorage({ id, name, client }: { id: string; name: string; client: Client }) {
+function ServerStorage({ account, host, name, client }: { account: Account; host: Host; name: string; client: Client }) {
+  const { id } = account;
+  const cache = useAnswers(account);
+  const [size, setSize] = useState<number | null>();
+  useEffect(() => {
+    if (account.readingId) void host.content(account.readingId, 'size').then(result => setSize(result.size), () => setSize(null));
+  }, []);
   const key = id + ':cleanup';
-  const [inventory, measure] = useState<StorageInventory>();
+  const [inventory, measure] = useState(cache.get('storage') as StorageInventory | undefined);
+  useEffect(() => { if (inventory) cache.set('storage', inventory); }, [inventory]);
   const [selected, select] = useState<Category[]>([]);
   const [reviews, show] = useState<Review[]>([]);
   const [sessions, title] = useState(new Map<string, string>());
@@ -176,12 +183,19 @@ function ServerStorage({ id, name, client }: { id: string; name: string; client:
     finally { stop(false); }
   }
   return <div className="storage">
+    {account.readingId && <Group><div className="setting">
+      <Copy title={t('Saved on this device')} hint={size === undefined ? '—' : bytes(size)}/>
+      <button disabled={size === undefined || size === 0} onClick={() => {
+        setSize(undefined);
+        void host.content(account.readingId!, 'clear').then(() => setSize(0), () => { setSize(null); fail(tr('storageFailed')); });
+      }}>{tr('clear')}</button>
+    </div></Group>}
     <Group>
       <div className="setting"><Copy title={name} hint={inventory && tr('storageMeasuredAt', {
         time: new Date(inventory.measuredAt).toLocaleString(document.documentElement.lang),
       })}/><button disabled={loading} onClick={refresh}>{tr('refresh')}</button></div>
       {restricted && <p className="hint">{tr('storageOwnerRequired')}</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <div role="alert" className="refresh-error">{error}<button onClick={refresh}>{t('Retry')}</button></div>}
       {inventory && <>
         <strong className="storage-total">{tr(partial ? msg('storagePartialSummary') : msg('storageSummary'),
           { bytes: bytes(total), removable: bytes(removable) })}</strong>
@@ -199,7 +213,7 @@ function ServerStorage({ id, name, client }: { id: string; name: string; client:
           <button className="primary" disabled={!selected.length || busy || !!error} onClick={() => review()}>{t('Review cleanup')}</button>
         </div>}
       </>}
-      {loading && !running && <small role="status">{!inventory ? tr('storageLoading') : t('Loading…')}</small>}
+      {loading && !running && !inventory && <Busy/>}
     </Group>
     {job && <Group>
       <div role="status">

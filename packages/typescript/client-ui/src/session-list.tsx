@@ -89,6 +89,7 @@ export function VirtualRows<T>({ className, label, rows, rowKey, estimate, scale
   const pendingFocus = useRef<number>(undefined);
   const getItemKey = useCallback((i: number) => rowKey(rows[i]!), [rows, rowKey]);
   const list = useVirtualizer({
+    initialRect: { width: window.innerWidth, height: window.innerHeight },
     count: rows.length, getScrollElement: () => container.current, getItemKey,
     estimateSize: i => typeof estimate === 'number' ? estimate : estimate(rows[i]!), overscan: 4,
   });
@@ -166,7 +167,7 @@ export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibili
 
 export function SessionList({ groups, kept, filter, folded, fold, selected, visible, open, menu, lift, settle, create, density, scale, loading, empty, unread }: {
   groups: Map<string, RosterNode[]>; kept: Set<RosterNode>; filter: string; folded: string[]; fold(keys: string[]): void; unread: Set<string>;
-  selected?: string; visible: string[]; open(key: string, beside: boolean): void; menu(key: string, x: number, y: number): void; lift(e: DragEvent, key: string): void; settle(e: DragEvent): void; create(path: string): void; density: Density; scale: number; loading: boolean; empty: string;
+  selected?: string; visible: string[]; open(key: string, beside: boolean): void; menu(key: string, x: number, y: number): void; lift(e: DragEvent, key: string): void; settle(e: DragEvent): void; create?(path: string): void; density: Density; scale: number; loading: boolean; empty: string;
 }) {
   const [expanded, expand] = useState(new Set<string>());
   const [now, tick] = useState(Date.now);
@@ -215,14 +216,14 @@ export function SessionList({ groups, kept, filter, folded, fold, selected, visi
     const min = { compact: 27, comfortable: 32, spacious: 41 }[density] - (child ? 4 : 0);
     return Math.max(min, Math.ceil(scale * (child ? .88 : .93) * 1.35) + (density === 'compact' ? 4 : child ? 8 : 10));
   }, [density, scale]);
-  if (!rows.length) return <div className="roster">{loading ? <Busy/> : <p className="hint">{empty}</p>}</div>;
+  if (!rows.length) return <div className="roster">{loading ? <Busy shape="list"/> : <p className="hint">{empty}</p>}</div>;
   return <VirtualRows className="roster" label={t('Projects')} rows={rows} rowKey={itemKey}
     estimate={estimate} scale={scale} filter={filter} reveal={selected}>{row => {
     if ('folder' in row) return <><button className="folder" title={row.folder} aria-expanded={row.expanded}
       onClick={() => fold(folded.includes(row.folder) ? folded.filter(n => n !== row.folder) : [...folded, row.folder])}>
       {row.expanded ? <FolderOpen/> : <Folder/>}<strong>{row.label}</strong>
       {!row.expanded && <><StatusMark status={row.status}/><small>{row.count}</small></>}</button>
-      {row.directory && <button className="folder-add" title={tr('sessionRosterNewInProject', { project: row.label })}
+      {row.directory && create && <button className="folder-add" title={tr('sessionRosterNewInProject', { project: row.label })}
         onClick={() => create(row.directory!)}><Plus/></button>}</>;
     const { session, key, status, depth, children } = row;
     const count = children.length;

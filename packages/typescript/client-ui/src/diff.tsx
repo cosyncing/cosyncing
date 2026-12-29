@@ -132,7 +132,7 @@ export function DiffReference({ body, client, target, render }: {
 }) {
   const [opened, show] = useState(false);
   if (!opened) return <button onClick={() => show(true)}>{t('Load full tool diff')} · {Math.ceil(body.byteSize / 1024)} KiB</button>;
-  return <Resource query={() => client.request('artifact', { ...target, url: body.fetchUrl })}>{bytes => {
+  return <Resource name={JSON.stringify([target.tool, target.id, body.fetchUrl])} query={() => client.request('artifact', { ...target, url: body.fetchUrl })}>{bytes => {
     const diff = new TextDecoder().decode(bytes);
     return <>{body.truncated && <p>{t('Diff truncated')}</p>}{render ? render(diff) : <Lines diff={diff}/>}</>;
   }}</Resource>;

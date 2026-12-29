@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import { ChevronRight, Download, ExternalLink, FileArchive, List, Minus, Plus } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import { fileBlob, mediaType, type ReaderFile, type Position, type Transform } from './file-data';
-import { localPath, Middle } from './common';
+import { Busy, localPath, Middle } from './common';
 import { formatMessage, t, tr } from './i18n';
 import { bytes } from './storage';
 import { Document, type Heading } from './document';
@@ -201,6 +201,6 @@ export function Reader({ file, cwd, position, location, find, client, target, op
     {truncated && <small>{view === 'Source' ? formatMessage('Showing the first {size}.', { size: bytes(file.limit ?? new Blob([data]).size) }) :
       t('Preview shortened. Download the original for the full file.')}</small>}
     {view === 'Source' ? <Source text={data} path={path} location={location} find={find} position={position} quote={quote}/> :
-      <Suspense fallback={null}>{render()}</Suspense>}
+      <Suspense fallback={<Busy shape="list"/>}>{render()}</Suspense>}
   </>;
 }

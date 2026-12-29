@@ -371,9 +371,16 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       await sidebar.getByText(steps.title, { exact: true }).click();
       await first.keyboard.press('Control+Home');
       await transcript.getByText('Review batch 0', { exact: true }).waitFor();
-      await first.locator('.tab.selected').getByTitle('Close session').click();
-      // The other tab is still where it was being read.
-      await transcript.getByText(/^Review item 0 /).waitFor();
+      // The other tab keeps its place even before a new attachment can answer.
+      primary.hold();
+      try {
+        await first.locator('.tab.selected').getByTitle('Close session').click();
+        await transcript.getByText(/^Review item 0 /).waitFor();
+        await first.locator('.control').filter({ hasText: 'Updating' }).waitFor();
+        expect(await first.locator('[data-prompt], [data-decision], .live-band:visible').count()).toBe(0);
+      } finally { primary.resume(); }
+      await first.locator('.control').filter({ hasText: 'Updating' }).waitFor({ state: 'hidden' });
+      expect(await transcript.getByText(/^Review item 0 /).count()).toBe(1);
 
       // Only the active session reconnects. Restore the other tab's name
       // from the layout without issuing another all-time request.
@@ -856,6 +863,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       await first.getByTitle('Settings', { exact: true }).click();
       await first.locator('.settings-index').getByRole('button', { name: 'Storage' }).click();
       await first.getByText('Owner access required for server storage').waitFor();
+      expect(await first.getByText('Saved on this device').count()).toBe(0);
       expect(await first.getByRole('button', { name: 'Review cleanup' }).count()).toBe(0);
     });
   } finally { for (const path of relays) path.close(); await broker.stop(); }
@@ -922,6 +930,13 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       await main.locator('.pane.focus').getByRole('button', { name: 'plans.txt' }).waitFor();
       expect(await main.locator('.pane.focus').getByLabel('Message', { exact: true }).inputValue()).toBe(summary);
       await emptied;
+      await main.getByTitle('Settings', { exact: true }).click();
+      await main.locator('.settings-index').getByRole('button', { name: 'Storage' }).click();
+      const saved = main.locator('.setting').filter({ hasText: 'Saved on this device' });
+      await saved.getByRole('button', { name: 'Clear', exact: true }).click();
+      await saved.getByText('0 bytes', { exact: true }).waitFor();
+      await main.keyboard.press('Escape');
+      expect(await main.locator('.pane.focus').getByLabel('Message', { exact: true }).inputValue()).toBe(summary);
       // Until this origin is advertised, the second login proves no match.
       await main.getByTitle(broker.url, { exact: true }).click();
       await main.getByRole('menuitem', { name: 'Add server' }).click();

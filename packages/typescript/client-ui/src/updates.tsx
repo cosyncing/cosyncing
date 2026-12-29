@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { isUpdateJobTerminal, type UpdateAcknowledgement, type UpdateCheckResponse, type UpdateInventory,
   type UpdateJob, type UpdatePlan } from '@cosyncing/protocol';
 import { type Account, type Host, errorText, newId } from '@cosyncing/client-core';
-import { Resource, load, save } from './common';
+import { Busy, Resource, load, save, useAnswers } from './common';
 import { serverName, type Names } from './servers';
 
 const phases: Record<UpdateJob['phase'], string> = {
@@ -14,7 +14,9 @@ const phases: Record<UpdateJob['phase'], string> = {
 
 function ServerUpdates({ account, host, name: hostName }: { account: Account; host: Host; name: string }) {
   const local = account.id + ':prepared';
-  const [inventory, show] = useState<UpdateInventory>();
+  const cache = useAnswers(account);
+  const [inventory, show] = useState(cache.get('updates') as UpdateInventory | undefined);
+  useEffect(() => { if (inventory) cache.set('updates', inventory); }, [inventory]);
   const [check, checked] = useState<UpdateCheckResponse>();
   const [plan, review] = useState<UpdatePlan>();
   const [accepted, acknowledge] = useState<UpdateAcknowledgement[]>([]);
@@ -35,7 +37,7 @@ function ServerUpdates({ account, host, name: hostName }: { account: Account; ho
     } finally { busy(false); }
   }
   async function refresh() {
-    review(undefined); checked(undefined); show(undefined); setJob(undefined); acknowledge([]);
+    review(undefined); checked(undefined); setJob(undefined); acknowledge([]);
     const api = host.client(account.id);
     const { inventory } = await api.request('updates', true);
     show(inventory);
@@ -93,13 +95,13 @@ function ServerUpdates({ account, host, name: hostName }: { account: Account; ho
     check?.status === 'current' ? tr('updatesCurrent') : check ? tr('updatesCheckFailed') : '';
   return <section><h3>{hostName}</h3>
     {broker && <p className="hint">{tr('settingsBrokerVersionTitle', { version: broker.running.version ?? tr('settingsBrokerVersionUnknown') })}{state && ' · ' + state}</p>}
-    {pending && !broker && <p className="hint" role="status">{t('Waiting for')} {hostName}…</p>}
-    {history && <Resource query={() => host.client(account.id).request('updateHistory', null)}>{({ history }) =>
+    {pending && !broker && <Busy/>}
+    {history && <Resource name="updateHistory" server={account} query={() => host.client(account.id).request('updateHistory', null)}>{({ history }) =>
       history.length ? history.map(h => <p className="hint" key={h.jobId}>{h.releaseId} · {h.result} · {new Date(h.finishedAt).toLocaleString(document.documentElement.lang)}</p>) :
         <p>{t('No past updates.')}</p>}</Resource>}
-    {error && <p role="alert">{error}</p>}
+    {error && <div role="alert" className="refresh-error">{error}<button onClick={() => run(refresh)}>{t('Retry')}</button></div>}
     {broker && inventory && <>
-      {(inventory.busy.activeTurns > 0 || inventory.busy.pendingApprovals > 0) &&
+      {!pending && !error && (inventory.busy.activeTurns > 0 || inventory.busy.pendingApprovals > 0) &&
         <p className="hint">{inventory.busy.activeTurns} {t('active turns')} · {inventory.busy.pendingApprovals} {t('pending decisions')}</p>}
       {broker.blockers.map((b, i) => <p className="hint" key={i}>{b.detail} {b.guidance}</p>)}
       {!job && broker.canPlan && check?.status === 'update-available' && release?.releaseId && release.version &&

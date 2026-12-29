@@ -124,7 +124,7 @@ export function ShareUsage({ host, client, report, period, range, close }: Repor
     <p className="hint">{t('No server, project or account names, paths or email addresses.')}</p>
     <div className="usage-share">
       {options.period === period ? preview(report) :
-        <Resource key={options.period} query={() => client.request('usage', options.range)}>{result => preview(result.data)}</Resource>}
+        <Resource name={'usage:' + JSON.stringify(options.range)} key={options.period} query={() => client.request('usage', options.range)}>{result => preview(result.data)}</Resource>}
       <div className="share-options">
         <Choice title={t('Card')} value={options.card} disabled={busy} change={card => change({ card })}
           options={[['overview', tr('usageShareTierOverviewChip')], ['when', tr('usageWhenTitle')]]}/>

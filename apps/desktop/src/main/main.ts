@@ -7,13 +7,14 @@ import { randomUUID } from 'node:crypto';
 import { connect, originOf, type Client, type Profile, type Ref, type Stream, type Attach,
   type Operation, type Arguments, type Outgoing } from '@cosyncing/broker-client';
 import { sessionKey, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
+import { content } from './content';
 import { redeem } from './pairing';
 import { downloadsFor } from './downloads';
 import { Routes, local, proxies, type Access, type Binding, type Proxy } from './routes';
 import { recheckStreams } from './stream-health';
 import { reviewAppearance } from './import';
 import { dictate, speechAvailable, stopCapture } from './speech';
-import type { ProxyEdit, RouteEdit } from '@cosyncing/client-core';
+import type { ContentEdit, ProxyEdit, RouteEdit } from '@cosyncing/client-core';
 
 const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
 app.setPath('userData', home);
@@ -26,8 +27,11 @@ type Saved = Account & { sealed?: string; policy?: Access['policy']; boundKey?: 
 const sessionOnly = new Set<string>();
 const saved = new Map<string, Saved>();
 const clients = new Map<string, Client>();
+// Old windows and their pending writes lose access when a login changes.
+const readingIds = new Map<string, string>();
 const routing = new Map<string, Routes>();
 function accountClient(access: Access, id: string) {
+  if (saved.has(id) && !sessionOnly.has(id)) readingIds.set(id, randomUUID());
   const identity = id.replace(/^temporary-/, '');
   routing.set(id, new Routes(access, identity));
   return connect(access, identity, downloadsFor(), () => {
@@ -285,6 +289,8 @@ async function groupServers(added?: string) {
         policy: { addresses, binding: winner.binding, fixed: older.routes.access.policy?.fixed } };
       const merged = added ? kept.merged : [...kept.merged ?? [], item.id, ...other.merged ?? []];
       const next = await record(older.id, access, merged);
+      await clearContent(item.id);
+      if (winner !== older) await clearContent(older.id);
       saved.set(older.id, next);
       saved.delete(item.id);
       try { await persist(); }
@@ -296,7 +302,7 @@ async function groupServers(added?: string) {
       clients.set(older.id, accountClient(access, older.id));
       older.routes = routing.get(older.id)!;
       older.binding = winner.binding;
-      joined = { id: kept.id, origin: kept.origin };
+      joined = { id: kept.id, origin: kept.origin, readingId: readingIds.get(kept.id) };
     }
   }
   return joined;
@@ -349,9 +355,27 @@ ipcMain.handle('dictate', (event, key: string, language: string) => {
   return dictate(BrowserWindow.fromWebContents(event.sender)!, key, language);
 });
 ipcMain.handle('stop-dictation', (event, key: string) => stopCapture(verify(event), key));
+function reloadWindows(except?: Electron.WebContents) {
+  for (const { webContents: page } of windows) {
+    if (page === except) continue;
+    // Interrupting the first load can stop the page's process on Windows.
+    if (page.isLoadingMainFrame()) page.once('did-finish-load', () => page.reload());
+    else page.reload();
+  }
+}
+async function clearContent(id: string) {
+  readingIds.delete(id);
+  await content(home, id, 'clear', () => true);
+}
+ipcMain.handle('content', (event, readingId: string, edit: ContentEdit) => {
+  verify(event);
+  const id = [...readingIds].find(([, key]) => key === readingId)?.[0];
+  if (!id) return {};
+  return content(home, id, edit, () => readingIds.get(id) === readingId && saved.has(id) && !sessionOnly.has(id));
+});
 ipcMain.handle('profiles', event => {
   verify(event);
-  return [...saved.values(), ...temporary.values()].map(({ origin, id, merged }) => ({ origin, id, merged }));
+  return [...saved.values(), ...temporary.values()].map(({ origin, id, merged }) => ({ origin, id, merged, readingId: readingIds.get(id) }));
 });
 ipcMain.handle('network-change', event => {
   verify(event);
@@ -380,6 +404,7 @@ ipcMain.handle('add', async (event, profile: Profile, remember: boolean, renew?:
       if (!binding) throw Error('Could not verify this connection');
       if (policy) access.policy = { ...policy, binding };
     } else await connect(access, identity).request('roster', false);
+    if (known && saved.has(id)) await clearContent(id);
     if (remember && !id.startsWith('temporary-')) {
       const previous = saved.get(id);
       saved.set(id, await record(id, access));
@@ -394,9 +419,13 @@ ipcMain.handle('add', async (event, profile: Profile, remember: boolean, renew?:
     clients.set(id, accountClient(access, id));
     if (!known && saved.has(id)) {
       const joined = await groupServers(id);
-      if (joined) return joined;
+      if (joined) {
+        reloadWindows(event.sender);
+        return joined;
+      }
     }
-    return { id, origin };
+    if (known) reloadWindows(event.sender);
+    return { id, origin, readingId: readingIds.get(id) };
   });
 });
 ipcMain.handle('routes', async (event, id: string, edit: RouteEdit) => {
@@ -417,6 +446,7 @@ ipcMain.handle('routes', async (event, id: string, edit: RouteEdit) => {
 ipcMain.handle('forget', async (event, id: string) => {
   verify(event);
   return change(async () => {
+    if (saved.has(id)) await clearContent(id);
     sessionOnly.delete(id);
     for (const [key, alert] of alerts) if (key.startsWith(id + ':')) { alert.close(); alerts.delete(key); }
     disconnectServer(id);
@@ -426,7 +456,7 @@ ipcMain.handle('forget', async (event, id: string) => {
     temporary.delete(id);
     saved.delete(id);
     await persist();
-    for (const window of windows) window.webContents.reload();
+    reloadWindows();
   });
 });
 ipcMain.handle('request', (event, id: string, op: Operation, input: Arguments<Operation>) => {
@@ -834,11 +864,7 @@ else {
     // Saved before it was known to be the same server. Reloading moves its
     // drafts and tabs over.
     void change(() => groupServers()).then(joined => {
-      if (joined) for (const { webContents: page } of windows) {
-        // Interrupting the first load can stop the page's process on Windows.
-        if (page.isLoadingMainFrame()) page.once('did-finish-load', () => page.reload());
-        else page.reload();
-      }
+      if (joined) reloadWindows();
     }, () => { console.warn('Could not compare saved servers.'); });
     app.on('activate', reveal);
   }).catch(() => { console.error('Could not open the desktop profile.'); app.quit(); });

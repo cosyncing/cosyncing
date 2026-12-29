@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Paperclip, Search, X } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import { errorText } from '@cosyncing/client-core';
-import { Middle } from './common';
+import { Busy, Middle, useAnswers } from './common';
 import { fileId, type FileTab } from './layout';
 import { t, tr } from './i18n';
 
@@ -18,7 +18,10 @@ export function FileTree({ client, target, delivered, selected, changes, reveal,
   const [matches, found] = useState<{ query: string; paths: string[]; whole: boolean }>();
   const [error, fail] = useState('');
   const [retry, retryFolder] = useState<string>();
-  const [folders, setFolders] = useState(new Map<string, Entry[]>());
+  const cache = useAnswers();
+  const key = JSON.stringify(['folders', target.tool, target.id]);
+  const [folders, setFolders] = useState(() => cache.get(key) as Map<string, Entry[]> ?? new Map<string, Entry[]>());
+  useEffect(() => { cache.set(key, folders); }, [folders]);
   const [expanded, expand] = useState(new Set([deliveries, '']));
   const [cursor, select] = useState('');
   const tree = useRef<HTMLDivElement>(null);
@@ -113,7 +116,7 @@ export function FileTree({ client, target, delivered, selected, changes, reveal,
     if (next.has(path)) next.delete(path);
     else {
       next.add(path);
-      if (path !== deliveries && !folders.has(path)) load(path);
+      if (path !== deliveries) load(path);
     }
     expand(next);
   }
@@ -129,6 +132,7 @@ export function FileTree({ client, target, delivered, selected, changes, reveal,
     </div>
     {error && <small role="alert">{error}
       {!query && retry !== undefined && <button onClick={() => load(retry)}>{t('Retry')}</button>}</small>}
+    {!query && !error && !items.length && !folders.has('') && <Busy shape="list"/>}
     <div role="tree" ref={tree} aria-label={t('Files')} onKeyDown={e => {
       const item = items[current];
       if (!item) return;

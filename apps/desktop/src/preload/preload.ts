@@ -30,6 +30,7 @@ if (process.isMainFrame) {
       (value?: boolean) => invoke('keep-running', value) : undefined,
     canRemember: () => invoke('can-remember'),
     list: () => invoke('profiles'),
+    content: (id: string, edit: unknown) => invoke('content', id, edit),
     proxies: (edit: ProxyEdit) => invoke('proxies', edit),
     routes: (id: string, edit: RouteEdit) => invoke('routes', id, edit),
     importAppearance: () => invoke('import-appearance'),

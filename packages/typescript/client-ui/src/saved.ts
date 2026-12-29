@@ -1,0 +1,26 @@
+import type { SessionInfo } from '@cosyncing/protocol';
+import type { Account, Host, Reading } from '@cosyncing/client-core';
+
+// The same projection is used when switching to a server seen in this window.
+export function identities(sessions: SessionInfo[]): SessionInfo[] {
+  return sessions.map(({ tool, id, title, machine, cwd, projectName, origin, parentThreadId, nativeId,
+    appHidden, appHiddenByAncestor, updatedAt, createdAt }) => ({
+    tool, id, title, machine, cwd, projectName, origin, parentThreadId, nativeId,
+    appHidden, appHiddenByAncestor, updatedAt, createdAt, status: 'idle', attachMode: 'observe',
+  }));
+}
+
+const pending = new WeakMap<Account, Map<string, ReturnType<typeof setTimeout>>>();
+export function saveLater(host: Host, account: Account, key: string, collect: () => Reading) {
+  const { readingId } = account;
+  if (!readingId) return;
+  const writes = pending.get(account) ?? new Map();
+  pending.set(account, writes);
+  clearTimeout(writes.get(key));
+  // Record arrival, not the time the timer happens to run in a background tab.
+  const at = Date.now();
+  writes.set(key, setTimeout(() => {
+    writes.delete(key);
+    void host.content(readingId, { key, at, value: collect() }).catch(() => {});
+  }, 1000));
+}
