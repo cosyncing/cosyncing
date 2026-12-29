@@ -628,7 +628,17 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
   });
   window.on('hide', cancelWait);
   window.on('minimize', cancelWait);
-  window.webContents.on('render-process-gone', release);
+  let lost = 0;
+  window.webContents.on('render-process-gone', (_event, { reason }) => {
+    release();
+    // A blank window helps nobody. Drafts and tabs are saved, so load the page
+    // again, but not over and over.
+    if (reason === 'clean-exit' || Date.now() - lost < 60_000) return;
+    lost = Date.now();
+    console.warn('A window stopped (' + reason + ') and is loading again.');
+    // Electron drops a reload that is asked for during this event.
+    setImmediate(() => { if (!window.isDestroyed()) window.webContents.reload(); });
+  });
   window.on('blur', () => stopCapture(id));
   const remember = () => { if (positions.has(placement)) recordPosition(placement, window); };
   window.on('moved', remember);
@@ -651,7 +661,7 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
     if (!quitting) recordPosition(placement);
   });
   void window.loadFile(index).catch(error => {
-    // Joining saved servers can reload the page before it has finished loading.
+    // A reload can replace the first load, by hand or after a crash.
     if (error.code === 'ERR_ABORTED') return;
     console.error('Could not load packaged workspace.');
     window.close();
@@ -824,7 +834,11 @@ else {
     // Saved before it was known to be the same server. Reloading moves its
     // drafts and tabs over.
     void change(() => groupServers()).then(joined => {
-      if (joined) for (const window of windows) window.webContents.reload();
+      if (joined) for (const { webContents: page } of windows) {
+        // Interrupting the first load can stop the page's process on Windows.
+        if (page.isLoadingMainFrame()) page.once('did-finish-load', () => page.reload());
+        else page.reload();
+      }
     }, () => { console.warn('Could not compare saved servers.'); });
     app.on('activate', reveal);
   }).catch(() => { console.error('Could not open the desktop profile.'); app.quit(); });
