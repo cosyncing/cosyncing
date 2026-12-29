@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- The desktop and browser previews show live subagent activity under each
+  parent session. Select the child count to see finished work. Switch servers
+  from the sidebar or with Ctrl+Shift+1–9 (⌘⇧1–9 on Mac).
 - The Electron and browser previews keep background agents, commands,
   workflows, goals, plans and task lists pinned above the conversation.
   The strip counts what is running, paused or failed. Open it to follow a

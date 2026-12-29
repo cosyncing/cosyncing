@@ -345,21 +345,44 @@ test('All servers and the sidebar respect background and IDE settings without hi
         const results = first.locator('.server-results .overview-row span');
         async function check(background: boolean, showIde: boolean) {
           const expected = ['Review parent', 'Review decision'];
-          if (background) expected.push('Review child', exec.title || exec.id);
+          if (background) expected.push(exec.title || exec.id);
           if (showIde) expected.push(ide.title || ide.id);
           expected.sort();
           await first.getByTitle('Settings', { exact: true }).click();
           await first.getByLabel('Show background sessions').setChecked(background);
           await first.getByLabel('Show VS Code sessions').setChecked(showIde);
           await palette(first, 'All servers');
-          await first.locator('.page').getByText(expected.length + ' / 5', { exact: true }).waitFor();
+          const flat = background ? [...expected, 'Review child'].sort() : expected;
+          await first.locator('.page').getByText(flat.length + ' / 5', { exact: true }).waitFor();
           await results.filter({ hasText: 'Review decision' }).waitFor();
           expect((await sidebar.allTextContents()).sort()).toEqual(expected);
-          expect((await results.allTextContents()).sort()).toEqual(expected);
+          expect((await results.allTextContents()).sort()).toEqual(flat);
         }
         await check(false, false);
         await check(true, false);
         await check(false, true);
+        const parent = first.locator('.roster .session-line').filter({ hasText: 'Review parent' });
+        const child = first.locator('.roster .child').filter({ hasText: 'Review child' });
+        await first.locator('.roster .child').getByRole('img', { name: 'Needs input' }).waitFor();
+        expect(await parent.getByRole('img', { name: 'Needs input' }).count()).toBe(0);
+        await parent.getByRole('button', { name: 'Show 2 linked sessions' }).click();
+        await child.waitFor();
+        await parent.getByRole('button', { name: 'Hide 2 linked sessions' }).click();
+        await child.waitFor({ state: 'hidden' });
+        await first.keyboard.press('Control+p');
+        await first.getByRole('dialog').getByText('Review child', { exact: true }).click();
+        await first.locator('.transcript').getByText('seeded answer 1').waitFor();
+        await child.locator('[aria-current=true]').waitFor();
+        serve.setBusy('ses_idle', true);
+        await child.getByRole('img', { name: 'Working' }).waitFor({ timeout: 2000 });
+        await parent.getByRole('img', { name: 'Working' }).waitFor();
+        const order = await sidebar.allTextContents();
+        expect(order.indexOf('Review child')).toBeGreaterThan(order.indexOf('Review parent'));
+        await parent.getByRole('button', { name: 'Hide 2 linked sessions' }).click();
+        await child.getByRole('img', { name: 'Working' }).waitFor();
+        serve.setBusy('ses_idle', false);
+        await parent.getByRole('img', { name: 'Working' }).waitFor({ state: 'hidden', timeout: 2000 });
+        await child.waitFor({ state: 'hidden' });
       });
     } finally { await broker.stop(); }
   } finally { serve.releaseAll(); serve.stop(); }
@@ -428,6 +451,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       // and the broker behind the same address are still reachable.
       await replaceStaleStream(primary, 'resume');
       await first.getByTitle(primary.origin).click();
+      await first.getByRole('menuitem', { name: 'Manage servers' }).click();
       await first.getByTitle('Connection routes').click();
       await first.getByRole('button', { name: 'Verify original server' }).click();
       await first.getByLabel('I verified this key with the server owner').check();
@@ -454,6 +478,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       await replaceStaleStream(backup, 'online');
       expect(primary.attachments).toBe(primaryStreams);
       await first.getByTitle(primary.origin).click();
+      await first.getByRole('menuitem', { name: 'Manage servers' }).click();
       await first.getByTitle('Connection routes').click();
       await secondary.getByRole('button', { name: 'Use only this address', pressed: true }).waitFor();
       await first.getByRole('button', { name: 'Automatic recovery' }).click();
@@ -490,6 +515,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       expect(await renewal).toContain(pi.title);
       expect(primary.ignored).toBe(dropped);
       await first.getByTitle(primary.origin).click();
+      await first.getByRole('menuitem', { name: 'Manage servers' }).click();
       await first.getByTitle('Connection routes').click();
       await secondary.getByText('Active address').waitFor();
       await first.keyboard.press('Escape');
@@ -689,7 +715,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       expect(claude.option(launch, '--permission-mode')).toBe('plan');
       const { qr } = await createOffer(pi.client, { clientLabel: 'Companion' });
       await first.getByTitle(primary.origin, { exact: true }).click();
-      await first.getByRole('button', { name: 'Add server' }).click();
+      await first.getByRole('menuitem', { name: 'Add server' }).click();
       await forget(first);
       await first.getByLabel('Server address').fill(broker.url);
       await first.getByLabel('Use a one-time pairing link').check();
@@ -697,6 +723,17 @@ test('recover protected connections, keep transfers live and move the editor to 
       await first.getByRole('button', { name: 'Connect', exact: true }).click();
       await first.getByRole('dialog').waitFor({ state: 'hidden' });
       await first.getByRole('navigation').getByText(pi.title, { exact: true }).waitFor();
+      const current = first.locator('.server > button[aria-haspopup=menu]');
+      expect(await current.getAttribute('title')).toBe(broker.url);
+      await current.click();
+      await first.getByRole('menuitemradio', { checked: true }).press('ArrowUp');
+      await first.keyboard.press('Enter');
+      await first.locator('.tab.selected').waitFor();
+      expect(await current.getAttribute('title')).toBe(primary.origin);
+      await first.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+Digit2' : 'Control+Shift+Digit2');
+      await first.getByRole('heading', { name: 'Your day, in sync.' }).waitFor();
+      expect(await current.getAttribute('title')).toBe(broker.url);
+      expect(await first.locator('.tab').count()).toBe(0);
       const paired = await pi.client.get('/api/transport/peers');
       expect(paired.body.peers.some((p: { label?: string }) => p.label === 'Companion')).toBe(true);
       expect(await first.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
@@ -939,6 +976,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         }
       }
       await title(broker.url).click();
+      await page.getByRole('menuitem', { name: 'Manage servers' }).click();
       await page.getByText('Persistence and storage checks are healthy.').waitFor();
       await title('Rename').click();
       await page.getByLabel('Name', { exact: true }).fill('Studio');

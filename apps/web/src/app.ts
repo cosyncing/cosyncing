@@ -6,7 +6,7 @@ import { mount } from '@cosyncing/client-ui';
 function withOwnership(client: Client, origin: string): Client {
   if (!navigator.locks) return client;
   return {
-    request: client.request,
+    ...client,
     attach(ref, options, receive) {
       const name = JSON.stringify(['cosyncing', origin, ref.tool, ref.id]);
       let stream: Stream | undefined;

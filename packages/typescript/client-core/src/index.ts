@@ -4,6 +4,7 @@ import { newId } from '@cosyncing/broker-client';
 import { applyLive, emptyLive, isLiveMessage, type LiveState } from './live';
 
 export * from './live';
+export * from './roster';
 
 export type Account = { origin: string; id: string };
 export type Bounds = { x: number; y: number; width: number; height: number };
@@ -37,7 +38,6 @@ export interface Host {
   client(id: string): Client;
   detach?(id: string, session: Ref): Promise<void>;
 }
-export const sessionKey = ({ tool, id }: Ref) => JSON.stringify([tool, id]);
 export const project = (s: SessionInfo) => s.projectName || s.cwd?.split(/[\\/]/).filter(Boolean).pop() || s.tool;
 export const words = (m: AgentMessage) => m.type === 'user-message' ? m.text :
   m.type === 'model-output' || m.type === 'thinking' ? m.text ?? m.delta ?? '' : '';

@@ -72,17 +72,23 @@ main,.chat,nav,.panel,.files,.page {display:flex;flex-direction:column;min-width
 .hint {color:var(--muted);font-size:.9rem;line-height:1.5}
 kbd {font:.86rem var(--mono);color:var(--muted)}
 
-/* State marks. Working breathes, waiting is solid amber, unread is blue. */
-i.working,i.needs-input,i.unread,i.ok,.phase i {display:inline-block;width:7px;height:7px;border-radius:50%;flex:none;background:var(--faint)}
-i.working,i.unread,.phase.running i {background:var(--working)}
+/* State marks */
+i.needs-input,i.unread,i.ok,.phase i {display:inline-block;width:7px;height:7px;border-radius:50%;flex:none;background:var(--faint)}
+i.unread,.phase.running i {background:var(--working)}
 i.needs-input,.phase.needs-input i,.phase.paused i {background:var(--amber)}
 i.ok,.phase.done i {background:var(--good)}
 .phase.failed i {background:var(--error)}
+.status-mark {flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;font:700 11px/1 Lato}
+.status-mark.working {gap:2px}
+.status-mark.working b {width:3.5px;height:3.5px;border-radius:50%;background:var(--working)}
+.status-mark.needs-input {display:inline-flex;width:16px;height:16px;color:white;background:var(--amber)}
+.status-mark.unread {display:inline-flex;width:16px;height:16px;background:none}
+.status-mark.unread::before {content:"";width:8px;height:8px;border-radius:50%;background:var(--working)}
 .agent-mark {display:block;flex:none;width:17px;height:17px;object-fit:contain}
 :root[data-theme=dark] img.agent-mark {background:#fff;border-radius:3px}
 
 /* Sidebar */
-nav {width:min(var(--sidebar),40vw);background:var(--nav);padding:0 8px;flex-shrink:0;overflow:hidden}
+nav {position:relative;width:min(var(--sidebar),40vw);background:var(--nav);padding:0 8px;flex-shrink:0}
 nav>header {flex:none;height:48px;gap:0}
 nav>header>button:not(.brand),.tabs>button {color:var(--muted)}
 .brand {padding:4px 8px;margin-right:auto}
@@ -99,7 +105,7 @@ nav>header>button:not(.brand),.tabs>button {color:var(--muted)}
 nav>button {width:100%;min-height:34px;gap:11px;flex:none}
 nav>button>svg,.settings-index svg,.server svg {color:var(--muted)}
 nav>button>small {margin-left:auto;font-variant-numeric:tabular-nums}
-nav [aria-current=page],.settings-index [aria-current=page],.session.selected,.session.selected:hover:not(:disabled) {background:var(--active);font-weight:600}
+nav [aria-current=page],.settings-index [aria-current=page],.session-line.selected,.session-line.selected:hover {background:var(--active);font-weight:600}
 .search {padding:2px 8px;border-radius:6px;background:var(--hover);min-height:34px}
 .search svg {color:var(--faint);width:15px;height:15px}
 .search input,.search select {font-size:.93rem;outline:none}
@@ -114,7 +120,7 @@ nav>.search {margin:10px 0 4px;flex:none}
 .section-label {display:flex;align-items:center;justify-content:space-between;padding:10px 0 2px 8px}
 .section-label .range {font-size:.86rem;color:var(--muted);padding:3px 8px}
 .roster,.page,.strip,.panel-content,.choices,.live-cards {overflow:auto}
-.roster {min-height:80px;margin-right:-8px;padding-right:8px}
+.roster {min-height:0;overflow-x:hidden;margin-right:-8px;padding-right:8px}
 .roster>.hint {padding:10px 8px}
 .server-results {max-height:55vh;overflow:auto}
 .roster,.server-results {overflow-anchor:none}
@@ -129,11 +135,42 @@ nav>.search {margin:10px 0 4px;flex:none}
 .folder small {font-variant-numeric:tabular-nums}
 .roster .folder-add {position:absolute;right:0;width:30px;justify-content:center;color:var(--muted);opacity:0}
 .roster-row:hover .folder-add,.folder-add:focus-visible {opacity:1;background:var(--hover)}
-.roster .session {padding-left:14px;gap:9px}
-.session span {flex:1}
+.session-line {width:100%;display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;border-radius:6px}
+.session-line:hover {background:var(--hover)}
+.roster .session {flex:1;gap:9px;padding-inline:0}
+.roster .session:hover:not(:disabled) {background:none}
+.session::before {content:"";position:absolute;inset:0}
+.session-line .session>*,.session-line>.status-mark,.session-line>time {position:relative}
+.session-line time {flex:none;font-size:.82rem;color:var(--faint);font-variant-numeric:tabular-nums}
 .session .agent-mark {width:15px;height:15px}
+.roster .child {color:var(--muted)}
+.roster .child.idle {color:var(--faint)}
+.roster .child.selected {color:var(--ink)}
+.roster .child .session {min-height:28px;font-size:.88rem;padding-block:4px}
+[data-density=compact] .child .session {min-height:23px;padding-block:2px}
+[data-density=spacious] .child .session {min-height:37px}
+.child .status-mark.working {transform:scale(.9)}
+.roster .session-line .kids {position:relative;flex:none;width:auto;min-height:22px;gap:1px;font-size:.8rem;color:var(--faint);padding:1px 4px 1px 1px;font-variant-numeric:tabular-nums}
+.kids svg {width:13px;height:13px}
+.kids[aria-expanded=true] svg {transform:rotate(90deg)}
+.kids:hover:not(:disabled) {background:var(--active);color:var(--ink)}
 .server {flex:none;padding:8px 0;gap:0}
-.server button:first-child {flex:1}
+.server>button:first-child {flex:1}
+.server>button>svg:last-child:not(:only-child) {width:14px;margin-left:auto;color:var(--faint)}
+.server>button[aria-expanded=true] {background:var(--active)}
+.server-menu {position:absolute;z-index:9;left:8px;bottom:52px;width:300px;max-height:calc(100dvh - 60px);overflow:auto;
+  padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)}
+.server-menu>small {display:block;padding:4px 9px}
+.server-menu button {width:100%;padding:7px 9px;gap:10px}
+.server-menu svg {width:16px}
+.server-menu [aria-checked=true] {background:var(--hover)}
+.server-menu [role=menuitemradio]+[role=menuitem] {margin-top:6px}
+.server-menu button span {display:grid;min-width:0;line-height:1.3}
+.server-menu small {white-space:normal;font-variant-numeric:tabular-nums}
+.server-menu em {font-style:normal;color:var(--amber)}
+.server-menu kbd {margin-left:auto;font-size:.76rem;color:var(--faint)}
+.server-menu i {flex:none;width:8px;height:8px;border-radius:50%}
+.server-menu i.off {box-shadow:inset 0 0 0 1.5px var(--faint)}
 .splitter {flex:none;position:relative;width:1px;background:var(--line);z-index:3;cursor:ew-resize;touch-action:none}
 .splitter:after {content:"";position:absolute;inset:0 -3px}
 .splitter:hover {background:var(--faint)}
@@ -150,6 +187,7 @@ nav>.search {margin:10px 0 4px;flex:none}
 .tab:hover button:last-child,.tab.selected button:last-child,.tab button:last-child:focus-visible {opacity:1}
 .tab button:last-child svg {width:14px;height:14px}
 .tab.marked {box-shadow:inset 0 -2px var(--working)}
+.chat {container-type:inline-size}
 .toolbar {flex:none;padding:8px 12px 8px 18px;min-height:54px;gap:2px}
 .toolbar .session-heading {display:grid;gap:0;flex:1;padding:4px 6px;margin-left:-6px;border-radius:6px}
 .toolbar .session-heading:hover:not(:disabled) {background:none}
@@ -495,6 +533,10 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 .welcome {width:min(420px,92vw);margin:auto;padding:48px 0;min-height:100dvh;justify-content:center;gap:18px}
 .welcome img {width:150px}
 
+@container (max-width:520px) {
+  .toolbar {flex-wrap:wrap}
+  .toolbar .control {order:1;width:100%;padding:0;white-space:normal}
+}
 @container (max-width:680px) {
   .settings-layout {grid-template-columns:minmax(0,1fr);gap:20px}
   .settings-index {position:static;display:flex;flex-wrap:wrap}
@@ -517,6 +559,10 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 @media (max-width:970px) {.panel {position:absolute;inset:0;z-index:5;width:100%}}
 @media (prefers-reduced-motion:no-preference) {
   button {transition:background-color .1s}
+  .status-mark.working b {animation:hop 1.2s infinite}
+  .status-mark.working b:nth-child(2) {animation-delay:.15s}
+  .status-mark.working b:nth-child(3) {animation-delay:.3s}
+  @keyframes hop {0%,60%,100% {opacity:.45;transform:none}30% {opacity:1;transform:translateY(-2px)}}
   .spin {animation:spin 1.4s linear infinite}
   @keyframes spin {to {transform:rotate(360deg)}}
   dialog[open] {animation:show .12s ease-out}

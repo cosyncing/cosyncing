@@ -20,6 +20,8 @@ export function changeLanguage(value: string) {
   select(value);
 }
 const extra: Record<string, [string, string, string, string]> = {
+  "Another server needs input": ["其他服务器需要你回应", "別のサーバーで入力が必要です", "다른 서버에서 입력이 필요합니다", "Otro servidor necesita tu respuesta"],
+  "{count} waiting": ["{count} 个待处理", "{count} 件の応答待ち", "{count}개 대기 중", "{count} en espera"],
   "{count} steps": ["{count} 个步骤", "{count} ステップ", "{count}단계", "{count} pasos"],
   "Web": ["网页", "ウェブ", "웹", "Web"],
   "Raw data": ["原始数据", "元のデータ", "원본 데이터", "Datos sin procesar"],

@@ -6,7 +6,7 @@ import { ArrowLeft, Bell, Command, Files as FilesIcon, Folder, GitCompare, Layou
   PanelLeft, PanelsTopLeft, Plus, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Roster } from '@cosyncing/broker-client';
-import { type Account, type Host, type Row, Conversation, sessionKey, project, errorText, newId } from '@cosyncing/client-core';
+import { type Account, type Host, type Row, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
 import { Dialog, Busy, Splitter, load, save, useSaved, forgetSettings } from './common';
 import { Panel, Files, Changes, Diagnostics, SessionActions, TerminalOutput, type Attachment } from './panels';
 import { Composer, Transcript, type Mode } from './conversation';
@@ -18,10 +18,10 @@ import { Updates } from './updates';
 import { Addresses } from './routes';
 import { AlertFeed, useAlerts, useDisplay } from './preferences';
 import { serverName, useNames } from './servers';
-import { AllServers, ShortcutHelp } from './navigation';
+import { AllServers, ShortcutHelp, ServerSwitcher, serverShortcut } from './navigation';
 import { Overview } from './overview';
 import { Preferences, type Category } from './settings';
-import { SessionList, sessionVisible, noFilters, RosterFilters } from './session-list';
+import { SessionList, groupRoster, noFilters, RosterFilters, StatusMark, unreadCompletions } from './session-list';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Action } from './tools';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Transfers' | 'Updates' |
@@ -67,6 +67,7 @@ export function mount(host: Host) {
   createRoot(document.getElementById('root')!).render(<App host={host}/>);
 }
 function App({ host }: { host: Host }) {
+  const [rosters] = useState(() => new Map<string, Roster>());
   const [accounts, list] = useState<Account[]>();
   const [active, pick] = useState(initial?.[0] ?? load('active', ''));
   const [adding, show] = useState<{ renew?: Account }>();
@@ -98,6 +99,7 @@ function App({ host }: { host: Host }) {
   };
   async function forget(id: string) {
     const cleanup = forgetFiles(id).catch(() => false);
+    rosters.delete(id);
     forgetSettings(id);
     await host.remove(id);
     list(await host.list());
@@ -106,9 +108,9 @@ function App({ host }: { host: Host }) {
   if (error) return <p role="alert">{error}</p>;
   if (!accounts) return <Busy/>;
   if (!account) return <Servers host={host} choose={choose}/>;
-  return <><Workspace key={account.id + ':' + epoch} account={account} host={host} accounts={accounts}
+  return <><div className="workspace"><Workspace rosters={rosters} key={account.id + ':' + epoch} account={account} host={host} accounts={accounts}
     choose={(to, next) => choose(to, next)} destination={destination} servers={renew => show({ renew })}
-    forget={id => void forget(id).catch(e => fail(errorText(e)))}/>
+    forget={id => void forget(id).catch(e => fail(errorText(e)))}/></div>
     {adding && <Servers host={host} renew={adding.renew} choose={choose} close={() => show(undefined)}/>}</>;
 }
 // The broker names the rows an app may join as a second writer. Claude keeps
@@ -117,8 +119,8 @@ function offersLive(s?: SessionInfo) {
   const sync = s?.control?.terminalSync;
   return s?.attachMode === 'live' || s?.tool === 'claude' && !!sync?.supported && !!sync.active && sync.input !== 'answer-only';
 }
-function Workspace({ host, account, servers, accounts, choose, forget, destination }: {
-  host: Host; account: Account; servers: (renew?: Account) => void; accounts: Account[];
+function Workspace({ host, rosters, account, servers, accounts, choose, forget, destination }: {
+  host: Host; rosters: Map<string, Roster>; account: Account; servers: (renew?: Account) => void; accounts: Account[];
   choose: (account: Account, to?: Destination) => void; forget(id: string): void; destination?: Destination;
 }) {
   const { id } = account;
@@ -137,8 +139,13 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
   // Answers in a row that arrived before every agent had reported.
   const [partial, setPartial] = useState(0);
   const complete = !partial;
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
-  const recentTag = useRef<string>(undefined);
+  const [sessions, setSessions] = useState<SessionInfo[]>(() => rosters.get(id)?.sessions ?? []);
+  const recentTag = useRef(rosters.get(id)?.etag);
+  const [baseline, setBaseline] = useState<Roster>();
+  const [reachable, setReachable] = useState<boolean>();
+  const cursor = useRef<number>(undefined);
+  const live = useRef(false);
+  const unsupported = useRef(false);
   const [full, setFull] = useState<Roster>();
   const [older, showOlder] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -168,7 +175,6 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
   const [refining, refine] = useState(false);
   const [criteria, apply] = useState(noFilters);
   const filtered = !!(criteria.status || criteria.agent || criteria.today);
-  const dayStart = criteria.today ? new Date().setHours(0, 0, 0, 0) : 0;
   const [showHidden, hidden] = useSaved(id + ':hidden', false);
   const [folded, fold] = useState<string[]>([]);
   const [jump, locate] = useState<{ key: string; text?: string }>();
@@ -192,12 +198,7 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
   // closes. Fresh seven-day rows always take precedence over a past scan.
   const allByKey = useMemo(() => new Map(full?.sessions.map(s => [sessionKey(s), s])), [full]);
   const activeSession = byKey.get(active) ?? allByKey.get(active);
-  const listed = useMemo(() => {
-    if (!expanded || !full) return sessions;
-    const merged = [...sessions];
-    for (const [key, row] of allByKey) if (!byKey.has(key)) merged.push(row);
-    return merged;
-  }, [expanded, full, sessions, allByKey, byKey]);
+  const listed = useMemo(() => withHistory(sessions, expanded ? full?.sessions : undefined), [sessions, expanded, full]);
   // Keep the last few conversations, so returning to a tab shows it at once
   // while the stream reconnects. Only the visible one holds a connection.
   const pool = useRef(new Map<string, Conversation>());
@@ -263,7 +264,11 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
   function listFailure(error: unknown) {
     const message = errorText(error);
     if (message.includes('rejected the credential')) {
+      setReachable(false);
+      rosters.delete(id);
       recentTag.current = undefined;
+      cursor.current = undefined;
+      setBaseline(undefined);
       inFlight.current = undefined;
       fullRequest.current++;
       setLoadingFull(false);
@@ -295,21 +300,30 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
     if (authorized && expanded) void loadFull();
     return () => { fullRequest.current++; };
   }, [authorized, expanded]);
-  async function refresh(force = false) {
+  async function refresh(force = false, periodic = false) {
     if (force && authorized && expanded && !loadingFull) void loadFull(true);
     if (inFlight.current) return;
     const request = inFlight.current = Symbol();
     const current = () => !closing.current && request === inFlight.current;
     const start = performance.now();
     try {
-      const result = await client.request('roster', { window: '7d', refresh: force, etag: recentTag.current });
-      if (!current()) return;
-      setLatency(performance.now() - start);
-      authorize(true);
-      if (result) {
-        recentTag.current = result.etag;
-        setPartial(n => result.complete === false ? n + 1 : 0);
-        setSessions(result.sessions);
+      if (!periodic || !live.current) {
+        const before = cursor.current;
+        const result = await client.request('roster', { window: '7d', refresh: force, etag: recentTag.current })
+          .catch(e => { if (current()) setReachable(false); throw e; });
+        if (!current()) return;
+        setLatency(performance.now() - start);
+        setReachable(true);
+        authorize(true);
+        // A delta can overtake a snapshot while the latter is in transit.
+        const snapshot = result ?? (before === undefined ? rosters.get(id) : undefined);
+        if (snapshot && (before === cursor.current || (snapshot.revision ?? 0) >= (cursor.current ?? 0))) {
+          recentTag.current = snapshot.etag;
+          cursor.current = snapshot.revision;
+          setBaseline(snapshot);
+          setPartial(n => snapshot.complete === false ? n + 1 : 0);
+          setSessions(snapshot.sessions);
+        }
       }
       fail('');
       const attention = await client.request('attention', { clientId });
@@ -321,6 +335,66 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
       if (!closing.current && !inFlight.current) pending(false);
     }
   }
+  useEffect(() => {
+    if (authorized) rosters.set(id, { sessions, complete, etag: recentTag.current, revision: cursor.current });
+  }, [authorized, sessions, complete]);
+  useEffect(() => {
+    if (!baseline || !Number.isSafeInteger(baseline.revision) || unsupported.current) return;
+    let generation = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    let cancel: (() => void) | undefined;
+    let delay = 1000;
+    async function listen(run: number) {
+      while (run === generation && cursor.current !== undefined) {
+        const after = cursor.current;
+        try {
+          const wait = client.waitForDeltas(after);
+          cancel = wait.cancel;
+          const batch = await wait.result;
+          if (run !== generation || after !== cursor.current) return;
+          if (!batch) { unsupported.current = true; live.current = false; return; }
+          const changes = rosterChanges(after, batch);
+          if (!changes) {
+            live.current = false;
+            recentTag.current = undefined;
+            cursor.current = undefined;
+            inFlight.current = undefined;
+            void refresh();
+            return;
+          }
+          live.current = baseline?.complete !== false;
+          setReachable(true);
+          delay = 1000;
+          if (!changes.size) continue;
+          cursor.current = batch.revision;
+          setSessions(rows => applyRosterChanges(rows, changes));
+          if (batch.deltas.some(d => d.session?.status === 'idle' && d.changedFields?.includes('status'))) {
+            void refresh(false, true);
+          }
+        } catch (e) {
+          if (run !== generation) return;
+          live.current = false;
+          if (errorText(e).includes('rejected the credential')) { listFailure(e); return; }
+          timer = setTimeout(() => void listen(run), delay);
+          delay = Math.min(15000, delay * 2);
+          return;
+        }
+      }
+    }
+    function stop() {
+      generation++;
+      live.current = false;
+      clearTimeout(timer);
+      cancel?.();
+    }
+    function visibility() {
+      stop();
+      if (!document.hidden && !unsupported.current) void listen(generation);
+    }
+    visibility();
+    document.addEventListener('visibilitychange', visibility);
+    return () => { stop(); document.removeEventListener('visibilitychange', visibility); };
+  }, [baseline]);
   // A server answers its first request while agents are still reporting. Look
   // again soon. An agent that never reports leaves it to the usual refresh.
   useEffect(() => {
@@ -334,8 +408,10 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
       if (destination.row) locate({ key: destination.row });
     }
     void refresh();
+    let ticks = 0;
     const timer = setInterval(() => {
-      if (!document.hidden || !detached && load('notify', { enabled: false }).enabled) void refresh();
+      // Read the whole list once a minute, so a missed change cannot stay.
+      if (!document.hidden || !detached && load('notify', { enabled: false }).enabled) void refresh(false, ++ticks % 4 !== 0);
     }, 15000);
     const onFocus = () => void refresh();
     const onResize = () => resize(window.innerWidth < 810);
@@ -458,17 +534,46 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
   useEffect(() => { if (!detached && !loading) announce(account, events); }, [events, loading]);
   const announcing = useRef(announce);
   announcing.current = announce;
-  // Other saved servers have no open list here, only their notifications.
+  const reads = useRef(new Map<string, symbol>());
+  const [others, setOthers] = useState(new Map<string, Roster | null>());
+  const [otherUnread, setOtherUnread] = useState(new Map<string, Set<string>>());
+  async function readOther(other: Account, force = false) {
+    const key = other.id;
+    const cached = rosters.get(key);
+    const request = Symbol();
+    reads.current.set(key, request);
+    const current = () => !closing.current && reads.current.get(key) === request;
+    try {
+      const result = await host.client(key).request('roster', { window: '7d', refresh: force, etag: cached?.etag });
+      const roster = result ?? cached;
+      if (!current() || !roster) return;
+      rosters.set(key, roster);
+      setOthers(prev => new Map(prev).set(key, roster));
+    } catch (e) {
+      if (!current()) return;
+      if (errorText(e).includes('rejected the credential')) rosters.delete(key);
+      setOthers(prev => new Map(prev).set(key, null));
+    } finally { if (current()) reads.current.delete(key); }
+  }
   useEffect(() => {
-    if (detached || !alerts.enabled) return;
-    const others = accounts.filter(a => a.id !== id && !alerts.muted.includes(a.id));
-    if (!others.length) return;
-    const poll = () => others.forEach(other => void host.client(other.id).request('attention', { clientId: deviceId(other.id) })
-      .then(({ events }) => { if (!closing.current) announcing.current(other, events.filter(e => !e.dismissedAt)); }, () => {}));
+    const saved = accounts.filter(a => a.id !== id);
+    if (!saved.length) return;
+    let current = true;
+    function poll() {
+      for (const other of saved) {
+        if (!document.hidden && !reads.current.has(other.id)) void readOther(other);
+        const notify = !detached && alerts.enabled && !alerts.muted.includes(other.id);
+        if (notify || page === 'All servers') void host.client(other.id).request('attention', { clientId: deviceId(other.id) }).then(({ events }) => {
+          if (!current) return;
+          setOtherUnread(prev => new Map(prev).set(other.id, unreadCompletions(events)));
+          if (notify) announcing.current(other, events.filter(e => !e.dismissedAt));
+        }, () => {});
+      }
+    }
     poll();
     const timer = setInterval(poll, 30000);
-    return () => clearInterval(timer);
-  }, [alerts.enabled, alerts.muted, accounts]);
+    return () => { current = false; clearInterval(timer); };
+  }, [alerts.enabled, alerts.muted, accounts, page === 'All servers']);
   useEffect(() => {
     if (!clearing.length) return;
     const timer = setTimeout(() => {
@@ -513,26 +618,23 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
       go(queue[(i + 1) % queue.length]!);
     } finally { looking.current = false; }
   }
-  const grouped = useMemo(() => {
-    const lower = filter.trim().toLowerCase();
-    const groups = new Map<string, SessionInfo[]>();
-    for (const s of listed) {
-      if (!sessionVisible(s, { hidden: showHidden, background, ide })) continue;
-      if (criteria.status && s.status !== criteria.status || criteria.agent && s.tool !== criteria.agent ||
-          criteria.today && (s.updatedAt ?? 0) < dayStart) continue;
-      if (lower && ![s.title, s.id, s.cwd, project(s), s.tool, s.status].some(term => term?.toLowerCase().includes(lower))) continue;
-      const name = s.cwd || project(s);
-      const group = groups.get(name) ?? [];
-      group.push(s);
-      groups.set(name, group);
-    }
-    return groups;
-  }, [filter, showHidden, listed, background, ide, criteria, dayStart]);
-  const sessionActions: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...grouped.values()].flatMap(group => group.map(s => ({
-    label: s.title || s.id, hint: project(s) + ' · ' + s.tool, icon: <MessageSquare/>, run: () => open(sessionKey(s)),
-  })));
+  const recentLineage = useMemo(() => rosterLineage(sessions, showHidden), [sessions, showHidden]);
+  const lineage = useMemo(() => listed === sessions ? recentLineage : rosterLineage(listed, showHidden),
+    [listed, sessions, recentLineage, showHidden]);
+  const parent = lineage.get(active)?.parent;
+  const finished = useMemo(() => unreadCompletions(events), [events]);
+  const { groups, kept } = useMemo(() => groupRoster(lineage, { hidden: showHidden, background, ide }, filter, criteria),
+    [filter, showHidden, lineage, background, ide, criteria]);
+  const sessionActions: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...groups.values()].flatMap(group =>
+    group.filter(node => kept.has(node)).map(({ session: s, key, status }) => ({
+      label: s.title || s.id, hint: project(s) + ' · ' + s.tool,
+      icon: <><MessageSquare/><StatusMark status={status} unread={finished.has(key)}/></>, run: () => open(key),
+    })));
+  function switchServer(to: Account) {
+    if (to.id !== id) choose(to);
+  }
   const quick: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...sessionActions,
-    ...[...grouped].map(([path, group]) => ({ label: project(group[0]!), hint: path, icon: <Folder/>, run: () => {
+    ...[...groups].map(([path, group]) => ({ label: project(group[0]!.session), hint: path, icon: <Folder/>, run: () => {
       search(path); fold([]); toggle(true); set({ collapsed: false });
     } })),
     ...recent.map(f => ({ label: f.path, hint: t('Recent file'), icon: <FilesIcon/>, run: () => { open(f.key); openFile(f.path); } })),
@@ -542,6 +644,8 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
     ...(!ready ? [{ label: 'Find in session', disabled: 'Open a session first', run: () => {} }] : []),
     { label: 'Next pending decision', hint: 'Alt N', run: next },
     { label: 'Search conversations', run: () => modal('Search') },
+    ...accounts.map((to, i) => ({ label: tr('serverSwitchTo', { name: serverName(to, names) }),
+      icon: <Monitor/>, hint: serverShortcut(i) || to.origin, run: () => switchServer(to) })),
     { label: 'Manage servers', run: () => navigate('Settings', 'Servers') },
     { label: 'Save layout', run: () => modal('Save layout') },
     ...layouts.map(l => ({ label: t('Restore') + ' ' + l.name, icon: <LayoutPanelLeft/>, run: () => restoreLayout(l) })),
@@ -572,7 +676,12 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
       const bare = !mod && !e.altKey && !(e.target as Element)?.closest('input,textarea,select,[contenteditable],[data-decision]');
-      if (mod && k === 'p') modal(e.shiftKey ? 'Commands' : 'Switch session');
+      if (mod && e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        if (e.altKey) return;
+        const to = accounts[Number(e.code.slice(5)) - 1];
+        if (!to) return;
+        switchServer(to);
+      } else if (mod && k === 'p') modal(e.shiftKey ? 'Commands' : 'Switch session');
       else if (k === 'f1') navigate('Keyboard shortcuts');
       else if (mod && (k === '=' || k === '+' || k === '-' || k === '0') && host.desktop) {
         change({ scale: k === '0' ? 15 : Math.max(13, Math.min(22, scale + (k === '-' ? -1 : 1))) });
@@ -617,11 +726,10 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('wheel', zoom); };
   });
   const emptyList = !authorized ? '' : filter || filtered ? t('No matching sessions') : t('No sessions in the last seven days.');
-  const roster = useMemo(() => <SessionList groups={grouped} folded={folded} fold={fold} filter={filtered ? JSON.stringify([filter, criteria]) : filter}
+  const roster = useMemo(() => <SessionList groups={groups} kept={kept} unread={finished} folded={folded} fold={fold} filter={filtered ? JSON.stringify([filter, criteria]) : filter}
     selected={page ? undefined : active} open={open} create={launch} density={density} scale={scale} empty={emptyList}
     loading={loading || expanded && loadingFull}/>,
-    [grouped, folded, page, active, tabs, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
-  if (!authorized && loading) return <Busy/>;
+    [groups, kept, finished, folded, page, active, tabs, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
   const sidebar = narrow ? drawer : !layout.collapsed;
   const home = page === 'Overview' || !page && !active;
   const currentPage = home ? 'Overview' : page;
@@ -634,14 +742,14 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
   const control = state.status === 'Offline' ? tr('sessionControlReconnecting') : state.status !== 'Online' ? t(state.status) :
     state.session?.authority?.prompt === 'answer-only' ? t('Answer only') : state.session?.authority?.prompt !== 'full' ? tr('sessionControlObserving') :
       session?.control?.terminalSync?.active ? tr('sessionControlSynced') : tr('sessionControlDriving');
-  const refused = <div className="empty problem" role="alert"><strong>{name}</strong><p>{error}</p><div className="bar">
+  const refused = loading ? <Busy/> : <div className="empty problem" role="alert"><strong>{name}</strong><p>{error}</p><div className="bar">
     {rejected && <button className="primary" onClick={() => servers(account)}>{t('Sign in again')}</button>}
     <button className="outline" onClick={() => refresh(true)}>{t('Retry')}</button>
     <button onClick={() => navigate('Settings', 'Servers')}>{t('Servers')}</button></div></div>;
   const back = page && page !== 'Overview' && page !== 'Settings' && page !== 'Notifications';
-  return <div className="workspace" style={style}>
+  return <>
     {narrow && drawer && <button className="scrim" aria-label={t('Toggle sidebar')} onClick={() => toggle(false)}/>}
-    {sidebar && <><nav><header><button className="brand" title={t('Overview')} aria-label="cosyncing" onClick={() => navigate('Overview')}>
+    {sidebar && <><nav style={style}><header><button className="brand" title={t('Overview')} aria-label="cosyncing" onClick={() => navigate('Overview')}>
         <img alt="" src="./cosyncing-lockup-horizontal.svg"/><img alt="" src="./cosyncing-lockup-horizontal-reverse.svg"/></button>
       <button title={t('Refresh')} onClick={() => refresh(true)}><RefreshCw/></button>
       <button title={t('Toggle sidebar')} onClick={() => narrow ? toggle(false) : set({ collapsed: true })}><PanelLeft/></button></header>
@@ -663,11 +771,12 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
       {!complete && !expanded && <small className="hint" role="status" title={tr('sessionsIncompleteRosterBody')}>{tr('sessionsIncompleteRosterTitle')}</small>}
       {expanded && (fullError || full?.complete === false) && <small className="hint">{fullError || t('Incomplete list')}
         <button onClick={() => void loadFull(true)}>{t('Retry')}</button></small>}
-      <div className="server"><button title={account.origin} onClick={() => navigate('Settings', 'Servers')}><Monitor/><span className="truncate">{name}</span>
-          {!authorized && <i className="needs-input"/>}</button>
+      <div className="server"><ServerSwitcher account={account} accounts={accounts} names={names} others={others} hidden={showHidden} background={background} ide={ide}
+        sessions={reachable === undefined ? undefined : reachable ? sessions : null} choose={switchServer} all={() => navigate('All servers')}
+        add={() => servers()} manage={() => navigate('Settings', 'Servers')}/>
         <button title={t('Settings')} aria-current={page === 'Settings' ? 'page' : undefined} onClick={() => navigate('Settings')}><Settings/></button></div>
     </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
-    <main>
+    <main style={style}>
       {(!sidebar || tabs.length > 0) && <header className="tabs">{!sidebar && <button title={t('Toggle sidebar')}
           onClick={() => narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed })}><PanelLeft/></button>}
         <div className="strip">{tabs.map(key => <div key={key} draggable
@@ -687,7 +796,7 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
               select(tabs.slice(Math.min(from, to), Math.max(from, to) + 1));
             } else open(key);
           }}><span className="truncate">{titles[key] || t('Session')}</span>
-            {(byKey.get(key)?.status ?? 'idle') !== 'idle' && <i className={byKey.get(key)!.status}/>}</button>
+            <StatusMark status={lineage.get(key)?.status ?? allByKey.get(key)?.status} unread={finished.has(key)}/></button>
           <button title={t('Close session')} onClick={() => closeTab(key, selected.includes(key))}><X/></button></div>)}</div>
         <button onClick={() => modal('Commands')} title={t('Command palette')} aria-label={t('Command palette')}><Command/></button>
       </header>}
@@ -709,14 +818,16 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
         page === 'Transfers' ? <Transfers manager={transfers}/> :
         page === 'Updates' ? <Updates accounts={accounts} host={host} names={names}/> :
         page === 'All servers' ? <section className="overview"><header className="page-title"><h2>{t(page)}</h2></header>
-          <AllServers accounts={accounts} host={host} open={go} background={background} ide={ide} scale={scale}/></section> :
+          <AllServers accounts={accounts} host={host} active={id} recent={reachable === false ? null : { sessions, complete }} others={others}
+            reload={to => to.id === id ? refresh(true) : readOther(to, true)}
+            unread={finished} otherUnread={otherUnread} open={go} background={background} ide={ide} scale={scale}/></section> :
         !authorized ? refused :
         page === 'Notifications' ? <Inbox events={events.filter(e => !clearing.some(c => c.id === e.id && c.revision === e.revision))}
           refresh={() => refresh(true)} open={chooseEvent} act={markEvent}
           clear={clearing.length ? <button onClick={() => clear([])}>{t('Undo clear')} · {clearing.length}</button> :
             events.some(e => e.state !== 'active') && <button onClick={() => clear(events.filter(e => e.state !== 'active'))}>{t('Clear resolved notifications')}</button>}/> :
         page === 'Scheduled sends' ? <Schedules client={client} add={() => modal('Schedule new')}/> :
-        <Overview client={client} sessions={sessions} events={events} complete={complete}
+        <Overview client={client} lineage={recentLineage} unread={finished} events={events} complete={complete}
           hidden={showHidden} background={background} ide={ide} open={open} all={accounts.length > 1 ? () => navigate('All servers') : undefined}
           usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Agents')}
           read={event => { chooseEvent(event); markEvent(event, false); }}/>}
@@ -726,7 +837,8 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
             <strong className="truncate">{session?.title || t(state.status === 'Failed' ? 'Session' : 'Opening session…')}</strong>
             <small className="truncate">{[session && project(session), session?.tool].filter(Boolean).join(' / ')}</small>
           </button>
-          <small className={'control' + (state.status === 'Online' ? '' : ' waiting')}>{session?.status && session.status !== 'idle' && <i className={session.status}/>}{control}</small>
+          <small className={'control' + (state.status === 'Online' ? '' : ' waiting')}>
+            {session && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/> · </>}{control}</small>
           {(state.status === 'Offline' || state.status === 'Ended') && <button onClick={() => conversation.open()}>{t('Reconnect')}</button>}
           <button title={t('Find in session')} onClick={() => modal('Find')}><Search/></button>
           <button title={t('Review changes')} aria-pressed={side === 'Changes'} onClick={() => panel('Changes')}><GitCompare/></button>
@@ -775,9 +887,10 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
                 }}><option value="">{t('Use global setting')}</option><option value="full">{t('Full detail')}</option>
                   <option value="concise">{t('Hide routine tools')}</option><option value="answers">{t('Final answers')}</option>
                 </select></label>
-                {session && sessions.filter(s => s.tool === session.tool && (s.parentThreadId && s.parentThreadId === session.nativeId ||
-                  session.parentThreadId && s.nativeId === session.parentThreadId)).map(s =>
-                    <button key={sessionKey(s)} onClick={() => open(sessionKey(s))}>{s.nativeId === session.parentThreadId ? t('Parent') : t('Child')} · {s.title || s.id}</button>)}
+                {parent && <button onClick={() => open(parent.key)}>
+                  {t('Parent')} · {parent.session.title || parent.session.id}</button>}
+                {lineage.get(active)?.children.map(n => <button key={n.key} onClick={() => open(n.key)}>
+                  {t('Child')} · {n.session.title || n.session.id}</button>)}
                 {session && <SessionActions key={active} client={client} conversation={conversation} session={session}
                   enabled={!!actionsAllowed} opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
                 {session?.terminalSyncHint && <pre>{session.terminalSyncHint.command}</pre>}
@@ -813,5 +926,5 @@ function Workspace({ host, account, servers, accounts, choose, forget, destinati
         modal(undefined);
       }}><label>{t('Name')}<input name="name" autoFocus defaultValue={pop === 'Rename' ? session?.title : ''} required/></label><button className="primary">{t('Save')}</button></form>
     </Dialog>}
-  </div>;
+  </>;
 }

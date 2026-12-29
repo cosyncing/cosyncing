@@ -54,6 +54,11 @@ test('review a live change, chat, inspect an isolated document and return throug
           await page.keyboard.press('Control+Shift+p');
           await page.getByRole('dialog').getByText(name, { exact: true }).click();
         };
+        const switcher = roster.locator('button[aria-haspopup=menu]');
+        await switcher.click();
+        await page.getByRole('menuitemradio', { checked: true }).press('Escape');
+        await page.getByRole('menu').waitFor({ state: 'hidden' });
+        expect(await switcher.evaluate(node => document.activeElement === node)).toBe(true);
         await roster.getByText('Release notes', { exact: true }).click();
         await page.getByText('Write the release notes', { exact: true }).waitFor();
         const duplicate = await context.newPage();
@@ -137,7 +142,8 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByText('Ready to review', { exact: true }).waitFor();
         expect(await editor.inputValue()).toBe('Unsent next step');
         await other.emit({ t: 'permission-request', requestId: 'review', title: 'Check pending approval' });
-        await other.client.waitForSession(s => s.id === other.id && s.status === 'needs-input');
+        await roster.locator('.session-line').filter({ hasText: 'Other work' })
+          .getByRole('img', { name: 'Needs input' }).waitFor({ timeout: 2000 });
         await page.keyboard.press('Alt+n');
         await page.getByText('Check pending approval', { exact: true }).waitFor();
         await other.emit({ t: 'permission-resolved', requestId: 'review', decision: 'reject' });

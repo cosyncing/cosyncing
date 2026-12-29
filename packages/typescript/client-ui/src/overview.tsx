@@ -1,32 +1,11 @@
 import { useMemo, useState } from 'react';
-import { CheckCheck, ChevronLeft, ChevronRight, Server } from 'lucide-react';
-import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
+import { ChevronLeft, ChevronRight, Server } from 'lucide-react';
+import type { AttentionEventView } from '@cosyncing/protocol';
 import type { Client } from '@cosyncing/broker-client';
-import { project, sessionKey } from '@cosyncing/client-core';
-import { AgentMark, sessionVisible, type Visibility } from './session-list';
+import { project, sessionKey, type RosterNode } from '@cosyncing/client-core';
+import { AgentMark, StatusMark, ownSessions, type Visibility } from './session-list';
 import { Quotas, Today } from './reports';
 import { msg, t, tr } from './i18n';
-
-// A subagent reports to its parent, never directly to the Overview queue.
-// Walk each working branch back to its first non-subagent, cutting cycles.
-function overviewRows(sessions: SessionInfo[], visibility: Visibility) {
-  const parents = new Map<string, SessionInfo>();
-  for (const s of sessions) parents.set(sessionKey({ tool: s.tool, id: s.nativeId || s.id }), s);
-  const owners = new Set<SessionInfo>();
-  const visited = new Set<SessionInfo>();
-  for (const s of sessions) {
-    if (s.origin !== 'subagent' || s.status !== 'working') continue;
-    let node: SessionInfo | undefined = s;
-    while (node?.origin === 'subagent' && node.parentThreadId && !visited.has(node)) {
-      visited.add(node);
-      node = parents.get(sessionKey({ tool: node.tool, id: node.parentThreadId }));
-    }
-    if (node && node.origin !== 'subagent') owners.add(node);
-  }
-  return sessions.filter(s => s.origin !== 'subagent' && sessionVisible(s, visibility))
-    .map(s => s.status === 'idle' && owners.has(s) ? { ...s, status: 'working' as const } : s)
-    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-}
 
 function lastActive(timestamp: number | undefined) {
   if (!timestamp) return null;
@@ -41,21 +20,23 @@ function lastActive(timestamp: number | undefined) {
 }
 
 const queues = [
-  { label: msg('attentionPageRecent') }, { label: msg('workspaceRunning'), hint: msg('workspaceRunningDetail'), mark: 'working' },
+  { label: msg('attentionPageRecent'), hint: undefined, mark: undefined }, { label: msg('workspaceRunning'), hint: msg('workspaceRunningDetail'), mark: 'working' },
   { label: msg('workspaceWaiting'), hint: msg('workspaceWaitingDetail'), mark: 'needs-input' },
   { label: msg('workspaceUnreadCompletions'), hint: msg('workspaceCompletionsDetail'), mark: 'unread' },
-];
+] as const;
 const pageSize = 10;
-export function Overview({ sessions, events, complete, background, ide, hidden, open, read, all, usage, quota, client }: Visibility & {
-  sessions: SessionInfo[]; events: AttentionEventView[]; complete: boolean; client: Client; all?(): void;
+export function Overview({ lineage, unread, events, complete, background, ide, hidden, open, read, all, usage, quota, client }: Visibility & {
+  lineage: Map<string, RosterNode>; unread: Set<string>; events: AttentionEventView[]; complete: boolean; client: Client; all?(): void;
   open(key: string): void; read(event: AttentionEventView): void; usage(): void; quota(): void;
 }) {
   const [category, select] = useState(0);
   const [offset, start] = useState(0);
   const rows = useMemo(() => {
-    const recent = overviewRows(sessions, { background, ide, hidden });
+    const recent = ownSessions(lineage, { background, ide, hidden })
+      .map(n => n.status === n.session.status ? n.session : { ...n.session, status: n.status })
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
     return [recent, recent.filter(s => s.status === 'working'), recent.filter(s => s.status === 'needs-input')];
-  }, [sessions, background, ide, hidden]);
+  }, [lineage, background, ide, hidden]);
   const completions = useMemo(() => events.filter(e =>
     (e.kind === 'run-finished' || e.kind === 'goal-finished') && !e.readAt && !e.dismissedAt), [events]);
   const current = rows[category];
@@ -70,7 +51,7 @@ export function Overview({ sessions, events, complete, background, ide, hidden, 
     <div className="queues">{queues.map(({ label, hint, mark }, i) => {
       const total = rows[i]?.length ?? completions.length;
       return i > 0 && <button key={label} aria-pressed={i === category} onClick={() => { select(i === category ? 0 : i); start(0); }}>
-        <strong>{rows[i] && !complete && !total ? '—' : total}</strong><span><i className={mark}/>{tr(label)}</span><small>{tr(hint!)}</small>
+        <strong>{rows[i] && !complete && !total ? '—' : total}</strong><span><StatusMark status={mark}/>{tr(label)}</span><small>{tr(hint!)}</small>
       </button>;
     })}</div>
     <section className="activity"><header><h3>{tr('workspaceToday')}</h3><button onClick={usage}>{tr('workspaceUsageDetails')}<ChevronRight/></button></header>
@@ -80,11 +61,11 @@ export function Overview({ sessions, events, complete, background, ide, hidden, 
       {current ? current.slice(from, end).map(s =>
         <button key={sessionKey(s)} className="queue-row" onClick={() => open(sessionKey(s))}>
           <AgentMark tool={s.tool}/><strong className="truncate">{s.title || s.id}</strong>
-          {s.status !== 'idle' && <i className={s.status} title={t(s.status === 'needs-input' ? 'Waiting for you' : 'Working')}/>}
+          <StatusMark status={s.status} unread={unread.has(sessionKey(s))}/>
           <small className="truncate">{project(s)}</small>{lastActive(s.updatedAt)}
         </button>) : completions.slice(from, end).map(e =>
         <button key={e.id} className="queue-row" onClick={() => read(e)}>
-          <CheckCheck/><strong className="truncate">{e.sessionTitle || e.title}</strong>
+          <StatusMark status="unread"/><strong className="truncate">{e.sessionTitle || e.title}</strong>
           <small className="truncate">{e.sessionTitle ? e.title : e.summary}</small>{lastActive(e.updatedAt)}
         </button>)}
       {!count && <p className="hint">{!complete && current ? t('Incomplete list') : tr('workspaceNothingHere')}</p>}

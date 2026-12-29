@@ -50,7 +50,11 @@ export type Health = {
   features?: { httpWorkspaceBrowsing?: boolean }; [key: string]: unknown;
 };
 type RosterQuery = { window: '7d' | 'all'; refresh?: boolean; etag?: string };
-export type Roster = { sessions: SessionInfo[]; complete?: boolean; etag?: string };
+export type Roster = { sessions: SessionInfo[]; revision?: number; complete?: boolean; etag?: string };
+export type RosterBatch = {
+  revision: number; resetRequired?: boolean;
+  deltas: { revision: number; tool: string; sessionId: string; changedFields?: string[]; session?: SessionInfo; removed?: boolean }[];
+};
 export type Operations = {
   // A conditional read returns null on 304. Never send unchanged rows
   // through desktop IPC, or share a validator between windows or profiles.
@@ -119,6 +123,7 @@ export type Api = <K extends Operation>(op: K, args: Arguments<K>) => Promise<Re
 export type Stream = { send(frame: Outgoing): void; close(): void };
 export interface Client {
   request: Api;
+  waitForDeltas(after: number): { result: Promise<RosterBatch | null>; cancel(): void };
   attach(ref: Ref, options: Attach, receive: (event: Frame) => void): Stream;
 }
 // The broker explains a refusal in a small JSON body. Read a bounded amount
@@ -195,7 +200,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       throw error;
     }
   }
-  type RequestOptions = { binary?: boolean; transfer?: string; name?: string; selected?: Endpoint; roster?: RosterQuery };
+  type RequestOptions = { binary?: boolean; transfer?: string; name?: string; selected?: Endpoint; roster?: RosterQuery; wait?: AbortSignal };
   async function fetchBroker(path: string, method = 'GET', body?: unknown, options: RequestOptions = {}) {
     const { selected, roster, binary, transfer } = options;
     const destination = selected ?? await endpoint();
@@ -206,7 +211,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     const scan = roster?.refresh || roster?.window === 'all';
     function attempt(target: Endpoint) {
       const ticket = route && path === '/api/ws-auth-tickets';
-      const ms = scan ? 90000 : target.retired && poll ? 5000 : ticket ? 10000 : path === '/api/broker/updates/jobs' ? 600000 :
+      const ms = options.wait ? 35000 : scan ? 90000 : target.retired && poll ? 5000 : ticket ? 10000 : path === '/api/broker/updates/jobs' ? 600000 :
         files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000;
       return withDeadline(target, ms, signal => fetchOnce(target, signal, path, method, body, options));
     }
@@ -222,16 +227,21 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     }
   }
   async function fetchOnce(destination: Endpoint, timeout: AbortSignal, path: string, method: string,
-    body: unknown, { binary, transfer, name, roster }: RequestOptions) {
+    body: unknown, { binary, transfer, name, roster, wait }: RequestOptions) {
     const active = transfer && downloads.get(transfer);
+    const cancel = wait ?? (active && active.abort.signal);
     const validator = roster && !roster.refresh && roster.etag;
     const response = await destination.fetch(path, {
       method, redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: validator ? { ...headers, 'if-none-match': validator } :
         body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: active ? AbortSignal.any([timeout, active.abort.signal]) : timeout,
+      signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout,
     });
+    if (wait && [404, 405, 501].includes(response.status)) {
+      await response.body?.cancel();
+      return null;
+    }
     if (response.status === 304 && validator) return null;
     if (!response.ok) {
       if (response.status === 401) {
@@ -383,6 +393,13 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
   }
   return {
     request: request as Api,
+    waitForDeltas(after) {
+      if (!Number.isSafeInteger(after) || after < 0) throw Error('Invalid roster revision.');
+      const controller = new AbortController();
+      const path = '/api/session-roster-deltas?contractRevision=' + revision + '&window=7d&waitMs=25000&after=' + after;
+      const result = fetchBroker(path, 'GET', undefined, { wait: controller.signal });
+      return { result, cancel: () => controller.abort() };
+    },
     attach(ref, options, receive) {
       const path = pathOf(ref) + '/stream';
       let socket: WebSocket | undefined;

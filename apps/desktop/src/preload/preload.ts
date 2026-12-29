@@ -46,6 +46,10 @@ if (process.isMainFrame) {
     add: (profile: Profile, remember: boolean, renew?: string) => invoke('add', profile, remember, renew),
     remove: (id: string) => invoke('forget', id),
     request: (id: string, operation: Operation, input: unknown) => invoke('request', id, operation, input),
+    waitForDeltas(id: string, after: number) {
+      const key = crypto.randomUUID();
+      return { result: invoke('roster-wait', id, key, after), cancel: () => { void invoke('roster-cancel', key); } };
+    },
     detach: (id: string, ref: Ref) => invoke('detach', id, ref),
     attach(id: string, ref: Ref, options: Attach, receive: (frame: Frame) => void) {
       const key = crypto.randomUUID();

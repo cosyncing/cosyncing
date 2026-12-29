@@ -35,6 +35,7 @@ function accountClient(access: Access, id: string) {
 }
 const windows = new Set<BrowserWindow>();
 const streams = new Map<number, { key: string; id: string; target: string; socket: Stream }>();
+const waits = new Map<number, { key: string; cancel(): void }>();
 const detached = new Map<string, BrowserWindow>();
 const alerts = new Map<string, Notification>();
 const positions = new Map<string, Rectangle>();
@@ -238,6 +239,20 @@ ipcMain.handle('request', (event, id: string, op: Operation, input: Arguments<Op
   verify(event);
   return client(id).request(op, input);
 });
+ipcMain.handle('roster-wait', async (event, id: string, key: string, after: number) => {
+  const win = verify(event);
+  const window = BrowserWindow.fromWebContents(event.sender);
+  if (!window?.isVisible() || window.isMinimized()) throw Error('Window hidden.');
+  waits.get(win)?.cancel();
+  const wait = client(id).waitForDeltas(after);
+  waits.set(win, { key, cancel: wait.cancel });
+  try { return await wait.result; }
+  finally { if (waits.get(win)?.cancel === wait.cancel) waits.delete(win); }
+});
+ipcMain.handle('roster-cancel', (event, key: string) => {
+  const wait = waits.get(verify(event));
+  if (wait?.key === key) wait.cancel();
+});
 ipcMain.handle('attach', (event, id: string, key: string, ref: Ref, options: Attach) => {
   const win = verify(event);
   if (!/^[a-f0-9-]{36}$/.test(key)) throw Error('Invalid attachment.');
@@ -364,9 +379,12 @@ function createWindow(hash = '') {
   });
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   window.webContents.on('did-start-navigation', (_event, _url, same, main) => {
-    if (main && !same) disconnect(id);
+    if (main && !same) { disconnect(id); waits.get(id)?.cancel(); }
   });
-  window.webContents.on('render-process-gone', () => disconnect(id));
+  const cancelWait = () => waits.get(id)?.cancel();
+  window.on('hide', cancelWait);
+  window.on('minimize', cancelWait);
+  window.webContents.on('render-process-gone', () => { disconnect(id); cancelWait(); });
   window.on('blur', () => stopCapture(id));
   window.on('moved', () => recordPosition(placement, window.getNormalBounds()));
   window.on('resized', () => recordPosition(placement, window.getNormalBounds()));
@@ -379,7 +397,7 @@ function createWindow(hash = '') {
     window.once('leave-full-screen', () => window.hide());
     window.setFullScreen(false);
   });
-  window.on('closed', () => { disconnect(id); windows.delete(window); });
+  window.on('closed', () => { disconnect(id); cancelWait(); windows.delete(window); });
   void window.loadFile(index, { hash }).catch(() => { console.error('Could not load packaged workspace.'); window.close(); });
   return window;
 }
