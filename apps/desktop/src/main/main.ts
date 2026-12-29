@@ -627,7 +627,12 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
     byId.delete(placement);
     if (!quitting) recordPosition(placement);
   });
-  void window.loadFile(index).catch(() => { console.error('Could not load packaged workspace.'); window.close(); });
+  void window.loadFile(index).catch(error => {
+    // Joining saved servers can reload the page before it has finished loading.
+    if (error.code === 'ERR_ABORTED') return;
+    console.error('Could not load packaged workspace.');
+    window.close();
+  });
   return window;
 }
 function senderWindow(event: IpcMainInvokeEvent) {
