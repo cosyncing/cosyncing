@@ -62,14 +62,72 @@ export function calendar(report: Report, period: Period, range: ReportWindow['ra
   if (period === 'week') end.setUTCDate(end.getUTCDate() + (7 - end.getUTCDay()) % 7);
   if (period === 'month') end.setUTCMonth(end.getUTCMonth() + 1, 0);
   const offset = (new Date(start).getUTCDay() + 6) % 7;
-  // Only token quartiles are served. Equal readings share the same upper rank.
-  const values = metric === 'tokens' ? [] : [...days.values()].map(d => d[metric]).filter(n => n > 0).sort((a, b) => a - b);
+  // One server ranks its own days by tokens. Equal readings share the same upper rank.
+  const served = metric === 'tokens' && [...days.values()].some(d => d.intensity != null);
+  const values = served ? [] : [...days.values()].map(d => d[metric]).filter(n => n > 0).sort((a, b) => a - b);
   const ranks = new Map(values.map((n, i) => [n, Math.ceil(4 * (i + 1) / values.length)]));
   return Array.from({ length: 1 + (end.getTime() - start) / dayMs }, (_, i) => {
     const date = iso(start + i * dayMs);
     const day = days.get(date);
-    const rank = day && (metric === 'tokens' ? day.intensity : ranks.get(day[metric]));
+    const rank = day && (served ? day.intensity : ranks.get(day[metric]));
     return { date, day, future: date > range.to, row: (offset + i) % 7, column: Math.floor((offset + i) / 7),
       shade: shades[rank ?? 0] ?? 0 };
   });
+}
+
+// The one chart of time: hours of a day, days of a week or month, months of a year.
+export function timeline(report: Report, period: Period, range: ReportWindow['range'], metric: keyof Totals) {
+  const lang = document.documentElement.lang;
+  if (period === 'day') return distribution(report, metric, true).data.map((value, h) =>
+    ({ key: String(h), label: hourRange(h), tick: h % 3 ? undefined : String(h).padStart(2, '0'), value, date: undefined }));
+  const cells = report.daily ? calendar(report, period, range, metric) : [];
+  if (period === 'week' || period === 'month') {
+    const name = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeZone: 'UTC' });
+    return cells.map(({ date, day, row, future }) => ({ key: date, label: name.format(Date.parse(date)),
+      value: future ? null : day?.[metric] ?? 0, date: future ? undefined : date,
+      tick: period === 'week' ? weekday(row) : Number(date.slice(8)) % 7 === 1 ? String(Number(date.slice(8))) : undefined }));
+  }
+  const months = Map.groupBy(cells.filter(c => !c.future), c => c.date.slice(0, 7));
+  const long = new Intl.DateTimeFormat(lang, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const short = new Intl.DateTimeFormat(lang, { month: 'short', timeZone: 'UTC' });
+  return [...months].map(([month, days]) => ({ key: month, label: long.format(Date.parse(month)), date: undefined,
+    tick: months.size <= 12 || month.endsWith('-01') ? months.size > 12 ? month.slice(0, 4) : short.format(Date.parse(month)) : undefined,
+    value: days.reduce((n, c) => n + (c.day?.[metric] ?? 0), 0) }));
+}
+
+const add = (a?: number | null, b?: number | null) => a == null && b == null ? null : (a ?? 0) + (b ?? 0);
+function merge<T extends Totals>(lists: (T[] | null | undefined)[], key: (row: T) => string | number, extra?: (sum: T, row: T) => object) {
+  const rows = new Map<string | number, T>();
+  for (const row of lists.flatMap(list => list ?? [])) {
+    const id = key(row), sum = rows.get(id);
+    rows.set(id, sum ? { ...sum, tokens: sum.tokens + row.tokens, cost: sum.cost + row.cost, requests: add(sum.requests, row.requests)!,
+      ...extra?.(sum, row) } : { ...row });
+  }
+  return [...rows.values()];
+}
+// Several servers as one report. Each counts its own hours and days.
+export function combine(reports: Report[]): Report {
+  const sum = (of: (report: Report) => number | null | undefined) => reports.map(of).reduce<number | null>((n, value) => add(n, value), null);
+  const totals = { tokens: sum(r => r.totals.tokens)!, cost: sum(r => r.totals.cost)!, requests: sum(r => r.totals.requests)!,
+    tokensIn: sum(r => r.totals.tokensIn), tokensOut: sum(r => r.totals.tokensOut), tokensCache: sum(r => r.totals.tokensCache) };
+  const change = (now: number, before: (report: Report) => number | null | undefined) => {
+    const previous = reports.every(r => before(r) != null) ? sum(before) : null;
+    return previous ? (now - previous) / previous * 100 : null;
+  };
+  const zones = new Set(reports.map(r => r.timezone));
+  type Rows<T> = (Totals & T)[];
+  return { totals, timezone: zones.size === 1 ? reports[0]!.timezone : undefined,
+    comparison: { tokensPct: change(totals.tokens, r => r.comparison?.tokensPrev), costPct: change(totals.cost, r => r.comparison?.costPrev),
+      requestsPct: change(totals.requests, r => r.comparison?.requestsPrev) },
+    activeTime: { activeMs: null, activeMsSum: sum(r => r.activeTime?.activeMsSum ?? r.activeTime?.activeMs), sessions: sum(r => r.activeTime?.sessions) },
+    tools: merge(reports.map(r => r.tools as Rows<NonNullable<Report['tools']>[number]>), x => x.tool, (a, b) =>
+      ({ sessions: add(a.sessions, b.sessions), activeMs: add(a.activeMs, b.activeMs) })),
+    topModelsByTokens: merge(reports.map(r => [...new Map([...r.topModelsByTokens ?? [], ...r.topModelsByCost ?? []]
+      .map(m => [m.name, m as Totals & { name: string }])).values()]), x => x.name),
+    projects: { rows: merge(reports.map(r => r.projects?.rows), x => x.project) },
+    projectsUnavailable: reports.every(r => r.projectsUnavailable) ? 'owner-only' : null,
+    hourly: { buckets: merge(reports.map(r => r.hourly?.buckets), x => x.hour) },
+    weekday: { buckets: merge(reports.map(r => r.weekday?.buckets), x => x.weekday) },
+    daily: merge(reports.map(r => r.daily), x => x.date, () => ({ intensity: null })).map(day => reports.length > 1 ? { ...day, intensity: null } : day),
+    sourceErrors: reports.flatMap(r => r.sourceErrors ?? []) };
 }

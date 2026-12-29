@@ -38,14 +38,21 @@ export type Directory = { path: string; entries?: { name: string; type: string }
 export type Totals = { tokens: number; cost: number; requests: number };
 export type Report = {
   timezone?: string | null; day?: { start: number; end: number }; range?: { from: string; to: string; recognized: boolean };
-  totals: Totals; activeTime?: { activeMs: number | null; activeMsSum?: number | null; sessions?: number | null } | null;
-  tools?: { tool: string; label: string | null; tokens: number; cost: number; requests: number | null }[];
+  totals: Totals & { tokensIn?: number | null; tokensOut?: number | null; tokensCache?: number | null };
+  activeTime?: { activeMs: number | null; activeMsSum?: number | null; activeMsPct?: number | null; sessions?: number | null } | null;
+  tools?: { tool: string; label: string | null; tokens: number; cost: number; requests: number | null;
+    sessions?: number | null; activeMs?: number | null }[];
+  topModelsByTokens?: ReportModel[]; topModelsByCost?: ReportModel[];
+  // Names of projects go to the owner of the server only.
+  projects?: { rows: (Totals & { project: string })[] } | null; projectsUnavailable?: string | null;
   daily?: (Totals & { date: string; intensity?: number | null })[] | null;
   streaks?: { activeDays: number | null; currentStreak: number | null } | null;
   weekday?: { buckets: (Totals & { weekday: number })[] } | null;
   hourly?: { buckets: (Totals & { hour: number })[] } | null; sourceErrors?: unknown[];
-  comparison?: { tokensPct?: number | null; costPct?: number | null; requestsPct?: number | null } | null;
+  comparison?: { tokensPct?: number | null; costPct?: number | null; requestsPct?: number | null;
+    tokensPrev?: number | null; costPrev?: number | null; requestsPrev?: number | null } | null;
 };
+type ReportModel = { name: string; tokens: number; cost: number; requests: number | null };
 export type Agent = { id: string; displayName: string; canCreateSession?: boolean;
   canSelectModelAtCreation?: boolean; canSelectPermissionModeAtCreation?: boolean;
   canFork?: boolean; canClone?: boolean; canTranscriptExport?: boolean };

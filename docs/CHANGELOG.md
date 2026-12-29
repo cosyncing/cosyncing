@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- In the desktop and browser previews, the usage page shows tokens, cost and
+  messages by agent, model and project, what was read from cache, and all
+  servers added together. Usage limits are rings again, also in Overview.
 - The desktop and browser previews keep their buttons in narrow panes, shrink
   tabs instead of cutting them off, and open files and status below the
   conversation when there is no room beside it. Changes scroll as one piece

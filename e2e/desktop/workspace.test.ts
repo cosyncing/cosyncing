@@ -1429,14 +1429,19 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await page.getByRole('combobox', { name: 'Assistant messages' }).inputValue()).toBe('final');
       await pick('Usage overview');
       await heading('Usage overview');
-      await page.getByLabel('View by').selectOption('tool');
-      await page.locator('.bars meter[aria-label="Codex"]').waitFor();
+      const agents = page.getByRole('region', { name: 'Agents' });
+      await agents.getByText('Codex', { exact: true }).waitFor();
       expect(await page.locator('.metrics data').allTextContents()).toEqual(['19.9B', '129K']);
-      expect(await page.locator('.bars data').first().textContent()).toBe('10.1B');
-      expect(await page.locator('.bars>div>span:first-child').allTextContents()).toEqual(['claude', 'Codex', 'openclaw']);
+      expect(await agents.locator('tbody th .truncate').allTextContents()).toEqual(['claude', 'Codex', 'openclaw']);
+      expect(await agents.locator('tbody td').first().textContent()).toBe('10.1B');
+      const opus = page.getByRole('region', { name: 'Models' }).getByRole('row', { name: /claude-opus-5/ });
+      expect(await opus.locator('td').allTextContents()).toEqual(['8.0B', '$5,146.76', '33.2K', '40%']);
+      // Usage nobody linked to a project is still counted, in a row of its own.
+      expect(await page.getByRole('region', { name: 'Projects' }).locator('tbody th').allTextContents())
+        .toEqual(['atlas', 'atlas_private', 'Without a project']);
       await capture('usage');
-      await page.locator('.metrics button').filter({ hasText: 'requests' }).click();
-      expect(await page.locator('.bars>div').filter({ hasText: 'openclaw' }).locator('span').last().textContent()).toBe('—');
+      await page.locator('.metrics button').filter({ hasText: 'Messages' }).click();
+      expect(await agents.getByRole('row', { name: /openclaw/ }).locator('td[aria-current]').textContent()).toBe('—');
       await page.getByRole('heading', { name: /Peak hour.*23:00/ }).waitFor();
       await button('Share').click();
       const preview = dialog.getByRole('img');
@@ -1462,12 +1467,12 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await preview.getAttribute('aria-label')).toContain('$12,976.51');
       await close();
       await title('Previous period').click();
-      const days = page.locator('.weeks button');
+      const days = page.locator('.over-time .hour');
       await days.nth(6).focus();
-      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('ArrowLeft');
       const reading = await days.nth(5).getAttribute('aria-label');
-      expect(reading).toMatch(/tokens.*requests/);
-      expect(await page.locator('.weeks button:focus').getAttribute('aria-label')).toBe(reading);
+      expect(reading).toMatch(/\d Messages$/);
+      expect(await page.locator('.over-time .hour:focus').getAttribute('aria-label')).toBe(reading);
       await page.keyboard.press('Enter');
       await page.locator('.usage-range').getByText(reading!.split(' · ')[0]!, { exact: true }).waitFor();
       expect(await button('Day').getAttribute('aria-pressed')).toBe('true');
@@ -1535,6 +1540,10 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await queue.locator('.queue-row').filter({ hasText: pi.title }).filter({ hasText: 'Studio' }).click();
         await title(broker.url).waitFor();
         await transcript.getByText('Where does the search index get rebuilt?').waitFor();
+        await settings();
+        await pick('Usage overview');
+        await page.locator('.usage-head').getByRole('button', { name: 'All servers' }).click();
+        await page.locator('.metrics data').getByText('39.8B', { exact: true }).waitFor();
       } finally { await Promise.all([second.stop(), remote.stop()]); }
     });
   } finally { finish.resolve(); serve.stop(); await Promise.all([broker.stop(), usage.stop()]); }
