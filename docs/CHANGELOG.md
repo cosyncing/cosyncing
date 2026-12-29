@@ -9,6 +9,11 @@ channels. They can share a product version, but each channel retains its own
 publication and acceptance controls. Artifact-specific notes and downloads are
 available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases).
 
+## Unreleased
+
+- In Overview, **All servers** now shows usage limits across saved servers.
+  Shared accounts appear once with the latest reading and the server names.
+
 ## 0.16.5 — 2026-12-28
 
 ### Changed

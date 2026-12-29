@@ -2927,6 +2927,8 @@
     }
   },
   "workspaceCloseSelectedTabs": "关闭选中的 {count} 个标签页",
+  "overviewQuotaReporting": "共 {total} 台服务器，{count} 台已报告用量限额",
+  "overviewQuotaChooseFor": "为 {server} 选择服务商",
   "overviewQuotaChoose": "选择服务商",
   "overviewQuotaAllCompact": "全部",
   "overviewQuotaAll": "全部配额",

@@ -8,6 +8,7 @@ import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/settings/view/quota_liquid_gauge.dart';
 import 'package:cosyncing_client/src/features/settings/view/quota_provider_logo.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
+import 'package:cosyncing_client/src/features/usage/model/multi_server_quota.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -38,6 +39,7 @@ class QuotaStatusPanel extends StatelessWidget {
     this.loading = false,
     this.now,
     this.selectedProviders,
+    this.cards,
     this.embedded = false,
     super.key,
   });
@@ -53,6 +55,9 @@ class QuotaStatusPanel extends StatelessWidget {
 
   /// Optional ordered subset for the workspace Overview.
   final List<String>? selectedProviders;
+
+  /// Accounts from saved servers, already filtered by their individual choices.
+  final List<QuotaCard>? cards;
 
   /// Omits the Settings wrapper on an already titled reading surface.
   final bool embedded;
@@ -74,6 +79,9 @@ class QuotaStatusPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final now = this.now ?? DateTime.now();
+    if (cards case final accounts?) {
+      return _buildCards(context, l10n, now, accounts);
+    }
     final initialLoading = loading && quota == null;
 
     if (embedded) {
@@ -143,7 +151,7 @@ class QuotaStatusPanel extends StatelessWidget {
       );
     }
 
-    final groups = <Widget>[];
+    final cards = <QuotaCard>[];
     final providerIds =
         selectedProviders ?? (data.providers.keys.toList()..sort());
     for (final providerId in providerIds) {
@@ -154,30 +162,36 @@ class QuotaStatusPanel extends StatelessWidget {
           !quotaProviderHasPresentation(provider)) {
         continue;
       }
-      groups.add(
-        _QuotaProviderGroup(
-          providerId: providerId,
-          provider: provider,
-          now: now,
-        ),
-      );
+      cards.add((
+        id: providerId,
+        provider: provider,
+        buckets: provider.buckets,
+        servers: const [],
+      ));
     }
-    if (groups.isEmpty) {
+    return _buildCards(context, l10n, now, cards);
+  }
+
+  Widget _buildCards(
+    BuildContext context,
+    AppLocalizations l10n,
+    DateTime now,
+    List<QuotaCard> cards,
+  ) {
+    if (cards.isEmpty) {
       return InlineNotice(
         icon: Icons.cloud_off_outlined,
         text: l10n.settingsQuotaUnavailable,
       );
     }
     return QuotaLiquidMotion(
-      enabled: providerIds.any(
-        (id) =>
-            data.providers[id]?.buckets.any(
-              (bucket) =>
-                  bucket.remainingPercent != null &&
-                  bucket.remainingPercent! > 0 &&
-                  bucket.remainingPercent! < 100,
-            ) ??
-            false,
+      enabled: cards.any(
+        (card) => card.buckets.any(
+          (bucket) =>
+              bucket.remainingPercent != null &&
+              bucket.remainingPercent! > 0 &&
+              bucket.remainingPercent! < 100,
+        ),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -199,7 +213,10 @@ class QuotaStatusPanel extends StatelessWidget {
                 columns: columns,
                 gap: gap,
                 textDirection: Directionality.of(context),
-                children: groups,
+                children: [
+                  for (final card in cards)
+                    _QuotaProviderGroup(card: card, now: now),
+                ],
               ),
             ],
           );
@@ -376,14 +393,9 @@ bool quotaProviderHasPresentation(TokdashQuotaProvider provider) =>
 /// ordering; Antigravity mirrors Tokdash's two shared model pools instead of
 /// repeating one row per model.
 class _QuotaProviderGroup extends StatelessWidget {
-  const _QuotaProviderGroup({
-    required this.providerId,
-    required this.provider,
-    required this.now,
-  });
+  const _QuotaProviderGroup({required this.card, required this.now});
 
-  final String providerId;
-  final TokdashQuotaProvider provider;
+  final QuotaCard card;
   final DateTime now;
 
   @override
@@ -391,13 +403,15 @@ class _QuotaProviderGroup extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final tokens = context.tokens;
+    final providerId = card.id;
+    final provider = card.provider;
     final failed =
         provider.status != 'ok' || (provider.statusDetail?.isNotEmpty ?? false);
     final providerName = quotaProviderDisplayName(provider.provider);
 
     final buckets = _quotaBucketsForPresentation(
       providerId,
-      provider.buckets,
+      card.buckets,
       l10n,
     );
 
@@ -478,6 +492,15 @@ class _QuotaProviderGroup extends StatelessWidget {
               providerId: providerId,
               credits: credits,
               now: now,
+            ),
+          ],
+          if (card.servers.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              card.servers.join(', '),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: tokens.textSecondary,
+              ),
             ),
           ],
         ],
