@@ -107,6 +107,8 @@ export function ShortcutHelp({ desktop }: { desktop: boolean }) {
     ['Workspace', [
       ['New session', desktop ? 'Ctrl T' : 'Ctrl Alt N'], ['Close selected tabs', desktop ? 'Ctrl W' : 'Ctrl Alt W'],
       ['First eight tabs, last tab', '1…8, 9'], ['Previous or next tab', '[ / ]'],
+      ['Split right', 'Ctrl \\'], ['Split down', 'Ctrl Shift \\'], ['Next pane', 'F6'],
+      ...(desktop ? [['Move to new window', 'Ctrl Shift N'] as const] : []),
       ['Toggle sidebar', 'Ctrl B'], ['Select tabs', 'Ctrl or Shift + click'],
       ['Text size and reset', 'Ctrl + / − / 0'], ['Zoom', 'Ctrl + wheel'],
     ]],

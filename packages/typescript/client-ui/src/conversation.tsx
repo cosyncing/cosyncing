@@ -371,7 +371,8 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
           if (landed && container.current) remember(container.current);
         } });
         requestAnimationFrame(() => {
-          const decision = container.current?.querySelector<HTMLElement>('[data-index="' + i + '"] [data-decision]');
+          if (!container.current?.closest('.pane.focus')) return;
+          const decision = container.current.querySelector<HTMLElement>('[data-index="' + i + '"] [data-decision]');
           (decision?.querySelector<HTMLInputElement>('input:enabled') ?? decision)?.focus({ preventScroll: true });
         });
         remember(el);
@@ -407,13 +408,15 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (!container.current?.closest('.pane.focus') || document.querySelector('.tab-menu')) return;
       stop();
       const target = e.target as HTMLElement;
       const mod = e.ctrlKey || e.metaKey;
-      const prompt = target instanceof HTMLTextAreaElement && target.id === 'prompt';
+      const prompt = target instanceof HTMLTextAreaElement && target.hasAttribute('data-prompt');
       const paging = e.key.startsWith('Page');
+      const sidebar = target.closest('nav') && (paging || mod && (e.key === 'Home' || e.key === 'End'));
       if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || document.querySelector('dialog[open]') ||
-          (!(prompt && (paging || mod && !target.value)) && target.closest('input, textarea, select, [contenteditable], [data-decision]'))) return;
+          (!sidebar && !(prompt && (paging || mod && !target.value)) && target.closest('input, textarea, select, [contenteditable], [data-decision]'))) return;
       const el = container.current!;
       if (mod) {
         if (e.key === 'Home') move('start');
@@ -421,7 +424,7 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
         else return;
       } else {
         // Opening a session leaves the focus in the sidebar.
-        if (!el.contains(target) && target !== document.body && !(paging && (prompt || target.closest('nav')))) return;
+        if (!el.contains(target) && target !== document.body && !paging) return;
         const up = ['Home', 'PageUp', 'ArrowUp'].includes(e.key);
         if (!up && !['End', 'PageDown', 'ArrowDown'].includes(e.key)) return;
         if (e.key === 'Home') el.scrollTop = 0;
@@ -442,17 +445,21 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
       remember(el);
       loadMore();
     }
-    window.addEventListener('pointerdown', stop, true);
+    function interrupt(e: Event) {
+      const pane = container.current?.closest('.pane');
+      if (pane?.contains(e.target as Node) || pane?.classList.contains('focus') && !(e.target as Element).closest('.pane')) stop();
+    }
+    window.addEventListener('pointerdown', interrupt, true);
     window.addEventListener('pointerup', release, true);
     window.addEventListener('blur', release);
-    window.addEventListener('wheel', stop, true);
+    window.addEventListener('wheel', interrupt, true);
     document.addEventListener('visibilitychange', stop);
     return () => {
       window.removeEventListener('keydown', key);
-      window.removeEventListener('pointerdown', stop, true);
+      window.removeEventListener('pointerdown', interrupt, true);
       window.removeEventListener('pointerup', release, true);
       window.removeEventListener('blur', release);
-      window.removeEventListener('wheel', stop, true);
+      window.removeEventListener('wheel', interrupt, true);
       document.removeEventListener('visibilitychange', stop);
     };
   });
@@ -648,7 +655,11 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       }
       if (files.length) replace([]);
     } catch (e) { fail(errorText(e)); }
-    finally { update(''); setBusy(false); prompt.current?.focus(); }
+    finally {
+      update('');
+      setBusy(false);
+      if (prompt.current?.closest('.pane.focus')) prompt.current.focus();
+    }
   }
   function replace(next: PendingFile[]) {
     setFiles(next);
@@ -681,7 +692,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     !allowed && !takeover ? drive?.reason || tr('sessionControlUnavailableDescription') :
     takeover ? tr('sessionControlObservingDescription') : '');
   return <footer>
-    {why && !allowed && <div className="observe-bar"><span>{why}</span>
+    {why && !allowed && <div className="observe-bar"><span title={why}>{why}</span>
       {info?.terminalSyncHint && <button title={info.terminalSyncHint.command} onClick={() =>
         void navigator.clipboard.writeText(info.terminalSyncHint!.command).catch(e => fail(errorText(e)))}><Copy/>{tr('sessionCopySyncCommand')}</button>}
       {state.session?.joinExisting ? <button className="primary" onClick={() => conversation.open({ mode: 'resume', reason: 'join-existing',
@@ -692,8 +703,8 @@ export function Composer({ account, conversation, client, state, quoted, dictate
             mode: drive.takeoverMode === 'live' ? 'live' : 'resume', reason: 'takeover' });
         }}>{tr('sessionTakeOver')}</button> : null}
     </div>}
-    <section className="composer" onDragOver={e => e.preventDefault()}
-    onDrop={e => { e.preventDefault(); if (!busy) attach(e.dataTransfer.files); }}>
+    <section className="composer" aria-busy={busy} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+    onDrop={e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); if (!busy) attach(e.dataTransfer.files); }}>
     {conflict && <div role="alert">{t('Draft changed on another device.')}
       <button onClick={() => { setConflict(false); edit(text); }}>{t('Keep mine')}</button>
       <button onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>{t('Use remote draft')}</button></div>}
@@ -706,7 +717,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     {/^\/\S*$/.test(text) && suggestions.length > 0 && <div className="slash">{suggestions.map(command =>
       <button key={command.name} onClick={() => { edit('/' + command.name + ' '); prompt.current?.focus(); }}>/{command.name}
         {command.description && <small className="truncate">{command.description}</small>}</button>)}</div>}
-    <textarea id="prompt" ref={prompt} value={text} rows={1} placeholder={allowed ? t('Message the agent…') : tr('sessionComposerDraftHint')} aria-label={t('Message')}
+    <textarea data-prompt ref={prompt} value={text} rows={1} placeholder={allowed ? t('Message the agent…') : tr('sessionComposerDraftHint')} aria-label={t('Message')}
       onPaste={e => { if (!busy && e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
       onChange={e => { measureInput(e.timeStamp); edit(e.target.value); }} onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing &&

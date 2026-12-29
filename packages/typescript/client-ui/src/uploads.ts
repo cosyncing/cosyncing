@@ -3,6 +3,7 @@ import { PROMPT_ATTACHMENT_LIMITS } from '@cosyncing/protocol';
 
 export type PendingFile = { file: File; uploadId?: string; stagedRef?: string };
 const memory = new Map<string, PendingFile[]>();
+export function filesPending(key: string) { return memory.has(key); }
 let database: Promise<IDBDatabase> | undefined;
 function store() {
   database ??= new Promise<IDBDatabase>((resolve, reject) => {

@@ -18,7 +18,26 @@ export type RouteStatus = {
   key?: string; active?: string; fixed?: string;
 };
 export type Appearance = { theme: string; language: string; scale: number; compact: boolean };
+export type Tab = { server: string; key: string; source: string; title?: string };
+export type Drop = { pane: string; edge?: 'left' | 'right' | 'top' | 'bottom'; before?: string };
+export type WindowEvent =
+  | { kind: 'focus'; tab: Tab; row?: string; text?: string; path?: string }
+  | { kind: 'offer'; tab: Tab; ticket: string; drop?: Drop }
+  | { kind: 'remove' | 'failed'; tab: Tab };
 export interface Host {
+  windows?: {
+    id: string;
+    platform: string;
+    overlay(dark: boolean): void;
+    listen(receive: (event: WindowEvent) => void): () => void;
+    register(server: string, tabs: [string, string][]): Promise<string[]>;
+    focus(server: string, key: string, row?: string, text?: string, path?: string): Promise<boolean>;
+    move(tab: Tab, to: 'main' | 'new'): Promise<void>;
+    confirm(ticket: string, pane?: string): Promise<boolean>;
+    drag(tab: Tab, ticket: string): void;
+    end(ticket: string, outside: boolean): void;
+    drop(ticket: string, drop: Drop): void;
+  };
   routes?(id: string, edit: RouteEdit): Promise<RouteStatus>;
   importAppearance?(): Promise<Partial<Appearance> | undefined>;
   speechAvailable?(language: string): Promise<boolean>;
@@ -35,8 +54,7 @@ export interface Host {
   // Give an account to sign in to again. It keeps its drafts and layouts.
   add(profile: Profile, remember: boolean, renew?: string): Promise<Account>;
   remove(id: string): Promise<void>;
-  client(id: string): Client;
-  detach?(id: string, session: Ref): Promise<void>;
+  client(id: string, pane?: string): Client;
 }
 export const project = (s: SessionInfo) => s.projectName || s.cwd?.split(/[\\/]/).filter(Boolean).pop() || s.tool;
 export const words = (m: AgentMessage) => m.type === 'user-message' ? m.text :
@@ -139,7 +157,8 @@ export class Conversation {
     if (this.paint !== undefined) cancelAnimationFrame(this.paint);
     this.paint = undefined;
   }
-  open(options?: Attach) {
+  open(options?: Attach, client = this.client) {
+    this.client = client;
     this.attempt = 0;
     if (options) this.observe = options.mode === 'observe';
     this.connect(options);

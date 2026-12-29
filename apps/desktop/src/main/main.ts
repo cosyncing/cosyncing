@@ -1,11 +1,12 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, session, screen, shell, Tray, type IpcMainInvokeEvent, type Rectangle } from 'electron';
 import { mkdir, mkdtemp, readFile, rename, writeFile, unlink, rmdir } from 'node:fs/promises';
+import { writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { connect, originOf, type Client, type Profile, type Ref, type Stream, type Attach,
   type Operation, type Arguments, type Outgoing } from '@cosyncing/broker-client';
-import { sessionKey, type Account, type Alert } from '@cosyncing/client-core';
+import { sessionKey, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
 import { redeem } from './pairing';
 import { downloadsFor } from './downloads';
 import { Routes, type Access } from './routes';
@@ -34,24 +35,27 @@ function accountClient(access: Access, id: string) {
   });
 }
 const windows = new Set<BrowserWindow>();
-const streams = new Map<number, { key: string; id: string; target: string; socket: Stream }>();
+type Connection = { key: string; id: string; target: string; socket: Stream };
+const streams = new Map<number, Map<string, Connection>>();
 const waits = new Map<number, { key: string; cancel(): void }>();
-const detached = new Map<string, BrowserWindow>();
 const alerts = new Map<string, Notification>();
-const positions = new Map<string, Rectangle>();
+const byId = new Map<string, BrowserWindow>();
+const positions = new Map<string, Rectangle & { display: number }>();
 const boundsFile = join(home, 'positions.json');
-let positionWrite = Promise.resolve();
-function recordPosition(key: string, rect: Rectangle) {
-  positions.delete(key);
-  positions.set(key, rect);
-  if (positions.size > 50) positions.delete(positions.keys().next().value!);
-  positionWrite = positionWrite.then(async () => {
-    await writeFile(boundsFile + '.new', JSON.stringify([...positions]), { mode: 0o600 });
-    await rename(boundsFile + '.new', boundsFile);
-  }).catch(() => { console.warn('Could not save window positions.'); });
+function recordPosition(key: string, window?: BrowserWindow) {
+  if (window) {
+    const rect = window.getNormalBounds();
+    positions.set(key, { ...rect, display: screen.getDisplayMatching(rect).id });
+  } else positions.delete(key);
+  // A last window can close immediately before process exit.
+  try {
+    writeFileSync(boundsFile + '.new', JSON.stringify([...positions]), { mode: 0o600 });
+    renameSync(boundsFile + '.new', boundsFile);
+  } catch { console.warn('Could not save window positions.'); }
 }
-function fit(bounds?: Rectangle) {
-  const { workArea: area } = bounds ? screen.getDisplayMatching(bounds) : screen.getPrimaryDisplay();
+function fit(bounds?: Rectangle & { display?: number }) {
+  const { workArea: area } = screen.getAllDisplays().find(d => d.id === bounds?.display) ??
+    (bounds ? screen.getDisplayMatching(bounds) : screen.getPrimaryDisplay());
   const width = Math.min(Math.max(480, bounds?.width ?? 1320), area.width);
   const height = Math.min(Math.max(420, bounds?.height ?? 880), area.height);
   const x = Math.min(area.x + area.width - width, Math.max(area.x, bounds?.x ?? area.x + (area.width - width) / 2));
@@ -59,11 +63,20 @@ function fit(bounds?: Rectangle) {
   return { width, height, x: Math.round(x), y: Math.round(y) };
 }
 
-function disconnect(windowId: number) {
-  stopCapture(windowId);
-  const entry = streams.get(windowId);
-  streams.delete(windowId);
-  entry?.socket.close();
+const validPane = (pane: string) => typeof pane === 'string' && /^p[0-3]$/.test(pane);
+function disconnect(windowId: number, pane?: string) {
+  const entries = streams.get(windowId);
+  if (!pane) { stopCapture(windowId); streams.delete(windowId); }
+  if (!entries) return;
+  for (const [id, entry] of entries) if (!pane || pane === id) {
+    entries.delete(id);
+    entry.socket.close();
+  }
+}
+function disconnectServer(id: string) {
+  for (const [win, entries] of streams) {
+    for (const [pane, stream] of entries) if (stream.id === id) disconnect(win, pane);
+  }
 }
 function verify(event: IpcMainInvokeEvent) {
   const { sender, senderFrame } = event;
@@ -97,7 +110,7 @@ async function restore() {
   await mkdir(home, { recursive: true, mode: 0o700 });
   try {
     for (const [key, rect] of JSON.parse(await readFile(boundsFile, 'utf8'))) {
-      if (typeof key === 'string' && rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger)) {
+      if (typeof key === 'string' && (key === 'primary' || /^[a-f0-9-]{36}$/.test(key)) && rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger)) {
         positions.set(key, rect);
       }
     }
@@ -131,9 +144,7 @@ app.on('before-quit', () => { quitting = true; });
 function reveal() {
   const window = [...windows][0];
   if (!window) return void createWindow();
-  if (window.isMinimized()) window.restore();
-  window.show();
-  window.focus();
+  focusWindow(window);
 }
 function showTray() {
   if (process.platform !== 'win32' || !staying) { tray?.destroy(); tray = undefined; return; }
@@ -192,7 +203,7 @@ ipcMain.handle('add', async (event, profile: Profile, remember: boolean, renew?:
   const id = known?.id ?? (remember ? identity : 'temporary-' + identity);
   await connect(access, identity).request('roster', false);
   if (known) {
-    for (const [windowId, stream] of streams) if (stream.id === id) disconnect(windowId);
+    disconnectServer(id);
     routing.get(id)?.destroy();
   }
   if (remember && !id.startsWith('temporary-')) {
@@ -226,7 +237,7 @@ ipcMain.handle('routes', async (event, id: string, edit: RouteEdit) => {
 ipcMain.handle('forget', async (event, id: string) => {
   verify(event);
   for (const [key, alert] of alerts) if (key.startsWith(id + ':')) { alert.close(); alerts.delete(key); }
-  for (const [windowId, stream] of streams) if (stream.id === id) disconnect(windowId);
+  disconnectServer(id);
   clients.delete(id);
   routing.get(id)?.destroy();
   routing.delete(id);
@@ -253,29 +264,32 @@ ipcMain.handle('roster-cancel', (event, key: string) => {
   const wait = waits.get(verify(event));
   if (wait?.key === key) wait.cancel();
 });
-ipcMain.handle('attach', (event, id: string, key: string, ref: Ref, options: Attach) => {
+const targetKey = (id: string, key: string) => JSON.stringify([id, key]);
+const owners = new Map<string, { window: BrowserWindow; server: string; pane: string }>();
+ipcMain.handle('attach', (event, id: string, pane: string, key: string, ref: Ref, options: Attach) => {
   const win = verify(event);
-  if (!/^[a-f0-9-]{36}$/.test(key)) throw Error('Invalid attachment.');
-  const target = JSON.stringify([id, sessionKey(ref)]);
-  disconnect(win);
-  if ([...streams.values()].some(s => s.target === target)) {
-    event.sender.send('frame-' + key, { kind: 'disconnected', occupied: true,
-      reason: 'This session is open in another window. Close it there before reconnecting.' });
-    return;
-  }
+  if (!validPane(pane) || typeof key !== 'string' || !/^[a-f0-9-]{36}$/.test(key)) throw Error('Invalid attachment.');
+  const target = targetKey(id, sessionKey(ref));
+  const owner = owners.get(target);
+  if (owner?.window.webContents !== event.sender || owner.pane !== pane) throw Error('Stale tab.');
+  const entries = streams.get(win) ?? new Map<string, Connection>();
+  streams.set(win, entries);
+  disconnect(win, pane);
+  for (const [other, stream] of entries) if (stream.target === target) disconnect(win, other);
+  if (entries.size >= 4) throw Error('Too many panes.');
   const socket = client(id).attach(ref, options, frame => {
-    if (streams.get(win)?.key === key && !event.sender.isDestroyed()) event.sender.send('frame-' + key, frame);
+    if (entries.get(pane)?.key === key && !event.sender.isDestroyed()) event.sender.send('frame-' + key, frame);
   });
-  streams.set(win, { id, key, socket, target });
+  entries.set(pane, { id, key, socket, target });
 });
-ipcMain.handle('send', (event, key: string, message: Outgoing) => {
-  const stream = streams.get(verify(event));
-  if (!stream || stream.key !== key) throw Error('Stale session.');
+ipcMain.handle('send', (event, pane: string, key: string, message: Outgoing) => {
+  const stream = streams.get(verify(event))?.get(pane);
+  if (!validPane(pane) || !stream || stream.key !== key) throw Error('Stale session.');
   stream.socket.send(message);
 });
-ipcMain.handle('close', (event, key: string) => {
+ipcMain.handle('close', (event, pane: string, key: string) => {
   const id = verify(event);
-  if (streams.get(id)?.key === key) disconnect(id);
+  if (validPane(pane) && streams.get(id)?.get(pane)?.key === key) disconnect(id, pane);
 });
 
 ipcMain.handle('notify', (event, input: Alert, ticket: string) => {
@@ -347,15 +361,25 @@ ipcMain.handle('placement', (event, rect?: Rectangle) => {
   }
   return window.getNormalBounds();
 });
-function createWindow(hash = '') {
-  const placement = hash ? 'secondary' : 'primary';
+function overlay(dark: boolean) {
+  return { height: 40, color: dark ? '#101010' : '#f7f7f7', symbolColor: dark ? '#ededed' : '#222222' };
+}
+ipcMain.handle('overlay', (event, dark: boolean) => {
+  verify(event);
+  if (process.platform === 'win32') BrowserWindow.fromWebContents(event.sender)!.setTitleBarOverlay(overlay(dark === true));
+});
+function createWindow(placement = 'primary', bounds = positions.get(placement)) {
   const window = new BrowserWindow({
-    title: 'cosyncing', ...fit(positions.get(placement)),
+    title: 'cosyncing', ...fit(bounds),
+    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: overlay(nativeTheme.shouldUseDarkColors) } :
+      process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),
     minWidth: 480, minHeight: 420, backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#fcfcfc', autoHideMenuBar: true,
-    webPreferences: { preload: join(resources, 'preload.cjs'), sandbox: true,
+    webPreferences: { additionalArguments: ['--workspace-id=' + placement], preload: join(resources, 'preload.cjs'), sandbox: true,
       contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false },
   });
   windows.add(window);
+  byId.set(placement, window);
+  recordPosition(placement, window);
   const id = window.webContents.id;
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url) && url.length <= 2048) {
@@ -378,39 +402,182 @@ function createWindow(hash = '') {
     if (items.length) Menu.buildFromTemplate(items).popup({ window });
   });
   window.webContents.on('will-attach-webview', event => event.preventDefault());
-  window.webContents.on('did-start-navigation', (_event, _url, same, main) => {
-    if (main && !same) { disconnect(id); waits.get(id)?.cancel(); }
-  });
   const cancelWait = () => waits.get(id)?.cancel();
+  function release() {
+    disconnect(id);
+    cancelWait();
+    ready.delete(window);
+    for (const [key, owner] of owners) if (owner.window === window) owners.delete(key);
+    for (const [key, move] of moves) if (move.source === window || move.target === window) cancelMove(key);
+    if (drag?.source === window) drag = undefined;
+  }
+  let started = false;
+  window.webContents.on('did-start-navigation', (_event, _url, same, main) => {
+    if (!main || same) return;
+    if (started) release();
+    started = true;
+  });
+  window.webContents.on('before-input-event', (_event, input) => {
+    if (input.key === 'Escape' && drag?.source === window) drag = undefined;
+  });
   window.on('hide', cancelWait);
   window.on('minimize', cancelWait);
-  window.webContents.on('render-process-gone', () => { disconnect(id); cancelWait(); });
+  window.webContents.on('render-process-gone', release);
   window.on('blur', () => stopCapture(id));
-  window.on('moved', () => recordPosition(placement, window.getNormalBounds()));
-  window.on('resized', () => recordPosition(placement, window.getNormalBounds()));
+  const remember = () => { if (positions.has(placement)) recordPosition(placement, window); };
+  window.on('moved', remember);
+  window.on('resized', remember);
+  window.on('show', () => { if (!positions.has(placement)) recordPosition(placement, window); });
   window.on('close', event => {
-    recordPosition(placement, window.getNormalBounds());
-    if (!staying || quitting || windows.size > 1) return;
+    if (quitting) return remember();
+    if (!staying || windows.size > 1) return;
     event.preventDefault();
+    recordPosition(placement);
     // macOS leaves an empty space behind when a full-screen window hides.
     if (!window.isFullScreen()) return window.hide();
     window.once('leave-full-screen', () => window.hide());
     window.setFullScreen(false);
   });
-  window.on('closed', () => { disconnect(id); cancelWait(); windows.delete(window); });
-  void window.loadFile(index, { hash }).catch(() => { console.error('Could not load packaged workspace.'); window.close(); });
+  window.on('closed', () => {
+    release();
+    windows.delete(window);
+    byId.delete(placement);
+    if (!quitting) recordPosition(placement);
+  });
+  void window.loadFile(index).catch(() => { console.error('Could not load packaged workspace.'); window.close(); });
   return window;
 }
-ipcMain.handle('detach', (event, id: string, ref: Ref) => {
-  const source = verify(event);
-  const target = JSON.stringify([id, sessionKey(ref)]);
-  if (streams.get(source)?.target !== target) throw Error('Open the session before detaching.');
-  const existing = detached.get(target);
-  if (existing) { existing.focus(); return; }
-  const window = createWindow(encodeURIComponent(target));
-  disconnect(source);
-  detached.set(target, window);
-  window.once('closed', () => detached.delete(target));
+function senderWindow(event: IpcMainInvokeEvent) {
+  verify(event);
+  return BrowserWindow.fromWebContents(event.sender)!;
+}
+function send(window: BrowserWindow, event: WindowEvent) {
+  if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('tab-event', event);
+}
+function focusWindow(window: BrowserWindow) {
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+function validKey(key: string) {
+  if (typeof key !== 'string') return false;
+  const ref = JSON.parse(key);
+  return Array.isArray(ref) && ref.length === 2 && ref.every(s => typeof s === 'string' && s) && JSON.stringify(ref) === key;
+}
+// Register inactive tabs too. Switching servers leaves their ownership intact.
+ipcMain.handle('tabs', (event, server: string, tabs: [string, string][]) => {
+  const window = senderWindow(event);
+  if (!saved.has(server) && !temporary.has(server) || !Array.isArray(tabs) ||
+      !tabs.every(([key, pane]) => validPane(pane) && validKey(key))) throw Error('Invalid tabs.');
+  const occupied: string[] = [];
+  for (const [key, owner] of owners) if (owner.window === window && owner.server === server) owners.delete(key);
+  for (const [key, pane] of tabs) {
+    const target = targetKey(server, key);
+    if (owners.has(target)) occupied.push(key);
+    else owners.set(target, { window, server, pane });
+  }
+  for (const [pane, stream] of streams.get(event.sender.id) ?? []) {
+    const owner = owners.get(stream.target);
+    if (stream.id === server && (owner?.window !== window || owner.pane !== pane)) disconnect(event.sender.id, pane);
+  }
+  return occupied;
+});
+ipcMain.handle('focus-tab', (event, server: string, key: string, row?: string, text?: string, path?: string) => {
+  const window = senderWindow(event);
+  const owner = owners.get(targetKey(server, key));
+  if (!owner || owner.window === window) return false;
+  focusWindow(owner.window);
+  send(owner.window, { kind: 'focus', tab: { server, key, source: owner.pane }, row, text, path });
+  return true;
+});
+
+type Move = { source: BrowserWindow; target: BrowserWindow; tab: Tab; drop?: Drop; created: boolean; timer: NodeJS.Timeout };
+const moves = new Map<string, Move>();
+const ready = new Set<BrowserWindow>();
+function cancelMove(ticket: string) {
+  const move = moves.get(ticket);
+  if (!move) return;
+  clearTimeout(move.timer);
+  moves.delete(ticket);
+  send(move.source, { kind: 'failed', tab: move.tab });
+  if (move.created && !move.target.isDestroyed() && !quitting) move.target.destroy();
+}
+function offer(target: BrowserWindow) {
+  for (const [ticket, move] of moves) if (move.target === target) {
+    send(target, { kind: 'offer', ticket, tab: move.tab, drop: move.drop });
+  }
+}
+ipcMain.handle('tabs-ready', event => {
+  const window = senderWindow(event);
+  ready.add(window);
+  offer(window);
+});
+// A session from the sidebar need not be open anywhere yet.
+function movable(source: BrowserWindow, tab: Tab) {
+  const owner = owners.get(targetKey(tab.server, tab.key));
+  return !owner || owner.window === source && owner.pane === tab.source;
+}
+function moveTab(source: BrowserWindow, tab: Tab, destination?: BrowserWindow, drop?: Drop, point?: Electron.Point, main = false) {
+  if (!validPane(tab.source) || !validKey(tab.key) || !clients.has(tab.server) || !movable(source, tab) ||
+      source === destination || [...moves.values()].some(m => m.tab.key === tab.key && m.tab.server === tab.server || m.target === destination)) {
+    send(source, { kind: 'failed', tab });
+    return;
+  }
+  const bounds = point && { ...point, width: 960, height: 760, display: screen.getDisplayNearestPoint(point).id };
+  const target = destination ?? createWindow(main ? 'primary' : randomUUID(), bounds);
+  const ticket = randomUUID();
+  const timer = setTimeout(() => cancelMove(ticket), 15000);
+  moves.set(ticket, { source, target, tab, drop, timer, created: !destination });
+  if (ready.has(target)) offer(target);
+}
+ipcMain.handle('move-tab', (event, tab: Tab, to: string) => {
+  const source = senderWindow(event);
+  moveTab(source, tab, to === 'main' ? byId.get('primary') : undefined, undefined, undefined, to === 'main');
+});
+ipcMain.handle('confirm-tab', (event, ticket: string, pane?: string) => {
+  const target = senderWindow(event);
+  const move = moves.get(ticket);
+  if (!move || target !== move.target) return false;
+  const { source, tab } = move;
+  const key = targetKey(tab.server, tab.key);
+  if (!pane || !validPane(pane) || !movable(source, tab)) {
+    cancelMove(ticket);
+    return false;
+  }
+  clearTimeout(move.timer);
+  moves.delete(ticket);
+  const win = source.webContents.id;
+  if (streams.get(win)?.get(tab.source)?.target === key) disconnect(win, tab.source);
+  owners.set(key, { window: target, server: tab.server, pane });
+  send(source, { kind: 'remove', tab });
+  focusWindow(target);
+  return true;
+});
+
+let drag: { source: BrowserWindow; tab: Tab; ticket: string } | undefined;
+ipcMain.handle('drag-tab', (event, tab: Tab, ticket: string) => {
+  const source = senderWindow(event);
+  if (validKey(tab.key) && movable(source, tab) && typeof ticket === 'string' && /^[a-f0-9-]{36}$/.test(ticket)) drag = { source, tab, ticket };
+});
+ipcMain.handle('drop-tab', (event, ticket: string, drop: Drop) => {
+  const target = senderWindow(event);
+  if (!drag || drag.ticket !== ticket || !validPane(drop.pane) || !movable(drag.source, drag.tab)) return;
+  moveTab(drag.source, drag.tab, target, drop);
+  drag = undefined;
+});
+ipcMain.handle('drag-end', (event, ticket: string, outside: boolean) => {
+  const source = senderWindow(event);
+  if (!drag || drag.ticket !== ticket || drag.source !== source) return;
+  const { tab } = drag;
+  drag = undefined;
+  if (!outside || !movable(source, tab)) return;
+  const point = screen.getCursorScreenPoint();
+  for (const window of windows) {
+    if (!window.isVisible() || window.isMinimized()) continue;
+    const { x, y, width, height } = window.getBounds();
+    if (point.x >= x && point.y >= y && point.x < x + width && point.y < y + height) return;
+  }
+  moveTab(source, tab, undefined, undefined, point);
 });
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -441,7 +608,8 @@ else {
     screen.on('display-removed', () => {
       for (const window of windows) if (!window.isMaximized()) window.setBounds(fit(window.getNormalBounds()));
     });
-    createWindow();
+    if (positions.size) for (const key of positions.keys()) createWindow(key);
+    else createWindow();
     app.on('activate', reveal);
   }).catch(() => { console.error('Could not open the desktop profile.'); app.quit(); });
 }

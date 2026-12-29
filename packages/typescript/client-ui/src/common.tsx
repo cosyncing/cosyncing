@@ -1,5 +1,5 @@
 import { t } from './i18n';
-import { useState, useEffect, useRef, type ReactNode, type PointerEvent } from 'react';
+import { useState, useEffect, useRef, type ReactNode, type CSSProperties, type PointerEvent } from 'react';
 import { X, LoaderCircle } from 'lucide-react';
 import { errorText } from '@cosyncing/client-core';
 
@@ -51,16 +51,27 @@ export function Resource<T>({ query, children }: { query: () => Promise<T>; chil
   return result ? 'error' in result ? <div role="alert">{result.error} <button onClick={retry}>{t('Retry')}</button></div> :
     children(result.value, retry) : <Busy/>;
 }
-export function Splitter({ left, value, set }: { left?: boolean; value: number; set: (width: number) => void }) {
-  const clamp = (width: number) => set(Math.round(Math.min(left ? 460 : 900, Math.max(212, width))));
+export function Splitter({ left, value, set, sash }: {
+  left?: boolean; value: number; set(value: number): void;
+  sash?: { style: CSSProperties; vertical: boolean; min: number; max: number; length: number };
+}) {
+  const min = sash?.min ?? 212, max = sash?.max ?? (left ? 460 : 900);
+  const direction = left || sash ? 1 : -1;
+  const clamp = (value: number) => set(Math.round(Math.min(max, Math.max(min, value))));
   function start(e: PointerEvent<HTMLDivElement>) {
     const target = e.currentTarget;
-    const rect = target.getBoundingClientRect();
+    const origin = sash?.vertical ? e.clientY : e.clientX;
     target.setPointerCapture(e.pointerId);
-    target.onpointermove = move => clamp(value + (move.clientX - rect.x) * (left ? 1 : -1));
+    target.onpointermove = move => clamp(value + ((sash?.vertical ? move.clientY : move.clientX) - origin) * direction);
     target.onlostpointercapture = () => { target.onpointermove = null; };
   }
-  return <div role="separator" aria-label={left ? 'Session list width' : 'Panel width'} aria-orientation="vertical"
-    aria-valuenow={value} tabIndex={0} className="splitter" onPointerDown={start}
-    onKeyDown={e => { if (e.key.startsWith('Arrow')) clamp(value + (e.key === 'ArrowRight' ? 16 : -16) * (left ? 1 : -1)); }}/>;
+  return <div role="separator" aria-label={t(sash ? 'Resize panes' : left ? 'Session list width' : 'Panel width')}
+    aria-orientation={sash?.vertical ? 'horizontal' : 'vertical'} aria-valuemin={min} aria-valuemax={max}
+    aria-valuenow={value} tabIndex={0} className={sash ? 'sash' : 'splitter'} style={sash?.style} onPointerDown={start}
+    onDoubleClick={() => { if (sash) set(sash.length / 2); }} onKeyDown={e => {
+      if (sash && e.key === 'Enter') set(sash.length / 2);
+      else if (e.key.startsWith('Arrow')) clamp(value + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 16 : -16) * direction);
+      else return;
+      e.preventDefault();
+    }}/>;
 }

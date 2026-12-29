@@ -12,15 +12,19 @@ function withOwnership(client: Client, origin: string): Client {
       let stream: Stream | undefined;
       let done = false;
       let release: (() => void) | undefined;
-      void navigator.locks.request(name, { ifAvailable: true }, lock => {
+      // On a pane move, let the previous attachment release its lock first.
+      queueMicrotask(() => {
         if (done) return;
-        if (!lock) {
-          receive({ kind: 'disconnected', occupied: true, reason: 'Close this session in the other tab before reconnecting.' });
-          return;
-        }
-        stream = client.attach(ref, options, receive);
-        return new Promise<void>(resolve => { release = resolve; });
-      }).catch(() => { if (!done) receive({ kind: 'disconnected', reason: 'Cannot lock this tab.' }); });
+        void navigator.locks.request(name, { ifAvailable: true }, lock => {
+          if (done) return;
+          if (!lock) {
+            receive({ kind: 'disconnected', occupied: true, reason: 'Close this session in the other tab before reconnecting.' });
+            return;
+          }
+          stream = client.attach(ref, options, receive);
+          return new Promise<void>(resolve => { release = resolve; });
+        }).catch(() => { if (!done) receive({ kind: 'disconnected', reason: 'Cannot lock this tab.' }); });
+      });
       return {
         send(frame) {
           if (done || !stream) throw Error('Session is not connected.');

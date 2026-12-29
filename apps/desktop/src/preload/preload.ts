@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Attach, Frame, Operation, Outgoing, Profile, Ref } from '@cosyncing/broker-client';
-import type { Alert, RouteEdit } from '@cosyncing/client-core';
+import type { Alert, RouteEdit, WindowEvent, Tab, Drop } from '@cosyncing/client-core';
 
 async function invoke(channel: string, ...args: unknown[]) {
   try { return await ipcRenderer.invoke(channel, ...args); }
@@ -50,21 +50,39 @@ if (process.isMainFrame) {
       const key = crypto.randomUUID();
       return { result: invoke('roster-wait', id, key, after), cancel: () => { void invoke('roster-cancel', key); } };
     },
-    detach: (id: string, ref: Ref) => invoke('detach', id, ref),
-    attach(id: string, ref: Ref, options: Attach, receive: (frame: Frame) => void) {
+    windows: {
+      id: process.argv.find(arg => arg.startsWith('--workspace-id='))!.slice('--workspace-id='.length),
+      platform: process.platform,
+      overlay: (dark: boolean) => { void invoke('overlay', dark); },
+      listen(receive: (event: WindowEvent) => void) {
+        const listener = (_event: unknown, value: WindowEvent) => receive(value);
+        ipcRenderer.on('tab-event', listener);
+        void invoke('tabs-ready');
+        return () => { ipcRenderer.removeListener('tab-event', listener); };
+      },
+      register: (server: string, tabs: [string, string][]) => invoke('tabs', server, tabs),
+      focus: (server: string, key: string, row?: string, text?: string, path?: string) =>
+        invoke('focus-tab', server, key, row, text, path),
+      move: (tab: Tab, to: string) => invoke('move-tab', tab, to),
+      confirm: (ticket: string, pane?: string) => invoke('confirm-tab', ticket, pane),
+      drag: (tab: Tab, ticket: string) => { void invoke('drag-tab', tab, ticket); },
+      end: (ticket: string, outside: boolean) => { void invoke('drag-end', ticket, outside); },
+      drop: (ticket: string, drop: Drop) => { void invoke('drop-tab', ticket, drop); },
+    },
+    attach(id: string, pane: string, ref: Ref, options: Attach, receive: (frame: Frame) => void) {
       const key = crypto.randomUUID();
       const channel = 'frame-' + key;
       const onFrame = (_event: unknown, frame: Frame) => receive(frame);
       ipcRenderer.on(channel, onFrame);
-      void invoke('attach', id, key, ref, options).catch(() => {
+      void invoke('attach', id, pane, key, ref, options).catch(() => {
         receive({ kind: 'disconnected', reason: 'Connection unavailable.' });
       });
       return {
-        send: (frame: Outgoing) => invoke('send', key, frame).catch(() =>
+        send: (frame: Outgoing) => invoke('send', pane, key, frame).catch(() =>
           receive({ kind: 'nack', clientMessageId: frame.clientMessageId, message: 'Session is no longer active.' })),
         close() {
           ipcRenderer.removeListener(channel, onFrame);
-          void invoke('close', key);
+          void invoke('close', pane, key);
         },
       };
     },

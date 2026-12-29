@@ -159,7 +159,7 @@ const drives = /Synced|Driving/;
 // and that answer sets it. Read its state only after that.
 const forget = (page: Page) => page.locator('input[name=remember]:enabled').uncheck();
 
-async function desktop(broker: Broker, origin: string, run: (app: ElectronApplication, first: Page) => Promise<void>) {
+async function desktop(broker: Broker, origin: string | undefined, run: (app: ElectronApplication, first: Page) => Promise<void>) {
   const downloads = join(broker.paths.root, 'downloads');
   mkdirSync(downloads, { recursive: true });
   const runtime = join(REPO_ROOT, 'apps/desktop/node_modules/electron/dist', process.platform === 'win32' ?
@@ -174,10 +174,14 @@ async function desktop(broker: Broker, origin: string, run: (app: ElectronApplic
     const first = await app.firstWindow({ timeout: 12000 });
     await app.evaluate(({ app }, path) => app.setPath('downloads', path), downloads);
     first.setDefaultTimeout(12000);
-    await first.getByLabel('Server address').fill(origin);
-    await first.getByLabel('Access token').fill(broker.token!);
-    await forget(first);
-    await first.getByRole('button', { name: 'Connect', exact: true }).click();
+    if (origin) {
+      await first.getByLabel('Server address').fill(origin);
+      if (broker.token) {
+        await first.getByLabel('Access token').fill(broker.token);
+        await forget(first);
+      } else await first.locator('input[name=remember]:enabled').check();
+      await first.getByRole('button', { name: 'Connect', exact: true }).click();
+    }
     await run(app, first);
   } catch (error) {
     console.error('Desktop windows', await app.evaluate(({ BrowserWindow }) =>
@@ -355,7 +359,7 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       const request = transcript.locator('article').filter({ hasText: 'Review batch 22' });
       await request.hover();
       await request.getByTitle('Quote').click();
-      await first.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('#prompt')?.value.startsWith('> Review batch 22'));
+      await first.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-prompt]')?.value.startsWith('> Review batch 22'));
       await first.getByLabel('Message', { exact: true }).fill('');
       // The focus is still in the sidebar after choosing a session there.
       await sidebar.getByText(steps.title, { exact: true }).click();
@@ -474,6 +478,12 @@ test('All servers and the sidebar respect background and IDE settings without hi
         serve.setBusy('ses_idle', false);
         await parent.getByRole('img', { name: 'Working' }).waitFor({ state: 'hidden', timeout: 2000 });
         await child.waitFor({ state: 'hidden' });
+        await parent.getByText('Review parent').click();
+        await parent.getByRole('button', { name: 'Show 2 linked sessions' }).click();
+        await child.click({ button: 'right' });
+        await first.getByRole('menuitem', { name: 'Open to the side' }).click();
+        await first.locator('.pane.focus .toolbar').getByText('Review child').waitFor();
+        await first.locator('.pane:not(.focus) .toolbar').getByText('Review parent').waitFor();
       });
     } finally { await broker.stop(); }
   } finally { serve.releaseAll(); serve.stop(); }
@@ -716,7 +726,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       expect(readFileSync(join(downloads, '记录 (1).txt'), 'utf8')).toBe('Review the queue');
       await first.getByRole('button', { name: 'Close panel' }).click();
       const other = app.waitForEvent('window', { timeout: 12000 });
-      await palette(first, 'Open in separate window');
+      await palette(first, 'Move to new window');
       const second = await other;
       second.setDefaultTimeout(12000);
       await second.getByText('Inspect the queue', { exact: true }).waitFor();
@@ -729,10 +739,11 @@ test('recover protected connections, keep transfers live and move the editor to 
       expect(await second.locator('.panel dl .bar').filter({ hasText: 'Reconnects' }).locator('dd').innerText()).toBe('0');
       await second.getByRole('button', { name: 'Close panel' }).click();
       await second.getByLabel('Message', { exact: true }).fill('Continue on desktop');
+      await first.bringToFront();
       await first.getByRole('navigation').getByText(pi.title, { exact: true }).click();
-      await first.getByText('This session is open in another window.', { exact: false }).waitFor();
-      expect(await first.getByLabel('Message', { exact: true }).count()).toBe(0);
-      await first.getByTitle('Close session', { exact: true }).click();
+      await second.waitForFunction(() => document.hasFocus());
+      expect(await first.getByTitle('Close session', { exact: true }).count()).toBe(0);
+      expect(await second.getByLabel('Message', { exact: true }).inputValue()).toBe('Continue on desktop');
       await second.getByRole('button', { name: 'Send prompt' }).click();
       expect((await pi.commands()).filter(c => c.kind === 'prompt').map(c => c.text)).toEqual(['Continue on desktop']);
       await first.getByRole('heading', { name: 'Your day, in sync.' }).waitFor();
@@ -747,7 +758,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       await create.getByLabel('First message', { exact: false }).fill(audit);
       await create.getByRole('button', { name: 'Create session' }).click();
       await first.locator('.toolbar').getByText('Branch audit', { exact: true }).waitFor();
-      await first.waitForFunction(value => (document.getElementById('prompt') as HTMLTextAreaElement)?.value === value, audit);
+      await first.waitForFunction(value => (document.querySelector('[data-prompt]') as HTMLTextAreaElement)?.value === value, audit);
       expect(claude.launches().flatMap(promptTexts)).not.toContain(audit);
       await second.close();
       await first.bringToFront();
@@ -830,6 +841,67 @@ test('recover protected connections, keep transfers live and move the editor to 
       expect(await first.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
     });
   } finally { for (const path of relays) path.close(); await broker.stop(); }
+});
+
+test('work in two panes, carry a draft between windows and reopen the workspace', async () => {
+  // A local account without a token can be remembered even without an OS vault.
+  const broker = await startBroker({ name: 'workspace-panes' });
+  try {
+    const api = broker.client();
+    const left = await PiBridgeSession.open(api, broker.paths.root, 'index', { title: 'Review the index' });
+    const right = await PiBridgeSession.open(api, broker.paths.root, 'queries', { title: 'Compare the queries' });
+    const notes = await PiBridgeSession.open(api, broker.paths.root, 'notes', { title: 'Write the summary' });
+    await api.sessions({ refresh: true, window: '7d' });
+    const message = (page: Page) => page.getByLabel('Message', { exact: true });
+    const summary = 'Include both query plans';
+    await desktop(broker, broker.url, async (app, page) => {
+      const roster = page.getByRole('navigation');
+      await roster.getByText(left.title).click();
+      const panes = page.locator('.pane');
+      await panes.first().locator('.control').filter({ hasText: drives }).waitFor();
+      // Drop it on the right edge, as with a tab.
+      const edge = (await panes.first().boundingBox())!;
+      await roster.getByText(right.title).dragTo(panes.first(), { targetPosition: { x: edge.width - 40, y: edge.height / 2 } });
+      await panes.nth(1).locator('.control').filter({ hasText: drives }).waitFor();
+      await Promise.all([
+        left.emit({ t: 'delta', key: 'index', delta: 'Index ' }, { t: 'final', key: 'index', text: 'Index ready' }),
+        right.emit({ t: 'delta', key: 'query', delta: 'Queries ' }, { t: 'final', key: 'query', text: 'Queries ready' }),
+      ]);
+      await panes.first().getByText('Index ready').waitFor();
+      await panes.nth(1).getByText('Queries ready').waitFor();
+      for (const [i, session] of [left, right].entries()) {
+        const pane = panes.nth(i);
+        await pane.getByLabel('Message', { exact: true }).fill(session.title);
+        await pane.getByTitle('Send prompt').click();
+        expect((await session.commands()).filter(c => c.kind === 'prompt').map(c => c.text)).toEqual([session.title]);
+      }
+      await roster.getByText(notes.title).click();
+      await panes.nth(1).getByLabel('Message', { exact: true }).fill(summary);
+      const created = app.waitForEvent('window');
+      await palette(page, 'Move to new window');
+      const other = await created;
+      await other.waitForFunction(text => document.querySelector<HTMLTextAreaElement>('[data-prompt]')?.value === text, summary);
+      await panes.nth(1).locator('.toolbar').getByText(right.title).waitFor();
+      await other.locator('.composer button:enabled').and(other.getByTitle('Attach files')).waitFor();
+      await other.locator('input[type=file]').setInputFiles({ name: 'plans.txt', mimeType: 'text/plain', buffer: Buffer.from('plans') });
+      await other.getByRole('button', { name: 'plans.txt' }).waitFor();
+    });
+    await desktop(broker, undefined, async (app, first) => {
+      await eventually(() => app.windows().length === 2, { what: 'both workspace windows' });
+      const second = app.windows().find(page => page !== first)!;
+      await Promise.all([first, second].map(page => page.locator('.toolbar').first().waitFor()));
+      const [main, other] = await first.locator('.toolbar').getByText(notes.title).count() ? [second, first] : [first, second];
+      await main.locator('.toolbar').getByText(left.title).waitFor();
+      await main.locator('.toolbar').getByText(right.title).waitFor();
+      await other.getByRole('button', { name: 'plans.txt' }).waitFor();
+      expect(await message(other).inputValue()).toBe(summary);
+      const emptied = other.waitForEvent('close');
+      await palette(other, 'Move to main window');
+      await main.locator('.pane.focus').getByRole('button', { name: 'plans.txt' }).waitFor();
+      expect(await main.locator('.pane.focus').getByLabel('Message', { exact: true }).inputValue()).toBe(summary);
+      await emptied;
+    });
+  } finally { await broker.stop(); }
 });
 
 test('walk the desktop workspace from overview to settings with a draft open', async () => {
@@ -1006,6 +1078,14 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await transcript.locator('.tool-output').count()).toBe(0);
       expect(await transcript.locator('.run-summary data').textContent()).toBe('12.8k');
       await capture('conversation');
+      await rail.getByText(running.title, { exact: true }).click({ modifiers: ['ControlOrMeta'] });
+      await page.locator('.pane.focus .toolbar').getByText(running.title).waitFor();
+      await capture('split');
+      await page.locator('.pane.focus .tab').click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Split down' }).waitFor();
+      await capture('split-menu');
+      await page.getByRole('menuitem', { name: 'Close', exact: true }).click();
+      await page.locator('.toast').getByTitle('Dismiss').click();
       const steps = group.locator(':scope > summary');
       await steps.click();
       const actions = group.locator('.tool-action');
@@ -1076,7 +1156,8 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await capture(name);
         await button('Close panel').click();
       }
-      await title('Command palette').click();
+      await page.locator('.tabs').getByTitle('More actions').click();
+      await page.getByRole('menuitem', { name: 'Command palette' }).click();
       await dialog.getByText('Rename session', { exact: true }).waitFor();
       await capture('commands');
       await close();

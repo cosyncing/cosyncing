@@ -13,6 +13,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- Open up to four conversations side by side in the desktop and browser
+  previews. Drag a session or tab to the edge of a pane, or right-click it. On
+  desktop, move tabs between windows with their drafts and attachments, and
+  reopen your windows and splits when you restart.
 - In the desktop and browser previews, Overview shows hourly activity,
   usage limits, sessions, notifications and scheduled messages across your
   servers. Shared accounts appear once, and Antigravity shows two limits.

@@ -81,7 +81,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         try {
           await duplicate.goto(broker.url + '/cosy/');
           await duplicate.getByText('Close this session in the other tab before reconnecting.').waitFor({ timeout: 12000 });
-          expect(await duplicate.locator('#prompt').count()).toBe(0);
+          expect(await duplicate.locator('[data-prompt]').count()).toBe(0);
         } finally { await duplicate.close(); }
         await pi.emit({ t: 'tool-result', callId: 'update', name: 'edit', args: { path: 'notes.md' },
           result: 'ok', details: { diff: '@@ -1 +1 @@\n-old headline\n+new headline' } },
@@ -115,7 +115,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         expect(sent.text).toStartWith('Please publish a draft');
         expect(sent.text).toContain('notes.txt');
         expect(readFileSync(join(pi.cwd, '.cosyncing', 'inbox', 'notes.txt')).equals(payload)).toBe(true);
-        await page.waitForFunction(() => (document.querySelector('#prompt') as HTMLTextAreaElement)?.value === '');
+        await page.waitForFunction(() => (document.querySelector('[data-prompt]') as HTMLTextAreaElement)?.value === '');
         // The echo replaces the pending copy, and the agent's list of paths
         // shows as the file that was sent.
         await pi.emit({ t: 'user', key: sent.messageKey, clientKey: sent.clientKey, text: sent.text });
@@ -125,6 +125,18 @@ test('review a live change, chat, inspect an isolated document and return throug
         expect(await prompt.count()).toBe(1);
         expect(await prompt.locator('.bubble').innerText()).toBe('Please publish a draft');
         await editor.fill('Unsent next step');
+        await roster.getByText('Other work', { exact: true }).click({ button: 'right' });
+        expect(await page.getByRole('menuitem', { name: /new window/ }).count()).toBe(0);
+        await page.getByRole('menuitem', { name: 'Open to the side' }).click();
+        await page.locator('.pane.focus').getByText('Follow-up 134', { exact: true }).waitFor();
+        await page.keyboard.press('F6');
+        expect(await page.locator('.pane.focus').getByLabel('Message', { exact: true }).inputValue()).toBe('Unsent next step');
+        await page.setViewportSize({ width: 680, height: 900 });
+        await page.locator('.pane:not(.focus)').waitFor({ state: 'hidden' });
+        await page.setViewportSize({ width: 1400, height: 900 });
+        await page.locator('.pane:not(.focus)').getByText('Follow-up 134', { exact: true }).waitFor();
+        await page.locator('.pane:not(.focus)').getByTitle('Close session').click();
+        await page.locator('.toast').getByTitle('Dismiss').click();
         await page.keyboard.press('Control+p');
         await page.getByRole('dialog').getByText('Other work', { exact: true }).click();
         await page.locator('.toolbar').getByText('Other work', { exact: true }).waitFor();

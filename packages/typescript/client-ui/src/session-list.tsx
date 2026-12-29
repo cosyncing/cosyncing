@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useEffect, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useEffect, type DragEvent, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Bot, ChevronRight, Folder, FolderOpen, Plus } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
@@ -164,9 +164,9 @@ export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibili
   return { groups, kept };
 }
 
-export function SessionList({ groups, kept, filter, folded, fold, selected, open, create, density, scale, loading, empty, unread }: {
+export function SessionList({ groups, kept, filter, folded, fold, selected, visible, open, menu, lift, settle, create, density, scale, loading, empty, unread }: {
   groups: Map<string, RosterNode[]>; kept: Set<RosterNode>; filter: string; folded: string[]; fold(keys: string[]): void; unread: Set<string>;
-  selected?: string; open(key: string): void; create(path: string): void; density: Density; scale: number; loading: boolean; empty: string;
+  selected?: string; visible: string[]; open(key: string, beside: boolean): void; menu(key: string, x: number, y: number): void; lift(e: DragEvent, key: string): void; settle(e: DragEvent): void; create(path: string): void; density: Density; scale: number; loading: boolean; empty: string;
 }) {
   const [expanded, expand] = useState(new Set<string>());
   const [now, tick] = useState(Date.now);
@@ -228,10 +228,12 @@ export function SessionList({ groups, kept, filter, folded, fold, selected, open
     const count = children.length;
     const shown = expanded.has(key);
     const label = !count ? undefined : shown ? tr('sessionRosterHideChildren', { count }) : tr('sessionRosterShowChildren', { count });
-    return <div className={'session-line' + (depth ? ' child' : '') + (status === 'idle' ? ' idle' : '') + (selected === key ? ' selected' : '')}
+    return <div className={'session-line' + (depth ? ' child' : '') + (status === 'idle' ? ' idle' : '') + (selected === key ? ' selected' : visible.includes(key) ? ' visible' : '')}
+      onContextMenu={e => { e.preventDefault(); menu(key, e.clientX, e.clientY); }}
+      draggable onDragStart={e => lift(e, key)} onDragEnd={settle}
       style={depth ? { paddingLeft: 38 + Math.min(depth - 1, 4) * 12 } : undefined}>
       <button className="session" title={session.title} aria-current={selected === key || undefined}
-        onClick={() => open(key)}>{!depth && <AgentMark tool={session.tool}/>}<span className="truncate">{session.title || session.id}</span></button>
+        onClick={e => open(key, e.ctrlKey || e.metaKey)}>{!depth && <AgentMark tool={session.tool}/>}<span className="truncate">{session.title || session.id}</span></button>
       {!!count && <button className="kids" title={label} aria-label={label} aria-expanded={shown} onClick={() => {
         const next = new Set(expanded);
         if (shown) next.delete(key); else next.add(key);

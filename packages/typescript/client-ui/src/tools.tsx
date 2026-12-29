@@ -43,7 +43,7 @@ export function Servers({ host, renew, choose, close }: {
     <img src="./cosyncing-lockup-horizontal-reverse.svg" alt="cosyncing"/><h1>{t('Connect to a server')}</h1>{form}</main>;
   return <Dialog title={renew ? t('Sign in again') : tr('serversAddTitle')} close={close}>{form}</Dialog>;
 }
-export type Action = { label: string; hint?: string; disabled?: string; run: () => void; icon?: ReactNode };
+export type Action = { label: string; group?: boolean; hint?: string; disabled?: string; run: () => void; icon?: ReactNode };
 export function Devices({ client, origin }: { client: Client; origin: string }) {
   const [error, fail] = useState('');
   const [offer, show] = useState<{ qr: string; expiresAt: string }>();
