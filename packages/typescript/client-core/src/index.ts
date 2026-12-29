@@ -108,6 +108,7 @@ const isRecord = (m: AgentMessage) => isLiveMessage(m) || m.type === 'status' ||
   m.type === 'run-summary' && m.status === 'running';
 // The answer after it is no guide: a working session sends that after its history.
 const lastPrompt = (rows: Row[]) => rows.findLast(row => row.message.type === 'user-message')?.key;
+type Compact = LiveState['compact'];
 type Reply = { done: (value: Extract<Frame, { kind: 'ack' }>) => void; fail: (error: Error) => void };
 
 // One bounded projection per reader. Only fresh frames from this attachment
@@ -122,7 +123,6 @@ export class Conversation {
   private pageTimer?: ReturnType<typeof setTimeout>;
   private historyTimer?: ReturnType<typeof setTimeout>;
   private compactTimer?: ReturnType<typeof setTimeout>;
-  private suspendedCompact?: LiveState['compact'];
   private listeners = new Set<() => void>();
   private replies = new Map<string, Reply>();
   private value: Snapshot = { status: 'Connecting', rows: [], live: emptyLive, loaded: false, compatible: false, commands: [], reconnects: 0 };
@@ -139,7 +139,11 @@ export class Conversation {
   private failure?: string;
   private refused = false;
   private resuming = false;
-  constructor(private client: Client, readonly ref: Ref) {}
+  private remembered: Compact;
+  // `kept` can outlive this reader, so a reload does not lose a running compaction.
+  constructor(private client: Client, readonly ref: Ref, private kept: { load(): Compact; save(value: Compact): void } = {
+    load: () => this.remembered, save: value => { this.remembered = value; },
+  }) {}
   snapshot = () => this.value;
   get attachment() { return this.generation; }
   subscribe = (listener: () => void) => {
@@ -150,6 +154,7 @@ export class Conversation {
     if (patch.live && patch.live.compact !== this.value.live.compact) {
       clearTimeout(this.compactTimer);
       const { compact } = patch.live;
+      this.kept.save(compact?.prompt ? compact : undefined);
       if (compact) this.compactTimer = setTimeout(() => {
         this.publish({ live: { ...this.value.live, compact: undefined } });
       }, compact.startedAt + compactTimeout - Date.now());
@@ -163,8 +168,8 @@ export class Conversation {
   private interrupt() {
     const { live } = this.value;
     if (live.compact || live.retryDetail) {
-      if (live.compact?.id && !this.tailMissing) this.suspendedCompact = live.compact;
       this.publish({ live: endTurn(live) });
+      if (live.compact?.prompt) this.kept.save(live.compact);
     }
     this.replies.forEach(r => r.fail(Error('Delivery uncertain. Check the conversation before retrying.')));
     this.replies.clear();
@@ -377,14 +382,13 @@ export class Conversation {
         clearTimeout(this.pageTimer);
         // Only a working attachment can restore a turn. A later reset replaces it.
         const working = this.resuming && this.value.session?.info.status === 'working';
-        const compact = this.suspendedCompact;
-        this.suspendedCompact = undefined;
-        const previous = compact && lastPrompt(this.value.rows);
+        const compact = this.kept.load();
+        this.kept.save(undefined);
         const base = event.reset === false ? this.value.live : emptyLive;
         let live = event.messages.reduce((s, m) => applyLive(s, m, working ? this.ref.tool : undefined), base);
         this.project(event.messages, event.reset === false ? 'append' : 'reset', event.olderCursor, event.endCursor);
         // Some commands have no transcript echo. Keep their clock only until the last prompt changes.
-        if (working && compact && !event.gap && !this.tailMissing && previous && previous === lastPrompt(this.value.rows) &&
+        if (working && compact?.prompt && !event.gap && !this.tailMissing && compact.prompt === lastPrompt(this.value.rows) &&
             Date.now() - compact.startedAt < compactTimeout) live = { ...live, compact };
         this.resuming = false;
         this.publish({ paging: undefined, pageError: undefined, findPage: undefined,
@@ -470,7 +474,7 @@ export class Conversation {
       }
       case 'ended':
         this.close();
-        this.suspendedCompact = undefined;
+        this.kept.save(undefined);
         this.publish({ status: 'Ended', session: undefined, compatible: false, refusal: event.reason });
         break;
       case 'disconnected':
@@ -540,7 +544,8 @@ export class Conversation {
         this.send({ ...event, clientMessageId: id });
         if (event.kind === 'command') {
           if (event.name === 'compact' || event.name === '/compact')
-            this.publish({ live: { ...this.value.live, compact: { id, startedAt: Date.now() } } });
+            this.publish({ live: { ...this.value.live, compact: { id, startedAt: Date.now(),
+              prompt: this.tailMissing ? undefined : lastPrompt(this.value.rows) } } });
           if (event.name === 'stop' || event.name === 'interrupt') this.publish({ live: endTurn(this.value.live) });
         }
         if (event.kind === 'prompt') this.publish({ outbox: { id, text: String(event.text ?? '') } });

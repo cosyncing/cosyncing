@@ -66,6 +66,11 @@ export function followV2Import(backend: OpenCodeV2Backend, legacy: SessionConnec
   };
 }
 
+export function retryDetail(status: Native): string {
+  const text = typeof status.message === 'string' ? status.message : 'Retrying…';
+  return [...text.replace(/\p{Cc}/gu, ' ').trim()].slice(0, 240).join('');
+}
+
 /** Keep the broker subscription while replacing an immutable native binding after a restart. */
 export class OpenCodeV2Connection implements SessionConnection {
   readonly historyUsesToolSlots = true;
@@ -81,7 +86,12 @@ export class OpenCodeV2Connection implements SessionConnection {
     this.unsubscribe = this.current.subscribe((message) => this.emit(message));
   }
   private emit(message: AgentMessage): void { if (!this.closed) for (const handler of this.handlers) handler(message); }
-  subscribe(handler: AgentMessageHandler): Unsubscribe { this.handlers.add(handler); return () => this.handlers.delete(handler); }
+  subscribe(handler: AgentMessageHandler): Unsubscribe {
+    this.handlers.add(handler);
+    const detail = this.backend.retries.get(this.info.id);
+    if (detail) handler({ type: 'status', status: 'running', detail });
+    return () => this.handlers.delete(handler);
+  }
   updateInfo(native?: Native): void { this.current.updateInfo(native); }
   syncPending(): void { this.current.syncPending(); }
   onEvent(event: V2Event): void { this.current.onEvent(event); }
@@ -438,9 +448,7 @@ class BoundV2Connection implements SessionConnection {
       const usage = contextUsageOf(data.tokens);
       if (usage) this.emit(usage);
     } else if (event.type === 'session.status' && data.status?.type === 'retry') {
-      const text = typeof data.status.message === 'string' ? data.status.message : 'Retrying…';
-      const detail = [...text.replace(/\p{Cc}/gu, ' ').trim()].slice(0, 240).join('');
-      this.emit({ type: 'status', status: 'running', detail });
+      this.emit({ type: 'status', status: 'running', detail: retryDetail(data.status) });
     } else if (PENDING_EVENTS.has(event.type)) this.syncPending();
     else if (['session.revert.staged', 'session.revert.cleared', 'session.revert.committed'].includes(event.type)) {
       const notice = event.type === 'session.revert.staged' ? 'Reverted to an earlier message — /redo to restore'

@@ -16,7 +16,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - On desktop, review files before clearing server storage, reuse named proxies
   across addresses, and keep drafts and tabs when duplicate servers are joined.
 - The desktop and browser previews show when OpenCode is retrying and
-  how long `/compact` has been summarizing your conversation.
+  how long `/compact` has been summarizing your conversation. Both lines
+  stay when you leave the session or reload the page.
 - Open up to four conversations side by side in the desktop and browser
   previews. Drag a session or tab to the edge of a pane, or right-click it. On
   desktop, move tabs between windows with their drafts and attachments, and
