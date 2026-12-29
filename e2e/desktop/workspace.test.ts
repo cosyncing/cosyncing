@@ -1074,7 +1074,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await pools.locator('.quota>span').allTextContents()).toEqual(['Gemini', 'Claude/GPT']);
       expect(await pools.locator('.quota b').allTextContents()).toEqual(['48%', '62%']);
       const resetTime = pools.locator('time[datetime]').last();
-      expect(await resetTime.innerText()).toMatch(/^\d+ d$/);
+      expect(await resetTime.innerText()).toMatch(/^[\d,]+ d$/);
       expect(await resetTime.getAttribute('aria-label')).toMatch(/^Resets in /);
       const hours = overview.locator('.hour');
       expect(await hours.count()).toBe(24);

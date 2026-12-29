@@ -231,8 +231,9 @@ function Reset({ seconds, compact }: { seconds?: number | null; compact?: boolea
   if (compact && minutes > 0) {
     const count = minutes < 60 ? minutes : Math.round(minutes / (minutes < 1440 ? 60 : 1440));
     const unit = minutes < 60 ? 'minute' : minutes < 1440 ? 'hour' : 'day';
-    const short = new Intl.NumberFormat(document.documentElement.lang, { style: 'unit', unit, unitDisplay: 'narrow' })
-      .formatToParts(count).map(part => part.value.trim()).filter(Boolean).join(' ');
+    const name = new Intl.NumberFormat(document.documentElement.lang, { style: 'unit', unit, unitDisplay: 'narrow' })
+      .formatToParts(count).find(part => part.type === 'unit')?.value;
+    const short = count.toLocaleString(document.documentElement.lang) + ' ' + name;
     return <time dateTime={at.toISOString()} title={text} aria-label={text}>{short}</time>;
   }
   return <time dateTime={at.toISOString()} title={at.toLocaleString(document.documentElement.lang)}>{text}</time>;
