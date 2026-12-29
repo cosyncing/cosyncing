@@ -2088,6 +2088,7 @@ class SessionDetailController
           transcriptWindow = transcriptWindow.applyHistory(
             event,
             preserveMessageKey: _historyViewportAnchorKey,
+            inView: liveHistoryViewportRowKeys,
             catchUp: catchUp,
           );
           _afterHistoryFrame(
@@ -2137,6 +2138,7 @@ class SessionDetailController
           transcriptWindow = transcriptWindow.applyLiveMessage(
             message,
             protectedKey: _historyViewportAnchorKey,
+            inView: liveHistoryViewportRowKeys,
           );
         case _:
           break;
@@ -2885,10 +2887,13 @@ class SessionDetailController
     _historyViewportAnchorKey = stableMessageKey;
   }
 
-  /// The canonical rows on screen: a page taken in never releases one of them
-  /// (see [TranscriptHistoryPageRejection.noRoom]). This is local memory
-  /// policy only.
+  /// The visible rows protected by an outstanding page request.
   Set<String> historyViewportRowKeys = const {};
+
+  /// The most recent reading viewport, including changes between page
+  /// requests. Going back to the tail ends this protection for live events
+  /// without changing the snapshot a page in flight still needs.
+  Set<String> liveHistoryViewportRowKeys = const {};
 
   /// Whether the transcript shows only what was said (tool calls hidden): a
   /// page taken in then keeps no page it draws nothing of for the reader to
