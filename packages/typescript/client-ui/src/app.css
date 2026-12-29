@@ -476,7 +476,7 @@ iframe {width:100%;border:0;flex:1;background:white}
 .preferences>h2 {margin-bottom:18px}
 .settings-index {display:grid;gap:2px;position:sticky;top:0;margin-left:-10px}
 .settings-index button {padding:8px 10px;gap:11px;white-space:normal}
-.settings-panel {display:grid;gap:30px;grid-template-columns:minmax(0,1fr);max-width:1000px}
+.settings-panel {display:grid;gap:30px;grid-template-columns:minmax(0,1fr);max-width:1020px;padding-inline:10px;margin-inline:-10px}
 .settings-panel>h2 {font-size:1.2rem;letter-spacing:0;line-height:34px;margin-bottom:-14px}
 .group {display:grid;grid-template-columns:minmax(0,1fr)}
 .group h3 {color:var(--muted);font-size:.88rem;margin-bottom:2px}
