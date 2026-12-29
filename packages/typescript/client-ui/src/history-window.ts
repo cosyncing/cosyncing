@@ -13,6 +13,13 @@ export function useHistoryWindow(conversation: Conversation, disk: DiskRange | u
   const [window, set] = useState<Window>();
   const pending = useRef(new Set<number>());
   const center = useRef<number>(undefined);
+  // What the thumb passes while it is held. The page keeps its size then, so
+  // these messages lie over it instead of taking their place in it.
+  const [glance, show] = useState<{ position: number; rows: DisplayRow[] }>();
+  const wanted = useRef<number>(undefined);
+  const looking = useRef(false);
+  const holding = useRef(held);
+  holding.current = held;
   const replay = disk?.replay;
   const archive = conversation.archive;
   const load = useCallback((position: number) => {
@@ -37,7 +44,10 @@ export function useHistoryWindow(conversation: Conversation, disk: DiskRange | u
         if (!kept.includes(part)) return previous;
         return { replay: disk.replay, parts: kept.sort((a, b) => a.start - b.start) };
       });
-    }).catch(() => {}).finally(() => pending.current.delete(position));
+    }).catch(() => {}).finally(() => {
+      pending.current.delete(position);
+      if (!holding.current) show(undefined);
+    });
   }, [disk, archive, window, replay, target]);
   useEffect(() => {
     if (!disk) return;
@@ -80,16 +90,41 @@ export function useHistoryWindow(conversation: Conversation, disk: DiskRange | u
   }, [disk, tail, window, display]);
   const shown = useRef(paper);
   if (!held) shown.current = paper;
-  function near(index: number, offset: number) {
+  // One read at a time: a fast drag skips what it has already passed.
+  async function look(position?: number) {
+    wanted.current = position;
+    if (position === undefined) { show(undefined); return; }
+    if (looking.current || !archive || !disk) return;
+    looking.current = true;
+    try {
+      let last: number | undefined;
+      while (wanted.current !== undefined && wanted.current !== last) {
+        last = wanted.current;
+        const part = await archive.read(last, disk.replay);
+        if (!part) break;
+        let found = part.rows.slice(last - part.start);
+        if (found.length < 40 && end(part) < disk.stop)
+          found = found.concat((await archive.read(end(part), disk.replay))?.rows ?? []);
+        if (wanted.current !== undefined) show({ position: last, rows: display(found.slice(0, 60)).slice(0, 24) });
+      }
+    } catch { /* The page itself loads this part once the thumb is let go. */ }
+    finally { looking.current = false; }
+  }
+  function near(index: number, offset: number, last: number) {
     const item = shown.current.rows[index];
-    if (!item || !disk || held) return;
-    const pos = 'from' in item ? item.from + Math.max(0, Math.min(item.count - 1, Math.floor(offset / 96))) :
+    if (!item || !disk) return;
+    const pos = !holding.current && glance ? glance.position : 'from' in item ? item.from + Math.max(0, Math.min(item.count - 1, Math.floor(offset / 96))) :
       shown.current.positions.get(item.key) ?? disk.stop;
+    if (holding.current) {
+      void look(shown.current.rows.slice(index, last + 1).some(row => 'from' in row) ? pos : undefined);
+      return;
+    }
+    wanted.current = undefined;
     center.current = pos;
     const part = window?.parts.find(p => p.start <= pos && end(p) > pos);
     if (!part) load(pos);
     load((part?.start ?? pos) - 1);
     load(part ? end(part) : pos + 1);
   }
-  return { ...shown.current, near };
+  return { ...shown.current, near, glance };
 }

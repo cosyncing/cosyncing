@@ -1,9 +1,9 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, SquareArrowOutUpRight } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, SquareArrowOutUpRight, WrapText } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import type { DiffBodyRef } from '@cosyncing/protocol';
 import { type Row, words } from '@cosyncing/client-core';
-import { Middle, Resource, localPath } from './common';
+import { Middle, Resource, localPath, useSaved } from './common';
 import { Code, languageOf } from './code';
 import { changedFiles, ChangeCount } from './panels';
 import { formatMessage, t } from './i18n';
@@ -148,7 +148,10 @@ function DiffView({ children, initial, position, chooser }: {
   children(split: boolean): ReactNode; initial?: string; position?: Position; chooser?: ReactNode;
 }) {
   const view = useRef<HTMLDivElement>(null);
-  const [split, set] = useState(false);
+  const [wide, set] = useState(false);
+  const [wrap, fold] = useSaved('wrap-changes', true);
+  // Two columns have no room for lines at full length.
+  const split = wide && wrap;
   const current = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const el = view.current!;
@@ -173,10 +176,11 @@ function DiffView({ children, initial, position, chooser }: {
   }
   return <div className="changes">
     <div className="patch-tools">{chooser}
+      <button title={t('Wrap lines')} aria-pressed={wrap} onClick={() => fold(!wrap)}><WrapText/></button>
       <button title={t('Previous change')} onClick={() => step(-1)}><ArrowUp/></button>
       <button title={t('Next change')} onClick={() => step(1)}><ArrowDown/></button>
     </div>
-    <div className="patch" ref={view} onScroll={e => { if (position) position.patch = e.currentTarget.scrollTop; }}>
+    <div className={wrap ? 'patch wrap' : 'patch'} ref={view} onScroll={e => { if (position) position.patch = e.currentTarget.scrollTop; }}>
       {children(split)}
     </div>
   </div>;

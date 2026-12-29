@@ -161,7 +161,11 @@ export class Conversation {
     this.archive?.clear();
     this.resume = undefined;
     this.fill?.done(true);
-    this.publish({ disk: undefined, gap: this.value.gap || !!this.value.disk && this.value.disk.start < this.value.disk.stop });
+    const { disk } = this.value;
+    const lost = !!disk && disk.start < disk.stop;
+    this.publish({ disk: undefined, gap: this.value.gap || lost });
+    // What was read from disk is only on the server now. Start from there.
+    if (lost && this.socket) this.connect();
   }
   prepare() {
     if (!this.archive) return Promise.resolve();

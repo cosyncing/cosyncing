@@ -6,6 +6,7 @@ import { errorText, project, sessionKey, withHistory, rosterLineage, type Accoun
 import { formatMessage, t, tr } from './i18n';
 import { AgentMark, StatusMark, ownSessions, sessionVisible, VirtualRows, type Visibility } from './session-list';
 import { useAnswers } from './common';
+import { Group } from './fields';
 import { identities } from './saved';
 import { serverName, type Names } from './servers';
 
@@ -127,16 +128,24 @@ export function ShortcutHelp({ desktop }: { desktop: boolean }) {
       ['Select all', 'Ctrl A'], ['Invert selection', 'Ctrl I'], ['Cancel selection', 'Delete'], ['Clear search or selection', 'Esc'],
     ]],
   ] as const;
-  return <><h2>{tr('keyboardShortcutsTitle')}</h2><p>{t('Use ⌘ on macOS. Single-key navigation pauses while typing.')}</p>
-    {groups.map(([group, entries]) => <section key={group}><h3>{t(group)}</h3>
-      {entries.map(([label, keys]) => <div className="binding bar" key={label}><span>{t(label)}</span><kbd>{keys}</kbd></div>)}
-    </section>)}</>;
+  return <><p className="hint">{t('Use ⌘ on macOS. Single-key navigation pauses while typing.')}</p>
+    {groups.map(([group, entries]) => <Group key={group} title={t(group)}>
+      {entries.map(([label, keys]) => <div className="binding" key={label}><span>{t(label)}</span><kbd>{keys}</kbd></div>)}
+    </Group>)}</>;
 }
 
 export function serverShortcut(index: number) {
   return index < 9 ? (/Mac/.test(navigator.platform) ? '⌘ ⇧ ' : 'Ctrl ⇧ ') + (index + 1) : '';
 }
 
+export function countSessions(rows: SessionInfo[], visibility: Visibility) {
+  let running = 0, waiting = 0;
+  for (const n of ownSessions(rosterLineage(rows, visibility.hidden), visibility)) {
+    if (n.status === 'working') running++;
+    if (n.status === 'needs-input') waiting++;
+  }
+  return { running, waiting };
+}
 export function ServerSwitcher({ accounts, account, names, sessions, others, choose, all, add, manage, hidden, background, ide }: Visibility & {
   accounts: Account[]; account: Account; names: Names; sessions?: SessionInfo[] | null; others: Map<string, Roster | null>;
   choose(to: Account): void; all(): void; add(): void; manage(): void;
@@ -147,13 +156,7 @@ export function ServerSwitcher({ accounts, account, names, sessions, others, cho
   const counts = useMemo(() => accounts.map(a => {
     const other = others.get(a.id);
     const rows = a.id === account.id ? sessions : other && other.sessions;
-    if (!rows) return rows;
-    let running = 0, waiting = 0;
-    for (const n of ownSessions(rosterLineage(rows, hidden), { hidden, background, ide })) {
-      if (n.status === 'working') running++;
-      if (n.status === 'needs-input') waiting++;
-    }
-    return { running, waiting };
+    return rows && countSessions(rows, { hidden, background, ide });
   }), [accounts, account, sessions, others, hidden, background, ide]);
   const waiting = counts.some((c, i) => accounts[i]?.id !== account.id && c?.waiting);
   function close() {

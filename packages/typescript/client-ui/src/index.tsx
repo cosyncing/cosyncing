@@ -2,14 +2,15 @@ import { language, t, tr } from './i18n';
 import { StatusPanel } from './status-panel';
 import { Component, useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore, type DragEvent, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Bell, CalendarClock, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal,
+import { ArrowLeft, Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, Pin as PinIcon, PinOff, MessageSquare, Monitor, MoreHorizontal,
   PanelLeft, PanelsTopLeft, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
-import type { Attach, Roster } from '@cosyncing/broker-client';
+import type { Pin, Attach, Roster } from '@cosyncing/broker-client';
 import { type Account, type ContentResult, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
 import { useHistory } from './history';
 import { identities, saveLater } from './saved';
 import { windowOf } from './usage';
+import { elapsed } from './counts';
 import { Dialog, Busy, Server, forgetAnswers, Splitter, localPath, load, save, useSaved, forgetSettings } from './common';
 import { Files, type FileLocation } from './files';
 import { Changes } from './diff';
@@ -20,24 +21,25 @@ import { forgetFiles, restoreFiles, filesPending } from './uploads';
 import { Transfers, useTransfers } from './transfers';
 import { Playback, stopReading } from './voice';
 import { Updates } from './updates';
-import { Addresses } from './routes';
 import { AlertFeed, quotaSelection, useAlerts, useDisplay } from './preferences';
 import { moveServers, serverName, useNames } from './servers';
-import { AllServers, ShortcutHelp, ServerSwitcher, serverShortcut } from './navigation';
+import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './navigation';
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
 import { Preferences, type Category } from './settings';
-import { AgentMark, SessionList, groupRoster, noFilters, RosterFilters, StatusMark, unreadCompletions } from './session-list';
+import { AgentMark, SessionList, groupRoster, StatusMark, unreadCompletions } from './session-list';
+import { Applied, Filters, filtering, noFilters, reachesBack } from './filters';
+import { moveTo, pinKey, projectPin, sessionPin, shift, usePins, without } from './pins';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Notice, type Action } from './tools';
 import { arrange, leaves, patch, place, showFile, readLayout, remove, replace, splitReason, type Layout, type Leaf, type Edge, type Side, type SavedLayout } from './layout';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Transfers' | 'Updates' |
-  'Keyboard shortcuts' | 'All servers';
+  'All servers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
-type Menu = { key: string; pane: string; x: number; y: number; roster?: boolean };
+type Menu = { key: string; pane: string; x: number; y: number; roster?: boolean; folder?: string };
 type Request = { key: string; jump?: { key: string; text?: string; position?: number }; options?: Attach };
 type Destination = { account: Account; key: string; row?: string; position?: number; text?: string; path?: string; title?: string };
-type Target = Destination | { account: Account; page: Page; category?: Category };
+type Target = Destination | { account: Account; page: Page; category?: Category; server?: string };
 function deviceId(id: string) {
   const key = id + ':client';
   const existing = load<string>(key, '');
@@ -250,10 +252,12 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const [events, setEvents] = useState<AttentionEventView[]>([]);
   const [alerts, changeAlerts] = useAlerts();
   const [owner, own] = useState(false);
-  const [routing, manage] = useState<Account>();
+  const [keepsPins, supportPins] = useState<boolean>();
   const [clearing, clear] = useState<Notice[]>([]);
   const [all, setAll] = useSaved('allServers', false);
   const [revision, rescan] = useState(0);
+  // Every refresh also asks whether another device changed the pins.
+  const [pinned, askPins] = useState(0);
   const feeds = useRef(new Map<string, AlertFeed>());
   const clickEvent = useRef<(e: AttentionEventView, from: Account) => void>(() => {});
   const [latency, setLatency] = useState(0);
@@ -268,11 +272,13 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     modal('New');
   }
   const [page, visit] = useState<Page>();
-  const [category, selectCategory] = useState<Category>('Display');
+  const [category, selectCategory] = useState<Category>('General');
+  // The server whose own page is open in Settings.
+  const [inspected, inspect] = useState<string>();
   const [filter, search] = useState('');
   const [refining, refine] = useState(false);
   const [criteria, apply] = useState(noFilters);
-  const filtered = !!(criteria.status || criteria.agent || criteria.today);
+  const filtered = filtering(criteria);
   const [showHidden, hidden] = useSaved(id + ':hidden', false);
   const [folded, fold] = useState<string[]>([]);
   const [undo, backup] = useState<Layout>();
@@ -282,19 +288,24 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const home = page === 'Overview' || !page && !active && panes.length === 1;
   const multi = accounts.length > 1;
   const aggregate = all && multi;
-  useReports(host, accounts, reports, home || authorized && page === 'Settings' && category === 'Agents', revision);
+  useReports(host, accounts, reports, home || authorized && page === 'Settings' && category === 'Usage', revision);
   const previousRoute = useRef('');
   const restoringRoute = useRef(false);
   const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
   const [recent, remember] = useState<{ path: string; key: string }[]>([]);
   const searchBox = useRef<HTMLInputElement>(null);
-  const expanded = older || !!filter.trim() || (searching && (pop === 'Switch session' || pop === 'Commands'));
+  const expanded = older || !!filter.trim() || reachesBack(criteria) || (searching && (pop === 'Switch session' || pop === 'Commands'));
   const byKey = useMemo(() => new Map(sessions.map(s => [sessionKey(s), s])), [sessions]);
   // Retain names for open tabs and back/forward navigation after search
   // closes. Fresh seven-day rows always take precedence over a past scan.
   const allByKey = useMemo(() => new Map(full?.sessions.map(s => [sessionKey(s), s])), [full]);
   const activeSession = byKey.get(active) ?? allByKey.get(active);
-  const listed = useMemo(() => withHistory(sessions, expanded ? full?.sessions : undefined), [sessions, expanded, full]);
+  const { pins, change: pin } = usePins(client, id, keepsPins, pinned, problem => fail(t(problem)));
+  const pinnedKeys = useMemo(() => new Set(pins.map(pinKey)), [pins]);
+  // A pinned session can be older than the list. Look it up once.
+  const lost = authorized && !loading && pins.some(p => p.kind === 'session' && !byKey.has(pinKey(p)));
+  const listed = useMemo(() => withHistory(sessions, expanded ? full?.sessions : full?.sessions.filter(s => pinnedKeys.has(sessionKey(s)))),
+    [sessions, expanded, full, pinnedKeys]);
   const [pool] = useState(() => new Map<string, Conversation>());
   function reader(key: string) {
     let found = pool.get(key);
@@ -315,7 +326,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   }
   // Commands sample the focused reader. Only its pane subscribes to frames.
   const conversation = reader(active);
-  useHistory(host, account, pool, panes, sessions, authorized && reachable !== false);
+  useHistory(host, account, pool, panes, pinnedKeys, sessions, authorized && reachable !== false);
   const state = conversation.snapshot();
   const session = state.session?.info ?? activeSession;
   const actionsAllowed = state.historyMs !== undefined && state.compatible && state.session?.authority?.canMutate;
@@ -331,7 +342,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const set = (patch: Partial<Layout>) => update(l => ({ ...l, ...patch }));
   useEffect(() => {
     if (!authorized) return;
-    const route = { id, active, page, category: page === 'Settings' ? category : undefined, side, file };
+    const route = { id, active, page, ...(page === 'Settings' && { category, server: inspected }), side, file };
     const key = JSON.stringify(route);
     if (previousRoute.current !== key) {
       if (!previousRoute.current || restoringRoute.current) history.replaceState(route, '');
@@ -348,11 +359,11 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       else visit(state.page ?? 'Overview');
       modal(undefined);
       if (state.page) visit(state.page);
-      if (state.category) selectCategory(state.category);
+      if (state.category) { selectCategory(state.category); inspect(state.server); }
     }
     window.addEventListener('popstate', popstate);
     return () => window.removeEventListener('popstate', popstate);
-  }, [authorized, active, page, category, side, file, byKey, allByKey, panes]);
+  }, [authorized, active, page, category, inspected, side, file, byKey, allByKey, panes]);
   function listFailure(error: unknown) {
     const message = errorText(error);
     if (message.includes('rejected the credential')) {
@@ -392,12 +403,14 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       else setFullError(errorText(e));
     } finally { if (generation === fullRequest.current) setLoadingFull(false); }
   }
+  const wanted = expanded || lost && !full;
   useEffect(() => {
-    if (authorized && expanded) void loadFull();
+    if (authorized && wanted) void loadFull();
     return () => { fullRequest.current++; };
-  }, [authorized, expanded]);
+  }, [authorized, wanted]);
   async function refresh(force = false, periodic = false) {
     if (force) rescan(n => n + 1);
+    askPins(n => n + 1);
     if (force && authorized && expanded && !loadingFull) void loadFull(true);
     if (inFlight.current) return;
     const request = inFlight.current = Symbol();
@@ -503,7 +516,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   }, [partial]);
   useEffect(() => {
     if (destination?.account.id === id) {
-      if ('page' in destination) navigate(destination.page, destination.category);
+      if ('page' in destination) navigate(destination.page, destination.category, destination.server);
       else go(destination);
     }
     void refresh();
@@ -542,6 +555,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     if (!authorized) return;
     void client.request('health', null).then(health => {
       own(health.principal?.kind !== 'peer');
+      supportPins(health.features?.pins === true);
       if (typeof health.machine === 'string') learn(id, health.machine);
     }, () => {});
   }, [authorized]);
@@ -597,8 +611,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     backup(layout);
     update(remove(layout, keys, emptyPane));
   }
-  function navigate(where: Page, section: Category = 'Display') {
-    if (where === 'Settings') selectCategory(section);
+  function navigate(where: Page, section: Category = 'General', server?: string) {
+    if (where === 'Settings') { selectCategory(section); inspect(server); }
     modal(undefined); toggle(false); visit(where);
   }
   function panel(name: Side) {
@@ -707,9 +721,10 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       return;
     }
     const page = action.kind === 'open-attention-inbox' ? 'Notifications' : 'Settings';
-    const category = action.kind === 'open-usage-report' ? 'Usage' : action.kind === 'open-broker-health' ? 'Servers' : 'Agents';
-    if (from.id === id) navigate(page, category);
-    else choose(from, { account: from, page, category });
+    const category = action.kind === 'open-broker-health' ? 'Servers' : 'Usage';
+    const server = category === 'Servers' ? from.id : undefined;
+    if (from.id === id) navigate(page, category, server);
+    else choose(from, { account: from, page, category, server });
   }
   function markEvent({ account: from, event }: Notice, dismiss: boolean) {
     void host.client(from.id).request('event', { clientId: deviceId(from.id), id: event.id, revision: event.revision, dismiss })
@@ -856,9 +871,9 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const lineage = useMemo(() => listed === sessions ? recentLineage : rosterLineage(listed, showHidden),
     [listed, sessions, recentLineage, showHidden]);
   const finished = useMemo(() => unreadCompletions(events), [events]);
-  const { groups, kept } = useMemo(() => groupRoster(lineage, { hidden: showHidden, background, ide }, filter, criteria),
-    [filter, showHidden, lineage, background, ide, criteria]);
-  const sessionActions: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...groups.values()].flatMap(group =>
+  const { groups, kept, pinned: places } = useMemo(() => groupRoster(lineage, { hidden: showHidden, background, ide }, filter, criteria, pins),
+    [filter, showHidden, lineage, background, ide, criteria, pins]);
+  const sessionActions: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...places.values(), ...groups.values()].flatMap(group =>
     group.filter(node => kept.has(node)).map(({ session: s, key, status }) => ({
       label: s.title || s.id, hint: project(s) + ' · ' + s.tool,
       icon: <><MessageSquare/><StatusMark status={status} unread={finished.has(key)}/></>, run: () => open(key),
@@ -867,7 +882,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     if (to.id !== id) choose(to);
   }
   const quick: Action[] = pop !== 'Commands' && pop !== 'Switch session' ? [] : [...sessionActions,
-    ...[...groups].map(([path, group]) => ({ label: project(group[0]!.session), hint: path, icon: <Folder/>, run: () => {
+    ...[...pins.flatMap(p => p.kind === 'project' ? [p.path] : []), ...groups.keys()].map(path => ({ label: path.split(/[\\/]/).filter(Boolean).pop() ?? path, hint: path, icon: <Folder/>, run: () => {
       search(path); fold([]); toggle(true); set({ collapsed: false });
     } })),
     ...recent.map(f => ({ label: f.path, hint: t('Recent file'), icon: <FilesIcon/>, run: () => { go({ account, key: f.key, path: f.path }); } })),
@@ -884,11 +899,13 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       hint: edge === 'right' ? 'Ctrl \\' : 'Ctrl Shift \\', disabled: disabled(focused, edge), run: () => split(focused, edge) })),
     { label: 'Save layout', run: () => modal('Save layout') },
     ...layouts.map(l => ({ label: t('Restore') + ' ' + l.name, icon: <LayoutPanelLeft/>, run: () => restoreLayout(l) })),
-    ...(['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Settings', 'Updates', 'Keyboard shortcuts'] as Page[])
+    ...(['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Settings', 'Updates'] as Page[])
       .map(p => ({ label: p, run: () => navigate(p) })),
     { label: 'Usage', run: () => navigate('Settings', 'Usage') },
+    { label: 'Keyboard shortcuts', hint: 'F1', run: () => navigate('Settings', 'Shortcuts') },
     ...(ready ? [
       { label: 'Find in session', hint: 'Ctrl F', run: () => { visit(undefined); modal('Find'); } },
+      { label: pinnedKeys.has(active) ? 'Unpin' : 'Pin', hint: session.title, icon: undefined, run: () => pin(pinnedKeys.has(active) ? without(active) : moveTo(sessionPin(active))) },
       { label: 'Focus composer', hint: 'Ctrl K', run: () => { visit(undefined); requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus [data-prompt]')?.focus()); } },
       { label: 'Hand back to terminal', disabled: actionsAllowed && session.control?.drive.state === 'driving' &&
         session.control.drive.handoffAvailable !== false ? undefined : 'Requires an active, supported Drive session',
@@ -933,7 +950,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         visit(undefined);
         requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus')?.focus());
       }
-      else if (k === 'f1') navigate('Keyboard shortcuts');
+      else if (k === 'f1') navigate('Settings', 'Shortcuts');
       else if (mod && (k === '=' || k === '+' || k === '-' || k === '0') && host.desktop) {
         change({ scale: k === '0' ? 15 : Math.max(13, Math.min(22, scale + (k === '-' ? -1 : 1))) });
       }
@@ -977,16 +994,21 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('wheel', zoom); };
   });
   const emptyList = !authorized ? '' : filter || filtered ? t('No matching sessions') : t('No sessions in the last seven days.');
-  const roster = useMemo(() => <SessionList groups={groups} kept={kept} unread={finished} folded={folded} fold={fold} filter={filtered ? JSON.stringify([filter, criteria]) : filter}
+  const preview = !authorized && !error.includes('rejected the credential') && !!rosters.get(id);
+  const heading = <div className="section-label"><small>{t('Projects')}</small>{preview && <small role="status">{t(reachable === false ? 'Offline' : 'Updating')}</small>}
+    {!criteria.since && <button className="range" aria-pressed={older} onClick={() => showOlder(!older)}>
+      {older && loadingFull ? t('Loading…') : older ? t('All sessions') : t('Last 7 days')}</button>}</div>;
+  const roster = useMemo(() => <SessionList groups={groups} kept={kept} pinned={places} pins={pins} pin={authorized ? pin : undefined} heading={heading}
+    settled={!!full && full.complete !== false} unread={finished} folded={folded} fold={fold} filter={filtered ? JSON.stringify([filter, criteria]) : filter}
     selected={page ? undefined : active} visible={page ? [] : panes.filter(p => boxes.has(p.id)).map(p => p.active)}
     open={(key, beside) => {
       const edge = beside && (['right', 'bottom'] as const).find(edge => !disabled(focused, edge));
       if (edge) split(focused, edge, key);
       else open(key);
     }} lift={(e, key) => lift(e, panes.find(p => p.tabs.includes(key)) ?? focused, key)} settle={settle}
-    menu={(key, x, y) => context({ key, x, y, pane: panes.find(p => p.tabs.includes(key))?.id ?? focused.id, roster: true })} create={authorized ? launch : undefined} density={density} scale={scale} empty={emptyList}
+    menu={(on, x, y) => context({ ...on, x, y, pane: panes.find(p => p.tabs.includes(on.key))?.id ?? focused.id, roster: true })} create={authorized ? launch : undefined} density={density} scale={scale} empty={emptyList}
     loading={loading || expanded && loadingFull}/>,
-    [groups, kept, finished, folded, page, layout, size, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
+    [groups, kept, places, pins, keepsPins, authorized, full, older, preview, reachable, finished, folded, page, layout, size, filter, density, scale, criteria, expanded, loadingFull, loading, emptyList, locale]);
   const sidebar = narrow ? drawer : !layout.collapsed;
   const targets = aggregate ? accounts : [account];
   const scope = multi && <div className="segments scope">{[false, true].map(value =>
@@ -1007,7 +1029,6 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const clearHistory = () => { clearedSearch.current = Date.now(); cache.current.clear(); remember([]); modal(undefined); };
   const style = { '--sidebar': layout.sidebar + 'px' } as CSSProperties;
   const name = serverName(account, names);
-  const preview = !authorized && !error.includes('rejected the credential') && !!rosters.get(id);
   const readable = authorized || preview;
   const rejected = error.includes('rejected the credential');
   const refused = loading ? <Busy/> : <div className="empty problem" role="alert"><strong>{name}</strong><p>{error}</p><div className="bar">
@@ -1018,7 +1039,18 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const menuPane = panes.find(p => p.id === menu?.pane);
   const menuSession = menu && (byKey.get(menu.key) ?? allByKey.get(menu.key));
   const actions: Action[] = [];
-  if (menu && menuPane) {
+  function pinActions(key: string, item: Pin) {
+    const at = pins.findIndex(p => pinKey(p) === key);
+    actions.push({ label: at < 0 ? 'Pin' : 'Unpin', icon: at < 0 ? <PinIcon/> : <PinOff/>, group: true, run: () => pin(at < 0 ? moveTo(item) : without(key)) });
+    if (at > 0) actions.push({ label: 'Move up', run: () => pin(shift(key, -1)) });
+    if (at >= 0 && at < pins.length - 1) actions.push({ label: 'Move down', run: () => pin(shift(key, 1)) });
+  }
+  if (menu?.folder) {
+    const path = menu.folder;
+    actions.push({ label: 'New session', icon: <SquarePen/>, disabled: authorized ? undefined : 'Updating', run: () => launch(path) });
+    if (authorized) pinActions('folder:' + path, projectPin(path));
+    actions.push({ label: 'Copy path', group: true, run: () => void navigator.clipboard.writeText(path).catch(e => fail(errorText(e))) });
+  } else if (menu && menuPane) {
     const { key, roster } = menu;
     const opened = menuPane.tabs.includes(key);
     if (roster) actions.push({ label: 'Open', run: () => open(key) });
@@ -1039,6 +1071,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       actions.push({ label: opened ? 'Move to new window' : 'Open in new window', icon: <PanelsTopLeft/>, hint: roster ? undefined : 'Ctrl ⇧ N', run: () => move(menuPane, key, 'new') });
       if (detached) actions.push({ label: 'Move to main window', run: () => move(menuPane, key, 'main') });
     }
+    if (key && authorized) pinActions(key, sessionPin(key));
     if (key && authorized) {
       actions.push({ label: 'Rename', group: true, run: () => { renameTab(key); modal('Rename'); } },
         { label: menuSession?.appHidden ? 'Unhide session' : 'Hide session', run: () => {
@@ -1064,14 +1097,11 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         <Bell/><span>{t('Notifications')}</span>{!!unread && <small>{unread}</small>}</button>
       <div className="search"><Search/><input placeholder={tr('sessionRosterSearchHint')} aria-label={t('Filter sessions')} ref={searchBox}
         value={filter} onChange={e => search(e.target.value)}/>{filter && <button aria-label={t('Reset')} onClick={() => search('')}><X/></button>}
-        <button title={t('Filters')} aria-expanded={refining} className={filtered ? 'applied' : ''}
+        <button title={t('Filters')} aria-expanded={refining} aria-controls="roster-filters" className={filtered ? 'applied' : ''}
           onClick={() => refine(!refining)}><SlidersHorizontal/></button>
+        {refining && <Filters sessions={listed} value={criteria} change={apply} close={() => refine(false)}/>}
       </div>
-      {refining && <RosterFilters sessions={listed} value={criteria} change={apply}/>}
-      {filtered && !refining && <button className="applied" onClick={() => apply(noFilters)}><X/>{t('Clear filters')}</button>}
-      <div className="section-label"><small>{t('Projects')}</small>{preview && <small role="status">{t(reachable === false ? 'Offline' : 'Updating')}</small>}
-        <button className="range" aria-pressed={older} onClick={() => showOlder(!older)}>
-          {older && loadingFull ? t('Loading…') : older ? t('All sessions') : t('Last 7 days')}</button></div>
+      {filtered && <Applied value={criteria} change={apply}/>}
       {roster}
       {!complete && !expanded && <small className="hint" role="status" title={tr('sessionsIncompleteRosterBody')}>{tr('sessionsIncompleteRosterTitle')}</small>}
       {expanded && (fullError || full?.complete === false) && <small className="hint">{fullError || t('Incomplete list')}
@@ -1108,16 +1138,16 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       {undo && <div className="toast">{t('Tab closed')}<button onClick={() => { update(undo); backup(undefined); }}>{t('Undo')}</button>
         <button title={t('Dismiss')} onClick={() => backup(undefined)}><X/></button></div>}
       <Guard key={currentPage}>{currentPage ? <div className="page" key={currentPage}>
-        {back && <button className="back" onClick={() => page === 'All servers' ? navigate('Overview') : navigate('Settings', 'General')}>
+        {back && <button className="back" onClick={() => page === 'All servers' ? navigate('Overview') : page === 'Updates' ? navigate('Settings', 'Servers') : navigate('Settings', 'General')}>
           <ArrowLeft/>{t(page === 'All servers' ? 'Overview' : 'Settings')}</button>}
-        {page === 'Settings' ? <Preferences quota={reports.get(id)?.quota} category={category} select={selectCategory} navigate={navigate} host={host} account={account}
-          accounts={accounts} client={authorized ? client : undefined} owner={owner} display={display} change={change} locale={locale} relocate={setLocale}
+        {page === 'Settings' ? <Preferences quota={of => reports.get(of)?.quota} category={category} server={inspected} select={(to, server) => navigate('Settings', to, server)}
+          navigate={navigate} host={host} account={account} running={new Map(accounts.map(a =>
+            [a.id, countSessions((a.id === id ? sessions : others.get(a.id)?.sessions) ?? [], { hidden: showHidden, background, ide }).running]))} accounts={accounts} client={authorized ? client : undefined} display={display} change={change} locale={locale} relocate={setLocale}
           hidden={showHidden} showHidden={hidden} overrides={Object.keys(filters).length} resetOverrides={() => setFilters({})}
           alerts={alerts} changeAlerts={changeAlerts} names={names} rename={rename} choose={to => { if (to.id !== id) choose(to); }}
-          add={() => servers()} routes={host.routes && manage} forget={forget}
+          add={() => servers()} forget={forget}
           layouts={layouts} saveLayout={() => modal('Save layout')} restore={name => { const found = layouts.find(l => l.name === name); if (found) restoreLayout(found); }}
           drop={name => setLayouts(layouts.filter(l => l.name !== name))} clearHistory={clearHistory} historyEmpty={!cache.current.size && !recent.length}/> :
-        page === 'Keyboard shortcuts' ? <ShortcutHelp desktop={host.desktop}/> :
         page === 'Transfers' ? <Transfers manager={transfers}/> :
         page === 'Updates' ? <Updates accounts={accounts} host={host} names={names}/> :
         page === 'All servers' ? <section className="overview"><header className="page-title"><h2>{t(page)}</h2></header>
@@ -1140,11 +1170,10 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
           scope={scope} host={host} accounts={accounts} revision={revision} notices={notices} loading={loadingNotices}
           hidden={showHidden} background={background} ide={ide} open={go} read={n => markEvent(n, false)}
           inbox={() => navigate('Notifications')} scheduled={() => navigate('Scheduled sends')}
-          usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Agents')}/>}
+          usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Usage')}/>}
       </div> : !readable ? refused : null}</Guard>
     </main>
-    {menu && menuPane && <TabMenu menu={menu} actions={actions} close={() => context(undefined)}/>}
-    {routing && host.routes && <Addresses proxies={host.proxies} account={routing} edit={host.routes} back={() => manage(undefined)} close={() => manage(undefined)}/>}
+    {menu && (menuPane || menu.folder) && <TabMenu menu={menu} actions={actions} close={() => context(undefined)}/>}
     {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={t(pop)}
       changed={query => setSearching(!!query.trim())} pending={searching && loadingFull}
       actions={pop === 'Commands' ? commands : quick} close={() => { setSearching(false); modal(undefined); }}/>}
@@ -1171,7 +1200,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   </>;
 }
 
-function TabMenu({ menu, actions, close }: { menu: Menu; actions: Action[]; close(): void }) {
+function TabMenu({ menu, actions, close }: { menu: { x: number; y: number }; actions: Action[]; close(): void }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current!;
@@ -1194,10 +1223,21 @@ function TabMenu({ menu, actions, close }: { menu: Menu; actions: Action[]; clos
     else return;
     e.preventDefault();
     e.stopPropagation();
-  }}>{actions.map((action, i) => <button key={action.label} className={i && action.group ? 'group' : undefined} role="menuitem" aria-label={t(action.label)} disabled={!!action.disabled}
+  }}>{actions.map((action, i) => <button key={i} className={i && action.group ? 'divided' : undefined} role="menuitem" aria-label={t(action.label)} disabled={!!action.disabled}
     title={action.disabled && t(action.disabled)} onClick={() => { close(); action.run(); }}>
     {action.icon}<span>{t(action.label)}</span>{action.disabled ? <small>{t(action.disabled)}</small> : action.hint && <kbd>{action.hint}</kbd>}
   </button>)}</div>;
+}
+
+// Whole minutes only: a clock that ticks beside the text pulls the eye.
+function Since({ start }: { start?: number }) {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+  const minutes = start ? Math.floor((now - start) / 60000) : 0;
+  return minutes > 0 ? <span title={new Date(start!).toLocaleTimeString(document.documentElement.lang)}>{elapsed(minutes * 60000)}</span> : null;
 }
 
 const tabType = 'application/x-session-tab';
@@ -1222,7 +1262,12 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
 }) {
   const { id } = account;
   const { active, tabs, side } = pane;
-  const panelWidth = Math.max(300, pane.width);
+  // Beside the conversation while both fit, below it in a narrow pane. The
+  // toolbar and the message box stay in reach either way.
+  const beside = !box || box.width >= 641;
+  const panelWidth = Math.max(300, Math.min(pane.width, (box?.width ?? 1200) - 341));
+  const panelMost = Math.max(160, Math.round(((box?.height ?? 900) - 40) * .6));
+  const panelHeight = Math.max(160, Math.min(pane.height ?? 340, panelMost));
   const client = useMemo(() => host.client(id, pane.id), [host, id, pane.id]);
   const activeSession = byKey.get(active) ?? allByKey.get(active);
   const [review, reviewFile] = useState<string>();
@@ -1233,9 +1278,20 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   const [jump, locate] = useState<Request['jump']>();
   const [zone, highlight] = useState<Edge | 'strip'>();
   const strip = useRef<HTMLDivElement>(null);
+  const [room, measure] = useState(0);
+  const [listed, listTabs] = useState<{ x: number; y: number }>();
   useLayoutEffect(() => {
-    strip.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [active, box?.width, page]);
+    const el = strip.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => measure(el.clientWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [!box]);
+  // Tabs narrow to their icon. Past that a list holds the rest: a tab is
+  // never cut at the edge.
+  const fit = room ? Math.max(1, 1 + Math.floor((room - 152) / 42)) : tabs.length;
+  const first = Math.max(0, Math.min(tabs.length - fit, tabs.indexOf(active) - fit + 1));
+  const shownTabs = tabs.slice(first, first + fit);
   useLayoutEffect(() => { expand(false); anchor(undefined); locate(undefined); reviewFile(undefined); }, [active]);
   useLayoutEffect(() => { if (side !== 'Files' || page) { expand(false); anchor(undefined); } }, [side, page]);
   useLayoutEffect(() => { if (request?.jump) locate(request.jump); }, [request]);
@@ -1340,7 +1396,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   }
   return <div className={'pane' + (focused ? ' focus' : '') + (!box.y ? ' top' : '') + (right ? ' right' : '') + (!box.x && !sidebar ? ' left' : '')}
     data-pane={pane.id} tabIndex={-1} role="group" aria-label={titles[active] || t('Session')} onFocusCapture={focus} onPointerDownCapture={focus}
-    style={{ left: box.x, top: box.y, width: box.width, height: box.height, '--panel': panelWidth + 'px' } as CSSProperties}
+    style={{ left: box.x, top: box.y, width: box.width, height: box.height, '--panel': (beside ? panelWidth : panelHeight) + 'px' } as CSSProperties}
     onDragOver={e => {
       const areaName = area(e);
       highlight(areaName);
@@ -1358,7 +1414,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
       } catch { /* Ignore drops from other applications. */ }
     }}>
     <header className="tabs" inert={expanded}>{!sidebar && !box.x && !box.y && <button title={t('Toggle sidebar')} onClick={toggle}><PanelLeft/></button>}
-      <div className="strip" ref={strip}>{tabs.map(key => <div key={key} data-key={key} draggable
+      <div className="strip" ref={strip}>{shownTabs.map(key => <div key={key} data-key={key} draggable
         onContextMenu={e => { e.preventDefault(); context({ key, pane: pane.id, x: e.clientX, y: e.clientY }); }}
         onDragStart={e => lift(e, pane, key)} onDragEnd={e => { highlight(undefined); settle(e); }} className={'tab' + (!page && key === active ? ' selected' : '') + (selected.includes(key) ? ' marked' : '')}
         onAuxClick={e => { if (e.button === 1) close([key]); }}>
@@ -1371,24 +1427,31 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
         }}><AgentMark tool={JSON.parse(key)[0]}/><span className="truncate">{titles[key] || t('Session')}</span>
           {!(key === active && prior?.length) && <StatusMark status={lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/>}</button>
         <button title={t('Close session')} onClick={() => close(selected.includes(key) ? selected : [key])}><X/></button></div>)}</div>
+      {tabs.length > 1 && fit < tabs.length && <button className="more-tabs" title={t('All tabs')} aria-haspopup="menu" onClick={e => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        listTabs({ x: rect.left, y: rect.bottom });
+      }}>{tabs.length}<ChevronDown/></button>}
       {!page && <button title={t(reason ?? 'Split right')} aria-label={t('Split right')} disabled={!!reason} onClick={() => split('right')}><Columns2/></button>}
       <button title={t('More actions')} aria-haspopup="menu" onClick={e => {
         const rect = e.currentTarget.getBoundingClientRect();
         context({ pane: pane.id, key: active, x: rect.left, y: rect.bottom });
       }}><MoreHorizontal/></button>
     </header>
+    {listed && <TabMenu menu={listed} close={() => listTabs(undefined)} actions={tabs.map(key => ({
+      label: titles[key] || 'Session', icon: <AgentMark tool={JSON.parse(key)[0]}/>, run: () => open(key) }))}/>}
     {zone && <div className={'drop ' + zone}>{t('Open here')}</div>}
     {!page && (authorized || preview) && (!active ? <div className="empty">
       <button onClick={() => modal('Switch session')}>{t('Switch session')}</button>
       <button title={t('Close')} onClick={() => close([], pane.id)}><X/></button>
-    </div> : <div className="body">
+    </div> : <div className={beside ? 'body' : 'body stacked'}>
         <section className="chat" inert={expanded}><header className="toolbar">
           <button className="session-heading" title={t('Session status')} aria-pressed={side === 'Status'} onClick={() => panel('Status')}>
             <strong className="truncate">{session?.title || titles[active] || t(state.status === 'Failed' ? 'Session' : 'Opening session…')}</strong>
             <small className="truncate">{[session && project(session), session?.tool].filter(Boolean).join(' / ')}</small>
           </button>
           <small className={'control' + (prior?.length ? ' updating' : state.status === 'Online' ? '' : ' waiting')}>
-            {!updating && session && state.status === 'Online' && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/> · </>}{updating && prior?.length ? t(offline || state.status === 'Offline' ? 'Offline' : 'Updating') : control}</small>
+            {!updating && session && state.status === 'Online' && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/>
+              {session.status === 'working' && <Since start={state.run?.startedAt}/>} · </>}{updating && prior?.length ? t(offline || state.status === 'Offline' ? 'Offline' : 'Updating') : control}</small>
           {(state.status === 'Offline' || state.status === 'Ended') && <button className="reconnect" onClick={() => conversation.open()}>{t('Reconnect')}</button>}
           <button title={t('Find in session')} onClick={() => modal('Find')}><Search/></button>
           <button title={t('Review changes')} aria-pressed={side === 'Changes'} onClick={() => panel('Changes')}><GitCompare/></button>
@@ -1411,18 +1474,18 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
             client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
         </section>
         {side && updating && <aside className="panel"><Busy shape="list"/></aside>}
-        {side && !updating && <><Splitter value={panelWidth} set={width => set({ width })}/>
+        {side && !updating && <>{beside ? <Splitter value={panelWidth} max={box.width - 341} set={width => set({ width })}/> :
+          <Splitter below value={panelHeight} max={panelMost} set={height => set({ height })}/>}
           {side === 'Files' ? <Files key={active} account={id} pane={pane} set={set} target={conversation.ref} client={client}
             rows={state.rows} cwd={session?.cwd} location={location} anchor={anchor} expanded={expanded} expand={expand}
             openHtml={host.openHtml} transfers={transfers} quote={text => {
               expand(false);
-              if (box.width <= 740) set({ side: undefined });
               quote(text);
             }} remember={path => remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20))}/> :
           <Panel title={t(side)} close={() => set({ side: undefined })}>
             {side === 'Diagnostics' ? <Diagnostics state={state} latency={latency}/> :
               side === 'Changes' ? <Changes key={active} cwd={session?.cwd} initial={review} client={client} target={conversation.ref} rows={state.rows}
-                jump={key => { locate({ key }); if (box.width <= 740) set({ side: undefined }); }}/> :
+                jump={key => locate({ key })}/> :
               side === 'Terminal' ? <TerminalOutput rows={state.rows}/> :
               <StatusPanel key={active} client={client} conversation={conversation} session={session} state={state}
                 node={lineage.get(active)} server={name} open={open} fail={fail} mode={filters[active]}
@@ -1433,7 +1496,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
                   setFilters(next);
                 }}
                 review={path => { reviewFile(path); set({ side: 'Changes' }); }}
-                question={key => { locate({ key }); if (box.width <= 740) set({ side: undefined }); }}
+                question={key => locate({ key })}
                 opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
           </Panel>}</>}
       </div>)}

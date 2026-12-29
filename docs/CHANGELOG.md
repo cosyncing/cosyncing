@@ -15,7 +15,19 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 - On desktop and in the browser, remembered servers now save whole conversations
   in the background so you can scroll back and search earlier messages.
-
+- In the desktop and browser previews, pin projects and sessions above the
+  list and drag them into order; pins stay whatever the filters say. Filters
+  open in a panel, with last active from one hour to 30 days or your own dates.
+- In the desktop and browser previews, Settings has a search and calmer pages,
+  and every server has a page of its own for updates, addresses, workspace
+  access, agents, devices, storage and notifications.
+- In the desktop and browser previews, the usage page shows tokens, cost and
+  messages by agent, model and project, what was read from cache, and all
+  servers added together. Usage limits are rings again, also in Overview.
+- The desktop and browser previews keep their buttons in narrow panes, shrink
+  tabs instead of cutting them off, and open files and status below the
+  conversation when there is no room beside it. Changes scroll as one piece
+  and wrap long lines. Working sessions show a still mark.
 - Desktop and browser previews now show recent conversations and usage figures
   while they refresh. Clear saved content in Settings under Storage.
 

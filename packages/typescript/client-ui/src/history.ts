@@ -1,19 +1,20 @@
 import { useEffect, useRef } from 'react';
 import { Archive, Conversation, sessionKey, type Account, type Host } from '@cosyncing/client-core';
 import type { SessionInfo } from '@cosyncing/protocol';
+import { places } from './conversation';
 
 type Pane = { active: string; tabs: string[] };
 type Network = EventTarget & { saveData?: boolean; metered?: boolean };
 
 export function useHistory(host: Host, account: Account, pool: Map<string, Conversation>, panes: Pane[],
-  sessions: SessionInfo[], connected: boolean) {
+  pinned: Set<string>, sessions: SessionInfo[], connected: boolean) {
   const server = account.readingId;
-  const current = useRef({ panes, sessions });
-  current.current = { panes, sessions };
+  const current = useRef({ panes, pinned, sessions });
+  current.current = { panes, pinned, sessions };
   const completed = useRef(new Map<string, number>());
   const visited = useRef(new Map<string, number>());
   const wake = useRef<() => void>(undefined);
-  useEffect(() => { wake.current?.(); }, [panes, sessions]);
+  useEffect(() => { wake.current?.(); }, [panes, pinned, sessions]);
   useEffect(() => {
     if (!server || !connected) return;
     const network = (navigator as Navigator & { connection?: Network }).connection;
@@ -80,12 +81,12 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
           timer = setTimeout(run, nextAttach - Date.now());
           return;
         }
-        const { sessions, panes } = current.current;
+        const { sessions, pinned, panes } = current.current;
         const cutoff = Date.now() - 7 * 86400000;
         const recent = sessions.filter(s => (s.updatedAt ?? s.createdAt ?? 0) >= cutoff)
           .sort((a, b) => (b.updatedAt ?? b.createdAt!) - (a.updatedAt ?? a.createdAt!));
         const byKey = new Map(sessions.map(s => [sessionKey(s), s]));
-        for (const key of [...panes.flatMap(p => p.tabs), ...recent.map(sessionKey)]) {
+        for (const key of [...panes.flatMap(p => p.tabs), ...[...pinned].filter(key => byKey.has(key)), ...recent.map(sessionKey)]) {
           const session = byKey.get(key);
           const at = session?.updatedAt ?? session?.createdAt ?? 0;
           if (keys.includes(key) || seen.get(key) === at) continue;
@@ -129,7 +130,10 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
     channel.onmessage = e => {
       if (e.data !== 'clear') return;
       clear();
-      for (const reader of pool.values()) reader.clearSaved();
+      for (const reader of pool.values()) {
+        places.delete(reader);
+        reader.clearSaved();
+      }
     };
     schedule();
     return () => {

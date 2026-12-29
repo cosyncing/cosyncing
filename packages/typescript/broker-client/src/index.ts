@@ -38,21 +38,31 @@ export type Directory = { path: string; entries?: { name: string; type: string }
 export type Totals = { tokens: number; cost: number; requests: number };
 export type Report = {
   timezone?: string | null; day?: { start: number; end: number }; range?: { from: string; to: string; recognized: boolean };
-  totals: Totals; activeTime?: { activeMs: number | null; activeMsSum?: number | null; sessions?: number | null } | null;
-  tools?: { tool: string; label: string | null; tokens: number; cost: number; requests: number | null }[];
+  totals: Totals & { tokensIn?: number | null; tokensOut?: number | null; tokensCache?: number | null };
+  activeTime?: { activeMs: number | null; activeMsSum?: number | null; activeMsPct?: number | null; sessions?: number | null } | null;
+  tools?: { tool: string; label: string | null; tokens: number; cost: number; requests: number | null;
+    sessions?: number | null; activeMs?: number | null }[];
+  topModelsByTokens?: ReportModel[]; topModelsByCost?: ReportModel[];
+  // Names of projects go to the owner of the server only.
+  projects?: { rows: (Totals & { project: string })[] } | null; projectsUnavailable?: string | null;
   daily?: (Totals & { date: string; intensity?: number | null })[] | null;
   streaks?: { activeDays: number | null; currentStreak: number | null } | null;
   weekday?: { buckets: (Totals & { weekday: number })[] } | null;
   hourly?: { buckets: (Totals & { hour: number })[] } | null; sourceErrors?: unknown[];
-  comparison?: { tokensPct?: number | null; costPct?: number | null; requestsPct?: number | null } | null;
+  comparison?: { tokensPct?: number | null; costPct?: number | null; requestsPct?: number | null;
+    tokensPrev?: number | null; costPrev?: number | null; requestsPrev?: number | null } | null;
 };
+type ReportModel = { name: string; tokens: number; cost: number; requests: number | null };
 export type Agent = { id: string; displayName: string; canCreateSession?: boolean;
   canSelectModelAtCreation?: boolean; canSelectPermissionModeAtCreation?: boolean;
   canFork?: boolean; canClone?: boolean; canTranscriptExport?: boolean };
 export type Health = {
   status?: string; machine?: string; principal?: { kind?: string };
-  features?: { httpWorkspaceBrowsing?: boolean }; [key: string]: unknown;
+  features?: { httpWorkspaceBrowsing?: boolean; pins?: boolean }; [key: string]: unknown;
 };
+// What the reader keeps above the list, in their order.
+export type Pin = { kind: 'session'; tool: string; id: string } | { kind: 'project'; path: string };
+export type Pins = { revision: number; items: Pin[] };
 type RosterQuery = { window: '7d' | 'all'; refresh?: boolean; etag?: string };
 export type Roster = { sessions: SessionInfo[]; revision?: number; complete?: boolean; etag?: string };
 export type RosterBatch = {
@@ -88,6 +98,9 @@ export type Operations = {
   } }];
   exportTranscript: [Ref & { nonce: string }, { artifact: Extract<AgentMessage, { type: 'file-artifact' }> }];
   visibility: [Ref & { hidden: boolean }, unknown];
+  pins: [null, Pins];
+  // A conflict answers with the list as it is now.
+  savePins: [{ baseRevision: number; items: Pin[] }, Pins & { conflict?: boolean }];
   files: [Ref & { path: string }, Directory];
   read: [Ref & { path: string }, BrowserFile];
   readWhole: [Ref & { path: string }, Uint8Array];
@@ -260,6 +273,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     }
     if (response.status === 304 && validator) return null;
     if (!response.ok) {
+      if (path === '/api/pins' && response.status === 409) return { ...await response.json() as Pins, conflict: true };
       if (path.startsWith('/api/storage') && [403, 404, 409].includes(response.status)) {
         await response.body?.cancel();
         throw Error('Storage ' + response.status);
@@ -355,6 +369,8 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       case 'prepareExport': return fetchBroker(pathOf(args) + '/export/preflight', 'POST', {});
       case 'exportTranscript': return fetchBroker(pathOf(args) + '/export', 'POST', { nonce: args.nonce });
       case 'visibility': return fetchBroker(pathOf(args) + '/visibility', 'PATCH', { hidden: args.hidden });
+      case 'pins': return fetchBroker('/api/pins');
+      case 'savePins': return fetchBroker('/api/pins', 'PUT', args);
       case 'files': return fetchBroker(pathOf(args) + '/fs?path=' + encodeURIComponent(args.path));
       case 'read': return fetchBroker(pathOf(args) + '/fs/read?path=' + encodeURIComponent(args.path) + '&maxBytes=8388608');
       case 'readWhole': return fetchBroker(pathOf(args) + '/fs/download?path=' + encodeURIComponent(args.path), 'GET', undefined, { binary: true });

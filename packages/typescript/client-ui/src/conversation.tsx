@@ -237,7 +237,7 @@ function* messageKeys(row: PaperRow) {
 // Keep a message and its distance above the viewport. Its display row can
 // change when a call, its result and the rest of the group arrive separately.
 type Place = { key: string; top: number; position?: number; block?: number; offset?: number; previewY?: number };
-const places = new WeakMap<Conversation, Place>();
+export const places = new WeakMap<Conversation, Place>();
 export function Transcript({ state, updating, conversation, client, jump, openFile, quote, mode }: {
   updating: boolean; client: Client; state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string; position?: number }; openFile: (path: string, file?: Attachment, line?: number) => void;
   quote: (text: string) => void; mode: Mode;
@@ -255,7 +255,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   const display = useCallback((rows: Row[]) => displayRows(rows, mode, jump?.key), [mode, jump?.key]);
   const lastJump = useRef<{ key: string }>(undefined);
   const place = places.get(conversation);
-  const { rows, near, positions: savedPositions } = useHistoryWindow(conversation, state.disk, state.rows,
+  const { rows, near, glance, positions: savedPositions } = useHistoryWindow(conversation, state.disk, state.rows,
     display, frozen !== undefined, jump && jump !== lastJump.current ? jump.position : place?.position);
   const positions = useMemo(() => {
     const indices = new Map<string, number>();
@@ -303,14 +303,19 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     if (follow.current) { places.delete(conversation); return; }
     const first = list.getVirtualItemForOffset(el.scrollTop);
     if (!first) return;
-    near(first.index, el.scrollTop - first.start);
     const last = list.getVirtualItemForOffset(el.scrollTop + el.clientHeight)!;
+    near(first.index, el.scrollTop - first.start, last.index);
     for (let i = Math.max(0, first.index - 1); i <= Math.min(rows.length - 1, last.index + 1); i++) {
       for (const key of messageKeys(rows[i]!)) conversation.reading.add(key);
     }
     if (keep) return;
     const row = rows[first.index]!;
-    if ('from' in row) { places.delete(conversation); return; }
+    if ('from' in row) {
+      // Letting go of the thumb keeps the message it showed at the top.
+      if (glance?.rows[0]) places.set(conversation, { key: glance.rows[0].key, top: 0, position: glance.position });
+      else places.delete(conversation);
+      return;
+    }
     let key = row.key;
     let top = el.scrollTop - first.start;
     if (row.steps && top > 0) {
@@ -511,6 +516,12 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
       document.removeEventListener('visibilitychange', stop);
     };
   });
+  const body = ({ message: m, key, action, steps, files }: DisplayRow) =>
+    steps ? <ToolGroup steps={steps}/> : action ? <ToolAction key={jump?.key === key ? 'selected' : 'tool'}
+      action={action} selected={jump?.key === key}/> :
+      m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} files={files} open={openCard} quote={quote}/> :
+      m.type === 'question-request' || m.type === 'permission-request' ? <Decision message={m} conversation={conversation}
+        enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}/>;
   return <div className="transcript-wrap">
     {(state.paging || state.pageError || seeking) && <div className="earlier bar" role="status">
       {state.pageError ? <>{t('Could not load messages.')}<button onClick={() => {
@@ -552,16 +563,11 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
         {list.getVirtualItems().map(item => {
           const row = rows[item.index]!;
           if ('from' in row) return null;
-          const { message: m, key, action, steps, files } = row;
-          return <div key={key} data-index={item.index} ref={list.measureElement}
-            className={'row' + (jump?.key === key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>
-            {steps ? <ToolGroup steps={steps}/> : action ? <ToolAction key={jump?.key === key ? 'selected' : 'tool'}
-              action={action} selected={jump?.key === key}/> :
-              m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} files={files} open={openCard} quote={quote}/> :
-              m.type === 'question-request' || m.type === 'permission-request' ? <Decision message={m} conversation={conversation}
-                enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}/>}
-          </div>;
-        })}</div></Workspace.Provider>
+          return <div key={row.key} data-index={item.index} ref={list.measureElement}
+            className={'row' + (jump?.key === row.key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>{body(row)}</div>;
+        })}
+        {glance && <div className="glance"><div style={{ height: container.current?.clientHeight }}>
+          {glance.rows.map(row => <div key={row.key} className="row">{body(row)}</div>)}</div></div>}</div></Workspace.Provider>
       {state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div className="bubble">{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
     </div>
     {tail.current && <button className="tail" onClick={latest}>
@@ -679,7 +685,9 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       .finally(() => { if (active) restore(false); });
     return () => { active = false; clearTimeout(timer.current); upload.current?.abort(); };
   }, []);
-  useEffect(() => {
+  // In the same frame as the reader closing, so nothing typed or read in
+  // between misses the quote.
+  useLayoutEffect(() => {
     if (quoted && lastQuote.current !== quoted) {
       lastQuote.current = quoted;
       edit((text ? text + '\n\n' : '') + quoted.text.split('\n').map(s => '> ' + s).join('\n') + '\n\n');

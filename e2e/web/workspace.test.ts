@@ -222,7 +222,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByText('Ready to review', { exact: true }).waitFor();
         expect(await editor.inputValue()).toBe('Unsent next step');
         await page.keyboard.press('Control+4');
-        await page.getByRole('button', { name: 'General', exact: true }).click();
+        await page.getByRole('button', { name: 'About', exact: true }).click();
         await page.getByLabel('Show debug views').check();
         await page.keyboard.press('Control+1');
         await command('Diagnostics');
@@ -338,7 +338,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         const figures = page.locator('.metrics');
         await figures.waitFor();
         const totals = await figures.innerText();
-        await settings.getByRole('button', { name: 'Display' }).click();
+        await settings.getByRole('button', { name: 'Conversation' }).click();
         await page.route('**/api/tokdash/report?*', route => route.fulfill({ status: 503 }), { times: 1 });
         await usagePage.click();
         const retry = page.getByRole('alert').getByRole('button', { name: 'Retry' });
@@ -347,15 +347,19 @@ test('review a live change, chat, inspect an isolated document and return throug
         await Promise.all([page.waitForResponse(r => r.ok() && new URL(r.url()).pathname === '/api/tokdash/report'), retry.click()]);
         await retry.waitFor({ state: 'hidden' });
         expect(await figures.innerText()).toBe(totals);
-        await settings.getByRole('button', { name: 'Display' }).click();
-        for (const [locale, heading, general, display] of [
-          ['zh', '设置', '通用', '显示'], ['ja', '設定', '一般', '表示'], ['ko', '설정', '일반', '화면'], ['es', 'Ajustes', 'General', 'Pantalla'], ['en', 'Settings', 'General', 'Display'],
+        await settings.getByRole('button', { name: 'General' }).click();
+        for (const [locale, heading, general, appearance] of [
+          ['zh', '设置', '通用', '外观'],
+          ['ja', '設定', '一般', '外観'],
+          ['ko', '설정', '일반', '모양'],
+          ['es', 'Ajustes', 'General', 'Apariencia'],
+          ['en', 'Settings', 'General', 'Appearance'],
         ] as const) {
           await page.locator('.page select:has(option[value=ja])').selectOption(locale);
           await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+          await page.getByRole('button', { name: appearance, exact: true }).click();
+          await page.getByRole('heading', { name: appearance, exact: true }).waitFor();
           await page.getByRole('button', { name: general, exact: true }).click();
-          await page.getByRole('heading', { name: general, exact: true }).waitFor();
-          await page.getByRole('button', { name: display, exact: true }).click();
           await roster.getByText('Release notes', { exact: true }).waitFor();
         }
       } catch (error) {

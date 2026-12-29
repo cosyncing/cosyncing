@@ -1,12 +1,15 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useEffect, type DragEvent, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Bot, ChevronRight, Folder, FolderOpen, Plus } from 'lucide-react';
+import { Bot, ChevronRight, Folder, FolderOpen, Pin as PinIcon, PinOff, Plus } from 'lucide-react';
+import type { Pin } from '@cosyncing/broker-client';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import { project, sessionKey, type RosterNode } from '@cosyncing/client-core';
 import { Busy } from './common';
 import { elapsed } from './counts';
 import type { Density } from './preferences';
 import { t, tr } from './i18n';
+import { span, type Criteria } from './filters';
+import { moveTo, pinKey, projectPin, sessionPin, without } from './pins';
 
 declare const WORKSPACE_MARKS: string[];
 const marks = new Set(WORKSPACE_MARKS);
@@ -33,7 +36,7 @@ export function StatusMark({ status, unread, words, title }: { status?: Status; 
   const label = title ?? (state === 'failed' ? t('Failed') : state === 'working' ? tr('sessionRosterStatusWorking') : state === 'needs-input' ? tr('sessionRosterStatusNeedsInput') :
     state === 'unread' ? tr('sessionRosterReadyToReview') : tr('sessionRosterStatusIdle'));
   return <>{state !== 'idle' && <i className={'status-mark ' + state} title={label} role="img" aria-label={label} aria-hidden={words}>
-    {state === 'working' ? <><b/><b/><b/></> : state === 'needs-input' ? '?' : state === 'failed' ? '!' : null}
+    {state === 'needs-input' ? '?' : state === 'failed' ? '!' : null}
   </i>}{words && label}</>;
 }
 
@@ -49,28 +52,12 @@ function lastActive(timestamp: number | undefined, now: number) {
   return <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>{text}</time>;
 }
 
-export const noFilters = { status: '', agent: '', today: false };
-export function RosterFilters({ sessions, value, change }: {
-  sessions: SessionInfo[]; value: typeof noFilters; change(value: typeof noFilters): void;
-}) {
-  const agents = useMemo(() => [...new Set(sessions.map(s => s.tool))].sort(), [sessions]);
-  return <section className="roster-filters">
-    <select aria-label={t('Session status')} value={value.status} onChange={e => change({ ...value, status: e.target.value })}>
-      <option value="">{t('All statuses')}</option><option value="working">{t('Working')}</option>
-      <option value="needs-input">{t('Waiting for you')}</option><option value="idle">{t('Idle')}</option>
-    </select>
-    <select aria-label={t('Agent')} value={value.agent} onChange={e => change({ ...value, agent: e.target.value })}>
-      <option value="">{t('All agents')}</option>
-      {value.agent && !agents.includes(value.agent) && <option>{value.agent}</option>}
-      {agents.map(agent => <option key={agent}>{agent}</option>)}
-    </select>
-    <label><input type="checkbox" checked={value.today} onChange={e => change({ ...value, today: e.target.checked })}/>{t('Active today')}</label>
-    <button onClick={() => change(noFilters)}>{t('Reset')}</button>
-  </section>;
-}
-
-type Item = { key: string; folder: string; directory?: string; label: string; expanded: boolean; count: number; status?: Status } | RosterNode;
+type Item = { key: string; section: 'pinned' | 'projects' } | { key: string; note: string; pin?: Pin } |
+  { key: string; folder: string; directory?: string; label: string; expanded: boolean; count: number; status?: Status; pin?: Pin } |
+  // Depth counts from the row that heads this tree. A pin heads its own.
+  { key: string; node: RosterNode; depth: number; pin?: Pin };
 const itemKey = (item: Item) => item.key;
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 export type Visibility = { hidden: boolean; background: boolean; ide: boolean };
 export function sessionVisible(s: SessionInfo, { hidden, background, ide }: Visibility) {
@@ -81,9 +68,9 @@ export function sessionVisible(s: SessionInfo, { hidden, background, ide }: Visi
   return true;
 }
 
-export function VirtualRows<T>({ className, label, rows, rowKey, estimate, scale, filter, reveal, children }: {
+export function VirtualRows<T>({ className, label, rows, rowKey, estimate, scale, filter, reveal, still, children }: {
   className: string; label: string; rows: T[]; rowKey(row: T): string;
-  estimate: number | ((row: T) => number); scale: number; filter: string; reveal?: string; children(row: T): ReactNode;
+  estimate: number | ((row: T) => number); scale: number; filter: string; reveal?: string; still?(row: T): boolean; children(row: T): ReactNode;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<number>(undefined);
@@ -117,8 +104,10 @@ export function VirtualRows<T>({ className, label, rows, rowKey, estimate, scale
   return <div className={className} ref={container} role="list" aria-label={label} onKeyDown={e => {
     const current = Number((e.target as HTMLElement).closest('[data-index]')?.getAttribute('data-index'));
     if (!Number.isInteger(current) || !rows.length || e.ctrlKey || e.metaKey || e.altKey) return;
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 :
+    let next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 :
       e.key === 'ArrowDown' ? current + 1 : e.key === 'ArrowUp' ? current - 1 : -1;
+    // Headings and notes hold nothing to focus.
+    while (rows[next] && still?.(rows[next]!)) next += e.key === 'ArrowUp' || e.key === 'End' ? -1 : 1;
     if (next < 0 || next >= rows.length) return;
     e.preventDefault();
     pendingFocus.current = next;
@@ -138,39 +127,63 @@ export function VirtualRows<T>({ className, label, rows, rowKey, estimate, scale
 export const ownSessions = (lineage: Map<string, RosterNode>, visibility: Visibility) => [...lineage.values()]
   .filter(n => !n.parent && n.session.origin !== 'subagent' && sessionVisible(n.session, visibility));
 
-export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibility, query: string, criteria: typeof noFilters) {
+export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibility, query: string, criteria: Criteria, pins: Pin[]) {
   const lower = query.trim().toLowerCase();
-  const dayStart = criteria.today ? new Date().setHours(0, 0, 0, 0) : 0;
+  const [start, end] = span(criteria);
+  const timed = start > 0 || end < Infinity;
+  const matches = (...terms: (string | undefined)[]) => terms.some(term => term?.toLowerCase().includes(lower));
+  const pinned = new Map<string, RosterNode[]>(pins.map(pin => [pinKey(pin), []]));
   const groups = new Map<string, RosterNode[]>();
   const kept = new Set<RosterNode>();
-  for (const node of nodes.values()) {
-    const { session: s, status } = node;
-    if (criteria.status && status !== criteria.status || criteria.agent && s.tool !== criteria.agent ||
-        criteria.today && (s.updatedAt ?? 0) < dayStart) continue;
-    if (lower && ![s.title, s.id, s.cwd, project(s), s.tool, status].some(term => term?.toLowerCase().includes(lower))) continue;
-    for (let n: RosterNode | undefined = node; n && !kept.has(n); n = n.parent) kept.add(n);
+  // The pin a session appears under: itself, a parent, or its project.
+  function place(node: RosterNode) {
+    let n = node;
+    while (!pinned.has(n.key) && n.parent) n = n.parent;
+    return pinned.has(n.key) ? n.key : n.session.cwd && pinned.has('folder:' + n.session.cwd) ? 'folder:' + n.session.cwd : undefined;
   }
   for (const node of nodes.values()) {
-    if (node.parent || !kept.has(node) || !sessionVisible(node.session, visibility)) continue;
+    const { session: s, status } = node;
+    // Pins stay whatever the filters say. Only typing narrows them.
+    if (!(pins.length && place(node))) {
+      const at = s.updatedAt ?? s.createdAt ?? 0;
+      if (criteria.status && status !== criteria.status || criteria.agent && s.tool !== criteria.agent || timed && !(at >= start && at < end)) continue;
+    }
+    if (lower && !matches(s.title, s.id, s.cwd, project(s), s.tool, status)) continue;
+    for (let n: RosterNode | undefined = node; n && !kept.has(n); n = pinned.has(n.key) ? undefined : n.parent) kept.add(n);
+  }
+  for (const node of nodes.values()) {
+    const own = pinned.has(node.key);
+    if (node.parent && !own || !kept.has(node)) continue;
+    const under = pins.length ? place(node) : undefined;
+    if (!sessionVisible(node.session, under ? { hidden: visibility.hidden, background: true, ide: true } : visibility)) continue;
     const name = node.session.cwd || project(node.session);
-    const group = groups.get(name) ?? [];
+    const group = under ? pinned.get(under)! : groups.get(name) ?? [];
     const stack = [node];
     while (stack.length) {
       const row = stack.pop()!;
       group.push(row);
-      for (let i = row.children.length - 1; i >= 0; i--) stack.push(row.children[i]!);
+      for (let i = row.children.length - 1; i >= 0; i--) if (!pinned.has(row.children[i]!.key)) stack.push(row.children[i]!);
     }
-    groups.set(name, group);
+    if (!under) groups.set(name, group);
   }
-  return { groups, kept };
+  // A project without recent sessions stays, so a new one can start there.
+  for (const pin of pins) if (lower && !pinned.get(pinKey(pin))!.length && !(pin.kind === 'project' && matches(pin.path))) pinned.delete(pinKey(pin));
+  return { groups, kept, pinned };
 }
 
-export function SessionList({ groups, kept, filter, folded, fold, selected, visible, open, menu, lift, settle, create, density, scale, loading, empty, unread }: {
-  groups: Map<string, RosterNode[]>; kept: Set<RosterNode>; filter: string; folded: string[]; fold(keys: string[]): void; unread: Set<string>;
-  selected?: string; visible: string[]; open(key: string, beside: boolean): void; menu(key: string, x: number, y: number): void; lift(e: DragEvent, key: string): void; settle(e: DragEvent): void; create?(path: string): void; density: Density; scale: number; loading: boolean; empty: string;
+export function SessionList({ groups, kept, pinned, pins, pin, settled, heading, filter, folded, fold, selected, visible, open, menu, lift, settle, create, density, scale, loading, empty, unread }: {
+  groups: Map<string, RosterNode[]>; kept: Set<RosterNode>; pinned: Map<string, RosterNode[]>; pins: Pin[]; pin?(edit: (items: Pin[]) => Pin[]): void;
+  // Every session is known, so a pin that finds none has lost it.
+  settled: boolean; heading: ReactNode;
+  filter: string; folded: string[]; fold(keys: string[]): void; unread: Set<string>;
+  selected?: string; visible: string[]; open(key: string, beside: boolean): void; menu(target: { key: string; folder?: string }, x: number, y: number): void;
+  lift(e: DragEvent, key: string): void; settle(e: DragEvent): void; create?(path: string): void; density: Density; scale: number; loading: boolean; empty: string;
 }) {
   const [expanded, expand] = useState(new Set<string>());
   const [now, tick] = useState(Date.now);
+  // The pin being dragged, and the edge it would land on.
+  const carried = useRef<Pin>(undefined);
+  const [landing, land] = useState<{ key: string; after: boolean }>();
   useEffect(() => {
     const timer = setInterval(() => tick(Date.now()), 60000);
     return () => clearInterval(timer);
@@ -179,59 +192,110 @@ export function SessionList({ groups, kept, filter, folded, fold, selected, visi
   useLayoutEffect(() => {
     if (!selected) { revealed.current = undefined; return; }
     if (revealed.current === selected) return;
-    for (const [folder, group] of groups) {
+    for (const [folder, group] of [...groups, ...pinned]) {
       const node = group.find(n => n.key === selected);
       if (!node) continue;
       revealed.current = selected;
       if (!node.parent) break;
-      if (folded.includes(folder)) fold(folded.filter(f => f !== folder));
+      const path = folder.replace(/^folder:/, '');
+      if (folded.includes(path)) fold(folded.filter(f => f !== path));
       const next = new Set(expanded);
       for (let n: RosterNode | undefined = node.parent; n; n = n.parent) next.add(n.key);
       expand(next);
       break;
     }
-  }, [selected, groups]);
+  }, [selected, groups, pinned]);
   const rows = useMemo(() => {
     const items: Item[] = [];
     const collapsed = new Set(folded);
-    for (const [folder, group] of groups) {
-      const first = group[0]!.session;
-      const show = !!filter || !collapsed.has(folder);
-      items.push({ key: 'folder:' + folder, folder, directory: first.cwd, label: project(first), expanded: show, count: group.length,
-        status: group.some(n => n.status === 'needs-input') ? 'needs-input' : group.some(n => n.status === 'working') ? 'working' : undefined });
-      if (!show) continue;
+    function tree(group: RosterNode[], pin?: Pin) {
       let depth = 0;
+      const base = pin ? group[0]!.depth : 0;
       for (const node of group) {
-        if (node.depth > depth) continue;
-        depth = node.depth;
-        if (node.parent && !expanded.has(node.parent.key) && !(filter ? kept.has(node) : node.active)) continue;
-        items.push(node);
+        const level = node.depth - base;
+        if (level > depth) continue;
+        depth = level;
+        if (level && !expanded.has(node.parent!.key) && !(filter ? kept.has(node) : node.active)) continue;
+        items.push({ key: node.key, node, depth: level, pin: level ? undefined : pin });
         depth++;
       }
     }
+    function folder(path: string, group: RosterNode[], pin?: Pin) {
+      const first = group[0]?.session;
+      const show = !!filter || !collapsed.has(path);
+      items.push({ key: 'folder:' + path, folder: path, directory: pin ? path : first!.cwd, label: first ? project(first) : folderName(path), expanded: show, count: group.length, pin,
+        status: group.some(n => n.status === 'needs-input') ? 'needs-input' : group.some(n => n.status === 'working') ? 'working' : undefined });
+      if (!show) return;
+      if (group.length) tree(group);
+      else items.push({ key: 'none:' + path, note: tr('sessionsEmptyWindowTitle') });
+    }
+    if (pinned.size) items.push({ key: 'pinned', section: 'pinned' });
+    for (const pin of pins) {
+      const key = pinKey(pin), group = pinned.get(key);
+      if (!group) continue;
+      if (pin.kind === 'project') folder(pin.path, group, pin);
+      else if (group.length) tree(group, pin);
+      else if (settled) items.push({ key, note: t('This session no longer exists.'), pin });
+    }
+    items.push({ key: 'projects', section: 'projects' });
+    for (const [path, group] of groups) folder(path, group);
+    if (!groups.size && !loading && !(pinned.size && !filter)) items.push({ key: 'empty', note: empty });
     return items;
-  }, [groups, kept, folded, filter, expanded]);
+  }, [groups, kept, pinned, pins, settled, folded, filter, expanded, loading, empty]);
   const estimate = useCallback((row: Item) => {
+    if ('section' in row) return 34;
     const child = 'depth' in row && row.depth > 0;
     const min = { compact: 27, comfortable: 32, spacious: 41 }[density] - (child ? 4 : 0);
     return Math.max(min, Math.ceil(scale * (child ? .88 : .93) * 1.35) + (density === 'compact' ? 4 : child ? 8 : 10));
   }, [density, scale]);
-  if (!rows.length) return <div className="roster">{loading ? <Busy shape="list"/> : <p className="hint">{empty}</p>}</div>;
-  return <VirtualRows className="roster" label={t('Projects')} rows={rows} rowKey={itemKey}
+  if (!groups.size && !pinned.size) return <div className="roster">{heading}{loading ? <Busy shape="list"/> : <p className="hint">{empty}</p>}</div>;
+  const target = (row: Item) => !pin || !('pin' in row && row.pin) ? undefined : {
+    onDragOver(e: DragEvent<HTMLElement>) {
+      if (!carried.current || pinKey(carried.current) === row.key) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const box = e.currentTarget.getBoundingClientRect(), after = e.clientY > box.top + box.height / 2;
+      if (landing?.key !== row.key || landing.after !== after) land({ key: row.key, after });
+    },
+    onDragLeave() { land(undefined); },
+    onDrop(e: DragEvent) {
+      if (!carried.current || !landing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pin(moveTo(carried.current, landing.key, landing.after));
+      land(undefined);
+    },
+  };
+  const edge = (row: Item) => landing?.key === row.key ? landing.after ? ' land-after' : ' land-before' : '';
+  const toggle = (item: Pin, held: boolean) => pin && <button className="pin" title={t(held ? 'Unpin' : 'Pin')}
+    onClick={() => pin(held ? without(pinKey(item)) : moveTo(item))}>{held ? <PinOff/> : <PinIcon/>}</button>;
+  return <VirtualRows className="roster" label={t('Projects')} rows={rows} rowKey={itemKey} still={row => row.key === 'pinned' || 'note' in row && !row.pin}
     estimate={estimate} scale={scale} filter={filter} reveal={selected}>{row => {
-    if ('folder' in row) return <><button className="folder" title={row.folder} aria-expanded={row.expanded}
-      onClick={() => fold(folded.includes(row.folder) ? folded.filter(n => n !== row.folder) : [...folded, row.folder])}>
-      {row.expanded ? <FolderOpen/> : <Folder/>}<strong>{row.label}</strong>
-      {!row.expanded && <><StatusMark status={row.status}/><small>{row.count}</small></>}</button>
-      {row.directory && create && <button className="folder-add" title={tr('sessionRosterNewInProject', { project: row.label })}
-        onClick={() => create(row.directory!)}><Plus/></button>}</>;
-    const { session, key, status, depth, children } = row;
-    const count = children.length;
+    if ('section' in row) return row.section === 'projects' ? heading : <div className="section-label"><small>{tr('filePinned')}</small></div>;
+    if ('note' in row) return <div className={'note' + edge(row)} {...target(row)}><span className="truncate">{row.note}</span>{row.pin && toggle(row.pin, true)}</div>;
+    if ('folder' in row) {
+      const item = row.directory ? projectPin(row.directory) : undefined;
+      return <div className={'folder-line' + edge(row)} {...target(row)} draggable={!!pin && !!item} onDragStart={e => {
+        carried.current = item;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', row.folder);
+      }} onDragEnd={() => { carried.current = undefined; land(undefined); }}
+        onContextMenu={e => { if (!item) return; e.preventDefault(); menu({ key: '', folder: row.directory }, e.clientX, e.clientY); }}>
+        <button className="folder" title={row.folder} aria-expanded={row.expanded}
+          onClick={() => fold(folded.includes(row.folder) ? folded.filter(n => n !== row.folder) : [...folded, row.folder])}>
+          {row.expanded ? <FolderOpen/> : <Folder/>}<strong>{row.label}</strong>
+          {!row.expanded && <><StatusMark status={row.status}/><small>{row.count}</small></>}</button>
+        <span className="row-tools">{item && toggle(item, !!row.pin)}
+          {row.directory && create && <button title={tr('sessionRosterNewInProject', { project: row.label })}
+            onClick={() => create(row.directory!)}><Plus/></button>}</span></div>;
+    }
+    const { node: { session, key, status, children }, depth } = row;
+    const count = children.filter(child => !pinned.has(child.key)).length;
     const shown = expanded.has(key);
     const label = !count ? undefined : shown ? tr('sessionRosterHideChildren', { count }) : tr('sessionRosterShowChildren', { count });
-    return <div className={'session-line' + (depth ? ' child' : '') + (status === 'idle' ? ' idle' : '') + (selected === key ? ' selected' : visible.includes(key) ? ' visible' : '')}
-      onContextMenu={e => { e.preventDefault(); menu(key, e.clientX, e.clientY); }}
-      draggable onDragStart={e => lift(e, key)} onDragEnd={settle}
+    return <div className={'session-line' + (depth ? ' child' : row.pin ? ' top' : '') + (status === 'idle' ? ' idle' : '') + (selected === key ? ' selected' : visible.includes(key) ? ' visible' : '') + edge(row)}
+      onContextMenu={e => { e.preventDefault(); menu({ key }, e.clientX, e.clientY); }} {...target(row)}
+      draggable onDragStart={e => { carried.current = sessionPin(key); lift(e, key); }} onDragEnd={e => { carried.current = undefined; land(undefined); settle(e); }}
       style={depth ? { paddingLeft: 38 + Math.min(depth - 1, 4) * 12 } : undefined}>
       <button className="session" title={session.title} aria-current={selected === key || undefined}
         onClick={e => open(key, e.ctrlKey || e.metaKey)}>{!depth && <AgentMark tool={session.tool}/>}<span className="truncate">{session.title || session.id}</span></button>
@@ -240,7 +304,10 @@ export function SessionList({ groups, kept, filter, folded, fold, selected, visi
         if (shown) next.delete(key); else next.add(key);
         expand(next);
       }}><ChevronRight/>{count}</button>}
-      {status === 'idle' && !unread.has(key) ? lastActive(session.updatedAt ?? session.createdAt, now) : <StatusMark status={status} unread={unread.has(key)}/>}
+      {row.pin && <small className="of truncate" title={session.cwd}>{project(session)}</small>}
+      {status !== 'idle' || unread.has(key) ? <StatusMark status={status} unread={unread.has(key)}/> :
+        !row.pin && lastActive(session.updatedAt ?? session.createdAt, now)}
+      {!depth && <span className="row-tools">{toggle(sessionPin(key), !!row.pin)}</span>}
     </div>;
   }}</VirtualRows>;
 }
