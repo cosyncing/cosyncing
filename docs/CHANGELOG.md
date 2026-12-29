@@ -16,6 +16,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - The desktop and browser previews show live subagent activity under each
   parent session. Select the child count to see finished work. Switch servers
   from the sidebar or with Ctrl+Shift+1–9 (⌘⇧1–9 on Mac).
+- In the desktop and browser previews, scroll back through long sessions
+  without losing your place. Use Ctrl+Home to go to the start and Ctrl+End
+  to return to the latest message. Conversations now use the full pane by
+  default. Choose a narrower width in **Settings › Display**.
 - The Electron and browser previews keep background agents, commands,
   workflows, goals, plans and task lists pinned above the conversation.
   The strip counts what is running, paused or failed. Open it to follow a

@@ -105,7 +105,7 @@ export function Palette({ actions, close, title, find, changed, pending }: {
 export function SearchHistory({ entries, go, close, more, clear }: {
   clear?: () => void;
   entries: [string, { title: string; rows: Row[] }][]; go: (session: string, key: string, text: string) => void;
-  close: () => void; more?: { cursor?: string; load: () => void; pending: boolean };
+  close: () => void; more?: { older?: string; newer?: string; load: (newer: boolean) => void; pending: boolean; error?: 'older' | 'newer' };
 }) {
   const [query, set] = useState('');
   const [composing, compose] = useState(false);
@@ -122,15 +122,15 @@ export function SearchHistory({ entries, go, close, more, clear }: {
   const active = Math.min(selected, hits.length - 1);
   function open(i: number) {
     const hit = hits[i];
-    if (hit) { close(); go(hit.id, hit.key, hit.text); }
+    if (hit) go(hit.id, hit.key, hit.text);
   }
   const lookup = useRef(more);
   lookup.current = more;
   useEffect(() => {
-    if (!needle || composing || hits.length || !auto || !more?.cursor || more.pending) return;
-    const timer = setTimeout(() => { setAuto(false); lookup.current?.load(); }, 500);
+    if (!needle || composing || hits.length || !auto || !more || more.error || !more.older && !more.newer || more.pending) return;
+    const timer = setTimeout(() => { setAuto(false); if (!document.hidden) lookup.current?.load(!lookup.current.older); }, 500);
     return () => clearTimeout(timer);
-  }, [needle, composing, hits.length, auto, more?.cursor, more?.pending]);
+  }, [needle, composing, hits.length, auto, more?.older, more?.newer, more?.pending, more?.error]);
   return <Dialog title={t(more ? 'Find in session' : 'Search conversations')} close={close}>
     <div className="search"><Search/><input autoFocus placeholder={t('Search messages')} aria-label={t('Search messages')} value={query}
       onCompositionStart={() => compose(true)} onCompositionEnd={() => compose(false)}
@@ -155,7 +155,11 @@ export function SearchHistory({ entries, go, close, more, clear }: {
     <div className="choices">{hits.map(({ title, text, at }, i) => <button key={i}
       className={i === active ? 'selected' : ''} onClick={() => open(i)}><span>{text.slice(Math.max(at - 30, 0), at)}
       <mark>{text.slice(at, at + needle.length)}</mark>{text.slice(at + needle.length, at + needle.length + 60)}</span><small>{title}</small></button>)}</div>
-    {more?.cursor && <button disabled={more.pending} onClick={more.load}>{more.pending ? t('Searching…') : t('Search older messages')}</button>}
+    {more && (more.pending ? <p role="status">{t('Searching…')}</p> : more.error ?
+      <p role="alert">{t('Could not load messages.')} <button onClick={() => more.load(more.error === 'newer')}>{t('Retry')}</button></p> : <>
+        {more.older && <button onClick={() => more.load(false)}>{t('Search older messages')}</button>}
+        {more.newer && <button onClick={() => more.load(true)}>{t('Search newer messages')}</button>}
+      </>)}
   </Dialog>;
 }
 const when = (time?: number) => {

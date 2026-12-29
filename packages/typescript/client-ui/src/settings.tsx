@@ -45,8 +45,8 @@ function DisplaySettings({ display, change, locale, relocate, overrides, resetOv
         options={[14, 15, 17, 19].map(size => [size, tr('settingsEnhancementFontSize', { size })] as const)}/>
       <Choice title={tr('settingsEnhancementMessageSpacing')} value={display.spacing} change={spacing => change({ spacing })}
         options={spacings.map(([size, label]) => [size, tr(label)] as const)}/>
-      <Toggle title={tr('settingsEnhancementReadingWidth')} hint={tr('settingsEnhancementReadingWidthHint')}
-        checked={display.reading} change={reading => change({ reading })}/>
+      <Choice title={t('Conversation width')} value={display.conversationWidth} change={conversationWidth => change({ conversationWidth })}
+        options={[['full', t('Full')], ['comfortable', t('Comfortable')], ['narrow', t('Narrow')]]}/>
       <Toggle title={tr('toolsHideDefault')} hint={tr('toolsHideDefaultHint')}
         checked={display.hideTools} change={hideTools => change({ hideTools })}/>
       {overrides > 0 && <div className="setting"><Copy title={tr('toolsOverridesCount', { count: overrides })}/>
@@ -65,7 +65,7 @@ function DisplaySettings({ display, change, locale, relocate, overrides, resetOv
     <div className="setting-actions">
       <button className="outline" onClick={() => change({ theme: displayDefaults.theme, scale: displayDefaults.scale,
         density: displayDefaults.density, message: displayDefaults.message, spacing: displayDefaults.spacing,
-        reading: displayDefaults.reading })}>{t('Reset appearance')}</button>
+        conversationWidth: displayDefaults.conversationWidth })}>{t('Reset appearance')}</button>
       {host.importAppearance && <AppearanceImport review={host.importAppearance}
         current={{ language: locale, theme: display.theme, scale: display.scale, compact: display.density === 'compact' }}
         apply={values => {

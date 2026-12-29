@@ -209,6 +209,18 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
   const primary = await relay(broker.port).catch(async error => { await broker.stop(); throw error; });
   try {
     const pi = await reviewQueue(broker);
+    const steps = await PiBridgeSession.open(pi.client, broker.paths.root, 'steps', {
+      title: 'Review steps',
+      history: Array.from({ length: 25 }, (_, turn) => [
+        { t: 'user', key: 'request-' + turn, text: 'Review batch ' + turn },
+        ...Array.from({ length: 45 }, (_, i) => {
+          const callId = turn + '-' + i;
+          return [{ t: 'tool-call', callId, name: 'read', args: { path: callId } },
+            { t: 'tool-result', callId, name: 'read', result: 'Checked' }];
+        }).flat(),
+        { t: 'final', key: 'reply-' + turn, text: 'Checked batch ' + turn },
+      ]).flat(),
+    });
     // Two batches fit the bridge request limit. Three UTF-8 bytes per
     // character put 1.9 MB on the wire within the decoded history budget.
     const large = await PiBridgeSession.open(pi.client, broker.paths.root, 'long-history', { title: 'Long history' });
@@ -256,7 +268,7 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       } finally { primary.releaseResponses(); }
       await old.waitFor();
       await search.fill('Backlog');
-      await results.getByText(/^3000 \/ 3003/).waitFor();
+      await results.getByText(/^3000 \/ 3004/).waitFor();
       const matches = results.locator('.overview-row');
       await matches.first().getByText('Backlog 0', { exact: true }).waitFor();
       const mountedResults = await matches.count();
@@ -277,6 +289,80 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       await sidebar.getByText(pi.title, { exact: true }).click();
       await first.getByText('Inspect the queue', { exact: true }).waitFor();
       expect(primary.lists.filter(r => r.window === 'all')).toHaveLength(1);
+
+      // Hold each request until the wheel has landed, including consecutive
+      // pages requested by one gesture over a short run of folded steps.
+      const transcript = first.locator('.transcript');
+      async function wheelToStart(message: RegExp) {
+        await transcript.focus();
+        await transcript.hover();
+        primary.hold();
+        try {
+          let pages = 0;
+          while (!await transcript.locator('.start').count()) {
+            if (!await first.locator('.earlier').count()) await first.mouse.wheel(0, -100000);
+            await first.locator('.earlier').filter({ hasText: 'Loading…' }).waitFor();
+            const anchor = await transcript.evaluate(el => {
+              const view = el.getBoundingClientRect();
+              const bubble = [...el.querySelectorAll('.bubble')].find(item => {
+                const rect = item.getBoundingClientRect();
+                return rect.top >= view.top && rect.bottom <= view.bottom;
+              })!;
+              return { text: bubble.textContent, y: bubble.getBoundingClientRect().top,
+                index: bubble.closest('.row')!.getAttribute('data-index') };
+            });
+            primary.resume();
+            primary.hold();
+            await first.waitForFunction(({ text, index }) => [...document.querySelectorAll('.transcript .bubble')]
+              .some(item => item.textContent === text && item.closest('.row')!.getAttribute('data-index') !== index), anchor);
+            const y = await transcript.evaluate(async (el, text) => {
+              await new Promise(requestAnimationFrame);
+              return [...el.querySelectorAll('.bubble')].find(item => item.textContent === text)!.getBoundingClientRect().top;
+            }, anchor.text);
+            expect(Math.abs(y - anchor.y)).toBeLessThanOrEqual(2);
+            expect(++pages).toBeLessThan(30);
+          }
+          expect(pages).toBeGreaterThan(5);
+          await first.mouse.wheel(0, -100000);
+          await first.waitForFunction(() => document.querySelector('.transcript')?.scrollTop === 0);
+          await transcript.getByText(message).waitFor();
+        } finally { primary.resume(); }
+      }
+      await wheelToStart(/^Review item 0 /);
+      await first.keyboard.press('Control+End');
+      await transcript.getByText('Inspect the queue').waitFor();
+      // Rows are measured on the way up. The bar must still reach the top.
+      // macOS draws it over the page, where it takes no room to drag.
+      const bar = await transcript.evaluate(el => {
+        const { right, top, bottom, width } = el.getBoundingClientRect();
+        return { x: right - (width - el.clientWidth) / 2, top, bottom, width: width - el.clientWidth };
+      });
+      if (bar.width) {
+        await first.mouse.move(bar.x, bar.bottom - 22);
+        await first.mouse.down();
+        await first.mouse.move(bar.x, bar.top, { steps: 20 });
+        await first.waitForFunction(() => document.querySelector('.transcript')?.scrollTop === 0);
+        await first.mouse.up();
+      }
+      await sidebar.getByText(steps.title, { exact: true }).click();
+      await transcript.getByText('Checked batch 24').waitFor();
+      await wheelToStart(/^Review batch 0$/);
+      // The newest batches have been released. Find can still bring a
+      // request back into the conversation and quote it in the draft.
+      await first.keyboard.press('Control+f');
+      await first.getByLabel('Search messages').fill('Review batch 22');
+      await first.getByRole('dialog').getByText('Review batch 22', { exact: true }).click();
+      const request = transcript.locator('article').filter({ hasText: 'Review batch 22' });
+      await request.hover();
+      await request.getByTitle('Quote').click();
+      await first.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('#prompt')?.value.startsWith('> Review batch 22'));
+      await first.getByLabel('Message', { exact: true }).fill('');
+      // The focus is still in the sidebar after choosing a session there.
+      await sidebar.getByText(steps.title, { exact: true }).click();
+      await first.keyboard.press('Control+Home');
+      await transcript.getByText('Review batch 0', { exact: true }).waitFor();
+      await first.locator('.tab.selected').getByTitle('Close session').click();
+      await transcript.getByText('Inspect the queue').waitFor();
 
       // Only the active session reconnects. Restore the other tab's name
       // from the layout without issuing another all-time request.

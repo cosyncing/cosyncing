@@ -6,7 +6,7 @@ import { msg } from './i18n';
 export type Density = 'compact' | 'comfortable' | 'spacious';
 export type Display = {
   theme: string; scale: number; density: Density;
-  message: number; spacing: number; reading: boolean; hideTools: boolean; finalOnly: boolean;
+  message: number; spacing: number; conversationWidth: 'full' | 'comfortable' | 'narrow'; hideTools: boolean; finalOnly: boolean;
   background: boolean; ide: boolean; debug: boolean;
 };
 // Text sizes scale the 15 px root by the same steps as the Flutter client.
@@ -14,7 +14,7 @@ export const textSizes = [[13, msg('textSizeSmall')], [15, msg('textSizeStandard
 export const densities = [['compact', msg('densityCompact')], ['comfortable', msg('densityComfortable')], ['spacious', msg('densitySpacious')]] as const;
 export const spacings = [[8, msg('densityCompact')], [12, msg('densityComfortable')], [20, msg('densitySpacious')]] as const;
 export const displayDefaults: Display = { theme: 'system', scale: 15, density: 'comfortable', message: 15, spacing: 12,
-  reading: true, hideTools: false, finalOnly: false, background: false, ide: true, debug: false };
+  conversationWidth: 'full', hideTools: false, finalOnly: false, background: false, ide: true, debug: false };
 
 // Earlier previews kept these one per key. Read them once as the starting point.
 function savedDisplay(): Display {

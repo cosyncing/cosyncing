@@ -211,6 +211,7 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
     return found;
   }, [active, client]);
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot);
+  const searchWindow = state.findPage ?? state;
   const delivery = delivered && state.rows.find(({ message }) =>
     message.type === 'file-artifact' && message.artifactKey === delivered.artifactKey &&
     message.name === delivered.name)?.message as Attachment | undefined;
@@ -447,7 +448,7 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
     const root = document.documentElement;
     root.dataset.theme = display.theme;
     root.dataset.density = density;
-    root.dataset.reading = display.reading ? 'limited' : 'full';
+    root.dataset.reading = display.conversationWidth;
     root.style.fontSize = scale + 'px';
     root.style.setProperty('--message', display.message / 15 + 'rem');
     root.style.setProperty('--gap', display.spacing + 'px');
@@ -903,11 +904,12 @@ function Workspace({ host, rosters, account, servers, accounts, choose, forget, 
     {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={t(pop)}
       changed={query => setSearching(!!query.trim())} pending={searching && loadingFull}
       actions={pop === 'Commands' ? commands : quick} close={() => { setSearching(false); modal(undefined); }}/>}
-    {(pop === 'Find' || pop === 'Search') && <SearchHistory close={() => modal(undefined)}
-      more={pop === 'Find' ? { cursor: state.older, pending: !!state.paging, load: () => conversation.page() } : undefined}
-      entries={pop === 'Find' ? [[active, { title: session?.title || '', rows: state.rows }]] : [...cache.current].reverse()}
+    {(pop === 'Find' || pop === 'Search') && <SearchHistory close={() => { conversation.finishFind(); modal(undefined); }}
+      more={pop === 'Find' ? { older: searchWindow.older, newer: searchWindow.newer, pending: !!state.paging,
+        error: state.pageError, load: newer => conversation.page(newer, true) } : undefined}
+      entries={pop === 'Find' ? [[active, { title: session?.title || '', rows: searchWindow.rows }]] : [...cache.current].reverse()}
       clear={pop === 'Search' ? clearHistory : undefined}
-      go={(key, row, text) => { open(key); locate({ key: row, text }); }}/> }
+      go={(key, row, text) => { conversation.finishFind(row); open(key); locate({ key: row, text }); }}/> }
     {(pop === 'New' || pop === 'Schedule' || pop === 'Schedule new') && <Launch client={client} session={pop === 'Schedule new' ? undefined : session}
       directory={pop === 'New' ? directory : undefined}
       schedule={pop !== 'New'} close={() => modal(undefined)} created={(s, mode, draft) => {

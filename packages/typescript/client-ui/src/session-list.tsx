@@ -115,7 +115,7 @@ export function VirtualRows<T>({ className, label, rows, rowKey, estimate, scale
   useLayoutEffect(focusRow);
   return <div className={className} ref={container} role="list" aria-label={label} onKeyDown={e => {
     const current = Number((e.target as HTMLElement).closest('[data-index]')?.getAttribute('data-index'));
-    if (!Number.isInteger(current) || !rows.length) return;
+    if (!Number.isInteger(current) || !rows.length || e.ctrlKey || e.metaKey || e.altKey) return;
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 :
       e.key === 'ArrowDown' ? current + 1 : e.key === 'ArrowUp' ? current - 1 : -1;
     if (next < 0 || next >= rows.length) return;

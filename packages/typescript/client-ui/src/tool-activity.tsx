@@ -6,7 +6,7 @@ import { elapsed } from './counts';
 import type { Attachment } from './panels';
 import { cleanText, ToolOutput, type Call, type Result } from './tool-output';
 
-type Action = { key: string; call?: Call; result?: Result };
+type Action = { key: string; resultKey?: string; call?: Call; result?: Result };
 type Thought = { key: string; thought: string };
 type Step = Action | Thought;
 export type DisplayRow = Row & { action?: Action; steps?: Step[]; files?: Attachment[] };
@@ -37,7 +37,9 @@ export function toolRows(rows: Row[], full: boolean, target?: string): DisplayRo
     const last = batch.findLastIndex(row => row.action);
     if (last > 0) {
       const steps = batch.slice(0, last + 1).map(row => row.action ?? { key: row.key, thought: words(row.message) });
-      visible.push({ ...batch[0]!, steps }, ...batch.slice(last + 1));
+      // The last result stays put when older steps (even its call) arrive.
+      const tail = batch[last]!;
+      visible.push({ ...tail, key: tail.action!.resultKey!, steps }, ...batch.slice(last + 1));
     } else visible.push(...batch);
     batch = [];
   }
@@ -56,7 +58,8 @@ export function toolRows(rows: Row[], full: boolean, target?: string): DisplayRo
     const pair = results.get(m.callId);
     const selected = row.key === target || (target !== undefined && pair?.key === target);
     const key = selected && target ? target : row.key;
-    const action: Action = m.type === 'tool-call' ? { key, call: m, result: pair?.message } : { key, result: m };
+    const action: Action = m.type === 'tool-call' ? { key, call: m, result: pair?.message, resultKey: pair?.key } :
+      { key, result: m, resultKey: row.key };
     const status = outcome(action);
     const kind = m.toolClass ?? action.result?.toolClass;
     if (!selected && !status && kind === 'script' && pair &&
@@ -126,7 +129,7 @@ export function ToolAction({ action, selected }: { action: Action; selected?: bo
   const status = outcome(action);
   const error = status === 'Failed' || status === 'Interrupted';
   const text = cleanText(title.slice(0, 512));
-  return <details className="tool-action" open={open} onToggle={event => toggle(event.currentTarget.open)}>
+  return <details className="tool-action" data-step={action.key} open={open} onToggle={event => toggle(event.currentTarget.open)}>
     <summary title={path}>
       <Icon/><span className="tool-name"><span className="truncate">{text}</span>
         {detail && detail !== title && <small className="truncate">{cleanText(detail.slice(0, 512))}</small>}</span>
@@ -151,7 +154,7 @@ export function ToolGroup({ steps }: { steps: Step[] }) {
     <summary><Layers/>{formatMessage('{count} steps', { count: actions.length })}
       <small className="truncate">{[...names].slice(0, 3).join(' · ')}</small><ChevronRight/></summary>
     {open && steps.map(step => 'thought' in step ?
-      <details key={step.key}><summary>{t('Thinking')}</summary><pre>{step.thought}</pre></details> :
+      <details key={step.key} data-step={step.key}><summary>{t('Thinking')}</summary><pre>{step.thought}</pre></details> :
       <ToolAction key={step.key} action={step}/>)}
   </details>;
 }

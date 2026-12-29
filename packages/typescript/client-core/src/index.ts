@@ -43,16 +43,17 @@ export const words = (m: AgentMessage) => m.type === 'user-message' ? m.text :
   m.type === 'model-output' || m.type === 'thinking' ? m.text ?? m.delta ?? '' : '';
 export { newId };
 export type Row = { key: string; message: AgentMessage; bytes: number };
+type HistoryPage = { rows: Row[]; older?: string; newer?: string; end?: string };
 export type Snapshot = {
   live: LiveState;
-  rows: Row[]; older?: string; newer?: string; paging?: string;
-  total?: number; historyMs?: number;
+  rows: Row[]; older?: string; newer?: string; paging?: string; pageError?: 'older' | 'newer';
+  total?: number; historyMs?: number; findPage?: HistoryPage;
   session?: Extract<Frame, { kind: 'session' }>; compatible: boolean;
   status: 'Connecting' | 'Online' | 'Offline' | 'Ended' | 'Failed';
   // A problem the reader can dismiss, and why this attachment cannot write.
   feedback?: string; refusal?: string;
   // History arrived at least once, and whether the wait for it is overdue.
-  loaded: boolean; slow?: boolean;
+  loaded: boolean; slow?: boolean; gap?: boolean;
   usage?: Extract<AgentMessage, { type: 'token-count' }>; context?: { used: number; max?: number };
   outbox?: { id: string; text: string };
   options?: Extract<Frame, { kind: 'options' }>;
@@ -72,8 +73,8 @@ function row(message: AgentMessage): Row {
   return { key: identity ? JSON.stringify([message.type, identity]) : newId(),
     message, bytes: 2 * JSON.stringify(message).length };
 }
-const rowLimit = 500;
-const byteLimit = 4 * 1024 * 1024;
+const rowLimit = 2000;
+const byteLimit = 16 * 1024 * 1024;
 // State and internal records. They are applied or ignored, never displayed,
 // so they must not push real messages out of the bounded window either.
 const internalEvents = new Set(['claude.init', 'init', 'transcript.unknown-type', 'dsh.session-event']);
@@ -98,8 +99,13 @@ export class Conversation {
   private value: Snapshot = { status: 'Connecting', rows: [], live: emptyLive, loaded: false, compatible: false, commands: [], reconnects: 0 };
   private paint?: number;
   private canPageForward = false;
-  private requested?: { cursor: string; newer: boolean };
-  private bytes = 0;
+  private requested?: { cursor: string; newer: boolean; find: boolean };
+  // Each cursor separates rows [0, index) from the next page or the live tail.
+  private boundaries: { index: number; cursor: string }[] = [];
+  private tailMissing = false;
+  private refreshCursor?: string;
+  private refreshing?: string;
+  readonly reading = new Set<string>();
   private openedAt = 0;
   private failure?: string;
   private refused = false;
@@ -153,69 +159,127 @@ export class Conversation {
     this.openedAt = performance.now();
     this.refused = false;
     this.resuming = true;
+    this.refreshing = this.refreshCursor = undefined;
     const generation = this.generation;
     this.publish({ status: 'Connecting', compatible: false, session: undefined, refusal: undefined, slow: false,
-      paging: undefined, commands: [], historyMs: undefined, ...(this.attempt ? {} : { feedback: undefined }) });
+      paging: undefined, findPage: undefined, commands: [], historyMs: undefined, ...(this.attempt ? {} : { feedback: undefined }) });
     this.historyTimer = setTimeout(() => this.publish({ slow: true }), 20000);
     this.socket = this.client.attach(this.ref, options, event => {
       if (this.generation === generation) this.receive(event);
     });
   }
   dismiss() { this.publish({ feedback: undefined }); }
-  // A fresh attachment repeats the newest messages. When they overlap what is
-  // already loaded, keep the earlier part so the reader does not lose a place.
-  // Another full history on the same attachment is a rewrite, such as undo or
-  // compaction, and a complete one has nothing before it. Neither keeps rows.
+  // Reattaching repeats the tail. Count unkeyed records back from the first
+  // match, so the new frame starts exactly at its own older cursor.
   private retained(incoming: Row[]) {
     const known = new Map(this.value.rows.map((item, i) => [item.key, i]));
     const first = incoming.findIndex(item => known.has(item.key));
-    // Messages without a key cannot be matched. The ones before the overlap
-    // are loaded already, directly before it.
-    return first < 0 || this.value.newer ? [] : this.value.rows.slice(0, Math.max(0, known.get(incoming[first]!.key)! - first));
+    return first < 0 ? 0 : Math.max(0, known.get(incoming[first]!.key)! - first);
   }
-  private project(input: AgentMessage[], mode: 'older' | 'reset' | 'append' | 'newer', keep = false) {
+  private project(input: AgentMessage[], mode: 'older' | 'reset' | 'append' | 'newer', cursor?: string, end?: string) {
     const incoming = input.filter(m => !isRecord(m)).map(row);
-    let rows = mode === 'reset' ? keep ? this.retained(incoming) : [] : this.value.rows.slice();
-    const kept = mode === 'reset' && rows.length > 0;
-    if (mode === 'reset') this.bytes = rows.reduce((size, item) => size + item.bytes, 0);
-    // Evict only at a server-supplied boundary. A page may contain unkeyed
-    // messages, so retaining half a page and fetching it again duplicates rows.
-    if ((mode === 'older' || mode === 'newer') && (incoming.length + rows.length > rowLimit ||
-        incoming.reduce((size, item) => size + item.bytes, this.bytes) > byteLimit)) {
-      rows = [];
-      this.bytes = 0;
-      this.publish({ interrupted: true, ...(mode === 'older' ?
-        { newer: this.canPageForward ? this.requested?.cursor : undefined } : { older: this.requested?.cursor }) });
+    const previous = this.value;
+    let { older, newer, interrupted } = previous;
+    let missing = this.tailMissing;
+    let rows = previous.rows.slice();
+    let cuts = this.boundaries.slice();
+    if (mode === 'reset') {
+      const keep = this.resuming && cursor && !this.tailMissing ? this.retained(incoming) : 0;
+      // A returning tab may be several windows away from the latest frame.
+      if (this.resuming && cursor && !keep && this.reading.size &&
+          !incoming.some(item => this.reading.has(item.key))) {
+        this.tailMissing = true;
+        newer = this.canPageForward ? newer ?? cuts.find(c => c.index === rows.length)?.cursor : undefined;
+        this.publish({ interrupted: !newer, newer });
+        return;
+      }
+      rows.length = keep;
+      cuts = cuts.filter(c => c.index < keep);
+      if (keep && cursor) cuts.push({ index: keep, cursor });
+      else older = cursor;
+      newer = undefined;
+      interrupted = missing = false;
+    } else if (mode === 'older') {
+      incoming.reverse();
+      older = cursor;
+    } else if (mode === 'newer') {
+      newer = cursor;
+      if (!newer) interrupted = missing = false;
     }
-    if (mode === 'older') incoming.reverse();
+    const before = rows.length;
     for (let item of incoming) {
       const index = rows.findIndex(r => r.key === item.key);
       if (index >= 0) {
         if (mode === 'older') continue;
-        const previous = rows[index]!;
+        const old = rows[index]!.message;
         const m = item.message;
         if ((m.type === 'model-output' || m.type === 'thinking') && m.delta && m.text === undefined) {
-          const text = words(previous.message) + m.delta;
+          const text = words(old) + m.delta;
           item = { key: item.key, message: { ...m, text }, bytes: item.bytes + 2 * text.length };
         }
-        this.bytes -= previous.bytes;
-        if (m.type === 'user-message' && m.steeringId && previous.message.type === 'user-message' && previous.message.queued) {
+        if (m.type === 'user-message' && m.steeringId && old.type === 'user-message' && old.queued) {
           rows.splice(index, 1);
+          cuts = cuts.map(c => c.index > index ? { ...c, index: c.index - 1 } : c);
           rows.push(item);
         } else rows[index] = item;
       } else if (mode === 'older') rows.unshift(item);
       else rows.push(item);
-      this.bytes += item.bytes;
     }
-    let clipped = false;
-    while ((rows.length > rowLimit || this.bytes > byteLimit) && rows.length > 1) {
-      this.bytes -= (mode === 'older' ? rows.pop() : rows.shift())!.bytes;
-      clipped = true;
+    // The request cursor joins the two pages. The reply names the far edge.
+    const added = rows.length - before;
+    if (mode === 'older' && added && previous.older) {
+      cuts = cuts.map(c => ({ ...c, index: c.index + added }));
+      cuts.unshift({ index: added, cursor: previous.older });
     }
-    // The saved cursor points before the released rows. Following it would
-    // leave a hole, so the next request for older messages starts over.
-    this.publish({ rows, ...(clipped ? mode === 'older' ? { interrupted: true } : { older: undefined, interrupted: true } : {}) });
-    return kept;
+    if (mode === 'newer' && added && previous.newer && cuts.at(-1)?.index !== before)
+      cuts.push({ index: before, cursor: previous.newer });
+    if (end && rows.length && cuts.at(-1)?.index !== rows.length) cuts.push({ index: rows.length, cursor: end });
+
+    // A page may contain unkeyed messages. Release it whole or a return
+    // trip over this boundary would duplicate the part left behind.
+    let bytes = rows.reduce((size, item) => size + item.bytes, 0);
+    while (rows.length > rowLimit || bytes > byteLimit) {
+      // Live output can arrive while the reader is at the oldest edge.
+      const back = mode === 'older' || mode === 'append' && cuts.length > 0 &&
+        rows.slice(0, cuts[0]!.index).some(item => this.reading.has(item.key));
+      const cut = back ? cuts.findLast(c => c.index < rows.length) : cuts[0];
+      const released = cut && (back ? rows.slice(cut.index) : rows.slice(0, cut.index));
+      if (!cut || !released || released.length === rows.length || released.some(r => this.reading.has(r.key))) {
+        if (mode === 'older' || mode === 'newer') this.publish({ pageError: mode });
+        else {
+          this.tailMissing = true;
+          this.publish({ interrupted: true });
+        }
+        return;
+      }
+      for (const item of released) bytes -= item.bytes;
+      if (back) {
+        rows.length = cut.index;
+        cuts = cuts.filter(c => c.index < cut.index);
+        newer = this.canPageForward ? cut.cursor : undefined;
+        missing = true;
+        interrupted = !newer;
+      } else {
+        rows = rows.slice(cut.index);
+        cuts = cuts.slice(1).map(c => ({ ...c, index: c.index - cut.index }));
+        older = cut.cursor;
+      }
+    }
+    this.tailMissing = missing;
+    this.boundaries = cuts;
+    this.publish({ rows, older, newer, interrupted });
+
+    // A long live tail eventually needs another reloadable boundary. Ask
+    // only as it grows, from the reconnect cursor of the last history frame.
+    if (mode === 'append' && this.refreshCursor && !this.refreshing && !missing && !globalThis.document?.hidden &&
+        (rows.length >= rowLimit / 2 || bytes >= byteLimit / 2)) {
+      const start = cuts.at(-1)?.index ?? 0;
+      if (rows.length - start < rowLimit / 2 && rows.slice(start).reduce((n, r) => n + r.bytes, 0) < byteLimit / 2) return;
+      this.refreshing = newId();
+      try {
+        this.socket?.send({ kind: 'history-refresh', clientMessageId: this.refreshing, cursor: this.refreshCursor, limit: 500 });
+      } catch { this.refreshCursor = this.refreshing = undefined; }
+    }
   }
   // The session frame describes the moment of attaching. Follow live status
   // from there, or Stop and the activity marks go stale within one turn.
@@ -245,35 +309,57 @@ export class Conversation {
         this.attempt = 0;
         this.publish({ session: event, status: 'Online', occupied: false, attached: true, feedback: undefined });
         break;
-      case 'history':
+      case 'history': {
+        if ('clientMessageId' in event && event.clientMessageId && event.reset === false) {
+          if (event.clientMessageId !== this.refreshing) break;
+          this.refreshing = this.refreshCursor = undefined;
+          if (!event.endCursor || this.tailMissing) break;
+          // A refresh restates a persisted prefix. It must not append a
+          // second copy of unkeyed rows, or replace newer streaming text.
+          const start = this.boundaries.at(-1)?.index ?? 0;
+          const prefix = event.messages.filter(m => !isRecord(m)).map(row);
+          const live = this.value.rows.slice(start, start + prefix.length);
+          if (!prefix.length || !prefix.every((item, i) => item.key === live[i]?.key ||
+              JSON.stringify(item.message) === JSON.stringify(live[i]?.message))) break;
+          this.boundaries.push({ index: start + prefix.length, cursor: event.endCursor });
+          if ('cursor' in event && typeof event.cursor === 'string') this.refreshCursor = event.cursor;
+          break;
+        }
+        this.refreshing = undefined;
         this.canPageForward = !!event.newerHistory && !!event.endCursor;
+        this.refreshCursor = this.canPageForward ? event.attachTicket : undefined;
         if (this.value.historyMs === undefined) this.publish({ historyMs: Math.round(performance.now() - this.openedAt) });
         clearTimeout(this.historyTimer);
-        {
-          const older = this.value.older;
-          const kept = this.project(event.messages, event.reset === false ? 'append' : 'reset', this.resuming && !!event.olderCursor);
-          this.resuming = false;
-          this.publish({ older: kept ? older : event.olderCursor, newer: undefined, paging: undefined, interrupted: !!event.gap,
-            total: event.truncated?.total, loaded: true, slow: false, ...(event.reset !== false && { outbox: undefined }) });
-        }
+        clearTimeout(this.pageTimer);
+        this.project(event.messages, event.reset === false ? 'append' : 'reset', event.olderCursor, event.endCursor);
+        this.resuming = false;
+        this.publish({ paging: undefined, pageError: undefined, findPage: undefined,
+          gap: !!event.gap || !!event.truncated && !event.olderCursor, ...(event.gap && { interrupted: true }),
+          total: event.truncated?.total, loaded: true, slow: false, ...(event.reset !== false && { outbox: undefined }) });
         for (const message of event.messages) if (message.type === 'token-count' || message.type === 'metadata-update') this.observeState(message);
         this.publish({ live: event.messages.reduce(applyLive, event.reset === false ? this.value.live : emptyLive) });
         break;
-      case 'history-page':
+      }
+      case 'history-page': {
         if (!this.value.paging || this.value.paging !== event.clientMessageId) break;
         clearTimeout(this.pageTimer);
-        if (this.requested?.newer !== (event.direction === 'newer')) {
-          this.publish({ paging: undefined, feedback: 'History changed. Return to the latest messages.', interrupted: true });
+        const newer = event.direction === 'newer';
+        const next = event.hasMore ? event.cursor : undefined;
+        const request = this.requested;
+        if (!request || request.newer !== newer || event.hasMore && (!next || next === request.cursor) ||
+            !request.find && request.cursor !== (newer ? this.value.newer : this.value.older)) {
+          this.publish({ paging: undefined, pageError: this.requested?.newer ? 'newer' : 'older' });
           break;
         }
-        if (event.direction === 'newer') {
-          this.project(event.messages, 'newer');
-          this.publish({ newer: event.hasMore ? event.cursor : undefined, paging: undefined });
-        } else {
-          this.project(event.messages, 'older');
-          this.publish({ older: event.hasMore ? event.cursor : undefined, paging: undefined });
-        }
+        if (request.find) {
+          const rows = event.messages.filter(m => !isRecord(m)).map(row);
+          const cursor = request.cursor;
+          this.publish({ findPage: newer ? { rows, older: cursor, newer: next, end: event.cursor } :
+            { rows, older: next, newer: this.canPageForward ? cursor : undefined } });
+        } else this.project(event.messages, newer ? 'newer' : 'older', next, newer && !next ? event.cursor : undefined);
+        this.publish({ paging: undefined });
         break;
+      }
       case 'message':
         this.observeState(event.message);
         if (isRecord(event.message)) break;
@@ -284,8 +370,7 @@ export class Conversation {
           const { clientKey, text: echo } = event.message;
           if (clientKey ? clientKey === id : echo.trimStart().startsWith(text.trim())) this.publish({ outbox: undefined });
         }
-        if (this.value.newer && !['permission-request', 'permission-resolved', 'question-request', 'question-resolved'].includes(event.message.type)) {
-          this.publish({ interrupted: true });
+        if (this.tailMissing && !['permission-request', 'permission-resolved', 'question-request', 'question-resolved'].includes(event.message.type)) {
           break;
         }
         this.project([event.message], 'append');
@@ -303,11 +388,15 @@ export class Conversation {
         if (!this.value.loaded || this.value.status !== 'Online') this.publish({ refusal: event.message });
         break;
       case 'nack': case 'error': {
+        if (event.clientMessageId && event.clientMessageId === this.refreshing) {
+          this.refreshing = this.refreshCursor = undefined;
+          break;
+        }
         const reply = event.clientMessageId ? this.replies.get(event.clientMessageId) : undefined;
         if (reply) { this.failure = event.message; reply.fail(Error(plain(event.message))); break; }
         if (event.clientMessageId && event.clientMessageId === this.value.paging) {
           clearTimeout(this.pageTimer);
-          this.publish({ paging: undefined, older: undefined, interrupted: true });
+          this.publish({ paging: undefined, pageError: this.requested?.newer ? 'newer' : 'older' });
           break;
         }
         // The broker repeats a refused action as a bare error. The control
@@ -338,18 +427,37 @@ export class Conversation {
         }, Math.min(30000, 1000 * 2 ** Math.min(this.attempt++, 5)));
     }
   }
-  page(newer = false) {
-    const cursor = newer ? this.value.newer : this.value.older;
+  // Find can cross either edge without displacing the reader. Adopt its
+  // page only if the reader actually chooses a result.
+  finishFind(key?: string) {
+    const page = this.value.findPage;
+    if (this.requested?.find && this.value.paging) {
+      clearTimeout(this.pageTimer);
+      this.publish({ paging: undefined });
+    }
+    if (this.requested?.find && this.value.pageError) this.publish({ pageError: undefined });
+    if (!page) return;
+    if (key && page.rows.some(r => r.key === key)) {
+      const { rows, older, newer, end } = page;
+      this.boundaries = end && !newer ? [{ index: rows.length, cursor: end }] : [];
+      this.tailMissing = !!newer || !end;
+      this.publish({ rows, older, newer, interrupted: !end && !newer });
+    }
+    this.publish({ findPage: undefined });
+  }
+  page(newer = false, find = false) {
+    const source = find && this.value.findPage ? this.value.findPage : this.value;
+    const cursor = newer ? source.newer : source.older;
     if (!cursor || this.value.paging || this.value.status !== 'Online') return;
     const id = newId();
-    this.requested = { cursor, newer };
+    this.requested = { cursor, newer, find };
     try {
       this.socket?.send({ kind: 'history-page', cursor, limit: 100, clientMessageId: id,
         ...(newer ? { direction: 'newer' } : {}) });
-    } catch (e) { this.publish({ feedback: errorText(e) }); return; }
-    this.publish({ paging: id });
+    } catch { this.publish({ pageError: newer ? 'newer' : 'older' }); return; }
+    this.publish({ paging: id, pageError: undefined });
     this.pageTimer = setTimeout(() => {
-      if (this.value.paging === id) this.publish({ paging: undefined, feedback: 'History request timed out.' });
+      if (this.value.paging === id) this.publish({ paging: undefined, pageError: newer ? 'newer' : 'older' });
     }, 30000);
   }
   send(event: Outgoing) {

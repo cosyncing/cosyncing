@@ -1,9 +1,9 @@
 import { t, tr } from './i18n';
 import { clock, compactCount } from './counts';
-import { ToolAction, ToolGroup, toolRows } from './tool-activity';
+import { ToolAction, ToolGroup, toolRows, type DisplayRow } from './tool-activity';
 import { StructuredValue, Workspace } from './tool-output';
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { elementScroll, useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
 import { CONTEXT_INJECTION_EVENT, PEER_MESSAGE_EVENT, STEERING_MESSAGE_EVENT, type AgentMessage, type ContextInjectionPayload,
   type ModelOption, type PeerMessagePayload, type SteeringMessagePayload } from '@cosyncing/protocol';
@@ -221,21 +221,58 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
   });
   return toolRows(visible, mode === 'full', target);
 }
-// Where the reader left each conversation, for as long as it stays loaded.
+function* messageKeys(row: DisplayRow) {
+  yield row.key;
+  if (row.action?.resultKey) yield row.action.resultKey;
+  for (const step of row.steps ?? []) {
+    yield step.key;
+    if ('resultKey' in step && step.resultKey) yield step.resultKey;
+  }
+}
+// Keep a message and its distance above the viewport. Its display row can
+// change when a call, its result and the rest of the group arrive separately.
 const places = new WeakMap<Conversation, { key: string; top: number }>();
 export function Transcript({ state, conversation, client, jump, openFile, quote, mode }: {
   client: Client; state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string }; openFile: (path: string, file?: Attachment, line?: number) => void;
   quote: (text: string) => void; mode: Mode;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const place = useRef(places.get(conversation));
-  const follow = useRef(!place.current);
-  const [away, setAway] = useState(!!place.current);
+  const follow = useRef(!places.has(conversation));
+  const [away, setAway] = useState(!follow.current);
+  const direction = useRef<'older' | 'newer' | 'start'>(undefined);
+  const [seeking, seek] = useState(false);
+  const lastTop = useRef(0);
+  const [space, reserve] = useState(0);
   const rows = useMemo(() => displayRows(state.rows, mode, jump?.key), [state.rows, mode, jump?.key]);
+  const positions = useMemo(() => {
+    const indices = new Map<string, number>();
+    rows.forEach((row, i) => {
+      for (const key of messageKeys(row)) indices.set(key, i);
+    });
+    return indices;
+  }, [rows]);
+  // The browser measures a drag of the scroll bar from where it began. Moving
+  // the view or resizing the page meanwhile keeps it from reaching the top.
+  const held = useRef(false);
+  const [frozen, freeze] = useState<number>();
   const list = useVirtualizer({
-    count: rows.length, getScrollElement: () => container.current, estimateSize: () => 96,
-    getItemKey: i => rows[i]!.key, overscan: 5,
+    count: rows.length, getScrollElement: () => container.current, estimateSize: i => rows[i]?.steps ? 36 : 96,
+    getItemKey: i => rows[i]!.key, overscan: 5, paddingStart: 36, paddingEnd: 8 + space,
+    anchorTo: 'end', scrollEndThreshold: follow.current ? 1 : -1,
+    scrollToFn(offset, options, view) {
+      if (held.current) return;
+      elementScroll(offset, options, view);
+      // A measurement correction is not a request for another page.
+      lastTop.current = view.scrollElement?.scrollTop ?? 0;
+    },
   });
+  // Include re-measurements during backward scrolling and the row just
+  // above a message anchored a few pixels below the top of the viewport.
+  list.shouldAdjustScrollPositionOnItemSizeChange = (item, _, view) => {
+    const place = places.get(conversation);
+    const anchor = place && positions.get(place.key);
+    return anchor === undefined ? item.end <= (view.scrollOffset ?? 0) : item.index < anchor;
+  };
   const total = list.getTotalSize();
   const openCard = useRef((file: Attachment) => opener.current(file.name, file)).current;
   const opener = useRef(openFile);
@@ -243,86 +280,198 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
   const workspace = useMemo(() => ({ client, target: conversation.ref,
     open: (path: string, line?: number) => opener.current(path, undefined, line) }), [client, conversation]);
   const lastJump = useRef<{ key: string }>(undefined);
+
+  function remember(el: HTMLElement, keep = false) {
+    lastTop.current = el.scrollTop;
+    conversation.reading.clear();
+    if (follow.current) { places.delete(conversation); return; }
+    const first = list.getVirtualItemForOffset(el.scrollTop);
+    if (!first) return;
+    const last = list.getVirtualItemForOffset(el.scrollTop + el.clientHeight)!;
+    for (let i = Math.max(0, first.index - 1); i <= Math.min(rows.length - 1, last.index + 1); i++) {
+      for (const key of messageKeys(rows[i]!)) conversation.reading.add(key);
+    }
+    if (keep) return;
+    const row = rows[first.index]!;
+    let key = row.key;
+    let top = el.scrollTop - first.start;
+    if (row.steps && top > 0) {
+      const node = list.elementsCache.get(row.key);
+      for (const step of node?.querySelectorAll<HTMLElement>('.tool-group[open] > [data-step]') ?? []) {
+        if (step.offsetTop > top) break;
+        if (step.offsetTop + step.offsetHeight > top) {
+          key = step.dataset.step!;
+          top -= step.offsetTop;
+          break;
+        }
+      }
+    }
+    places.set(conversation, { key, top });
+  }
+  function stop() {
+    direction.current = undefined;
+    seek(false);
+  }
+  function latest() {
+    stop();
+    follow.current = true;
+    setAway(false);
+    reserve(0);
+    places.delete(conversation);
+    conversation.reading.clear();
+    if (state.newer || state.interrupted || state.paging) conversation.open();
+    else if (container.current) {
+      container.current.scrollTop = container.current.scrollHeight;
+      lastTop.current = container.current.scrollTop;
+    }
+  }
+  function loadMore() {
+    const el = container.current;
+    const way = direction.current;
+    if (!el || !way || held.current || document.hidden || !el.clientHeight || state.paging || state.status !== 'Online') return;
+    const newer = way === 'newer';
+    if (state.pageError === (newer ? 'newer' : 'older')) { stop(); return; }
+    const distance = newer ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop;
+    if ((way !== 'start' && distance >= el.clientHeight) || !(newer ? state.newer : state.older)) {
+      stop();
+      return;
+    }
+    conversation.page(newer);
+  }
+  function move(way: 'older' | 'newer' | 'start') {
+    const el = container.current!;
+    direction.current = way;
+    seek(way === 'start');
+    list.cancelScroll();
+    follow.current = way === 'newer' && !state.newer && !state.interrupted && el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+    setAway(!follow.current);
+    // Folded pages can be shorter than a screen. Leave room below the
+    // reader so the browser can still apply the entire prepend offset.
+    if (way === 'older' && !space && state.older && total < el.clientHeight) reserve(el.clientHeight - total);
+    if (way === 'start') el.scrollTop = 0;
+    if (follow.current || way === 'start') reserve(0);
+    remember(el);
+    loadMore();
+  }
   useLayoutEffect(() => {
+    const el = container.current!;
     if (jump && lastJump.current !== jump) {
-      let i = rows.findIndex(r => r.key === jump.key);
+      let i = positions.get(jump.key) ?? -1;
       if (i < 0 && jump.text) i = rows.findIndex(r => words(r.message) === jump.text);
       if (i !== -1) {
         lastJump.current = jump;
+        stop();
         follow.current = false;
-        list.scrollToIndex(i, { align: 'center' });
+        setAway(true);
+        list.scrollToIndex(i, { align: 'center', onSettled: landed => {
+          if (landed && container.current) remember(container.current);
+        } });
         requestAnimationFrame(() => {
           const decision = container.current?.querySelector<HTMLElement>('[data-index="' + i + '"] [data-decision]');
           (decision?.querySelector<HTMLInputElement>('input:enabled') ?? decision)?.focus({ preventScroll: true });
         });
+        remember(el);
+        return;
       }
-    } else if (place.current && rows.length) {
-      const { key, top } = place.current;
-      const at = rows.findIndex(r => r.key === key);
-      place.current = undefined;
-      const offset = at >= 0 && list.getOffsetForIndex(at, 'start');
-      if (offset) list.scrollToOffset(offset[0] + top);
-      else { follow.current = true; setAway(false); list.scrollToIndex(rows.length - 1, { align: 'end' }); }
-    } else if (follow.current && rows.length) list.scrollToIndex(rows.length - 1, { align: 'end' });
-    else if (!state.newer && !state.paging && container.current) {
-      // Opening a disclosure can grow the measured row without scrolling.
-      // Keep the reader in place until the latest message is in view again.
-      const el = container.current;
-      follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-      setAway(!follow.current);
     }
-  }, [total, rows, jump, list, state.outbox]);
-  const previous = useRef<{ key: string; top: number; newer: boolean } | null>(null);
-  function page(newer = false) {
-    const el = container.current;
-    if (!el || state.paging || state.status !== 'Online') return;
-    const top = el.scrollTop;
-    const item = list.getVirtualItems().find(item => item.end >= top);
-    if (item) previous.current = { key: rows[item.index]!.key, top: top - item.start, newer };
-    follow.current = false;
-    setAway(true);
-    conversation.page(newer);
-  }
+    const place = places.get(conversation);
+    if (direction.current === 'start') el.scrollTop = 0;
+    else if (!follow.current && place) {
+      const index = positions.get(place.key);
+      if (index !== undefined) {
+        const row = rows[index]!;
+        const step = row.steps && place.key !== row.key ?
+          list.elementsCache.get(row.key)?.querySelector<HTMLElement>('[data-step="' + CSS.escape(place.key) + '"]') : undefined;
+        // Refs mounted in this commit may already have corrected estimates.
+        list.getTotalSize();
+        el.scrollTop = list.measurementsCache[index]!.start + (step?.offsetTop ?? 0) + place.top;
+        remember(el, true);
+        return;
+      }
+    }
+    remember(el);
+  }, [rows, jump]);
   useLayoutEffect(() => {
-    const anchor = previous.current;
-    if (!anchor || state.paging) return;
-    previous.current = null;
-    const position = rows.findIndex(r => r.key === anchor.key);
-    if (position >= 0) {
-      const offset = list.getOffsetForIndex(position, 'start');
-      if (offset) list.scrollToOffset(offset[0] + anchor.top);
-    } else if (rows.length) {
-      list.scrollToIndex(anchor.newer ? 0 : rows.length - 1, { align: anchor.newer ? 'start' : 'end' });
-    }
-  }, [state.paging, rows, list]);
-  // Folded steps can leave a hundred messages shorter than the window. Fill
-  // it from history, a few pages at most, without moving the reader.
-  const filled = useRef(0);
+    const el = container.current!;
+    if (follow.current && rows.length) el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+  }, [total, rows, list.scrollRect?.height, state.outbox]);
   useEffect(() => {
-    const el = container.current;
-    if (!el || !state.loaded || !state.older || state.paging || state.newer || state.status !== 'Online' || jump ||
-        !follow.current || filled.current >= 3 || total >= el.clientHeight) return;
-    filled.current++;
-    conversation.page();
-  }, [total, state.loaded, state.older, state.paging, state.status]);
+    if (state.status !== 'Online') stop();
+    else loadMore();
+  }, [state.paging, state.older, state.newer, state.pageError, state.status, total]);
+
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      stop();
+      const target = e.target as HTMLElement;
+      const mod = e.ctrlKey || e.metaKey;
+      const prompt = target instanceof HTMLTextAreaElement && target.id === 'prompt';
+      const paging = e.key.startsWith('Page');
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || document.querySelector('dialog[open]') ||
+          (!(prompt && (paging || mod && !target.value)) && target.closest('input, textarea, select, [contenteditable], [data-decision]'))) return;
+      const el = container.current!;
+      if (mod) {
+        if (e.key === 'Home') move('start');
+        else if (e.key === 'End') latest();
+        else return;
+      } else {
+        // Opening a session leaves the focus in the sidebar.
+        if (!el.contains(target) && target !== document.body && !(paging && (prompt || target.closest('nav')))) return;
+        const up = ['Home', 'PageUp', 'ArrowUp'].includes(e.key);
+        if (!up && !['End', 'PageDown', 'ArrowDown'].includes(e.key)) return;
+        if (e.key === 'Home') el.scrollTop = 0;
+        else if (e.key === 'End') el.scrollTop = el.scrollHeight;
+        else el.scrollTop += (up ? -1 : 1) * (paging ? el.clientHeight * .9 : 40);
+        move(up ? 'older' : 'newer');
+      }
+      e.preventDefault();
+    }
+    window.addEventListener('keydown', key);
+    function release() {
+      if (!held.current) return;
+      held.current = false;
+      freeze(undefined);
+      remember(container.current!);
+      loadMore();
+    }
+    window.addEventListener('pointerdown', stop, true);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('blur', release);
+    window.addEventListener('wheel', stop, true);
+    document.addEventListener('visibilitychange', stop);
+    return () => {
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('pointerdown', stop, true);
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('blur', release);
+      window.removeEventListener('wheel', stop, true);
+      document.removeEventListener('visibilitychange', stop);
+    };
+  });
   return <div className="transcript-wrap">
-    {(state.older || state.newer || state.interrupted) && <div className="earlier bar">
-      {state.older && <button disabled={!!state.paging} onClick={() => page()}><ArrowUp/>{t('Earlier messages')}</button>}
-      {state.newer && <button disabled={!!state.paging} onClick={() => page(true)}><ArrowDown/>{t('Later messages')}</button>}
-      {state.interrupted && <button onClick={() => { follow.current = true; conversation.open(); }}>{t('Partial history · Return to latest')}</button>}
-      {state.paging && <small role="status">{t('Loading…')}</small>}
+    {(state.paging || state.pageError || seeking) && <div className="earlier bar" role="status">
+      {state.pageError ? <>{t('Could not load messages.')}<button onClick={() => {
+        direction.current = state.pageError;
+        conversation.page(state.pageError === 'newer');
+      }}>{t('Retry')}</button></> : seeking ? <><LoaderCircle className="spin"/>{t('Going to the start…')}</> : t('Loading…')}
     </div>}
-    <div className="transcript" ref={container} onClickCapture={e => {
-      if ((e.target as Element).closest('summary, .tool-output button')) follow.current = false;
-    }} onScroll={e => {
-      const el = e.currentTarget;
-      follow.current = !state.newer && !state.paging && el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-      setAway(!follow.current);
-      const top = follow.current ? undefined : list.getVirtualItems().find(item => item.end >= el.scrollTop);
-      if (top) places.set(conversation, { key: rows[top.index]!.key, top: el.scrollTop - top.start });
-      else places.delete(conversation);
-      if (state.older && !previous.current && !state.paging && el.scrollTop < 80 &&
-        el.scrollHeight > el.clientHeight + 200 && !follow.current && !document.hidden && !jump) page();
+    <div className="transcript" ref={container} tabIndex={0} aria-label={t('Conversation')} onPointerDown={e => {
+      held.current = e.target === e.currentTarget && e.nativeEvent.offsetX >= e.currentTarget.clientWidth;
+      if (held.current) freeze(total);
+    }} onClickCapture={e => {
+      if ((e.target as Element).closest('summary, .tool-output button')) {
+        follow.current = false;
+        remember(e.currentTarget);
+      }
+    }} onWheel={e => {
+      const block = (e.target as Element).closest('pre');
+      if (block && (e.deltaY < 0 ? block.scrollTop > 0 : block.scrollTop + block.clientHeight < block.scrollHeight)) return;
+      if (!e.ctrlKey && e.deltaY) move(e.deltaY < 0 ? 'older' : 'newer');
+    }} onScrollCapture={e => {
+      if (e.target !== e.currentTarget) return;
+      const delta = e.currentTarget.scrollTop - lastTop.current;
+      if (delta) move(delta < 0 ? 'older' : 'newer');
     }}>
       {!rows.length && (state.status === 'Failed' ? <div className="empty problem"><strong>{tr('sessionDetailBootstrapFailureTitle')}</strong>
           <p>{state.feedback}</p><button className="outline" onClick={() => conversation.open()}>{t('Retry')}</button></div> :
@@ -331,24 +480,23 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
           <p>{tr('sessionDetailBootstrapTimeoutBody')}</p><button className="outline" onClick={() => conversation.open()}>{t('Retry')}</button></div> :
         <div className="empty" role="status"><LoaderCircle className="spin"/>{state.status === 'Offline' ? tr('sessionControlReconnecting') :
           tr('sessionDetailBootstrapLoadingTitle')}</div>)}
-      <Workspace.Provider value={workspace}><div className="paper" style={{ height: total }}>{list.getVirtualItems().map(item => {
-        const { message: m, key, action, steps, files } = rows[item.index]!;
-        return <div key={key} data-index={item.index} ref={list.measureElement}
-          className={'row' + (jump?.key === key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>
-          {steps ? <ToolGroup steps={steps}/> : action ? <ToolAction key={jump?.key === key ? 'selected' : 'tool'}
-            action={action} selected={jump?.key === key}/> :
-            m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} files={files} open={openCard} quote={quote}/> :
-            m.type === 'question-request' || m.type === 'permission-request' ? <Decision message={m} conversation={conversation}
-              enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}/>}
-        </div>;
-      })}</div></Workspace.Provider>
+      <Workspace.Provider value={workspace}><div className="paper" style={{ height: rows.length ? frozen ?? total : 0 }}>
+        {!!rows.length && !state.older && !state.gap && <small className="start">{t('Start of session')}</small>}
+        {list.getVirtualItems().map(item => {
+          const { message: m, key, action, steps, files } = rows[item.index]!;
+          return <div key={key} data-index={item.index} ref={list.measureElement}
+            className={'row' + (jump?.key === key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>
+            {steps ? <ToolGroup steps={steps}/> : action ? <ToolAction key={jump?.key === key ? 'selected' : 'tool'}
+              action={action} selected={jump?.key === key}/> :
+              m.type === 'model-output' || m.type === 'user-message' ? <TextMessage message={m} files={files} open={openCard} quote={quote}/> :
+              m.type === 'question-request' || m.type === 'permission-request' ? <Decision message={m} conversation={conversation}
+                enabled={state.compatible && state.session?.authority?.canMutate === true}/> : <Detail m={m} openFile={openFile}/>}
+          </div>;
+        })}</div></Workspace.Provider>
       {state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div className="bubble">{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
     </div>
-    {away && <button className="tail" onClick={() => {
-      follow.current = true;
-      if (state.newer || state.interrupted) conversation.open();
-      else list.scrollToIndex(rows.length - 1, { align: 'end' });
-    }}><ArrowDown/>{t('Latest')}</button>}
+    {(away || state.interrupted || state.newer) && <button className="tail" onClick={latest}>
+      <ArrowDown/>{t(state.interrupted ? 'Partial history · Return to latest' : 'Latest')}</button>}
   </div>;
 }
 
