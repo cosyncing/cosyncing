@@ -375,7 +375,9 @@ test('All servers and the sidebar respect background and IDE settings without hi
         await first.locator('.transcript').getByText('seeded answer 1').waitFor();
         await child.locator('[aria-current=true]').waitFor();
         serve.releaseAll();
-        await parent.getByRole('img', { name: 'Needs input' }).waitFor({ state: 'hidden' });
+        // The server notices an answer given in OpenCode when it next looks.
+        await broker.client().sessions({ refresh: true, window: '7d' });
+        await parent.getByRole('img', { name: 'Needs input' }).waitFor({ state: 'hidden', timeout: 2000 });
         serve.setBusy('ses_idle', true);
         await child.getByRole('img', { name: 'Working' }).waitFor({ timeout: 2000 });
         await parent.getByRole('img', { name: 'Working' }).waitFor();
