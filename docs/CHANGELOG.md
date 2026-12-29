@@ -13,6 +13,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- The desktop and browser previews keep their buttons in narrow panes, shrink
+  tabs instead of cutting them off, and open files and status below the
+  conversation when there is no room beside it. Changes scroll as one piece
+  and wrap long lines. Working sessions show a still mark.
 - Desktop and browser previews now show recent conversations and usage figures
   while they refresh. Clear saved content in Settings under Storage.
 

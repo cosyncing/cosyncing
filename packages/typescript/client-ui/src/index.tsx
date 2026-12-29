@@ -2,13 +2,14 @@ import { language, t, tr } from './i18n';
 import { StatusPanel } from './status-panel';
 import { Component, useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore, type DragEvent, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Bell, CalendarClock, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal,
+import { ArrowLeft, Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, MessageSquare, Monitor, MoreHorizontal,
   PanelLeft, PanelsTopLeft, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Roster } from '@cosyncing/broker-client';
 import { type Account, type ContentResult, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, savedTail, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
 import { identities, saveLater } from './saved';
 import { windowOf } from './usage';
+import { elapsed } from './counts';
 import { Dialog, Busy, Server, forgetAnswers, Splitter, localPath, load, save, useSaved, forgetSettings } from './common';
 import { Files, type FileLocation } from './files';
 import { Changes } from './diff';
@@ -1159,7 +1160,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   </>;
 }
 
-function TabMenu({ menu, actions, close }: { menu: Menu; actions: Action[]; close(): void }) {
+function TabMenu({ menu, actions, close }: { menu: { x: number; y: number }; actions: Action[]; close(): void }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current!;
@@ -1182,10 +1183,21 @@ function TabMenu({ menu, actions, close }: { menu: Menu; actions: Action[]; clos
     else return;
     e.preventDefault();
     e.stopPropagation();
-  }}>{actions.map((action, i) => <button key={action.label} className={i && action.group ? 'group' : undefined} role="menuitem" aria-label={t(action.label)} disabled={!!action.disabled}
+  }}>{actions.map((action, i) => <button key={i} className={i && action.group ? 'group' : undefined} role="menuitem" aria-label={t(action.label)} disabled={!!action.disabled}
     title={action.disabled && t(action.disabled)} onClick={() => { close(); action.run(); }}>
     {action.icon}<span>{t(action.label)}</span>{action.disabled ? <small>{t(action.disabled)}</small> : action.hint && <kbd>{action.hint}</kbd>}
   </button>)}</div>;
+}
+
+// Whole minutes only: a clock that ticks beside the text pulls the eye.
+function Since({ start }: { start?: number }) {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+  const minutes = start ? Math.floor((now - start) / 60000) : 0;
+  return minutes > 0 ? <span title={new Date(start!).toLocaleTimeString(document.documentElement.lang)}>{elapsed(minutes * 60000)}</span> : null;
 }
 
 const tabType = 'application/x-session-tab';
@@ -1210,7 +1222,12 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
 }) {
   const { id } = account;
   const { active, tabs, side } = pane;
-  const panelWidth = Math.max(300, pane.width);
+  // Beside the conversation while both fit, below it in a narrow pane. The
+  // toolbar and the message box stay in reach either way.
+  const beside = !box || box.width >= 641;
+  const panelWidth = Math.max(300, Math.min(pane.width, (box?.width ?? 1200) - 341));
+  const panelMost = Math.max(160, Math.round(((box?.height ?? 900) - 40) * .6));
+  const panelHeight = Math.max(160, Math.min(pane.height ?? 340, panelMost));
   const client = useMemo(() => host.client(id, pane.id), [host, id, pane.id]);
   const activeSession = byKey.get(active) ?? allByKey.get(active);
   const [review, reviewFile] = useState<string>();
@@ -1221,9 +1238,20 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   const [jump, locate] = useState<Request['jump']>();
   const [zone, highlight] = useState<Edge | 'strip'>();
   const strip = useRef<HTMLDivElement>(null);
+  const [room, measure] = useState(0);
+  const [listed, listTabs] = useState<{ x: number; y: number }>();
   useLayoutEffect(() => {
-    strip.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [active, box?.width, page]);
+    const el = strip.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => measure(el.clientWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [!box]);
+  // Tabs narrow to their icon. Past that a list holds the rest: a tab is
+  // never cut at the edge.
+  const fit = room ? Math.max(1, 1 + Math.floor((room - 152) / 42)) : tabs.length;
+  const first = Math.max(0, Math.min(tabs.length - fit, tabs.indexOf(active) - fit + 1));
+  const shownTabs = tabs.slice(first, first + fit);
   useLayoutEffect(() => { expand(false); anchor(undefined); locate(undefined); reviewFile(undefined); }, [active]);
   useLayoutEffect(() => { if (side !== 'Files' || page) { expand(false); anchor(undefined); } }, [side, page]);
   useLayoutEffect(() => { if (request?.jump) locate(request.jump); }, [request]);
@@ -1338,7 +1366,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   }
   return <div className={'pane' + (focused ? ' focus' : '') + (!box.y ? ' top' : '') + (right ? ' right' : '') + (!box.x && !sidebar ? ' left' : '')}
     data-pane={pane.id} tabIndex={-1} role="group" aria-label={titles[active] || t('Session')} onFocusCapture={focus} onPointerDownCapture={focus}
-    style={{ left: box.x, top: box.y, width: box.width, height: box.height, '--panel': panelWidth + 'px' } as CSSProperties}
+    style={{ left: box.x, top: box.y, width: box.width, height: box.height, '--panel': (beside ? panelWidth : panelHeight) + 'px' } as CSSProperties}
     onDragOver={e => {
       const areaName = area(e);
       highlight(areaName);
@@ -1356,7 +1384,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
       } catch { /* Ignore drops from other applications. */ }
     }}>
     <header className="tabs" inert={expanded}>{!sidebar && !box.x && !box.y && <button title={t('Toggle sidebar')} onClick={toggle}><PanelLeft/></button>}
-      <div className="strip" ref={strip}>{tabs.map(key => <div key={key} data-key={key} draggable
+      <div className="strip" ref={strip}>{shownTabs.map(key => <div key={key} data-key={key} draggable
         onContextMenu={e => { e.preventDefault(); context({ key, pane: pane.id, x: e.clientX, y: e.clientY }); }}
         onDragStart={e => lift(e, pane, key)} onDragEnd={e => { highlight(undefined); settle(e); }} className={'tab' + (!page && key === active ? ' selected' : '') + (selected.includes(key) ? ' marked' : '')}
         onAuxClick={e => { if (e.button === 1) close([key]); }}>
@@ -1369,24 +1397,31 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
         }}><AgentMark tool={JSON.parse(key)[0]}/><span className="truncate">{titles[key] || t('Session')}</span>
           {!(key === active && prior?.length) && <StatusMark status={lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/>}</button>
         <button title={t('Close session')} onClick={() => close(selected.includes(key) ? selected : [key])}><X/></button></div>)}</div>
+      {tabs.length > 1 && fit < tabs.length && <button className="more-tabs" title={t('All tabs')} aria-haspopup="menu" onClick={e => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        listTabs({ x: rect.left, y: rect.bottom });
+      }}>{tabs.length}<ChevronDown/></button>}
       {!page && <button title={t(reason ?? 'Split right')} aria-label={t('Split right')} disabled={!!reason} onClick={() => split('right')}><Columns2/></button>}
       <button title={t('More actions')} aria-haspopup="menu" onClick={e => {
         const rect = e.currentTarget.getBoundingClientRect();
         context({ pane: pane.id, key: active, x: rect.left, y: rect.bottom });
       }}><MoreHorizontal/></button>
     </header>
+    {listed && <TabMenu menu={listed} close={() => listTabs(undefined)} actions={tabs.map(key => ({
+      label: titles[key] || 'Session', icon: <AgentMark tool={JSON.parse(key)[0]}/>, run: () => open(key) }))}/>}
     {zone && <div className={'drop ' + zone}>{t('Open here')}</div>}
     {!page && (authorized || preview) && (!active ? <div className="empty">
       <button onClick={() => modal('Switch session')}>{t('Switch session')}</button>
       <button title={t('Close')} onClick={() => close([], pane.id)}><X/></button>
-    </div> : <div className="body">
+    </div> : <div className={beside ? 'body' : 'body stacked'}>
         <section className="chat" inert={expanded}><header className="toolbar">
           <button className="session-heading" title={t('Session status')} aria-pressed={side === 'Status'} onClick={() => panel('Status')}>
             <strong className="truncate">{session?.title || titles[active] || t(state.status === 'Failed' ? 'Session' : 'Opening session…')}</strong>
             <small className="truncate">{[session && project(session), session?.tool].filter(Boolean).join(' / ')}</small>
           </button>
           <small className={'control' + (prior?.length ? ' updating' : state.status === 'Online' ? '' : ' waiting')}>
-            {!updating && session && state.status === 'Online' && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/> · </>}{updating && prior?.length ? t(offline || state.status === 'Offline' ? 'Offline' : 'Updating') : control}</small>
+            {!updating && session && state.status === 'Online' && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/>
+              {session.status === 'working' && <Since start={state.run?.startedAt}/>} · </>}{updating && prior?.length ? t(offline || state.status === 'Offline' ? 'Offline' : 'Updating') : control}</small>
           {(state.status === 'Offline' || state.status === 'Ended') && <button className="reconnect" onClick={() => conversation.open()}>{t('Reconnect')}</button>}
           <button title={t('Find in session')} onClick={() => modal('Find')}><Search/></button>
           <button title={t('Review changes')} aria-pressed={side === 'Changes'} onClick={() => panel('Changes')}><GitCompare/></button>
@@ -1409,18 +1444,18 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
             client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
         </section>
         {side && updating && <aside className="panel"><Busy shape="list"/></aside>}
-        {side && !updating && <><Splitter value={panelWidth} set={width => set({ width })}/>
+        {side && !updating && <>{beside ? <Splitter value={panelWidth} max={box.width - 341} set={width => set({ width })}/> :
+          <Splitter below value={panelHeight} max={panelMost} set={height => set({ height })}/>}
           {side === 'Files' ? <Files key={active} account={id} pane={pane} set={set} target={conversation.ref} client={client}
             rows={state.rows} cwd={session?.cwd} location={location} anchor={anchor} expanded={expanded} expand={expand}
             openHtml={host.openHtml} transfers={transfers} quote={text => {
               expand(false);
-              if (box.width <= 740) set({ side: undefined });
               quote(text);
             }} remember={path => remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20))}/> :
           <Panel title={t(side)} close={() => set({ side: undefined })}>
             {side === 'Diagnostics' ? <Diagnostics state={state} latency={latency}/> :
               side === 'Changes' ? <Changes key={active} cwd={session?.cwd} initial={review} client={client} target={conversation.ref} rows={state.rows}
-                jump={key => { locate({ key }); if (box.width <= 740) set({ side: undefined }); }}/> :
+                jump={key => locate({ key })}/> :
               side === 'Terminal' ? <TerminalOutput rows={state.rows}/> :
               <StatusPanel key={active} client={client} conversation={conversation} session={session} state={state}
                 node={lineage.get(active)} server={name} open={open} fail={fail} mode={filters[active]}
@@ -1431,7 +1466,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
                   setFilters(next);
                 }}
                 review={path => { reviewFile(path); set({ side: 'Changes' }); }}
-                question={key => { locate({ key }); if (box.width <= 740) set({ side: undefined }); }}
+                question={key => locate({ key })}
                 opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
           </Panel>}</>}
       </div>)}

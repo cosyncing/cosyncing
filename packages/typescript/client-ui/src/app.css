@@ -36,8 +36,18 @@
   color: var(--ink);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
-  scrollbar-color: light-dark(#0003,#fff3) transparent;
-  scrollbar-width: thin;
+}
+/* macOS hides its own bars while idle. Elsewhere the system draws arrows. */
+:root:not([data-platform=darwin]) {
+  ::-webkit-scrollbar {width:12px;height:12px}
+  ::-webkit-scrollbar-button {display:none}
+  :is(::-webkit-scrollbar-track,::-webkit-scrollbar-corner) {background:none}
+  ::-webkit-scrollbar-thumb {background:light-dark(#0000001f,#ffffff24) content-box;border:3px solid transparent;border-radius:6px;min-height:40px;min-width:40px}
+  ::-webkit-scrollbar-thumb:hover {background-color:light-dark(#0005,#fff6)}
+  ::-webkit-scrollbar-thumb:active {background-color:light-dark(#0008,#fff9)}
+}
+@supports not selector(::-webkit-scrollbar) {
+  :root {scrollbar-color:light-dark(#0003,#fff3) transparent;scrollbar-width:thin}
 }
 :root[data-theme=light] {color-scheme:light}
 :root[data-theme=dark] {color-scheme:dark}
@@ -80,8 +90,10 @@ i.needs-input,.phase.needs-input i,.phase.paused i {background:var(--amber)}
 i.ok,.phase.done i {background:var(--good)}
 .phase.failed i {background:var(--error)}
 .status-mark {flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;font:700 11px/1 Lato}
-.status-mark.working {gap:2px}
-.status-mark.working b {width:3.5px;height:3.5px;border-radius:50%;background:var(--working)}
+/* Working is a still ring. It is told apart by shape and never asks for attention. */
+.status-mark.working::before {content:"";width:12px;height:12px;border-radius:50%;
+  background:conic-gradient(from 45deg,var(--working) 0 30%,color-mix(in srgb,var(--working) 26%,transparent) 0);
+  mask:radial-gradient(circle,transparent 3.6px,#000 4.1px)}
 .status-mark.failed {color:white;background:var(--error)}
 .status-mark.needs-input {display:inline-flex;width:16px;height:16px;color:white;background:var(--amber)}
 .status-mark.unread {display:inline-flex;width:16px;height:16px;background:none}
@@ -151,7 +163,6 @@ nav>.search {margin:10px 0 4px;flex:none}
 .roster .child .session {min-height:28px;font-size:.88rem;padding-block:4px}
 [data-density=compact] .child .session {min-height:23px;padding-block:2px}
 [data-density=spacious] .child .session {min-height:37px}
-.child .status-mark.working {transform:scale(.9)}
 .roster .session-line .kids {position:relative;flex:none;width:auto;min-height:22px;gap:1px;font-size:.8rem;color:var(--faint);padding:1px 4px 1px 1px;font-variant-numeric:tabular-nums}
 .kids svg {width:13px;height:13px}
 .kids[aria-expanded=true] svg {transform:rotate(90deg)}
@@ -176,6 +187,8 @@ nav>.search {margin:10px 0 4px;flex:none}
 .splitter {flex:none;position:relative;width:1px;background:var(--line);z-index:3;cursor:ew-resize;touch-action:none}
 .splitter:after {content:"";position:absolute;inset:0 -3px}
 .splitter:hover {background:var(--faint)}
+.splitter.below {width:auto;height:1px;cursor:ns-resize}
+.splitter.below:after {inset:-3px 0}
 
 /* Tabs and session header */
 .panes {position:relative;flex:1;min-height:0}
@@ -205,15 +218,24 @@ nav>.search {margin:10px 0 4px;flex:none}
 .sash:hover:before,.sash:active:before {background:var(--working)}
 .tabs {flex:none;height:40px;padding:0 6px;background:var(--nav);gap:0}
 .tabs>button {color:var(--faint);flex:none;padding:6px}
-.strip {scrollbar-width:none;gap:2px;align-self:stretch;align-items:end}
-.tab {max-width:230px;flex:0 1 auto;min-width:106px;gap:0;height:32px;color:var(--muted);border-radius:7px;padding:0 4px 0 10px}
+.strip {overflow:hidden;gap:2px;align-self:stretch;padding-inline:1px}
+.tab {flex:0 1 200px;min-width:40px;container-type:inline-size;position:relative;gap:0;height:30px;color:var(--muted);border-radius:7px;padding:0 4px 0 10px}
 .tab:hover {background:var(--hover)}
-.tab.selected {background:var(--bg);color:var(--ink);box-shadow:0 1px 2px #0001}
+.tab.selected {background:var(--bg);color:var(--ink);box-shadow:0 1px 2px #0001;min-width:150px}
 .tab button,.tab button:hover:not(:disabled) {background:none}
 .tab button:first-child {gap:7px;padding:0 6px 0 0;flex:1;font-size:.9rem}
 .tab button:last-child {padding:3px;color:var(--faint);flex:none}
 .tab button:last-child svg {width:13px;height:13px}
 .tab .agent-mark {flex:none;width:14px;height:14px}
+/* A narrow tab is its icon. Its close button waits for the pointer. */
+@container (width < 92px) {
+  .tab .truncate {display:none}
+  .tab>button:first-child {justify-content:center;padding:0;gap:3px}
+  .tab>button:last-child {position:absolute;right:3px;opacity:0;background:var(--hover)}
+  .tab:hover>button:last-child,.tab>button:last-child:focus-visible {opacity:1}
+}
+.tabs>.more-tabs {gap:2px;font-size:.84rem;font-variant-numeric:tabular-nums;color:var(--muted)}
+.more-tabs svg {width:13px;height:13px}
 :is([data-platform=win32],[data-platform=darwin]) :is(nav>header,.pane.top .tabs) {-webkit-app-region:drag}
 :is(nav>header,.tabs) :is(button,.tab),.tab-menu {-webkit-app-region:no-drag}
 [data-platform=win32] .pane.top.right .tabs {padding-right:clamp(6px, 6px + 100vw - env(titlebar-area-width, calc(100vw - 138px)) - env(titlebar-area-x, 0px), 180px)}
@@ -222,7 +244,7 @@ nav>.search {margin:10px 0 4px;flex:none}
 .tab-menu {position:fixed;z-index:12;display:grid;max-height:calc(100dvh - 8px);overflow:auto;width:max-content;min-width:252px;
   max-width:calc(100vw - 8px);padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--shadow)}
 .tab-menu button {position:relative;gap:10px;padding:7px 9px}
-.tab-menu button:not(:has(svg)) {padding-left:35px}
+.tab-menu button:not(:has(svg,img)) {padding-left:35px}
 .tab-menu .group {margin-top:9px}
 .tab-menu .group:before {content:"";position:absolute;inset:-5px 9px auto;border-top:1px solid var(--line)}
 .tab-menu svg {width:16px;color:var(--muted)}
@@ -431,7 +453,7 @@ meter[data-low=low]::-webkit-meter-optimum-value {background:var(--amber)}
 meter[data-low=critical]::-webkit-meter-optimum-value {background:var(--error)}
 
 /* Side panel */
-.panel {flex:none;width:min(var(--panel),50%);background:var(--bg)}
+.panel {flex:none;width:var(--panel);background:var(--bg)}
 .panel>header {padding:10px 12px 10px 18px;min-height:54px}
 .panel>header>svg:first-child {display:none}
 .panel header strong {flex:1;font-weight:600}
@@ -816,9 +838,8 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 .welcome img {width:150px}
 :is([data-platform=win32],[data-platform=darwin]) .welcome:before {content:"";position:fixed;inset:0 0 auto;height:40px;-webkit-app-region:drag}
 
-@container (max-width:520px) {
-  .toolbar>button:not(.session-heading,.reconnect) {display:none}
-  /* A lost connection keeps its words. */
+@container (max-width:600px) {
+  /* The buttons stay: words go first. A lost connection keeps them. */
   .toolbar .control:not(.waiting,.updating) {font-size:0;padding:0;gap:0}
   .toolbar .control .status-mark {margin-inline:6px}
   .composer .bar {gap:0}
@@ -842,16 +863,11 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
   .page {padding-block:22px 44px}
 }
 @media (hover:none) {.row-actions {opacity:1} .row:has(.mine) {z-index:1}}
-@container (max-width:740px) {
-  .body>.splitter {display:none}
-  .panel {position:absolute;inset:0;z-index:5;width:100%}
-}
+.body.stacked {flex-direction:column}
+.body.stacked>.panel {width:100%;height:var(--panel)}
+.body.stacked .chat {min-height:0}
 @media (prefers-reduced-motion:no-preference) {
   button {transition:background-color .1s}
-  .status-mark.working b {animation:hop 1.2s infinite}
-  .status-mark.working b:nth-child(2) {animation-delay:.15s}
-  .status-mark.working b:nth-child(3) {animation-delay:.3s}
-  @keyframes hop {0%,60%,100% {opacity:.45;transform:none}30% {opacity:1;transform:translateY(-2px)}}
   .spin {animation:spin 1.4s linear infinite}
   @keyframes spin {to {transform:rotate(360deg)}}
   dialog[open] {animation:show .12s ease-out}
@@ -859,7 +875,6 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 }
 
 /* Files */
-.file-panel,.panel:has(>.panel-content>.changes) {width:min(var(--panel),100% - 360px)}
 .file-panel .files {flex:1;container:files / inline-size;background:var(--bg);font-variant-numeric:tabular-nums}
 .files.expanded {position:absolute;inset:-40px 0 0;z-index:6}
 .body:has(.expanded)>.splitter {visibility:hidden}
@@ -890,9 +905,6 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 @container files (width >= 620px) {
   .with-tree .reader {display:flex}
   .with-tree:has(.reader) .file-tree {flex:0 0 clamp(192px,28%,236px)}
-}
-@container pane (max-width:740px) {
-  .file-panel,.panel:has(>.panel-content>.changes) {width:100%}
 }
 .file-tree .search {position:sticky;top:0;z-index:1;min-height:32px;margin-bottom:8px;background:var(--hover);box-shadow:0 0 0 10px var(--nav)}
 .file-tree .search:focus-within,.outline-list:focus-within {outline:2px solid var(--working)}
@@ -984,18 +996,33 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 .patch-tools {padding:4px 10px;justify-content:end}
 .patch-tools>small {margin-right:auto;padding-left:6px}
 .patch-tools select {flex:1;font-size:.88rem;text-overflow:ellipsis}
-.patch {overflow:auto;overflow-wrap:normal;font:13px/1.6 var(--mono)}
-.patch summary {list-style:none;font:600 .93rem/1.5 Lato,sans-serif;padding:12px 16px 6px;display:flex;gap:9px;align-items:center}
+/* One scroller for all files, so its bar is always in reach and a file moves as one piece. */
+.patch {flex:1;overflow:auto;overflow-wrap:normal;font:13px/1.6 var(--mono);container-type:inline-size}
+.patch>details {width:max-content;min-width:100%;padding-bottom:10px}
+.patch.wrap {overflow-x:hidden}
+.patch.wrap>details {width:100%}
+.patch-tools button[aria-pressed=true] {background:var(--active);color:var(--ink)}
+.patch summary {list-style:none;font:600 .93rem/1.5 Lato,sans-serif;padding:9px 16px 8px;display:flex;gap:9px;align-items:center;
+  position:sticky;z-index:2;top:0;left:0;width:calc(100cqw - 12px);background:var(--bg)}
+.patch summary:hover {background:var(--hover)}
+.patch p {font:.93rem/1.5 Lato,sans-serif;color:var(--muted);padding:8px 16px}
 .patch summary svg {width:14px;height:14px}
 .patch details:not([open]) summary svg {transform:rotate(-90deg)}
 .patch summary .change-count {flex:none}
 .patch .show-chat {font-family:Lato,sans-serif;font-size:.86rem;color:var(--muted);margin:4px 8px}
 .patch .show-chat svg {width:14px;height:14px}
-.patch-range {background:var(--nav);padding:3px 16px;color:var(--muted);font-size:12px;overflow-wrap:anywhere;user-select:none}
+.patch :is(.patch-range,.show-chat,p) {position:sticky;left:0;max-width:100cqw}
+.patch-range {width:calc(100cqw - 12px);background:var(--nav);padding:3px 16px;color:var(--muted);font-size:12px;overflow-wrap:anywhere;user-select:none}
 .patch [aria-current] .patch-range {background:var(--active)}
-.patch [data-hunk]>div:not(.patch-range) {overflow:auto}
-.patch-line {display:grid;grid-template-columns:5ch 5ch 2ch 1fr;width:max-content;min-width:100%;white-space:pre}
+.patch-line {display:grid;grid-template-columns:5ch 5ch 2ch minmax(max-content,1fr);white-space:pre;padding-right:16px}
+.patch.wrap .patch-line {grid-template-columns:5ch 5ch 2ch minmax(0,1fr);white-space:pre-wrap;overflow-wrap:anywhere}
+/* Numbers and signs stay while long lines move under them. */
+.patch:not(.wrap) .patch-line i {position:sticky;background:inherit;z-index:1}
+.patch:not(.wrap) .patch-line i:nth-of-type(1) {left:0}
+.patch:not(.wrap) .patch-line i:nth-of-type(2) {left:5ch}
+.patch:not(.wrap) .patch-line i:nth-of-type(3) {left:10ch}
 .patch-line code {font:inherit;padding:0;background:none;tab-size:2}
+.patch-line {background:var(--bg)}
 .patch-line.plus {background:var(--addition)}
 .patch-line.minus {background:var(--deletion)}
 .patch-line i {user-select:none;color:var(--faint);font-style:normal;text-align:right;padding-right:1ch}
@@ -1003,7 +1030,7 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 .patch-line i[data-sign]::before {content:attr(data-sign)}
 .patch-line i[data-sign] {color:var(--ink)}
 .side-by-side>div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-.side-by-side .patch-line {grid-template-columns:5ch 2ch minmax(0,1fr);width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+.patch .side-by-side .patch-line {grid-template-columns:5ch 2ch minmax(0,1fr);width:100%}
 
 /* Tables, tree and notebook */
 .source-tools.search input {flex:1;min-width:5em}

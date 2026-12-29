@@ -33,7 +33,7 @@ export function StatusMark({ status, unread, words, title }: { status?: Status; 
   const label = title ?? (state === 'failed' ? t('Failed') : state === 'working' ? tr('sessionRosterStatusWorking') : state === 'needs-input' ? tr('sessionRosterStatusNeedsInput') :
     state === 'unread' ? tr('sessionRosterReadyToReview') : tr('sessionRosterStatusIdle'));
   return <>{state !== 'idle' && <i className={'status-mark ' + state} title={label} role="img" aria-label={label} aria-hidden={words}>
-    {state === 'working' ? <><b/><b/><b/></> : state === 'needs-input' ? '?' : state === 'failed' ? '!' : null}
+    {state === 'needs-input' ? '?' : state === 'failed' ? '!' : null}
   </i>}{words && label}</>;
 }
 

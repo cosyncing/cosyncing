@@ -6,7 +6,7 @@ export const fileId = (tab: FileTab) => tab.artifact ? '\0' + tab.artifact : tab
 
 export type Leaf = {
   fileTabs?: Record<string, FileTab[]>;
-  id: string; tabs: string[]; active: string; titles?: Record<string, string>; side?: Side; width: number; file?: string;
+  id: string; tabs: string[]; active: string; titles?: Record<string, string>; side?: Side; width: number; height?: number; file?: string;
 };
 // Earlier layouts and links from another window carry just the current path.
 export function openFiles(pane: Leaf) {

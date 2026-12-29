@@ -897,6 +897,11 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       ]);
       await panes.first().getByText('Index ready').waitFor();
       await panes.nth(1).getByText('Queries ready').waitFor();
+      // Half a window still has its buttons, and a panel leaves the message box in reach.
+      await panes.nth(1).getByTitle('Browse files').click();
+      await panes.nth(1).locator('.file-panel').waitFor();
+      await panes.nth(1).getByLabel('Message', { exact: true }).click();
+      await panes.nth(1).getByTitle('Browse files').click();
       for (const [i, session] of [left, right].entries()) {
         const pane = panes.nth(i);
         await pane.getByLabel('Message', { exact: true }).fill(session.title);
