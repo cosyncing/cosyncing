@@ -255,9 +255,11 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
   // the view or resizing the page meanwhile keeps it from reaching the top.
   const held = useRef(false);
   const [frozen, freeze] = useState<number>();
+  const tail = useRef(false);
+  if (frozen === undefined) tail.current = away || !!state.interrupted || !!state.newer;
   const list = useVirtualizer({
     count: rows.length, getScrollElement: () => container.current, estimateSize: i => rows[i]?.steps ? 36 : 96,
-    getItemKey: i => rows[i]!.key, overscan: 5, paddingStart: 36, paddingEnd: 8 + space,
+    getItemKey: i => rows[i]!.key, overscan: 5, paddingStart: 36, paddingEnd: 14 + space,
     anchorTo: 'end', scrollEndThreshold: follow.current ? 1 : -1,
     scrollToFn(offset, options, view) {
       if (held.current) return;
@@ -311,6 +313,8 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
   function stop() {
     direction.current = undefined;
     seek(false);
+    held.current = false;
+    freeze(undefined);
   }
   function latest() {
     stop();
@@ -432,7 +436,10 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
       if (!held.current) return;
       held.current = false;
       freeze(undefined);
-      remember(container.current!);
+      const el = container.current!;
+      follow.current = !state.newer && !state.interrupted && el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+      setAway(!follow.current);
+      remember(el);
       loadMore();
     }
     window.addEventListener('pointerdown', stop, true);
@@ -458,7 +465,9 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
     </div>}
     <div className="transcript" ref={container} tabIndex={0} aria-label={t('Conversation')} onPointerDown={e => {
       held.current = e.target === e.currentTarget && e.nativeEvent.offsetX >= e.currentTarget.clientWidth;
-      if (held.current) freeze(total);
+      if (!held.current) return;
+      follow.current = false;
+      freeze(total);
     }} onClickCapture={e => {
       if ((e.target as Element).closest('summary, .tool-output button')) {
         follow.current = false;
@@ -470,7 +479,11 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
       if (!e.ctrlKey && e.deltaY) move(e.deltaY < 0 ? 'older' : 'newer');
     }} onScrollCapture={e => {
       if (e.target !== e.currentTarget) return;
-      const delta = e.currentTarget.scrollTop - lastTop.current;
+      const el = e.currentTarget;
+      const delta = el.scrollTop - lastTop.current;
+      // Hiding the button below enlarges the view, and the browser moves it
+      // back to the end. That is not the reader scrolling up.
+      if (follow.current && el.scrollHeight - el.scrollTop - el.clientHeight <= 2) { lastTop.current = el.scrollTop; return; }
       if (delta) move(delta < 0 ? 'older' : 'newer');
     }}>
       {!rows.length && (state.status === 'Failed' ? <div className="empty problem"><strong>{tr('sessionDetailBootstrapFailureTitle')}</strong>
@@ -495,7 +508,7 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
         })}</div></Workspace.Provider>
       {state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div className="bubble">{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
     </div>
-    {(away || state.interrupted || state.newer) && <button className="tail" onClick={latest}>
+    {tail.current && <button className="tail" onClick={latest}>
       <ArrowDown/>{t(state.interrupted ? 'Partial history · Return to latest' : 'Latest')}</button>}
   </div>;
 }
