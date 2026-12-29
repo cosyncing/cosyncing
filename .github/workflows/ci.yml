@@ -329,7 +329,9 @@ jobs:
       - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
         with:
           name: desktop-windows-x64-unsigned
-          path: output/desktop/*-unsigned-Setup.exe
+          path: |
+            output/desktop/*-unsigned-Setup.exe
+            output/desktop/installer-page.png
           if-no-files-found: error
           retention-days: 5
       - run: bun run check windows
