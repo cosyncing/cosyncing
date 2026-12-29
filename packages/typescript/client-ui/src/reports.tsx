@@ -26,12 +26,12 @@ function Heatmap({ report, metric, period, range, open }: Activity & ReportWindo
     const full = new Intl.NumberFormat(document.documentElement.lang);
     return calendar(report, period, range, metric).map(cell => {
       const { date, day } = cell;
-      const lines = [dates.format(Date.parse(date))];
-      if (day) {
-        lines.push(full.format(day.tokens) + ' ' + t('tokens'), full.format(day.requests) + ' ' + t('requests'));
-        if (metric === 'cost') lines.push(money(day.cost));
-      } else lines.push(tr('usageEnhancementNoReading'));
-      return { ...cell, lines };
+      // The page shows short numbers and screen readers get the full ones.
+      const lines = (count: (n: number) => string) => [dates.format(Date.parse(date)), ...day ? [
+        count(day.tokens) + ' ' + t('tokens'), count(day.requests) + ' ' + t('requests'),
+        ...metric === 'cost' ? [money(day.cost)] : [],
+      ] : [tr('usageEnhancementNoReading')]];
+      return { ...cell, label: lines(full.format).join(' · '), lines: lines(compactCount) };
     });
   }, [report, period, range, metric]);
   const [focus, move] = useState(() => Math.max(0, cells.findLastIndex(c => c.day)));
@@ -42,7 +42,7 @@ function Heatmap({ report, metric, period, range, open }: Activity & ReportWindo
     {!report.daily || !current ? <small>{tr('usageEnhancementNoReading')}</small> : <>
       <div className="weeks" onMouseLeave={() => point(undefined)}>
         {weekdays.map(i => <small key={i} style={{ gridRow: i + 1, gridColumn: 1 }}>{weekday(i)}</small>)}
-        {cells.map((cell, i) => <button key={cell.date} aria-label={cell.lines.join(' · ')} disabled={cell.future}
+        {cells.map((cell, i) => <button key={cell.date} aria-label={cell.label} disabled={cell.future}
           tabIndex={focus === i ? 0 : -1} style={{ gridRow: cell.row + 1, gridColumn: cell.column + 2, backgroundColor: fill(cell.shade) }}
           onMouseEnter={() => point(cell.future ? undefined : i)} onFocus={() => { move(i); point(undefined); }} onClick={() => open(cell.date)}
           onKeyDown={e => {
@@ -65,14 +65,14 @@ function Rhythm({ report, metric, hourly }: Activity & { hourly: boolean }) {
   const { data, peak, max } = distribution(report, metric, hourly);
   const [focus, move] = useState<number>();
   const label = (i: number) => hourly ? hourRange(i) : weekday(i, 'long');
-  const value = (n: number | null) => n == null ? t('Unknown') : metric === 'cost' ? money(n) :
-    n.toLocaleString(document.documentElement.lang) + ' ' + t(metric);
+  const value = (n: number | null, short = false) => n == null ? t('Unknown') : metric === 'cost' ? money(n) :
+    (short ? compactCount(n) : n.toLocaleString(document.documentElement.lang)) + ' ' + t(metric);
   const title = hourly ? tr('usageWhenPeakHour') : tr('usageWhenPeakDay');
   return <section>
     <h4>{title}{peak >= 0 && <strong>{label(peak)}</strong>}</h4>
     {data.every(n => n == null) ? <small>{tr('usageEnhancementNoReading')}</small> : <>
       <div className={hourly ? 'hours' : 'hours weekdays'}>
-        <small className="maximum">{peak < 0 ? '—' : value(max)}</small>
+        <small className="maximum">{peak < 0 ? '—' : value(max, true)}</small>
         {data.map((n, i) => <div key={i} className={n == null ? 'hour unknown' : 'hour'} role="group"
           aria-label={label(i) + ' · ' + value(n)} tabIndex={i === (focus ?? Math.max(0, peak)) ? 0 : -1} onFocus={() => move(i)}
           onKeyDown={e => {
@@ -82,7 +82,7 @@ function Rhythm({ report, metric, hourly }: Activity & { hourly: boolean }) {
             if (next instanceof HTMLElement) next.focus();
           }}>
           {!!n && <i className={i === peak ? 'peak' : ''} style={{ height: Math.max(2, n / max * 100) + '%' }}/>}
-          <div className="hour-tip" aria-hidden="true"><b>{label(i)}</b>{value(n)}</div>
+          <div className="hour-tip" aria-hidden="true"><b>{label(i)}</b>{value(n, true)}</div>
         </div>)}
       </div>
       <div className="axis" aria-hidden="true">{(hourly ? ['00', '06', '12', '18', '23'] : weekdays.map(i => weekday(i)))

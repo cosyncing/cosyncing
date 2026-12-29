@@ -72,11 +72,12 @@ function draw(canvas: HTMLCanvasElement, report: Report, { period, range, card, 
     bars(weekly.data, weekly.data.map((_, i) => weekday(i)), 589);
   } else {
     const time = activeTime?.activeMsSum ?? activeTime?.activeMs;
-    stat(tr('sessionsTitle'), compactCount(activeTime?.sessions ?? NaN), 302);
-    stat(t('Agent time'), time == null ? '—' : elapsed(time), 332);
+    const top = cost ? 290 : 274;
+    stat(tr('sessionsTitle'), compactCount(activeTime?.sessions ?? NaN), top);
+    stat(t('Agent time'), time == null ? '—' : elapsed(time), top + 28);
     if (period !== 'day') {
-      stat(tr('usageActiveDaysTitle'), compactCount(streaks?.activeDays ?? NaN), 362);
-      stat(tr('usageStatStreak'), compactCount(streaks?.currentStreak ?? NaN), 392);
+      stat(tr('usageActiveDaysTitle'), compactCount(streaks?.activeDays ?? NaN), top + 56);
+      stat(tr('usageStatStreak'), compactCount(streaks?.currentStreak ?? NaN), top + 84);
     }
     const cells = calendar(report, period, range, 'tokens');
     if (period === 'day' || !cells.length || !report.daily) {
@@ -98,8 +99,8 @@ function draw(canvas: HTMLCanvasElement, report: Report, { period, range, card, 
         ctx.globalAlpha = 1;
       }
     }
-    stat(tr('usageWhenPeakHour'), hour, 576);
-    if (period !== 'day') stat(tr('usageWhenPeakDay'), day, 606);
+    stat(tr('usageWhenPeakHour'), hour, 586);
+    if (period !== 'day') stat(tr('usageWhenPeakDay'), day, 614);
   }
   canvas.setAttribute('aria-label', description.join(' · '));
 }

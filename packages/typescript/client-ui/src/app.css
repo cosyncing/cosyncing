@@ -649,6 +649,8 @@ dialog:has(.usage-share) {width:min(710px,94vw);max-height:94dvh}
 .metrics b {display:block;font-size:1.8rem;letter-spacing:-.03em;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .metrics button[aria-pressed=true] {background:var(--hover)}
 .bars {max-height:420px;overflow:auto;margin-block:10px}
+/* A month is short enough for the page to scroll. */
+.short .bars {max-height:none}
 .bars>div {display:grid;grid-template-columns:minmax(90px,22%) minmax(0,1fr) 90px;align-items:center;font-size:.9rem;gap:14px;padding:6px 0;overflow-wrap:anywhere}
 .bars>div>span:last-child {text-align:right;font-variant-numeric:tabular-nums}
 .bars meter {width:100%;min-width:0}
