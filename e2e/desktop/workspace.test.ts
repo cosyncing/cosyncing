@@ -876,8 +876,8 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       await roster.getByText(right.title).dragTo(panes.first(), { targetPosition: { x: edge.width - 40, y: edge.height / 2 } });
       await panes.nth(1).locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       await Promise.all([
-        left.emit({ t: 'delta', key: 'index', delta: 'Index ' }, { t: 'final', key: 'index', text: 'Index ready' }),
-        right.emit({ t: 'delta', key: 'query', delta: 'Queries ' }, { t: 'final', key: 'query', text: 'Queries ready' }),
+        left.emit({ t: 'delta', key: 'index', delta: 'Index ' }, { t: 'delta', key: 'index', delta: 'ready' }),
+        right.emit({ t: 'delta', key: 'query', delta: 'Queries ' }, { t: 'delta', key: 'query', delta: 'ready' }),
       ]);
       await panes.first().getByText('Index ready').waitFor();
       await panes.nth(1).getByText('Queries ready').waitFor();

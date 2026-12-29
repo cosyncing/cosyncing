@@ -107,8 +107,8 @@ const internalEvents = new Set(['claude.init', 'init', 'transcript.unknown-type'
 const isRecord = (m: AgentMessage) => isLiveMessage(m) || m.type === 'status' || m.type === 'metadata-update' ||
   m.type === 'token-count' || m.type === 'event' && internalEvents.has(m.name) ||
   m.type === 'run-summary' && m.status === 'running';
-// OpenCode can revise the last run summary while the same messages are on screen.
-const tailKey = (rows: Row[]) => rows.findLast(row => row.message.type !== 'run-summary')?.key;
+// The answer after it is no guide: a working session sends that after its history.
+const lastPrompt = (rows: Row[]) => rows.findLast(row => row.message.type === 'user-message')?.key;
 type Reply = { done: (value: Extract<Frame, { kind: 'ack' }>) => void; fail: (error: Error) => void };
 
 // One bounded projection per reader. Only fresh frames from this attachment
@@ -380,12 +380,12 @@ export class Conversation {
         const working = this.resuming && this.value.session?.info.status === 'working';
         const compact = this.suspendedCompact;
         this.suspendedCompact = undefined;
-        const previous = compact && tailKey(this.value.rows);
+        const previous = compact && lastPrompt(this.value.rows);
         const base = event.reset === false ? this.value.live : emptyLive;
         let live = event.messages.reduce((s, m) => applyLive(s, m, working ? this.ref.tool : undefined), base);
         this.project(event.messages, event.reset === false ? 'append' : 'reset', event.olderCursor, event.endCursor);
-        // Some commands have no transcript echo. Keep their clock only across an unchanged tail.
-        if (working && compact && !event.gap && !this.tailMissing && previous && previous === tailKey(this.value.rows) &&
+        // Some commands have no transcript echo. Keep their clock only until the last prompt changes.
+        if (working && compact && !event.gap && !this.tailMissing && previous && previous === lastPrompt(this.value.rows) &&
             Date.now() - compact.startedAt < compactTimeout) live = { ...live, compact };
         this.resuming = false;
         this.publish({ paging: undefined, pageError: undefined, findPage: undefined,
