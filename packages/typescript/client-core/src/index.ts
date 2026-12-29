@@ -1,7 +1,7 @@
 import type { AgentMessage, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Client, Frame, Outgoing, Profile, Ref, Stream } from '@cosyncing/broker-client';
 import { newId } from '@cosyncing/broker-client';
-import { applyLive, emptyLive, isLiveMessage, type LiveState } from './live';
+import { applyLive, compactTimeout, emptyLive, endTurn, isLiveMessage, type LiveState } from './live';
 
 export * from './live';
 export * from './roster';
@@ -106,6 +106,8 @@ const internalEvents = new Set(['claude.init', 'init', 'transcript.unknown-type'
 const isRecord = (m: AgentMessage) => isLiveMessage(m) || m.type === 'status' || m.type === 'metadata-update' ||
   m.type === 'token-count' || m.type === 'event' && internalEvents.has(m.name) ||
   m.type === 'run-summary' && m.status === 'running';
+// OpenCode can revise the last run summary while the same messages are on screen.
+const tailKey = (rows: Row[]) => rows.findLast(row => row.message.type !== 'run-summary')?.key;
 type Reply = { done: (value: Extract<Frame, { kind: 'ack' }>) => void; fail: (error: Error) => void };
 
 // One bounded projection per reader. Only fresh frames from this attachment
@@ -119,6 +121,8 @@ export class Conversation {
   private retry?: ReturnType<typeof setTimeout>;
   private pageTimer?: ReturnType<typeof setTimeout>;
   private historyTimer?: ReturnType<typeof setTimeout>;
+  private compactTimer?: ReturnType<typeof setTimeout>;
+  private suspendedCompact?: LiveState['compact'];
   private listeners = new Set<() => void>();
   private replies = new Map<string, Reply>();
   private value: Snapshot = { status: 'Connecting', rows: [], live: emptyLive, loaded: false, compatible: false, commands: [], reconnects: 0 };
@@ -143,6 +147,13 @@ export class Conversation {
     return () => { this.listeners.delete(listener); };
   };
   private publish(patch: Partial<Snapshot>) {
+    if (patch.live && patch.live.compact !== this.value.live.compact) {
+      clearTimeout(this.compactTimer);
+      const { compact } = patch.live;
+      if (compact) this.compactTimer = setTimeout(() => {
+        this.publish({ live: { ...this.value.live, compact: undefined } });
+      }, compact.startedAt + compactTimeout - Date.now());
+    }
     this.value = { ...this.value, ...patch };
     if (this.paint === undefined) this.paint = requestAnimationFrame(() => {
       this.paint = undefined;
@@ -150,6 +161,11 @@ export class Conversation {
     });
   }
   private interrupt() {
+    const { live } = this.value;
+    if (live.compact || live.retryDetail) {
+      if (live.compact?.id && !this.tailMissing) this.suspendedCompact = live.compact;
+      this.publish({ live: endTurn(live) });
+    }
     this.replies.forEach(r => r.fail(Error('Delivery uncertain. Check the conversation before retrying.')));
     this.replies.clear();
     clearTimeout(this.pageTimer);
@@ -310,7 +326,7 @@ export class Conversation {
   // The session frame describes the moment of attaching. Follow live status
   // from there, or Stop and the activity marks go stale within one turn.
   private observeState(message: AgentMessage) {
-    const live = applyLive(this.value.live, message);
+    const live = applyLive(this.value.live, message, this.ref.tool);
     if (live !== this.value.live) this.publish({ live });
     if (message.type === 'token-count') this.publish({ usage: message });
     if (message.type === 'metadata-update' && message.key === 'contextUsage') {
@@ -333,7 +349,9 @@ export class Conversation {
         break;
       case 'session':
         this.attempt = 0;
-        this.publish({ session: event, status: 'Online', occupied: false, attached: true, feedback: undefined });
+        // A command acknowledgement can repeat idle before compaction starts.
+        this.publish({ session: event, status: 'Online', occupied: false, attached: true, feedback: undefined,
+          ...(event.info.status !== 'working' && this.value.session?.info.status === 'working' && { live: endTurn(this.value.live) }) });
         break;
       case 'history': {
         if ('clientMessageId' in event && event.clientMessageId && event.reset === false) {
@@ -357,13 +375,23 @@ export class Conversation {
         if (this.value.historyMs === undefined) this.publish({ historyMs: Math.round(performance.now() - this.openedAt) });
         clearTimeout(this.historyTimer);
         clearTimeout(this.pageTimer);
+        // Only a working attachment can restore a turn. A later reset replaces it.
+        const working = this.resuming && this.value.session?.info.status === 'working';
+        const compact = this.suspendedCompact;
+        this.suspendedCompact = undefined;
+        const previous = compact && tailKey(this.value.rows);
+        const base = event.reset === false ? this.value.live : emptyLive;
+        let live = event.messages.reduce((s, m) => applyLive(s, m, working ? this.ref.tool : undefined), base);
         this.project(event.messages, event.reset === false ? 'append' : 'reset', event.olderCursor, event.endCursor);
+        // Some commands have no transcript echo. Keep their clock only across an unchanged tail.
+        if (working && compact && !event.gap && !this.tailMissing && previous && previous === tailKey(this.value.rows) &&
+            Date.now() - compact.startedAt < compactTimeout) live = { ...live, compact };
         this.resuming = false;
         this.publish({ paging: undefined, pageError: undefined, findPage: undefined,
           gap: !!event.gap || !!event.truncated && !event.olderCursor, ...(event.gap && { interrupted: true }),
           total: event.truncated?.total, loaded: true, slow: false, ...(event.reset !== false && { outbox: undefined }) });
         for (const message of event.messages) if (message.type === 'token-count' || message.type === 'metadata-update') this.observeState(message);
-        this.publish({ live: event.messages.reduce(applyLive, event.reset === false ? this.value.live : emptyLive) });
+        this.publish({ live });
         break;
       }
       case 'history-page': {
@@ -409,6 +437,13 @@ export class Conversation {
         break;
       case 'attach-conflict': this.publish({ refusal: event.message }); break;
       case 'notice':
+        // Some adapters send the completion separately from the replacement history.
+        if (this.ref.tool === 'opencode' && event.message === 'Compacted the conversation.' && !this.tailMissing) {
+          const last = this.value.rows.at(-1)?.message;
+          if (last?.type !== 'history-reset' || last.semantic?.kind !== 'compaction')
+            this.project([{ type: 'history-reset', semantic: { kind: 'compaction' } }], 'append');
+          break;
+        }
         // Before the history this explains the attachment. Later it reports
         // that an action worked, which the conversation itself shows.
         if (!this.value.loaded || this.value.status !== 'Online') this.publish({ refusal: event.message });
@@ -418,22 +453,24 @@ export class Conversation {
           this.refreshing = this.refreshCursor = undefined;
           break;
         }
-        const reply = event.clientMessageId ? this.replies.get(event.clientMessageId) : undefined;
-        if (reply) { this.failure = event.message; reply.fail(Error(plain(event.message))); break; }
         if (event.clientMessageId && event.clientMessageId === this.value.paging) {
           clearTimeout(this.pageTimer);
           this.publish({ paging: undefined, pageError: this.requested?.newer ? 'newer' : 'older' });
           break;
         }
+        const reply = event.clientMessageId ? this.replies.get(event.clientMessageId) : undefined;
+        if (this.value.live.retryDetail) this.publish({ live: { ...this.value.live, retryDetail: undefined } });
+        if (reply) { this.failure = event.message; reply.fail(Error(plain(event.message))); break; }
         // The broker repeats a refused action as a bare error. The control
         // that sent it already shows the reason.
         if (event.message === this.failure) { this.failure = undefined; break; }
         this.refused = true;
-        this.publish({ feedback: plain(event.message) });
+        this.publish({ feedback: plain(event.message), live: endTurn(this.value.live) });
         break;
       }
       case 'ended':
         this.close();
+        this.suspendedCompact = undefined;
         this.publish({ status: 'Ended', session: undefined, compatible: false, refusal: event.reason });
         break;
       case 'disconnected':
@@ -501,10 +538,16 @@ export class Conversation {
         this.replies.set(id, { done, fail });
         timer = setTimeout(() => fail(Error('No confirmation. Check the session before retrying.')), 60000);
         this.send({ ...event, clientMessageId: id });
+        if (event.kind === 'command') {
+          if (event.name === 'compact' || event.name === '/compact')
+            this.publish({ live: { ...this.value.live, compact: { id, startedAt: Date.now() } } });
+          if (event.name === 'stop' || event.name === 'interrupt') this.publish({ live: endTurn(this.value.live) });
+        }
         if (event.kind === 'prompt') this.publish({ outbox: { id, text: String(event.text ?? '') } });
       });
     } catch (error) {
       if (this.value.outbox?.id === id) this.publish({ outbox: undefined });
+      if (this.value.live.compact?.id === id) this.publish({ live: { ...this.value.live, compact: undefined } });
       throw error;
     } finally {
       clearTimeout(timer);

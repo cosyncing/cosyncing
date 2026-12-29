@@ -708,7 +708,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     </div>}
     <section className="composer" aria-busy={busy} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
     onDrop={e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); if (!busy) attach(e.dataTransfer.files); }}>
-    {copies.length > 0 && <div className="chips recovered"><button onClick={() => chooseDraft(true)}>{tr('routesRecoveredTitle')}</button>
+    {copies.length > 0 && <div className="chips"><button onClick={() => chooseDraft(true)}>{tr('routesRecoveredTitle')}</button>
       <button title={t('Dismiss')} aria-label={t('Dismiss')} onClick={() => { save(recovery, []); keep([]); }}><X/></button></div>}
     {choosing && <Dialog title={tr('routesRecoveredTitle')} close={() => chooseDraft(false)}>
       <p>{t('Which draft should open? Both will stay on this device.')}</p>

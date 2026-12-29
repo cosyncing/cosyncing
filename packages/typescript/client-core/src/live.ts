@@ -5,6 +5,8 @@ export type Goal = Extract<AgentMessage, { type: 'goal-state' }>;
 export type TaskList = Extract<AgentMessage, { type: 'task-list-state' }>;
 
 export type LiveState = {
+  retryDetail?: string;
+  compact?: { startedAt: number; id?: string };
   goals: Goal[]; tasks: TaskList[]; activities: Activity[];
   // Frame ordinals, not clock times. Replay and live delivery assign them in
   // the same order, and no adapter has to report a start or end time.
@@ -12,6 +14,11 @@ export type LiveState = {
   next: number;
 };
 export const emptyLive: LiveState = { goals: [], tasks: [], activities: [], order: {}, next: 0 };
+export const compactTimeout = 5 * 60_000;
+
+export function endTurn(state: LiveState): LiveState {
+  return state.retryDetail || state.compact ? { ...state, retryDetail: undefined, compact: undefined } : state;
+}
 
 const runningSnapshot = 'codex.background-running-snapshot';
 export function isLiveMessage(m: AgentMessage) {
@@ -35,10 +42,27 @@ function without(order: LiveState['order'], keys: string[]) {
 // Goals, tasks and activities describe the session now. They replace by key
 // and never accumulate as chronological rows. Paged history must not reach
 // here: an old page would bring finished work back as running.
-export function applyLive(state: LiveState, m: AgentMessage): LiveState {
+export function applyLive(state: LiveState, m: AgentMessage, tool?: string): LiveState {
+  if (m.type === 'error' || m.type === 'history-reset' || m.type === 'notice' && m.semantic?.kind === 'interruption' ||
+      m.type === 'run-summary' && m.status !== 'running' && !m.turnContinues) return endTurn(state);
+  if (m.type === 'user-message' && !m.queued && !m.steeringId) {
+    if (tool !== 'claude' || !/^\/compact(?:\s|$)/.test(m.text)) return endTurn(state);
+    // Claude records slash commands as timestamped user echoes.
+    const startedAt = m.sentAt ?? m.createdAt;
+    if (!state.compact?.id && typeof startedAt === 'number' && startedAt <= Date.now() && Date.now() - startedAt < compactTimeout)
+      return { ...state, compact: { startedAt } };
+  }
+  const output = m.type === 'model-output' || m.type === 'thinking' || m.type === 'tool-call' || m.type === 'tool-result';
+  if (state.compact && !state.compact.id && (output || m.type === 'notice')) return endTurn(state);
+  if (state.retryDetail && (output || m.type === 'agent-activity')) state = { ...state, retryDetail: undefined };
   // The end of a turn retires agents whose last frame was missed. A background
   // command outlives its turn, which is why it is shown at all.
   if (m.type === 'status') {
+    // Only OpenCode uses running detail for provider retries. Keep its prose opaque.
+    const retryDetail = tool === 'opencode' && m.status === 'running' && typeof m.detail === 'string'
+      ? m.detail.trim() || undefined : undefined;
+    if (retryDetail !== state.retryDetail) state = { ...state, retryDetail };
+    if (m.status === 'idle' || m.status === 'error' || m.status === 'stopped') state = endTurn(state);
     if (m.status !== 'idle') return state;
     const activities = state.activities.filter(a => a.status !== 'running' || a.kind === 'command');
     return activities.length === state.activities.length ? state : { ...state, activities };
