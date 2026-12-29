@@ -2502,13 +2502,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
         !_semanticViewportRestorePending;
     final visibleKeys = reading ? <String>{} : null;
     final reader = _readerRow(position, visibleKeys: visibleKeys);
-    if (visibleKeys != null) {
-      widget.controller
-        ..historyViewportRowKeys = visibleKeys
-        ..historyReportView = widget.reportView;
-    } else if (!widget.state.historyPageLoading) {
-      widget.controller.historyViewportRowKeys = const {};
-    }
+    widget.controller.liveHistoryViewportRowKeys = visibleKeys ?? const {};
     if (reader == null) return;
     _anchorKey = reader.key;
     _anchorTop = reader.row.top;
@@ -2519,10 +2513,18 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     _anchorStart = position.pixels <= position.minScrollExtent + 0.5
         ? position.pixels
         : null;
-    if (reading) {
+    if (visibleKeys != null) {
       final stableKey = _messageStableKeyByItemKey[reader.key];
       if (stableKey != null) {
         widget.controller.protectHistoryViewportAnchor(stableKey);
+      }
+      // A request protects the rows present when it started until its
+      // loading state reaches the view. A layout in between must not clear
+      // that snapshot, even when the transcript still fits on screen.
+      if (widget.state.historyPageLoading) {
+        widget.controller
+          ..historyViewportRowKeys = visibleKeys
+          ..historyReportView = widget.reportView;
       }
     }
   }

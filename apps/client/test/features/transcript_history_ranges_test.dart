@@ -212,7 +212,7 @@ void main() {
 
   group('moving toward a released range', () {
     featureTest(
-      'an idle gap can be loaded from the side being read without another scroll',
+      'tapping a gap fills it from the reader’s side without scrolling',
       (f) async {
         final (app, broker) = await openPaging(f);
         await app.readBack(broker, 8);
