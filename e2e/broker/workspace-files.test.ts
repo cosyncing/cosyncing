@@ -336,12 +336,20 @@ describe('with workspace browsing enabled in the broker configuration', () => {
     mkdirSync(deep, { recursive: true });
     writeFileSync(join(deep, 'deep.txt'), '');
     const session = await PiBridgeSession.open(owner, { cwd: root });
-    const search = (query: string) => owner.get(`/api/sessions/pi/${encodeURIComponent(session.id)}/fs/search?${new URLSearchParams({ query })}`);
+    const search = (query: string, more = {}) => owner.get(`/api/sessions/pi/${encodeURIComponent(session.id)}/fs/search?${new URLSearchParams({ query, ...more })}`);
 
     const ambiguous = await search('report.md');
     expect(ambiguous.body.matches.map((file: any) => file.path)).toEqual(['other/report.md', 'transfer/report.md']);
     expect((await search('transfer/report.md')).body.matches.map((file: any) => file.path)).toEqual(['transfer/report.md']);
     expect((await search('missing.md')).body.matches).toEqual([]);
+    // Part of a name finds a file only when it is asked for.
+    const part = await search('REPOR');
+    expect([part.body.matches, part.body.partial]).toEqual([[], undefined]);
+    for (const query of ['REPOR', 'other/rep']) {
+      const found = await search(query, { partial: '1' });
+      expect(found.body.partial).toBe(true);
+      expect(found.body.matches.map((file: any) => file.path)).toEqual(query === 'REPOR' ? ['other/report.md', 'transfer/report.md'] : ['other/report.md']);
+    }
     const many = await search('many.txt');
     expect([many.body.matches.length, many.body.truncated]).toEqual([50, true]);
     const tooDeep = await search('deep.txt');

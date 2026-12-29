@@ -356,6 +356,7 @@ article:hover .row-actions,.row-actions:focus-within {opacity:1}
 :is(.tool-group,.tool-action)>summary>svg:last-child {width:13px;opacity:0;transition:transform .12s}
 :is(.tool-group,.tool-action)>summary:hover>svg:last-child,:is(.tool-group,.tool-action)[open]>summary>svg:last-child {opacity:1}
 :is(.tool-group,.tool-action)[open]>summary>svg:last-child {transform:rotate(90deg)}
+.tool-group>summary {white-space:nowrap}
 .tool-group>summary small,.tool-name small {font-size:inherit}
 .tool-group>details {margin:2px 0 0 24px}
 .tool-name {min-width:0;display:flex;gap:8px;overflow:hidden}
@@ -470,8 +471,9 @@ meter[data-low=critical]::-webkit-meter-optimum-value {background:var(--error)}
 .status-path {min-width:0;display:flex;gap:7px}
 .status-path small {min-width:0;flex:0 2 auto}
 .middle {min-width:0;max-width:100%;display:flex;white-space:pre;overflow:hidden}
+.middle>.truncate {flex-shrink:9999}
 .middle>.truncate:not(:empty) {min-width:min(1em,35%)}
-.middle>span:last-child {display:flex;justify-content:flex-end;overflow:hidden;flex-shrink:.25}
+.middle>span:last-child {display:flex;justify-content:flex-end;overflow:hidden}
 .status-row>span:first-child {display:flex}
 .status-row>svg,.status-row.quiet,.setup dt {color:var(--muted)}
 .change-count {display:inline-flex;gap:5px;font-weight:400;font-variant-numeric:tabular-nums;font-size:.86rem;color:var(--good)}
@@ -922,7 +924,6 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
   .crumb>div:first-child>span {gap:2px}
   .crumb>div:first-child>span:first-child {min-width:32px}
   .reader .scope button {padding-inline:7px}
-  .document .doc-code {padding-right:36px}
   .document .doc-code button {font-size:0;gap:0;padding:8px 6px}
   .reader .image-tools {padding-inline:8px}
   .image-tools>button {padding-inline:3px}
@@ -944,9 +945,10 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 .document .contains-task-list {list-style:none;padding-left:0}
 .document :is(.blocked,.doc-code button) {font-size:.86rem;color:var(--muted)}
 .document img {border-radius:8px}
-.doc-code {position:relative;margin:10px 0;border-radius:8px;background:var(--hover);padding-right:76px}
+.doc-code {position:relative;margin:10px 0;border-radius:8px;background:var(--hover)}
 .doc-code pre {padding:12px 8px 12px 14px;font:13px/1.6 var(--mono);border-radius:8px;max-height:none}
 .doc-code button {position:absolute;right:5px;top:4px;background:var(--hover);gap:5px}
+@media (hover:hover) {.doc-code:not(:hover) button:not(:focus-visible) {opacity:0}}
 .doc-code button svg {width:13px;height:13px}
 .image-tools {padding:8px 12px 8px 16px;flex-wrap:wrap}
 .image-tools small {margin-right:auto}
@@ -979,6 +981,7 @@ dialog p {font-size:.93rem;overflow-wrap:anywhere}
 .panel-content:has(>.changes) {padding:0;display:flex;overflow:hidden}
 .panel:has(>.panel-content>.changes)>header {padding-block:5px;min-height:40px}
 .patch-tools {padding:4px 10px;justify-content:end}
+.patch-tools>small {margin-right:auto;padding-left:6px}
 .patch-tools select {flex:1;font-size:.88rem;text-overflow:ellipsis}
 .patch {overflow:auto;overflow-wrap:normal;font:13px/1.6 var(--mono)}
 .patch summary {list-style:none;font:600 .93rem/1.5 Lato,sans-serif;padding:12px 16px 6px;display:flex;gap:9px;align-items:center}

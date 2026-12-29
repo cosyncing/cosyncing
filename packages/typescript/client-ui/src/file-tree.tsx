@@ -15,7 +15,7 @@ export function FileTree({ client, target, delivered, selected, changes, reveal,
   reveal?: { path: string }; open(tab: FileTab): void;
 }) {
   const [query, search] = useState('');
-  const [matches, found] = useState<{ query: string; paths: string[] }>();
+  const [matches, found] = useState<{ query: string; paths: string[]; whole: boolean }>();
   const [error, fail] = useState('');
   const [retry, retryFolder] = useState<string>();
   const [folders, setFolders] = useState(new Map<string, Entry[]>());
@@ -53,8 +53,8 @@ export function FileTree({ client, target, delivered, selected, changes, reveal,
     let current = true;
     fail('');
     const timer = setTimeout(() => {
-      void client.request('findFiles', { ...target, query }).then(({ matches }) => {
-        if (current) found({ query, paths: matches.map(item => item.path) });
+      void client.request('findFiles', { ...target, query, partial: true }).then(({ matches, partial }) => {
+        if (current) found({ query, paths: matches.map(item => item.path), whole: !partial });
       }, e => { if (current) fail(errorText(e)); });
     }, 180);
     return () => { current = false; clearTimeout(timer); };
@@ -78,12 +78,12 @@ export function FileTree({ client, target, delivered, selected, changes, reveal,
     }
   }
   if (query) {
-    // The server looks up complete names or path suffixes. Filter known paths
-    // immediately as well, so partial names work without crawling the project.
+    // Filter the folders already open at once. Older servers find complete
+    // names only, so this is also what makes parts of a name work there.
     const needle = query.toLowerCase();
     const paths = new Set(matches?.query === query ? matches.paths : []);
     for (const children of folders.values()) {
-      for (const { folder, path } of children) if (!folder && path.toLowerCase().includes(needle)) paths.add(path);
+      for (const { folder, path } of children) if (!folder && (needle.includes('/') ? path : path.split('/').pop()!).toLowerCase().includes(needle)) paths.add(path);
     }
     for (const path of paths) items.push({ path, level: 1 });
   } else {
@@ -174,6 +174,6 @@ export function FileTree({ client, target, delivered, selected, changes, reveal,
         </div>;
       })}
     </div>
-    {!items.length && (query ? matches?.query === query : folders.has('')) && <small>{t(query ? 'No matching files' : 'Empty folder')}</small>}
+    {!items.length && (query ? matches?.query === query : folders.has('')) && <small>{t(!query ? 'Empty folder' : matches?.whole ? 'No matching files. This server finds complete names only.' : 'No matching files')}</small>}
   </div>;
 }

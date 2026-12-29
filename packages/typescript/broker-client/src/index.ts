@@ -90,12 +90,13 @@ export type Operations = {
   visibility: [Ref & { hidden: boolean }, unknown];
   files: [Ref & { path: string }, Directory];
   read: [Ref & { path: string }, BrowserFile];
+  readWhole: [Ref & { path: string }, Uint8Array];
   download: [Ref & { path: string; transfer?: string }, Uint8Array | { size: number; saved: string }];
   revealDownload: [string, void];
   cancelDownload: [string, void];
   downloadProgress: [string, { received: number; total: number } | undefined];
   artifact: [Ref & { url: string }, Uint8Array];
-  findFiles: [Ref & { query: string }, { matches: { path: string }[] }];
+  findFiles: [Ref & { query: string; partial?: boolean }, { matches: { path: string }[]; partial?: boolean }];
   upload: [Ref & { name: string; size: number; mimeType: string }, { uploadId: string }];
   chunk: [Ref & { uploadId: string; offset: number; chunk: Uint8Array }, { offset: number }];
   complete: [Ref & { uploadId: string }, { stagedRef: string }];
@@ -356,6 +357,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       case 'visibility': return fetchBroker(pathOf(args) + '/visibility', 'PATCH', { hidden: args.hidden });
       case 'files': return fetchBroker(pathOf(args) + '/fs?path=' + encodeURIComponent(args.path));
       case 'read': return fetchBroker(pathOf(args) + '/fs/read?path=' + encodeURIComponent(args.path) + '&maxBytes=8388608');
+      case 'readWhole': return fetchBroker(pathOf(args) + '/fs/download?path=' + encodeURIComponent(args.path), 'GET', undefined, { binary: true });
       case 'download': {
         const path = pathOf(args) + '/fs/download?path=' + encodeURIComponent(args.path);
         const id = args.transfer ?? newId();
@@ -370,7 +372,8 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
         const value = downloads.get(args);
         return value && { received: value.received, total: value.total };
       }
-      case 'findFiles': return fetchBroker(pathOf(args) + '/fs/search?query=' + encodeURIComponent(args.query));
+      case 'findFiles': return fetchBroker(pathOf(args) + '/fs/search?query=' + encodeURIComponent(args.query) +
+        (args.partial ? '&partial=1' : ''));
       case 'artifact': {
         const url = new URL(args.url, origin);
         const prefix = pathOf(args) + '/artifact/';

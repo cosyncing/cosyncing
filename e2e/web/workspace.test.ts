@@ -47,7 +47,9 @@ test('review a live change, chat, inspect an isolated document and return throug
       '# Release', '## Changes', '[Milestones](milestones.txt#L2)', '## Charts',
       '![Local chart](chart.svg)', '![External chart](https://example.invalid/plot.png)',
     ].join('\n\n'));
-    writeFileSync(join(pi.cwd, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="56" height="30"/>');
+    writeFileSync(join(pi.cwd, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="56" height="30"/>' +
+      // Longer than one read returns, as most photos are.
+      ' '.repeat(1_200_000));
     writeFileSync(join(pi.cwd, 'milestones.txt'), 'Verify\nPublish\n');
     const browser = await launchBrowser();
     try {

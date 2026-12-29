@@ -30,16 +30,29 @@ function parse(diff: string, fallback: string, cwd?: string) {
   const files: FileDiff[] = [];
   const rows = diff.split(/\r?\n/);
   let file: FileDiff | undefined, hunk: Hunk | undefined;
+  // Lines the hunk still owes. Its text may look like a file header.
+  let left = 0;
   let old = 1, current = 1;
+  // A header for a file outside a repository loses its first slash.
+  const local = (path: string) => localPath(cwd?.startsWith('/') && ('/' + path).startsWith(cwd + '/') ? '/' + path : path, cwd);
   function start(path: string): FileDiff {
-    const next = { path: localPath(path, cwd), hunks: [], additions: 0, deletions: 0 };
+    const next = { path: local(path), hunks: [], additions: 0, deletions: 0 };
     files.push(next);
     hunk = undefined;
     old = current = 1;
+    left = 0;
     return next;
+  }
+  function add(row: string) {
+    const plus = row[0] === '+', minus = row[0] === '-';
+    if (plus) file!.additions++;
+    if (minus) file!.deletions++;
+    left -= plus || minus ? 1 : 2;
+    hunk!.lines.push({ old: plus ? undefined : old++, current: minus ? undefined : current++, text: row.replace(/^[-+ ]/, '') });
   }
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!;
+    if (hunk && left > 0 && /^(?:[-+ ]|$)/.test(row)) { add(row); continue; }
     if (row.startsWith('diff --git ')) {
       const target = row.lastIndexOf(' b/');
       file = start(target < 0 ? fallback : row.slice(target + 3));
@@ -48,7 +61,7 @@ function parse(diff: string, fallback: string, cwd?: string) {
     if (row.startsWith('--- ') && rows[i + 1]?.startsWith('+++ ')) {
       const to = rows[++i]!.slice(4).split('\t')[0]!;
       const path = (to === '/dev/null' ? row.slice(4).split('\t')[0]! : to).replace(/^[ab]\//, '');
-      if (file && !file.hunks.length) file.path = localPath(path, cwd);
+      if (file && !file.hunks.length) file.path = local(path);
       else file = start(path);
       continue;
     }
@@ -60,6 +73,7 @@ function parse(diff: string, fallback: string, cwd?: string) {
     const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@\s*(.*)$/.exec(row);
     if (header) {
       old = Number(header[1]); current = Number(header[3]);
+      left = Number(header[2] ?? 1) + Number(header[4] ?? 1);
       const first = header[4] === '0' ? old : current;
       const count = Number((header[4] === '0' ? header[2] : header[4]) ?? 1);
       hunk = { label: formatMessage('Lines {start}–{end}', { start: first, end: first + Math.max(0, count - 1) }) +
@@ -69,10 +83,7 @@ function parse(diff: string, fallback: string, cwd?: string) {
     }
     if (row.startsWith('@@') || !row && i === rows.length - 1) continue;
     if (!hunk) { hunk = { label: '', lines: [] }; file.hunks.push(hunk); }
-    const add = row[0] === '+', del = row[0] === '-';
-    if (add) file.additions++;
-    if (del) file.deletions++;
-    hunk.lines.push({ old: add ? undefined : old++, current: del ? undefined : current++, text: row.replace(/^[-+ ]/, '') });
+    add(row);
   }
   return files;
 }
@@ -176,7 +187,9 @@ function FileSummary({ path, additions, deletions }: { path: string; additions?:
 }
 export function Patch({ text, cwd, position }: { text: string; cwd?: string; position: Position }) {
   const files = useMemo(() => parse(text, t('Changes'), cwd), [text, cwd]);
-  return <DiffView position={position}>{split => files.map((file, i) =>
+  const total = (key: 'additions' | 'deletions') => files.reduce((n, file) => n + file[key], 0);
+  return <DiffView position={position} chooser={<small>{t('Files changed')} {files.length} {' '}
+    <ChangeCount additions={total('additions')} deletions={total('deletions')}/></small>}>{split => files.map((file, i) =>
     <details open key={i}><FileSummary {...file}/><Hunks file={file} split={split}/></details>)}</DiffView>;
 }
 
@@ -184,7 +197,7 @@ const Body = memo(function Body({ path, diff, split, cwd }: { path: string; diff
   const files = useMemo(() => parse(diff, path, cwd), [path, diff, cwd]);
   const match = files.find(file => file.path === path);
   return (match ? [match] : files).map((file, i) => <div key={i}>
-    {!match && <Middle value={file.path}/>}<Hunks file={file} split={split}/></div>);
+    {!match && files.length > 1 && <Middle value={file.path}/>}<Hunks file={file} split={split}/></div>);
 });
 
 export function Changes({ rows, jump, client, target, initial, cwd }: {

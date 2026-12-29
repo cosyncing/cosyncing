@@ -118,7 +118,8 @@ export function Reader({ file, cwd, position, location, find, client, target, op
   const [headings, outline] = useState<Heading[]>([]);
   const [choice, choose] = useState(location?.line ? 'Source' : position.view);
   const change = (view: string) => choose(position.view = view);
-  const { path, data, truncated, mimeType, size } = file;
+  const { path, data, truncated, size } = file;
+  const extension = /\.(\w{1,8})$/.exec(path)?.[1];
   const text = file.encoding === 'utf8';
   useLayoutEffect(() => {
     if (location?.line) change('Source');
@@ -144,7 +145,7 @@ export function Reader({ file, cwd, position, location, find, client, target, op
     if (text && !file.downloadOnly && !mediaType(file) && !/\.pdf$/i.test(path)) return { views: ['Source'], render: () => null };
     return { views: [], render: () => <div className="unavailable">
       <FileArchive/><strong><Middle value={path.split('/').pop()!}/></strong>
-      <small>{/\.zip$/i.test(path) ? t('ZIP archive') : mimeType}{size != null && ' · ' + bytes(size)}</small>
+      <small>{/\.zip$/i.test(path) ? t('ZIP archive') : extension ? formatMessage('{type} file', { type: extension.toUpperCase() }) : t('File')}{size != null && ' · ' + bytes(size)}</small>
       {file.summary && <small>{file.summary}</small>}
       <button className="outline" disabled={!save} onClick={save}><Download/>{t('Download')}</button>
     </div> };

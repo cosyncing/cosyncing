@@ -7,7 +7,7 @@ import { changedFiles, type Attachment } from './panels';
 import { fileId, openFiles, showFile, type FileTab, type Leaf } from './layout';
 import { FileTree } from './file-tree';
 import { Reader } from './viewers';
-import { deliveredFile, mediaType, readError, type ReaderFile, type Position } from './file-data';
+import { deliveredFile, mediaType, readError, readFile, type ReaderFile, type Position } from './file-data';
 import { t } from './i18n';
 
 export type FileLocation = { path?: string; line?: number; hash?: string };
@@ -82,7 +82,7 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
     }
     if (hasSelection()) { offer(true); return; }
     const request = artifact && url ? client.request('artifact', { ...target, url }).then(data => deliveredFile(artifact, data)) :
-      client.request('read', { ...target, path: tab.path });
+      readFile(client, target, tab.path);
     void request.then(value => {
       if (!current) return;
       if (hasSelection()) offer(true);

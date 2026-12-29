@@ -6,7 +6,7 @@ import gfm from 'remark-gfm';
 import { Code } from './code';
 import { t } from './i18n';
 import type { FileLocation } from './files';
-import { fileBlob, mediaType, readError, type Position } from './file-data';
+import { fileBlob, mediaType, readError, readFile, type Position } from './file-data';
 
 export type Heading = { title: string; level: number; slug: string; node: HTMLElement };
 function relative(path: string, href: string) {
@@ -33,7 +33,7 @@ function pictures(client: Client, target: Ref) {
     queue.push(() => {
       if (closed) return;
       running++;
-      void client.request('read', { ...target, path }).then(file => {
+      void readFile(client, target, path).then(file => {
         if (closed) return;
         if (file.truncated || !mediaType(file)?.startsWith('image/')) throw Error(t('Picture unavailable.'));
         url = URL.createObjectURL(fileBlob(file));
@@ -115,6 +115,7 @@ export const Document = memo(function Document({ path, text, client, target, ope
           <Code text={children} language={/language-(\S+)/.exec(className ?? '')?.[1]}/> : <code>{children}</code>,
         img: ({ src, alt }) => {
           const address = typeof src === 'string' ? src : '';
+          if (/^data:image\//i.test(address)) return <img src={address} alt={alt}/>;
           const file = relative(path, address);
           return file ? <Picture path={file} alt={alt || file} read={read}/> :
             <span className="blocked">{alt} · {address}</span>;

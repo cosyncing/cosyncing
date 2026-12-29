@@ -7042,7 +7042,8 @@ server = Bun.serve<WsData>({
       if (!base) return json({ ok: false, error: 'session not found', code: 'NOT_FOUND' }, 404);
       if (!base.cwd) return json({ ok: false, error: 'session has no workspace directory', code: 'NO_CWD' }, 404);
       try {
-        return json({ ok: true, ...await searchSessionFiles(base.cwd, url.searchParams.get('query'), { signal: req.signal }) });
+        return json({ ok: true, ...await searchSessionFiles(base.cwd, url.searchParams.get('query'),
+          { partial: url.searchParams.get('partial') === '1', signal: req.signal }) });
       } catch (err) {
         return sessionBrowseErrorResponse(err);
       }
