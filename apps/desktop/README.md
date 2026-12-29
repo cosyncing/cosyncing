@@ -28,6 +28,43 @@ with a token keep credentials, drafts and files in memory for the current tab.
 Other profiles use local app storage. Forget removes that profile's data.
 Use a disposable profile for review.
 
+## Unsigned installers
+
+After installing dependencies and Electron as above, run both commands
+from the repository root on Windows x64 or Apple Silicon macOS.
+
+```sh
+bun run workspace:build
+bun run scripts/desktop/package.ts
+```
+
+The build uses the root package version. Look in `output/desktop` for
+`cosyncing-<version>-windows-x64-unsigned-Setup.exe` or
+`cosyncing-<version>-macos-arm64-unsigned.dmg`. CI keeps these preview
+builds for five days. They have no publisher signature or automatic updates.
+
+- On Windows, SmartScreen may say “Windows protected your PC” and list an
+  unknown publisher. Setup installs for the current user and adds shortcuts
+  to the desktop and Start menu. Uninstall leaves the server in place and
+  keeps the preview profile unless you select the option to delete it.
+- On macOS, drag the app to Applications. Gatekeeper may block the first
+  launch and say Apple cannot verify that the app is free of malware.
+  The app has only the local ad hoc signature required on Apple Silicon.
+
+Only open a build if you trust its source.
+
+**Set up this computer** on the first screen, or in **Settings → Servers**,
+installs a server here and connects the app to it. It runs the
+[server-only installer](../../docs/installation/script-install.md), then
+`cosy setup --yes --accept-managed-runtime-ownership`, and pairs. The terms are
+shown above the button: the server runs in the background from then on and may
+start, restart and stop the agent runtimes it manages. The Windows installer asks
+the same question on its own page and passes the answer to the app. Silent
+installs and upgrades never set up a server.
+
+Cancel stops a download or the placing of files, and **Retry** continues with the
+step that did not finish. The setup step itself is not interrupted.
+
 ## Connections and migration
 
 For a signed-in profile open **Servers → Connection routes**. Verify the

@@ -9,7 +9,8 @@ import { connect, originOf, type Client, type Profile, type Ref, type Stream, ty
 import { sessionKey, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
 import { content } from './content';
 import { redeem } from './pairing';
-import { installed, pairLocal, receive, watchInstaller } from './local-server';
+import * as installer from './install';
+import { look, pairLocal, receive, watchInstaller } from './local-server';
 import { hostname } from 'node:os';
 import { downloadsFor } from './downloads';
 import { Routes, local, proxies, type Access, type Binding, type Proxy } from './routes';
@@ -17,7 +18,7 @@ import { recheckStreams } from './stream-health';
 import { discover, summary, type Previous, type Transfer } from './import';
 import { credentials } from './flutter-storage';
 import { dictate, speechAvailable, stopCapture } from './speech';
-import type { PreviousChoices, ContentEdit, ProxyEdit, RouteEdit } from '@cosyncing/client-core';
+import type { InstallProgress, PreviousChoices, ContentEdit, ProxyEdit, RouteEdit } from '@cosyncing/client-core';
 
 const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
 app.setPath('userData', home);
@@ -322,7 +323,11 @@ let staying = canStay;
 let quitting = false;
 let tray: Tray | undefined;
 declare const WORKSPACE_TRAY: Record<string, [open: string, quit: string]>;
-app.on('before-quit', () => { quitting = true; });
+app.on('before-quit', event => {
+  if (installer.settingUp()) { event.preventDefault(); reveal(); return; }
+  quitting = true;
+  installer.cancel();
+});
 function reveal() {
   const window = [...windows][0];
   if (!window) return void createWindow();
@@ -541,7 +546,36 @@ async function savePairing(access: Awaited<ReturnType<typeof redeem>>) {
 }
 ipcMain.handle('local-look', async event => {
   verify(event);
-  return !!await installed();
+  if (installer.current) return { found: false, canInstall: false, progress: installer.current };
+  return { ...await look(), progress: installer.current };
+});
+
+function publishProgress(value?: InstallProgress) {
+  for (const window of windows) {
+    if (!window.isDestroyed() && window.webContents.getURL().split('#')[0] === trusted) {
+      window.webContents.send('local-progress', value);
+    }
+  }
+}
+function startInstall() {
+  return installer.install(publishProgress, (signal, line) => change(async () => {
+    signal.throwIfAborted();
+    await preparePairing();
+    await pairLocal(savePairing, signal, line);
+  }));
+}
+ipcMain.handle('local-install', event => {
+  verify(event);
+  void startInstall();
+});
+ipcMain.handle('local-cancel', event => {
+  verify(event);
+  installer.cancel();
+});
+ipcMain.handle('local-details', event => {
+  verify(event);
+  const details = installer.details();
+  if (details) clipboard.writeText(details);
 });
 ipcMain.handle('local-connect', event => {
   verify(event);
@@ -888,7 +922,7 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
   window.on('show', () => { if (!positions.has(placement)) recordPosition(placement, window); });
   window.on('close', event => {
     if (quitting) return remember();
-    if (!staying || windows.size > 1) return;
+    if ((!staying && installer.current?.state !== 'running') || windows.size > 1) return;
     event.preventDefault();
     recordPosition(placement);
     // macOS leaves an empty space behind when a full-screen window hides.
@@ -1044,8 +1078,20 @@ ipcMain.handle('drag-end', (event, ticket: string, outside: boolean) => {
 });
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => {
-    if (windows.size) reveal();
+  // The Windows installer passes this on when its reader left the choice on.
+  let requested = process.argv.includes('--set-up-server');
+  let restored = false;
+  function startRequested() {
+    if (!restored || !requested) return;
+    requested = false;
+    void startInstall();
+  }
+  app.on('second-instance', (_event, args) => {
+    if (windows.size || restored) reveal();
+    if (args.includes('--set-up-server')) {
+      requested = true;
+      startRequested();
+    }
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.whenReady().then(async () => {
@@ -1075,7 +1121,10 @@ else {
     else createWindow();
     const checkInstaller = () => change(() => receive(preparePairing, savePairing));
     watchInstaller(checkInstaller);
-    void checkInstaller();
+    void checkInstaller().then(() => {
+      restored = true;
+      startRequested();
+    });
     // Saved before it was known to be the same server. Reloading moves its
     // drafts and tabs over.
     void change(() => groupServers()).then(joined => {

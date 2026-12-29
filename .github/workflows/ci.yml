@@ -235,14 +235,26 @@ jobs:
         if: matrix.target == 'macos'
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: Exercise the macOS session window
+      - name: Build and open the desktop disk image
         if: matrix.target == 'macos'
         working-directory: .
         run: |
           bun install --frozen-lockfile
           node apps/desktop/node_modules/electron/install.js
           bun run workspace:build
-          bun test --timeout 120000 ./e2e/desktop/workspace.test.ts
+          bun run scripts/desktop/package.ts
+          bun run scripts/desktop/check-package.ts
+      - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
+        if: matrix.target == 'macos'
+        with:
+          name: desktop-macos-arm64-unsigned
+          path: output/desktop/*-unsigned.dmg
+          if-no-files-found: error
+          retention-days: 5
+      - name: Exercise the macOS session window
+        if: matrix.target == 'macos'
+        working-directory: .
+        run: bun test --timeout 120000 ./e2e/desktop/workspace.test.ts
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -309,6 +321,17 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Install the pinned Electron runtime for the Windows journey
         run: node apps/desktop/node_modules/electron/install.js
+      - name: Build, install, open and remove the desktop preview
+        run: |
+          bun run workspace:build
+          bun run scripts/desktop/package.ts
+          bun run scripts/desktop/check-package.ts
+      - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
+        with:
+          name: desktop-windows-x64-unsigned
+          path: output/desktop/*-unsigned-Setup.exe
+          if-no-files-found: error
+          retention-days: 5
       - run: bun run check windows
       - name: Keep the check report
         if: ${{ always() }}

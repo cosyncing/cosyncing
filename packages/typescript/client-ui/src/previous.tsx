@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check, CircleAlert, MonitorCheck } from 'lucide-react';
-import type { Host, PreviousChoices, PreviousResult, PreviousSummary } from '@cosyncing/client-core';
+import type { Host, LocalStatus, PreviousChoices, PreviousResult, PreviousSummary } from '@cosyncing/client-core';
+import { InstallServer } from './install-server';
 import { Copy, Group } from './fields';
 import { formatMessage, t, tr } from './i18n';
 
@@ -98,12 +99,27 @@ export function PreviousApp({ previous, first, finished }: {
 }
 
 // The server on this very computer, when it runs and is not connected yet.
-export function LocalServer({ local, known, first }: { local: NonNullable<Host['localServer']>; known?: boolean; first?: Promise<boolean> }) {
-  const [found, see] = useState(false);
+export function LocalServer({ local, known, first, working }: {
+  local: NonNullable<Host['localServer']>; known?: boolean; first?: Promise<LocalStatus>; working?(now: boolean): void;
+}) {
+  const [status, see] = useState<LocalStatus>();
   const [busy, pending] = useState(false);
   const [failed, fail] = useState(false);
-  useEffect(() => { if (!known) void (first ?? local.look()).then(see, () => see(false)); }, [local, known]);
-  if (!found || known) return null;
+  useEffect(() => {
+    if (known) return;
+    let changed = false;
+    const stop = local.listen(progress => {
+      changed = true;
+      if (progress) see({ found: false, canInstall: false, progress });
+      else void local.look().then(see);
+    });
+    void (first ?? local.look()).then(value => { if (!changed) see(value); }, () => see(undefined));
+    return stop;
+  }, [local, known, first]);
+  useEffect(() => { working?.(status?.progress?.state === 'running' || status?.progress?.state === 'done'); }, [status]);
+  if (!status || known) return null;
+  if (status.canInstall || status.progress) return <InstallServer local={local} progress={status.progress}/>;
+  if (!status.found) return null;
   return <Group><div className="setting"><MonitorCheck/><Copy title={t('cosyncing is running on this computer')}
     hint={failed ? t('Could not pair. Check the local server and unlock credential storage.') : t('Connect without an address or a token.')}/>
     <button className="primary" disabled={busy} onClick={async () => {
@@ -120,6 +136,7 @@ export function Welcome({ host, children }: { host: Host; children: ReactNode })
   const [asked] = useState(() => ({ previous: host.previousApp?.look(), local: host.localServer?.look() }));
   const [ready, show] = useState(!asked.previous && !asked.local);
   const [finished, finish] = useState(false);
+  const [working, work] = useState(false);
   // Wait a moment for the answers, so the form does not move under the pointer.
   useEffect(() => {
     const timer = setTimeout(() => show(true), 1200);
@@ -129,9 +146,9 @@ export function Welcome({ host, children }: { host: Host; children: ReactNode })
   return <main className="welcome"><img src="./cosyncing-lockup-horizontal.svg" alt="cosyncing"/>
     <img src="./cosyncing-lockup-horizontal-reverse.svg" alt="cosyncing"/>
     <div className="starts" style={{ visibility: ready ? undefined : 'hidden' }}>
-      <h1>{t(finished ? 'Ready to continue' : 'Connect to a server')}</h1>
-      {!finished && host.localServer && <LocalServer local={host.localServer} first={asked.local}/>}
-      {host.previousApp && <PreviousApp previous={host.previousApp} first={asked.previous} finished={() => finish(true)}/>}
-      {!finished && <><h2>{t('Or enter an address')}</h2>{children}</>}
+      <h1>{t(finished ? 'Ready to continue' : working ? 'Setting up this computer' : 'Connect to a server')}</h1>
+      {!finished && host.localServer && <LocalServer local={host.localServer} first={asked.local} working={work}/>}
+      {host.previousApp && !working && <PreviousApp previous={host.previousApp} first={asked.previous} finished={() => finish(true)}/>}
+      {!finished && !working && <><h2>{t('Or enter an address')}</h2>{children}</>}
     </div></main>;
 }

@@ -28,6 +28,12 @@ export type RouteStatus = {
   origins: { origin: string; proxyId?: string; ms?: number }[];
   key?: string; active?: string; fixed?: string;
 };
+export type InstallProgress = {
+  step: 'download' | 'files' | 'setup' | 'pair';
+  state: 'running' | 'done' | 'failed' | 'stopped';
+  detail?: string;
+};
+export type LocalStatus = { found: boolean; canInstall: boolean; progress?: InstallProgress };
 export type PreviousChoices = { servers: boolean; settings: boolean; drafts: boolean };
 export type PreviousSummary = {
   servers: { name: string }[];
@@ -66,7 +72,14 @@ export interface Host {
     look(source?: 'file'): Promise<PreviousSummary | undefined>;
     take(choices: PreviousChoices): Promise<PreviousResult>;
   };
-  localServer?: { look(): Promise<boolean>; connect(): Promise<void> };
+  localServer?: {
+    look(): Promise<LocalStatus>;
+    connect(): Promise<void>;
+    install(): Promise<void>;
+    cancel(): Promise<void>;
+    copyDetails(): Promise<void>;
+    listen(progress: (value?: InstallProgress) => void): () => void;
+  };
   speechAvailable?(language: string): Promise<boolean>;
   dictate?(language: string, level: (value: number) => void): { result: Promise<string>; cancel(): void };
   desktop: boolean;

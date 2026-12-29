@@ -1,3 +1,4 @@
+import { app } from 'electron';
 import { watch, type FSWatcher } from 'node:fs';
 import { lstat, readFile, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -5,13 +6,19 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { originOf } from '@cosyncing/broker-client';
 import { parseQrPairingPayload } from '@cosyncing/crypto';
-import { output, powershell } from './system';
+import { output, powershell, run, windowsShell } from './system';
 import { redeem } from './pairing';
 
+// The fixture is both the download directory and the isolated launcher home.
+export const fixture = app.isPackaged ? undefined : process.env.COSYNCING_TEST_INSTALLER;
+if (fixture && (!isAbsolute(fixture) || fixture !== process.env.COSYNCING_HOME)) throw Error('Invalid test home.');
 const override = process.env.COSYNCING_HOME?.trim();
 const home = override && isAbsolute(override) ? override : join(homedir(), '.cosyncing');
 const pending = join(home, 'client-pairing.json');
 const windows = process.platform === 'win32';
+const bin = join(home, 'bin', windows ? 'cosy.cmd' : 'cosy');
+const launcher = windows ? bin : join(home, 'shell-bin/cosy');
+
 type Save = (access: Awaited<ReturnType<typeof redeem>>) => Promise<void>;
 
 function listener(url: string) {
@@ -31,7 +38,7 @@ function offer(raw: string, expected?: string) {
   return { origin, qr };
 }
 
-async function privatePath(path: string, directory: boolean) {
+async function privatePath(path: string, directory: boolean, signal?: AbortSignal) {
   const file = await lstat(path);
   if (directory ? !file.isDirectory() : !file.isFile() || file.nlink !== 1) throw Error();
   if (windows) {
@@ -49,7 +56,7 @@ async function privatePath(path: string, directory: boolean) {
         if ($rule.IdentityReference.Value -eq $sid) { $allowed = $true }
       }
       if (!$allowed) { exit 1 }
-    `, path);
+    `, path, signal);
   } else if (file.uid !== process.getuid!() || (file.mode & 0o077)) throw Error();
   return file;
 }
@@ -109,14 +116,39 @@ async function ready(command: Command) {
   return { origin: listener(report.listener.url), command };
 }
 
-export async function installed() {
+// A stopped or damaged installation still belongs to the user.
+async function present(path: string) {
+  try { await lstat(path); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+}
+
+export async function look() {
+  const found = !!await installed();
+  const supported = windows ? process.arch === 'x64' && !app.runningUnderARM64Translation :
+    process.platform === 'darwin' ? process.arch === 'arm64' :
+    process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch);
+  const files = [bin, launcher, join(home, 'bin/cosyncing'), join(home, 'bootstrap-receipt'), join(home, 'install-state.json'), join(home, 'setup-state.json')];
+  return { found, canInstall: supported && !found && !(await Promise.all(files.map(present))).some(Boolean) };
+}
+
+export async function command(signal: AbortSignal, line?: (text: string) => void): Promise<Command> {
+  await privatePath(home, true, signal);
+  const cosy = await present(launcher) ? launcher : bin;
+  if (windows || cosy !== bin) await privatePath(cosy, false, signal);
+  return args => {
+    const capture = args[0] !== 'setup';
+    if (!windows) return run(cosy, args, signal, { capture, line });
+    return run(windowsShell(), ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference='Stop'; $params = ConvertFrom-Json $env:COSY_ARGS; & $env:COSY_INPUT @params; exit $LASTEXITCODE"],
+      signal, { capture, line, env: { ...process.env, COSY_INPUT: cosy, COSY_ARGS: JSON.stringify(args) } });
+  };
+}
+
+async function installed() {
   try {
-    await privatePath(home, true);
-    const cosy = join(home, 'bin', windows ? 'cosy.cmd' : 'cosy');
-    if (windows) await privatePath(cosy, false);
-    return await ready(args => windows ? powershell('& $env:COSY_INPUT ' + args.join(' '), cosy) : output(cosy, args));
+    return await ready(await command(AbortSignal.timeout(20000)));
   } catch { /* A Windows loopback listener can also belong to WSL. */ }
-  if (!windows) return;
+  if (!windows || fixture) return;
   const wsl = join(process.env.SystemRoot!, 'System32/wsl.exe');
   const relay = await powershell(`
     Get-NetTCPConnection -LocalPort 7734 -State Listen | ForEach-Object {
@@ -127,15 +159,17 @@ export async function installed() {
   for (const distro of running.replaceAll('\0', '').split(/\r?\n/)) {
     if (!/^[\w.-]+$/.test(distro)) continue;
     const server = await ready(args => output(wsl, ['--distribution', distro, '--exec', '/bin/sh',
-      '-c', 'exec "$HOME/.cosyncing/bin/cosy" "$@"', 'cosy', ...args])).catch(() => undefined);
+      '-c', 'cd "$HOME/.cosyncing" || exit 1; if [ -x shell-bin/cosy ]; then exec shell-bin/cosy "$@"; fi; exec bin/cosy "$@"', 'cosy', ...args])).catch(() => undefined);
     if (server?.origin === 'http://127.0.0.1:7734') return server;
   }
 }
 
-export async function pairLocal(save: Save) {
-  const server = await installed();
+export async function pairLocal(save: Save, signal?: AbortSignal, line?: (text: string) => void) {
+  const server = signal ? await ready(await command(signal, line)) : await installed();
   if (!server) throw Error();
   const raw = await server.command(['pair', '--json', '--broker-url', server.origin]);
   const { origin, qr } = offer(raw, server.origin);
-  await save(await redeem(origin, qr));
+  const access = await redeem(origin, qr, undefined, signal);
+  signal?.throwIfAborted();
+  await save(access);
 }

@@ -867,6 +867,19 @@ button.go svg:last-child:not(:first-child) {width:15px;color:var(--faint)}
 .setting select {max-width:52%;color:var(--ink)}
 .setting input:not([type=checkbox]) {flex:1;border:1px solid var(--border);border-radius:6px;padding:7px 10px;background:var(--surface);font-size:.93rem}
 .setting-options {display:flex;gap:18px;padding:0 0 8px;font-size:.9rem;color:var(--muted)}
+.terms {padding:0 16px 12px 48px;color:var(--muted);font-size:.93rem}
+.terms p {margin:0}
+.terms .older summary {margin-top:4px}
+.terms pre {margin:4px 0 8px;padding:10px 12px;border-radius:8px;background:var(--hover);white-space:pre-wrap;overflow-wrap:anywhere;font-size:.86rem}
+.card>.terms {border-top:0}
+.steps {list-style:none;margin:0;padding:6px 0}
+.steps li {display:flex;align-items:flex-start;gap:14px;padding:8px 16px}
+.steps svg {width:16px;height:16px;flex:none;margin-top:2px;color:var(--muted)}
+.steps li:not([class]) {color:var(--muted)}
+.steps li:not([class]) svg {opacity:.45}
+.steps .done svg {color:var(--good)}
+.steps :is(.failed,.stopped) svg {color:var(--amber)}
+.steps small {display:block;overflow-wrap:anywhere}
 .setting-actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0}
 .setting-form {display:grid;gap:10px;justify-items:start}
 .setting-form label {display:grid;gap:4px;width:100%}

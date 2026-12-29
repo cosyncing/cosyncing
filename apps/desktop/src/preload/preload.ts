@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Attach, Frame, Operation, Outgoing, Profile, Ref } from '@cosyncing/broker-client';
 import { applyPrevious } from './import';
-import type { PreviousChoices, Alert, ProxyEdit, RouteEdit, WindowEvent, Tab, Drop } from '@cosyncing/client-core';
+import type { InstallProgress, PreviousChoices, Alert, ProxyEdit, RouteEdit, WindowEvent, Tab, Drop } from '@cosyncing/client-core';
 
 async function invoke(channel: string, ...args: unknown[]) {
   try { return await ipcRenderer.invoke(channel, ...args); }
@@ -47,7 +47,16 @@ if (process.isMainFrame) {
       look: (source?: 'file') => invoke('previous-look', source === 'file'),
       take: async (choices: PreviousChoices) => applyPrevious(await invoke('previous-take', choices)),
     },
-    localServer: { look: () => invoke('local-look'), connect: () => invoke('local-connect') },
+    localServer: {
+      look: () => invoke('local-look'), connect: () => invoke('local-connect'),
+      install: () => invoke('local-install'), cancel: () => invoke('local-cancel'),
+      copyDetails: () => invoke('local-details'),
+      listen(progress: (value?: InstallProgress) => void) {
+        const listener = (_event: unknown, value?: InstallProgress) => progress(value);
+        ipcRenderer.on('local-progress', listener);
+        return () => { ipcRenderer.removeListener('local-progress', listener); };
+      },
+    },
     speechAvailable: process.platform === 'win32' ?
       (language: string) => invoke('speech-available', language) : undefined,
     dictate: process.platform === 'win32' ? (language: string, level: (value: number) => void) => {

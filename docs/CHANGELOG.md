@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- The desktop preview has Windows and Mac installers, not signed yet. They can
+  set up a server on the same computer and connect to it, like the one-line
+  installer does.
 - The desktop preview can bring over servers, sign-ins, settings and drafts
   from the previous app and pair automatically with a newly installed local server.
 - On desktop and in the browser, remembered servers now save whole conversations

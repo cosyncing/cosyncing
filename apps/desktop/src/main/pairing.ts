@@ -5,7 +5,7 @@ import { originOf, type Endpoint } from '@cosyncing/broker-client';
 
 // The person pairing confirms the address independently of the QR. Never
 // redirect an acceptance request, forward the offer, or persist the link.
-export async function redeem(origin: string, link: string, endpoint?: Endpoint) {
+export async function redeem(origin: string, link: string, endpoint?: Endpoint, signal?: AbortSignal) {
   let offer;
   try { offer = parseQrPairingPayload(link); } catch { throw Error('Invalid pairing link.'); }
   if (offer.version !== 3 || offer.transport.kind !== 'broker-url') throw Error('Request a new direct pairing link.');
@@ -16,7 +16,7 @@ export async function redeem(origin: string, link: string, endpoint?: Endpoint) 
   const client = { peerId: 'desktop-' + randomUUID(), identityPublicKey: identity.publicKey, exchangePublicKey: exchange.publicKey };
   const path = '/api/transport/pairings/' + encodeURIComponent(pairingId) + '/accept';
   const options: RequestInit = {
-    method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(20000),
+    method: 'POST', credentials: 'omit', redirect: 'error', signal: signal ?? AbortSignal.timeout(20000),
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...client, peerToken: randomBytes(32).toString('base64url') }),
   };

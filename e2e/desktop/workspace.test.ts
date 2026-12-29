@@ -13,7 +13,7 @@ import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 import { activeTimeFixture, insightsFixture } from '../../packages/typescript/broker/test/fixtures/tokdash-report-fixtures.ts';
 import { quotaBucket, quotaProvider, quotaState, startFakeTokdash } from '../harness/fakes/tokdash.ts';
 import { seedBackgroundWork } from '../adapters/kits/fakes/claude-background-work.ts';
-import { atomicWriteJsonOwnerOnly } from '../../packages/typescript/broker/src/security/secure-files.ts';
+import { atomicWriteJsonOwnerOnly, atomicWriteOwnerOnly } from '../../packages/typescript/broker/src/security/secure-files.ts';
 import { createOffer } from '../harness/pairing.ts';
 import { OpencodeStore } from '../adapters/kits/fakes/opencode-cli.ts';
 
@@ -168,7 +168,8 @@ async function desktop(broker: Broker, origin: string | undefined, run: (app: El
     'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron');
   const app = await _electron.launch({
     executablePath: runtime, args: ['--disable-gpu', '--lang=en-US', join(REPO_ROOT, 'apps/desktop')],
-    env: { ...process.env, COSYNCING_HOME: broker.paths.cosyncingHome, HOME: broker.paths.home, XDG_CONFIG_HOME: join(broker.paths.home, 'config'),
+    env: { ...process.env, COSYNCING_HOME: join(broker.paths.root, 'desktop-server'),
+      COSYNCING_TEST_INSTALLER: join(broker.paths.root, 'desktop-server'), HOME: broker.paths.home, XDG_CONFIG_HOME: join(broker.paths.home, 'config'),
       APPDATA: join(broker.paths.home, 'roaming'), LOCALAPPDATA: join(broker.paths.home, 'local') },
     timeout: 20000,
   });
@@ -1673,13 +1674,14 @@ test('continue a draft from an open previous app and pair with a newly installed
           const paired = await PiBridgeSession.open(installed.client(), installed.paths.root, 'local', { title: 'Installed workspace' });
           await paired.client.waitForSession(s => s.id === paired.id);
           const { qr, expiresAt } = await createOffer(paired.client, { brokerUrl: installed.url });
-          atomicWriteJsonOwnerOnly(join(broker.paths.cosyncingHome, 'client-pairing.json'),
+          const home = join(broker.paths.root, 'desktop-server');
+          atomicWriteJsonOwnerOnly(join(home, 'client-pairing.json'),
             { schemaVersion: 1, qr, brokerUrl: installed.url, expiresAt });
           await page.getByTitle(installed.url, { exact: true }).waitFor();
           await page.getByRole('navigation').getByText(paired.title, { exact: true }).waitFor();
-          expect(readdirSync(broker.paths.cosyncingHome).some(name => name.startsWith('client-pairing.json'))).toBe(false);
+          expect(readdirSync(home).some(name => name.startsWith('client-pairing.json'))).toBe(false);
           expect(await page.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
-          for (const origin of [installed.url, 'https://away.invalid', broker.url]) {
+          async function forgetServer(origin: string) {
             await current.click();
             await page.getByRole('menuitem', { name: 'Manage servers' }).click();
             page.once('dialog', confirm => void confirm.accept());
@@ -1688,7 +1690,49 @@ test('continue a draft from an open previous app and pair with a newly installed
             await page.getByRole('button', { name: 'Forget server' }).click();
             await row.waitFor({ state: 'hidden' });
           }
+          for (const origin of [installed.url, 'https://away.invalid', broker.url]) await forgetServer(origin);
           await page.getByLabel('Server address').waitFor();
+
+          // The bootstrapper and launcher are local. Pair with the isolated broker for real.
+          const windows = process.platform === 'win32';
+          atomicWriteOwnerOnly(join(home, windows ? 'install-server.ps1' : 'install-server.sh'),
+            windows ? 'Write-Output "Server files ready"' : 'echo "Server files ready"');
+          const launcher = join(home, windows ? 'bin/cosy.cmd' : 'shell-bin/cosy');
+          atomicWriteOwnerOnly(launcher, windows ?
+            '@echo off\r\necho token=discard-me\r\necho cosyncing://pair/discard-me\r\necho Setup needs more space\r\nexit /b 1\r\n' :
+            '#!/bin/sh\necho token=discard-me\necho cosyncing://pair/discard-me\necho Setup needs more space\nexit 1\n', { mode: 0o700 });
+          await page.getByRole('button', { name: 'Set up', exact: true }).click();
+          await page.getByRole('button', { name: 'Retry', exact: true }).waitFor();
+          expect(await page.locator('.steps .done').count()).toBe(2);
+          await page.reload();
+          await page.locator('.steps .failed').getByText('Setup needs more space').waitFor();
+          await page.getByRole('button', { name: 'Copy details' }).click();
+          await page.getByRole('button', { name: 'Details copied' }).waitFor();
+          const details = await app.evaluate(({ clipboard }) => clipboard.readText());
+          expect(details).toContain('Setup needs more space');
+          expect(details).not.toContain('discard-me');
+
+          const fresh = await createOffer(paired.client, { brokerUrl: installed.url });
+          atomicWriteJsonOwnerOnly(join(home, 'offer.json'), {
+            schemaVersion: 1, qr: fresh.qr, brokerUrl: installed.url, expiresAt: fresh.expiresAt,
+          });
+          atomicWriteJsonOwnerOnly(join(home, 'ready.json'), { product: 'cosyncing', listener: { ready: true, url: installed.url } });
+          atomicWriteOwnerOnly(launcher, windows ? `@echo off
+if "%*"=="setup --yes --accept-managed-runtime-ownership" exit /b 0
+if "%1"=="status" type "%COSYNCING_HOME%\\ready.json"
+if "%1"=="pair" type "%COSYNCING_HOME%\\offer.json"
+` : `#!/bin/sh
+case "$*" in
+  "setup --yes --accept-managed-runtime-ownership") exit 0 ;;
+  status*) cat "$COSYNCING_HOME/ready.json" ;;
+  pair*) cat "$COSYNCING_HOME/offer.json" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+          await page.getByRole('button', { name: 'Retry', exact: true }).click();
+          await page.getByTitle(installed.url, { exact: true }).waitFor();
+          await page.getByRole('navigation').getByText(paired.title, { exact: true }).waitFor();
+          await forgetServer(installed.url);
         } finally { await installed.stop(); }
       });
     } finally { db.close(); }
