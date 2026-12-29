@@ -25,7 +25,7 @@ const _repeatDelay = Duration(seconds: 5);
 Stream<ServerReads<T>> readServers<T extends Object>(
   Ref ref,
   List<BrokerProfile> profiles,
-  Future<T?> Function(BrokerClient) fetch, {
+  Future<T?> Function(BrokerClient, RosterSource) fetch, {
   Duration timeout = const Duration(seconds: 12),
   bool Function(T value)? unfinished,
 }) {
@@ -73,7 +73,7 @@ Stream<ServerReads<T>> readServers<T extends Object>(
       }
       owned = client;
       clients.add(client);
-      final value = await fetch(client);
+      final value = await fetch(client, source);
       if (stopped || finished) return null;
       final current = await store.getById(profile.id);
       if (stopped || finished) return null;

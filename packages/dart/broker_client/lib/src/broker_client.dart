@@ -896,6 +896,35 @@ class BrokerClient {
     return ModeCatalogResponse.fromJson(response);
   }
 
+  /// Reads this server's ordered projects and sessions.
+  Future<RosterPins> getPins() async => RosterPins.fromJson(
+    await _get<Map<String, dynamic>>(_resolver.pinsEndpoint),
+  );
+
+  /// Replaces the pins only if no other device has changed them.
+  Future<RosterPins> replacePins(
+    int baseRevision,
+    List<RosterPin> items,
+  ) async {
+    try {
+      final response = await _dio.put<Map<String, dynamic>>(
+        _resolver.pinsEndpoint,
+        data: {
+          'baseRevision': baseRevision,
+          'items': items.map((item) => item.toJson()).toList(),
+        },
+        options: Options(headers: _resolver.jsonHeaders),
+      );
+      return RosterPins.fromJson(response.data!);
+    } on DioException catch (e) {
+      throw BrokerException(
+        message: e.message ?? 'Request failed',
+        statusCode: e.response?.statusCode,
+        error: _parseBrokerError(e),
+      );
+    }
+  }
+
   /// Sets cosyncing visibility without changing the native session.
   Future<List<SessionInfo>> setSessionVisibility(
     String tool,

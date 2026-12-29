@@ -1648,6 +1648,13 @@
     }
   },
   "workspaceOverview": "概要",
+  "sessionRosterPin": "ピン留め",
+  "sessionRosterUnpin": "ピン留めを解除",
+  "sessionRosterPinProject": "プロジェクトをピン留め",
+  "sessionRosterUnpinProject": "プロジェクトのピン留めを解除",
+  "sessionRosterReorder": "並べ替え",
+  "sessionRosterMissingSession": "セッションが見つかりません",
+  "sessionRosterPinsFailed": "ピン留めを保存できませんでした。",
   "sessionRosterProjectsLabel": "プロジェクト",
   "sessionRosterFilters": "セッションを絞り込む",
   "sessionRosterProjectAttention": "入力待ち、または確認待ちの完了した作業があります",

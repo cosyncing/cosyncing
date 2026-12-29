@@ -27,10 +27,10 @@ export function parseSessionWindowMs(v: string | null): number | undefined {
 
 /** Filter a roster to sessions active within `windowMs` (by `updatedAt`, falling back to `createdAt`).
  *
- *  Non-idle sessions (working / needs-input) are ALWAYS kept regardless of age: they need the user, and a
+ *  Pinned and non-idle sessions are always kept regardless of age. A
  *  window must never hide something the user cannot get back another way.
  *
- *  An idle session with NO timestamp at all is DROPPED from a bounded window, and kept only by the "all"
+ *  An unpinned idle session with NO timestamp at all is DROPPED from a bounded window, and kept only by the "all"
  *  window. This reverses the earlier rule, which kept it so an adapter regression that lost `updatedAt`
  *  could not make a session silently vanish. That protection was real and the cost was worse: an undatable
  *  row is a row the client cannot place on its timeline, so a seven-day window on a macOS host answered with
@@ -42,11 +42,12 @@ export function filterSessionsByWindow<T extends { status: string; updatedAt?: n
   sessions: T[],
   windowMs: number | undefined,
   now: number,
+  pinned?: (row: T) => boolean,
 ): T[] {
   if (windowMs === undefined) return sessions;
   const cutoff = now - windowMs;
   return sessions.filter((s) => {
-    if (s.status !== 'idle') return true; // working / needs-input — never age out
+    if (s.status !== 'idle' || pinned?.(s)) return true; // working / needs-input — never age out
     const ts = s.updatedAt ?? s.createdAt;
     return ts === undefined ? false : ts >= cutoff; // un-datable idle → not in ANY bounded window
   });
@@ -93,11 +94,11 @@ export function filterRosterDeltasByWindow<
  * expire at this boundary instead of returning 304 forever. */
 export function sessionWindowRepresentationExpiry<
   T extends { status: string; updatedAt?: number; createdAt?: number },
->(sessions: T[], windowMs: number | undefined): number | undefined {
+>(sessions: T[], windowMs: number | undefined, pinned?: (row: T) => boolean): number | undefined {
   if (windowMs === undefined) return undefined;
   let earliest: number | undefined;
   for (const session of sessions) {
-    if (session.status !== 'idle') continue;
+    if (session.status !== 'idle' || pinned?.(session)) continue;
     const timestamp = session.updatedAt ?? session.createdAt;
     if (timestamp === undefined) continue;
     // The cutoff is inclusive: membership changes one millisecond later.

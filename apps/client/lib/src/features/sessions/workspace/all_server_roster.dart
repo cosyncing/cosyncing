@@ -16,12 +16,14 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_control
 import 'package:cosyncing_client/src/features/sessions/list/session_list_pane.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_pins_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_window_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
 import 'package:cosyncing_client/src/features/settings/controller/session_visibility_controller.dart';
+import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:cosyncing_client/src/platform/clock/app_clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,9 +37,15 @@ final _filters = StateProvider<SessionRosterFilters>(
   (_) => kDefaultRosterFilters,
 );
 
+typedef _Reading = ({
+  ListSessionsResponse roster,
+  List<RosterPin> pins,
+  String window,
+});
+
 /// Every other server's sessions. The one in use keeps its own live roster.
-final AutoDisposeStreamProvider<ServerReads<ListSessionsResponse>> _others =
-    StreamProvider.autoDispose<ServerReads<ListSessionsResponse>>((
+final AutoDisposeStreamProvider<ServerReads<_Reading>> _others =
+    StreamProvider.autoDispose<ServerReads<_Reading>>((
       ref,
     ) {
       if (!watchServerReadVisibility(ref)) return const Stream.empty();
@@ -48,13 +56,36 @@ final AutoDisposeStreamProvider<ServerReads<ListSessionsResponse>> _others =
           .watch(savedServersProvider)
           .where((p) => RosterSource.ofProfile(p) != active)
           .toList();
-      return readServers<ListSessionsResponse>(
+      final db = ref.watch(appDatabaseProvider);
+      return readServers<_Reading>(
         ref,
         profiles,
-        (client) async => (await client.listSessionsConditional(
-          window: window.queryValue,
-        )).response,
-        unfinished: (response) => !response.complete,
+        (client, source) async {
+          final local =
+              await DevicePins(db, source).read() ?? const <RosterPin>[];
+          final query = local.any((pin) => pin.tool != null)
+              ? 'all'
+              : window.queryValue;
+          final roster = (await client.listSessionsConditional(
+            window: query,
+          )).response;
+          if (roster == null) return null;
+          // Other servers are read-only here. Migrate on activation.
+          final pins = <RosterPin>{};
+          try {
+            if ((await client.getBrokerHealth()).supportsPins) {
+              pins.addAll((await client.getPins()).items);
+            }
+          } on Object {
+            // A peer without Drive can still read the roster.
+          }
+          return (
+            roster: roster,
+            pins: {...pins, ...local}.toList(),
+            window: query,
+          );
+        },
+        unfinished: (response) => !response.roster.complete,
       );
     });
 
@@ -65,6 +96,7 @@ class AllServerRoster extends ConsumerStatefulWidget {
   const AllServerRoster({
     required this.searchFocusNode,
     required this.onOpenSession,
+    required this.onNewProject,
     required this.onRefresh,
     super.key,
   });
@@ -74,6 +106,9 @@ class AllServerRoster extends ConsumerStatefulWidget {
 
   /// Runs after the destination working set has hydrated.
   final ValueChanged<SessionRef> onOpenSession;
+
+  /// Opens the project on its owning server.
+  final ValueChanged<SessionProjectGroup> onNewProject;
 
   /// Refreshes the active source's ordinary roster.
   final Future<void> Function() onRefresh;
@@ -85,6 +120,8 @@ class AllServerRoster extends ConsumerStatefulWidget {
 class _AllServerRosterState extends ConsumerState<AllServerRoster> {
   late final _search = TextEditingController(text: ref.read(_filters).query);
   final _collapsed = <RosterSource>{};
+  final _expanded = <(RosterSource, RosterPin)>{};
+  final _collapsedSearch = <(RosterSource, RosterPin)>{};
   final _limits = <RosterSource, int>{};
   bool _pending = false;
   bool _stale = false;
@@ -109,22 +146,24 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
     super.dispose();
   }
 
-  Future<void> _open(BrokerProfile profile, SessionInfo session) async {
+  Future<void> _open(
+    BrokerProfile profile,
+    String window, {
+    SessionInfo? session,
+    SessionProjectGroup? project,
+  }) async {
     if (_pending) return;
     final wanted = captureWorkspaceNavigation(context, ref);
     final destination = RosterSource.ofProfile(profile);
-    final entry = SessionRef.fromSession(session);
+    final entry = session == null ? null : SessionRef.fromSession(session);
     setState(() => _pending = true);
     try {
       final ok = await ref
           .read(brokerProfileManagerControllerProvider)
           .switchToAvailable(
             profile,
-            session: (tool: entry.tool, id: entry.id),
-            window:
-                (ref.read(sessionRosterWindowProvider).valueOrNull ??
-                        SessionRosterQueryWindow.last7Days)
-                    .queryValue,
+            session: entry == null ? null : (tool: entry.tool, id: entry.id),
+            window: window,
             stillWanted: wanted,
           );
       if (!wanted()) return;
@@ -135,7 +174,11 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
                 destination) {
           return;
         }
-        widget.onOpenSession(entry);
+        if (entry != null) {
+          widget.onOpenSession(entry);
+        } else {
+          widget.onNewProject(project!);
+        }
         return;
       }
     } on Object {
@@ -153,7 +196,11 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
         action: SnackBarAction(
           label: l.retry,
           onPressed: () {
-            if (mounted) unawaited(_open(profile, session));
+            if (mounted) {
+              unawaited(
+                _open(profile, window, session: session, project: project),
+              );
+            }
           },
         ),
       ),
@@ -216,17 +263,23 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
       }
       final complete = current
           ? state.rosterComplete
-          : reading?.value?.complete ?? false;
+          : reading?.value?.roster.complete ?? false;
       final sessions = current
           ? ref.watch(rosterSessionsProvider)
-          : reading!.value!.sessions;
+          : reading!.value!.roster.sessions;
       tools.addAll(sessions.map((session) => session.tool));
       final name = profile.displayName.toLowerCase();
       final term = query
           .split(RegExp(r'\s+'))
           .where((word) => !name.contains(word))
           .join(' ');
+      final wireWindow = reading?.value?.window ?? window.queryValue;
+      final pins = current
+          ? ref.watch(sessionPinsProvider)?.items
+          : reading?.value?.pins;
       final projection = SessionRosterProjection.build(
+        pins: pins ?? const [],
+        complete: complete,
         sessions: sessions,
         preferences: preferences,
         filters: filters.copyWith(query: term),
@@ -235,18 +288,22 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
       );
       int updated(SessionRosterRow row) =>
           row.session.updatedAt ?? row.session.createdAt ?? 0;
-      final rows = [...projection.visibleRows]
+      final rows = [for (final group in projection.groups) ...group.rows]
         ..sort((a, b) => updated(b).compareTo(updated(a)));
       final projects = {
         for (final group in projection.groups)
           for (final row in group.rows) row.key: group.label,
       };
-      final needs = projection.groups.fold<int>(
-        0,
-        (n, group) => n + group.needsInputCount,
-      );
+      final needs =
+          [
+            ...projection.groups,
+            ...projection.pinned.values.whereType<SessionProjectGroup>(),
+          ].fold<int>(
+            0,
+            (n, group) => n + group.needsInputCount,
+          );
       final searching = filters.isSearching;
-      if (searching && rows.isEmpty && complete) {
+      if (searching && rows.isEmpty && projection.pinned.isEmpty && complete) {
         continue;
       }
       final collapsed = !searching && _collapsed.contains(source);
@@ -255,7 +312,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
       final more = (rows.length - limit).clamp(0, 20);
       final note = !current && _stale
           ? l.serverRosterStale
-          : rows.isEmpty && complete
+          : rows.isEmpty && projection.pinned.isEmpty && complete
           ? l.sessionRosterFilteredEmpty
           : null;
       groups.add(
@@ -332,12 +389,35 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
                 style: theme.bodySmall?.copyWith(color: tokens.textSecondary),
               ),
             if (!collapsed) ...[
+              if (projection.pinned.isNotEmpty)
+                ...serverPinEntries(
+                  context,
+                  projection,
+                  expanded: (pin) => term.isEmpty
+                      ? _expanded.contains((source, pin))
+                      : !_collapsedSearch.contains((source, pin)),
+                  toggle: (pin) => setState(() {
+                    final target = term.isEmpty ? _expanded : _collapsedSearch;
+                    if (!target.add((source, pin))) {
+                      target.remove((source, pin));
+                    }
+                  }),
+                  onNew: (project) =>
+                      unawaited(_open(profile, wireWindow, project: project)),
+                  sessionRow: (row, label) => _SessionRow(
+                    key: ValueKey((source, row.key)),
+                    row: row,
+                    project: label,
+                    onTap: () =>
+                        _open(profile, wireWindow, session: row.session),
+                  ),
+                ),
               for (final row in rows.take(limit))
                 _SessionRow(
                   key: ValueKey((source, row.key)),
                   row: row,
                   project: projects[row.key] ?? l.sessionRosterOtherSessions,
-                  onTap: () => _open(profile, row.session),
+                  onTap: () => _open(profile, wireWindow, session: row.session),
                 ),
               if (rows.length > initial)
                 TextButton(
@@ -369,6 +449,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
           searchFocusNode: widget.searchFocusNode,
           onChanged: (next) {
             _limits.clear();
+            _collapsedSearch.clear();
             ref.read(_filters.notifier).state = next;
             final wanted = rosterQueryWindow(next.activity, next.customDays);
             if (wanted != window) {

@@ -11,6 +11,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Added
+
+- Pin projects and sessions above the session list, arrange them in any
+  order, and see the same pins on every device connected to your server.
+
 ## 0.16.6 — 2026-12-29
 
 ### Changed

@@ -1674,6 +1674,7 @@ export const BROKER_ROUTES = [
   '/api/health',
   '/api/machines',
   '/api/machines/resolve',
+  '/api/pins',
   '/api/projects/rename',
   '/api/push/wake',
   '/api/push/wake-tokens',
@@ -1902,6 +1903,20 @@ export const BROKER_CLIENT_MESSAGE_KINDS = [
 ] as const;
 
 export type ClientMessageKind = (typeof BROKER_CLIENT_MESSAGE_KINDS)[number];
+
+export type RosterPin =
+  | { kind: 'session'; tool: string; id: string }
+  | { kind: 'project'; path: string };
+
+export interface RosterPins {
+  revision: number;
+  items: RosterPin[];
+}
+
+export interface ReplaceRosterPins {
+  baseRevision: number;
+  items: RosterPin[];
+}
 
 /**
  * Monotonic broker/client contract revision. Revision 0 is the overlap baseline for clients built
@@ -2229,7 +2244,8 @@ export type ClientMessageKind = (typeof BROKER_CLIENT_MESSAGE_KINDS)[number];
  * A compatible revision-33 client renders an ordinary event card. Revision 32
  * and earlier clients are read-only under the one-revision overlap window. */
 /** Revision 35 adds owner storage and verified multi-address readiness. */
-export const BROKER_CONTRACT_REVISION = 35 as const;
+/** Revision 36 adds ordered project and session pins behind features.pins. */
+export const BROKER_CONTRACT_REVISION = 36 as const;
 // Revision 17 removes public artifact bearer capabilities. The client-first
 // release sequence must complete before this broker ships; older clients do not
 // authenticate artifact downloads and therefore must fail closed as read-only.

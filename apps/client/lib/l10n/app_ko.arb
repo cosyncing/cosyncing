@@ -1648,6 +1648,13 @@
     }
   },
   "workspaceOverview": "개요",
+  "sessionRosterPin": "고정",
+  "sessionRosterUnpin": "고정 해제",
+  "sessionRosterPinProject": "프로젝트 고정",
+  "sessionRosterUnpinProject": "프로젝트 고정 해제",
+  "sessionRosterReorder": "순서 변경",
+  "sessionRosterMissingSession": "세션을 찾을 수 없음",
+  "sessionRosterPinsFailed": "고정 항목을 저장하지 못했습니다.",
   "sessionRosterProjectsLabel": "프로젝트",
   "sessionRosterFilters": "세션 필터",
   "sessionRosterProjectAttention": "입력이 필요하거나 검토할 완료된 작업이 있습니다",

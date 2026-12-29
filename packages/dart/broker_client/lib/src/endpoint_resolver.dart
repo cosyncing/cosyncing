@@ -236,6 +236,9 @@ class EndpointResolver {
   String createSessionEndpoint(String tool) =>
       '$baseUrl/api/sessions/${Uri.encodeComponent(tool)}';
 
+  /// Ordered projects and sessions shared by the server.
+  String get pinsEndpoint => '$baseUrl/api/pins';
+
   /// Broker-owned session visibility endpoint.
   String sessionVisibilityEndpoint(String tool, String id) =>
       '$sessionsEndpoint/${Uri.encodeComponent(tool)}/${Uri.encodeComponent(id)}/visibility';

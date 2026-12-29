@@ -15,6 +15,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SessionPinStore } from '../../src/sessions/session-pin-store.ts';
 import { SessionVisibilityStore } from '../../src/sessions/session-visibility-store.ts';
 import { Hub, type ManagedConn } from '../../src/sessions/hub.ts';
 import { filterSessionsByWindow, sessionWindowRepresentationExpiry } from '../../src/roster/roster-http.ts';
@@ -430,6 +431,8 @@ test('late native identity carries hidden descendants, and cyclic publication ne
     const oldHandle = { ...claude, id: 'claude-old-path' };
     const claudeChild = { ...codexInfo('claude-child'), tool: 'claude', origin: 'subagent' as const, parentThreadId: claude.nativeId };
     store.observe([oldHandle, claudeChild]);
+    const pins = new SessionPinStore(root, store);
+    pins.replace([{ kind: 'session', tool: oldHandle.tool, id: oldHandle.id }]);
     store.set(claude, true);
     const hiddenRevision = store.apply(claude).appVisibilityRevision;
     store.observe([bridged]);
@@ -442,6 +445,9 @@ test('late native identity carries hidden descendants, and cyclic publication ne
     }
     const restored = new SessionVisibilityStore(root);
     restored.observe([oldHandle, claude]);
+    const restoredPins = new SessionPinStore(root, restored);
+    restoredPins.observe([replacement]);
+    expect(restoredPins.snapshot.items).toEqual([{ kind: 'session', tool: replacement.tool, id: replacement.id }]);
     expect(restored.apply(bridged)).toMatchObject({ appHidden: true, appVisibilityRevision: hiddenRevision });
     restored.set(oldHandle, false);
     for (const row of [claude, bridged, oldHandle, replacement, claudeChild]) {

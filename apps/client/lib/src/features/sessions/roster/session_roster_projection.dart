@@ -541,6 +541,8 @@ final class SessionRosterProjection {
     Map<String, SessionChildExpansion> childExpansion = const {},
     Map<String, SessionChildExpansion> revealChildExpansion = const {},
     SessionRosterFilters filters = const SessionRosterFilters(),
+    List<RosterPin> pins = const [],
+    bool complete = true,
     Set<String> readyToReviewKeys = const {},
     Set<String> navigationRevealKeys = const {},
     String ungroupedLabel = 'Other sessions',
@@ -567,15 +569,35 @@ final class SessionRosterProjection {
         }
       }
     }
-    // Filter each row once, judging status by its display status.
+    final wanted = pins.toSet();
+    final sessionKeys = <RosterPin, String>{};
+    final pinnedKeys = <String>{};
+    final projects = <String, SessionInfo>{};
+    final search = SessionRosterFilters(query: filters.query);
     final matches = <String, bool>{};
     for (final key in tree.orderedKeys) {
+      final session = tree.sessionForKey(key)!;
+      var pinned = false;
+      if (wanted.isNotEmpty) {
+        final root = tree.sessionForKey(tree.rootKeyOf(key))!;
+        final path = _nonEmpty(root.cwd);
+        if (path != null && wanted.contains(RosterPin.project(path))) {
+          projects[path] = root;
+          pinned = true;
+        }
+        final item = RosterPin.session(session.tool, session.id);
+        if (wanted.contains(item)) {
+          pinnedKeys.add(key);
+          sessionKeys[item] = key;
+          pinned = true;
+        }
+      }
       matches[key] =
           !hiddenKeys.contains(key) &&
-          (navigationRevealKeys.contains(key) ||
+          ((!pinned && navigationRevealKeys.contains(key)) ||
               _matchesFilters(
-                tree.sessionForKey(key)!,
-                filters,
+                session,
+                pinned ? search : filters,
                 resolvedNow,
                 tree.effectiveStatusOfKey(key),
               ));
@@ -588,7 +610,7 @@ final class SessionRosterProjection {
         var keep = matches[key]!;
         if (!keep) {
           for (final childKey in tree.childKeysOf(key)) {
-            if (kept[childKey] ?? false) {
+            if (!pinnedKeys.contains(childKey) && (kept[childKey] ?? false)) {
               keep = true;
               break;
             }
@@ -609,7 +631,8 @@ final class SessionRosterProjection {
         // parent ages out of the activity window first. The user's setting
         // decides about such a row, as it does for every other. A search still
         // finds it, because no parent toggle can.
-        return navigationRevealKeys.contains(key) ||
+        return projects.containsKey(_nonEmpty(session.cwd)) ||
+            navigationRevealKeys.contains(key) ||
             _originVisible(session.origin, preferences) ||
             (filters.isSearching && tree.isOrphanChildKey(key));
       }
@@ -672,6 +695,7 @@ final class SessionRosterProjection {
         SessionChildExpansion.expanded;
 
     bool drawable(String childKey, String parentKey) =>
+        !pinnedKeys.contains(childKey) &&
         ((kept[childKey] ?? false) || explicitlyExpanded(parentKey)) &&
         shown(childKey);
 
@@ -684,28 +708,30 @@ final class SessionRosterProjection {
       return false;
     }
 
-    SessionRosterRow rowFor(String key) => SessionRosterRow(
+    SessionRosterRow rowFor(String key, int baseDepth) => SessionRosterRow(
       session: tree.sessionForKey(key)!,
       key: key,
       rootKey: tree.rootKeyOf(key),
-      depth: tree.depthOfKey(key),
+      depth: tree.depthOfKey(key) - baseDepth,
       effectiveStatus: tree.effectiveStatusOfKey(key),
       childCount: tree
           .childKeysOf(key)
-          .where((child) => !hiddenKeys.contains(child))
+          .where(
+            (child) =>
+                !hiddenKeys.contains(child) && !pinnedKeys.contains(child),
+          )
           .length,
       childrenRevealed: childrenRevealed(key),
     );
 
     // Pre-order walk from each visible root: a child subtree is only reachable
     // through an emitted parent, so a row can never sort above or away from it.
-    final rows = <SessionRosterRow>[];
-    for (final rootKey in tree.rootKeys) {
-      if (!(kept[rootKey] ?? false) || !shown(rootKey)) continue;
+    void appendTree(String rootKey, List<SessionRosterRow> rows) {
+      final baseDepth = tree.depthOfKey(rootKey);
       final stack = <String>[rootKey];
       while (stack.isNotEmpty) {
         final key = stack.removeLast();
-        rows.add(rowFor(key));
+        rows.add(rowFor(key, baseDepth));
         final children = tree.childKeysOf(key);
         for (var index = children.length - 1; index >= 0; index -= 1) {
           final childKey = children[index];
@@ -716,20 +742,80 @@ final class SessionRosterProjection {
       }
     }
 
+    final rows = <SessionRosterRow>[];
+    for (final key in tree.rootKeys) {
+      if (!pinnedKeys.contains(key) && kept[key]! && shown(key)) {
+        appendTree(key, rows);
+      }
+    }
+    final groups = _groupRows(tree, rows, readyToReviewKeys, ungroupedLabel);
+    final byPath = {
+      for (final group in groups)
+        if (projects.containsKey(group.cwd)) group.cwd: group,
+    };
+    final pinned = <RosterPin, SessionProjectGroup?>{};
+    final query = filters.query.trim().toLowerCase();
+    for (final pin in pins) {
+      if (pin.tool != null) {
+        final key = sessionKeys[pin];
+        if (key == null) {
+          if (complete && query.isEmpty) pinned[pin] = null;
+        } else if (kept[key]! && !hiddenKeys.contains(key)) {
+          final subtree = <SessionRosterRow>[];
+          appendTree(key, subtree);
+          pinned[pin] = _groupRows(
+            tree,
+            subtree,
+            readyToReviewKeys,
+            ungroupedLabel,
+          ).single;
+        }
+        continue;
+      }
+      final path = pin.value;
+      final project = projects[path];
+      final label = _nonEmpty(project?.projectName) ?? _pathBasename(path);
+      final group = byPath[path];
+      if (group != null) {
+        pinned[pin] = group;
+      } else if (path.toLowerCase().contains(query) ||
+          label.toLowerCase().contains(query)) {
+        final machine = _nonEmpty(project?.machine);
+        pinned[pin] = _projectGroup(
+          key: machine == null ? path : '$machine\u0000$path',
+          cwd: path,
+          label: label,
+          rows: const [],
+          readyToReviewKeys: readyToReviewKeys,
+        );
+      }
+    }
     return SessionRosterProjection._(
+      pinned: pinned,
       lineage: tree,
       allSessions: List<SessionInfo>.unmodifiable(sessions),
-      visibleRows: List<SessionRosterRow>.unmodifiable(rows),
-      groups: _groupRows(tree, rows, readyToReviewKeys, ungroupedLabel),
+      visibleRows: List<SessionRosterRow>.unmodifiable([
+        for (final entry in pinned.entries)
+          if (entry.key.tool != null && entry.value != null)
+            ...entry.value!.rows,
+        ...rows,
+      ]),
+      groups: groups
+          .where((group) => !projects.containsKey(group.cwd))
+          .toList(),
     );
   }
 
   const SessionRosterProjection._({
     required this.lineage,
+    required this.pinned,
     required this.allSessions,
     required this.visibleRows,
     required this.groups,
   });
+
+  /// Visible pins in user order. Null denotes a missing session.
+  final Map<RosterPin, SessionProjectGroup?> pinned;
 
   /// Machine/tool-safe forest this projection was flattened from.
   final SessionRosterLineage lineage;
