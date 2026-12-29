@@ -20,6 +20,7 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   then save or copy a share card. Cost stays hidden unless you turn it on.
 - On desktop, review files before clearing server storage, reuse named proxies
   across addresses, and keep drafts and tabs when duplicate servers are joined.
+  A window whose page stops unexpectedly loads again with its drafts.
 - The desktop and browser previews show when OpenCode is retrying and
   how long `/compact` has been summarizing your conversation. Both lines
   stay when you leave the session or reload the page.
