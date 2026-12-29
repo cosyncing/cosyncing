@@ -935,7 +935,7 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
         ...configuration, advertisedOrigins: [broker.url, alternate.origin],
       })).status).toBe(200);
     });
-    await desktop(broker, undefined, async (_app, page) => {
+    await desktop(broker, undefined, async (app, page) => {
       const versions = page.getByRole('dialog', { name: 'Recovered drafts' });
       await versions.getByText(summary).waitFor();
       await versions.getByText('Also compare the timings').click();
@@ -951,6 +951,14 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       page.once('dialog', confirm => void confirm.accept());
       await page.getByTitle('Forget server').click();
       await page.getByLabel('Server address').waitFor();
+      // A window whose page process dies loads again instead of staying blank.
+      await app.evaluate(({ BrowserWindow }) => new Promise<void>(done => {
+        const page = BrowserWindow.getAllWindows()[0]!.webContents;
+        page.once('did-finish-load', () => done());
+        page.forcefullyCrashRenderer();
+      }));
+      await eventually(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents
+        .executeJavaScript('document.body.innerText.includes("Server address")')), { what: 'the page after its process died' });
     });
   } finally { alternate.close(); await broker.stop(); }
 });
@@ -1081,7 +1089,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await pools.locator('.quota>span').allTextContents()).toEqual(['Gemini', 'Claude/GPT']);
       expect(await pools.locator('.quota b').allTextContents()).toEqual(['48%', '62%']);
       const resetTime = pools.locator('time[datetime]').last();
-      expect(await resetTime.innerText()).toMatch(/^\d+ d$/);
+      expect(await resetTime.innerText()).toMatch(/^[\d,]+ d$/);
       expect(await resetTime.getAttribute('aria-label')).toMatch(/^Resets in /);
       const hours = overview.locator('.hour');
       expect(await hours.count()).toBe(24);
