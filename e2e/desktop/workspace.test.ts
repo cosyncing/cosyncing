@@ -349,7 +349,7 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
         await first.mouse.move(bar.x, bar.top, { steps: 20 });
         await first.waitForFunction(() => document.querySelector('.transcript')?.scrollTop === 0);
         await first.mouse.up();
-      }
+      } else await first.keyboard.press('Control+Home');
       await sidebar.getByText(steps.title, { exact: true }).click();
       await transcript.getByText('Checked batch 24').waitFor();
       await wheelToStart(/^Review batch 0$/);
@@ -368,7 +368,8 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       await first.keyboard.press('Control+Home');
       await transcript.getByText('Review batch 0', { exact: true }).waitFor();
       await first.locator('.tab.selected').getByTitle('Close session').click();
-      await transcript.getByText('Inspect the queue').waitFor();
+      // The other tab is still where it was being read.
+      await transcript.getByText(/^Review item 0 /).waitFor();
 
       // Only the active session reconnects. Restore the other tab's name
       // from the layout without issuing another all-time request.
