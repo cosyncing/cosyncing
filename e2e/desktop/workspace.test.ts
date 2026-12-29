@@ -13,6 +13,7 @@ import { PiBridgeSession } from '../harness/fakes/pi-bridge-session.ts';
 import { activeTimeFixture, insightsFixture } from '../../packages/typescript/broker/test/fixtures/tokdash-report-fixtures.ts';
 import { quotaBucket, quotaProvider, quotaState, startFakeTokdash } from '../harness/fakes/tokdash.ts';
 import { seedBackgroundWork } from '../adapters/kits/fakes/claude-background-work.ts';
+import { atomicWriteJsonOwnerOnly } from '../../packages/typescript/broker/src/security/secure-files.ts';
 import { createOffer } from '../harness/pairing.ts';
 import { OpencodeStore } from '../adapters/kits/fakes/opencode-cli.ts';
 
@@ -167,7 +168,7 @@ async function desktop(broker: Broker, origin: string | undefined, run: (app: El
     'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron');
   const app = await _electron.launch({
     executablePath: runtime, args: ['--disable-gpu', '--lang=en-US', join(REPO_ROOT, 'apps/desktop')],
-    env: { ...process.env, HOME: broker.paths.home, XDG_CONFIG_HOME: join(broker.paths.home, 'config'),
+    env: { ...process.env, COSYNCING_HOME: broker.paths.cosyncingHome, HOME: broker.paths.home, XDG_CONFIG_HOME: join(broker.paths.home, 'config'),
       APPDATA: join(broker.paths.home, 'roaming'), LOCALAPPDATA: join(broker.paths.home, 'local') },
     timeout: 20000,
   });
@@ -634,31 +635,14 @@ test('recover protected connections, keep transfers live and move the editor to 
       await first.getByTitle('Connection routes').click();
       await secondary.getByText('Active address').waitFor();
       await first.keyboard.press('Escape');
-      const settings = join(broker.paths.root, 'appearance.sqlite');
+      const settings = join(broker.paths.root, 'newer.sqlite');
       const db = new Database(settings);
-      db.exec("CREATE TABLE app_setting_rows (key TEXT PRIMARY KEY, value TEXT); INSERT INTO app_setting_rows VALUES " +
-        "('ui_theme_mode','dark'),('ui_text_scale','extraLarge'),('ui_locale','ja'),('other','ignored-data')");
+      db.exec('PRAGMA user_version=999');
       db.close();
-      // Only supply the native file chooser result. The host opens the actual database.
-      await app.evaluate(({ dialog }, file) => {
-        const previous = dialog.showOpenDialog;
-        Object.assign(dialog, { showOpenDialog: async () => {
-          dialog.showOpenDialog = previous;
-          return { canceled: false, filePaths: [file] };
-        } });
-      }, settings);
       await first.getByTitle('Settings', { exact: true }).click();
-      await first.getByRole('button', { name: 'Import Flutter appearance' }).click();
-      await first.getByLabel(/Language .*日本語/).uncheck();
-      const appearance = first.getByRole('combobox', { name: 'Appearance mode' });
-      expect(await appearance.inputValue()).toBe('system');
-      await first.getByRole('button', { name: 'Apply selected settings' }).click();
-      expect(await appearance.inputValue()).toBe('dark');
-      expect(await first.getByRole('combobox', { name: 'Text size' }).inputValue()).toBe('20');
-      await first.getByRole('button', { name: 'Undo import' }).click();
-      expect(await appearance.inputValue()).toBe('system');
-      expect(await first.evaluate(() => JSON.stringify(localStorage).includes('ignored-data'))).toBe(false);
       await first.getByRole('button', { name: 'General', exact: true }).click();
+      await chooseDatabase(app, first, settings);
+      await first.getByText('This file needs a newer version of the desktop app.').waitFor();
       await first.getByLabel('Show debug views').check();
       if (process.platform === 'win32') {
         await first.getByRole('button', { name: 'Check dictation language' }).click();
@@ -1533,4 +1517,117 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       } finally { await Promise.all([second.stop(), remote.stop()]); }
     });
   } finally { finish.resolve(); serve.stop(); await Promise.all([broker.stop(), usage.stop()]); }
+});
+
+async function chooseDatabase(app: ElectronApplication, page: Page, file: string) {
+  await app.evaluate(({ dialog }, path) => {
+    const previous = dialog.showOpenDialog;
+    Object.assign(dialog, { showOpenDialog: async () => {
+      dialog.showOpenDialog = previous;
+      return { canceled: false, filePaths: [path] };
+    } });
+  }, file);
+  await page.getByRole('button', { name: 'Choose the file' }).click();
+}
+
+test('continue a draft from an open previous app and pair with a newly installed server', async () => {
+  const broker = await startBroker({ name: 'workspace-import' });
+  try {
+    const session = await reviewQueue(broker);
+    const documents = join(broker.paths.home, 'Documents');
+    mkdirSync(documents, { recursive: true });
+    const path = join(documents, 'cosyncing_client.sqlite');
+    const db = new Database(path);
+    try {
+      db.exec(`PRAGMA journal_mode=WAL;
+        PRAGMA user_version=21;
+        CREATE TABLE app_setting_rows (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE broker_profile_rows (id TEXT PRIMARY KEY, display_name TEXT, base_uri TEXT, incarnation_id TEXT,
+          credential_key TEXT, last_used_at INTEGER, created_at INTEGER);
+        CREATE TABLE broker_route_servers (profile TEXT PRIMARY KEY, incarnation TEXT, payload TEXT);
+        CREATE TABLE broker_proxy_profiles (id TEXT PRIMARY KEY, payload TEXT);
+        CREATE TABLE session_draft_rows (broker_profile_id TEXT, tool TEXT, session_id TEXT, draft_text TEXT, submitted_client_message_id TEXT);
+        PRAGMA wal_checkpoint(TRUNCATE);`);
+      db.query("INSERT INTO broker_profile_rows VALUES ('work','Work desk',?,'current',NULL,2,1)").run(broker.url);
+      db.exec(`INSERT INTO broker_profile_rows VALUES ('away','Away desk','https://away.invalid','next','unavailable',3,1);
+        INSERT INTO app_setting_rows VALUES ('active_broker_profile_id','work'),('ui_density','compact'),
+        ('conversation_display','{"fontSize":17,"readingWidth":true}'),('notification_type:question','1,0,0'),
+        ('attention_feed_enabled_profile:d29yaw','false'),('other','ignored-data')`);
+      db.query("INSERT INTO session_draft_rows VALUES (?,'pi',?,'Finish reviewing the queue',NULL)")
+        .run('work@' + encodeURIComponent(broker.url) + '#current', session.id);
+      db.query("INSERT INTO session_draft_rows VALUES (?,'pi',?,'An older draft',NULL)")
+        .run('work@' + encodeURIComponent(broker.url) + '#retired', session.id);
+      await desktop(broker, undefined, async (app, page) => {
+        // Linux uses the isolated HOME. Other systems resolve native known folders.
+        if (process.platform !== 'linux') await chooseDatabase(app, page, path);
+        await page.getByText('Work desk', { exact: true }).waitFor();
+        await page.getByText('Away desk', { exact: true }).waitFor();
+        const take = page.getByRole('button', { name: 'Import selected items' });
+        await take.click();
+        await page.getByText('Imported', { exact: true }).waitFor();
+        await page.getByText('Work desk · No saved sign-in').waitFor();
+        await page.getByText('Away desk · Sign in again').waitFor();
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        const current = page.locator('.server > button[aria-haspopup=menu]');
+        await page.locator('.scope').getByRole('button', { name: 'This server' }).click();
+        await current.getByText('Work desk').click();
+        await page.getByRole('menuitemradio').first().waitFor();
+        expect(await page.getByRole('menuitemradio').locator('strong').allTextContents()).toEqual(['Away desk', 'Work desk']);
+        await page.getByRole('menuitemradio', { name: /Away desk/ }).click();
+        await page.getByRole('button', { name: 'Sign in again' }).waitFor();
+        await current.click();
+        await page.getByRole('menuitemradio', { name: /Work desk/ }).click();
+        await page.getByRole('navigation').getByText(session.title, { exact: true }).click();
+        const message = page.getByLabel('Message', { exact: true });
+        await page.locator('.composer button.primary:enabled').waitFor();
+        expect(await message.inputValue()).toBe('Finish reviewing the queue');
+        await message.fill('Keep this newer edit');
+        await page.getByTitle('Settings', { exact: true }).click();
+        await page.getByRole('button', { name: 'General', exact: true }).click();
+        await chooseDatabase(app, page, path);
+        await take.click();
+        await page.getByText('Already here · Away desk, Work desk').waitFor();
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        await page.getByRole('navigation').getByText(session.title, { exact: true }).click();
+        expect(await message.inputValue()).toBe('Keep this newer edit');
+        expect(await page.evaluate(() => JSON.stringify(localStorage).includes('ignored-data'))).toBe(false);
+        expect(db.query('SELECT count(*) AS n FROM session_draft_rows').get()).toEqual({ n: 2 });
+
+        // Keep the test keyring entirely inside this main process on headless hosts.
+        await app.evaluate(({ safeStorage }) => {
+          const vault = new Map<string, string>();
+          Object.assign(safeStorage, {
+            getSelectedStorageBackend: () => 'gnome_libsecret', isAsyncEncryptionAvailable: async () => true,
+            encryptStringAsync: async (value: string) => {
+              const id = crypto.randomUUID();
+              vault.set(id, value);
+              return Buffer.from(id);
+            },
+            decryptStringAsync: async (id: Buffer) => ({ result: vault.get(id.toString()) }),
+          });
+        });
+        const installed = await startBroker({ name: 'workspace-installer', token: true });
+        try {
+          const paired = await PiBridgeSession.open(installed.client(), installed.paths.root, 'local', { title: 'Installed workspace' });
+          await paired.client.waitForSession(s => s.id === paired.id);
+          const { qr, expiresAt } = await createOffer(paired.client, { brokerUrl: installed.url });
+          atomicWriteJsonOwnerOnly(join(broker.paths.cosyncingHome, 'client-pairing.json'),
+            { schemaVersion: 1, qr, brokerUrl: installed.url, expiresAt });
+          await page.getByTitle(installed.url, { exact: true }).waitFor();
+          await page.getByRole('navigation').getByText(paired.title, { exact: true }).waitFor();
+          expect(readdirSync(broker.paths.cosyncingHome).some(name => name.startsWith('client-pairing.json'))).toBe(false);
+          expect(await page.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
+          for (const origin of [installed.url, 'https://away.invalid', broker.url]) {
+            await current.click();
+            await page.getByRole('menuitem', { name: 'Manage servers' }).click();
+            page.once('dialog', confirm => void confirm.accept());
+            const row = page.locator('.setting.server-row').filter({ hasText: origin });
+            await row.getByTitle('Forget server').click();
+            await row.waitFor({ state: 'hidden' });
+          }
+          await page.getByLabel('Server address').waitFor();
+        } finally { await installed.stop(); }
+      });
+    } finally { db.close(); }
+  } finally { await broker.stop(); }
 });

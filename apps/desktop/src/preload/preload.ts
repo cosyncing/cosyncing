@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Attach, Frame, Operation, Outgoing, Profile, Ref } from '@cosyncing/broker-client';
-import type { Alert, ProxyEdit, RouteEdit, WindowEvent, Tab, Drop } from '@cosyncing/client-core';
+import { applyPrevious } from './import';
+import type { PreviousChoices, Alert, ProxyEdit, RouteEdit, WindowEvent, Tab, Drop } from '@cosyncing/client-core';
 
 async function invoke(channel: string, ...args: unknown[]) {
   try { return await ipcRenderer.invoke(channel, ...args); }
@@ -29,11 +30,24 @@ if (process.isMainFrame) {
     keepRunning: process.platform === 'win32' || process.platform === 'darwin' ?
       (value?: boolean) => invoke('keep-running', value) : undefined,
     canRemember: () => invoke('can-remember'),
-    list: () => invoke('profiles'),
+    async list() {
+      const { accounts, selection } = await invoke('profiles');
+      if (selection) {
+        const names = JSON.parse(localStorage.getItem('cosy:names') ?? '{}');
+        names[selection.id] ??= selection.name;
+        localStorage.setItem('cosy:names', JSON.stringify(names));
+        localStorage.setItem('cosy:active', JSON.stringify(selection.id));
+      }
+      return accounts;
+    },
     content: (id: string, edit: unknown) => invoke('content', id, edit),
     proxies: (edit: ProxyEdit) => invoke('proxies', edit),
     routes: (id: string, edit: RouteEdit) => invoke('routes', id, edit),
-    importAppearance: () => invoke('import-appearance'),
+    previousApp: {
+      look: (source?: 'file') => invoke('previous-look', source === 'file'),
+      take: async (choices: PreviousChoices) => applyPrevious(await invoke('previous-take', choices)),
+    },
+    localServer: { look: () => invoke('local-look'), connect: () => invoke('local-connect') },
     speechAvailable: process.platform === 'win32' ?
       (language: string) => invoke('speech-available', language) : undefined,
     dictate: process.platform === 'win32' ? (language: string, level: (value: number) => void) => {

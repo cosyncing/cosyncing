@@ -25,7 +25,17 @@ export type RouteStatus = {
   origins: { origin: string; proxyId?: string; ms?: number }[];
   key?: string; active?: string; fixed?: string;
 };
-export type Appearance = { theme: string; language: string; scale: number; compact: boolean };
+export type PreviousChoices = { servers: boolean; settings: boolean; drafts: boolean };
+export type PreviousSummary = {
+  servers: { name: string }[];
+  settings: number; drafts: number; proxies: number;
+  issue?: 'busy' | 'newer' | 'unreadable';
+};
+export type PreviousResult = Omit<PreviousSummary, 'servers'> & {
+  servers: { name: string; signedIn: boolean; needsSignIn: boolean }[];
+  existing: string[]; conflicts: string[]; blockedProxies: string[]; skippedAddresses: number;
+  skipped: { group: keyof PreviousChoices; reason: 'existing' | 'missing' | 'full' | 'unselected'; count: number }[];
+};
 export type Tab = { server: string; key: string; source: string; title?: string };
 export type Drop = { pane: string; edge?: 'left' | 'right' | 'top' | 'bottom'; before?: string };
 export type WindowEvent =
@@ -49,7 +59,11 @@ export interface Host {
   };
   proxies?(edit: ProxyEdit): Promise<ProxyProfile[]>;
   routes?(id: string, edit: RouteEdit): Promise<RouteStatus>;
-  importAppearance?(): Promise<Partial<Appearance> | undefined>;
+  previousApp?: {
+    look(source?: 'file'): Promise<PreviousSummary | undefined>;
+    take(choices: PreviousChoices): Promise<PreviousResult>;
+  };
+  localServer?: { look(): Promise<boolean>; connect(): Promise<void> };
   speechAvailable?(language: string): Promise<boolean>;
   dictate?(language: string, level: (value: number) => void): { result: Promise<string>; cancel(): void };
   desktop: boolean;

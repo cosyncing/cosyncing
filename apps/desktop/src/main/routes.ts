@@ -9,10 +9,10 @@ import { BROKER_CONTRACT_REVISION, CLIENT_MINIMUM_BROKER_CONTRACT_REVISION, BROK
 
 type Address = { origin: string; proxyId?: string };
 type Connection = { origin: string; proxy?: string; authorization?: string };
-export type Proxy = { id: string; name: string; origin: string; sealed?: string; authorization?: string };
+export type Proxy = { id: string; name: string; origin: string; sealed?: string; authorization?: string; locked?: boolean };
 export const proxies = new Map<string, Proxy>();
 export type Binding = Pick<ServerRouteConnectionCheck, 'identityPublicKey' | 'principalId' | 'authGeneration'>;
-type Policy = { binding: Binding; addresses: Address[]; fixed?: string };
+type Policy = { binding: Omit<Binding, 'authGeneration'> & { authGeneration?: number }; addresses: Address[]; fixed?: string };
 export type Access = Profile & { boundKey?: string; policy?: Policy };
 const contract = { revision: BROKER_CONTRACT_REVISION, minimumBrokerRevision: CLIENT_MINIMUM_BROKER_CONTRACT_REVISION,
   surfaceHash: BROKER_CONTRACT_SURFACE_HASH };
@@ -37,10 +37,20 @@ const uncompressed: Dispatcher.DispatcherComposeInterceptor = dispatch => (optio
     .filter(([name]) => name.toLowerCase() !== 'sec-websocket-extensions')) }, handler);
 const directSockets = new Agent().compose(uncompressed);
 
+function proxyAgent(uri: string, authorization?: string) {
+  if (uri.startsWith('socks5:') && authorization) {
+    const auth = Buffer.from(authorization.slice(6), 'base64').toString();
+    const split = auth.indexOf(':');
+    const options = { uri, username: auth.slice(0, split), password: auth.slice(split + 1) };
+    return new ProxyAgent(options);
+  }
+  return new ProxyAgent({ uri, token: authorization });
+}
+
 // Check the public, scan-independent endpoint on a fresh connection through
 // the same proxy. A stale keep-alive must not condemn the entire address.
 async function healthy({ origin, proxy, authorization }: Connection, lifetime: AbortSignal) {
-  const dispatcher = proxy ? new ProxyAgent({ uri: proxy, token: authorization }) : new Agent();
+  const dispatcher = proxy ? proxyAgent(proxy, authorization) : new Agent();
   try {
     const options = { method: 'HEAD', dispatcher, redirect: 'error', credentials: 'omit', cache: 'no-store',
       signal: AbortSignal.any([lifetime, AbortSignal.timeout(2000)]) } as const;
@@ -53,7 +63,7 @@ async function healthy({ origin, proxy, authorization }: Connection, lifetime: A
 // the CONNECT tunnel. It must never enter broker headers or renderer storage.
 function transport({ origin, proxy, authorization }: Connection, lifetime: AbortSignal, invalidate: (failed: boolean) => Promise<void>,
   retired?: AbortSignal): Endpoint {
-  const dispatcher = proxy ? new ProxyAgent({ uri: proxy, token: authorization }) : undefined;
+  const dispatcher = proxy ? proxyAgent(proxy, authorization) : undefined;
   const sockets = dispatcher?.compose(uncompressed) ?? directSockets;
   if (dispatcher) lifetime.addEventListener('abort', () => { void dispatcher.destroy(); }, { once: true });
   return {
@@ -125,7 +135,7 @@ async function verifyRoute(endpoint: Endpoint, access: Access, id: string, signa
   if (check.capability !== 'server-routes-v1' || check.identityPublicKey !== identityPublicKey ||
       !principalId || !Number.isSafeInteger(authGeneration) || !check.contract ||
       evaluateBrokerClientCompatibility(contract, check.contract).status === 'hard-incompatible' ||
-      (expected && (expected.principalId !== principalId || expected.authGeneration !== authGeneration))) {
+      (expected && (expected.principalId !== principalId || expected.authGeneration !== undefined && expected.authGeneration !== authGeneration))) {
     throw new Rejected('Incompatible server or account.');
   }
   // Tokenless loopback sessions don't use WebSocket tickets.
@@ -174,7 +184,7 @@ export class Routes {
       const retire = policy && !policy.fixed ? new AbortController() : undefined;
       const lifetime = retire ? AbortSignal.any([this.lifetime.signal, retire.signal]) : this.lifetime.signal;
       const profile = address.proxyId ? proxies.get(address.proxyId) : undefined;
-      if (address.proxyId && (!profile || profile.sealed && !profile.authorization)) throw Error('Proxy sign-in required');
+      if (address.proxyId && (!profile || profile.locked || profile.sealed && !profile.authorization)) throw Error('Proxy sign-in required');
       const connection = { origin: address.origin, proxy: profile?.origin, authorization: profile?.authorization };
       endpoint = transport(connection, lifetime, async failed => {
         if (this.active !== endpoint) return;
@@ -234,7 +244,9 @@ export class Routes {
     for (const address of [...policy.addresses].sort((a, b) => priority(a) - priority(b))) {
       if (policy.fixed && address.origin !== policy.fixed) continue;
       try {
-        const { endpoint } = await this.probe(this.endpoint(address));
+        const { endpoint, binding } = await this.probe(this.endpoint(address));
+        // Flutter persists the identity and principal, but learns this generation at connection time.
+        policy.binding.authGeneration ??= binding.authGeneration;
         endpoint.retired?.throwIfAborted();
         this.active = endpoint;
         this.until = Date.now() + 60000;

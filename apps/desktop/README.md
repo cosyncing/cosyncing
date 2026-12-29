@@ -61,12 +61,13 @@ Open sessions keep retrying with up to 30 seconds between attempts. You can
 keep drafting while offline. Press **Ctrl+Enter** (**⌘+Enter** on macOS) to
 send once Drive is available again. **Enter** inserts a new line.
 
-After closing Flutter, choose **Settings → Import Flutter appearance** and
-select its standalone SQLite database (up to 64 MiB). The preview reads a
-temporary copy and shows supported differences. Choose the preferences to
-apply. **Undo import** restores those settings from the previous import.
-Text sizes map to desktop pixels and both roomy layouts use regular spacing.
-Credentials, servers, drafts and files stay with Flutter.
+Choose **Continue from the previous app** at startup or in **Settings → General**
+to review and import servers, settings and drafts. The desktop app reads a
+private copy while Flutter stays open. Existing choices stay in place.
+Sign-ins depend on access to the system credential store. **Choose the file**
+lets you select a database manually and leaves sign-ins behind.
+The installer can pair the app automatically. With an existing installation,
+choose **Connect to this computer** to request a fresh pairing link locally.
 
 `bun run workspace:build` also emits `apps/web/dist` for a separate review
 broker's `COSYNCING_WEB_DIR`. The app uses that broker's origin. Use a separate

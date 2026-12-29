@@ -6,7 +6,7 @@ import { errorText, type Account, type Host } from '@cosyncing/client-core';
 import { changeLanguage, languages, msg, t, tr } from './i18n';
 import { Resource } from './common';
 import { Choice, Copy, Go, Group, Toggle } from './fields';
-import { AppearanceImport } from './appearance';
+import { PreviousApp } from './appearance';
 import type { Quota } from './quota';
 import { AgentSettings, Usage } from './reports';
 import { Devices } from './tools';
@@ -25,9 +25,9 @@ const categories = [
 export type Category = typeof categories[number][0];
 export type Destination = 'Updates' | 'Keyboard shortcuts' | 'Scheduled sends' | 'Transfers';
 
-function DisplaySettings({ display, change, locale, relocate, overrides, resetOverrides, host, hidden, showHidden }: {
+function DisplaySettings({ display, change, locale, relocate, overrides, resetOverrides, hidden, showHidden }: {
   display: Display; change(patch: Partial<Display>): void; locale: string; relocate(value: string): void;
-  overrides: number; resetOverrides(): void; host: Host; hidden: boolean; showHidden(value: boolean): void;
+  overrides: number; resetOverrides(): void; hidden: boolean; showHidden(value: boolean): void;
 }) {
   const language = (value: string) => { changeLanguage(value); relocate(value); };
   const sizes: [number, string][] = textSizes.map(([size, id]) => [size, tr(id)]);
@@ -70,13 +70,6 @@ function DisplaySettings({ display, change, locale, relocate, overrides, resetOv
       <button className="outline" onClick={() => change({ theme: displayDefaults.theme, scale: displayDefaults.scale,
         density: displayDefaults.density, message: displayDefaults.message, spacing: displayDefaults.spacing,
         conversationWidth: displayDefaults.conversationWidth })}>{t('Reset appearance')}</button>
-      {host.importAppearance && <AppearanceImport review={host.importAppearance}
-        current={{ language: locale, theme: display.theme, scale: display.scale, compact: display.density === 'compact' }}
-        apply={values => {
-          if (values.language !== undefined) language(values.language);
-          change({ ...(values.theme !== undefined && { theme: values.theme }), ...(values.scale !== undefined && { scale: values.scale }),
-            ...(values.compact !== undefined && { density: values.compact ? 'compact' : 'comfortable' }) });
-        }}/>}
     </div>
   </>;
 }
@@ -221,6 +214,7 @@ export function Preferences(p: SettingsProps) {
         {category === 'Agents' && (client ? <AgentSettings client={client} owner={p.owner} id={account.id} quota={p.quota}/> : offline)}
         {category === 'Usage' && (client ? <Usage host={host} account={account} accounts={accounts} names={p.names}/> : offline)}
         {category === 'General' && <>
+          <PreviousApp host={host}/>
           <Group>
             <Go icon={<SquareArrowUp/>} title={tr('updatesTitle')} hint={t('Check and update your saved servers')} open={() => p.navigate('Updates')}/>
             <Go icon={<Keyboard/>} title={tr('keyboardShortcutsTitle')} hint={tr('settingsKeyboardShortcutsSubtitle')} open={() => p.navigate('Keyboard shortcuts')}/>

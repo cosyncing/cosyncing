@@ -12,7 +12,7 @@ mount({
   content: api.content,
   openHtml: api.openHtml,
   routes: api.routes, proxies: api.proxies,
-  importAppearance: api.importAppearance, dictate: api.dictate,
+  previousApp: api.previousApp, localServer: api.localServer, dictate: api.dictate,
   speechAvailable: api.speechAvailable,
   keepRunning: api.keepRunning, canRemember: api.canRemember,
   desktop: true, list: api.list, add: api.add, remove: api.remove, windows: api.windows, placement: api.placement, notify: api.notify,

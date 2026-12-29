@@ -9,12 +9,15 @@ import { connect, originOf, type Client, type Profile, type Ref, type Stream, ty
 import { sessionKey, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
 import { content } from './content';
 import { redeem } from './pairing';
+import { installed, pairLocal, receive, watchInstaller } from './local-server';
+import { hostname } from 'node:os';
 import { downloadsFor } from './downloads';
 import { Routes, local, proxies, type Access, type Binding, type Proxy } from './routes';
 import { recheckStreams } from './stream-health';
-import { reviewAppearance } from './import';
+import { discover, summary, type Previous, type Transfer } from './import';
+import { credentials } from './flutter-storage';
 import { dictate, speechAvailable, stopCapture } from './speech';
-import type { ContentEdit, ProxyEdit, RouteEdit } from '@cosyncing/client-core';
+import type { PreviousChoices, ContentEdit, ProxyEdit, RouteEdit } from '@cosyncing/client-core';
 
 const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
 app.setPath('userData', home);
@@ -23,7 +26,7 @@ const index = join(resources, 'index.html');
 const trusted = pathToFileURL(index).href;
 const records = join(home, 'servers.json');
 const proxyFile = join(home, 'proxies.json');
-type Saved = Account & { sealed?: string; policy?: Access['policy']; boundKey?: string };
+type Saved = Account & { needsSignIn?: boolean; sealed?: string; policy?: Access['policy']; boundKey?: string };
 const sessionOnly = new Set<string>();
 const saved = new Map<string, Saved>();
 const clients = new Map<string, Client>();
@@ -92,6 +95,7 @@ function verify(event: IpcMainInvokeEvent) {
   return sender.id;
 }
 function client(id: string) {
+  if (saved.get(id)?.needsSignIn && !sessionOnly.has(id)) throw Error('Server rejected the credential. Check access.');
   const found = clients.get(id);
   if (!found) throw Error('Reconnect to this server.');
   return found;
@@ -118,7 +122,7 @@ async function store(file: string, rows: unknown[]) {
 // Servers refer to proxies, so those go first. A separate file keeps the
 // server list readable to earlier versions.
 async function persist() {
-  await store(proxyFile, [...proxies.values()].map(({ id, name, origin, sealed }) => ({ id, name, origin, sealed })));
+  await store(proxyFile, [...proxies.values()].map(({ id, name, origin, sealed, locked }) => ({ id, name, origin, sealed, locked })));
   await store(records, [...saved.values()]);
 }
 async function readRows<T>(file: string): Promise<T[]> {
@@ -144,8 +148,8 @@ function dependents(id: string) {
   return [...routing.values()].flatMap(routes => routes.addresses.filter(a => a.proxyId === id).map(a => a.origin));
 }
 function proxyList() {
-  return [...proxies.values()].map(({ id, name, origin, sealed }) =>
-    ({ id, name, origin, authenticated: !!sealed, addresses: dependents(id) }));
+  return [...proxies.values()].map(({ id, name, origin, sealed, locked }) =>
+    ({ id, name, origin, authenticated: !!sealed || !!locked, addresses: dependents(id) }));
 }
 ipcMain.handle('proxies', (event, edit: ProxyEdit) => {
   verify(event);
@@ -160,9 +164,10 @@ ipcMain.handle('proxies', (event, edit: ProxyEdit) => {
         throw Error('Proxy is in use or a server is locked.');
       }
     } else if (edit.action === 'save') {
-      const name = edit.name.trim(), origin = originOf(edit.origin);
+      const name = edit.name.trim(), origin = previous?.origin.startsWith('socks5:') && edit.origin === previous.origin ? previous.origin : originOf(edit.origin);
       if (!name || name.length > 80 || [...proxies.values()].some(p => p.id !== id && p.name === name)) throw Error('Choose a unique proxy name.');
       if (edit.username.includes(':') || (edit.password && !edit.username)) throw Error('Check the proxy username.');
+      if (previous?.locked && !edit.clear && !edit.username) throw Error('Proxy sign-in required');
       const keep = !edit.clear && !edit.username && previous?.sealed;
       if (keep && previous.origin !== origin) throw Error('Enter credentials for the new proxy address.');
       if (edit.username && !origin.startsWith('https:') && !local(origin)) throw Error('Use HTTPS for proxy credentials.');
@@ -216,7 +221,7 @@ async function restore() {
   } catch { /* Missing or unreadable positions use the primary monitor. */ }
   for (const proxy of await readRows<Proxy>(proxyFile)) {
     const { id, name, origin, sealed } = proxy;
-    const profile: Proxy = { id, name, origin, sealed };
+    const profile: Proxy = { id, name, origin, sealed, locked: proxy.locked };
     proxies.set(id, profile);
     if (sealed) {
       try {
@@ -236,7 +241,8 @@ async function restore() {
         saved.set(row.id, await record(row.id, access));
         changed = true;
       }
-      clients.set(row.id, accountClient(access, row.id));
+      if (row.needsSignIn) routing.set(row.id, new Routes(access, row.id));
+      else clients.set(row.id, accountClient(access, row.id));
     } catch { /* Leave inaccessible credentials locked until the user signs in again. */ }
   }
   if (changed) await persist();
@@ -249,7 +255,7 @@ async function groupServers(added?: string) {
   const entries: Entry[] = [];
   for (const id of saved.keys()) {
     const routes = routing.get(id);
-    if (routes && !sessionOnly.has(id)) entries.push({ id, routes, key: routes.key });
+    if (routes && !saved.get(id)?.needsSignIn && !sessionOnly.has(id)) entries.push({ id, routes, key: routes.key });
   }
   const ask = async (item: Entry) => {
     const { key, binding } = await item.routes.identify();
@@ -342,9 +348,143 @@ ipcMain.handle('keep-running', async (event, value?: boolean) => {
   return staying;
 });
 const temporary = new Map<string, Account>();
-ipcMain.handle('import-appearance', event => {
+const previews = new WeakMap<Electron.WebContents, Previous>();
+ipcMain.handle('previous-look', async (event, file: boolean) => {
+  const window = senderWindow(event);
+  const previous = await discover(file ? window : undefined);
+  if (!previous) {
+    if (!file) previews.delete(event.sender);
+    return;
+  }
+  previews.set(event.sender, previous);
+  return summary(previous);
+});
+
+function matching(access: Access) {
+  const key = access.policy?.binding.identityPublicKey ?? access.boundKey;
+  const accounts = [...saved.values(), ...temporary.values()];
+  const same = key && accounts.find(a => routing.get(a.id)?.key === key);
+  if (same) return same;
+  const origins = new Set(access.policy?.addresses.map(a => a.origin) ?? [access.origin]);
+  return accounts.find(a => {
+    const routes = routing.get(a.id);
+    return origins.has(a.origin) || routes?.addresses.some(a => origins.has(a.origin));
+  });
+}
+
+async function take(previous: Previous, choices: PreviousChoices): Promise<Transfer> {
+  const result: Transfer['result'] = { servers: [], settings: 0, drafts: 0, proxies: 0, existing: [],
+    skipped: [], conflicts: [], blockedProxies: [], skippedAddresses: 0 };
+  if (!choices.servers && previous.servers.length) {
+    result.skipped.push({ group: 'servers', reason: 'unselected', count: previous.servers.length });
+  }
+  const ids = new Map<string, string>(), names: Record<string, string> = {};
+  const added = new Map<string, Access>(), imported: string[] = [];
+  const empty = !saved.size && !temporary.size;
+  // A chosen file cannot authorize a credential lookup. Keep secrets out of
+  // the cached preview and only request the slots the import will use.
+  const slots = new Map<Previous['servers'][number] | Proxy, string>();
+  if (choices.servers && previous.installed && hasVault()) {
+    for (const server of previous.servers) {
+      const { id, credential } = server;
+      if ((credential === 'broker-token:' + id || credential === 'broker-peer-token:' + id) && !matching(server.access)) {
+        slots.set(server, 'cosyncing_client.broker_token:' + credential);
+      }
+    }
+    for (const proxy of previous.proxies) {
+      const { id, credential } = proxy;
+      if (!proxies.has(id) && local(proxy.origin) && credential?.startsWith('cosyncing_client.proxy:' + id.slice(8) + ':')) {
+        slots.set(proxy, credential);
+      }
+    }
+  }
+  const secrets = slots.size ? await credentials(new Set(slots.values())).catch(() => undefined) : undefined;
+  try {
+    if (choices.servers) for (const item of previous.proxies) {
+      const { id, name, origin } = item;
+      if (proxies.has(id)) {
+        if (proxies.get(id)!.origin !== origin) throw Error();
+        continue;
+      }
+      let label = name, suffix = 1;
+      while ([...proxies.values()].some(p => p.name === label)) label = name + ' (' + ++suffix + ')';
+      const raw = secrets?.get(slots.get(item) ?? '');
+      let authorization: string | undefined;
+      if (raw) {
+        try {
+          const { username, password } = JSON.parse(raw);
+          if (typeof username === 'string' && username && !username.includes(':') && typeof password === 'string') {
+            authorization = 'Basic ' + Buffer.from(username + ':' + password).toString('base64');
+          }
+        } catch { /* Leave this proxy blocked. */ }
+      }
+      const sealed = authorization ? await seal(JSON.stringify({ origin, authorization })).catch(() => undefined) : undefined;
+      const locked = !!item.credential && !sealed;
+      if (locked) result.blockedProxies.push(label);
+      proxies.set(id, { id, origin, name: label, sealed, authorization: sealed ? authorization : undefined, locked });
+      imported.push(id);
+      result.proxies++;
+    }
+    for (const server of previous.servers) {
+      const known = matching(server.access);
+      if (known) {
+        const key = server.access.policy?.binding.identityPublicKey;
+        const current = routing.get(known.id);
+        if (key && current?.key && current.key !== key) {
+          result.conflicts.push(server.name);
+          continue;
+        }
+        ids.set(server.id, known.id);
+        if (choices.servers) result.existing.push(server.name);
+        continue;
+      }
+      if (!choices.servers) continue;
+      const id = randomUUID();
+      const access = { ...server.access, token: secrets?.get(slots.get(server) ?? '')?.trim() };
+      let row: Saved;
+      try { row = await record(id, access); }
+      catch { delete access.token; row = await record(id, access); }
+      row.needsSignIn = !!server.credential && !access.token;
+      result.servers.push({ name: server.name, signedIn: !!access.token, needsSignIn: row.needsSignIn });
+      result.skippedAddresses += server.skipped;
+      ids.set(server.id, id);
+      names[id] = server.name;
+      added.set(id, access);
+      saved.set(id, row);
+      routing.set(id, new Routes(access, id));
+    }
+    if (added.size || imported.length) await persist();
+  } catch {
+    for (const id of added.keys()) { saved.delete(id); routing.delete(id); }
+    for (const id of imported) proxies.delete(id);
+    throw Error('Could not save the previous servers.');
+  }
+  for (const [id, access] of added) if (!saved.get(id)?.needsSignIn) clients.set(id, accountClient(access, id));
+  const settings = choices.settings ? previous.settings.flatMap(s => {
+    if (!s.server) return [s];
+    const server = ids.get(s.server);
+    return server ? [{ ...s, server }] : [];
+  }) : [];
+  const drafts = choices.drafts ? previous.drafts.flatMap(d => {
+    const server = ids.get(d.server);
+    return server ? [{ ...d, server }] : [];
+  }) : [];
+  const missingSettings = previous.settings.length - settings.length;
+  const missingDrafts = previous.drafts.length - drafts.length;
+  if (missingSettings) result.skipped.push({ group: 'settings', reason: choices.settings ? 'missing' : 'unselected', count: missingSettings });
+  if (missingDrafts) result.skipped.push({ group: 'drafts', reason: choices.drafts ? 'missing' : 'unselected', count: missingDrafts });
+  return { result, names, active: empty && choices.servers && previous.active ? ids.get(previous.active) : undefined, settings, drafts };
+}
+ipcMain.handle('previous-take', (event, choices: PreviousChoices) => {
   verify(event);
-  return reviewAppearance(BrowserWindow.fromWebContents(event.sender)!);
+  if (!choices || [choices.servers, choices.settings, choices.drafts].some(v => typeof v !== 'boolean')) throw Error('Invalid selection.');
+  const previous = previews.get(event.sender);
+  if (!previous || previous.issue) throw Error('Review the previous app first.');
+  return change(async () => {
+    const transfer = await take(previous, choices);
+    if (transfer.result.servers.length) reloadWindows(event.sender);
+    return transfer;
+  });
 });
 ipcMain.handle('speech-available', (event, language: string) => {
   verify(event);
@@ -373,9 +513,50 @@ ipcMain.handle('content', (event, readingId: string, edit: ContentEdit) => {
   if (!id) return {};
   return content(home, id, edit, () => readingIds.get(id) === readingId && saved.has(id) && !sessionOnly.has(id));
 });
-ipcMain.handle('profiles', event => {
+let paired: { id: string; name: string } | undefined;
+async function preparePairing() {
+  if (!await vaultAvailable() || await unseal(await seal('ready')) !== 'ready') throw Error();
+}
+async function savePairing(access: Awaited<ReturnType<typeof redeem>>) {
+  const known = matching(access);
+  const previous = known && saved.get(known.id);
+  const id = previous?.id ?? randomUUID();
+  const routes = routing.get(id);
+  if (routes?.key && routes.key !== access.boundKey) throw Error('Server identity mismatch.');
+  // Keep a working owner sign-in when the installer offers a paired device.
+  if (!(routes?.access.token && !routes.access.peer && routes.key === access.boundKey &&
+      (await routes.identify()).binding?.principalId === 'owner')) {
+    const next = await record(id, access);
+    if (previous) await clearContent(id);
+    saved.set(id, next);
+    try { await persist(); }
+    catch { if (previous) saved.set(id, previous); else saved.delete(id); throw Error(); }
+    disconnectServer(id);
+    routes?.destroy();
+    sessionOnly.delete(id);
+    clients.set(id, accountClient(access, id));
+  }
+  paired = { id, name: hostname() };
+  reloadWindows();
+}
+ipcMain.handle('local-look', async event => {
   verify(event);
-  return [...saved.values(), ...temporary.values()].map(({ origin, id, merged }) => ({ origin, id, merged, readingId: readingIds.get(id) }));
+  return !!await installed();
+});
+ipcMain.handle('local-connect', event => {
+  verify(event);
+  return change(async () => {
+    try { await preparePairing(); await pairLocal(savePairing); }
+    catch { throw Error('Could not pair with this computer.'); }
+  });
+});
+ipcMain.handle('profiles', event => {
+  const window = senderWindow(event);
+  const selection = window === byId.get('primary') ? paired : undefined;
+  if (selection) paired = undefined;
+  const accounts = [...saved.values(), ...temporary.values()].map(({ origin, id, merged }) =>
+    ({ origin, id, merged, readingId: readingIds.get(id) }));
+  return { accounts, selection };
 });
 ipcMain.handle('network-change', event => {
   verify(event);
@@ -432,7 +613,9 @@ ipcMain.handle('routes', async (event, id: string, edit: RouteEdit) => {
   verify(event);
   return change(async () => {
     const current = routing.get(id);
-    if (!current) throw Error('Reconnect to this server.');
+    if (!current || saved.get(id)?.needsSignIn && !sessionOnly.has(id) && edit.action !== 'list') {
+      throw Error('Reconnect to this server.');
+    }
     return current.edit(edit, async (access, next) => {
       const previous = saved.get(id);
       if (previous && !sessionOnly.has(id)) {
@@ -640,6 +823,7 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   const cancelWait = () => waits.get(id)?.cancel();
   function release() {
+    previews.delete(window.webContents);
     disconnect(id);
     cancelWait();
     ready.delete(window);
@@ -861,6 +1045,9 @@ else {
     });
     if (positions.size) for (const key of positions.keys()) createWindow(key);
     else createWindow();
+    const checkInstaller = () => change(() => receive(preparePairing, savePairing));
+    watchInstaller(checkInstaller);
+    void checkInstaller();
     // Saved before it was known to be the same server. Reloading moves its
     // drafts and tabs over.
     void change(() => groupServers()).then(joined => {

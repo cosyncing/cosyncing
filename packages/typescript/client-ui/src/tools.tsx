@@ -1,4 +1,5 @@
 import { formatMessage, t, tr } from './i18n';
+import { PreviousApp } from './appearance';
 import { Copy, Group } from './fields';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { Bell, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
@@ -40,7 +41,7 @@ export function Servers({ host, renew, choose, close }: {
     {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{busy ? t('Connecting…') : t('Connect')}</button>
   </form>;
   if (!close) return <main className="welcome"><img src="./cosyncing-lockup-horizontal.svg" alt="cosyncing"/>
-    <img src="./cosyncing-lockup-horizontal-reverse.svg" alt="cosyncing"/><h1>{t('Connect to a server')}</h1>{form}</main>;
+    <img src="./cosyncing-lockup-horizontal-reverse.svg" alt="cosyncing"/><PreviousApp host={host}/><h1>{t('Connect to a server')}</h1>{form}</main>;
   return <Dialog title={renew ? t('Sign in again') : tr('serversAddTitle')} close={close}>{form}</Dialog>;
 }
 export type Action = { label: string; group?: boolean; hint?: string; disabled?: string; run: () => void; icon?: ReactNode };
