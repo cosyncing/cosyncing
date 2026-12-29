@@ -10,17 +10,21 @@ export function identities(sessions: SessionInfo[]): SessionInfo[] {
   }));
 }
 
-const pending = new WeakMap<Account, Map<string, ReturnType<typeof setTimeout>>>();
+const pending = new WeakMap<Account, Map<string, { timer: ReturnType<typeof setTimeout>; write(): void }>>();
 export function saveLater(host: Host, account: Account, key: string, collect: () => Reading) {
   const { readingId } = account;
   if (!readingId) return;
   const writes = pending.get(account) ?? new Map();
   pending.set(account, writes);
-  clearTimeout(writes.get(key));
+  clearTimeout(writes.get(key)?.timer);
   // Record arrival, not the time the timer happens to run in a background tab.
   const at = Date.now();
-  writes.set(key, setTimeout(() => {
+  function write() {
     writes.delete(key);
-    void host.content(readingId, { key, at, value: collect() }).catch(() => {});
-  }, 1000));
+    void host.content(readingId!, { key, at, value: collect() }).catch(() => {});
+  }
+  writes.set(key, { timer: setTimeout(write, 1000), write });
+}
+export function saveNow(account: Account) {
+  for (const { timer, write } of pending.get(account)?.values() ?? []) { clearTimeout(timer); write(); }
 }

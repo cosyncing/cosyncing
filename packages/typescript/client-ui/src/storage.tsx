@@ -5,6 +5,7 @@ import type { StorageCleanupJob, StorageCleanupPlan, StorageInventory, StorageRe
 import { Busy, load, save, useAnswers } from './common';
 import { Choice, Copy, Group } from './fields';
 import { formatMessage, msg, t, tr } from './i18n';
+import { saveNow } from './saved';
 import { serverName, type Names } from './servers';
 
 type Category = 'stored-files' | 'staging';
@@ -39,7 +40,9 @@ function ServerStorage({ account, host, name, client }: { account: Account; host
   const cache = useAnswers(account);
   const [size, setSize] = useState<number | null>();
   useEffect(() => {
-    if (account.readingId) void host.content(account.readingId, 'size').then(result => setSize(result.size), () => setSize(null));
+    if (!account.readingId) return;
+    saveNow(account);
+    void host.content(account.readingId, 'size').then(result => setSize(result.size), () => setSize(null));
   }, []);
   const key = id + ':cleanup';
   const [inventory, measure] = useState(cache.get('storage') as StorageInventory | undefined);

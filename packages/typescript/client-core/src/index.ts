@@ -219,7 +219,7 @@ export class Conversation {
     this.refreshing = this.refreshCursor = undefined;
     const generation = this.generation;
     this.publish({ status: 'Connecting', compatible: false, session: undefined, refusal: undefined, slow: false,
-      paging: undefined, findPage: undefined, commands: [], historyMs: undefined, ...(this.attempt ? {} : { feedback: undefined }) });
+      paging: undefined, findPage: undefined, commands: [], ...(this.attempt ? {} : { feedback: undefined }) });
     this.historyTimer = setTimeout(() => this.publish({ slow: true }), 20000);
     this.socket = this.client.attach(this.ref, options, event => {
       if (this.generation === generation) this.receive(event);

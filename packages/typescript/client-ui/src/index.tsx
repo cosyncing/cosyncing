@@ -1239,6 +1239,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
     }, () => {});
     return () => { current = false; };
   }, [active, conversation, preview || authorized, request?.preview]);
+  // Until the first history since opening. A dropped connection keeps the page.
   const updating = state.historyMs === undefined;
   const expanded = side === 'Files' && full && !updating;
   const prior = useMemo(() => !updating ? undefined : state.loaded ? previewRows(state.rows) :
