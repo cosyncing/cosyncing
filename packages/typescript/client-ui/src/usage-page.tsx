@@ -37,6 +37,8 @@ function Bars({ bars, metric, height }: { bars: Bar[]; metric: Metric; height: n
   const max = Math.max(0, ...bars.map(b => b.value ?? 0));
   const peak = max ? bars.findIndex(b => b.value === max) : -1;
   const [focus, move] = useState<number>();
+  // A server without daily figures still has totals. Say nothing about the days then.
+  if (!bars.length) return null;
   if (!max) return <p className="hint">{tr('usageEnhancementNoReading')}</p>;
   return <div className="timeline" style={{ gridTemplateColumns: `repeat(${bars.length},minmax(0,1fr))` }}>
     <small className="maximum">{reading(max, metric)}</small>
