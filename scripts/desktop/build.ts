@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -116,6 +116,8 @@ for (const [dir, entry] of [
   [output, 'apps/desktop/src/renderer/app.ts'],
 ] as const) {
   await mkdir(dir, { recursive: true });
+  // The names of loaded parts change with their content. Drop those of the last build.
+  for (const name of await readdir(dir)) if (/-[a-z0-9]{8}\.js$/.test(name)) await unlink(join(dir, name));
   await bundle(entry, dir);
   await readerAssets(dir);
   await copyFile(join(root, 'packages/typescript/client-ui/src/app.css'), join(dir, 'app.css'));
