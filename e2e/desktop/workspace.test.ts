@@ -364,7 +364,8 @@ test('All servers and the sidebar respect background and IDE settings without hi
         const parent = first.locator('.roster .session-line').filter({ hasText: 'Review parent' });
         const child = first.locator('.roster .child').filter({ hasText: 'Review child' });
         await first.locator('.roster .child').getByRole('img', { name: 'Needs input' }).waitFor();
-        expect(await parent.getByRole('img', { name: 'Needs input' }).count()).toBe(0);
+        // OpenCode answers a subagent's question in its parent session.
+        await parent.getByRole('img', { name: 'Needs input' }).waitFor();
         await parent.getByRole('button', { name: 'Show 2 linked sessions' }).click();
         await child.waitFor();
         await parent.getByRole('button', { name: 'Hide 2 linked sessions' }).click();
@@ -373,6 +374,8 @@ test('All servers and the sidebar respect background and IDE settings without hi
         await first.getByRole('dialog').getByText('Review child', { exact: true }).click();
         await first.locator('.transcript').getByText('seeded answer 1').waitFor();
         await child.locator('[aria-current=true]').waitFor();
+        serve.releaseAll();
+        await parent.getByRole('img', { name: 'Needs input' }).waitFor({ state: 'hidden' });
         serve.setBusy('ses_idle', true);
         await child.getByRole('img', { name: 'Working' }).waitFor({ timeout: 2000 });
         await parent.getByRole('img', { name: 'Working' }).waitFor();
