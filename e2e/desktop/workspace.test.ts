@@ -690,7 +690,7 @@ test('recover protected connections, keep transfers live and move the editor to 
         .filter(name => Reflect.has(globalThis, name)))).toEqual([]);
       expect(await first.evaluate(() => Reflect.get(globalThis, 'workspace').isolated)).toBe(true);
       await first.getByTitle('Browse files').click();
-      await first.getByRole('button', { name: 'example.html' }).click();
+      await first.getByRole('treeitem', { name: 'example.html' }).press('Enter');
       const preview = first.frameLocator('iframe[title="HTML preview"]').frameLocator('iframe');
       // The frame has its own process. A pointer event sent as it appears can
       // reach the page behind it, so run the document's handler directly.
@@ -698,8 +698,15 @@ test('recover protected connections, keep transfers live and move the editor to 
       await preview.getByText('undefinedundefined', { exact: true }).waitFor();
       await first.getByRole('button', { name: 'Source', exact: true }).click();
       await first.locator('.files pre').filter({ hasText: 'typeof window.workspace' }).waitFor();
-      await first.getByRole('button', { name: 'Up one folder' }).click();
-      await first.getByRole('button', { name: '记录.txt' }).click();
+      await first.getByTitle('File tree').click();
+      await first.getByLabel('Find a file').fill('记录');
+      await first.getByRole('treeitem', { name: '记录.txt' }).click();
+      await first.locator('.file-source').getByText('Review the queue').waitFor();
+      await first.getByRole('tab', { name: '记录.txt' }).press('ArrowLeft');
+      await first.locator('.files pre').filter({ hasText: 'typeof window.workspace' }).waitFor();
+      await first.keyboard.press('Control+w');
+      await first.getByRole('tab', { name: '记录.txt', selected: true }).waitFor();
+      expect(await first.getByRole('tab', { name: 'example.html' }).count()).toBe(0);
       const activeStreams = backup.attachments;
       const activeChecks = backup.checks;
       const slow = backup.slowResponses();
@@ -1227,11 +1234,17 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await source.evaluate(node => {
         const row = node.querySelector('mark')!.getBoundingClientRect();
         const view = node.getBoundingClientRect();
-        return [Math.round((row.top - node.querySelector('.lines')!.getBoundingClientRect().top) / row.height) + 1,
+        return [Number(node.querySelector('mark')!.parentElement!.dataset.line),
           row.top >= view.top && row.bottom <= view.bottom];
       })).toEqual([41, true]);
       await source.locator('.syntax-comment').getByText('// startup').waitFor();
       await capture('source');
+      await source.press('Control+f');
+      await page.getByLabel('Find in file').fill('entry7');
+      await page.locator('.source-tools').getByText('1/11').waitFor();
+      await page.getByLabel('Find in file').press('Enter');
+      await source.getByText('entry7', { exact: true }).waitFor();
+      expect(await source.locator('mark').evaluate(node => node.parentElement!.dataset.line)).toBe('70');
       await button('Close panel').click();
       await file.locator('summary').click();
       const docs = actions.filter({ hasText: 'index refresh' });
@@ -1270,12 +1283,18 @@ test('walk the desktop workspace from overview to settings with a draft open', a
           await status.getByTitle('Use global setting').click();
         }
         if (name === 'files') {
-          // Files returns to the last file. Leave its folder for the workspace.
           await page.locator('.panel .source').waitFor();
-          await button('Up one folder').click();
-          await page.locator('.panel').getByRole('button', { name: 'index.ts' }).waitFor();
-          await button('Up one folder').click();
-          await page.locator('.panel').getByText('README.md', { exact: true }).waitFor();
+          await page.locator('.crumb').getByRole('button', { name: 'src' }).click();
+          await page.getByRole('treeitem', { name: 'index.ts' }).waitFor();
+          await page.getByRole('treeitem', { name: 'README.md' }).click();
+          await page.getByRole('heading', { name: 'Atlas' }).waitFor();
+          await button('Expand reader').click();
+          await button('File tree').click();
+          await page.getByRole('treeitem', { name: 'index.ts' }).waitFor();
+          await capture('expanded-reader');
+          await page.keyboard.press('Escape');
+          await button('Expand reader').waitFor();
+          await button('File tree').click();
         }
         await capture(name);
         await button('Close panel').click();

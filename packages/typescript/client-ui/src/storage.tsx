@@ -12,7 +12,7 @@ type Review = { plan: StorageCleanupPlan; items: StorageReviewItem[]; category: 
 type Receipt = { server: string; planId: string; idempotencyKey: string; jobId?: string; finished?: boolean };
 const finished = (job: StorageCleanupJob) => ['completed', 'partial', 'canceled'].includes(job.state);
 const units = [msg('fileSizeKilobytes'), msg('fileSizeMegabytes'), msg('fileSizeGigabytes'), msg('fileSizeTerabytes')];
-function bytes(size: number | null) {
+export function bytes(size: number | null) {
   if (size === null) return tr('storageUnavailable');
   if (size < 1000) return tr('bytesCount', { count: size });
   let unit = 0;

@@ -7,8 +7,10 @@ import { ArrowLeft, Bell, CalendarClock, Command, Columns2, Rows2, Files as File
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Roster } from '@cosyncing/broker-client';
 import { type Account, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
-import { Dialog, Busy, Splitter, load, save, useSaved, forgetSettings } from './common';
-import { Panel, Files, Changes, Diagnostics, TerminalOutput, type Attachment } from './panels';
+import { Dialog, Busy, Splitter, localPath, load, save, useSaved, forgetSettings } from './common';
+import { Files, type FileLocation } from './files';
+import { Changes } from './diff';
+import { Panel, Diagnostics, TerminalOutput, type Attachment } from './panels';
 import { Composer, Transcript, type Mode } from './conversation';
 import { LiveBand } from './live-band';
 import { forgetFiles, restoreFiles, filesPending } from './uploads';
@@ -24,7 +26,7 @@ import { Overview } from './overview';
 import { Preferences, type Category } from './settings';
 import { AgentMark, SessionList, groupRoster, noFilters, RosterFilters, StatusMark, unreadCompletions } from './session-list';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Notice, type Action } from './tools';
-import { arrange, leaves, patch, place, readLayout, remove, replace, splitReason, type Layout, type Leaf, type Edge, type Side, type SavedLayout } from './layout';
+import { arrange, leaves, patch, place, showFile, readLayout, remove, replace, splitReason, type Layout, type Leaf, type Edge, type Side, type SavedLayout } from './layout';
 
 type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Transfers' | 'Updates' |
   'Keyboard shortcuts' | 'All servers';
@@ -541,7 +543,11 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       const dest = owner ?? panes.find(p => p.id === into);
       if (!dest || edge && !owner && disabled(dest, edge)) return;
       let next = place(current, dest, key, title, owner ? undefined : edge, owner ? undefined : before);
-      if (values) next = patch(next, next.focus, values);
+      if (values) {
+        const target = leaves(next.tree).find(p => p.id === next.focus)!;
+        next = patch(next, next.focus, values.file && !values.file.startsWith('\0')
+          ? { ...values, ...showFile(target, { path: values.file }) } : values);
+      }
       showRequest(current => ({ ...current, [next.focus]: { key, options, jump } }));
       showLayout(next);
     }
@@ -863,6 +869,10 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   ];
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        const restore = document.querySelector<HTMLButtonElement>('.pane.focus .files.expanded [data-dock]');
+        if (restore) { e.preventDefault(); restore.click(); return; }
+      }
       if (e.key === 'Escape' && dragging.current) {
         host.windows?.end(dragging.current, false);
         dragging.current = undefined;
@@ -921,7 +931,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       e.preventDefault();
     }
     function zoom(e: WheelEvent) {
-      if (!host.desktop || !e.ctrlKey) return;
+      if (!host.desktop || !e.ctrlKey || e.defaultPrevented) return;
       e.preventDefault();
       change({ scale: Math.max(13, Math.min(22, scale - Math.sign(e.deltaY))) });
     }
@@ -1169,28 +1179,27 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   lift(e: DragEvent, pane: Leaf, key: string): void; settle(e: DragEvent): void;
   drop(ticket: string, item: Tab, target: Drop): void; find: boolean;
 }) {
-  const { active, tabs, side, file } = pane;
+  const { active, tabs, side } = pane;
   const panelWidth = Math.max(300, pane.width);
   const client = useMemo(() => host.client(id, pane.id), [host, id, pane.id]);
   const activeSession = byKey.get(active) ?? allByKey.get(active);
   const [review, reviewFile] = useState<string>();
   const [quoted, addQuote] = useState<{ text: string }>();
-  const [delivered, view] = useState<Attachment>();
-  const [line, anchor] = useState<number>();
+  const [location, anchor] = useState<FileLocation>();
+  const [full, expand] = useState(false);
+  const expanded = side === 'Files' && full;
   const [jump, locate] = useState<Request['jump']>();
   const [zone, highlight] = useState<Edge | 'strip'>();
   const strip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     strip.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [active, box?.width, page]);
-  useLayoutEffect(() => { view(undefined); anchor(undefined); locate(undefined); reviewFile(undefined); }, [active]);
+  useLayoutEffect(() => { expand(false); anchor(undefined); locate(undefined); reviewFile(undefined); }, [active]);
+  useLayoutEffect(() => { if (side !== 'Files' || page) { expand(false); anchor(undefined); } }, [side, page]);
   useLayoutEffect(() => { if (request?.jump) locate(request.jump); }, [request]);
   const quote = useCallback((text: string) => addQuote({ text }), []);
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot);
   const searchWindow = state.findPage ?? state;
-  const delivery = delivered && state.rows.find(({ message }) =>
-    message.type === 'file-artifact' && message.artifactKey === delivered.artifactKey &&
-    message.name === delivered.name)?.message as Attachment | undefined;
   const session = state.session?.info ?? activeSession;
   // Persist only the open tabs' labels. A restored inactive tab may be
   // outside the recent window and will have no live stream to supply one.
@@ -1228,20 +1237,14 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
     if (cache.size > 10) cache.delete(cache.keys().next().value!);
   }, [active, state.rows]);
   function panel(name: Side) {
-    if (name === 'Files') view(undefined);
     if (name === 'Changes') reviewFile(undefined);
     set({ side: side === name ? undefined : name });
   }
-  const handed = useMemo(() => [...new Map(state.rows.flatMap(({ message: m }) => m.type === 'file-artifact' && !m.userMessageKey &&
-    !m.removedAt && m.fetchUrl ? [[m.artifactKey ?? m.path, m] as const] : [])).values()].reverse(), [state.rows]);
   function openFile(path: string, attachment?: Attachment, line?: number) {
-    // Many agents report absolute paths. Inside the workspace a relative one
-    // keeps the folder buttons working. Only the server can judge the rest.
-    const cwd = session?.cwd ?? '';
-    const flat = (value: string) => /^[A-Za-z]:/.test(cwd) ? value.replaceAll('\\', '/') : value;
-    const root = flat(cwd).replace(/\/$/, '') + '/';
-    const file = !attachment && cwd && flat(path).startsWith(root) ? flat(path).slice(root.length) : path;
-    view(attachment); anchor(line); set({ side: 'Files', file: attachment ? undefined : file });
+    const tab = attachment ? { path: attachment.name, artifact: attachment.artifactKey ?? attachment.path } :
+      { path: localPath(path, session?.cwd) };
+    anchor({ path: tab.path, line });
+    set({ side: 'Files', ...showFile(pane, tab) });
   }
   const shows = filters[active] ?? (display.finalOnly ? 'answers' : display.hideTools ? 'concise' : 'full');
   const control = state.status === 'Offline' ? tr('sessionControlReconnecting') : state.status !== 'Online' ? t(state.status) :
@@ -1278,7 +1281,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
         if (typeof ticket === 'string') drop(ticket, { ...item, key: session }, { pane: pane.id, before: before ?? '', edge: zone === 'strip' ? undefined : zone });
       } catch { /* Ignore drops from other applications. */ }
     }}>
-    <header className="tabs">{!sidebar && !box.x && !box.y && <button title={t('Toggle sidebar')} onClick={toggle}><PanelLeft/></button>}
+    <header className="tabs" inert={expanded}>{!sidebar && !box.x && !box.y && <button title={t('Toggle sidebar')} onClick={toggle}><PanelLeft/></button>}
       <div className="strip" ref={strip}>{tabs.map(key => <div key={key} data-key={key} draggable
         onContextMenu={e => { e.preventDefault(); context({ key, pane: pane.id, x: e.clientX, y: e.clientY }); }}
         onDragStart={e => lift(e, pane, key)} onDragEnd={e => { highlight(undefined); settle(e); }} className={'tab' + (!page && key === active ? ' selected' : '') + (selected.includes(key) ? ' marked' : '')}
@@ -1303,7 +1306,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
       <button onClick={() => modal('Switch session')}>{t('Switch session')}</button>
       <button title={t('Close')} onClick={() => close([], pane.id)}><X/></button>
     </div> : <div className="body">
-        <section className="chat"><header className="toolbar">
+        <section className="chat" inert={expanded}><header className="toolbar">
           <button className="session-heading" title={t('Session status')} aria-pressed={side === 'Status'} onClick={() => panel('Status')}>
             <strong className="truncate">{session?.title || t(state.status === 'Failed' ? 'Session' : 'Opening session…')}</strong>
             <small className="truncate">{[session && project(session), session?.tool].filter(Boolean).join(' / ')}</small>
@@ -1327,11 +1330,17 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
             client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
         </section>
         {side && <><Splitter value={panelWidth} set={width => set({ width })}/>
+          {side === 'Files' ? <Files key={active} account={id} pane={pane} set={set} target={conversation.ref} client={client}
+            rows={state.rows} cwd={session?.cwd} location={location} anchor={anchor} expanded={expanded} expand={expand}
+            openHtml={host.openHtml} transfers={transfers} quote={text => {
+              expand(false);
+              if (box.width <= 740) set({ side: undefined });
+              quote(text);
+            }} remember={path => remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20))}/> :
           <Panel title={t(side)} close={() => set({ side: undefined })}>
             {side === 'Diagnostics' ? <Diagnostics state={state} latency={latency}/> :
-              side === 'Files' ? <Files key={active + (delivery?.artifactKey ?? file) + ':' + (line ?? '')} artifact={delivery} target={conversation.ref} initial={delivery?.name ?? file} line={line} delivered={handed} show={file => openFile(file.name, file)} client={client} openHtml={host.openHtml} transfers={transfers}
-                opened={path => { if (path !== file) { anchor(undefined); set({ file: path }); } remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20)); }}/> :
-              side === 'Changes' ? <Changes key={active} initial={review} client={client} target={conversation.ref} rows={state.rows} jump={key => locate({ key })}/> :
+              side === 'Changes' ? <Changes key={active} cwd={session?.cwd} initial={review} client={client} target={conversation.ref} rows={state.rows}
+                jump={key => { locate({ key }); if (box.width <= 740) set({ side: undefined }); }}/> :
               side === 'Terminal' ? <TerminalOutput rows={state.rows}/> :
               <StatusPanel key={active} client={client} conversation={conversation} session={session} state={state}
                 node={lineage.get(active)} server={name} open={open} fail={fail} mode={filters[active]}
@@ -1344,7 +1353,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
                 review={path => { reviewFile(path); set({ side: 'Changes' }); }}
                 question={key => { locate({ key }); if (box.width <= 740) set({ side: undefined }); }}
                 opened={s => { setSessions(list => [s, ...list.filter(r => sessionKey(r) !== sessionKey(s))]); open(sessionKey(s)); }}/>}
-          </Panel></>}
+          </Panel>}</>}
       </div>)}
     {find && <SearchHistory close={() => { conversation.finishFind(); modal(undefined); }}
       more={{ older: searchWindow.older, newer: searchWindow.newer, pending: !!state.paging,

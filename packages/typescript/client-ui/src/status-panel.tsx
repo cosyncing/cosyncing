@@ -1,3 +1,4 @@
+import { Middle, localPath } from './common';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowUp, Check, ChevronRight, Copy, FileText, Square } from 'lucide-react';
 import type { Client, Outgoing } from '@cosyncing/broker-client';
@@ -110,13 +111,9 @@ function Setting({ label, value, copy }: { label: string; value?: string; copy?:
   const [copied, show] = useState(false);
   const [error, fail] = useState('');
   if (!value) return null;
-  const chars = Array.from(value);
-  // Keep the end readable: the folder's own name, or the last digits of an id.
-  const name = /[\\/][^\\/]{1,24}$/.exec(value)?.[0];
-  const tail = Math.max(0, chars.length - (name ? Array.from(name).length : 14));
   const action = t('Copy') + ' · ' + label;
   return <div><dt>{label}</dt>
-    <dd title={value}><span className="truncate">{chars.slice(0, tail).join('')}</span><span>{chars.slice(tail).join('')}</span></dd>
+    <dd><Middle value={value}/></dd>
     {copy && <dd><button title={action} aria-label={action} onBlur={() => show(false)}
       onClick={() => navigator.clipboard.writeText(value).then(() => { show(true); fail(''); }, e => fail(errorText(e)))}>
       {copied ? <Check/> : <Copy/>}</button></dd>}
@@ -176,11 +173,10 @@ export function StatusPanel({ client, conversation, session, state, node, server
         <button onClick={() => review('')}>{tr('review')}<ChevronRight/></button></header>
       {(state.older || state.newer || state.interrupted || state.gap) && <small>{t('In loaded messages')}</small>}
       {[...files].slice(0, 6).map(([path, file]) => {
-        const cwd = session?.cwd;
-        const local = cwd && path.startsWith(cwd) && /^[/\\]/.test(path.slice(cwd.length)) ? path.slice(cwd.length + 1) : path;
+        const local = localPath(path, session?.cwd);
         const i = Math.max(local.lastIndexOf('/'), local.lastIndexOf('\\'));
-        return <button className="status-row" key={path} title={path} onClick={() => review(path)}>
-          <FileText/><span className="truncate">{local.slice(i + 1)}{i > 0 && <small>{local.slice(0, i)}</small>}</span>
+        return <button className="status-row" key={path} title={path} aria-label={local} onClick={() => review(path)}>
+          <FileText/><span className="status-path"><Middle value={local.slice(i + 1)}/>{i > 0 && <small><Middle value={local.slice(0, i)}/></small>}</span>
           <ChangeCount {...file}/></button>;
       })}
       {files.size > 6 && <button onClick={() => review('')}>{formatMessage('{count} more', { count: files.size - 6 })}</button>}

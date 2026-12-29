@@ -1,9 +1,33 @@
 import type { Bounds } from '@cosyncing/client-core';
 
 export type Side = 'Files' | 'Changes' | 'Diagnostics' | 'Terminal' | 'Status';
+export type FileTab = { path: string; artifact?: string; preview?: boolean };
+export const fileId = (tab: FileTab) => tab.artifact ? '\0' + tab.artifact : tab.path;
+
 export type Leaf = {
+  fileTabs?: Record<string, FileTab[]>;
   id: string; tabs: string[]; active: string; titles?: Record<string, string>; side?: Side; width: number; file?: string;
 };
+// Earlier layouts and links from another window carry just the current path.
+export function openFiles(pane: Leaf) {
+  const tabs = pane.fileTabs?.[pane.active] ?? [];
+  return pane.file && !pane.file.startsWith('\0') && !tabs.some(tab => fileId(tab) === pane.file)
+    ? [...tabs, { path: pane.file }] : tabs;
+}
+export function showFile(pane: Leaf, tab: FileTab) {
+  const tabs = openFiles(pane);
+  const file = fileId(tab);
+  const index = tabs.findIndex(item => fileId(item) === file);
+  const next = [...tabs];
+  if (index >= 0) {
+    if (!tab.preview) next[index] = tab;
+  } else {
+    const replace = tab.preview ? tabs.findIndex(item => item.preview) : -1;
+    if (replace >= 0) next[replace] = tab;
+    else next.push(tab);
+  }
+  return { file, fileTabs: { ...pane.fileTabs, [pane.active]: next } };
+}
 export type Edge = 'left' | 'right' | 'top' | 'bottom';
 export type Branch = { vertical: boolean; ratio: number; first: Tree; second: Tree };
 export type Tree = Leaf | Branch;
@@ -38,8 +62,9 @@ export function remove(layout: Layout, keys: string[], emptyPane?: string): Layo
       if (tabs.length === node.tabs.length) return node;
       if (!tabs.length) return;
       const titles = { ...node.titles };
-      for (const key of keys) delete titles[key];
-      return { ...node, tabs, titles, ...(tabs.includes(node.active) ? {} : { active: tabs.at(-1)!, file: undefined }) };
+      const fileTabs = { ...node.fileTabs };
+      for (const key of keys) { delete titles[key]; delete fileTabs[key]; }
+      return { ...node, tabs, titles, fileTabs, ...(tabs.includes(node.active) ? {} : { active: tabs.at(-1)!, file: undefined }) };
     }
     const first = cut(node.first), second = cut(node.second);
     if (!first || !second) return first ?? second;
@@ -74,7 +99,9 @@ export function place(layout: Layout, pane: Leaf, key: string, title?: string, e
     tabs.splice(index < 0 ? tabs.length : index, 0, key);
   }
   const label = title || from?.titles?.[key];
-  return patch(layout, dest.id, { active: key, tabs, file: dest.active === key ? dest.file : undefined,
+  const moving = from && from !== dest && from.fileTabs?.[key];
+  return patch(layout, dest.id, { active: key, tabs, file: from?.active === key ? from.file : undefined,
+    ...(moving && { fileTabs: { ...dest.fileTabs, [key]: moving } }),
     ...(label && { titles: { ...dest.titles, [key]: label } }) });
 }
 

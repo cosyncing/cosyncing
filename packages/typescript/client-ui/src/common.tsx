@@ -3,6 +3,24 @@ import { useState, useEffect, useRef, type ReactNode, type CSSProperties, type P
 import { X, LoaderCircle } from 'lucide-react';
 import { errorText } from '@cosyncing/client-core';
 
+export function localPath(path: string, cwd = '') {
+  if (/^[A-Za-z]:/.test(cwd)) {
+    path = path.replaceAll('\\', '/');
+    cwd = cwd.replaceAll('\\', '/');
+  }
+  const root = cwd.replace(/\/$/, '') + '/';
+  return cwd && path.startsWith(root) ? path.slice(root.length) : path.replace(/^\.\//, '');
+}
+
+export function Middle({ value }: { value: string }) {
+  if (value.length <= 5) return <span title={value} className="truncate">{value}</span>;
+  const chars = Array.from(value);
+  const name = /[\\/][^\\/]{1,24}$/.exec(value)?.[0];
+  const tail = Math.min(Math.ceil(chars.length / 2), name ? Array.from(name).length : 14);
+  return <span className="middle" title={value}><span className="truncate">{chars.slice(0, -tail).join('')}</span>
+    <span>{chars.slice(-tail).join('')}</span></span>;
+}
+
 const temporary = new Map<string, unknown>();
 export function forgetSettings(id: string) {
   for (const key of temporary.keys()) if (key.startsWith(id + ':')) temporary.delete(key);

@@ -43,6 +43,12 @@ test('review a live change, chat, inspect an isolated document and return throug
     await pi.client.waitForSession(s => s.tool === 'opencode');
     writeFileSync(join(pi.cwd, 'report.html'),
       '<button onclick="this.textContent=typeof window.workspace">Check preview</button>');
+    writeFileSync(join(pi.cwd, 'notes.md'), [
+      '# Release', '## Changes', '[Milestones](milestones.txt#L2)', '## Charts',
+      '![Local chart](chart.svg)', '![External chart](https://example.invalid/plot.png)',
+    ].join('\n\n'));
+    writeFileSync(join(pi.cwd, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="56" height="30"/>');
+    writeFileSync(join(pi.cwd, 'milestones.txt'), 'Verify\nPublish\n');
     const browser = await launchBrowser();
     try {
       const context = await newScenarioContext(browser, { viewport: { width: 1400, height: 900 } });
@@ -94,10 +100,46 @@ test('review a live change, chat, inspect an isolated document and return throug
         expect(await change.innerText()).toMatch(/\+1\s*−1/);
         await change.click();
         expect(await page.getByLabel('Conversation turn').inputValue()).toBe('all');
-        await page.getByText('+new headline', { exact: true }).waitFor();
+        await page.locator('.patch').getByText('new headline', { exact: true }).waitFor();
+        await page.locator('.patch summary').click();
+        await page.getByTitle('Next change').click();
+        await page.getByText('Lines 1–1').waitFor();
         await page.getByText('Show in chat').click();
         await page.getByTitle('Browse files').click();
-        await page.getByRole('button', { name: 'report.html' }).click();
+        const editor = page.getByRole('textbox', { name: 'Message', exact: true });
+        await editor.fill('Check this step');
+        const external: string[] = [];
+        page.on('request', request => { if (request.url().includes('example.invalid')) external.push(request.url()); });
+        await page.getByRole('treeitem', { name: 'notes.md' }).press('Enter');
+        await page.getByLabel('Document outline').waitFor();
+        const chart = page.getByRole('img', { name: 'Local chart' });
+        await chart.evaluate(node => (node as HTMLImageElement).decode());
+        expect(await chart.getAttribute('src')).toStartWith('blob:');
+        await page.getByText(/External chart.*example\.invalid/).waitFor();
+        await page.getByTitle('Expand reader').click();
+        await page.getByRole('link', { name: 'Milestones' }).click();
+        const selected = page.locator('.file-source [data-line="2"] code');
+        await selected.filter({ hasText: 'Publish' }).waitFor();
+        await selected.evaluate(node => window.getSelection()!.selectAllChildren(node));
+        await page.getByRole('button', { name: 'Quote in message' }).click();
+        await page.getByTitle('Expand reader').waitFor();
+        expect(await editor.inputValue()).toContain('Check this step\n\n> milestones.txt:2\n> Publish');
+        expect(external).toEqual([]);
+        await editor.fill('');
+        writeFileSync(join(pi.cwd, 'milestones.txt'), 'Verify\nPublish tomorrow\n');
+        await pi.emit({ t: 'tool-result', callId: 'schedule', name: 'edit', args: { path: 'milestones.txt' },
+          result: 'ok', details: { diff: '@@ -2 +2 @@\n-Publish\n+Publish tomorrow' } });
+        await selected.filter({ hasText: 'Publish tomorrow' }).waitFor();
+        await selected.evaluate(node => window.getSelection()!.selectAllChildren(node));
+        writeFileSync(join(pi.cwd, 'milestones.txt'), 'Verify\nPublish on Friday\n');
+        await pi.emit({ t: 'tool-result', callId: 'reschedule', name: 'edit', args: { path: 'milestones.txt' },
+          result: 'ok', details: { diff: '@@ -2 +2 @@\n-Publish tomorrow\n+Publish on Friday' } });
+        await page.getByText('This file has changed.').waitFor();
+        expect(await page.evaluate(() => getSelection()?.toString())).toBe('Publish tomorrow');
+        await page.getByRole('button', { name: 'Reload', exact: true }).click();
+        await selected.filter({ hasText: 'Publish on Friday' }).waitFor();
+        await page.getByTitle('File tree').click();
+        await page.getByRole('treeitem', { name: 'report.html' }).click();
         const preview = page.frameLocator('iframe[title="HTML preview"]').frameLocator('iframe');
         await preview.getByRole('button', { name: 'Check preview' }).click();
         await preview.getByText('undefined', { exact: true }).waitFor();
@@ -105,7 +147,6 @@ test('review a live change, chat, inspect an isolated document and return throug
         expect(file.suggestedFilename()).toBe('report.html');
         expect(readFileSync((await file.path())!, 'utf8')).toContain('typeof window.workspace');
         await page.getByRole('button', { name: 'Close panel' }).click();
-        const editor = page.getByRole('textbox', { name: 'Message', exact: true });
         const payload = Buffer.from('Meeting notes · 文字\n'.repeat(32000));
         const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.getByTitle('Attach files').click()]);
         await picker.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: payload });

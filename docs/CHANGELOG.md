@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- In the desktop and browser previews, open files in tabs beside the conversation
+  or expand them to fill the pane. Search code, quote lines in a message, read
+  Markdown with local pictures and review changes side by side.
 - In the desktop and browser previews, open Status to see what the agent is
   doing, check context and usage, and review changed files. Overview gives
   requests and recent notifications more room beside your daily activity.

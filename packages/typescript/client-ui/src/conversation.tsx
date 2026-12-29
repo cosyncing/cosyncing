@@ -414,6 +414,7 @@ export function Transcript({ state, conversation, client, jump, openFile, quote,
       if (!container.current?.closest('.pane.focus') || document.querySelector('.tab-menu')) return;
       stop();
       const target = e.target as HTMLElement;
+      if (target.closest('.files')) return;
       const mod = e.ctrlKey || e.metaKey;
       const prompt = target instanceof HTMLTextAreaElement && target.hasAttribute('data-prompt');
       const paging = e.key.startsWith('Page');

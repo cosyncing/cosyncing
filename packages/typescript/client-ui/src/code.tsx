@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 
 // Colors source by its spelling alone. It never runs, parses or changes the
 // text: an unknown language and anything past the limits stay plain.
@@ -67,12 +67,61 @@ export function languageOf(path: string) {
   const name = path.split(/[\\/]/).pop()!.toLowerCase();
   return name.includes('.') ? name.split('.').pop()! : name;
 }
-export function highlight(text: string, language = ''): ReactNode {
+
+// Index delimiters lazily. A jump can cross thousands of lines without
+// tokenizing their contents or keeping a copy of the highlighted document.
+export function multiline(text: string, language: string) {
+  const grammar = labels[language];
+  const pattern = grammar === 'python' ? /#[^\n]*|"{3}|'{3}|"|'/g :
+    grammar === 'markup' ? /<!--/g :
+    grammar === 'markdown' ? /```|<!--/g :
+    grammar === 'shell' ? /#[^\n]*|["'`]/g :
+    grammar && ['script', 'other', 'native', 'go', 'rust', 'json', 'css', 'sql'].includes(grammar) ?
+      /\/\/[^\n]*|\/\*|["'`]/g : undefined;
+  const spans: { from: number; to: number; prefix: string }[] = [];
+  let scanned = 0;
+  return (offset: number) => {
+    if (!pattern) return '';
+    while (scanned < offset) {
+      pattern.lastIndex = scanned;
+      const match = pattern.exec(text);
+      if (!match) { scanned = text.length; break; }
+      const prefix = match[0];
+      scanned = pattern.lastIndex;
+      if (prefix.startsWith('#') || prefix.startsWith('//')) continue;
+      const close = prefix === '/*' ? '*/' : prefix === '<!--' ? '-->' : prefix;
+      const single = prefix.length === 1 && prefix !== '`' && grammar !== 'shell' && !(grammar === 'rust' && prefix === '"');
+      if (single) {
+        while (scanned < text.length) {
+          const c = text[scanned++];
+          if (c === '\n' || c === close) break;
+          if (c === '\\') scanned++;
+        }
+        continue;
+      }
+      let end = text.indexOf(close, scanned);
+      while (end > 0 && close.length === 1 && text[end - 1] === '\\' && text[end - 2] !== '\\') end = text.indexOf(close, end + 1);
+      scanned = end < 0 ? text.length : end + close.length;
+      if (text.slice(match.index, scanned).includes('\n')) spans.push({ from: match.index, to: scanned, prefix });
+    }
+    let low = 0, high = spans.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (spans[mid]!.to <= offset) low = mid + 1;
+      else high = mid;
+    }
+    const span = spans[low];
+    return span && span.from < offset ? span.prefix : '';
+  };
+}
+
+export function highlight(text: string, language = '', prefix = ''): ReactNode {
   const label = labels[language.toLowerCase()];
-  if (!label || text.length > maxCharacters) return text;
+  if (!Object.hasOwn(labels, language.toLowerCase()) || !label || text.length > maxCharacters) return text;
+  if (prefix) text = prefix + text;
   const { pattern, keywords, anyCase } = grammars[label]!;
   const out: ReactNode[] = [];
-  let end = 0;
+  let end = prefix.length;
   for (const match of text.matchAll(pattern)) {
     const value = match[0];
     let [kind] = Object.entries(match.groups!).find(([, part]) => part !== undefined) as [Kind | 'word', string];
@@ -86,24 +135,19 @@ export function highlight(text: string, language = ''): ReactNode {
     }
     if (!value || out.length > maxTokens * 2) continue;
     if (match.index > end) out.push(text.slice(end, match.index));
-    out.push(<span key={match.index} className={'syntax-' + kind}>{value}</span>);
+    out.push(<span key={match.index} className={'syntax-' + kind}>{prefix && !match.index ? value.slice(prefix.length) : value}</span>);
     end = match.index + value.length;
   }
   out.push(text.slice(end));
   return out;
 }
 
-export const Code = memo(function Code({ text, language }: { text: string; language?: string }) {
-  return <code>{useMemo(() => highlight(text, language), [text, language])}</code>;
+export const Code = memo(function Code({ text, language, prefix }: { text: string; language?: string; prefix?: string }) {
+  return <code>{useMemo(() => highlight(text, language, prefix), [text, language, prefix])}</code>;
 });
 
-// One text column beside one number column keeps a long file cheap to draw,
-// and copying the source leaves the numbers behind.
-export function Source({ text, path, line, start = 1 }: { text: string; path: string; line?: number; start?: number }) {
+export function Excerpt({ text, path, start = 1 }: { text: string; path: string; start?: number }) {
   const count = useMemo(() => text.split('\n').length - (text.endsWith('\n') ? 1 : 0) || 1, [text]);
-  const mark = useRef<HTMLElement>(null);
-  useLayoutEffect(() => { mark.current?.scrollIntoView({ block: 'center' }); }, [line, text]);
   return <pre className="source"><span aria-hidden className="lines">{Array.from({ length: count }, (_, i) => i + start).join('\n')}</span>
-    <span className="listing">{line && line <= count ? <mark ref={mark} aria-hidden style={{ top: (line - 1) + 'lh' }}/> : null}
-      <Code text={text} language={languageOf(path)}/></span></pre>;
+    <Code text={text} language={languageOf(path)}/></pre>;
 }

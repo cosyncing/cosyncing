@@ -3,8 +3,9 @@ import type { AgentMessage, ToolSemantic } from '@cosyncing/protocol';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import { ExternalLink } from 'lucide-react';
 import { t, tr } from './i18n';
-import { Code, languageOf, Source } from './code';
-import { DiffReference, Lines } from './panels';
+import { Code, languageOf, Excerpt } from './code';
+import { DiffReference, Lines } from './diff';
+import { Middle } from './common';
 
 export type Call = Extract<AgentMessage, { type: 'tool-call' }>;
 export type Result = Extract<AgentMessage, { type: 'tool-result' }>;
@@ -46,8 +47,9 @@ type WorkspaceAccess = { client: Client; target: Ref; open(path: string, line?: 
 export const Workspace = createContext<WorkspaceAccess | undefined>(undefined);
 export function FileLink({ path, line }: { path: string; line?: number }) {
   const workspace = useContext(Workspace);
-  return workspace ? <button className="file-link" title={tr('openFile')} onClick={() => workspace.open(path, line)}>
-    <span className="truncate">{path}{line ? ':' + line : ''}</span><ExternalLink/></button> : <small>{path}</small>;
+  const label = path + (line ? ':' + line : '');
+  return workspace ? <button aria-label={label} className="file-link" title={tr('openFile')} onClick={() => workspace.open(path, line)}>
+    <Middle value={label}/><ExternalLink/></button> : <small>{path}</small>;
 }
 
 function Text({ text, language }: { text: string; language?: string }) {
@@ -109,7 +111,7 @@ function Output({ result, semantic }: { result: Result; semantic?: ToolSemantic 
   if (semantic?.kind === 'file-read' && semantic.preview) {
     const start = semantic.startLine;
     return <>{start == null ? <Text language={languageOf(semantic.path)} text={semantic.preview}/> :
-      <Source text={cleanText(semantic.preview)} path={semantic.path} start={start}/>}
+      <Excerpt text={cleanText(semantic.preview)} path={semantic.path} start={start}/>}
       {semantic.previewTruncated && !result.truncated && <small>{t('Preview truncated.')}</small>}</>;
   }
   if (semantic?.kind === 'search' && semantic.groups?.length) {
