@@ -1434,10 +1434,10 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await docs.locator('summary').click();
       await docs.getByRole('cell', { name: 'File change' }).waitFor();
       await docs.getByRole('table').evaluate(table => table.scrollIntoView({ block: 'center' }));
-      expect(await transcript.evaluate(view => {
-        const latest = view.parentElement?.querySelector('.tail');
-        return !latest || latest.getBoundingClientRect().top >= view.getBoundingClientRect().bottom - 1;
-      })).toBe(true);
+      // The way back to the latest message floats. A row of its own would move
+      // the page whenever the reader leaves the end.
+      await page.locator('.tail').waitFor();
+      expect(await transcript.evaluate(view => view.clientHeight === view.parentElement!.clientHeight)).toBe(true);
       await capture('tool-table');
       await steps.click();
       await failed.locator('summary').click();
