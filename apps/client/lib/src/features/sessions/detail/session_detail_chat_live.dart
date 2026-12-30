@@ -206,9 +206,7 @@ class _ChatPanel extends ConsumerWidget {
         mutationEnabled &&
         !isSendingPrompt &&
         !isPickingAttachments &&
-        state.interruptPhase == SessionInterruptPhase.idle &&
-        (promptController.text.trim().isNotEmpty ||
-            stagedAttachments.isNotEmpty);
+        state.interruptPhase == SessionInterruptPhase.idle;
     final canInterrupt =
         mutationEnabled &&
         state.sessionInfo?.status == SessionStatus.working &&
@@ -292,61 +290,66 @@ class _ChatPanel extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
           ],
-          _PromptComposer(
-            sessionPaneKey: SessionPaneKey(session: sessionKey).key,
-            sessionLabel: sessionLabel,
-            commands: commands,
+          _PromptPresence(
             controller: promptController,
-            focusNode: promptFocusNode,
-            maxLines: availableHeight <= 240
-                ? 1
-                : availableHeight <= 520
-                ? 3
-                : 6,
-            enabled: true,
-            controlsEnabled: mutationEnabled,
-            canSend: canSendPrompt,
-            isSubmitting: isSendingPrompt,
-            canInterrupt: canInterrupt,
-            interruptPhase: state.interruptPhase,
-            isPickingAttachments: isPickingAttachments,
-            isAttachmentIntakeBusy: isAttachmentIntakeBusy,
-            attachmentEnabled:
-                (state.agentActions?.canAttachFiles ?? false) &&
-                !isSendingPrompt,
-            stagedAttachments: stagedAttachments,
-            onSessionDetails: onSessionDetails,
-            onScheduleDraft:
-                mutationEnabled && promptController.text.trim().isNotEmpty
-                ? () => unawaited(_scheduleDraft(context, ref))
-                : null,
-            onAttachFiles: onAttachFiles,
-            onBeginAttachmentIntake: onBeginAttachmentIntake,
-            onReplaceAttachment: onReplaceAttachment,
-            onRemoveAttachment: onRemoveAttachment,
-            onSend: onSendPrompt,
-            onInterrupt: onInterrupt,
-            connectionStatus: state.connectionStatus,
-            models: models,
-            agents: state.agents,
-            modes: modes,
-            effectiveModel: effectiveModel,
-            effectiveServiceTier: effectiveServiceTier,
-            currentAgent: state.sessionInfo?.currentAgent,
-            selectedPermissionMode: selectedPermissionMode,
-            legacyModel: state.sessionInfo?.model,
-            telemetry: state.telemetry,
-            telemetryLastKnown:
-                SessionDetailFreshnessPresentation.fromState(state).freshness !=
-                SessionFreshness.current,
-            onModelAndEffortSelected: onModelAndEffortSelected,
-            onServiceTierSelected: onServiceTierSelected,
-            onAgentSelected: (agent) =>
-                unawaited(controller.setAgent(agent.name)),
-            onPermissionModeSelected: onPermissionModeSelected,
-            onReattach: onAttach,
-            onOpenCommandPicker: () =>
-                unawaited(_openCommandPicker(context, mutationEnabled)),
+            builder: (context, {required hasText}) => _PromptComposer(
+              sessionPaneKey: SessionPaneKey(session: sessionKey).key,
+              sessionLabel: sessionLabel,
+              commands: commands,
+              controller: promptController,
+              focusNode: promptFocusNode,
+              maxLines: availableHeight <= 240
+                  ? 1
+                  : availableHeight <= 520
+                  ? 3
+                  : 6,
+              enabled: true,
+              controlsEnabled: mutationEnabled,
+              canSend:
+                  canSendPrompt && (hasText || stagedAttachments.isNotEmpty),
+              isSubmitting: isSendingPrompt,
+              canInterrupt: canInterrupt,
+              interruptPhase: state.interruptPhase,
+              isPickingAttachments: isPickingAttachments,
+              isAttachmentIntakeBusy: isAttachmentIntakeBusy,
+              attachmentEnabled:
+                  (state.agentActions?.canAttachFiles ?? false) &&
+                  !isSendingPrompt,
+              stagedAttachments: stagedAttachments,
+              onSessionDetails: onSessionDetails,
+              onScheduleDraft: mutationEnabled && hasText
+                  ? () => unawaited(_scheduleDraft(context, ref))
+                  : null,
+              onAttachFiles: onAttachFiles,
+              onBeginAttachmentIntake: onBeginAttachmentIntake,
+              onReplaceAttachment: onReplaceAttachment,
+              onRemoveAttachment: onRemoveAttachment,
+              onSend: onSendPrompt,
+              onInterrupt: onInterrupt,
+              connectionStatus: state.connectionStatus,
+              models: models,
+              agents: state.agents,
+              modes: modes,
+              effectiveModel: effectiveModel,
+              effectiveServiceTier: effectiveServiceTier,
+              currentAgent: state.sessionInfo?.currentAgent,
+              selectedPermissionMode: selectedPermissionMode,
+              legacyModel: state.sessionInfo?.model,
+              telemetry: state.telemetry,
+              telemetryLastKnown:
+                  SessionDetailFreshnessPresentation.fromState(
+                    state,
+                  ).freshness !=
+                  SessionFreshness.current,
+              onModelAndEffortSelected: onModelAndEffortSelected,
+              onServiceTierSelected: onServiceTierSelected,
+              onAgentSelected: (agent) =>
+                  unawaited(controller.setAgent(agent.name)),
+              onPermissionModeSelected: onPermissionModeSelected,
+              onReattach: onAttach,
+              onOpenCommandPicker: () =>
+                  unawaited(_openCommandPicker(context, mutationEnabled)),
+            ),
           ),
         ],
       ),
@@ -431,6 +434,57 @@ class _ChatPanel extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Rebuilds [builder] when the composer gets its first text or loses its last.
+///
+/// That is all the controls around the field ask of its text. The field draws
+/// the text itself, so no other edit, caret move or composition step has
+/// anything here to rebuild.
+class _PromptPresence extends StatefulWidget {
+  const _PromptPresence({required this.controller, required this.builder});
+
+  final TextEditingController controller;
+  final Widget Function(BuildContext context, {required bool hasText}) builder;
+
+  @override
+  State<_PromptPresence> createState() => _PromptPresenceState();
+}
+
+class _PromptPresenceState extends State<_PromptPresence> {
+  late bool _hasText = _read();
+
+  bool _read() => widget.controller.text.trim().isNotEmpty;
+
+  void _onChanged() {
+    final hasText = _read();
+    if (hasText != _hasText) setState(() => _hasText = hasText);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(_PromptPresence oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller == widget.controller) return;
+    oldWidget.controller.removeListener(_onChanged);
+    widget.controller.addListener(_onChanged);
+    _hasText = _read();
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, hasText: _hasText);
 }
 
 /// Pinned, keyed goal/task state above the transcript.

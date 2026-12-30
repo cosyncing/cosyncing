@@ -21,7 +21,7 @@ void main() {
 
   for (final type in ['model-output', 'thinking']) {
     testWidgets(
-      '$type saves have a fixed deadline and full frames flush immediately',
+      '$type saves have a fixed deadline that a finished row shares',
       (tester) async {
         final connection = FakeSessionDetailConnection();
         final repository = RecordingSessionTranscriptRepository();
@@ -60,6 +60,8 @@ void main() {
             ),
           );
           await tester.pump();
+          expect(repository.upserts, hasLength(1));
+          await tester.pump(const Duration(milliseconds: 500));
           expect(repository.upserts, hasLength(2));
           expect(repository.stored!.messages.single.raw['text'], '123');
           if (type == 'model-output') {
@@ -73,6 +75,75 @@ void main() {
       },
     );
   }
+
+  testWidgets('tool rows share one save, and the end of a turn saves at once', (
+    tester,
+  ) async {
+    SessionWireEvent session(String status) => SessionWireEvent(
+      info: SessionInfo.fromJson({
+        'id': key.sessionId,
+        'tool': key.tool,
+        'title': 'Tools',
+        'status': status,
+        'attachMode': 'observe',
+      }),
+    );
+    final connection = FakeSessionDetailConnection();
+    final repository = RecordingSessionTranscriptRepository();
+    final container = buildControllerContainer(
+      key,
+      connection,
+      FakeControllerAttachmentPicker(),
+      transcriptRepository: repository,
+    );
+    try {
+      keepSessionDetailAlive(container, key);
+      await container
+          .read(sessionDetailControllerProvider(key).notifier)
+          .attach();
+      connection.emitEvent(session('working'));
+      await tester.pump();
+
+      var seq = 0;
+      Future<void> tools(int from, int to) async {
+        for (var i = from; i < to; i++) {
+          for (final type in ['tool-call', 'tool-result']) {
+            connection.emitEvent(
+              MessageWireEvent(
+                seq: ++seq,
+                message: AgentMessage.fromJson({
+                  'type': type,
+                  'key': '$type-$i',
+                  'callId': 'call-$i',
+                }),
+              ),
+            );
+          }
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+      }
+
+      await tools(0, 24);
+      expect(repository.upserts, isEmpty);
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(repository.upserts, hasLength(1));
+      expect(repository.stored!.messages.last.raw['callId'], 'call-23');
+
+      await tools(24, 30);
+      expect(repository.upserts, hasLength(1));
+      connection.emitEvent(session('idle'));
+      await tester.pump();
+      expect(repository.upserts, hasLength(2));
+      expect(repository.stored!.messages.last.raw['callId'], 'call-29');
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(repository.upserts, hasLength(2));
+    } finally {
+      container.dispose();
+      // The list of open sessions, read for the session's state, closes its
+      // database query on a timer.
+      await tester.pump(Duration.zero);
+    }
+  });
 
   for (final clear in [false, true]) {
     testWidgets(
@@ -130,13 +201,15 @@ void main() {
 
     // Commit A is inside the shared repository fence and held open.
     connection.emitEvent(
-      MessageWireEvent(
-        seq: 1,
-        message: AgentMessage.fromJson(const {
-          'type': 'model-output',
-          'key': 'answer-a',
-          'text': 'held A',
-        }),
+      HistoryWireEvent(
+        messages: [
+          AgentMessage.fromJson(const {
+            'type': 'model-output',
+            'key': 'answer-a',
+            'text': 'held A',
+          }),
+        ],
+        cursor: 'cursor-a',
       ),
     );
     await Future<void>.delayed(Duration.zero);
@@ -185,13 +258,15 @@ void main() {
     // A genuinely later event may rebuild the bounded current snapshot.
     repository.pendingUpsert = null;
     connection.emitEvent(
-      MessageWireEvent(
-        seq: 3,
-        message: AgentMessage.fromJson(const {
-          'type': 'model-output',
-          'key': 'answer-c',
-          'text': 'post-clear C',
-        }),
+      HistoryWireEvent(
+        messages: [
+          AgentMessage.fromJson(const {
+            'type': 'model-output',
+            'key': 'answer-c',
+            'text': 'post-clear C',
+          }),
+        ],
+        cursor: 'cursor-c',
       ),
     );
     await drainSessionDetailMicrotasks();

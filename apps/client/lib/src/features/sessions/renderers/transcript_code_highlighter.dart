@@ -152,40 +152,82 @@ List<TranscriptCodeToken> highlightTranscriptCode(
 TranscriptCodeHighlight highlightTranscriptCodeDetailed(
   String source, {
   required String language,
-}) {
-  TranscriptCodeHighlight plain(TranscriptCodeDecline reason) => (
-    tokens: [TranscriptCodeToken(source, kind: TranscriptCodeTokenKind.plain)],
-    declined: reason,
-  );
+}) => TranscriptCodeStreamHighlighter(language: language).highlight(source);
 
-  final lexer = _lexerFor(language);
-  if (source.isEmpty) return (tokens: const [], declined: null);
-  if (lexer == null) return plain(TranscriptCodeDecline.noProfile);
-  if (source.length > maxHighlightedTranscriptCodeUnits) {
-    return plain(TranscriptCodeDecline.tooLarge);
-  }
+/// Highlights code that is still being written, one version after another.
+///
+/// Each version is read on from the last line of the one before it: a line
+/// that has ended never changes, and what the next one starts inside of is
+/// known. The runs are the ones a reading from the top gives. A version that
+/// is not the previous one with more text at its end is read from the top.
+final class TranscriptCodeStreamHighlighter {
+  /// Prepares to highlight one block written in [language].
+  TranscriptCodeStreamHighlighter({required this.language})
+    : _lexer = _lexerFor(language);
 
-  var runs = _Runs();
-  Object? state;
-  var start = 0;
-  while (true) {
-    final newline = source.indexOf('\n', start);
-    final line = source.substring(start, newline < 0 ? null : newline);
-    state = lexer.read(_Cursor(line, runs: runs, base: start), state);
-    if (newline < 0) break;
-    start = newline + 1;
-    // Inside a comment or string the line break belongs to it.
-    if (state == null) {
-      runs.add(start, TranscriptCodeTokenKind.plain);
-    } else {
-      runs.extend(start);
+  /// The block's language label.
+  final String language;
+
+  final _Lexer? _lexer;
+  final _Runs _runs = _Runs();
+  String _source = '';
+
+  /// Where the last line of [_source] starts, and what it starts inside of.
+  int _lineStart = 0;
+  Object? _lineState;
+
+  /// How much of the last version was read, in code units.
+  int get readUnits => _readUnits;
+  int _readUnits = 0;
+
+  /// The runs of [source], and why it has none when it has none.
+  TranscriptCodeHighlight highlight(String source) {
+    TranscriptCodeHighlight plain(TranscriptCodeDecline reason) => (
+      tokens: [
+        TranscriptCodeToken(source, kind: TranscriptCodeTokenKind.plain),
+      ],
+      declined: reason,
+    );
+
+    _readUnits = 0;
+    final lexer = _lexer;
+    if (source.isEmpty) return (tokens: const [], declined: null);
+    if (lexer == null) return plain(TranscriptCodeDecline.noProfile);
+    if (source.length > maxHighlightedTranscriptCodeUnits) {
+      return plain(TranscriptCodeDecline.tooLarge);
     }
+
+    if (!source.startsWith(_source)) {
+      _lineStart = 0;
+      _lineState = null;
+    }
+    _source = source;
+    _readUnits = source.length - _lineStart;
+    _runs.cut(_lineStart);
+    while (true) {
+      final newline = source.indexOf('\n', _lineStart);
+      final line = source.substring(_lineStart, newline < 0 ? null : newline);
+      final next = lexer.read(
+        _Cursor(line, runs: _runs, base: _lineStart),
+        _lineState,
+      );
+      if (newline < 0) break;
+      _lineStart = newline + 1;
+      _lineState = next;
+      // Inside a comment or string the line break belongs to it.
+      if (next == null) {
+        _runs.add(_lineStart, TranscriptCodeTokenKind.plain);
+      } else {
+        _runs.extend(_lineStart);
+      }
+    }
+    var runs = _runs;
+    if (runs.length > maxHighlightedTranscriptCodeTokens) runs = runs.coarse();
+    if (runs.length > maxHighlightedTranscriptCodeTokens) {
+      return plain(TranscriptCodeDecline.tooManyTokens);
+    }
+    return (tokens: runs.tokensOf(source), declined: null);
   }
-  if (runs.length > maxHighlightedTranscriptCodeTokens) runs = runs.coarse();
-  if (runs.length > maxHighlightedTranscriptCodeTokens) {
-    return plain(TranscriptCodeDecline.tooManyTokens);
-  }
-  return (tokens: runs.tokensOf(source), declined: null);
 }
 
 /// Highlights a whole source file one line at a time.
@@ -274,6 +316,16 @@ final class _Runs {
     end,
     _kinds.isEmpty ? TranscriptCodeTokenKind.plain : _kinds.last,
   );
+
+  /// Takes back everything after [end].
+  void cut(int end) {
+    while (_ends.isNotEmpty &&
+        (_ends.length == 1 ? 0 : _ends[_ends.length - 2]) >= end) {
+      _ends.removeLast();
+      _kinds.removeLast();
+    }
+    if (_ends.isNotEmpty && _ends.last > end) _ends.last = end;
+  }
 
   /// These runs without the finer kinds.
   _Runs coarse() {

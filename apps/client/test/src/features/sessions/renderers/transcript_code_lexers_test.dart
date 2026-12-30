@@ -1,5 +1,7 @@
 // The samples are source text, kept on lines as long as they need.
 // ignore_for_file: lines_longer_than_80_chars
+import 'dart:math' as math;
+
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -327,6 +329,29 @@ void main() {
           reason: language,
         );
       }
+    }
+  });
+
+  test('a block still being written reads as it would from its top', () {
+    for (final MapEntry(key: language, value: (source, _))
+        in _samples.entries) {
+      final stream = TranscriptCodeStreamHighlighter(language: language);
+      // Chunks that end in the middle of words, marks and lines.
+      for (var end = 1; end < source.length + 5; end += 5) {
+        final version = source.substring(0, math.min(end, source.length));
+        expect(
+          stream.highlight(version).tokens,
+          highlightTranscriptCode(version, language: language),
+          reason: '$language up to $end',
+        );
+      }
+      // One that is not the last one with more at its end.
+      final other = '\n$source';
+      expect(
+        stream.highlight(other).tokens,
+        highlightTranscriptCode(other, language: language),
+        reason: '$language rewritten',
+      );
     }
   });
 

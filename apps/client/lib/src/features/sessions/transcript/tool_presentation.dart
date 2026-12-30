@@ -517,10 +517,14 @@ ToolPresentationFamily resolveToolPresentationFamily({
   };
 }
 
+final RegExp _nonSpace = RegExp(r'\S');
+
 bool _hasDiffPayload(AgentMessage? result) {
   if (result == null) return false;
   final diff = result.raw['diff'];
-  if (diff is String && diff.trim().isNotEmpty) return true;
+  // Asked for every edit row on each live event: stop at the first character
+  // instead of trimming a copy of the whole diff.
+  if (diff is String && diff.contains(_nonSpace)) return true;
   return result.raw['fileChanges'] is Iterable || result.raw['diffRef'] is Map;
 }
 

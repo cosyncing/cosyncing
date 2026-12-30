@@ -711,17 +711,21 @@ void main() {
           sizedSnapshot(smallCount: 1, largeBytes: 3 * 1024 * 1024),
         );
 
-        final total = await database
-            .customSelect(
-              'SELECT COALESCE(SUM(LENGTH(CAST(messages_json AS BLOB))), 0) '
-              'AS total_bytes FROM session_transcript_rows '
-              "WHERE broker_profile_id = 'profile-a'",
-            )
-            .getSingle();
-        expect(
-          total.read<int>('total_bytes'),
-          lessThanOrEqualTo(maxRetainedTranscriptBytesPerProfile),
+        final withinBudget = lessThanOrEqualTo(
+          maxRetainedTranscriptBytesPerProfile,
         );
+        Future<int> storedBytes() async {
+          final total = await database
+              .customSelect(
+                'SELECT COALESCE(SUM(LENGTH(CAST(messages_json AS BLOB))), 0) '
+                'AS total_bytes FROM session_transcript_rows '
+                "WHERE broker_profile_id = 'profile-a'",
+              )
+              .getSingle();
+          return total.read<int>('total_bytes');
+        }
+
+        expect(await storedBytes(), withinBudget);
         expect(
           await repository.load(brokerProfileId: 'profile-a', sessionKey: key),
           isNotNull,
@@ -747,6 +751,24 @@ void main() {
           ),
           isNotNull,
         );
+
+        // Another browser tab saves to the same database between two saves
+        // here; what it added counts.
+        await database
+            .into(database.sessionTranscriptRows)
+            .insert(
+              SessionTranscriptRowsCompanion.insert(
+                brokerProfileId: 'profile-a',
+                tool: 'codex',
+                sessionId: 'other-tab',
+                messagesJson: legacy,
+                updatedAt: DateTime.utc(2026, 7, 18),
+              ),
+            );
+        await repository.upsert(
+          sizedSnapshot(smallCount: 1, largeBytes: 3 * 1024 * 1024),
+        );
+        expect(await storedBytes(), withinBudget);
       },
     );
   });

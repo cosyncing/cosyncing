@@ -967,6 +967,10 @@ void main() {
         }
         await Future<void>.delayed(Duration.zero);
 
+        // The end of the session makes the live rows due at once.
+        fakeConnection.emitEvent(const EndedWireEvent());
+        await Future<void>.delayed(Duration.zero);
+
         // While the gate holds, only the first commit has started. The ticket
         // has not been acked.
         expect(fakeTranscriptRepository.upserts, hasLength(1));
@@ -1083,16 +1087,19 @@ void main() {
           );
           expect(fakeTranscriptRepository.upserts.last.olderCursor, 'page-2');
 
-          fakeConnection.emitEvent(
-            MessageWireEvent(
-              seq: 9,
-              message: AgentMessage.fromJson(const {
-                'type': 'model-output',
-                'key': 'live-tail',
-                'text': 'Live tail',
-              }),
-            ),
-          );
+          // Live rows wait for their batch; the end of the session saves it.
+          fakeConnection
+            ..emitEvent(
+              MessageWireEvent(
+                seq: 9,
+                message: AgentMessage.fromJson(const {
+                  'type': 'model-output',
+                  'key': 'live-tail',
+                  'text': 'Live tail',
+                }),
+              ),
+            )
+            ..emitEvent(const EndedWireEvent());
           await drainSessionDetailMicrotasks();
           expect(
             fakeTranscriptRepository.upserts.last.messages.map(
@@ -1817,6 +1824,8 @@ void main() {
           () async {
             await attachWith([for (var i = 0; i < 100; i++) row('t$i')]);
             await emitLive([for (var i = 0; i < 1000; i++) row('live-$i')]);
+            fakeConnection.emitEvent(const EndedWireEvent());
+            await drainSessionDetailMicrotasks();
 
             final snapshot = fakeTranscriptRepository.upserts.last;
             expect(snapshot.headReleased, isTrue);

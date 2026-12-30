@@ -57,6 +57,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Paged conversations in the phone and browser apps lay out the newest rows first.
   Fast scrolling loads history earlier, and a slow page of collapsed steps can load
   the next page when there is still no room to scroll.
+- In the phone and browser apps, typing a message no longer redraws the
+  conversation. Sessions you are not looking at no longer lay out new messages
+  until you return to them.
+- Long turns of tool calls do less work for each step there and save in batches.
+  A code block that is still being written colors only its new lines.
 
 ### Fixed
 

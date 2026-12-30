@@ -197,6 +197,48 @@ void main() {
       );
     });
 
+    testWidgets('typing rebuilds no rows while Send follows the text', (
+      tester,
+    ) async {
+      useRoomyTestViewport(tester);
+      await tester.pumpWidget(
+        buildSessionDetailTestPage(
+          events: [
+            HistoryWireEvent(messages: _page(0), reset: true, cursor: 'tail'),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final input = find.byKey(const Key('session-detail-prompt-input'));
+      bool canSend() =>
+          tester
+              .widget<IconButton>(
+                find.byKey(const Key('session-detail-send-button')),
+              )
+              .onPressed !=
+          null;
+      await tester.tap(input);
+      await tester.pump();
+      expect(canSend(), isFalse);
+
+      final counter = TranscriptRowWorkCounter();
+      debugTranscriptRowWork = counter;
+      addTearDown(() => debugTranscriptRowWork = null);
+      for (final (text, sendable) in const [
+        ('D', true),
+        ('Draft', true),
+        ('  ', false),
+        ('Again', true),
+        ('', false),
+      ]) {
+        await tester.enterText(input, text);
+        await tester.pump();
+        expect(canSend(), sendable, reason: 'after typing "$text"');
+      }
+      debugTranscriptRowWork = null;
+      expect(counter.reconciledRows, 0);
+    });
+
     // The transcript renders the inline schedules, so it watches their
     // controller; it must not rebuild for the controller's own bookkeeping.
     // A poll or an onstage return publishes `loading` and then the same empty
