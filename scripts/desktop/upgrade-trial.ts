@@ -15,6 +15,8 @@ mkdirSync(results, { recursive: true });
 const home = join(homedir(), '.cosyncing');
 const place = windows ? join(process.env.LOCALAPPDATA!, 'cosyncing/client') : mac ? join(homedir(), 'Applications/Cosyncing.app') : join(home, 'client');
 const program = windows ? join(place, 'cosyncing.exe') : mac ? join(place, 'Contents/MacOS/Cosyncing') : join(place, 'cosyncing');
+// The hosted Mac has an old Homebrew openssl in front. Use the one of the system.
+if (mac) process.env.PATH = '/usr/bin:/bin:/usr/sbin:/sbin:' + process.env.PATH;
 const release = (version: string) => `https://github.com/cosyncing/cosyncing/releases/download/broker-v${version}/`;
 const shell = windows ? join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe') : '/bin/sh';
 
@@ -117,13 +119,6 @@ try {
   const manifest = release(to) + 'release-manifest.json';
   const electron = !!built || Number(to.split('.')[1]) >= 17;
 
-  if (mac) {
-    // Which openssl does the installer meet, and what does it say about the published signature?
-    const asset = (name: string) => `curl -fsSLO ${release(from)}${name}`;
-    writeFileSync('/tmp/key.pem', '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA212/jMFGHeMA4GFANcquhrjxzNOA37XXpUbYj4lusI8=\n-----END PUBLIC KEY-----\n');
-    await run('openssl', ['/bin/sh', '-c', `cd /tmp; ${asset('release-manifest.json')}; ${asset('release-manifest.json.sig')}; ls -l release-manifest.json*; which -a openssl
-      for o in $(which -a openssl) /usr/bin/openssl; do echo "== $o"; $o version; $o pkey -pubin -in key.pem -noout; echo "key $?"; $o pkeyutl -verify -pubin -inkey key.pem -rawin -in release-manifest.json -sigfile release-manifest.json.sig; echo "verify $?"; done 2>&1`]);
-  }
   let made = await install(from);
   note('install ' + from, made.code === 0 && receipt().version === from, { exit: made.code, app: receipt().version });
   const setup = await cosy('setup', 'setup', '--yes', '--accept-managed-runtime-ownership');
@@ -157,13 +152,16 @@ try {
     open('--remote-debugging-port=9333');
     let view = await page();
     await until('first screen', async () => (await view.text()).length > 40, 60);
-    await Bun.sleep(8000);
+    const began = Date.now();
+    if (!mac) await until('imported server', () => view.run('window.workspace.list().then(l=>l.length)'), 60).catch(() => 0);
+    else await Bun.sleep(8000);
+    const waited = Math.round((Date.now() - began) / 1000);
     await view.shot('2-new-app');
     const text = await view.text();
     const imported = await view.run(`(async()=>(await window.workspace.list()).map(a=>[a.name,a.origin,!!a.needsSignIn]))()`) as unknown[];
     writeFileSync(join(results, 'new-app.txt'), clean(text));
     // On a Mac the reader chooses to bring servers over, because the system asks for each sign-in.
-    note('new app opens with the server of the previous one', mac ? /previous app/i.test(text) : imported.length === 1, { imported, text: clean(text).slice(0, 160) });
+    note('new app opens with the server of the previous one', mac ? /previous app/i.test(text) : imported.length === 1, { waited, imported, text: clean(text).slice(0, 160) });
     if (mac) {
       const press = (words: string) => view.run(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>new RegExp(${JSON.stringify(words)},'i').test(b.innerText));b?.click();return b?.innerText})()`);
       const pressed = [await press('previous app')];
