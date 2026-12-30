@@ -1723,11 +1723,21 @@ test('continue a draft from an open previous app and pair with a newly installed
           expect(details).toContain('Setup needs more space');
           expect(details).not.toContain('discard-me');
 
+          // A launcher can return zero even when setup reported a rollback.
+          const failure = ['[failed] Setup rolled back.', '[failure] reason=The service did not open its port.',
+            '[failure] diagnostic=last-setup-failure.json'];
+          atomicWriteOwnerOnly(launcher, windows ?
+            '@echo off\r\n' + failure.map(line => 'echo ' + line + '\r\n').join('') + 'exit /b 0\r\n' :
+            '#!/bin/sh\n' + failure.map(line => "echo '" + line + "'\n").join('') + 'exit 0\n', { mode: 0o700 });
+          await page.getByRole('button', { name: 'Retry', exact: true }).click();
+          await page.locator('.steps .failed').getByText('The service did not open its port.', { exact: true }).waitFor();
+          expect(await page.locator('.steps .done').count()).toBe(2);
+
           const fresh = await createOffer(paired.client, { brokerUrl: installed.url });
           atomicWriteJsonOwnerOnly(join(home, 'offer.json'), {
             schemaVersion: 1, qr: fresh.qr, brokerUrl: installed.url, expiresAt: fresh.expiresAt,
           });
-          atomicWriteJsonOwnerOnly(join(home, 'ready.json'), { product: 'cosyncing', listener: { ready: true, url: installed.url } });
+          atomicWriteJsonOwnerOnly(join(home, 'ready.json'), { product: 'cosyncing', listener: { ready: false, url: installed.url } });
           atomicWriteOwnerOnly(launcher, windows ? `@echo off
 if "%*"=="setup --yes --accept-managed-runtime-ownership" exit /b 0
 if "%1"=="status" type "%COSYNCING_HOME%\\ready.json"
@@ -1740,6 +1750,10 @@ case "$*" in
   *) exit 1 ;;
 esac
 `, { mode: 0o700 });
+          await page.getByRole('button', { name: 'Retry', exact: true }).click();
+          await page.locator('.steps .failed').getByText('The local server did not become ready.').waitFor();
+          expect(await page.locator('.steps .done').count()).toBe(2);
+          atomicWriteJsonOwnerOnly(join(home, 'ready.json'), { product: 'cosyncing', listener: { ready: true, url: installed.url } });
           await page.getByRole('button', { name: 'Retry', exact: true }).click();
           await page.getByTitle(installed.url, { exact: true }).waitFor();
           await page.getByRole('navigation').getByText(paired.title, { exact: true }).waitFor();
