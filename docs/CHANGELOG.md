@@ -86,6 +86,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- Notices in the desktop preview close by themselves, "Tab closed" after two
+  seconds. A draft changed on another device shows that text with two buttons.
+  A server that cannot be reached is marked at its name instead of a banner.
 - In the desktop preview, a tab always shows its title. The mouse wheel moves
   along tabs that do not fit. The side panel stays beside the conversation in
   narrower panes and can be moved below it. Working sessions carry the logo's

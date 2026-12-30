@@ -203,7 +203,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.setViewportSize({ width: 1400, height: 900 });
         await page.locator('.pane:not(.focus)').getByText('Follow-up 134', { exact: true }).waitFor();
         await page.locator('.pane:not(.focus)').getByTitle('Close session').click();
-        await page.locator('.toast').getByTitle('Dismiss').click();
+        await page.locator('.toast').waitFor({ state: 'hidden' });
         await page.keyboard.press('Control+p');
         await page.getByRole('dialog').getByText('Other work', { exact: true }).click();
         await page.locator('.toolbar').getByText('Other work', { exact: true }).waitFor();

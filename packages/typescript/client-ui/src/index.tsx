@@ -26,6 +26,7 @@ import { moveServers, serverName, useNames } from './servers';
 import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './navigation';
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
+import { fail, toast, Toasts } from './toasts';
 import { Preferences, type Category } from './settings';
 import { AgentMark, SessionList, groupRoster, StatusMark, unreadCompletions } from './session-list';
 import { Applied, Filters, filtering, noFilters, reachesBack } from './filters';
@@ -263,7 +264,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const [latency, setLatency] = useState(0);
   const [loading, pending] = useState(true);
   const [authorized, authorize] = useState(false);
-  const [error, fail] = useState('');
+  // Why the list cannot be read. Anything that just failed is a toast.
+  const [error, trouble] = useState('');
   const [pop, modal] = useState<Pop>();
   const [directory, prefill] = useState<string>();
   function launch(path?: string) {
@@ -281,7 +283,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const filtered = filtering(criteria);
   const [showHidden, hidden] = useSaved(id + ':hidden', false);
   const [folded, fold] = useState<string[]>([]);
-  const [undo, backup] = useState<Layout>();
+  const forgetClosed = useRef<() => void>(undefined);
   const [selected, select] = useState<string[]>([]);
   const [narrow, resize] = useState(window.innerWidth < 810);
   const [drawer, toggle] = useState(false);
@@ -386,7 +388,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       pool.clear();
       showRequest({});
     }
-    fail(message);
+    trouble(message);
   }
   async function loadFull(force = false) {
     const generation = ++fullRequest.current;
@@ -435,7 +437,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
           setSessions(snapshot.sessions);
         }
       }
-      fail('');
+      trouble('');
       const attention = await client.request('attention', { clientId });
       if (current()) setEvents(attention.events.filter(e => !e.dismissedAt).reverse());
     } catch (e) {
@@ -565,7 +567,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     set({ focus: pane });
   }
   function showLayout(next: Layout) {
-    backup(undefined);
+    forgetClosed.current?.();
     update(next);
     select([]);
     visit(undefined);
@@ -608,8 +610,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   }
   function closeTabs(keys: string[], emptyPane?: string) {
     select([]);
-    backup(layout);
     update(remove(layout, keys, emptyPane));
+    if (keys.length) forgetClosed.current = toast(t('Tab closed'), { ms: 2000, action: { label: t('Undo'), run: () => update(layout) } });
   }
   function navigate(where: Page, section: Category = 'General', server?: string) {
     if (where === 'Settings') { selectCategory(section); inspect(server); }
@@ -670,7 +672,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     if (event.kind === 'failed') { fail(moveError); return; }
     const local = server === id;
     if (event.kind === 'remove') {
-      backup(undefined);
+      forgetClosed.current?.();
       if (local) {
         pool.delete(key);
         update(current => remove(current, [key]));
@@ -860,7 +862,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         if (!queue.some(t => t.key === sessionKey(s) && t.account.id === id)) queue.push({ account, key: sessionKey(s) });
       }
       if (!queue.length) {
-        fail(results.some(r => r.status === 'rejected') ? t('No pending decisions on reachable servers. Check server access.') : t('No pending decisions.'));
+        toast(results.some(r => r.status === 'rejected') ? t('No pending decisions on reachable servers. Check server access.') : t('No pending decisions.'));
         return;
       }
       const i = queue.findIndex(t => t.key === active && t.account.id === id && (!jump || t.row === jump.key));
@@ -1109,6 +1111,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       <div className="server"><ServerSwitcher account={account} accounts={accounts} names={names} others={others} hidden={showHidden} background={background} ide={ide}
         sessions={reachable === undefined ? undefined : reachable ? sessions : null} choose={switchServer} all={() => navigate('All servers')}
         add={() => servers()} manage={() => navigate('Settings', 'Servers')}/>
+        {reachable === false && <button className="offline" title={[error, t('Retry')].filter(Boolean).join('\n')} aria-label={t('Retry')} disabled={loading}
+          onClick={() => { pending(true); void refresh(true); }}>{t('Offline')}<RefreshCw/></button>}
         <button title={t('Settings')} aria-current={page === 'Settings' ? 'page' : undefined} onClick={() => navigate('Settings')}><Settings/></button></div>
     </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
     <main style={style} ref={main}>
@@ -1133,10 +1137,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
           <Splitter key={index} value={offset} set={value => set({ tree: replace(layout.tree, node, { ...node, ratio: value / length }) })}
             sash={{ vertical: node.vertical, min, max, length, style: { left: box.x, top: box.y, width: box.width, height: box.height } }}/>)}
       </div>
-      {error && readable && <div className="banner" role="alert">{error}<span className="spacer"/><button onClick={() => refresh(true)}>{t('Retry')}</button>
-        <button title={t('Dismiss')} onClick={() => fail('')}><X/></button></div>}
-      {undo && <div className="toast">{t('Tab closed')}<button onClick={() => { update(undo); backup(undefined); }}>{t('Undo')}</button>
-        <button title={t('Dismiss')} onClick={() => backup(undefined)}><X/></button></div>}
+      <Toasts/>
       <Guard key={currentPage}>{currentPage ? <div className="page" key={currentPage}>
         {back && <button className="back" onClick={() => page === 'All servers' ? navigate('Overview') : page === 'Updates' ? navigate('Settings', 'Servers') : navigate('Settings', 'General')}>
           <ArrowLeft/>{t(page === 'All servers' ? 'Overview' : 'Settings')}</button>}
@@ -1323,6 +1324,13 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
     close([active]);
   }, [gone]);
   const session = state.session?.info ?? activeSession;
+  // Without a message box, or after a failure, the reason stays in place.
+  const lasting = state.occupied || state.status === 'Failed';
+  useEffect(() => {
+    if (!state.feedback || lasting) return;
+    toast(state.feedback, { failed: true, about: session?.title });
+    conversation.dismiss();
+  }, [state.feedback, lasting]);
   // Persist only the open tabs' labels. A restored inactive tab may be
   // outside the recent window and will have no live stream to supply one.
   const titles = useMemo(() => {
@@ -1475,7 +1483,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
           {(side === 'Terminal' || state.rows.some(r => r.message.type === 'terminal-output')) &&
             <button title={t('Terminal output')} aria-pressed={side === 'Terminal'} onClick={() => panel('Terminal')}><Terminal/></button>}
         </header>
-        {state.feedback && (state.status !== 'Failed' || !!prior?.length) && <div className="banner" role="status">{state.feedback}<span className="spacer"/>
+        {state.feedback && lasting && (state.status !== 'Failed' || !!prior?.length) && <div className="banner" role="status">{state.feedback}<span className="spacer"/>
           {state.status === 'Failed' && <button onClick={() => conversation.open()}>{t('Retry')}</button>}
           <button title={t('Dismiss')} onClick={() => conversation.dismiss()}><X/></button></div>}
         {focused && <Playback/>}

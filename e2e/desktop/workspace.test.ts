@@ -1265,7 +1265,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.getByRole('menuitem', { name: 'Split down' }).waitFor();
       await capture('split-menu');
       await page.getByRole('menuitem', { name: 'Close', exact: true }).click();
-      await page.locator('.toast').getByTitle('Dismiss').click();
+      await page.locator('.toast').waitFor({ state: 'hidden' });
       const steps = group.locator(':scope > summary');
       await steps.click();
       const actions = group.locator('.tool-action');
