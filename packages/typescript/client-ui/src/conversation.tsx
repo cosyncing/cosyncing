@@ -392,7 +392,11 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     go(limit, 1);
     places.delete(conversation);
     conversation.reading.clear();
-    if (state.newer || state.interrupted || state.paging) conversation.open();
+    if (!state.newer && !state.interrupted && !state.paging) return;
+    // Hold no message of the old view, or the end could not replace it.
+    follow.current = true;
+    setAway(false);
+    conversation.open();
   }
   function loadMore() {
     const el = container.current;
