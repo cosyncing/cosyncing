@@ -577,9 +577,19 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       root.toggleAttribute('data-see-through', through);
       windows?.look(display.theme, through);
     };
+    // A page in a frame can hold the focus of the window.
+    const rest = () => root.toggleAttribute('data-resting', !document.hasFocus());
+    const leave = () => { setTimeout(rest); };
     sync();
+    rest();
     plain.addEventListener('change', sync);
-    return () => plain.removeEventListener('change', sync);
+    window.addEventListener('focus', rest);
+    window.addEventListener('blur', leave);
+    return () => {
+      plain.removeEventListener('change', sync);
+      window.removeEventListener('focus', rest);
+      window.removeEventListener('blur', leave);
+    };
   }, [display]);
   // The main process zooms, so it works in dialogs and on the start page too.
   useEffect(() => windows?.zoom(({ factor, say }) => {

@@ -969,7 +969,7 @@ ipcMain.handle('zoom', (event, to?: unknown) => {
 });
 function overlay() {
   const dark = nativeTheme.shouldUseDarkColors;
-  return { height: Math.round(40 * zoom), color: glass ? '#00000000' : dark ? '#101010' : '#f7f7f7', symbolColor: dark ? '#ededed' : '#222222' };
+  return { height: Math.round(40 * zoom), color: glass ? '#00000000' : dark ? '#101012' : '#f1f1f3', symbolColor: dark ? '#ededed' : '#222222' };
 }
 const backdrop = () => glass ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#fcfcfc';
 function dress(window: BrowserWindow) {

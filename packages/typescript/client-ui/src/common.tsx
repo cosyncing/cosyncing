@@ -146,7 +146,7 @@ export function Splitter({ left, below, max: limit, value, set, sash }: {
   }
   return <div role="separator" aria-label={t(sash ? 'Resize panes' : left ? 'Session list width' : below ? 'Panel height' : 'Panel width')}
     aria-orientation={vertical ? 'horizontal' : 'vertical'} aria-valuemin={min} aria-valuemax={max}
-    aria-valuenow={value} tabIndex={0} className={sash ? 'sash' : below ? 'splitter below' : 'splitter'} style={sash?.style} onPointerDown={start}
+    aria-valuenow={value} tabIndex={0} className={sash ? sash.style.top === 0 ? 'sash top' : 'sash' : below ? 'splitter below' : 'splitter'} style={sash?.style} onPointerDown={start}
     onDoubleClick={() => { if (sash) set(sash.length / 2); }} onKeyDown={e => {
       if (sash && e.key === 'Enter') set(sash.length / 2);
       else if (e.key.startsWith('Arrow')) clamp(value + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 16 : -16) * direction);

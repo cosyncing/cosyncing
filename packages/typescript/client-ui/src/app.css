@@ -9,6 +9,7 @@
   color-scheme: light dark;
   --bg: light-dark(#fcfcfc,#0a0a0a);
   --nav: light-dark(#f7f7f7,#101010);
+  --frame: light-dark(#f1f1f3,#101012);
   --surface: light-dark(#fff,#141414);
   --hover: light-dark(#f0f0f0,#1a1a1a);
   --active: light-dark(#e6e6e6,#262626);
@@ -252,31 +253,29 @@ nav>.search {position:relative}
 .splitter.below {width:auto;height:1px;cursor:ns-resize}
 .splitter.below:after {inset:-3px 0}
 
-/* A window of glass. The sidebar and the row of tabs lie on it. Everything to
-   read stays on a solid sheet. Behind an inactive window Windows shows plain
-   grey, so the tint alone has to look right. */
+/* The sidebar and the row of tabs are one surface, without a line or a box
+   between them. Everything to read lies on a sheet of its own. */
+.workspace {background:var(--frame);transition:background-color .2s}
+.workspace>nav,.pane.top>.tabs {--hover:light-dark(#0000000d,#ffffff12);--active:light-dark(#00000017,#ffffff1f);--line:light-dark(#0000001a,#ffffff1f);
+  --faint:light-dark(#5f5f63,#a3a3a8);--muted:light-dark(#4a4a4e,#bdbdc2);background:none}
+.pane.top>.tabs>.strip>.tab.selected {background:light-dark(#ffffffc7,#ffffff1f)}
+.workspace>.splitter:not(:hover) {background:none}
+.panes:before {content:"";position:absolute;inset:40px 0 0;background:var(--bg);box-shadow:0 0 0 1px light-dark(#0000000f,#ffffff12)}
+@media (width >= 810px) {
+  .splitter+main .panes:before {border-top-left-radius:11px}
+  /* An expanded reader reaches up over the tabs, so nothing may cut it off. */
+  .splitter+main .pane.top:first-child>:not(.tabs,:has(.files.expanded)),
+  .splitter+main .pane.top:first-child .files.expanded {border-top-left-radius:11px;overflow:hidden}
+}
+/* Where the system can, that surface shows what is behind the window. Liquid
+   glass is clearer than frosted glass. Behind an inactive window Windows shows
+   plain grey, so there the tint alone makes the surface. */
 [data-see-through] {
   background:none;
-  & .workspace {background:light-dark(#f7f7f8cf,#0e0e10d6)}
-  & nav,& .pane.top>.tabs {--hover:light-dark(#0000000d,#ffffff12);--active:light-dark(#00000017,#ffffff1f);--line:light-dark(#0000001a,#ffffff1f);
-    --faint:light-dark(#56565a,#adadb2);--muted:light-dark(#434347,#c8c8cc);background:none}
-  & .pane.top .tab.selected {background:light-dark(#ffffffb8,#ffffff1f)}
-  & .splitter:not(:hover,.below) {background:none}
-  & .panes:before {content:"";position:absolute;inset:40px 0 0;background:var(--bg)}
-}
-[data-see-through][data-glass=liquid] {
-  & .workspace {background:light-dark(#f3f3f5b0,#0b0b0dcc)}
-  & nav {z-index:4;isolation:isolate;margin:8px 7px 8px 8px;width:calc(min(var(--sidebar),40vw) - 8px);border-radius:13px;background:light-dark(#ffffff70,#ffffff0a);
-    box-shadow:inset 0 0 0 1px light-dark(#ffffff9c,#ffffff1a),inset 0 1.5px 1px -.5px light-dark(#fff,#ffffff5c),inset 0 -1.5px 1px -.5px light-dark(#ffffffc4,#ffffff26),0 4px 18px light-dark(#00000014,#0005)}
-  & nav:before {content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;
-    background:linear-gradient(155deg,light-dark(#ffffff8c,#ffffff14),transparent 26%,transparent 78%,light-dark(#ffffff52,#ffffff0d))}
-}
-/* The sheet has a corner where the sidebar meets the tabs. */
-@media (width >= 810px) {
-  [data-see-through] .splitter+main .panes:before {border-top-left-radius:11px}
-  /* An expanded reader reaches up over the tabs, so nothing may cut it off. */
-  [data-see-through] .splitter+main .pane.top:first-child>:not(.tabs,:has(.files.expanded)) {border-top-left-radius:11px;overflow:hidden}
-  [data-see-through] .splitter+main .pane.top:first-child .files.expanded {border-top-left-radius:11px;overflow:hidden}
+  --frame:light-dark(#f7f7f8b8,#0e0e10d9);
+  &[data-glass=liquid] {--frame:light-dark(#f7f7f873,#0c0c0ec4)}
+  &[data-resting] {--frame:light-dark(#f7f7f8d9,#0c0c0ee6)}
+  & .workspace>nav,& .pane.top>.tabs {--faint:light-dark(#505054,#b2b2b7);--muted:light-dark(#3f3f43,#cdcdd1)}
 }
 
 /* Tabs and session header */
@@ -298,6 +297,8 @@ nav>.search {position:relative}
 .pane:not(.focus) .tab.selected {color:var(--muted)}
 .sash {position:absolute;touch-action:none;cursor:ew-resize}
 .sash:before {content:"";position:absolute;inset:0 2px;background:var(--line)}
+/* The tabs of panes beside each other share one row. */
+.sash.top[aria-orientation=vertical]:before {top:40px}
 .sash[aria-orientation=horizontal] {cursor:ns-resize}
 .sash[aria-orientation=horizontal]:before {inset:2px 0}
 .sash:hover:before,.sash:active:before {background:var(--working)}
@@ -1192,9 +1193,7 @@ input[type=search]::-webkit-search-cancel-button {filter:grayscale(1)}
 @media (width < 810px) {
   .scrim {position:absolute;inset:0;z-index:7;border-radius:0}
   .scrim,.scrim:hover:not(:disabled) {background:#0005}
-  nav {position:absolute;inset:0 auto 0 0;width:min(86vw,330px);box-shadow:var(--shadow);z-index:8}
-  :root[data-see-through][data-glass] nav {margin:0;width:min(86vw,330px);border-radius:0;background:var(--surface);box-shadow:var(--shadow);z-index:8}
-  :root[data-see-through][data-glass] nav:before {display:none}
+  .workspace>nav {position:absolute;inset:0 auto 0 0;width:min(86vw,330px);background:var(--surface);box-shadow:var(--shadow);z-index:8}
   .splitter {display:none}
   .page {padding-block:22px 44px}
 }
