@@ -22,6 +22,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   history earlier, and a slow page of collapsed steps can load the next
   page when there is still no room to scroll.
 
+### Fixed
+
+- In a synced Claude Code session, a message sent while Claude is working
+  now moves from **Queued** to the place where Claude read it, and is still
+  there after a reload. Repeating the same message no longer mixes up which
+  one is still waiting. This needs the updated server.
+
 ## 0.16.6 — 2026-12-29
 
 ### Changed
