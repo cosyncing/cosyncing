@@ -340,11 +340,19 @@ function reveal() {
   focusWindow(window);
 }
 const saveOptions = (options: { staying: boolean; zoom: number }) => writeFile(optionsFile, JSON.stringify(options), { mode: 0o600 });
+// A white tile on a light taskbar, a black one on a dark taskbar.
+const themeIcon = () => nativeImage.createFromPath(join(resources,
+  nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark.ico' : 'light.ico'));
+if (process.platform === 'win32') nativeTheme.on('updated', () => {
+  const icon = themeIcon();
+  tray?.setImage(icon);
+  for (const window of windows) if (!window.isDestroyed()) window.setIcon(icon);
+});
 function showTray() {
   if (process.platform !== 'win32' || !staying) { tray?.destroy(); tray = undefined; return; }
   if (tray) return;
   const [open, quit] = WORKSPACE_TRAY[app.getLocale().split('-')[0]!] ?? WORKSPACE_TRAY.en!;
-  tray = new Tray(nativeImage.createFromPath(join(resources, 'tray.ico')));
+  tray = new Tray(themeIcon());
   tray.setToolTip('cosyncing');
   tray.setContextMenu(Menu.buildFromTemplate([{ label: open, click: reveal }, { type: 'separator' },
     { label: quit, click: () => app.quit() }]));
@@ -883,7 +891,7 @@ ipcMain.handle('overlay', (event, value: boolean) => {
 function createWindow(placement = 'primary', bounds = positions.get(placement)) {
   const window = new BrowserWindow({
     title: 'cosyncing', ...fit(bounds),
-    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: overlay(nativeTheme.shouldUseDarkColors) } :
+    ...(process.platform === 'win32' ? { icon: themeIcon(), titleBarStyle: 'hidden', titleBarOverlay: overlay(nativeTheme.shouldUseDarkColors) } :
       process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),
     minWidth: 480, minHeight: 420, backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#fcfcfc', autoHideMenuBar: true,
     webPreferences: { additionalArguments: ['--workspace-id=' + placement], preload: join(resources, 'preload.cjs'), sandbox: true,

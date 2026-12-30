@@ -86,6 +86,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- On Windows, the desktop preview shows the cosyncing logo in the taskbar and
+  notification area, on white in light mode and on black in dark mode.
 - The desktop preview zooms the whole window with Ctrl or ⌘ and `+`, `-`, `0`
   or the mouse wheel, and remembers the zoom. One text size now covers messages
   and everything else.

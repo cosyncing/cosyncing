@@ -160,7 +160,10 @@ for (const [dir, entry] of [
 }, {once:true});</script>`);
 }
 await bundle('apps/desktop/src/main/main.ts', output, true);
-await copyFile(join(root, 'apps/client/windows/runner/resources/app_icon.ico'), join(output, 'tray.ico'));
+// The program file keeps the first icon. Windows shows one of the others in its taskbar.
+for (const [name, icon] of [['app_icon', 'app'], ['app_icon_light', 'light'], ['app_icon_dark', 'dark']]) {
+  await copyFile(join(root, 'apps/client/windows/runner/resources', name + '.ico'), join(output, icon + '.ico'));
+}
 await bundle('apps/desktop/src/preload/preload.ts', output, true);
 
 if (process.platform === 'win32') {
