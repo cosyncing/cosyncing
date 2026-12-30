@@ -1,9 +1,10 @@
-import { app, dialog, type BrowserWindow } from 'electron';
+import { app, dialog, safeStorage, type BrowserWindow } from 'electron';
 import { lstat, mkdtemp, rm } from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { secret } from './secret-service';
 import { output, powershell } from './system';
 
 const bundle = 'com.cosyncing.client';
@@ -89,13 +90,16 @@ export async function credentials(keys: Set<string>) {
       if (value) result.set(key, value);
     }
   } else {
+    // The sign-ins are saved in this app's own vault next. Opening it asks
+    // once to unlock the store that also holds the previous ones.
+    if (process.platform === 'linux') await safeStorage.isAsyncEncryptionAvailable();
     const raw = process.platform === 'win32' ? await powershell(`
       Add-Type -AssemblyName System.Security
       $bytes = [IO.File]::ReadAllBytes($env:COSY_INPUT)
       $plain = [Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, 'CurrentUser')
       [Console]::OpenStandardOutput().Write($plain, 0, $plain.Length)
     `, join(app.getPath('appData'), 'cosyncing/Cosyncing/flutter_secure_storage.dat')) :
-      await output('/usr/bin/secret-tool', ['lookup', 'account', bundle + '.secureStorage']);
+      await secret({ account: bundle + '.secureStorage' });
     const values = JSON.parse(raw);
     for (const key of keys) if (typeof values[key] === 'string') result.set(key, values[key]);
   }
