@@ -1087,18 +1087,19 @@ void main() {
           );
           expect(fakeTranscriptRepository.upserts.last.olderCursor, 'page-2');
 
-          fakeConnection.emitEvent(
-            MessageWireEvent(
-              seq: 9,
-              message: AgentMessage.fromJson(const {
-                'type': 'model-output',
-                'key': 'live-tail',
-                'text': 'Live tail',
-              }),
-            ),
-          );
           // Live rows wait for their batch; the end of the session saves it.
-          fakeConnection.emitEvent(const EndedWireEvent());
+          fakeConnection
+            ..emitEvent(
+              MessageWireEvent(
+                seq: 9,
+                message: AgentMessage.fromJson(const {
+                  'type': 'model-output',
+                  'key': 'live-tail',
+                  'text': 'Live tail',
+                }),
+              ),
+            )
+            ..emitEvent(const EndedWireEvent());
           await drainSessionDetailMicrotasks();
           expect(
             fakeTranscriptRepository.upserts.last.messages.map(

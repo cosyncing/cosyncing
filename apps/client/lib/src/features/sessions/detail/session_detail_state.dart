@@ -1684,13 +1684,13 @@ final Expando<_SessionDetailProjection> _sessionDetailProjectionCache =
 /// while allowing the old state/list to be garbage-collected normally.
 final class _SessionDetailProjection {
   _SessionDetailProjection({
-    required List<WireEvent> events,
+    required this._events,
     required this.commands,
     required this.models,
     required this.agents,
     required this.modes,
     required this.latestDraft,
-  }) : _events = events;
+  });
 
   factory _SessionDetailProjection.fromEvents(List<WireEvent> events) {
     var latestCommands = const <SlashCommand>[];
