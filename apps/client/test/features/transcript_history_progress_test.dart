@@ -186,7 +186,7 @@ void main() {
       'backwards, and following the tail converges back to 1', (f) async {
     final (app, broker) = await openPaging(f);
     final position = app.position;
-    position.jumpTo(position.maxScrollExtent / 2);
+    position.jumpTo((position.minScrollExtent + position.maxScrollExtent) / 2);
     await app.settle();
     final before = displayedProgress(f.tester);
     expect(before, isNotNull);

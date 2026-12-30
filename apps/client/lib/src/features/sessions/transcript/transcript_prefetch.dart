@@ -24,10 +24,10 @@
 ///
 /// - One page is in flight at a time, and the same boundary is never asked for
 ///   twice while it is.
-/// - Once the reader's movement settles, nothing more is asked for: a page
-///   already on its way lands, and the next one waits for the reader to move
-///   again. Without the reader's hand behind it — a fling that has left the
-///   finger, or pages landing while the reader holds still — at most
+/// - Once the reader's movement settles, the next page waits for movement
+///   unless the page just received left the reader right at the same edge
+///   (for example, more calls folded into one line). During a fling or while
+///   the reader holds still, at most
 ///   [TranscriptPrefetchPolicy.flingPages] new pages are asked for before the
 ///   reader moves the transcript again, whatever the speed.
 /// - After a page in one direction, a page in the other waits until the
@@ -164,6 +164,7 @@ final class _InFlight {
 
   final String key;
   final TranscriptPrefetchDirection direction;
+  bool allowContinuation = true;
 
   /// When the request was first seen on its way, or null until then.
   Duration? sentAt;
@@ -205,6 +206,7 @@ final class TranscriptPrefetchController {
   double? _extreme;
 
   _InFlight? _inFlight;
+  String? _landedKey;
   final Map<String, _Failure> _failures = {};
 
   /// The running average page latency.
@@ -235,6 +237,7 @@ final class TranscriptPrefetchController {
     if (generation == _generation) return;
     _generation = generation;
     _inFlight = null;
+    _landedKey = null;
     _failures.clear();
     _active = false;
     _moving = null;
@@ -272,6 +275,7 @@ final class TranscriptPrefetchController {
     _moving = direction;
     _underHand = physical;
     if (physical) {
+      _inFlight?.allowContinuation = true;
       _physicalSinceRequest = true;
       _flingRequests = 0;
     }
@@ -281,8 +285,13 @@ final class TranscriptPrefetchController {
   /// transcript since the last one and still does.
   bool get _earned => _physicalSinceRequest && _underHand;
 
-  /// Records that the reader's scrolling settled.
-  void settle() => _active = false;
+  /// Explicit cancellation also stops a late success from continuing at
+  /// the edge. A failed page can still retry if the reader returns to it.
+  void settle({bool cancelContinuation = false}) {
+    _active = false;
+    _landedKey = null;
+    if (cancelContinuation) _inFlight?.allowContinuation = false;
+  }
 
   /// Records the scroll offset, with every correction that moved nothing on
   /// screen taken out; larger is newer. Every change counts, the reader's own
@@ -316,6 +325,8 @@ final class TranscriptPrefetchController {
     bool atEnd = false,
   }) {
     if (_inFlight != null) return TranscriptPrefetchDecision.busy;
+    final landed = _landedKey;
+    _landedKey = null;
     final failure = _failures[key];
     final retrying = failure != null;
     if (failure != null) {
@@ -329,7 +340,16 @@ final class TranscriptPrefetchController {
     // A retry is not speculation: the reader was at this boundary when it
     // failed, and is still within the shortest distance of it.
     final demanded = distance <= policy.minimumViewports * viewport;
-    if (!_active && !(retrying && demanded)) {
+    // Give a page that took longer than the settle delay the same bounded
+    // continuation as a fast page if it left no room to scroll. Only the
+    // first evaluation after it lands can continue, at a new boundary.
+    final stillAtEdge =
+        landed != null &&
+        landed != key &&
+        _lastRequestDirection == direction &&
+        atEnd &&
+        distance <= 0.5;
+    if (!_active && !(retrying && demanded) && !stillAtEdge) {
       return TranscriptPrefetchDecision.settled;
     }
     if (!atEnd && _reversing(direction, viewport)) {
@@ -358,6 +378,7 @@ final class TranscriptPrefetchController {
     required String key,
     required TranscriptPrefetchDirection direction,
   }) {
+    _landedKey = null;
     _inFlight = _InFlight(key: key, direction: direction);
     // Asking again for a page that failed is no further than the fling
     // already reached.
@@ -382,6 +403,7 @@ final class TranscriptPrefetchController {
     if (inFlight == null) return;
     _inFlight = null;
     if (!applied) return;
+    _landedKey = inFlight.allowContinuation ? inFlight.key : null;
     _failures.remove(inFlight.key);
     final sentAt = inFlight.sentAt;
     if (sentAt == null) return;

@@ -101,6 +101,7 @@ final class BrokerRouteTransport {
   var _mutations = 0;
   Completer<void>? _idle;
   Dio? _probeClient;
+  Dio? _sessionClient;
   Completer<void>? _dispatchPaused;
 
   /// Holds new mutations while the coordinator drains receipts and commits.
@@ -241,6 +242,11 @@ final class BrokerRouteTransport {
   /// Sequential readiness rounds reuse this generation's authenticated pool.
   Dio probeClient() => _probeClient ??= dio();
 
+  /// Pool for session health checks and one-use socket authorizations.
+  /// Headers and tickets stay request-local. Canceling a readiness probe
+  /// or disposing one session must leave sibling sessions' requests alive.
+  Dio sessionClient() => _sessionClient ??= dio();
+
   /// A canceled attempt must close its real pending sockets. Successful rounds
   /// leave their pool available for the next bounded latency sample.
   void abandonProbeClient(Dio client) {
@@ -337,6 +343,7 @@ final class BrokerRouteTransport {
     _clients.clear();
     _sockets.clear();
     _probeClient = null;
+    _sessionClient = null;
   }
 }
 

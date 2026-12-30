@@ -231,7 +231,8 @@ void main() {
       buildSessionDetailTestPage(events: const [], connection: connection),
     );
     await tester.pumpAndSettle();
-    _scrollController(tester).jumpTo(0);
+    final controller = _scrollController(tester);
+    controller.jumpTo(controller.position.minScrollExtent);
     await tester.pumpAndSettle();
 
     const start = 'PV2 lifecycle row 11';

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:broker_client/broker_client.dart';
@@ -518,6 +519,13 @@ final class _TunnelSocket extends StreamView<Uint8List> implements Socket {
   int get remotePort => socket.remotePort;
 }
 
+// Only send the text to the worker. Capturing the socket would also capture
+// the route and its native client, which cannot cross an isolate boundary.
+FutureOr<Object?> _decodeRouteFrame(String text) {
+  if (text.length < 128 * 1024) return jsonDecode(text);
+  return Isolate.run<Object?>(() => jsonDecode(text));
+}
+
 final class _RouteWebSocket
     implements WebSocketAdapter, WebSocketCloseDetails, WebSocketLivenessCheck {
   _RouteWebSocket(
@@ -564,20 +572,23 @@ final class _RouteWebSocket
       }
       _socket = socket;
       _alive();
-      _subscription = socket.listen(
-        (Object? value) {
-          _alive();
-          try {
-            if (!_closed) _messages.add(jsonDecode(value! as String));
-          } on Object catch (error, stack) {
-            if (!_closed) _messages.addError(error, stack);
-          }
-        },
-        onError: (Object error, StackTrace stack) {
-          if (!_closed) _messages.addError(error, stack);
-        },
-        onDone: () => unawaited(close()),
-      );
+      // asyncMap pauses the socket for a large page. Live messages and the
+      // end of the stream cannot overtake it. Small frames stay synchronous.
+      _subscription = socket
+          .asyncMap<Object?>((Object? value) {
+            if (_closed) return null;
+            _alive();
+            return _decodeRouteFrame(value! as String);
+          })
+          .listen(
+            (Object? value) {
+              if (!_closed) _messages.add(value);
+            },
+            onError: (Object error, StackTrace stack) {
+              if (!_closed) _messages.addError(error, stack);
+            },
+            onDone: () => unawaited(close()),
+          );
     } on Object {
       _client!.close(force: true);
       rethrow;

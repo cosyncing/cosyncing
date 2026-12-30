@@ -15,7 +15,9 @@ import 'dart:math' as math;
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/features/sessions/sessions.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/feature/app_driver.dart';
@@ -57,6 +59,96 @@ void main() {
         reason: 'a fast reader covers more while the page is on its way',
       );
     });
+
+    for (final grouped in [false, true]) {
+      featureTest('wheel ticks prefetch before the last viewport '
+          '(shared timestamp $grouped)', (f) async {
+        final (app, broker) = await openPaging(
+          f,
+          total: 3000,
+          row: shortPagingRow,
+          latency: const Duration(milliseconds: 250),
+        );
+        final viewport = app.position.viewportDimension;
+        await app.placeBelowStart(2.8);
+        for (var tick = 1; tick <= 6; tick++) {
+          await app.wheel(
+            -viewport / 10,
+            timeStamp: Duration(milliseconds: grouped ? 16 : tick * 16),
+          );
+          await f.tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(app.distanceToStart, greaterThan(1.5 * viewport));
+        expect(broker.older, hasLength(1));
+        await app.frames();
+        expect(broker.older, hasLength(1));
+      });
+    }
+
+    featureTest(
+      'mouse ticks travel farther without magnifying fine scrolling',
+      (f) async {
+        final (app, broker) = await openPaging(
+          f,
+          total: 3000,
+          row: shortPagingRow,
+        );
+        final position = app.position;
+        final start = position.pixels;
+        await app.wheel(-40);
+        expect(start - position.pixels, closeTo(64, 0.5));
+        final moved = position.pixels;
+        await app.wheel(-4);
+        expect(moved - position.pixels, closeTo(4, 0.5));
+        await app.wheel(4);
+        await app.wheel(-40, kind: PointerDeviceKind.trackpad);
+        expect(moved - position.pixels, closeTo(40, 0.5));
+        await app.wheel(40, kind: PointerDeviceKind.trackpad);
+        await app.wheel(40);
+        expect(position.pixels, closeTo(start, 0.5));
+        expect(broker.requests, isEmpty);
+      },
+    );
+
+    for (final end in [false, true]) {
+      featureTest('a delayed folded page continues only while the reader '
+          'still wants older rows (End $end)', (f) async {
+        final (app, broker) = await openPaging(
+          f,
+          total: 500,
+          latency: const Duration(milliseconds: 400),
+          row: (index) {
+            if (index < 300) return shortPagingRow(index);
+            final id = 'command-${index ~/ 2}';
+            return index.isEven ? toolCallRow(id) : toolResultRow(id);
+          },
+        );
+        expect(broker.older, isEmpty);
+        await app.wheel(-40);
+        expect(broker.older, hasLength(1));
+        if (end) {
+          f.tester
+              .widget<SelectionArea>(
+                find.byKey(const Key('session-history-shortcut-focus')),
+              )
+              .focusNode!
+              .requestFocus();
+          await f.tester.pump();
+          await app.pageKey(LogicalKeyboardKey.end);
+        }
+        await app.pumpFor(const Duration(seconds: 2));
+        if (end) {
+          expect(broker.older.map((request) => request.cursor), ['b400']);
+          await app.wheel(-40);
+          await app.pumpFor(const Duration(seconds: 1));
+        }
+        expect(broker.older.map((request) => request.cursor), ['b400', 'b300']);
+        expect(
+          app.position.maxScrollExtent,
+          greaterThan(app.position.minScrollExtent),
+        );
+      });
+    }
 
     featureTest('a page is asked for once while it is on its way, and the '
         'wait the reader sat through is what is learned', (f) async {

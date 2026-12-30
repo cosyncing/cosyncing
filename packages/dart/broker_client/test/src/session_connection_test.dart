@@ -174,14 +174,18 @@ void main() {
       );
 
       test(
-        'exchanges header credential for a one-use WebSocket ticket',
+        'sessions share a client health probe but get distinct one-use tickets',
         () async {
           final dio = Dio();
+          addTearDown(() => dio.close(force: true));
+          var probes = 0;
+          var tickets = 0;
           RequestOptions? ticketRequest;
           dio.interceptors.add(
             InterceptorsWrapper(
               onRequest: (options, handler) {
                 if (options.path.endsWith('/api/health')) {
+                  probes++;
                   handler.resolve(
                     Response<Map<String, dynamic>>(
                       requestOptions: options,
@@ -195,13 +199,14 @@ void main() {
                   return;
                 }
                 ticketRequest = options;
+                tickets++;
                 handler.resolve(
                   Response<Map<String, dynamic>>(
                     requestOptions: options,
                     statusCode: 201,
                     data: {
                       'ok': true,
-                      'wsAuthTicket': 'short-lived-ticket',
+                      'wsAuthTicket': 'short-lived-ticket-$tickets',
                       'expiresAt': '2026-08-22T00:00:30.000Z',
                     },
                   ),
@@ -209,23 +214,36 @@ void main() {
               },
             ),
           );
-          String? ticketedUrl;
-          final ticketed = SessionConnection(
-            resolver: EndpointResolver(
-              baseUrl: 'https://broker.example.com',
-              token: 'long-lived-secret',
-            ),
-            tool: 'codex',
-            sessionId: 'session-ticket',
-            dio: dio,
-            adapterFactory: (url) {
-              ticketedUrl = url;
-              return FakeWebSocketAdapter();
-            },
-          );
-          addTearDown(ticketed.dispose);
+          final urls = <String>[];
+          Future<void> open(EndpointResolver resolver, String id) async {
+            final ticketed = SessionConnection(
+              resolver: resolver,
+              tool: 'codex',
+              sessionId: id,
+              dio: dio,
+              adapterFactory: (url) {
+                urls.add(url);
+                return FakeWebSocketAdapter();
+              },
+            );
+            addTearDown(ticketed.dispose);
+            await ticketed.connect();
+            expect(ticketed.state, SessionConnectionState.connected);
+          }
 
-          await ticketed.connect();
+          EndpointResolver client() => EndpointResolver(
+            baseUrl: 'https://broker.example.com',
+            token: 'long-lived-secret',
+          );
+          final resolver = client();
+          await Future.wait([
+            open(resolver, 'first'),
+            open(resolver, 'second'),
+          ]);
+          await open(resolver, 'third');
+          expect(probes, 1);
+          await open(client(), 'another-profile');
+          expect(probes, 2);
 
           expect(
             ticketRequest?.uri.toString(),
@@ -235,11 +253,15 @@ void main() {
             ticketRequest?.headers['x-cosyncing-token'],
             'long-lived-secret',
           );
-          final parsed = Uri.parse(ticketedUrl!);
-          expect(parsed.queryParameters, {
-            'wsAuthTicket': 'short-lived-ticket',
-          });
-          expect(ticketedUrl, isNot(contains('long-lived-secret')));
+          expect(tickets, 4);
+          expect(
+            urls.map((url) => Uri.parse(url).queryParameters),
+            unorderedEquals([
+              for (var index = 1; index <= 4; index++)
+                {'wsAuthTicket': 'short-lived-ticket-$index'},
+            ]),
+          );
+          expect(urls, everyElement(isNot(contains('long-lived-secret'))));
         },
       );
 
