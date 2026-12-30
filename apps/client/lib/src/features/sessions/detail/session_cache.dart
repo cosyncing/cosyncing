@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -34,6 +35,7 @@ final class SessionCacheWriteFence {
   Future<void> _tail = Future<void>.value();
   Future<void>? _lastClear;
   final Set<SessionCacheWriteAdmission> _activeAdmissions = {};
+  final Set<String> _deletingProfiles = {};
   int _generation = 0;
 
   /// Changes whenever a cache write or clear enters the serialized boundary.
@@ -58,6 +60,12 @@ final class SessionCacheWriteFence {
       tool: tool,
       sessionId: sessionId,
     );
+    if (_deletingProfiles.isNotEmpty &&
+        _deletingProfiles.any(
+          (id) => RosterSource.storageKeyBelongsToProfile(brokerSourceKey, id),
+        )) {
+      admission._valid = false;
+    }
     _activeAdmissions.add(admission);
     return admission;
   }
@@ -85,6 +93,31 @@ final class SessionCacheWriteFence {
   void release(SessionCacheWriteAdmission? admission) {
     if (admission == null) return;
     _activeAdmissions.remove(admission);
+  }
+
+  /// Stops pending transcript reads and saves for the duration of a profile
+  /// deletion. The profile mutation gate serializes deletes of the same id.
+  Future<void> deleteProfile({
+    required String profileId,
+    required Future<void> Function() operation,
+  }) async {
+    _generation++;
+    _deletingProfiles.add(profileId);
+    try {
+      for (final admission in _activeAdmissions) {
+        final key = admission._brokerSourceKey;
+        if (key != null &&
+            RosterSource.storageKeyBelongsToProfile(key, profileId)) {
+          admission._valid = false;
+        }
+      }
+      // Wait outside the Drift transaction. A pending encode can still need
+      // its own transaction before it releases the queue.
+      await _tail;
+      await operation();
+    } finally {
+      _deletingProfiles.remove(profileId);
+    }
   }
 
   /// Runs one transcript or roster persistence operation in admission order.

@@ -1857,10 +1857,17 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     if (_movingToward != direction) _movementSamples.clear();
     _movingToward = direction;
     if (time != null && delta != 0) {
-      if (_movementSamples.isNotEmpty && time <= _movementSamples.last.time) {
+      if (_movementSamples.isNotEmpty && time < _movementSamples.last.time) {
         _movementSamples.clear();
       }
-      _movementSamples.addLast((time: time, delta: delta));
+      // Some platforms timestamp several wheel ticks together. Keep the
+      // distance of all of them without growing a queue of identical times.
+      final sameTick =
+          _movementSamples.isNotEmpty && time == _movementSamples.last.time;
+      final distance = sameTick
+          ? _movementSamples.removeLast().delta + delta
+          : delta;
+      _movementSamples.addLast((time: time, delta: distance));
       while (_movementSamples.length > 1 &&
           time - _movementSamples.first.time > _velocityWindow) {
         _movementSamples.removeFirst();
@@ -1883,7 +1890,6 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   void _cancelPrefetchMovement() {
     _movingToward = null;
     _userDrivenScroll = false;
-    _roomAwaited = null;
     _prefetchSettleTimer?.cancel();
     _prefetchRetryTimer?.cancel();
     _movementSamples.clear();
@@ -2666,7 +2672,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
 
   void _jumpToLatest() {
     _cancelPrefetchMovement();
-    _forgetMissingViewportTarget();
+    // End wins even if a target was found and is still settling offstage.
+    _finishSemanticViewportRestore();
     _cancelPromptNavigation(restoreFollow: false);
     _readingLatched = false;
     final position = _positionOrNull();

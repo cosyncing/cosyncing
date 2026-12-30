@@ -228,12 +228,12 @@ extension TranscriptReader on AppDriver {
   /// One wheel click of [dy] over the list.
   Future<void> wheel(
     double dy, {
-    Duration timeStamp = Duration.zero,
+    Duration? timeStamp,
     PointerDeviceKind kind = PointerDeviceKind.mouse,
   }) async {
     await tester.sendEventToBinding(
       PointerScrollEvent(
-        timeStamp: timeStamp,
+        timeStamp: timeStamp ?? tester.binding.currentSystemFrameTimeStamp,
         kind: kind,
         position: tester.getCenter(transcriptList),
         scrollDelta: Offset(0, dy),

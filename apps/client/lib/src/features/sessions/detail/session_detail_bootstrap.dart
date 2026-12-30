@@ -77,6 +77,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
 
     if (source == null) {
       await _resetConnectionForProfileSwitch();
+      if (!_isCurrentBootstrapAttempt(attempt)) return;
       state = state.copyWith(
         connectionStatus: SessionDetailConnectionStatus.disconnected,
         bootstrapState: const SessionDetailBootstrapState().failure(
@@ -98,6 +99,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
         (transcriptScope != null && transcriptScope != source.storageKey);
     if (brokerChanged) {
       await _resetConnectionForProfileSwitch();
+      if (!_isCurrentBootstrapAttempt(attempt)) return;
       _transcriptScopeKey = null;
       // DR1: drafts are profile-scoped; the previous profile's cached row and
       // any pending conflict/surface must never bleed into the new profile.
@@ -137,6 +139,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
 
     if (client == null) {
       await _resetConnectionForProfileSwitch();
+      if (!_isCurrentBootstrapAttempt(attempt)) return;
       state = state.copyWith(
         connectionStatus: SessionDetailConnectionStatus.disconnected,
         bootstrapState: const SessionDetailBootstrapState().failure(
@@ -521,7 +524,8 @@ extension _SessionDetailBootstrap on SessionDetailController {
     Future<SessionTranscriptSnapshot?>? cached,
     SessionCacheWriteAdmission readAdmission,
   ) async {
-    if (!_isCurrentBootstrapAttempt(attempt) || state.events.isNotEmpty) {
+    if (!_isCurrentBootstrapAttempt(attempt)) return false;
+    if (state.events.isNotEmpty) {
       return state.bootstrapState.hasCachedMessages ||
           state.messageEvents.isNotEmpty;
     }

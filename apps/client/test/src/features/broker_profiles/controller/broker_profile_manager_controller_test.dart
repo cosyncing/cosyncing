@@ -23,6 +23,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../../../support/session_detail_controller_test_harness.dart'
+    show
+        FakeControllerBrokerClient,
+        FakeSessionDetailConnection,
+        StubSessionListController,
+        keepSessionDetailAlive;
 import '../../../../support/session_detail_page_test_harness.dart'
     show defaultScriptedHello;
 
@@ -331,6 +337,71 @@ void main() {
         expect(activeStore.activeProfileId, replacement.id);
       },
     );
+
+    testWidgets('a pending streaming save cannot outlive its deleted server', (
+      tester,
+    ) async {
+      final profile = remoteProfile(withCredentialKey: false);
+      await repository.save(profile);
+      const key = SessionDetailKey(tool: 'claude', sessionId: 'session-1');
+      final database = container.read(appDatabaseProvider);
+      final connection = FakeSessionDetailConnection();
+      final scoped = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(database),
+          credentialStoreProvider.overrideWithValue(credentialStore),
+          brokerProfileRepositoryProvider.overrideWithValue(repository),
+          activeBrokerProfileStoreProvider.overrideWithValue(activeStore),
+          brokerClientProvider.overrideWith(
+            (ref) async => FakeControllerBrokerClient(),
+          ),
+          sessionListControllerProvider.overrideWith(
+            StubSessionListController.new,
+          ),
+          sessionDetailConnectionFactoryProvider.overrideWithValue(
+            ({required resolver, required sessionId, required tool}) =>
+                connection,
+          ),
+        ],
+      );
+      try {
+        scoped.read(activeBrokerProfileProvider.notifier).state = profile;
+        activeStore.activeProfileId = profile.id;
+        keepSessionDetailAlive(scoped, key);
+        final controller = scoped.read(
+          sessionDetailControllerProvider(key).notifier,
+        );
+        await controller.attach();
+        connection.emitEvent(
+          MessageWireEvent(
+            seq: 1,
+            message: AgentMessage.fromJson(const {
+              'type': 'model-output',
+              'key': 'answer',
+              'delta': 'pending',
+            }),
+          ),
+        );
+        await tester.pump();
+        expect(
+          scoped.read(sessionDetailControllerProvider(key)).messageEvents,
+          hasLength(1),
+        );
+        await scoped
+            .read(brokerProfileManagerControllerProvider)
+            .deleteProfile(profile.id);
+        await controller.suspendTransport();
+        await tester.pump(const Duration(seconds: 1));
+        final rows = await scoped
+            .read(sessionCacheWriteFenceProvider)
+            .inspect(
+              () => database.select(database.sessionTranscriptRows).get(),
+            );
+        expect(rows, isEmpty);
+      } finally {
+        scoped.dispose();
+      }
+    });
 
     test(
       'a row written while the deletion runs does not survive it',

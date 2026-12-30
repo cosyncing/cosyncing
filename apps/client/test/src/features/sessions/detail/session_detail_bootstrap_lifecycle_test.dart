@@ -287,7 +287,7 @@ void main() {
 
   for (final clear in ['none', 'other', 'same', 'all']) {
     test(
-      'publishes a prefetched tail only if still valid after client resolution (clear $clear)',
+      'publishes a valid prefetched tail after client lookup (clear $clear)',
       () async {
         final connection = FakeSessionDetailConnection();
         final clientResolution = Completer<BrokerClient?>();

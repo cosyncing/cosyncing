@@ -646,7 +646,9 @@ class SessionDetailController
         }
         if (_disposed || !identical(_attachInFlight, operation)) return;
       }
-      await _resetConnectionForProfileSwitch();
+      // Replacing a transport leaves the broker identity attached to its
+      // in-flight mutations and rename results until the next source wins.
+      await _resetConnectionForProfileSwitch(keepSource: true);
       if (_disposed ||
           !identical(_attachInFlight, operation) ||
           RosterSource.of(ref.read(activeBrokerProfileProvider)) != source) {
@@ -1130,9 +1132,11 @@ class SessionDetailController
     }
   }
 
-  Future<void> _resetConnectionForProfileSwitch() async {
+  Future<void> _resetConnectionForProfileSwitch({
+    bool keepSource = false,
+  }) async {
     _flushTranscriptPersistence(retiring: true);
-    _connectionSource = null;
+    if (!keepSource) _connectionSource = null;
     // Fields are taken and cleared BEFORE any await for the same reason as in
     // `_listen`: a superseding attach may interleave with a superseded body,
     // and this teardown must only ever touch what it captured.
@@ -1677,8 +1681,15 @@ class SessionDetailController
     if (event is! HistoryWireEvent && event is! MessageWireEvent) {
       return;
     }
-    final brokerProfileId = _brokerScopeKey;
-    if (brokerProfileId == null) return;
+    final source = _connectionSource;
+    final active = ref.read(activeBrokerProfileProvider);
+    if (source == null ||
+        active == null ||
+        active.id != source.profileId ||
+        active.incarnationId != source.incarnationId) {
+      return;
+    }
+    final brokerProfileId = source.storageKey;
 
     // Coalesce persistence: a later snapshot fully supersedes earlier ones for
     // the same session, so keep only the latest pending snapshot rather than a
@@ -1736,9 +1747,10 @@ class SessionDetailController
     }
 
     if (event is MessageWireEvent &&
-        event.message.type == AgentMessageType.modelOutput &&
-        event.message.modelOutputDelta != null &&
-        !event.message.modelOutputFinal) {
+        (event.message.type == AgentMessageType.modelOutput ||
+            event.message.type == AgentMessageType.thinking) &&
+        event.message.raw['delta'] is String &&
+        event.message.raw['final'] != true) {
       // One fixed deadline per batch. A continuous stream must still reach
       // disk, and a delta must never delay an already due write or receipt.
       if (previous == null) {

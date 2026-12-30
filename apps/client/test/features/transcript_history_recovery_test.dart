@@ -4,6 +4,8 @@
 // copy saved on the device) the reader sees the same turns in the same order,
 // each row once. A card still waiting for an answer is still waiting after a
 // reconnect only if the broker says so.
+import 'package:cosyncing_client/src/features/sessions/sessions.dart'
+    show SessionDetailKey, sessionTranscriptRepositoryProvider;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -655,17 +657,33 @@ void main() {
       // The larger tail can be encoded in a real isolate. Advancing fake
       // time alone cannot guarantee that even the initial row was written.
       final database = f.storage.database;
+      final repository = app.container.read(
+        sessionTranscriptRepositoryProvider,
+      );
       var saved = false;
       final writes = database
           .select(database.sessionTranscriptRows)
           .watch()
-          .listen((rows) {
+          .asyncMap((rows) async {
             final byId = {for (final row in rows) row.sessionId: row};
-            saved =
-                byId['quiet']?.cursor == 'r100' &&
-                (byId['short']?.messagesJson.contains('"Live 9"') ?? false) &&
-                (byId['long']?.messagesJson.contains('"Live 999"') ?? false);
-          });
+            if (byId['quiet']?.cursor != 'r100') return false;
+            for (final (id, text) in [
+              ('short', 'Live 9'),
+              ('long', 'Live 999'),
+            ]) {
+              final row = byId[id];
+              if (row == null) return false;
+              final savedTail = await repository.load(
+                brokerProfileId: row.brokerProfileId,
+                sessionKey: SessionDetailKey(tool: row.tool, sessionId: id),
+              );
+              if (savedTail?.messages.lastOrNull?.raw['text'] != text) {
+                return false;
+              }
+            }
+            return true;
+          })
+          .listen((ready) => saved = ready);
       try {
         await app.pumpNativeIoUntil(
           () => saved,

@@ -60,28 +60,30 @@ void main() {
       );
     });
 
-    featureTest('successive wheel ticks ask for history before the reader '
-        'reaches the last viewport', (f) async {
-      final (app, broker) = await openPaging(
-        f,
-        total: 3000,
-        row: shortPagingRow,
-        latency: const Duration(milliseconds: 250),
-      );
-      final viewport = app.position.viewportDimension;
-      await app.placeBelowStart(2.8);
-      for (var tick = 1; tick <= 6; tick++) {
-        await app.wheel(
-          -viewport / 10,
-          timeStamp: Duration(milliseconds: tick * 16),
+    for (final grouped in [false, true]) {
+      featureTest('wheel ticks prefetch before the last viewport '
+          '(shared timestamp $grouped)', (f) async {
+        final (app, broker) = await openPaging(
+          f,
+          total: 3000,
+          row: shortPagingRow,
+          latency: const Duration(milliseconds: 250),
         );
-        await f.tester.pump(const Duration(milliseconds: 16));
-      }
-      expect(app.distanceToStart, greaterThan(1.5 * viewport));
-      expect(broker.older, hasLength(1));
-      await app.frames();
-      expect(broker.older, hasLength(1));
-    });
+        final viewport = app.position.viewportDimension;
+        await app.placeBelowStart(2.8);
+        for (var tick = 1; tick <= 6; tick++) {
+          await app.wheel(
+            -viewport / 10,
+            timeStamp: Duration(milliseconds: grouped ? 16 : tick * 16),
+          );
+          await f.tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(app.distanceToStart, greaterThan(1.5 * viewport));
+        expect(broker.older, hasLength(1));
+        await app.frames();
+        expect(broker.older, hasLength(1));
+      });
+    }
 
     featureTest(
       'mouse ticks travel farther without magnifying fine scrolling',
