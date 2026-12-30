@@ -1434,7 +1434,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       // With Ctrl or Cmd any path in the text is a link.
       const source = page.locator('.panel .source');
       const line = () => source.locator('mark').evaluate(node => node.parentElement!.dataset.line);
-      await output.getByText(/src\/index\.ts:42:rebuildIndex/).click({ modifiers: ['ControlOrMeta'], position: { x: 24, y: 14 } });
+      await output.getByText(/src\/index\.ts:42:rebuildIndex/).click({ modifiers: ['ControlOrMeta'], position: { x: 24, y: 5 } });
       await source.locator('mark').waitFor();
       expect(await line()).toBe('42');
       await button('Close panel').click();
