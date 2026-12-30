@@ -16,19 +16,21 @@ export function serverName(account: Account, names: Names) {
 }
 export function useNames(accounts: Account[]) {
   const [names, set] = useState<Names>(() => load('names', {}));
+  // Imports in this window don't fire a storage event here.
+  useEffect(() => { set(load('names', {})); }, [accounts]);
   useEffect(() => {
     const changed = (event: StorageEvent) => { if (event.key === 'cosy:names') set(load('names', {})); };
     window.addEventListener('storage', changed);
     return () => window.removeEventListener('storage', changed);
   }, []);
   function put(key: string, name: string) {
-    set(current => {
-      if ((current[key] ?? '') === name) return current;
-      const known = new Set(accounts.flatMap(a => [a.id, 'machine:' + a.id]).concat(key));
-      const next = Object.fromEntries(Object.entries({ ...current, [key]: name }).filter(([id, value]) => value && known.has(id)));
-      save('names', next);
-      return next;
-    });
+    // A health response can arrive after an import added more names.
+    const next = load<Names>('names', {});
+    if ((next[key] ?? '') === name) return;
+    if (name) next[key] = name;
+    else delete next[key];
+    save('names', next);
+    set(next);
   }
   return { names, rename: (id: string, name: string) => put(id, name), learn: (id: string, machine: string) => put('machine:' + id, machine) };
 }

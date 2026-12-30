@@ -276,6 +276,8 @@ const extra: Record<string, [string, string, string, string]> = {
   "{count} proxies": ["{count} 个代理服务器", "{count} 件のプロキシ", "프록시 {count}개", "{count} proxies"],
   "1 server added": ["已添加 1 台服务器", "1 台のサーバーを追加しました", "서버 1개를 추가함", "1 servidor añadido"],
   "{count} servers added": ["已添加 {count} 台服务器", "{count} 台のサーバーを追加しました", "서버 {count}개를 추가함", "{count} servidores añadidos"],
+  "1 server added from the previous app": ["已从旧版应用添加 1 台服务器", "以前のアプリからサーバーを 1 台追加しました", "이전 앱에서 서버 1개를 추가했습니다", "Se ha añadido 1 servidor de la aplicación anterior"],
+  "{count} servers added from the previous app": ["已从旧版应用添加 {count} 台服务器", "以前のアプリからサーバーを {count} 台追加しました", "이전 앱에서 서버 {count}개를 추가했습니다", "Se han añadido {count} servidores de la aplicación anterior"],
   "1 setting brought over": ["已迁移 1 项设置", "1 件の設定を引き継ぎました", "설정 1개를 가져옴", "1 ajuste traído"],
   "{count} settings brought over": ["已迁移 {count} 项设置", "{count} 件の設定を引き継ぎました", "설정 {count}개를 가져옴", "{count} ajustes traídos"],
   "1 draft brought over": ["已迁移 1 份草稿", "1 件の下書きを引き継ぎました", "초안 1개를 가져옴", "1 borrador traído"],

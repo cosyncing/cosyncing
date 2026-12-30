@@ -25,6 +25,10 @@ const temporary = new Map<string, unknown>();
 export function forgetSettings(id: string) {
   for (const key of temporary.keys()) if (key.startsWith(id + ':')) temporary.delete(key);
   for (const key of Object.keys(localStorage)) if (key.startsWith('cosy:' + id + ':')) localStorage.removeItem(key);
+  const names = load<Record<string, string>>('names', {});
+  delete names[id];
+  delete names['machine:' + id];
+  save('names', names);
   if (load('active', '') === id) localStorage.removeItem('cosy:active');
 }
 export function load<T>(key: string, initial: T): T {

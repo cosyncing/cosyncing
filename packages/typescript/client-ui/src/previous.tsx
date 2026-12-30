@@ -39,13 +39,13 @@ function Outcome({ result }: { result: PreviousResult }) {
   </div>;
 }
 
-export function PreviousApp({ previous, first, finished }: {
+export function PreviousApp({ previous, first, finished, imported }: {
   previous: NonNullable<Host['previousApp']>;
   // The welcome screen has asked already, and shows nothing else at the end.
-  first?: Promise<PreviousSummary | undefined>; finished?(): void;
+  first?: Promise<PreviousSummary | undefined>; finished?(): void; imported?: PreviousResult;
 }) {
   const [data, show] = useState<PreviousSummary>();
-  const [result, finish] = useState<PreviousResult>();
+  const [result, finish] = useState(imported);
   const [choices, select] = useState<PreviousChoices>({ servers: true, settings: true, drafts: true });
   const [reviewing, review] = useState(!!first);
   const [busy, pending] = useState(true);
@@ -60,7 +60,7 @@ export function PreviousApp({ previous, first, finished }: {
     } catch { fail(issues.unreadable); }
     finally { pending(false); }
   }
-  useEffect(() => { void look(false, first); }, [previous]);
+  useEffect(() => { if (!imported) void look(false, first); }, [previous]);
   const counts = { servers: data?.servers.length ?? 0, settings: data?.settings ?? 0, drafts: data?.drafts ?? 0 };
   const some = counts.servers + counts.settings + counts.drafts > 0;
   const choose = <button className={first ? 'quiet' : 'outline'} disabled={busy} onClick={() => void look(true)}>{t('Choose the file')}</button>;
@@ -132,10 +132,10 @@ export function LocalServer({ local, known, first, working }: {
 }
 
 // Before the first server. What needs no typing comes first.
-export function Welcome({ host, children }: { host: Host; children: ReactNode }) {
-  const [asked] = useState(() => ({ previous: host.previousApp?.look(), local: host.localServer?.look() }));
+export function Welcome({ host, children, imported }: { host: Host; children?: ReactNode; imported?: PreviousResult }) {
+  const [asked] = useState(() => imported ? {} : { previous: host.previousApp?.look(), local: host.localServer?.look() });
   const [ready, show] = useState(!asked.previous && !asked.local);
-  const [finished, finish] = useState(false);
+  const [finished, finish] = useState(!!imported);
   const [working, work] = useState(false);
   // Wait a moment for the answers, so the form does not move under the pointer.
   useEffect(() => {
@@ -148,7 +148,7 @@ export function Welcome({ host, children }: { host: Host; children: ReactNode })
     <div className="starts" style={{ visibility: ready ? undefined : 'hidden' }}>
       <h1>{t(finished ? 'Ready to continue' : working ? 'Setting up this computer' : 'Connect to a server')}</h1>
       {!finished && host.localServer && <LocalServer local={host.localServer} first={asked.local} working={work}/>}
-      {host.previousApp && !working && <PreviousApp previous={host.previousApp} first={asked.previous} finished={() => finish(true)}/>}
+      {host.previousApp && !working && <PreviousApp previous={host.previousApp} first={asked.previous} imported={imported} finished={() => finish(true)}/>}
       {!finished && !working && <><h2>{t('Or enter an address')}</h2>{children}</>}
     </div></main>;
 }

@@ -183,7 +183,7 @@ async function desktop(broker: Broker, origin: string | undefined, run: (app: El
         await first.getByLabel('Access token').fill(broker.token);
         await forget(first);
       } else await first.locator('input[name=remember]:enabled').check();
-      await first.getByRole('button', { name: 'Connect', exact: true }).click();
+      await first.locator('form').getByRole('button', { name: 'Connect', exact: true }).click();
     }
     await run(app, first);
   } catch (error) {
@@ -1621,12 +1621,23 @@ test('continue a draft from an open previous app and pair with a newly installed
         .run('work@' + encodeURIComponent(broker.url) + '#current', session.id);
       db.query("INSERT INTO session_draft_rows VALUES (?,'pi',?,'An older draft',NULL)")
         .run('work@' + encodeURIComponent(broker.url) + '#retired', session.id);
+      async function forgetServer(page: Page, origin: string) {
+        await page.locator('.server > button[aria-haspopup=menu]').click();
+        await page.getByRole('menuitem', { name: 'Manage servers' }).click();
+        page.once('dialog', confirm => void confirm.accept());
+        await page.locator('.settings-panel .setting.go').filter({ hasText: origin }).click();
+        await page.getByRole('button', { name: 'Forget server' }).click();
+        await page.locator('.server-head').waitFor({ state: 'hidden' });
+      }
       await desktop(broker, undefined, async (app, page) => {
         // Linux uses the isolated HOME. Other systems resolve native known folders.
-        if (process.platform !== 'linux') await chooseDatabase(app, page, path);
-        await page.getByText('Away desk, Work desk').waitFor();
         const take = page.getByRole('button', { name: 'Bring over', exact: true });
-        await take.click();
+        if (process.platform !== 'linux') {
+          await chooseDatabase(app, page, path);
+          await page.getByText('Away desk, Work desk').waitFor();
+          await take.click();
+        }
+        await page.getByRole('heading', { name: 'Ready to continue' }).waitFor();
         await page.getByText('2 servers added').waitFor();
         await page.getByText('1 draft brought over').waitFor();
         await page.getByText('Away desk needs you to sign in again').waitFor();
@@ -1682,16 +1693,7 @@ test('continue a draft from an open previous app and pair with a newly installed
           await page.getByRole('navigation').getByText(paired.title, { exact: true }).waitFor();
           expect(readdirSync(home).some(name => name.startsWith('client-pairing.json'))).toBe(false);
           expect(await page.evaluate(() => JSON.stringify(localStorage).includes('cosyncing://pair'))).toBe(false);
-          async function forgetServer(origin: string) {
-            await current.click();
-            await page.getByRole('menuitem', { name: 'Manage servers' }).click();
-            page.once('dialog', confirm => void confirm.accept());
-            const row = page.locator('.settings-panel .setting.go').filter({ hasText: origin });
-            await row.click();
-            await page.getByRole('button', { name: 'Forget server' }).click();
-            await row.waitFor({ state: 'hidden' });
-          }
-          for (const origin of [installed.url, 'https://away.invalid', broker.url]) await forgetServer(origin);
+          for (const origin of [installed.url, 'https://away.invalid', broker.url]) await forgetServer(page, origin);
           await page.getByLabel('Server address').waitFor();
 
           // The bootstrapper and launcher are local. Pair with the isolated broker for real.
@@ -1733,8 +1735,50 @@ esac
           await page.getByRole('button', { name: 'Retry', exact: true }).click();
           await page.getByTitle(installed.url, { exact: true }).waitFor();
           await page.getByRole('navigation').getByText(paired.title, { exact: true }).waitFor();
-          await forgetServer(installed.url);
+          await forgetServer(page, installed.url);
         } finally { await installed.stop(); }
+      });
+      if (process.platform !== 'linux') return;
+      await desktop(broker, broker.url, async (_, page) => {
+        await page.getByTitle(broker.url, { exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Manage servers' }).click();
+        await page.locator('.settings-panel .setting.go').filter({ hasText: broker.url }).click();
+        await page.getByTitle('Rename', { exact: true }).click();
+        await page.getByLabel('Name', { exact: true }).fill('My desk');
+        await page.getByRole('button', { name: 'Save', exact: true }).click();
+        await page.getByRole('navigation').getByText(session.title, { exact: true }).click();
+        await page.getByLabel('Message', { exact: true }).fill('Keep this tab and draft');
+      });
+      db.exec(`UPDATE broker_profile_rows SET id='office',display_name='Old name' WHERE id='work';
+        UPDATE broker_profile_rows SET id='remote' WHERE id='away';
+        INSERT INTO broker_profile_rows VALUES ('study','Study','https://study.invalid','new',NULL,4,1)`);
+      await desktop(broker, undefined, async (_, page) => {
+        await page.getByText(/2 servers added from the previous app.*Study.*Away desk/).waitFor();
+        expect(await page.getByLabel('Message', { exact: true }).inputValue()).toBe('Keep this tab and draft');
+        await page.getByTitle(broker.url, { exact: true }).click();
+        await page.getByRole('menuitemradio', { name: /Away desk/ }).waitFor();
+        const names = await page.getByRole('menuitemradio').locator('strong').allTextContents();
+        expect(names).toEqual(['My desk', 'Study', 'Away desk']);
+        await page.keyboard.press('Escape');
+        await forgetServer(page, 'https://away.invalid');
+        await page.getByTitle(broker.url, { exact: true }).waitFor();
+      });
+      // A later addition makes the next scan observable even when Away stays forgotten.
+      db.exec("INSERT INTO broker_profile_rows VALUES ('lab','Lab','https://lab.invalid','new',NULL,5,1)");
+      await desktop(broker, undefined, async (_, page) => {
+        await page.getByText(/1 server added from the previous app.*Lab/).waitFor();
+        await page.getByTitle(broker.url, { exact: true }).click();
+        await page.getByRole('menuitemradio', { name: /Lab/ }).waitFor();
+        expect(await page.getByRole('menuitemradio', { name: /Away desk/ }).count()).toBe(0);
+        await page.keyboard.press('Escape');
+        await page.getByTitle('Settings', { exact: true }).click();
+        await page.getByRole('button', { name: 'General', exact: true }).click();
+        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        await page.getByRole('button', { name: 'Bring over', exact: true }).click();
+        await page.getByText('Away desk needs you to sign in again').waitFor();
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        await page.getByTitle(broker.url, { exact: true }).click();
+        await page.getByRole('menuitemradio', { name: /Away desk/ }).waitFor();
       });
     } finally { db.close(); }
   } finally { await broker.stop(); }

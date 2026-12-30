@@ -29,6 +29,7 @@ function trusted(url: string) {
   try { return fileURLToPath(url) === index; } catch { return false; }
 }
 const records = join(home, 'servers.json');
+const previousIds = join(home, 'previous-servers.json');
 const proxyFile = join(home, 'proxies.json');
 type Saved = Account & { needsSignIn?: boolean; sealed?: string; policy?: Access['policy']; boundKey?: string };
 const sessionOnly = new Set<string>();
@@ -357,9 +358,48 @@ ipcMain.handle('keep-running', async (event, value?: boolean) => {
 });
 const temporary = new Map<string, Account>();
 const previews = new WeakMap<Electron.WebContents, Previous>();
+const loaded = Promise.withResolvers<void>();
+const automaticImport = process.platform === 'win32' || process.platform === 'linux';
+// A user can forget a server while the first snapshot is still busy.
+let forgotten = automaticImport ? new Set<string>() : undefined;
+// The welcome screen shares the first lookup, but never waits for a retry.
+let firstLook = automaticImport ? loaded.promise.then(() => bringOver()).finally(() => { firstLook = undefined; }) : undefined;
+async function bringOver(attempt = 0) {
+  const previous = await discover();
+  const delay = [5000, 15000, 35000][attempt];
+  if (previous?.issue === 'busy' && delay) {
+    setTimeout(() => void bringOver(attempt + 1), delay).unref();
+    return previous;
+  }
+  if (previous?.servers.length) await change(async () => {
+    const empty = !saved.size && !temporary.size;
+    const transfer = await take(previous, { servers: true, settings: empty, drafts: empty }, true);
+    publishPrevious(transfer, empty);
+  }).catch(() => { console.warn('Could not import previous servers.'); });
+  forgotten = undefined;
+  return previous;
+}
+
+// Keep a result until the page has mounted, including in slower restored windows.
+const pendingImports = new WeakMap<Electron.WebContents, { transfer: Transfer; first: boolean }>();
+function publishPrevious(transfer: Transfer, first: boolean, except?: Electron.WebContents) {
+  if (!transfer.result.servers.length) return;
+  for (const window of windows) {
+    if (window.isDestroyed() || window.webContents === except) continue;
+    const page = window.webContents;
+    pendingImports.set(page, { transfer, first });
+    if (trusted(page.getURL())) page.send('previous-added');
+  }
+}
+ipcMain.handle('previous-pending', event => {
+  verify(event);
+  const pending = pendingImports.get(event.sender);
+  pendingImports.delete(event.sender);
+  return pending;
+});
 ipcMain.handle('previous-look', async (event, file: boolean) => {
   const window = senderWindow(event);
-  const previous = await discover(file ? window : undefined);
+  const previous = await (file ? discover(window) : firstLook ?? discover());
   if (!previous) {
     if (!file) previews.delete(event.sender);
     return;
@@ -380,7 +420,21 @@ function matching(access: Access) {
   });
 }
 
-async function take(previous: Previous, choices: PreviousChoices): Promise<Transfer> {
+async function take(previous: Previous, choices: PreviousChoices, automatic = false): Promise<Transfer> {
+  const remember = automaticImport && previous.installed && choices.servers;
+  const handled = new Set(automatic ? await readRows<string>(previousIds) : []);
+  let before = handled.size;
+  const deferred = new Set<string>();
+  const blocked = new Set<string>();
+  if (automatic) {
+    if (forgotten?.size) for (const { id, access } of previous.servers) {
+      if (forgotten.has(access.origin) || forgotten.has(access.policy?.binding.identityPublicKey ?? '') ||
+          access.policy?.addresses.some(a => forgotten?.has(a.origin))) handled.add(id);
+    }
+    const servers = previous.servers.filter(s => !handled.has(s.id));
+    const needed = new Set(servers.flatMap(s => matching(s.access) ? [] : s.access.policy?.addresses.map(a => a.proxyId) ?? []));
+    previous = { ...previous, servers, proxies: previous.proxies.filter(p => needed.has(p.id)) };
+  }
   const result: Transfer['result'] = { servers: [], settings: 0, drafts: 0, proxies: 0, existing: [],
     skipped: [], conflicts: [], blockedProxies: [], skippedAddresses: 0 };
   if (!choices.servers && previous.servers.length) {
@@ -392,7 +446,7 @@ async function take(previous: Previous, choices: PreviousChoices): Promise<Trans
   // A chosen file cannot authorize a credential lookup. Keep secrets out of
   // the cached preview and only request the slots the import will use.
   const slots = new Map<Previous['servers'][number] | Proxy, string>();
-  if (choices.servers && previous.installed && hasVault()) {
+  if (choices.servers && previous.installed && (automatic || hasVault())) {
     for (const server of previous.servers) {
       const { id, credential } = server;
       if ((credential === 'broker-token:' + id || credential === 'broker-peer-token:' + id) && !matching(server.access)) {
@@ -406,7 +460,7 @@ async function take(previous: Previous, choices: PreviousChoices): Promise<Trans
       }
     }
   }
-  const secrets = slots.size ? await credentials(new Set(slots.values())).catch(() => undefined) : undefined;
+  const secrets = slots.size && hasVault() ? await credentials(new Set(slots.values())).catch(() => undefined) : undefined;
   try {
     if (choices.servers) for (const item of previous.proxies) {
       const { id, name, origin } = item;
@@ -427,6 +481,10 @@ async function take(previous: Previous, choices: PreviousChoices): Promise<Trans
         } catch { /* Leave this proxy blocked. */ }
       }
       const sealed = authorization ? await seal(JSON.stringify({ origin, authorization })).catch(() => undefined) : undefined;
+      if (automatic && ((!secrets && slots.has(item)) || (authorization && !sealed))) {
+        blocked.add(id);
+        continue;
+      }
       const locked = !!item.credential && !sealed;
       if (locked) result.blockedProxies.push(label);
       proxies.set(id, { id, origin, name: label, sealed, authorization: sealed ? authorization : undefined, locked });
@@ -447,11 +505,22 @@ async function take(previous: Previous, choices: PreviousChoices): Promise<Trans
         continue;
       }
       if (!choices.servers) continue;
+      // A locked store may open next time. A readable store with a missing
+      // sign-in still gives the user a server they can sign in to.
+      if (automatic && ((!secrets && slots.has(server)) ||
+          server.access.policy?.addresses.some(a => a.proxyId && blocked.has(a.proxyId)))) {
+        deferred.add(server.id);
+        continue;
+      }
       const id = randomUUID();
       const access = { ...server.access, token: secrets?.get(slots.get(server) ?? '')?.trim() };
       let row: Saved;
       try { row = await record(id, access); }
-      catch { delete access.token; row = await record(id, access); }
+      catch {
+        if (automatic) { deferred.add(server.id); continue; }
+        delete access.token;
+        row = await record(id, access);
+      }
       row.needsSignIn = !!server.credential && !access.token;
       result.servers.push({ name: server.name, signedIn: !!access.token, needsSignIn: row.needsSignIn });
       result.skippedAddresses += server.skipped;
@@ -468,6 +537,16 @@ async function take(previous: Previous, choices: PreviousChoices): Promise<Trans
     throw Error('Could not save the previous servers.');
   }
   for (const [id, access] of added) if (!saved.get(id)?.needsSignIn) clients.set(id, accountClient(access, id));
+  if (remember) {
+    try {
+      if (!automatic) {
+        for (const id of await readRows<string>(previousIds)) handled.add(id);
+        before = handled.size;
+      }
+      for (const { id } of previous.servers) if (!deferred.has(id)) handled.add(id);
+      if (handled.size > before) await store(previousIds, [...handled]);
+    } catch { console.warn('Could not remember the previous servers.'); }
+  }
   const settings = choices.settings ? previous.settings.flatMap(s => {
     if (!s.server) return [s];
     const server = ids.get(s.server);
@@ -490,7 +569,7 @@ ipcMain.handle('previous-take', (event, choices: PreviousChoices) => {
   if (!previous || previous.issue) throw Error('Review the previous app first.');
   return change(async () => {
     const transfer = await take(previous, choices);
-    if (transfer.result.servers.length) reloadWindows(event.sender);
+    publishPrevious({ ...transfer, settings: [], drafts: [], active: undefined }, false, event.sender);
     return transfer;
   });
 });
@@ -667,6 +746,13 @@ ipcMain.handle('forget', async (event, id: string) => {
   verify(event);
   return change(async () => {
     if (saved.has(id)) await clearContent(id);
+    const account = saved.get(id) ?? temporary.get(id);
+    if (forgotten && account) {
+      forgotten.add(account.origin);
+      const routes = routing.get(id);
+      if (routes?.key) forgotten.add(routes.key);
+      for (const address of routes?.addresses ?? []) forgotten.add(address.origin);
+    }
     sessionOnly.delete(id);
     for (const [key, alert] of alerts) if (key.startsWith(id + ':')) { alert.close(); alerts.delete(key); }
     disconnectServer(id);
@@ -864,6 +950,7 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
   byId.set(placement, window);
   recordPosition(placement, window);
   const page = window.webContents;
+  page.once('did-finish-load', () => loaded.resolve());
   const { id } = page;
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url) && url.length <= 2048) {

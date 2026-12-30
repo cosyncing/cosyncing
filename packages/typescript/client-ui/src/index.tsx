@@ -6,7 +6,7 @@ import { ArrowLeft, Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, 
   PanelLeft, PanelsTopLeft, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Pin, Attach, Roster } from '@cosyncing/broker-client';
-import { type Account, type ContentResult, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
+import { type Account, type ContentResult, type Host, type PreviousResult, type WindowEvent, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
 import { useHistory } from './history';
 import { identities, saveLater } from './saved';
 import { windowOf } from './usage';
@@ -23,6 +23,8 @@ import { Playback, stopReading } from './voice';
 import { Updates } from './updates';
 import { AlertFeed, quotaSelection, useAlerts, useDisplay } from './preferences';
 import { moveServers, serverName, useNames } from './servers';
+import { Welcome } from './previous';
+import { PreviousNotice } from './previous-notice';
 import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './navigation';
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
@@ -85,6 +87,8 @@ function App({ host }: { host: Host }) {
   const [reports] = useState(() => new Map<string, Reading>());
   const [rosters] = useState(() => new Map<string, Roster>());
   const [accounts, list] = useState<Account[]>();
+  const [imported, finish] = useState<PreviousResult>();
+  const [added, announce] = useState<PreviousResult['servers']>();
   const windowId = host.windows?.id ?? 'primary';
   const activeKey = windowId === 'primary' ? 'active' : 'active:' + windowId;
   const [active, pick] = useState(load(activeKey, ''));
@@ -140,6 +144,16 @@ function App({ host }: { host: Host }) {
       }
     }).catch(err => fail(errorText(err)));
   }, []);
+  useEffect(() => {
+    if (!accounts) return;
+    return host.previousApp?.listen((result, first) => {
+      if (first) return finish(result);
+      void host.list().then(next => {
+        list(current => [...current ?? [], ...next.filter(a => !current?.some(c => c.id === a.id))]);
+        announce(result.servers);
+      }, err => fail(errorText(err)));
+    });
+  }, [!!accounts]);
   const account = accounts?.find(a => a.id === active) ?? accounts?.[0];
   const choose = (a: Account, next?: Target) => {
     if (adding) { reports.delete(a.id); rosters.delete(a.id); }
@@ -161,10 +175,12 @@ function App({ host }: { host: Host }) {
   }
   if (error) return <p role="alert">{error}</p>;
   if (!accounts) return <Busy/>;
+  if (imported) return <Welcome host={host} imported={imported}/>;
   if (!account) return <Servers host={host} choose={choose}/>;
   return <><div className="workspace"><Server.Provider value={account}><Workspace reports={reports} rosters={rosters} key={account.id + ':' + epoch} account={account} host={host} accounts={accounts}
     choose={(to, next) => choose(to, next)} destination={destination} servers={renew => show({ renew })}
     forget={id => void forget(id).catch(e => fail(errorText(e)))}/></Server.Provider></div>
+    {added && <PreviousNotice servers={added} close={() => announce(undefined)}/>}
     {adding && <Servers host={host} renew={adding.renew} choose={choose} close={() => show(undefined)}/>}</>;
 }
 // The broker names the rows an app may join as a second writer. Claude keeps

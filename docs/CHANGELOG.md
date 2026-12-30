@@ -13,6 +13,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- On Windows and Linux, the desktop preview adds new servers from the previous
+  app at startup. Servers you forget stay off the list unless you import them again.
 - The desktop preview has Windows and Mac installers, not signed yet. They can
   set up a server on the same computer and connect to it, like the one-line
   installer does.

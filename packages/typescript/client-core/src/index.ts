@@ -71,6 +71,7 @@ export interface Host {
   previousApp?: {
     look(source?: 'file'): Promise<PreviousSummary | undefined>;
     take(choices: PreviousChoices): Promise<PreviousResult>;
+    listen(added: (result: PreviousResult, first: boolean) => void): () => void;
   };
   localServer?: {
     look(): Promise<LocalStatus>;
