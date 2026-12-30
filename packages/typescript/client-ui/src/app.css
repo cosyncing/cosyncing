@@ -589,6 +589,7 @@ article:hover .row-actions,.row-actions:focus-within {opacity:1}
 .rounds button {width:24px;height:26px;min-height:0;padding:0;justify-content:center;color:var(--muted)}
 .rounds button:hover:not(:disabled) {color:var(--ink)}
 .rounds svg {width:15px;height:15px}
+[hidden]+.rounds {display:none}
 .decision {border:1px solid var(--border);border-left:3px solid var(--amber);border-radius:8px;padding:14px 16px;margin:4px 0}
 .decision>small {color:var(--amber);font-weight:600}
 .decision h3 {margin:2px 0 6px}
