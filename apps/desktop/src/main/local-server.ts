@@ -13,7 +13,7 @@ import { redeem } from './pairing';
 export const fixture = app.isPackaged ? undefined : process.env.COSYNCING_TEST_INSTALLER;
 if (fixture && (!isAbsolute(fixture) || fixture !== process.env.COSYNCING_HOME)) throw Error('Invalid test home.');
 const override = process.env.COSYNCING_HOME?.trim();
-const home = override && isAbsolute(override) ? override : join(homedir(), '.cosyncing');
+export const home = override && isAbsolute(override) ? override : join(homedir(), '.cosyncing');
 const pending = join(home, 'client-pairing.json');
 const windows = process.platform === 'win32';
 const bin = join(home, 'bin', windows ? 'cosy.cmd' : 'cosy');

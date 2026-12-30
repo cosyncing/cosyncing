@@ -476,7 +476,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       }
       async function open() {
         const params: Record<string, string> = {
-          clientVersion: 'desktop-preview', contractRevision: revision, initialHistory: '100', artifactMode: 'reference',
+          clientVersion: 'workspace', contractRevision: revision, initialHistory: '100', artifactMode: 'reference',
           minimumBrokerRevision: String(CLIENT_MINIMUM_BROKER_CONTRACT_REVISION),
           contractSurfaceHash: BROKER_CONTRACT_SURFACE_HASH,
         };

@@ -116,6 +116,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- The desktop app says when a new version is out and how to get it: with `cosy
+  update` where it was installed together with a server, otherwise as a download.
 - Flutter starts reading saved messages while connecting, reuses HTTP
   connections across sessions on the same route, and batches saves during
   streaming replies. Native apps compress large local transcript snapshots

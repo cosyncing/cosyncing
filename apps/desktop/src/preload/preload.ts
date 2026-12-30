@@ -56,6 +56,17 @@ if (process.isMainFrame) {
         return () => { ipcRenderer.removeListener('previous-added', receive); };
       },
     },
+    release: {
+      version: process.argv.find(arg => arg.startsWith('--app-version='))!.slice('--app-version='.length),
+      check: () => invoke('release'),
+      download: () => { void invoke('release-download'); },
+      listen(found: (version: string, say: boolean) => void) {
+        const receive = async () => { const news = await invoke('release-new'); if (news) found(news.version, news.say); };
+        ipcRenderer.on('release-new', receive);
+        void receive();
+        return () => { ipcRenderer.removeListener('release-new', receive); };
+      },
+    },
     localServer: {
       look: () => invoke('local-look'), connect: () => invoke('local-connect'),
       install: () => invoke('local-install'), cancel: () => invoke('local-cancel'),

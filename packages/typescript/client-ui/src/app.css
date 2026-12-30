@@ -232,6 +232,9 @@ nav>.search {position:relative}
 .server>button:first-child {flex:1}
 .server>button>svg:last-child:not(:only-child) {width:14px;margin-left:auto;color:var(--faint)}
 .server>button[aria-expanded=true] {background:var(--active)}
+/* A newer version waits in Settings, under Updates. */
+.newer {position:relative}
+.newer::after {content:'';position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--nav)}
 .server>.offline {flex:none;gap:5px;padding:5px 7px;font-size:.84rem;color:var(--amber)}
 .server>.offline svg:last-child:not(:only-child) {width:13px;height:13px;margin:0;color:inherit}
 .server-menu {position:absolute;z-index:9;left:8px;bottom:52px;width:300px;max-height:calc(100dvh - 60px);overflow:auto;

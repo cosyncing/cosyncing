@@ -1785,8 +1785,24 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.locator('.usage-range').getByText(reading!.split(' · ')[0]!, { exact: true }).waitFor();
       expect(await button('Day').getAttribute('aria-pressed')).toBe('true');
       await pick('About');
-      await button('Update servers').click();
+      // A newer version of the app, first for a copy its user downloaded, then
+      // for the one "cosy update" replaces together with the server.
+      const offer = (managed: boolean) => app.evaluate(({ ipcMain, BrowserWindow }, managed) => {
+        for (const name of ['release', 'release-new']) ipcMain.removeHandler(name);
+        ipcMain.handle('release', () => ({ latest: '99.0.0', managed }));
+        ipcMain.handle('release-new', () => ({ version: '99.0.0', say: true }));
+        for (const window of BrowserWindow.getAllWindows()) window.webContents.send('release-new');
+      }, managed);
+      await offer(false);
+      await page.locator('.toast').getByText('cosyncing 99.0.0 is available', { exact: true }).waitFor();
+      await page.locator('.toast').getByRole('button', { name: 'Updates' }).click();
       await heading('Updates');
+      const own = page.locator('.group').filter({ hasText: 'This app' });
+      await own.getByRole('button', { name: 'Download update', exact: true }).waitFor();
+      await offer(true);
+      await own.getByRole('button', { name: 'Check for updates', exact: true }).click();
+      await own.locator('code').getByText('cosy update', { exact: true }).waitFor();
+      expect(await own.getByRole('button', { name: 'Download update', exact: true }).count()).toBe(0);
       await capture('updates');
       await settings();
       await pick('Keyboard Shortcuts');

@@ -60,6 +60,8 @@ export function sessionRef(key: string): Ref | undefined {
 }
 export type Tab = { server: string; key: string; source: string; title?: string };
 export type Drop = { pane: string; edge?: 'left' | 'right' | 'top' | 'bottom'; before?: string };
+// `managed`: placed together with the server, so "cosy update" replaces it.
+export type AppRelease = { latest?: string; managed: boolean };
 export type WindowEvent =
   | { kind: 'focus'; tab: Tab; row?: string; text?: string; path?: string; position?: number }
   | { kind: 'offer'; tab: Tab; ticket: string; drop?: Drop }
@@ -90,6 +92,14 @@ export interface Host {
     look(source?: 'file'): Promise<PreviousSummary | undefined>;
     take(choices: PreviousChoices): Promise<PreviousResult>;
     listen(added: (result: PreviousResult, first: boolean) => void): () => void;
+  };
+  // This app itself, where it is installed rather than served.
+  release?: {
+    version: string;
+    check(): Promise<AppRelease>;
+    download(): void;
+    // `say` once for each version, in one window.
+    listen(found: (version: string, say: boolean) => void): () => void;
   };
   localServer?: {
     look(): Promise<LocalStatus>;
