@@ -121,12 +121,15 @@ function Wait-Window($process, $seconds, $ready) {
 }
 function Confirm-Page($process, $choice, $expected) {
   $window = Wait-Window $process 60 { param($w) $w -and (Find-Control $w $choice) }
-  $checked = (Find-Control $window $choice).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On'
+  # The managed automation client has no patterns for these plain controls.
+  $box = [IntPtr](Find-Control $window $choice).Current.NativeWindowHandle
+  $checked = [Native.Buttons]::SendMessage($box, 0xF0, [IntPtr]::Zero, [IntPtr]::Zero) -eq 1
   Record-Step $step @{ checked = $checked; picture = Save-Picture $window }
   if ($checked -ne $expected) { throw 'Unexpected installer default.' }
   # NSIS assigns IDOK to the forward button on both pages.
   $button = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, '1')
-  Press ($window.FindFirst([Windows.Automation.TreeScope]::Children, $button))
+  $next = [IntPtr]$window.FindFirst([Windows.Automation.TreeScope]::Children, $button).Current.NativeWindowHandle
+  $null = [Native.Buttons]::PostMessage($next, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
   if (!$process.WaitForExit(120000) -or $process.ExitCode -ne 0) { throw 'Installer failed.' }
 }
 function Check-Health {
@@ -165,7 +168,9 @@ try {
   $shortcut = Join-Path ([Environment]::GetFolderPath('Programs', 'Create')) 'cosyncing Desktop Preview.lnk'
   if ($env:COSYNCING_HOME -or (Test-Path $server) -or (Test-Path $folder) -or (Test-Path $profileDir) -or
       (Test-Path $shortcut) -or (Listening) -or (Get-Command bun,node,git -ErrorAction SilentlyContinue)) { throw 'Expected a clean machine.' }
-  Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes, WindowsBase
+  Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes, WindowsBase
+  Add-Type -Namespace Native -Name Buttons -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window, int message, IntPtr a, IntPtr b);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, int message, IntPtr a, IntPtr b);'
   Record-Step 'install' @{ standardUser = $true; cleanProfile = $true; portFree = $true }
   $installer = Start-Process "$PSScriptRoot\Setup.exe" -PassThru
   Confirm-Page $installer 'Also set up the cosyncing server on this computer' $true
@@ -215,7 +220,11 @@ try {
   Check-Health
   Record-Step 'passed'
 } catch {
-  Record-Step 'failed' @{ during = $step; line = $_.InvocationInfo.ScriptLineNumber; error = $_.Exception.GetType().Name; code = $_.Exception.HResult }
+  Record-Step 'failed' @{ during = $step; line = $_.InvocationInfo.ScriptLineNumber; error = $_.Exception.Message; code = $_.Exception.HResult }
+  $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bitmap = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
+  [Drawing.Graphics]::FromImage($bitmap).CopyFromScreen(0, 0, 0, 0, $bitmap.Size)
+  $bitmap.Save((Join-Path $results '${date}-999-failed.png'), [Drawing.Imaging.ImageFormat]::Png)
   exit 1
 }
 `;
