@@ -316,6 +316,8 @@ const extra: Record<string, [string, string, string, string]> = {
   "Or enter an address": ["或输入地址", "またはアドレスを入力", "또는 주소 입력", "O escribe una dirección"],
   "Panel width": ["面板宽度", "パネルの幅", "패널 너비", "Ancho del panel"],
   "Wrap lines": ["自动换行", "行を折り返す", "줄 바꿈", "Ajustar líneas"],
+  "Move panel below": ["将面板移到下方", "パネルを下に移動", "패널을 아래로 이동", "Mover el panel abajo"],
+  "Move panel to the side": ["将面板移到侧边", "パネルを横に移動", "패널을 옆으로 이동", "Mover el panel al lado"],
   "Panel height": ["面板高度", "パネルの高さ", "패널 높이", "Alto del panel"],
   "All tabs": ["所有标签页", "すべてのタブ", "모든 탭", "Todas las pestañas"],
   "Session list width": ["会话列表宽度", "セッションリストの幅", "세션 목록 너비", "Ancho de la lista de sesiones"],

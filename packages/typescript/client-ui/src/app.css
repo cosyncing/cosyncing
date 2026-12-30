@@ -90,10 +90,12 @@ i.needs-input,.phase.needs-input i,.phase.paused i {background:var(--amber)}
 i.ok,.phase.done i {background:var(--good)}
 .phase.failed i {background:var(--error)}
 .status-mark {flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;font:700 11px/1 Lato}
-/* Working is a still ring. It is told apart by shape and never asks for attention. */
-.status-mark.working::before {content:"";width:12px;height:12px;border-radius:50%;
-  background:conic-gradient(from 45deg,var(--working) 0 30%,color-mix(in srgb,var(--working) 26%,transparent) 0);
-  mask:radial-gradient(circle,transparent 3.6px,#000 4.1px)}
+/* Working is the product's own two corners, and still: a shape of its own that
+   never asks for attention. */
+.status-mark.working {position:relative}
+.status-mark.working::before,.status-mark.working::after {content:"";position:absolute;box-sizing:border-box;width:7.5px;height:7.5px;border:solid var(--working)}
+.status-mark.working::before {left:2px;top:2px;border-width:2px 0 0 2px;border-top-left-radius:3px}
+.status-mark.working::after {right:2px;bottom:2px;border-width:0 2px 2px 0;border-bottom-right-radius:3px}
 .status-mark.failed {color:white;background:var(--error)}
 .status-mark.needs-input {display:inline-flex;width:16px;height:16px;color:white;background:var(--amber)}
 .status-mark.unread {display:inline-flex;width:16px;height:16px;background:none}
@@ -251,7 +253,7 @@ nav>.search {position:relative}
 .tabs {flex:none;height:40px;padding:0 6px;background:var(--nav);gap:0}
 .tabs>button {color:var(--faint);flex:none;padding:6px}
 .strip {overflow:hidden;gap:2px;align-self:stretch;padding-inline:1px}
-.tab {flex:0 1 200px;min-width:40px;container-type:inline-size;position:relative;gap:0;height:30px;color:var(--muted);border-radius:7px;padding:0 4px 0 10px}
+.tab {flex:0 1 200px;min-width:128px;container-type:inline-size;position:relative;gap:0;height:30px;color:var(--muted);border-radius:7px;padding:0 4px 0 10px}
 .tab:hover {background:var(--hover)}
 .tab.selected {background:var(--bg);color:var(--ink);box-shadow:0 1px 2px #0001;min-width:150px}
 .tab button,.tab button:hover:not(:disabled) {background:none}
@@ -259,12 +261,10 @@ nav>.search {position:relative}
 .tab button:last-child {padding:3px;color:var(--faint);flex:none}
 .tab button:last-child svg {width:13px;height:13px}
 .tab .agent-mark {flex:none;width:14px;height:14px}
-/* A narrow tab is its icon. Its close button waits for the pointer. */
-@container (width < 92px) {
-  .tab .truncate {display:none}
-  .tab>button:first-child {justify-content:center;padding:0;gap:3px}
-  .tab>button:last-child {position:absolute;right:3px;opacity:0;background:var(--hover)}
-  .tab:hover>button:last-child,.tab>button:last-child:focus-visible {opacity:1}
+/* A narrow tab gives the title the room of its close button until it is pointed at. */
+@container (width < 165px) {
+  .tab:not(.selected)>button:last-child {position:absolute;right:3px;opacity:0;background:var(--hover)}
+  .tab:not(.selected):hover>button:last-child,.tab>button:last-child:focus-visible {opacity:1}
 }
 .tabs>.more-tabs {gap:2px;font-size:.84rem;font-variant-numeric:tabular-nums;color:var(--muted)}
 .more-tabs svg {width:13px;height:13px}
@@ -1055,7 +1055,12 @@ input[type=search]::-webkit-search-cancel-button {filter:grayscale(1)}
   .with-tree:has(.reader) .file-tree {flex:0 0 clamp(192px,28%,236px)}
 }
 .file-tree .search {position:sticky;top:0;z-index:1;min-height:32px;margin-bottom:8px;background:var(--hover);box-shadow:0 0 0 10px var(--nav)}
-.file-tree .search:focus-within,.outline-list:focus-within {outline:2px solid var(--working)}
+.file-tree .search:focus-within,.outline-list:focus-within {outline:1px solid var(--faint)}
+.file-head .slot {display:flex;flex:1;min-width:0}
+.file-head .search {flex:1;min-height:30px;margin-right:4px;background:var(--hover);font-size:.89rem}
+.file-head .search input {font-size:inherit}
+.file-head .search:focus-within {outline:1px solid var(--faint)}
+.file-head:has(>.slot)+.file-split .file-tree {padding-top:6px}
 .file-tree .search input {font-size:inherit}
 .file-tree [role=treeitem] {display:flex;align-items:center;gap:7px;cursor:pointer;padding:3.5px 7px;border-radius:5px}
 .file-tree [role=treeitem]:hover {background:var(--hover)}

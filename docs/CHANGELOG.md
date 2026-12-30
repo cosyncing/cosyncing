@@ -86,6 +86,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- In the desktop preview, a tab always shows its title. The mouse wheel moves
+  along tabs that do not fit. The side panel stays beside the conversation in
+  narrower panes and can be moved below it. Working sessions carry the logo's
+  two corners instead of a ring.
 - The Electron and browser previews now pair each tool with its result.
   Expand a group of completed steps to inspect commands, file previews
   and structured results. Failed steps remain visible. Overview uses

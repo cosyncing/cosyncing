@@ -3,7 +3,7 @@ import { StatusPanel } from './status-panel';
 import { Component, useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore, type DragEvent, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowLeft, Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, Pin as PinIcon, PinOff, MessageSquare, Monitor, MoreHorizontal,
-  PanelLeft, PanelsTopLeft, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
+  PanelBottom, PanelLeft, PanelRight, PanelsTopLeft, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Pin, Attach, Roster } from '@cosyncing/broker-client';
 import { type Account, type ContentResult, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
@@ -1262,12 +1262,13 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
 }) {
   const { id } = account;
   const { active, tabs, side } = pane;
-  // Beside the conversation while both fit, below it in a narrow pane. The
+  // Beside the conversation while both fit, unless it was moved below. The
   // toolbar and the message box stay in reach either way.
-  const beside = !box || box.width >= 641;
-  const panelWidth = Math.max(300, Math.min(pane.width, (box?.width ?? 1200) - 341));
-  const panelMost = Math.max(160, Math.round(((box?.height ?? 900) - 40) * .6));
-  const panelHeight = Math.max(160, Math.min(pane.height ?? 340, panelMost));
+  const fits = !box || box.width >= 580;
+  const beside = fits && !pane.below;
+  const panelWidth = Math.max(255, Math.min(pane.width, (box?.width ?? 1200) - 325));
+  const panelMost = Math.max(200, Math.round(((box?.height ?? 900) - 40) * .6));
+  const panelHeight = Math.max(200, Math.min(pane.height ?? 340, panelMost));
   const client = useMemo(() => host.client(id, pane.id), [host, id, pane.id]);
   const activeSession = byKey.get(active) ?? allByKey.get(active);
   const [review, reviewFile] = useState<string>();
@@ -1287,11 +1288,18 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
     observer.observe(el);
     return () => observer.disconnect();
   }, [!box]);
-  // Tabs narrow to their icon. Past that a list holds the rest: a tab is
-  // never cut at the edge.
-  const fit = room ? Math.max(1, 1 + Math.floor((room - 152) / 42)) : tabs.length;
-  const first = Math.max(0, Math.min(tabs.length - fit, tabs.indexOf(active) - fit + 1));
+  // A tab always shows its title and is never cut at the edge. The wheel moves
+  // along those that do not fit, and a list holds them all.
+  const fit = room ? Math.max(1, 1 + Math.floor((room - 152) / 130)) : tabs.length;
+  const [offset, shift] = useState(0);
+  const turned = useRef(0);
+  const most = Math.max(0, tabs.length - fit);
+  const first = Math.min(most, offset);
   const shownTabs = tabs.slice(first, first + fit);
+  useLayoutEffect(() => {
+    const at = tabs.indexOf(active);
+    if (at >= 0) shift(Math.max(at - fit + 1, Math.min(at, first)));
+  }, [active, tabs, fit]);
   useLayoutEffect(() => { expand(false); anchor(undefined); locate(undefined); reviewFile(undefined); }, [active]);
   useLayoutEffect(() => { if (side !== 'Files' || page) { expand(false); anchor(undefined); } }, [side, page]);
   useLayoutEffect(() => { if (request?.jump) locate(request.jump); }, [request]);
@@ -1385,6 +1393,8 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   }, [switching, conversation]);
   if (!box) return null;
   const reason = disabled('right');
+  const dock = fits && box.height >= 480 && <button title={t(beside ? 'Move panel below' : 'Move panel to the side')} onClick={() => set({ below: beside })}>
+    {beside ? <PanelBottom/> : <PanelRight/>}</button>;
   function area(event: DragEvent<HTMLDivElement>) {
     if (!event.dataTransfer.types.includes(tabType)) return;
     if ((event.target as Element).closest('.tabs')) return 'strip';
@@ -1414,7 +1424,13 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
       } catch { /* Ignore drops from other applications. */ }
     }}>
     <header className="tabs" inert={expanded}>{!sidebar && !box.x && !box.y && <button title={t('Toggle sidebar')} onClick={toggle}><PanelLeft/></button>}
-      <div className="strip" ref={strip}>{shownTabs.map(key => <div key={key} data-key={key} draggable
+      <div className="strip" ref={strip} onWheel={e => {
+        if (!most || e.ctrlKey) return;
+        turned.current += e.deltaY || e.deltaX;
+        const by = Math.trunc(turned.current / 60);
+        turned.current -= by * 60;
+        if (by) shift(Math.max(0, Math.min(most, first + by)));
+      }}>{shownTabs.map(key => <div key={key} data-key={key} draggable
         onContextMenu={e => { e.preventDefault(); context({ key, pane: pane.id, x: e.clientX, y: e.clientY }); }}
         onDragStart={e => lift(e, pane, key)} onDragEnd={e => { highlight(undefined); settle(e); }} className={'tab' + (!page && key === active ? ' selected' : '') + (selected.includes(key) ? ' marked' : '')}
         onAuxClick={e => { if (e.button === 1) close([key]); }}>
@@ -1474,15 +1490,15 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
             client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
         </section>
         {side && updating && <aside className="panel"><Busy shape="list"/></aside>}
-        {side && !updating && <>{beside ? <Splitter value={panelWidth} max={box.width - 341} set={width => set({ width })}/> :
+        {side && !updating && <>{beside ? <Splitter value={panelWidth} max={box.width - 325} set={width => set({ width })}/> :
           <Splitter below value={panelHeight} max={panelMost} set={height => set({ height })}/>}
           {side === 'Files' ? <Files key={active} account={id} pane={pane} set={set} target={conversation.ref} client={client}
             rows={state.rows} cwd={session?.cwd} location={location} anchor={anchor} expanded={expanded} expand={expand}
-            openHtml={host.openHtml} transfers={transfers} quote={text => {
+            openHtml={host.openHtml} transfers={transfers} dock={dock} quote={text => {
               expand(false);
               quote(text);
             }} remember={path => remember([{ key: active, path }, ...recent.filter(f => f.path !== path || f.key !== active)].slice(0, 20))}/> :
-          <Panel title={t(side)} close={() => set({ side: undefined })}>
+          <Panel title={t(side)} dock={dock} close={() => set({ side: undefined })}>
             {side === 'Diagnostics' ? <Diagnostics state={state} latency={latency}/> :
               side === 'Changes' ? <Changes key={active} cwd={session?.cwd} initial={review} client={client} target={conversation.ref} rows={state.rows}
                 jump={key => locate({ key })}/> :

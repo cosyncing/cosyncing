@@ -123,7 +123,7 @@ export function Splitter({ left, below, max: limit, value, set, sash }: {
   left?: boolean; below?: boolean; max?: number; value: number; set(value: number): void;
   sash?: { style: CSSProperties; vertical: boolean; min: number; max: number; length: number };
 }) {
-  const min = sash?.min ?? (left ? 212 : below ? 160 : 300), max = Math.max(min, sash?.max ?? limit ?? (left ? 460 : 900));
+  const min = sash?.min ?? (left ? 212 : below ? 200 : 255), max = Math.max(min, sash?.max ?? limit ?? (left ? 460 : 900));
   const vertical = below || sash?.vertical;
   const direction = left || sash ? 1 : -1;
   const clamp = (value: number) => set(Math.round(Math.min(max, Math.max(min, value))));
