@@ -965,6 +965,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       ...(detached ? [{ label: 'Move to main window', run: () => move(focused, active, 'main') }] : [])] : []),
     ...(ready ? [
       { label: 'Find in session', shortcut: 'Ctrl F', run: () => modal('Find') },
+      ...([['older', tr('sessionHistoryPreviousPrompt'), 'Alt ↑'], ['newer', 'Next user message', 'Alt ↓']] as const).map(([way, label, shortcut]) => ({
+        label, shortcut, run: () => document.querySelector<HTMLElement>('.pane.focus [data-round=' + way + ']')?.click() })),
       { label: pinnedKeys.has(active) ? 'Unpin' : 'Pin', hint: session.title, icon: undefined, run: () => pin(pinnedKeys.has(active) ? without(active) : moveTo(sessionPin(active))) },
       { label: 'Focus composer', shortcut: 'Ctrl K', run: () => { requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus [data-prompt]')?.focus()); } },
       { label: 'Hand back to terminal', disabled: actionsAllowed && session.control?.drive.state === 'driving' &&

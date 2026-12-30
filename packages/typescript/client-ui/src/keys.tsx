@@ -1,15 +1,15 @@
 import type { ReactNode } from 'react';
-import { ArrowBigUp, ArrowLeft, ArrowRight, ArrowRightToLine, Command, CornerDownLeft, Delete, Mouse, MousePointerClick, Option } from 'lucide-react';
+import { ArrowBigUp, ArrowDown, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, Command, CornerDownLeft, Delete, Mouse, MousePointerClick, Option } from 'lucide-react';
 import { t } from './i18n';
 
 export const mac = /Mac/.test(navigator.platform);
 // A Mac prints its symbol on the key. Other keyboards print the word too.
 const caps: Record<string, [icon: ReactNode, name: string]> = {
   Shift: [<ArrowBigUp/>, 'Shift'], Enter: [<CornerDownLeft/>, 'Enter'], Tab: [<ArrowRightToLine/>, 'Tab'],
-  '←': [<ArrowLeft/>, ''], '→': [<ArrowRight/>, ''], Click: [<MousePointerClick/>, 'Click'], Wheel: [<Mouse/>, 'Wheel'],
+  '←': [<ArrowLeft/>, ''], '→': [<ArrowRight/>, ''], '↑': [<ArrowUp/>, ''], '↓': [<ArrowDown/>, ''], Click: [<MousePointerClick/>, 'Click'], Wheel: [<Mouse/>, 'Wheel'],
   ...(mac ? { Ctrl: [<Command/>, 'Command'], Alt: [<Option/>, 'Option'], Delete: [<Delete/>, 'Delete'] } satisfies Record<string, [ReactNode, string]> : {}),
 };
-const spoken: Record<string, string> = { '←': 'Left arrow', '→': 'Right arrow' };
+const spoken: Record<string, string> = { '←': 'Left arrow', '→': 'Right arrow', '↑': 'Up arrow', '↓': 'Down arrow' };
 
 // 'Ctrl Shift P' is one shortcut. ' | ' separates two that do the same.
 // Menus are narrow and show the symbol alone.

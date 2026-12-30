@@ -13,9 +13,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- In the desktop and browser previews, two arrows beside the conversation, or
+  Alt+Up and Alt+Down, go from one of your own messages to the previous or next.
 - In the desktop preview, the sidebar and the row of tabs are one surface, of
-  liquid glass on Windows 11 and macOS. Menus and drop-down lists are glass on every system and in
-  the browser. Choose liquid, frosted or solid in Settings.
+  liquid glass on Windows 11 and macOS. Menus and drop-down lists are glass on
+  every system and in the browser. Choose liquid, frosted or solid in Settings.
 - In the desktop and browser previews, a session name that is too long moves to its
   end while you point at it, in the session list, in tabs and above the conversation.
 - In the desktop and browser previews, the state of a session is a dot on its
@@ -46,7 +48,7 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - The desktop and browser previews keep their buttons in narrow panes, shrink
   tabs instead of cutting them off, and open files and status below the
   conversation when there is no room beside it. Changes scroll as one piece
-  and wrap long lines. Working sessions show a still mark.
+  and wrap long lines.
 - Overview and usage show all servers from the start in the desktop and browser
   previews. They share one choice, also for limits, and count usage that two
   servers read from the same place once.
@@ -123,8 +125,7 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - In the desktop preview, a tab always shows its title. The mouse wheel moves
   along tabs that do not fit. The side panel stays beside the conversation in
   narrower panes and can be moved below it. Tabs are as wide as their titles,
-  and only the longest get shorter when space is tight. Working sessions show
-  three still dots.
+  and only the longest get shorter when space is tight.
 - The Electron and browser previews now pair each tool with its result.
   Expand a group of completed steps to inspect commands, file previews
   and structured results. Failed steps remain visible. Overview uses

@@ -341,6 +341,30 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       expect(await transcript.evaluate(view => view.clientHeight === view.parentElement!.clientHeight)).toBe(true);
       await first.keyboard.press('Control+End');
       await transcript.getByText('Inspect the queue').waitFor();
+      // The arrows go from one of your own messages to the next. One that is
+      // too far away is read first, and it ends up at the top.
+      const own = (n: number) => first.waitForFunction(n => {
+        const view = document.querySelector('.transcript')!;
+        const bubble = [...view.querySelectorAll('.mine .bubble')].find(b => b.textContent!.startsWith('Review item ' + n + ' '));
+        return !!bubble && Math.abs(bubble.closest('.row')!.getBoundingClientRect().top - view.getBoundingClientRect().top - 16) <= 1;
+      }, n);
+      const last = await transcript.locator('.mine .bubble').evaluateAll(bubbles => {
+        const top = document.querySelector('.transcript')!.getBoundingClientRect().top;
+        return bubbles.filter(b => b.closest('.row')!.getBoundingClientRect().top < top + 8)
+          .map(b => Number(/^Review item (\d+) /.exec(b.textContent!)?.[1])).at(-1)!;
+      });
+      const earlier = first.getByRole('button', { name: 'Previous user message', exact: true });
+      const later = first.getByRole('button', { name: 'Next user message', exact: true });
+      expect(await later.isDisabled()).toBe(true);
+      await earlier.click();
+      await own(last);
+      await first.keyboard.press('Alt+ArrowUp');
+      await own(last - 1);
+      await later.click();
+      await own(last);
+      await first.locator('.tail').click();
+      await transcript.getByText('Inspect the queue').waitFor();
+      await first.locator('.tail').waitFor({ state: 'detached' });
       // The messages under the thumb change before the button is released.
       const track = first.locator('.history-bar');
       const bar = (await track.boundingBox())!;

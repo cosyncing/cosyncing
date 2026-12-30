@@ -584,6 +584,11 @@ article:hover .row-actions,.row-actions:focus-within {opacity:1}
 .earlier button {color:var(--muted);font-size:.88rem}
 .tail {position:absolute;z-index:2;bottom:10px;align-self:center;padding:6px 15px 6px 11px;font-size:.88rem;border:1px solid var(--line);border-radius:20px;background:var(--surface);box-shadow:var(--shadow)}
 .tail svg {width:15px;color:var(--muted)}
+/* The arrows lie in the margin between the messages and the scroll bar. */
+.rounds {position:absolute;z-index:2;right:12px;bottom:10px;display:grid;border-radius:7px;background:var(--bg)}
+.rounds button {width:24px;height:26px;min-height:0;padding:0;justify-content:center;color:var(--muted)}
+.rounds button:hover:not(:disabled) {color:var(--ink)}
+.rounds svg {width:15px;height:15px}
 .decision {border:1px solid var(--border);border-left:3px solid var(--amber);border-radius:8px;padding:14px 16px;margin:4px 0}
 .decision>small {color:var(--amber);font-weight:600}
 .decision h3 {margin:2px 0 6px}

@@ -5,7 +5,7 @@ import { StructuredValue } from './tool-output';
 import { useHeldLinks, Workspace, type FileReference } from './links';
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { elementScroll, observeElementOffset, useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, MonitorSmartphone, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowDownToLine, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, MonitorSmartphone, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
 import { CONTEXT_INJECTION_EVENT, PEER_MESSAGE_EVENT, STEERING_MESSAGE_EVENT, type AgentMessage, type ContextInjectionPayload,
   type ModelOption, type PeerMessagePayload, type SteeringMessagePayload } from '@cosyncing/protocol';
 import type { Client, Outgoing } from '@cosyncing/broker-client';
@@ -18,6 +18,7 @@ import { HistoryBar, type Bar } from './history-bar';
 import { messageKeys, useHistoryWindow } from './history-window';
 import { Busy, Dialog, load, save } from './common';
 import { Chosen } from './fields';
+import { mac } from './keys';
 import { restoreFiles, retainFiles, attachFiles, stageFiles, type PendingFile } from './uploads';
 
 type Request = Extract<AgentMessage, { type: 'permission-request' | 'question-request' }>;
@@ -240,6 +241,8 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
 // Keep a message and its distance above the viewport. Its display row can
 // change when a call, its result and the rest of the group arrive separately.
 type Place = { key: string; top: number; position?: number; block?: number; offset?: number; previewY?: number };
+// The space left above a message that is brought to the top.
+const above = 16;
 export const places = new WeakMap<Conversation, Place>();
 export function Transcript({ state, updating, conversation, client, jump, openFile, findFile, quote, mode }: {
   updating: boolean; client: Client; state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string; position?: number }; openFile: (path: string, file?: Attachment, line?: number) => void;
@@ -249,13 +252,17 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   const follow = useRef(!places.has(conversation));
   const [away, setAway] = useState(!follow.current);
   const direction = useRef<'older' | 'newer' | 'start'>(undefined);
-  const [seeking, seek] = useState(false);
+  const [seeking, seek] = useState<'start' | 'message'>();
   const lastTop = useRef(0);
   const nearby = useRef<Place[]>([]);
   const [space, reserve] = useState(0);
   const id = useId();
   const bar = useRef<Bar>(null);
   const [destination, aim] = useState<{ position: number; fraction: number }>();
+  // Set while a step to an earlier message still reads older history. It
+  // holds where to go on.
+  const looking = useRef<{ replay?: string; at?: number }>(undefined);
+  const [landing, land] = useState<Place>();
   const display = useCallback((rows: Row[]) => displayRows(rows, mode, jump?.key), [mode, jump?.key]);
   const lastJump = useRef<{ key: string }>(undefined);
   const { rows, indices, positions, starts, start, stop: limit, from, to, atStart, atEnd, load, sizes, estimate } =
@@ -377,7 +384,8 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   }
   function stop() {
     direction.current = undefined;
-    seek(false);
+    looking.current = undefined;
+    seek(undefined);
   }
   function go(position: number, fraction: number) {
     stop();
@@ -398,6 +406,61 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     setAway(false);
     conversation.open();
   }
+  // Your own messages divide a conversation into rounds. A step puts the one
+  // above or below at the top of the view, wherever it has to be read from.
+  async function step(way: 'older' | 'newer', since?: { replay?: string; at?: number }) {
+    const el = container.current!;
+    const older = way === 'older';
+    const own = ({ message: m, steps, action }: DisplayRow) => !steps && !action && m.type === 'user-message' && !m.queued;
+    function show(key: string, position?: number) {
+      stop();
+      list.cancelScroll();
+      lastJump.current = jump;
+      aim(undefined);
+      reserve(0);
+      follow.current = false;
+      setAway(true);
+      const place = { key, top: -above, position };
+      places.set(conversation, place);
+      land(place);
+    }
+    list.getTotalSize();
+    const top = el.scrollTop + shift + above;
+    const at = (i: number) => list.measurementsCache[i]!.start;
+    const i = older ? rows.findLastIndex((row, i) => own(row) && at(i) < top - 8) :
+      rows.findIndex((row, i) => own(row) && at(i) > top + 24);
+    if (i !== -1) {
+      // The last round can be too short to reach the top.
+      if (!older && atEnd && at(i) - above >= list.getTotalSize() - el.clientHeight) latest();
+      else show(rows[i]!.key, positions.get(rows[i]!.key));
+      return;
+    }
+    const search: { replay?: string; at?: number } = looking.current = {};
+    const { disk } = state;
+    let next = older ? from - 1 : to;
+    if (since?.at !== undefined && since.replay === disk?.replay) next = Math.min(next, since.at);
+    seek('message');
+    while (disk && (older ? next >= start : next < disk.stop)) {
+      const part = await conversation.read(next, disk.replay);
+      if (looking.current !== search) return;
+      if (!part) { stop(); return; }
+      const page = display(part.rows);
+      const found = older ? page.findLast(own) : page.find(own);
+      if (found) { show(found.key, part.start + part.rows.findIndex(row => row.key === found.key)); return; }
+      next = older ? part.start - 1 : part.start + part.rows.length;
+    }
+    if (!older) {
+      const found = atEnd ? undefined : display(state.rows).find(own);
+      if (found) show(found.key, limit - state.rows.length + state.rows.findIndex(row => row.key === found.key));
+      else latest();
+      return;
+    }
+    const now = conversation.snapshot();
+    if (!now.older || now.status !== 'Online' || now.pageError) { move('start'); return; }
+    search.replay = disk?.replay;
+    search.at = next;
+    if (!now.paging) conversation.page();
+  }
   function loadMore() {
     const el = container.current;
     const way = direction.current;
@@ -415,7 +478,8 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   function move(way: 'older' | 'newer' | 'start') {
     const el = container.current!;
     direction.current = way;
-    seek(way === 'start');
+    looking.current = undefined;
+    seek(way === 'start' ? 'start' : undefined);
     list.cancelScroll();
     lastJump.current = jump;
     aim(undefined);
@@ -532,20 +596,29 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     // A drag already placed the thumb, even if its final read finished late.
     const dragged = target && target.fraction > 0 && target.fraction < 1;
     nearbyPages(el, !dragged && (target || follow.current) ? 'jump' : undefined);
-  }, [total, rows, jump, updating, destination, list.scrollRect?.height, state.outbox, start, limit]);
+  }, [total, rows, jump, updating, destination, landing, list.scrollRect?.height, state.outbox, start, limit]);
   useEffect(() => {
-    if (state.status !== 'Online') stop();
-    else loadMore();
+    if (state.status !== 'Online' || looking.current && state.pageError) stop();
+    else if (!looking.current) loadMore();
+    // The page that was missing is here.
+    else if (looking.current.at !== undefined && !state.paging) void step('older', looking.current);
   }, [state.paging, state.older, state.newer, state.pageError, state.status, total, atStart, atEnd, seeking]);
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (!container.current?.closest('.pane.focus') || container.current.closest('[inert]') || document.querySelector('.tab-menu')) return;
-      stop();
+      if (e.key !== 'Alt') stop();
       const target = e.target as HTMLElement;
       if (target.closest('.files')) return;
       const mod = e.ctrlKey || e.metaKey;
       const prompt = target instanceof HTMLTextAreaElement && target.hasAttribute('data-prompt');
+      // On a Mac, Option with an arrow moves through the paragraphs of a text.
+      if (e.altKey && !mod && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.defaultPrevented &&
+          !document.querySelector('dialog[open]') && (prompt ? !mac || !target.value : !target.closest('input, textarea, select, [contenteditable]'))) {
+        e.preventDefault();
+        void step(e.key === 'ArrowUp' ? 'older' : 'newer');
+        return;
+      }
       const paging = e.key.startsWith('Page');
       const sidebar = target.closest('nav') && (paging || mod && (e.key === 'Home' || e.key === 'End'));
       if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || document.querySelector('dialog[open]') ||
@@ -589,7 +662,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
       {state.pageError ? <>{t('Could not load messages.')}<button onClick={() => {
         direction.current = state.pageError;
         conversation.page(state.pageError === 'newer');
-      }}>{t('Retry')}</button></> : seeking ? <><LoaderCircle className="spin"/>{t('Going to the start…')}</> : t('Loading…')}
+      }}>{t('Retry')}</button></> : seeking ? <><LoaderCircle className="spin"/>{t(seeking === 'start' ? 'Going to the start…' : 'Finding your message…')}</> : t('Loading…')}
     </div>}
     <div className="transcript" id={id} ref={container} tabIndex={0} onCopy={copyMarkdown} aria-label={t('Conversation')} onClickCapture={e => {
       if ((e.target as Element).closest('summary, .tool-output button')) {
@@ -626,8 +699,12 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
       {atEnd && state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div className="bubble">{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
     </div>
     <HistoryBar id={id} bar={bar} go={go}/>
+    <div className="rounds">
+      <button title={tr('sessionHistoryPreviousPrompt')} data-round="older" onClick={() => void step('older')}><ArrowUp/></button>
+      <button title={t('Next user message')} data-round="newer" disabled={!away} onClick={() => void step('newer')}><ArrowDown/></button>
+    </div>
     {(away || state.interrupted || state.newer) && <button className="tail" onClick={latest}>
-      <ArrowDown/>{t(state.interrupted ? 'Partial history · Return to latest' : 'Latest')}</button>}
+      <ArrowDownToLine/>{t(state.interrupted ? 'Partial history · Return to latest' : 'Latest')}</button>}
   </div>;
 }
 

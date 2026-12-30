@@ -147,7 +147,7 @@ export function ShortcutHelp({ desktop }: { desktop: boolean }) {
     ['Conversation', [
       ['New session', desktop ? 'Ctrl N | Ctrl T' : 'Ctrl Alt N'], ['Focus composer', 'Ctrl K'],
       ['Send a prompt', desktop ? 'Ctrl Enter' : 'Enter'], ['New line', desktop ? 'Enter' : 'Shift Enter'], ['Stop', 'Esc'],
-      ['Choose an option', '1…9'], ['Send answers', 'Enter'],
+      ['Previous or next user message', 'Alt ↑ | Alt ↓'], ['Choose an option', '1…9'], ['Send answers', 'Enter'],
     ]],
     ['Tabs and panes', [
       ['Previous or next tab', '[ | ]'], ['First eight tabs', '1…8'], ['Last tab', '9'], ['Close selected tabs', desktop ? 'Ctrl W' : 'Ctrl Alt W'],
