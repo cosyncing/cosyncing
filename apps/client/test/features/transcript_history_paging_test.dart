@@ -6,6 +6,7 @@
 //
 // Every wait is fake time; the broker answers `history-page` frames over the
 // real stream.
+import 'package:cosyncing_client/src/features/sessions/sessions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/feature/cosyncing_app.dart';
 import '../support/feature/paging_broker.dart';
 import '../support/feature/transcript_reader.dart';
+import '../support/feature/transcript_wire.dart';
 
 void main() {
   group('paging at rest', () {
@@ -161,27 +163,93 @@ void main() {
       await swipe.moveBy(const Offset(0, 140));
       await swipe.up();
       await app.frames(12);
-      // Each short page lands with the reader still at the start, so it
-      // calls for the next without any further movement: twice, the most
-      // pages asked for without the reader's hand behind them.
-      expect(broker.requests, hasLength(3));
+      // Each short page leaves less than a screen above the reader, so it
+      // calls for the next without any further movement, up to a limit.
+      final limit = debugTranscriptPrefetch!.policy.shortPages;
+      await app.pumpFor(const Duration(seconds: 1));
+      final asked = broker.requests.length;
+      expect(asked, inInclusiveRange(3, 1 + limit));
       await app.pumpFor(const Duration(seconds: 3));
       expect(
         broker.requests,
-        hasLength(3),
+        hasLength(asked),
         reason: 'a still reader is not paged on and on',
       );
 
       // Moving again asks again. A long page then leaves the reader far from
       // the start, and nothing more is asked for.
       broker.pageRows = null;
+      await app.jumpToStart();
       final again = await f.tester.startGesture(f.tester.getCenter(surface));
       await again.moveBy(const Offset(0, 60));
       await again.up();
       await app.frames(12);
-      expect(broker.requests, hasLength(4));
+      expect(broker.requests, hasLength(asked + 1));
       await app.pumpFor(const Duration(seconds: 3));
-      expect(broker.requests, hasLength(4));
+      expect(broker.requests, hasLength(asked + 1));
+    });
+  });
+
+  group('the start of what is loaded', () {
+    featureTest('pages of folded calls follow each other until there is a '
+        'screen to read, though the reader stopped before the first landed', (
+      f,
+    ) async {
+      // Every page draws two lines: what was said, and one for its calls.
+      final (app, broker) = await openPaging(
+        f,
+        latency: const Duration(milliseconds: 600),
+        row: (index) {
+          if (index >= 1900 || index % 100 == 0) return shortPagingRow(index);
+          final id = 'command-${(index - 1) ~/ 2}';
+          return index.isOdd ? toolCallRow(id) : toolResultRow(id);
+        },
+      );
+      await app.jumpToStart();
+      await app.wheel(-40);
+      expect(broker.older, hasLength(1));
+      await app.pumpFor(const Duration(seconds: 8));
+      final asked = broker.older.length;
+      expect(
+        asked,
+        inInclusiveRange(4, 1 + debugTranscriptPrefetch!.policy.shortPages),
+        reason: 'one page of folded calls is not something to read',
+      );
+      await app.pumpFor(const Duration(seconds: 3));
+      expect(broker.older, hasLength(asked));
+    });
+
+    featureTest('saved messages ask for nothing until the server has sent its '
+        'history, and only one spinner stands for the wait', (f) async {
+      final (first, broker) = await openPaging(f, total: 300);
+      await first.elapse(const Duration(seconds: 5));
+
+      broker.holdingHistory = true;
+      final app = await f.restart();
+      await app.go('/sessions/codex/s1');
+      await app.frames();
+      expect(app.topOf(299), isNotNull, reason: 'the saved rows are shown');
+      await app.jumpToStart();
+      await app.wheel(-40);
+      await app.wheel(-40);
+      await app.frames(5);
+      expect(broker.requests, isEmpty, reason: 'nothing would answer it yet');
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('session-detail-chat-scroll')),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('session-detail-bootstrap-inline')),
+        findsOneWidget,
+      );
+
+      // The page they scrolled for is asked for as soon as it can be.
+      broker.releaseHistory();
+      await app.frames();
+      expect(broker.older.map((request) => request.cursor), ['b200']);
     });
   });
 

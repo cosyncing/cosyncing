@@ -27,7 +27,7 @@ revision stays at 17 and the bundled Bun runtime at 1.4.3.
 - **Pins on every device.** Pin projects and sessions above the list.
 - **Drafts stay as you left them**, also in the phone and browser apps.
 
-See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.17.0/docs/CHANGELOG.md#0170--2026-12-30).
+See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.17.0/docs/CHANGELOG.md#0170--2026-12-31).
 
 ## Downloads
 

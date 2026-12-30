@@ -136,29 +136,41 @@ void main() {
     await _pumpFor(tester, const Duration(seconds: 2));
   });
 
-  testWidgets('once the reader stops, a page landing asks for no other', (
-    tester,
-  ) async {
-    // Pages of three rows leave the reader inside the prefetch distance
-    // after each one lands; only their movement may ask again.
+  testWidgets('once the reader stops, short pages land only until there is a '
+      'screen to read', (tester) async {
+    // A page of three rows is a fraction of a screen, as a page whose calls
+    // fold into a line is.
     final broker = await _open(
       tester,
       latency: const Duration(milliseconds: 500),
       pageRows: 3,
       shortRows: true,
     );
+    final policy = debugTranscriptPrefetch!.policy;
     await _placeBelowStart(tester, 0.3);
     await _wheel(tester, -40);
-    await _pumpFor(tester, const Duration(seconds: 3));
-    expect(broker.older, hasLength(1));
+    await _pumpFor(tester, const Duration(seconds: 6));
+    final asked = broker.older.length;
+    expect(asked, inInclusiveRange(2, 1 + policy.shortPages));
     expect(
       _distanceToStart(tester),
-      lessThan(_position(tester).viewportDimension),
+      greaterThan(_position(tester).viewportDimension * 0.9),
+    );
+    await _pumpFor(tester, const Duration(seconds: 3));
+    expect(
+      broker.older,
+      hasLength(asked),
+      reason: 'a still reader is not paged on and on',
     );
 
+    await _placeBelowStart(tester, 0.3);
     await _wheel(tester, -40);
     await _pumpFor(tester, const Duration(seconds: 1));
-    expect(broker.older, hasLength(2), reason: 'moving again asks again');
+    expect(
+      broker.older.length,
+      greaterThan(asked),
+      reason: 'moving again asks again',
+    );
   });
 
   testWidgets('a long fast fling asks for a bounded number of pages', (
@@ -177,18 +189,14 @@ void main() {
     await gesture.up(timeStamp: time);
     await _pumpFor(tester, const Duration(seconds: 4));
     final policy = debugTranscriptPrefetch!.policy;
+    final afterLift = broker.older.length - atLift;
     expect(
-      broker.older.length - atLift,
-      lessThanOrEqualTo(policy.flingPages),
-      reason: 'after the finger left, the fling may ask for flingPages',
-    );
-    expect(
-      broker.older.length - atLift,
-      policy.flingPages,
-      reason: 'a fling this long reaches the limit',
+      afterLift,
+      inInclusiveRange(policy.flingPages, policy.shortPages),
+      reason: 'pages this short follow each other, up to a limit',
     );
     await _pumpFor(tester, const Duration(seconds: 2));
-    expect(broker.older.length - atLift, policy.flingPages);
+    expect(broker.older.length - atLift, afterLift);
   });
 
   testWidgets('a newer page into a released range that brings nothing and '

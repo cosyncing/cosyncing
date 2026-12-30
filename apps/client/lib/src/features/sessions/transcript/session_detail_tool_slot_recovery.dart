@@ -147,6 +147,7 @@ extension _SessionDetailToolSlotRecovery on SessionDetailController {
           transcriptWindow: state.transcriptWindow.applyLiveMessage(
             row,
             protectedKey: _historyViewportAnchorKey,
+            inView: liveHistoryViewportRowKeys,
           ),
         );
         _enqueueTranscriptPersistence(MessageWireEvent(seq: 0, message: row));
