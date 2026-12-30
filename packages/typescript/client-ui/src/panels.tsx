@@ -3,6 +3,7 @@ import { formatMessage, t, tr } from './i18n';
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Copy, GitFork, Undo2, Redo2, ChevronRight, Download, X } from 'lucide-react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
+import { CodeName, FileName, linkedFile, WebLink } from './links';
 import { useMarkdown } from './markdown';
 import type { Client } from '@cosyncing/broker-client';
 import type { AgentMessage, DiffBodyRef, FileChange, SessionInfo } from '@cosyncing/protocol';
@@ -83,10 +84,12 @@ export function RichText(props: Rich) {
   return <Suspense fallback={<Rendered {...props} plain/>}><Rendered {...props}/></Suspense>;
 }
 function Rendered({ source, pictures, plain }: Rich & { plain?: boolean }) {
-  return <Markdown {...useMarkdown(source, plain)} urlTransform={(url, key) => pictures && key === 'src' ? url : defaultUrlTransform(url)} components={{
+  return <Markdown {...useMarkdown(source, plain)} urlTransform={(url, key) => key === 'href' || pictures ? url : defaultUrlTransform(url)} components={{
     code: ({ className, children }) => {
       const language = /language-(\S+)/.exec(className ?? '')?.[1];
-      return language && typeof children === 'string' ? <Code text={children} language={language}/> : <code>{children}</code>;
+      if (typeof children !== 'string') return <code>{children}</code>;
+      // A block of code ends its last line. A code mark has none.
+      return language ? <Code text={children} language={language}/> : children.includes('\n') ? <code>{children}</code> : <CodeName text={children}/>;
     },
     img: ({ src, alt }) => {
       if (!pictures || typeof src !== 'string') return <span>{alt}</span>;
@@ -94,9 +97,10 @@ function Rendered({ source, pictures, plain }: Rich & { plain?: boolean }) {
       return url ? <img src={url} alt={alt}/> : <span>{alt}</span>;
     },
     a: ({ href, children, node }) => {
-      const link = { 'data-md': node?.properties['data-md'], 'data-link': href };
-      return href && /^https?:\/\//i.test(href) ?
-        <a {...link} href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span {...link}>{children}</span>;
+      const web = href && /^https?:\/\//i.test(href);
+      const file = href && !web ? linkedFile(href) : undefined;
+      return <span data-md={node?.properties['data-md']} data-link={href}>{web ? <WebLink href={href}>{children}</WebLink> :
+        file ? <FileName file={file} label={children !== file.path}>{children}</FileName> : children}</span>;
     },
   }}/>;
 }

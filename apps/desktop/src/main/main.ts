@@ -989,11 +989,13 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
   const page = window.webContents;
   page.once('did-finish-load', () => loaded.resolve());
   const { id } = page;
-  window.webContents.setWindowOpenHandler(({ url }) => {
+  window.webContents.setWindowOpenHandler(({ url, disposition }) => {
     if (/^https?:\/\//i.test(url) && url.length <= 2048) {
       const link = new URL(url);
+      // Ctrl or Cmd says it is meant. A plain click can be a slip, so it asks.
       if (!link.username && !link.password) {
-        void dialog.showMessageBox(window, { type: 'question', buttons: ['Cancel', 'Open in browser'],
+        if (disposition === 'background-tab') void shell.openExternal(link.href).catch(() => {});
+        else void dialog.showMessageBox(window, { type: 'question', buttons: ['Cancel', 'Open in browser'],
           defaultId: 0, cancelId: 0, message: 'Open ' + link.host + ' in your browser?', detail: link.href })
           .then(result => result.response === 1 ? shell.openExternal(link.href) : undefined)
           .catch(() => {});

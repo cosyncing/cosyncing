@@ -53,6 +53,12 @@
 * {box-sizing:border-box}
 body,h1,h2,h3,h4,p,dl,dd {margin:0}
 a {color:var(--link)}
+:is(.transcript,.reply) a {text-decoration:none;cursor:pointer;border-radius:3px}
+:is(.transcript,.reply) a:hover {text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+a>code {color:inherit}
+/* The address or path that Ctrl and a click would open. */
+::highlight(held-link) {color:var(--link);text-decoration:underline}
+.transcript.on-link {cursor:pointer}
 button,input,textarea,select {font:inherit;color:inherit;background:transparent;border:none;min-width:0}
 button,select,summary {cursor:pointer}
 button,select {display:inline-flex;align-items:center;gap:8px;font-size:.93rem;text-align:left;border-radius:6px;padding:6px 8px;white-space:nowrap;line-height:1.35}

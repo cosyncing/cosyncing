@@ -1,11 +1,11 @@
-import { createContext, useContext, useState } from 'react';
+import { useContext, useState } from 'react';
 import type { AgentMessage, ToolSemantic } from '@cosyncing/protocol';
-import type { Client, Ref } from '@cosyncing/broker-client';
 import { ExternalLink } from 'lucide-react';
 import { t, tr } from './i18n';
 import { Code, languageOf, Excerpt } from './code';
 import { DiffReference, Lines } from './diff';
 import { Middle } from './common';
+import { Workspace } from './links';
 
 export type Call = Extract<AgentMessage, { type: 'tool-call' }>;
 export type Result = Extract<AgentMessage, { type: 'tool-result' }>;
@@ -41,10 +41,7 @@ function content(value: unknown, depth = 0): unknown {
   return value;
 }
 
-// Only paths from a tool's structured fields become links. A path-like word
-// in prose or output may not exist, and a dead link is worse than plain text.
-type WorkspaceAccess = { client: Client; target: Ref; open(path: string, line?: number): void };
-export const Workspace = createContext<WorkspaceAccess | undefined>(undefined);
+// A path from a tool's structured fields. It needs no lookup.
 export function FileLink({ path, line }: { path: string; line?: number }) {
   const workspace = useContext(Workspace);
   const label = path + (line ? ':' + line : '');

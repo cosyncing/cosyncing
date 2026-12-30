@@ -1400,7 +1400,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await copied('bun test watcher.test.ts');
       await copyReply('.katex');
       await copied('$n^2$');
-      await reply.locator('p a').evaluate(link => window.getSelection()!.selectAllChildren(link));
+      await reply.getByRole('link', { name: 'watcher', exact: true }).evaluate(link => window.getSelection()!.selectAllChildren(link));
       await copyButton.click();
       await copied('[watcher](https://example.com/watch)');
       await transcript.locator('.run-summary').evaluate(footer => window.getSelection()!.selectAllChildren(footer));
@@ -1431,6 +1431,29 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await output.innerText()).not.toContain('"description"');
       await steps.scrollIntoViewIfNeeded();
       await capture('tools');
+      // With Ctrl or Cmd any path in the text is a link.
+      const source = page.locator('.panel .source');
+      const line = () => source.locator('mark').evaluate(node => node.parentElement!.dataset.line);
+      await output.getByText(/src\/index\.ts:42:rebuildIndex/).click({ modifiers: ['ControlOrMeta'], position: { x: 24, y: 14 } });
+      await source.locator('mark').waitFor();
+      expect(await line()).toBe('42');
+      await button('Close panel').click();
+      // A file in a reply opens with a click. An address asks first, unless
+      // the key says it is meant.
+      await transcript.locator('a.file-name').getByText('src/index.ts').click();
+      await source.getByText('// startup').waitFor();
+      await button('Close panel').click();
+      await app.evaluate(({ dialog, shell }) => {
+        const opened: string[] = [];
+        Object.assign(globalThis, { opened });
+        Object.assign(dialog, { showMessageBox: async () => { opened.push('asked'); return { response: 0 }; } });
+        Object.assign(shell, { openExternal: async (url: string) => { opened.push(url); } });
+      });
+      const opened = () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+      await transcript.getByRole('link', { name: 'watcher', exact: true }).click();
+      await eventually(async () => (await opened()).join() === 'asked', { what: 'the question before leaving the app' });
+      await transcript.getByRole('link', { name: 'watcher', exact: true }).click({ modifiers: ['ControlOrMeta'] });
+      await eventually(async () => (await opened()).join() === 'asked,https://example.com/watch', { what: 'the address in the browser' });
       await command.locator('summary').click();
       const file = actions.filter({ hasText: 'Read index.ts' });
       await file.locator('summary').click();
@@ -1438,7 +1461,6 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await file.locator('.lines').innerText()).toBe('41\n42\n43');
       // A tool's own path opens the file at the line it read.
       await file.getByRole('button', { name: 'src/index.ts:41' }).click();
-      const source = page.locator('.panel .source');
       await source.locator('mark').waitFor();
       expect(await source.evaluate(node => {
         const row = node.querySelector('mark')!.getBoundingClientRect();
@@ -1460,10 +1482,10 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await docs.locator('summary').click();
       await docs.getByRole('cell', { name: 'File change' }).waitFor();
       await docs.getByRole('table').evaluate(table => table.scrollIntoView({ block: 'center' }));
-      expect(await transcript.evaluate(view => {
-        const latest = view.parentElement?.querySelector('.tail');
-        return !latest || latest.getBoundingClientRect().top >= view.getBoundingClientRect().bottom - 1;
-      })).toBe(true);
+      // The way back to the latest message floats. A row of its own would move
+      // the page whenever the reader leaves the end.
+      await page.locator('.tail').waitFor();
+      expect(await transcript.evaluate(view => view.clientHeight === view.parentElement!.clientHeight)).toBe(true);
       await capture('tool-table');
       await steps.click();
       await failed.locator('summary').click();

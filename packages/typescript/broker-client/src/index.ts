@@ -34,7 +34,7 @@ export type Frame =
   | { kind: 'ended' | 'disconnected'; reason?: string; occupied?: boolean };
 export type Outgoing = { kind: ClientMessageKind; clientMessageId?: string; [key: string]: unknown };
 export type BrowserFile = { path: string; data: string; encoding: string; mimeType: string; truncated: boolean };
-export type Directory = { path: string; entries?: { name: string; type: string }[]; stat: { type: string } };
+export type Directory = { path: string; entries?: { name: string; type: string }[]; stat: { path: string; type: string } };
 export type Totals = { tokens: number; cost: number; requests: number };
 export type Report = {
   timezone?: string | null; day?: { start: number; end: number }; range?: { from: string; to: string; recognized: boolean };
@@ -109,7 +109,7 @@ export type Operations = {
   cancelDownload: [string, void];
   downloadProgress: [string, { received: number; total: number } | undefined];
   artifact: [Ref & { url: string }, Uint8Array];
-  findFiles: [Ref & { query: string; partial?: boolean }, { matches: { path: string }[]; partial?: boolean }];
+  findFiles: [Ref & { query: string; partial?: boolean }, { matches: { path: string; type?: string }[]; partial?: boolean; truncated?: boolean }];
   upload: [Ref & { name: string; size: number; mimeType: string }, { uploadId: string }];
   chunk: [Ref & { uploadId: string; offset: number; chunk: Uint8Array }, { offset: number }];
   complete: [Ref & { uploadId: string }, { stagedRef: string }];

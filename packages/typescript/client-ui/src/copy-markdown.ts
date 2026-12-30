@@ -34,7 +34,7 @@ function combine(parts: Run[]) {
 
 function inline(node: Node, range: Range, source: string): Run {
   if (node instanceof Text) return selected(range, node);
-  if (!(node instanceof HTMLElement) || node.matches('input,button,.heading-link,[hidden],[aria-hidden=true]')) return run('');
+  if (!(node instanceof HTMLElement) || node.matches('input,button,.heading-link,.link-target,[hidden],[aria-hidden=true]')) return run('');
   if (!range.intersectsNode(node)) return run('', false);
   if (node.matches('.katex,.katex-display')) {
     const { start, end } = offsets(node, source);
@@ -143,7 +143,7 @@ function block(element: HTMLElement, owner: Element, range: Range, source: strin
     } else if (part.whole) {
       joined = written;
       const first = element.firstElementChild;
-      if (first?.matches('code,[data-link]') && first.textContent === part.words) alone = part.alone;
+      if (first?.matches('code,a,[data-link]') && first.textContent === part.words) alone = part.alone;
       else alone = written.slice(marks.length);
       if (/^H[1-6]$/.test(element.tagName)) alone = alone.replace(/(?:[ \t]+#+[ \t]*|\r?\n[=-]+)$/, '');
     } else if (quote.test(marks)) {
