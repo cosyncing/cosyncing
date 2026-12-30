@@ -9,8 +9,9 @@ permissions:
   contents: read
 
 env:
-  TRIAL_FROM: 0.16.5
-  TRIAL_TO: 0.16.6
+  TRIAL_FROM: 0.16.6
+  # Empty: put the package built here in place of the installed app.
+  TRIAL_TO: ''
 
 jobs:
   upgrade:
@@ -28,6 +29,24 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.14.0
+      - name: Build the package
+        if: env.TRIAL_TO == ''
+        shell: bash
+        run: |
+          bun install --frozen-lockfile
+          node apps/desktop/node_modules/electron/install.js
+          bun run workspace:build
+          bun run scripts/desktop/package.ts
+          mkdir -p output/built
+          case "$RUNNER_OS" in
+            Linux) tar -xzf output/client-release/*-linux-x64.tar.gz -C output/built ;;
+            macOS) ditto -x -k output/client-release/*-unsigned.zip output/built ;;
+            Windows) /c/Windows/System32/tar.exe -xf output/client-release/*-unsigned.zip -C output/built ;;
+          esac
+          ls output/built
       - name: Prepare a Linux desktop
         if: runner.os == 'Linux'
         run: |

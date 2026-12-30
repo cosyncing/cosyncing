@@ -1,12 +1,14 @@
 /** Install a published release as its reader would, update it, and open the app. Clean hosted machines only. */
 import { Database } from 'bun:sqlite';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 if (process.env.GITHUB_ACTIONS !== 'true' && process.env.TRIAL_SESSION !== '1') throw Error('Hosted machines only.');
-const from = process.env.TRIAL_FROM!, to = process.env.TRIAL_TO!;
+const from = process.env.TRIAL_FROM!, to = process.env.TRIAL_TO || process.env.TRIAL_FROM!;
+// The unpacked package, when there is no published release to update to yet.
+const built = process.env.TRIAL_TO ? '' : resolve(process.env.TRIAL_BUILT ?? 'output/built');
 const windows = process.platform === 'win32', mac = process.platform === 'darwin';
 const results = resolve(process.env.TRIAL_RESULTS ?? 'output/upgrade-trial');
 mkdirSync(results, { recursive: true });
@@ -113,7 +115,7 @@ async function page() {
 
 try {
   const manifest = release(to) + 'release-manifest.json';
-  const electron = Number(to.split('.')[1]) >= 17;
+  const electron = !!built || Number(to.split('.')[1]) >= 17;
 
   if (mac) {
     // Which openssl does the installer meet, and what does it say about the published signature?
@@ -134,13 +136,22 @@ try {
   note('previous app has a server', previousServers() > 0, previousServers());
   await picture('1-previous-app');
 
-  const refused = await cosy('update-while-open', 'update', '--yes', '--manifest', manifest);
-  note('update leaves an open app alone', receipt().version === from && /running/i.test(refused.out + refused.err), { exit: refused.code, app: receipt().version, server: (await health().catch(() => ({ version: 'down' }))).version });
-  await stop();
+  if (built) {
+    await stop();
+    rmSync(place, { recursive: true, force: true });
+    const root = join(built, readdirSync(built)[0]!);
+    if (mac) await run('place', ['ditto', root, place]);
+    else cpSync(root, place, { recursive: true });
+    note('built package in place', existsSync(program));
+  } else {
+    const refused = await cosy('update-while-open', 'update', '--yes', '--manifest', manifest);
+    note('update leaves an open app alone', receipt().version === from && /running/i.test(refused.out + refused.err), { exit: refused.code, app: receipt().version, server: (await health().catch(() => ({ version: 'down' }))).version });
+    await stop();
 
-  const updated = await cosy('update', 'update', '--yes', '--manifest', manifest);
-  await until('server', health, 90);
-  note('update to ' + to, updated.code === 0 && receipt().version === to && (await health()).version === to, { exit: updated.code, app: receipt().version, server: (await health()).version });
+    const updated = await cosy('update', 'update', '--yes', '--manifest', manifest);
+    await until('server', health, 90);
+    note('update to ' + to, updated.code === 0 && receipt().version === to && (await health()).version === to, { exit: updated.code, app: receipt().version, server: (await health()).version });
+  }
   if (!electron) { open(); await Bun.sleep(8000); note('app runs after the update', await running() !== '0', await running()); await picture('2-updated-app'); await stop(); }
   else {
     open('--remote-debugging-port=9333');
@@ -153,11 +164,21 @@ try {
     writeFileSync(join(results, 'new-app.txt'), clean(text));
     // On a Mac the reader chooses to bring servers over, because the system asks for each sign-in.
     note('new app opens with the server of the previous one', mac ? /previous app/i.test(text) : imported.length === 1, { imported, text: clean(text).slice(0, 160) });
+    if (mac) {
+      const press = (words: string) => view.run(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>new RegExp(${JSON.stringify(words)},'i').test(b.innerText));b?.click();return b?.innerText})()`);
+      const pressed = [await press('previous app')];
+      await Bun.sleep(6000); await view.shot('2b-continue'); await picture('2b-screen');
+      pressed.push(await press('^(bring|import|continue|add)'));
+      await Bun.sleep(8000); await view.shot('2c-continue'); await picture('2c-screen');
+      note('servers brought over on the Mac', ((await view.run('window.workspace.list().then(l=>l.length)')) as number) === 1, { pressed, text: clean(await view.text()).slice(0, 300) });
+    }
     const about = await view.run(`(async()=>[window.workspace.release.version, await window.workspace.release.check().catch(String)])()`);
     note('new app knows its version', (about as unknown[])?.[0] === to, about);
     view.close();
-    const again = await cosy('update-again', 'update', '--yes', '--manifest', manifest);
-    note('nothing to update with the new app open', receipt().version === to, { exit: again.code, running: await running() });
+    if (!built) {
+      const again = await cosy('update-again', 'update', '--yes', '--manifest', manifest);
+      note('nothing to update with the new app open', receipt().version === to, { exit: again.code, running: await running() });
+    }
     await stop();
     open('--remote-debugging-port=9333');
     view = await page();

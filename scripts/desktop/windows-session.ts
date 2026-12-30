@@ -1,6 +1,6 @@
 /** The upgrade trial in a signed-in session of an ordinary Windows user. Hosted machines only. */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 if (process.env.GITHUB_ACTIONS !== 'true' || process.platform !== 'win32') throw Error('Hosted Windows only.');
@@ -9,6 +9,7 @@ mkdirSync(results, { recursive: true });
 const stage = mkdtempSync(join(process.env.ProgramData!, 'Desktop Upgrade '));
 copyFileSync(process.execPath, join(stage, 'bun.exe'));
 copyFileSync(resolve('scripts/desktop/upgrade-trial.ts'), join(stage, 'upgrade-trial.ts'));
+if (!process.env.TRIAL_TO) cpSync(resolve('output/built'), join(stage, 'built'), { recursive: true });
 
 // Hosted jobs are elevated. The released installer rightly refuses that account.
 // Keep the new user's password in memory and give it write access only to the results.
@@ -104,6 +105,7 @@ try {
 
 writeFileSync(join(stage, 'session.ps1'), `param([string] $results)
 $env:TRIAL_SESSION = '1'; $env:TRIAL_FROM = '${process.env.TRIAL_FROM}'; $env:TRIAL_TO = '${process.env.TRIAL_TO}'; $env:TRIAL_RESULTS = $results
+$env:TRIAL_BUILT = "$PSScriptRoot\\built"
 Set-Location $env:USERPROFILE
 & "$PSScriptRoot\\bun.exe" "$PSScriptRoot\\upgrade-trial.ts" *> "$results\\session.log"
 exit $LASTEXITCODE
