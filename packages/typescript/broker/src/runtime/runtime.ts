@@ -261,16 +261,16 @@ import { AuthFailureAttentionTracker } from '../attention/attention-policy.ts';
 import { BrokerHealthMonitor, type BrokerHealthSnapshot } from './broker-health.ts';
 import { BrokerHealthAttentionReconciler } from '../attention/broker-health-attention.ts';
 import { DeviceWakeCoalescer } from '../transport/push-wake.ts';
+import { createSetupDiagnosisContext } from '../installation/diagnosis-context.ts';
 import {
   fetchTokdashQuota,
-  resolveTokdashEndpoint,
+  TokdashReader,
   tokdashRejectionReason,
   TokdashQuotaEvaluator,
 } from '../installation/tokdash-quota.ts';
 import {
   checkTokdashReportWindow,
   fetchTokdashDayTokens,
-  fetchTokdashVersion,
   isTokdashReportDate,
   tokdashRecapUrl,
   withoutProjectNames,
@@ -851,18 +851,12 @@ function readMachinePeerConfig(): { peers: MachinePeerConfig[]; error?: string }
     return { peers: [], error: err instanceof Error ? err.message : String(err) };
   }
 }
-// The same resolution setup uses, from the same variable — an override that setup refuses must not be one
-// the runtime silently polls, and one setup accepts must not be one the runtime normalizes differently. The
-// refusal is logged rather than thrown: a typo in an optional variable must not stop the broker booting.
-const TOKDASH_ENDPOINT = resolveTokdashEndpoint(process.env.COSYNCING_TOKDASH_URL);
-if (TOKDASH_ENDPOINT.rejected) {
-  // The reason, never the value: `http://user:secret@127.0.0.1:55423` is refused for embedding credentials,
-  // and printing what was refused is how the secret reaches the broker log. Same rule, same words, as the
-  // wizard's — one refusal cannot read differently on two surfaces.
+const tokdash = new TokdashReader(createSetupDiagnosisContext());
+if (tokdash.endpoint.rejected) {
+  // A refused override may contain credentials. Only log the reason and the safe endpoint.
   console.warn(`${LOG_PREFIX} ignoring COSYNCING_TOKDASH_URL (value withheld): `
-    + `${tokdashRejectionReason(TOKDASH_ENDPOINT.rejected)}; using ${TOKDASH_ENDPOINT.baseUrl}`);
+    + `${tokdashRejectionReason(tokdash.endpoint.rejected)}; using ${tokdash.endpoint.baseUrl}`);
 }
-const TOKDASH_URL = TOKDASH_ENDPOINT.baseUrl;
 const TOKDASH_USAGE_PATHS = [
   '/api/usage/summary',
   '/api/usage/today',
@@ -1997,22 +1991,25 @@ function scheduleBrokerHealthAttentionReconcile(): void {
 }
 
 const tokdashQuotaEvaluator = new TokdashQuotaEvaluator();
-/**
- * Per-window report cache. The composite insights scan is a full pass over Tokdash's SQLite, and the
- * report page's period switcher walks the same handful of windows repeatedly.
- */
-const tokdashReportCache = new TokdashReportCache({
-  ttlMs: Math.max(0, envNumber('COSYNCING_TOKDASH_REPORT_CACHE_MS', 5 * 60_000)),
-});
-const tokdashReportService = new TokdashReportService({
-  baseUrl: TOKDASH_URL,
-  cache: tokdashReportCache,
-  identityTtlMs: Math.max(0, envNumber('COSYNCING_TOKDASH_FINGERPRINT_TTL_MS', 5 * 60_000)),
-});
+// A cached window and its in-flight scan belong to just one listener.
+let tokdashReportService: TokdashReportService | undefined;
+function tokdashReports(baseUrl: string): TokdashReportService {
+  if (tokdashReportService?.baseUrl !== baseUrl) {
+    tokdashReportService = new TokdashReportService({
+      baseUrl,
+      cache: new TokdashReportCache({
+        ttlMs: Math.max(0, envNumber('COSYNCING_TOKDASH_REPORT_CACHE_MS', 5 * 60_000)),
+      }),
+      identityTtlMs: Math.max(0, envNumber('COSYNCING_TOKDASH_FINGERPRINT_TTL_MS', 5 * 60_000)),
+    });
+  }
+  return tokdashReportService;
+}
+
 async function reconcileTokdashQuota(): Promise<void> {
   const optedIn = getQuotaWarningsEnabled();
   try {
-    const state = optedIn ? await fetchTokdashQuota(TOKDASH_URL) : undefined;
+    const state = optedIn ? await tokdash.read(fetchTokdashQuota) : undefined;
     // Durable rows are reconciled too: a restart begins with an empty evaluator.
     await reconcileQuotaWarnings(attentionService, tokdashQuotaEvaluator.evaluate(state, { optedIn }).active, state);
   } catch (error) {
@@ -2024,7 +2021,8 @@ async function reconcileTokdashQuota(): Promise<void> {
   if (!optedIn) return;
   try {
     const day = brokerLocalToday();
-    await reconcileDailyTokenMilestone(attentionService, day, await fetchTokdashDayTokens(TOKDASH_URL, day));
+    const tokens = await tokdash.read((baseUrl) => fetchTokdashDayTokens(baseUrl, day));
+    await reconcileDailyTokenMilestone(attentionService, day, tokens);
   } catch (error) {
     console.warn(`${LOG_PREFIX} Tokdash daily usage unavailable: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -5926,21 +5924,20 @@ function transportMailboxCapacityError(envelope: StoredTransportEnvelope): strin
 }
 
 async function fetchTokdashUsage(): Promise<Response> {
-  const baseUrl = TOKDASH_URL;
-  const checked: string[] = [];
-  for (const path of TOKDASH_USAGE_PATHS) {
-    const target = `${baseUrl}${path}`;
-    checked.push(path);
-    try {
-      const res = await fetch(target, { signal: AbortSignal.timeout(2500) });
-      if (!res.ok) continue;
-      const data = await res.json().catch(() => undefined);
-      if (data !== undefined) return json({ ok: true, baseUrl, endpoint: path, data });
-    } catch {
-      /* Try the next likely Tokdash endpoint. */
+  let baseUrl: string;
+  return tokdash.read(async (url) => {
+    baseUrl = url;
+    for (const path of TOKDASH_USAGE_PATHS) {
+      try {
+        const res = await fetch(`${url}${path}`, { signal: AbortSignal.timeout(2500), redirect: 'error' });
+        if (!res.ok) continue;
+        return json({ ok: true, baseUrl, endpoint: path, data: await res.json() });
+      } catch {
+        /* Try the next likely Tokdash endpoint. */
+      }
     }
-  }
-  return json({ ok: false, baseUrl, checked, error: 'Tokdash usage API unavailable' }, 502);
+    throw new Error('Tokdash usage API unavailable');
+  }).catch(() => json({ ok: false, baseUrl, checked: TOKDASH_USAGE_PATHS, error: 'Tokdash usage API unavailable' }, 502));
 }
 
 // Legacy derived label, kept only for /api/health back-compat. The persisted, user-facing concept is now
@@ -8274,8 +8271,10 @@ server = Bun.serve<WsData>({
 
     if (path === '/api/tokdash/quota' && req.method === 'GET') {
       try {
-        const data = await fetchTokdashQuota(TOKDASH_URL);
-        return json({ ok: true, baseUrl: TOKDASH_URL, endpoint: '/api/quota', data });
+        return await tokdash.read(async (baseUrl) => {
+          const data = await fetchTokdashQuota(baseUrl);
+          return json({ ok: true, baseUrl, endpoint: '/api/quota', data });
+        });
       } catch (error) {
         return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 502);
       }
@@ -8303,13 +8302,15 @@ server = Bun.serve<WsData>({
         return json({ ok: false, code: 'BAD_PARAM', error: refused }, 400);
       }
       try {
-        const { entry, servedFromCache } = await tokdashReportService.read(window);
+        const { baseUrl, entry, servedFromCache } = await tokdash.read(async (baseUrl) => ({
+          baseUrl, ...await tokdashReports(baseUrl).read(window),
+        }));
         // Project names are owner-only. The route stays observe-scoped because the counts are what
         // a paired device came for; it is the Amber facet that narrows, not the whole report.
         const owned = principal?.kind === 'owner';
         return json({
           ok: true,
-          baseUrl: TOKDASH_URL,
+          baseUrl,
           recapUrl: tokdashRecapUrl(process.env.COSYNCING_TOKDASH_WEB_URL, owned),
           cachedAt: entry.cachedAt,
           // Lets a device whose clock differs work out the reading's age.

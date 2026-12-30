@@ -64,17 +64,27 @@ function hostToolFreePath(bin: string): Record<string, string> {
 }
 
 let tokdash: FakeTokdash;
+let recorded: FakeTokdash;
 let broker: Broker;
 let owner: BrokerClient;
 let refusedOverride: Broker;
 
+function recordTokdash(dir: string, url: string): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'install.json'), JSON.stringify({
+    schema: 1, data_dir: dir, bind: '127.0.0.1', port: Number(new URL(url).port),
+  }), { mode: 0o600 });
+}
+
 beforeAll(async () => {
   tokdash = startFakeTokdash();
+  recorded = startFakeTokdash();
   [broker, refusedOverride] = await Promise.all([
     startBroker({
       name: 'usage',
       token: true,
       setup: (paths) => {
+        recordTokdash(join(paths.home, '.tokdash'), recorded.url);
         // State a broker inherits from earlier versions and hand edits: a preference
         // that is not a boolean, another setting beside it, and a report store this
         // broker cannot parse.
@@ -95,8 +105,10 @@ beforeAll(async () => {
     }),
     startBroker({
       name: 'usage-refused-url',
+      setup: (paths) => recordTokdash(join(paths.root, 'tokdash-data'), recorded.url),
       env: (paths) => ({
         ...hostToolFreePath(paths.bin),
+        TOKDASH_DATA_DIR: join(paths.root, 'tokdash-data'),
         COSYNCING_TOKDASH_URL: 'http://reader:hunter2-tokdash@127.0.0.1:9/api',
       }),
     }),
@@ -106,7 +118,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all([broker?.stop(), refusedOverride?.stop()]);
-  await tokdash?.stop();
+  await Promise.all([tokdash?.stop(), recorded?.stop()]);
 });
 
 async function report(client: BrokerClient, window: ReportWindow): Promise<any> {
@@ -740,6 +752,28 @@ describe('finished windows and preferences survive a restart', () => {
 });
 
 describe('a refused Tokdash override', () => {
+  test('quota and cached reports follow the recorded port when Tokdash moves', async () => {
+    const client = refusedOverride.client();
+    const window = finishedWindow(2);
+    recorded.answer('quota', lowCodexQuota(12));
+    expect((await owner.get('/api/tokdash/quota')).body.baseUrl).toBe(tokdash.url);
+    const before = await client.get('/api/tokdash/quota');
+    expect(before.body.baseUrl).toBe(recorded.url);
+    expect(before.body.data.providers.codex.buckets[0].remaining_percent).toBe(12);
+    expect((await report(client, window)).baseUrl).toBe(recorded.url);
+    expect((await report(client, window)).servedFromCache).toBe(true);
+
+    recordTokdash(join(refusedOverride.paths.root, 'tokdash-data'), tokdash.url);
+    recorded.outage(true);
+    const after = await client.get('/api/tokdash/quota');
+    expect(after.body.baseUrl).toBe(tokdash.url);
+    expect(after.body.data.providers.codex.buckets[0].remaining_percent).toBe(60);
+    expect((await client.get('/api/tokdash/usage')).body.baseUrl).toBe(tokdash.url);
+    const moved = await report(client, window);
+    expect(moved.baseUrl).toBe(tokdash.url);
+    expect(moved.servedFromCache).toBe(false);
+  });
+
   test('is reported at startup without echoing the value', async () => {
     const output = await eventually(() => {
       const text = refusedOverride.output();
