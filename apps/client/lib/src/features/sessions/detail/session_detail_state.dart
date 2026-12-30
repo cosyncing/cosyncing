@@ -50,10 +50,19 @@ final class SessionDraftSurface {
     required this.text,
     required this.token,
     required this.kind,
+    this.supersedes,
   });
 
   /// Text the composer should hold.
   final String text;
+
+  /// What the composer showed when this content was decided, for
+  /// [SessionDraftSurfaceKind.replace].
+  ///
+  /// The page applies a surface a frame or more later. A composer that shows
+  /// anything else by then holds words this decision never saw, and keeps
+  /// them.
+  final String? supersedes;
 
   /// Monotone application token; the page applies each token at most once and
   /// never replays a stale one.

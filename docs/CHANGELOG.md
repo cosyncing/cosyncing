@@ -22,6 +22,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   history earlier, and a slow page of collapsed steps can load the next
   page when there is still no room to scroll.
 
+### Fixed
+
+- The message box no longer goes back to an older draft, or to a prompt
+  that was already sent, after returning to a session, closing its tab,
+  updating the app or switching between browser tabs. A draft from another
+  device no longer replaces words typed after it, and **Keep what I typed**
+  keeps the text as it is when you choose it.
+
 ## 0.16.6 — 2026-12-29
 
 ### Changed

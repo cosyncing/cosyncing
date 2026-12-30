@@ -48,6 +48,17 @@ Future<void> reconnect(
   await app.settle();
 }
 
+/// Leaves the session for the list and opens it again. On a phone that builds
+/// a new page over the session, which stayed open.
+Future<void> leaveAndReturn(AppDriver app) async {
+  await app.go('/sessions');
+  expect(promptField, findsNothing);
+  if (find.byKey(const Key('workspace-open-drawer')).evaluate().isNotEmpty) {
+    await app.tapKey('workspace-open-drawer');
+  }
+  await app.openFromRoster('s1', cwd: '/work/studio');
+}
+
 void main() {
   group('relaying the draft', () {
     featureTest(
@@ -87,6 +98,64 @@ void main() {
         await app.settle();
         expect(app.composerText, 'my own words');
         expect(find.byKey(keepLocal), findsNothing);
+        // What is stored and shared follows what the user sees. Otherwise the
+        // next blur decides, at some later moment, which text survives.
+        await app.tick(debounce);
+        await app.settle();
+        expect(desk.draftText, 'my own words');
+        expect((await durableDrafts(f))['s1']!.text, 'my own words');
+      },
+    );
+
+    featureTest(
+      'a draft that arrives inside the debounce leaves the words being typed '
+      'alone',
+      (f) async {
+        final (app, _, desk) = await openComposer(f);
+        await app.type('still typing this');
+        await app.tick(const Duration(milliseconds: 50));
+        desk.writeFromElsewhere('from the terminal');
+        await app.settle();
+        await app.tick(debounce);
+        expect(app.composerText, 'still typing this');
+        expect(desk.draftText, 'still typing this');
+        expect(find.byKey(keepLocal), findsNothing);
+      },
+    );
+
+    featureTest(
+      'a draft that arrives during an IME composition never replaces words '
+      'composed after it',
+      (f) async {
+        final (app, _, desk) = await openComposer(f);
+        await app.focusComposer();
+        f.tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: 'first words',
+            selection: TextSelection.collapsed(offset: 11),
+            composing: TextRange(start: 6, end: 11),
+          ),
+        );
+        await app.tick(debounce);
+        await app.settle();
+        desk.writeFromElsewhere('from the terminal');
+        await app.settle();
+        f.tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: 'first words and more',
+            selection: TextSelection.collapsed(offset: 20),
+            composing: TextRange(start: 16, end: 20),
+          ),
+        );
+        await app.tick(const Duration(milliseconds: 50));
+        // Leaving the field ends the composition, and is when the draft that
+        // waited for it is looked at again.
+        primaryFocus?.unfocus();
+        await app.settle();
+        await app.tick(debounce);
+        await app.settle();
+        expect(app.composerText, 'first words and more');
+        expect(desk.draftText, 'first words and more');
       },
     );
 
@@ -353,6 +422,78 @@ void main() {
     );
   });
 
+  group('coming back to a session that stayed open', () {
+    featureTest(
+      'shows the draft as it was left, however often it was edited',
+      (f) async {
+        final (app, _, desk) = await openComposer(
+          f,
+          viewport: FeatureViewport.phone,
+        );
+        await app.type('first version');
+        await app.tick(debounce);
+        await leaveAndReturn(app);
+        expect(app.composerText, 'first version');
+
+        await app.type('second version');
+        await app.tick(debounce);
+        await leaveAndReturn(app);
+        expect(app.composerText, 'second version');
+        await app.background();
+        await app.foreground();
+        expect(desk.draftText, 'second version');
+        expect((await durableDrafts(f))['s1']!.text, 'second version');
+      },
+    );
+
+    featureTest('does not bring back a draft that was sent since', (f) async {
+      final (app, _, desk) = await openComposer(
+        f,
+        viewport: FeatureViewport.phone,
+      );
+      await app.type('ship it');
+      await app.tick(debounce);
+      await leaveAndReturn(app);
+      expect(app.composerText, 'ship it');
+      await app.pressSend();
+      await app.settle();
+      expect(desk.promptTexts, ['ship it']);
+
+      await leaveAndReturn(app);
+      expect(app.composerText, isEmpty);
+      expect(desk.draftText, isEmpty);
+      expect((await durableDrafts(f))['s1']?.text ?? '', isEmpty);
+    });
+  });
+
+  group('closing a tab whose text is already stored', () {
+    featureTest("keeps the newer draft another client wrote over this tab's", (
+      f,
+    ) async {
+      final (app, _, desk) = await openComposer(f);
+      await app.type('typed here first');
+      await app.tick(debounce);
+      primaryFocus?.unfocus();
+      await app.elapse(const Duration(seconds: 2));
+      desk.writeFromElsewhere('rewritten elsewhere');
+      await app.settle();
+      expect(app.composerText, 'rewritten elsewhere');
+
+      await app.tapKey('open-session-tab-close-codex/s1');
+      expect(desk.draftText, 'rewritten elsewhere');
+      expect((await durableDrafts(f))['s1']!.text, 'rewritten elsewhere');
+    });
+
+    featureTest('does not bring back the prompt it sent', (f) async {
+      final (app, _, desk) = await openComposer(f);
+      await app.send('ship it');
+      await app.settle();
+      await app.tapKey('open-session-tab-close-codex/s1');
+      expect(desk.draftText, isEmpty);
+      expect((await durableDrafts(f))['s1']?.text ?? '', isEmpty);
+    });
+  });
+
   group('sending a draft', () {
     featureTest(
       'a sent draft is gone everywhere: the composer, this device and the '
@@ -416,12 +557,17 @@ void main() {
       },
     );
 
-    featureTest('Keep what I typed discards the refused prompt', (f) async {
-      final (app, _) = await refusedBesideNewerText(f);
+    featureTest('Keep what I typed discards the refused prompt and keeps the '
+        'text as it is by then', (f) async {
+      final (app, desk) = await refusedBesideNewerText(f);
+      await app.type('newer thought, finished');
+      await app.tick(debounce);
       await app.tap(find.text('Keep what I typed'));
-      expect(app.composerText, 'newer thought');
+      await app.settle();
+      expect(app.composerText, 'newer thought, finished');
       expect(find.text('Recover kept version'), findsNothing);
-      expect((await durableDrafts(f))['s1']!.text, 'newer thought');
+      expect((await durableDrafts(f))['s1']!.text, 'newer thought, finished');
+      expect(desk.draftText, 'newer thought, finished');
     });
 
     featureTest(

@@ -382,8 +382,12 @@ extension SessionDetailDrafts on SessionDetailController {
   void stageLocalDraft(String text) {
     if (_disposed) return;
     _stagedLocalDraftText = text;
+    _stagedEditPending = true;
     _lastLocalDraftEditAt = ref.read(appClockProvider)();
-    if (text.isNotEmpty) _composerHeldContentGeneration = _composerGeneration;
+    if (text.isNotEmpty) {
+      _composerHeldContentGeneration = _composerGeneration;
+      _unbackedSurface = null; // the user moved on from it
+    }
     recordSessionDraftKeepalive(
       ref,
       _brokerScopeKey,
@@ -391,6 +395,26 @@ extension SessionDetailDrafts on SessionDetailController {
       text,
       _localDraft?.mutationVersion,
     );
+  }
+
+  /// Records content the page put into the composer itself: an applied
+  /// surface, or the clear after a send. It is not typing, so nothing here
+  /// owes the durable row a write.
+  void noteComposerText(String text) {
+    if (_disposed || _stagedLocalDraftText == text) return;
+    if (_stagedLocalDraftText == null && text.isEmpty) return;
+    _stagedLocalDraftText = text;
+    _stagedEditPending = false;
+  }
+
+  /// Typing no durable write holds yet, or null when there is none.
+  String? get _unsavedComposerText =>
+      _stagedEditPending ? _stagedLocalDraftText : null;
+
+  /// Marks the staged text as held by the durable row once [text] landed.
+  /// Typing that arrived while the write ran stays unsaved.
+  void _markStagedTextStored(String text) {
+    if (_stagedLocalDraftText == text) _stagedEditPending = false;
   }
 
   /// Re-offers the durable row to a composer that has just been built (DR1b).
@@ -443,16 +467,42 @@ extension SessionDetailDrafts on SessionDetailController {
       return; // a durability hiccup must never break opening a session
     }
     if (_disposed || _loadedDraftScopeKey != profileId) return;
-    final row = _localDraft;
-    if (row == null ||
-        row.text.isEmpty ||
-        row.submittedClientMessageId != null ||
-        state.draftConflict != null) {
+    // The page skips every surface older than itself, so this offer is all a
+    // new composer gets: it has to name whatever the session's draft is now.
+    final unsaved = _unsavedComposerText;
+    if (unsaved != null && unsaved.isNotEmpty) {
+      // The previous composer's last words never became durable (a refused
+      // write, or text over the size cap). This is their only copy.
+      _surfaceDraft(unsaved, kind: SessionDraftSurfaceKind.restoreIfEmpty);
       return;
     }
+    final row = _localDraft;
+    if (row == null || row.text.isEmpty) {
+      final unbacked = _unbackedSurface;
+      if (unbacked == null) return;
+      final removal = _pendingRecoveredPromptRemoval;
+      _surfaceUnbackedDraft(
+        unbacked.text,
+        kind: SessionDraftSurfaceKind.restoreIfEmpty,
+      );
+      if (removal != null && removal.token == unbacked.token) {
+        _pendingRecoveredPromptRemoval = (
+          token: _draftSurfaceToken,
+          clientMessageId: removal.clientMessageId,
+        );
+      }
+      return;
+    }
+    if (row.submittedClientMessageId != null) return;
     // This IS this attach's composer surface; hydration must not emit another.
     _draftHydrated = true;
-    _surfaceDraft(row.text, kind: SessionDraftSurfaceKind.restoreIfEmpty);
+    // Beside an unresolved choice the composer shows the side the banner calls
+    // the local one.
+    final local = state.draftConflict?.localText;
+    _surfaceDraft(
+      local == null || local.isEmpty ? row.text : local,
+      kind: SessionDraftSurfaceKind.restoreIfEmpty,
+    );
   }
 
   Future<void> _acceptObservedLocalDraft(
@@ -482,11 +532,14 @@ extension SessionDetailDrafts on SessionDetailController {
       return;
     }
 
-    final staged = _stagedLocalDraftText;
+    // Only typing this window has not stored can compete with the other
+    // window's write. Text it stored earlier is what that write replaced:
+    // treating it as competing would undo the other window's newer words, or
+    // bring back a draft it has just sent.
+    final staged = _unsavedComposerText;
     if (observed == null) {
       _localDraft = null;
       if (staged == null || staged.isEmpty) {
-        _stagedLocalDraftText = '';
         _surfaceDraft('', kind: SessionDraftSurfaceKind.replace);
         if (state.draftConflict != null) {
           state = state.copyWith(clearDraftConflict: true);
@@ -506,22 +559,24 @@ extension SessionDetailDrafts on SessionDetailController {
           scope,
         );
         _localDraft = stored;
+        _markStagedTextStored(staged);
       } on _StaleDraftRow {
         // A newer observation will re-derive from the row that won.
       }
       return;
     }
 
+    // If the durable row carries an unresolved second version, keep that
+    // bounded pair intact. The composer keeps what it shows, and the existing
+    // explicit choice must resolve before another shared publication can
+    // occur.
+    if (observed.conflictText != null) {
+      _localDraft = observed;
+      _restorePreservedDraftConflict(observed);
+      return;
+    }
+
     if (staged != null && staged != observed.text) {
-      // If the durable row already carries an unresolved second version, keep
-      // that bounded pair intact. The staged text remains in the mounted
-      // composer and the existing explicit choice must resolve before another
-      // shared publication can occur.
-      if (observed.conflictText != null) {
-        _localDraft = observed;
-        _restorePreservedDraftConflict(observed);
-        return;
-      }
       final preserved = observed.text;
       try {
         final stored = await _saveLocalDraft(
@@ -546,6 +601,7 @@ extension SessionDetailDrafts on SessionDetailController {
           );
         }
         _localDraft = stored;
+        _markStagedTextStored(staged);
       } on _StaleDraftRow {
         // Bounded CAS retry happens on the next accepted row emission.
       }
@@ -553,11 +609,6 @@ extension SessionDetailDrafts on SessionDetailController {
     }
 
     _localDraft = observed;
-    _stagedLocalDraftText = observed.text;
-    if (observed.conflictText != null) {
-      _restorePreservedDraftConflict(observed);
-      return;
-    }
     if (state.draftConflict != null) {
       state = state.copyWith(clearDraftConflict: true);
     }
@@ -656,8 +707,19 @@ extension SessionDetailDrafts on SessionDetailController {
         text: text,
         token: _draftSurfaceToken,
         kind: kind,
+        supersedes: _stagedLocalDraftText,
       ),
     );
+  }
+
+  /// Surfaces text no durable row holds, and keeps it available to a later
+  /// composer until one of them confirms it.
+  void _surfaceUnbackedDraft(
+    String text, {
+    required SessionDraftSurfaceKind kind,
+  }) {
+    _surfaceDraft(text, kind: kind);
+    _unbackedSurface = (text: text, token: _draftSurfaceToken);
   }
 
   /// Persists one coalesced local edit (online or offline) and relays it when
@@ -676,7 +738,9 @@ extension SessionDetailDrafts on SessionDetailController {
 
   Future<({SessionDraftPersistenceResult persistence, bool published})>
   _recordLocalDraftLocked(String text, _DraftScope scope) async {
-    _stagedLocalDraftText = text;
+    // This write may have waited behind others. Typing that arrived since is
+    // what the composer shows now, and must not be rolled back to this value.
+    if (!_stagedEditPending) _stagedLocalDraftText = text;
     SessionLocalDraft? next;
     try {
       final profileId =
@@ -706,6 +770,7 @@ extension SessionDetailDrafts on SessionDetailController {
         );
       }
       if (_localDraft == null && text.isEmpty) {
+        _markStagedTextStored(text);
         return (
           persistence: SessionDraftPersistenceResult.alreadyPersisted,
           published: false,
@@ -729,6 +794,7 @@ extension SessionDetailDrafts on SessionDetailController {
           published: false,
         );
       }
+      _markStagedTextStored(text);
     } on _StaleDraftScope {
       rethrow;
     } on Object {
@@ -819,6 +885,16 @@ extension SessionDetailDrafts on SessionDetailController {
       // SQLite and republish text the shared copy already holds.
       return existing;
     }
+    if (existing != null &&
+        existing.submittedClientMessageId != null &&
+        !_stagedEditPending &&
+        text.trim() == existing.text) {
+      // The composer still shows the prompt a send has taken over, because
+      // leaving the page or the app outran the send. That is not a new edit:
+      // storing it as one would drop the row's link to the send, and the sent
+      // prompt would come back as everyone's unsent draft.
+      return existing;
+    }
     _lastLocalDraftEditAt = ref.read(appClockProvider)();
     try {
       final stored = await _saveLocalDraft(edited(existing), scope);
@@ -882,16 +958,20 @@ extension SessionDetailDrafts on SessionDetailController {
     return result.persistence;
   }
 
-  /// Flushes whatever the mounted composer last staged, for a caller that
-  /// cannot reach the composer itself.
+  /// Makes the composer's unsaved typing durable, for a caller that cannot
+  /// reach the composer itself.
   ///
   /// The page-level barrier flushes `_promptController.text`, which only a
   /// widget holding that controller can read. The opened-sessions close paths
-  /// run from the tab strip and from the keyboard — neither has the composer —
-  /// yet closing a tab is exactly the boundary that must not lose a draft.
-  /// [stageLocalDraft] already records the live value inside the keystroke's
-  /// own turn, so the controller holds the same text the composer shows and
-  /// this is the SAME flush, not a second persistence concept.
+  /// run from the tab strip and from the keyboard, and an app update runs over
+  /// every open session — none of them has the composer, yet each is exactly
+  /// the boundary that must not lose a draft. [stageLocalDraft] records the
+  /// live value inside the keystroke's own turn, so this is the SAME flush,
+  /// not a second persistence concept.
+  ///
+  /// Text that is already durable is never written again: by now the row may
+  /// hold something newer, or the text may have been sent. The caller still
+  /// waits for the draft writes in progress.
   ///
   /// Returns null when nothing was ever staged (no composer mounted, or a
   /// profile switch reset it). Null rather than a completed future is what
@@ -901,7 +981,11 @@ extension SessionDetailDrafts on SessionDetailController {
   Future<SessionDraftPersistenceResult>? flushStagedLocalDraft() {
     final staged = _stagedLocalDraftText;
     if (staged == null) return null;
-    return flushLocalDraft(staged);
+    if (_stagedEditPending) return flushLocalDraft(staged);
+    return _serializeDraftMutation(
+      (_) async => SessionDraftPersistenceResult.alreadyPersisted,
+      whenStale: SessionDraftPersistenceResult.alreadyPersisted,
+    );
   }
 
   /// Backwards-compatible draft relay: persists locally, then publishes when
@@ -1462,6 +1546,38 @@ extension SessionDetailDrafts on SessionDetailController {
     if (row == null || !row.dirty) {
       // Clean (or outbox-submitted) rows adopt a newer shared revision.
       if (row != null && revision <= row.baseBrokerRevision) return;
+      final unsaved = _unsavedComposerText;
+      if (unsaved != null &&
+          unsaved.isNotEmpty &&
+          unsaved != event.text &&
+          unsaved.length <= maxLocalDraftTextChars) {
+        // The row is only clean because the debounce has not stored what the
+        // user is typing right now. Same rule as the live typing race below:
+        // local wins, on the new base.
+        await _saveLocalDraft(
+          (row ??
+                  SessionLocalDraft.create(
+                    brokerProfileId: profileId,
+                    sessionKey: arg,
+                    text: unsaved,
+                  ))
+              .copyWith(
+                text: unsaved,
+                localRevision: (row?.localRevision ?? 0) + 1,
+                dirty: true,
+                baseBrokerRevision: revision,
+                clearSubmitted: true,
+                clearPendingClear: true,
+                clearConflict: true,
+                updatedAt: DateTime.now(),
+              ),
+          scope,
+        );
+        _markStagedTextStored(unsaved);
+        _draftPublishRetries = 0;
+        _republishAfterBaseAdvance();
+        return;
+      }
       if (event.text.isEmpty) {
         // A clear tombstone. A clean row MUST adopt it, otherwise a device
         // that was offline across another client's clear/send keeps showing a
@@ -1611,8 +1727,8 @@ extension SessionDetailDrafts on SessionDetailController {
   /// (the broker accepts a write based on the current one). The preserved text
   /// stays DURABLE until that publish is acknowledged — clearing it on the
   /// socket write would lose the other version if the app died in between. For
-  /// a recovered unsent prompt there is nothing to publish: the choice is to
-  /// discard the recovered text, which resolves locally.
+  /// a recovered unsent prompt the choice discards the recovered text, which
+  /// resolves locally; what is published is this device's own text.
   Future<void> resolveDraftConflictKeepLocal() => _serializeDraftMutation(
     _resolveDraftConflictKeepLocalLocked,
     whenStale: null,
@@ -1638,10 +1754,19 @@ extension SessionDetailDrafts on SessionDetailController {
         }
         final row = _localDraft;
         if (row == null) return;
+        // Typing may have gone on under the banner. "What I typed" is what the
+        // composer shows now, not what it showed when the banner appeared.
+        final shown = _stagedLocalDraftText;
+        final kept =
+            shown == null ||
+                shown.isEmpty ||
+                shown.length > maxLocalDraftTextChars
+            ? conflict.localText
+            : shown;
         if (conflict.kind == SessionDraftConflictKind.unsentPrompt) {
-          await _saveLocalDraft(
+          final stored = await _saveLocalDraft(
             row.copyWith(
-              text: conflict.localText,
+              text: kept,
               localRevision: row.localRevision + 1,
               dirty: true,
               clearSubmitted: true,
@@ -1651,13 +1776,16 @@ extension SessionDetailDrafts on SessionDetailController {
             ),
             scope,
           );
-          _stagedLocalDraftText = conflict.localText;
+          _markStagedTextStored(kept);
           state = state.copyWith(clearDraftConflict: true);
+          // Nothing typed under the banner was shared while it was up.
+          _draftPublishRetries = 0;
+          await _publishLocalDraft(stored);
           return;
         }
         final stored = await _saveLocalDraft(
           row.copyWith(
-            text: conflict.localText,
+            text: kept,
             localRevision: row.localRevision + 1,
             baseBrokerRevision:
                 conflict.sharedRevision ?? row.baseBrokerRevision,
@@ -1666,7 +1794,7 @@ extension SessionDetailDrafts on SessionDetailController {
           ),
           scope,
         );
-        _stagedLocalDraftText = conflict.localText;
+        _markStagedTextStored(kept);
         state = state.copyWith(clearDraftConflict: true);
         _draftPublishRetries = 0;
         await _publishLocalDraft(stored);
@@ -1708,7 +1836,7 @@ extension SessionDetailDrafts on SessionDetailController {
           // page to confirm this exact surface token landed
           // ([confirmDraftSurfaceApplied]); until then every reopen simply
           // offers the row again.
-          _surfaceDraft(
+          _surfaceUnbackedDraft(
             conflict.sharedText,
             kind: SessionDraftSurfaceKind.forceReplace,
           );
@@ -1748,7 +1876,9 @@ extension SessionDetailDrafts on SessionDetailController {
               ),
           scope,
         );
+        // The choice replaces whatever the composer holds, unsaved or not.
         _stagedLocalDraftText = conflict.sharedText;
+        _stagedEditPending = false;
         state = state.copyWith(clearDraftConflict: true);
         // Forced for the same reason as the recovered branch: an explicit
         // resolution is the user acting, not remote content racing them. Here
@@ -1793,6 +1923,7 @@ extension SessionDetailDrafts on SessionDetailController {
     if (_nonEmptySurfaceTokens[token] == _composerGeneration) {
       _composerHeldContentGeneration = _composerGeneration;
     }
+    if (_unbackedSurface?.token == token) _unbackedSurface = null;
     final pending = _pendingRecoveredPromptRemoval;
     if (pending == null || pending.token != token) {
       return Future<void>.value();
@@ -1897,9 +2028,12 @@ extension SessionDetailDrafts on SessionDetailController {
   /// the shared record under an `updateId` the prompt never reported — so the
   /// broker would not recognize the draft as this sender's, and the text this
   /// prompt just sent would survive as everyone's shared draft.
-  _DraftHandoff _beginDraftHandoff() {
+  _DraftHandoff _beginDraftHandoff({required String sentText}) {
     _draftHandoffInFlight = true;
     final row = _localDraft;
+    // The send owns this text now, along with whatever spacing the composer
+    // still shows around it. It is no longer typing left to store.
+    if (_stagedLocalDraftText?.trim() == sentText) _stagedEditPending = false;
     // Reported whatever the negotiated capability is, including while it is
     // still unknown. A broker that predates the field ignores it and keeps its
     // unconditional clear exactly as before, so there is nothing to gain by
@@ -2191,7 +2325,10 @@ extension SessionDetailDrafts on SessionDetailController {
         // text, not merely retain it in a table no UI reads. The composer gets
         // it back in memory (only into an empty composer, like every restore),
         // where the too-long status already explains its reduced durability.
-        _surfaceDraft(text, kind: SessionDraftSurfaceKind.restoreIfEmpty);
+        _surfaceUnbackedDraft(
+          text,
+          kind: SessionDraftSurfaceKind.restoreIfEmpty,
+        );
         return;
       }
       await _ensureLocalDraftLoadedFor(profileId, scope);
@@ -2205,7 +2342,7 @@ extension SessionDetailDrafts on SessionDetailController {
         // is in the composer, so it holds the composer as surely as a stored
         // edit holds the row, and a restore into an empty composer only would
         // drop the refused prompt before that edit overwrites the row.
-        final staged = _stagedLocalDraftText;
+        final staged = _unsavedComposerText;
         final typedSince =
             staged != null &&
             staged.isNotEmpty &&
@@ -2298,6 +2435,8 @@ extension SessionDetailDrafts on SessionDetailController {
     _localDraftSubscription = null;
     _observedDraftScopeKey = null;
     _stagedLocalDraftText = null;
+    _stagedEditPending = false;
+    _unbackedSurface = null;
     _ownedDraftMutationVersions.clear();
     _ownedDraftDeletesAwaitingObservation = 0;
     _localDraft = null;
