@@ -89,6 +89,13 @@ if (process.isMainFrame) {
       id: process.argv.find(arg => arg.startsWith('--workspace-id='))!.slice('--workspace-id='.length),
       platform: process.platform,
       overlay: (dark: boolean) => { void invoke('overlay', dark); },
+      zoom(receive: (change: { factor: number; say?: boolean }) => void) {
+        const listener = (_event: unknown, change: { factor: number; say?: boolean }) => receive(change);
+        ipcRenderer.on('zoom', listener);
+        void invoke('zoom').then(factor => receive({ factor }));
+        return () => { ipcRenderer.removeListener('zoom', listener); };
+      },
+      setZoom: (to: 'in' | 'out' | 1) => { void invoke('zoom', to); },
       listen(receive: (event: WindowEvent) => void) {
         const listener = (_event: unknown, value: WindowEvent) => receive(value);
         ipcRenderer.on('tab-event', listener);

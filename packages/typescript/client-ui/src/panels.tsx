@@ -184,7 +184,7 @@ export function Diagnostics({ state, latency }: { state: Snapshot; latency: numb
     <button onClick={() => download(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), 'performance.json')}>
       <Download/>{t('Export measurements')}</button></section>;
 }
-export function Panel({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
-  return <aside className="panel"><header><ChevronRight/><strong>{title}</strong><button aria-label={t('Close panel')} onClick={close}><X/></button></header>
+export function Panel({ title, children, dock, close }: { title: string; children: ReactNode; dock?: ReactNode; close: () => void }) {
+  return <aside className="panel"><header><ChevronRight/><strong>{title}</strong>{dock}<button aria-label={t('Close panel')} onClick={close}><X/></button></header>
     <div className="panel-content">{children}</div></aside>;
 }

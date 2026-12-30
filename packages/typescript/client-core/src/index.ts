@@ -45,6 +45,19 @@ export type PreviousResult = Omit<PreviousSummary, 'servers'> & {
   existing: string[]; conflicts: string[]; blockedProxies: string[]; skippedAddresses: number;
   skipped: { group: keyof PreviousChoices; reason: 'existing' | 'missing' | 'full' | 'unselected'; count: number }[];
 };
+export const pages = ['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Settings', 'Updates'] as const;
+export type Page = typeof pages[number];
+export function pageOf(key: string) {
+  if (typeof key === 'string' && key.startsWith('page:')) return pages.find(name => key === 'page:' + name);
+}
+export function sessionRef(key: string): Ref | undefined {
+  if (typeof key !== 'string' || !key.startsWith('[')) return;
+  try {
+    const ref = JSON.parse(key);
+    if (Array.isArray(ref) && ref.length === 2 && ref.every(s => typeof s === 'string' && s) && JSON.stringify(ref) === key)
+      return { tool: ref[0], id: ref[1] };
+  } catch { /* Invalid tab key. */ }
+}
 export type Tab = { server: string; key: string; source: string; title?: string };
 export type Drop = { pane: string; edge?: 'left' | 'right' | 'top' | 'bottom'; before?: string };
 export type WindowEvent =
@@ -57,6 +70,9 @@ export interface Host {
     id: string;
     platform: string;
     overlay(dark: boolean): void;
+    // Reports the zoom at once and after each change. `say` marks the window that asked.
+    zoom(receive: (change: { factor: number; say?: boolean }) => void): () => void;
+    setZoom(to: 'in' | 'out' | 1): void;
     listen(receive: (event: WindowEvent) => void): () => void;
     register(server: string, tabs: [string, string][]): Promise<string[]>;
     focus(server: string, key: string, row?: string, text?: string, path?: string, position?: number): Promise<boolean>;
@@ -125,7 +141,9 @@ export type Snapshot = {
   reconnects: number; attached?: boolean; interrupted?: boolean; occupied?: boolean;
 };
 export function errorText(error: unknown) {
-  return error instanceof Error ? error.message : 'Operation failed';
+  if (!(error instanceof Error)) return 'Operation failed';
+  // What the runtime calls a server that does not answer.
+  return /(^|: )fetch failed$/.test(error.message) ? 'Could not reach this address.' : error.message;
 }
 // Errors can arrive as String(error). The class name says nothing to a reader.
 const plain = (message: string) => message.replace(/^attach failed: /, '').replace(/^(?:\w*Error: )+/, '');

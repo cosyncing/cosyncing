@@ -1,4 +1,4 @@
-import type { Bounds } from '@cosyncing/client-core';
+import { pageOf, sessionRef, type Bounds } from '@cosyncing/client-core';
 
 export type Side = 'Files' | 'Changes' | 'Diagnostics' | 'Terminal' | 'Status';
 export type FileTab = { path: string; artifact?: string; preview?: boolean };
@@ -6,8 +6,14 @@ export const fileId = (tab: FileTab) => tab.artifact ? '\0' + tab.artifact : tab
 
 export type Leaf = {
   fileTabs?: Record<string, FileTab[]>;
-  id: string; tabs: string[]; active: string; titles?: Record<string, string>; side?: Side; width: number; height?: number; file?: string;
+  lastSession?: string;
+  id: string; tabs: string[]; active: string; titles?: Record<string, string>; side?: Side; width: number; height?: number; below?: boolean; file?: string;
 };
+// Keep the pane's stream and file selection while a page is in front.
+export function sessionIn(pane: Leaf) {
+  if (!pageOf(pane.active)) return pane.active;
+  return pane.lastSession && pane.tabs.includes(pane.lastSession) && !pageOf(pane.lastSession) ? pane.lastSession : '';
+}
 // Earlier layouts and links from another window carry just the current path.
 export function openFiles(pane: Leaf) {
   const tabs = pane.fileTabs?.[pane.active] ?? [];
@@ -38,9 +44,14 @@ export type SavedLayout = Layout | (Frame & Omit<Leaf, 'id'>);
 function blank(id: string): Leaf { return { id, tabs: [], active: '', width: 440 }; }
 export function readLayout(saved?: SavedLayout, collapsed = false): Layout {
   if (!saved) return { name: '', sidebar: 258, collapsed, tree: blank('p0'), focus: 'p0' };
-  if ('tree' in saved) return saved;
-  const { name, sidebar, bounds, collapsed: hidden, ...pane } = saved;
-  return { name, sidebar, bounds, collapsed: hidden, tree: { ...pane, id: 'p0' }, focus: 'p0' };
+  let layout: Layout;
+  if ('tree' in saved) layout = saved;
+  else {
+    const { name, sidebar, bounds, collapsed: hidden, ...pane } = saved;
+    layout = { name, sidebar, bounds, collapsed: hidden, tree: { ...pane, id: 'p0' }, focus: 'p0' };
+  }
+  const unknown = leaves(layout.tree).flatMap(p => p.tabs.filter(key => !pageOf(key) && !sessionRef(key)));
+  return unknown.length ? remove(layout, unknown) : layout;
 }
 export function leaves(tree: Tree): Leaf[] {
   return 'tabs' in tree ? [tree] : [...leaves(tree.first), ...leaves(tree.second)];
@@ -64,7 +75,10 @@ export function remove(layout: Layout, keys: string[], emptyPane?: string): Layo
       const titles = { ...node.titles };
       const fileTabs = { ...node.fileTabs };
       for (const key of keys) { delete titles[key]; delete fileTabs[key]; }
-      return { ...node, tabs, titles, fileTabs, ...(tabs.includes(node.active) ? {} : { active: tabs.at(-1)!, file: undefined }) };
+      const session = sessionIn(node);
+      const active = tabs.includes(node.active) ? node.active : tabs.includes(session) ? session : tabs.at(-1)!;
+      const lastSession = pageOf(active) && tabs.includes(session) ? session : undefined;
+      return { ...node, tabs, titles, fileTabs, active, lastSession, file: tabs.includes(session) ? node.file : undefined };
     }
     const first = cut(node.first), second = cut(node.second);
     if (!first || !second) return first ?? second;
@@ -94,13 +108,16 @@ export function place(layout: Layout, pane: Leaf, key: string, title?: string, e
   if (from && from !== dest) layout = remove(layout, [key]);
   const tabs = [...dest.tabs];
   if (!tabs.includes(key) || before !== undefined && before !== key) {
-    const index = before ? tabs.indexOf(before) : -1;
     if (tabs.includes(key)) tabs.splice(tabs.indexOf(key), 1);
+    const index = before ? tabs.indexOf(before) : -1;
     tabs.splice(index < 0 ? tabs.length : index, 0, key);
   }
   const label = title || from?.titles?.[key];
   const moving = from && from !== dest && from.fileTabs?.[key];
-  return patch(layout, dest.id, { active: key, tabs, file: from?.active === key ? from.file : undefined,
+  const page = pageOf(key);
+  const lastSession = page ? sessionIn(dest) || undefined : undefined;
+  const file = page ? dest.file : from && sessionIn(from) === key ? from.file : undefined;
+  return patch(layout, dest.id, { active: key, tabs, lastSession, file,
     ...(moving && { fileTabs: { ...dest.fileTabs, [key]: moving } }),
     ...(label && { titles: { ...dest.titles, [key]: label } }) });
 }

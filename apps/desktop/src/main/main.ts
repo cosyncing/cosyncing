@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { connect, originOf, type Client, type Profile, type Ref, type Stream, type Attach,
   type Operation, type Arguments, type Outgoing } from '@cosyncing/broker-client';
-import { sessionKey, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
+import { pageOf, sessionKey, sessionRef, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
 import { content } from './content';
 import { redeem } from './pairing';
 import * as installer from './install';
@@ -324,6 +324,9 @@ async function groupServers(added?: string) {
 const canStay = process.platform === 'win32' || process.platform === 'darwin';
 const optionsFile = join(home, 'desktop.json');
 let staying = canStay;
+// The steps of a browser. Every window uses the same zoom, as in an editor.
+const zooms = [.5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+let zoom = 1;
 let quitting = false;
 let tray: Tray | undefined;
 declare const WORKSPACE_TRAY: Record<string, [open: string, quit: string]>;
@@ -337,11 +340,20 @@ function reveal() {
   if (!window) return void createWindow();
   focusWindow(window);
 }
+const saveOptions = (options: { staying: boolean; zoom: number }) => writeFile(optionsFile, JSON.stringify(options), { mode: 0o600 });
+// A white tile on a light taskbar, a black one on a dark taskbar.
+const themeIcon = () => nativeImage.createFromPath(join(resources,
+  nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark.ico' : 'light.ico'));
+if (process.platform === 'win32') nativeTheme.on('updated', () => {
+  const icon = themeIcon();
+  tray?.setImage(icon);
+  for (const window of windows) if (!window.isDestroyed()) window.setIcon(icon);
+});
 function showTray() {
   if (process.platform !== 'win32' || !staying) { tray?.destroy(); tray = undefined; return; }
   if (tray) return;
   const [open, quit] = WORKSPACE_TRAY[app.getLocale().split('-')[0]!] ?? WORKSPACE_TRAY.en!;
-  tray = new Tray(nativeImage.createFromPath(join(resources, 'tray.ico')));
+  tray = new Tray(themeIcon());
   tray.setToolTip('cosyncing');
   tray.setContextMenu(Menu.buildFromTemplate([{ label: open, click: reveal }, { type: 'separator' },
     { label: quit, click: () => app.quit() }]));
@@ -350,7 +362,7 @@ function showTray() {
 ipcMain.handle('keep-running', async (event, value?: boolean) => {
   verify(event);
   if (typeof value === 'boolean' && canStay) {
-    await writeFile(optionsFile, JSON.stringify({ staying: value }), { mode: 0o600 });
+    await saveOptions({ staying: value, zoom });
     staying = value;
     showTray();
   }
@@ -597,7 +609,7 @@ async function clearContent(id: string) {
 ipcMain.handle('content', (event, readingId: string, edit: ContentEdit) => {
   verify(event);
   const id = [...readingIds].find(([, key]) => key === readingId)?.[0];
-  if (!id || typeof edit === 'object' && 'transcript' in edit && !validKey(edit.transcript)) return {};
+  if (!id || typeof edit === 'object' && 'transcript' in edit && !sessionRef(edit.transcript)) return {};
   return content(home, id, edit, () => readingIds.get(id) === readingId && saved.has(id) && !sessionOnly.has(id));
 });
 let paired: { id: string; name: string } | undefined;
@@ -930,21 +942,46 @@ ipcMain.handle('placement', (event, rect?: Rectangle) => {
   }
   return window.getNormalBounds();
 });
-function overlay(dark: boolean) {
-  return { height: 40, color: dark ? '#101010' : '#f7f7f7', symbolColor: dark ? '#ededed' : '#222222' };
+const dark = new WeakMap<BrowserWindow, boolean>();
+// The window's own buttons don't zoom. Keep them level with the tab strip.
+function fitButtons(window: BrowserWindow) {
+  if (process.platform === 'win32') window.setTitleBarOverlay(overlay(dark.get(window) ?? nativeTheme.shouldUseDarkColors));
+  if (process.platform === 'darwin') window.setWindowButtonPosition(zoom === 1 ? null : { x: 12, y: Math.max(4, Math.round(20 * zoom - 7)) });
 }
-ipcMain.handle('overlay', (event, dark: boolean) => {
+function setZoom(to: unknown, from?: Electron.WebContents) {
+  const next = to === 1 ? 1 : to === 'in' ? zooms.find(step => step > zoom) : to === 'out' ? zooms.findLast(step => step < zoom) : undefined;
+  if (!next) return;
+  zoom = next;
+  for (const window of windows) {
+    if (window.isDestroyed()) continue;
+    window.webContents.setZoomFactor(zoom);
+    fitButtons(window);
+    window.webContents.send('zoom', { factor: zoom, say: window.webContents === from });
+  }
+  void saveOptions({ staying, zoom }).catch(() => { console.warn('Could not save the zoom.'); });
+}
+ipcMain.handle('zoom', (event, to?: unknown) => {
   verify(event);
-  if (process.platform === 'win32') BrowserWindow.fromWebContents(event.sender)!.setTitleBarOverlay(overlay(dark === true));
+  setZoom(to);
+  return zoom;
+});
+function overlay(dark: boolean) {
+  return { height: Math.round(40 * zoom), color: dark ? '#101010' : '#f7f7f7', symbolColor: dark ? '#ededed' : '#222222' };
+}
+ipcMain.handle('overlay', (event, value: boolean) => {
+  verify(event);
+  const window = BrowserWindow.fromWebContents(event.sender)!;
+  dark.set(window, value === true);
+  fitButtons(window);
 });
 function createWindow(placement = 'primary', bounds = positions.get(placement)) {
   const window = new BrowserWindow({
     title: 'cosyncing', ...fit(bounds),
-    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: overlay(nativeTheme.shouldUseDarkColors) } :
+    ...(process.platform === 'win32' ? { icon: themeIcon(), titleBarStyle: 'hidden', titleBarOverlay: overlay(nativeTheme.shouldUseDarkColors) } :
       process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),
     minWidth: 480, minHeight: 420, backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#fcfcfc', autoHideMenuBar: true,
     webPreferences: { additionalArguments: ['--workspace-id=' + placement], preload: join(resources, 'preload.cjs'), sandbox: true,
-      contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false },
+      contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false, zoomFactor: zoom },
   });
   windows.add(window);
   byId.set(placement, window);
@@ -974,6 +1011,18 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
     if (items.length) Menu.buildFromTemplate(items).popup({ window });
   });
   window.webContents.on('will-attach-webview', event => event.preventDefault());
+  window.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.alt || !(input.control || input.meta)) return;
+    const to = ['+', '='].includes(input.key) ? 'in' : input.key === '-' ? 'out' : input.key === '0' ? 1 : undefined;
+    if (to) { event.preventDefault(); setZoom(to, page); }
+  });
+  let turned = 0;
+  window.webContents.on('zoom-changed', (_event, direction) => {
+    // Electron can report one step of the wheel twice.
+    if (Date.now() - turned < 30) return;
+    turned = Date.now();
+    setZoom(direction, page);
+  });
   const cancelWait = () => waits.get(id)?.cancel();
   function release() {
     // The window no longer has its page once it is closed.
@@ -1048,16 +1097,11 @@ function focusWindow(window: BrowserWindow) {
   window.show();
   window.focus();
 }
-function validKey(key: string) {
-  if (typeof key !== 'string') return false;
-  const ref = JSON.parse(key);
-  return Array.isArray(ref) && ref.length === 2 && ref.every(s => typeof s === 'string' && s) && JSON.stringify(ref) === key;
-}
 // Register inactive tabs too. Switching servers leaves their ownership intact.
 ipcMain.handle('tabs', (event, server: string, tabs: [string, string][]) => {
   const window = senderWindow(event);
   if (!saved.has(server) && !temporary.has(server) || !Array.isArray(tabs) ||
-      !tabs.every(([key, pane]) => validPane(pane) && validKey(key))) throw Error('Invalid tabs.');
+      !tabs.every(([key, pane]) => validPane(pane) && sessionRef(key))) throw Error('Invalid tabs.');
   const occupied: string[] = [];
   for (const [key, owner] of owners) if (owner.window === window && owner.server === server) owners.delete(key);
   for (const [key, pane] of tabs) {
@@ -1103,11 +1147,14 @@ ipcMain.handle('tabs-ready', event => {
 });
 // A session from the sidebar need not be open anywhere yet.
 function movable(source: BrowserWindow, tab: Tab) {
+  if (!validPane(tab.source)) return false;
+  if (pageOf(tab.key)) return saved.has(tab.server) || temporary.has(tab.server);
+  if (!clients.has(tab.server) || !sessionRef(tab.key)) return false;
   const owner = owners.get(targetKey(tab.server, tab.key));
   return !owner || owner.window === source && owner.pane === tab.source;
 }
 function moveTab(source: BrowserWindow, tab: Tab, destination?: BrowserWindow, drop?: Drop, point?: Electron.Point, main = false) {
-  if (!validPane(tab.source) || !validKey(tab.key) || !clients.has(tab.server) || !movable(source, tab) ||
+  if (!movable(source, tab) ||
       source === destination || [...moves.values()].some(m => m.tab.key === tab.key && m.tab.server === tab.server || m.target === destination)) {
     send(source, { kind: 'failed', tab });
     return;
@@ -1128,16 +1175,18 @@ ipcMain.handle('confirm-tab', (event, ticket: string, pane?: string) => {
   const move = moves.get(ticket);
   if (!move || target !== move.target) return false;
   const { source, tab } = move;
-  const key = targetKey(tab.server, tab.key);
   if (!pane || !validPane(pane) || !movable(source, tab)) {
     cancelMove(ticket);
     return false;
   }
   clearTimeout(move.timer);
   moves.delete(ticket);
-  const win = source.webContents.id;
-  if (streams.get(win)?.get(tab.source)?.target === key) disconnect(win, tab.source);
-  owners.set(key, { window: target, server: tab.server, pane });
+  if (!pageOf(tab.key)) {
+    const key = targetKey(tab.server, tab.key);
+    const win = source.webContents.id;
+    if (streams.get(win)?.get(tab.source)?.target === key) disconnect(win, tab.source);
+    owners.set(key, { window: target, server: tab.server, pane });
+  }
   send(source, { kind: 'remove', tab });
   focusWindow(target);
   return true;
@@ -1146,7 +1195,7 @@ ipcMain.handle('confirm-tab', (event, ticket: string, pane?: string) => {
 let drag: { source: BrowserWindow; tab: Tab; ticket: string } | undefined;
 ipcMain.handle('drag-tab', (event, tab: Tab, ticket: string) => {
   const source = senderWindow(event);
-  if (validKey(tab.key) && movable(source, tab) && typeof ticket === 'string' && /^[a-f0-9-]{36}$/.test(ticket)) drag = { source, tab, ticket };
+  if (movable(source, tab) && typeof ticket === 'string' && /^[a-f0-9-]{36}$/.test(ticket)) drag = { source, tab, ticket };
 });
 ipcMain.handle('drop-tab', (event, ticket: string, drop: Drop) => {
   const target = senderWindow(event);
@@ -1187,7 +1236,7 @@ else {
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.whenReady().then(async () => {
-    // Let the workspace handle tab close, refresh and text size.
+    // Let the workspace handle tab close and refresh.
     const menu: Electron.MenuItemConstructorOptions[] = [
       { role: 'editMenu' },
       { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'togglefullscreen' },
@@ -1201,11 +1250,12 @@ else {
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
       (_details, answer) => answer({ cancel: true }));
     await restore();
-    if (canStay) {
-      try { staying = JSON.parse(await readFile(optionsFile, 'utf8')).staying !== false; }
-      catch { /* Not chosen yet. */ }
-      showTray();
-    }
+    try {
+      const options = JSON.parse(await readFile(optionsFile, 'utf8'));
+      staying = canStay && options.staying !== false;
+      if (zooms.includes(options.zoom)) zoom = options.zoom;
+    } catch { /* Not chosen yet. */ }
+    if (canStay) showTray();
     screen.on('display-removed', () => {
       for (const window of windows) if (!window.isMaximized()) window.setBounds(fit(window.getNormalBounds()));
     });

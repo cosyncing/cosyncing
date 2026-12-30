@@ -39,6 +39,13 @@ function Outcome({ result }: { result: PreviousResult }) {
   </div>;
 }
 
+// Servers that came over by themselves, while the app was in use.
+export function broughtOver(servers: PreviousResult['servers']) {
+  const count = servers.length;
+  const names = servers.map(({ name, needsSignIn }) => needsSignIn ? formatMessage('{name} needs you to sign in again', { name }) : name);
+  return (count === 1 ? t('1 server added from the previous app') : formatMessage('{count} servers added from the previous app', { count })) + ' · ' + names.join(', ');
+}
+
 export function PreviousApp({ previous, first, finished, imported }: {
   previous: NonNullable<Host['previousApp']>;
   // The welcome screen has asked already, and shows nothing else at the end.

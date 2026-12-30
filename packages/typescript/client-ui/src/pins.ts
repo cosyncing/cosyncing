@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Client, Pin, Pins } from '@cosyncing/broker-client';
-import { errorText, sessionKey } from '@cosyncing/client-core';
+import { errorText, sessionKey, sessionRef } from '@cosyncing/client-core';
 import { load, save } from './common';
 
 export const pinKey = (pin: Pin) => pin.kind === 'project' ? 'folder:' + pin.path : sessionKey(pin);
-export const sessionPin = (key: string): Pin => { const [tool, id] = JSON.parse(key); return { kind: 'session', tool, id }; };
+export const sessionPin = (key: string): Pin => ({ kind: 'session', ...sessionRef(key)! });
 export const projectPin = (path: string): Pin => ({ kind: 'project', path });
 type Edit = (items: Pin[]) => Pin[];
 

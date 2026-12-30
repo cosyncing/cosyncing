@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Archive, Conversation, sessionKey, type Account, type Host } from '@cosyncing/client-core';
+import { Archive, Conversation, sessionKey, sessionRef, type Account, type Host } from '@cosyncing/client-core';
 import type { SessionInfo } from '@cosyncing/protocol';
 import { places } from './conversation';
 
@@ -93,11 +93,12 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
           // A working session changes all the time. Once a minute is enough
           // for one nobody is looking at.
           if (seen.has(key) && Date.now() - (visited.current.get(key) ?? 0) < 60000) continue;
+          const ref = sessionRef(key);
+          if (!ref) continue;
           seen.set(key, at);
           visited.current.set(key, Date.now());
           nextAttach = Date.now() + 1000;
-          const [tool, id] = JSON.parse(key);
-          const reader = idle = new Conversation(host.client(account.id, 'history'), { tool, id }, undefined,
+          const reader = idle = new Conversation(host.client(account.id, 'history'), ref, undefined,
             new Archive(host, server!, key, true));
           await reader.prepare();
           if (stopped || reader !== idle || visible().includes(key)) { close(); return; }
@@ -146,5 +147,5 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
       window.removeEventListener('online', schedule);
       window.removeEventListener('offline', schedule);
     };
-  }, [server, connected, JSON.stringify(panes.map(p => p.active))]);
+  }, [server, connected, JSON.stringify(panes.map(p => p.active).filter(Boolean))]);
 }

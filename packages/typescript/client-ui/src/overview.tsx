@@ -127,7 +127,7 @@ export function Overview({ updating, offline, retry, sources, scope, notices, lo
         const total = rows[i + 1]!.length;
         const pending = i === 2 ? loading : !complete;
         const label = i === 1 ? tr('workspaceWaiting') : labels[i + 1];
-        return <button key={mark} title={label} aria-pressed={i + 1 === category} onClick={() => {
+        return <button key={mark} title={label} className={total || pending ? undefined : 'none'} aria-pressed={i + 1 === category} onClick={() => {
           show(i + 1);
           queue.current?.focus({ preventScroll: true });
           queue.current?.scrollIntoView({ block: 'start' });
