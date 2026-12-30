@@ -5,14 +5,18 @@
   "type": "module",
   "dependencies": {
     "@cosyncing/broker-client": "workspace:*",
-    "@cosyncing/protocol": "workspace:*",
     "@cosyncing/client-core": "workspace:*",
+    "@cosyncing/protocol": "workspace:*",
+    "@tanstack/react-virtual": "^3.13.12",
+    "katex": "0.16.47",
+    "lucide-react": "^0.562.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
-    "lucide-react": "^0.562.0",
     "react-markdown": "^10.1.0",
+    "rehype-katex": "7.0.1",
     "remark-gfm": "^4.0.1",
-    "@tanstack/react-virtual": "^3.13.12"
+    "remark-math": "6.0.0"
   },
   "exports": "./src/index.tsx",
   "devDependencies": {

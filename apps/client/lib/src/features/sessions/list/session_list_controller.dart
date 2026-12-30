@@ -11,12 +11,15 @@ import 'package:cosyncing_client/src/features/sessions/list/new_session_controll
 import 'package:cosyncing_client/src/features/sessions/list/quick_return.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_repository.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_pin_store.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_pins_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_visibility_metadata.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/roster_snapshot_store.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_identity.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_window_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_status_registry.dart';
+import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -261,8 +264,15 @@ class SessionListController extends Notifier<SessionListState> {
   Future<void> load({bool silent = false}) async {
     _started = true;
     // Existing workspace timers may still call the compatibility refresh.
-    // Once the delta feed is healthy, those ticks perform no HTTP request.
-    if (silent && _feedActive) return;
+    // Pins have their own revision, independent of the live roster journal.
+    if (silent && _feedActive) {
+      final pins = ref.read(sessionPinsProvider.notifier);
+      unawaited(pins.refresh());
+      final desired = pins.needsArchive
+          ? SessionRosterQueryWindow.any
+          : _queryWindow;
+      if (_revisionWindow == desired) return;
+    }
     if (silent && _inFlight) return;
     _inFlight = true;
     try {
@@ -414,7 +424,7 @@ class SessionListController extends Notifier<SessionListState> {
       _queryWindow =
           ref.read(sessionRosterWindowProvider).valueOrNull ??
           await ref.read(sessionRosterWindowProvider.future);
-      final requestWindow = _queryWindow;
+      var requestWindow = _queryWindow;
       if (_isStale(generation, loadSource)) return;
       // LOCAL FIRST (N3). The cached roster exists to fill the seconds spent
       // building the broker client, reading its credential out of secure
@@ -449,8 +459,20 @@ class SessionListController extends Notifier<SessionListState> {
       if (source != null && state.source != source) {
         state = state.copyWith(source: source);
       }
+      List<RosterPin>? local;
+      if (source != null && repository is BrokerClientSessionListRepository) {
+        local = await DevicePins(
+          ref.read(appDatabaseProvider),
+          source,
+        ).read();
+        if (_isStale(generation, source)) return;
+        // Older servers cannot include an old session in a recent window.
+        if (local?.any((pin) => pin.tool != null) ?? false) {
+          requestWindow = SessionRosterQueryWindow.any;
+        }
+      }
       final repositoryChanged = !identical(repository, _repository);
-      if (repositoryChanged) {
+      if (repositoryChanged || _revisionWindow != requestWindow) {
         // A broker/profile switch establishes a new revision namespace. Stop
         // the prior feed before fetching so it cannot race the new snapshot.
         _stopFeed();
@@ -483,6 +505,12 @@ class SessionListController extends Notifier<SessionListState> {
           fetch: fetchDuration,
         );
         return;
+      }
+      // Discovery may have resolved a pin to a new agent handle.
+      if (local != null) {
+        unawaited(
+          ref.read(sessionPinsProvider.notifier).refresh(deviceItems: local),
+        );
       }
       _repository = repository;
       final snapshotRevision = response.revision ?? 0;
@@ -884,7 +912,7 @@ class SessionListController extends Notifier<SessionListState> {
         final batch = repository is WindowedLiveSessionListRepository
             ? await repository.waitForDeltasWindowed(
                 after: state.revision,
-                window: _queryWindow.queryValue,
+                window: (_revisionWindow ?? _queryWindow).queryValue,
               )
             : await repository.waitForDeltas(after: state.revision);
         if (generation != _feedGeneration || !_isForeground) return;

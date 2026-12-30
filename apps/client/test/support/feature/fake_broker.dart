@@ -324,6 +324,16 @@ class FakeBroker {
   /// Roster revision served with [sessions].
   int rosterRevision = 1;
 
+  /// Advertise shared pins only in journeys exercising the new contract.
+  bool supportsPins = false;
+  var _pinsRevision = 0;
+  List<Map<String, dynamic>> _pins = [];
+
+  Map<String, Object> get _pinList => {
+    'revision': _pinsRevision,
+    'items': _pins,
+  };
+
   // Keep authored visibility separate from the inherited wire fields, as the
   // broker does: hiding a parent must not erase a child's own hidden choice.
   Set<(String, String)>? _hiddenSessionPreferences;
@@ -361,7 +371,10 @@ class FakeBroker {
     final cutoff = DateTime.now().subtract(span).millisecondsSinceEpoch;
     return [
       for (final row in sessions)
-        if (row['status'] != 'idle' ||
+        if (_pins.any(
+              (pin) => pin['tool'] == row['tool'] && pin['id'] == row['id'],
+            ) ||
+            row['status'] != 'idle' ||
             ((row['updatedAt'] as num?) ?? 0) >= cutoff)
           row,
     ];
@@ -882,6 +895,7 @@ class FakeBroker {
         return FakeBrokerResponse(200, {
           'ok': true,
           'status': 'healthy',
+          if (supportsPins) 'features': {'pins': true},
           'checkedAt': 0,
           'machine': machine,
           'principal': {
@@ -889,6 +903,16 @@ class FakeBroker {
             'roles': principal == 'peer' ? ['peer'] : ['owner'],
           },
         });
+      case ('GET', '/api/pins') when supportsPins:
+        return FakeBrokerResponse(200, _pinList);
+      case ('PUT', '/api/pins') when supportsPins:
+        final body = request.body! as Map;
+        if (body['baseRevision'] != _pinsRevision) {
+          return FakeBrokerResponse(409, _pinList);
+        }
+        _pins = (body['items'] as List).cast<Map<String, dynamic>>();
+        _pinsRevision++;
+        return FakeBrokerResponse(200, _pinList);
       case ('GET', '/api/sessions'):
         final window = request.uri.queryParameters['window'];
         final etag = '"roster-$rosterRevision-${window ?? 'all'}"';

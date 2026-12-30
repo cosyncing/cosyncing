@@ -32,7 +32,7 @@ import {
   type SetupLanguage,
   type SetupMessages,
 } from './setup-i18n.ts';
-import { resolveTokdashEndpoint, tokdashRejectionReason } from './tokdash-quota.ts';
+import { tokdashRejectionReason } from './tokdash-quota.ts';
 import { validSetupPort } from './setup-ports.ts';
 import { APP_PATH, browserClientUrl } from '../transport/http-contracts.ts';
 
@@ -339,11 +339,7 @@ export function createClackSetupPresenter(options: {
       if (!isCancel(value) && value === 'launchd') log.info(text().launchdSessionNote);
       return cancelled(value);
     },
-    async confirmQuotaWarnings(inspection): Promise<SetupPromptResult<boolean>> {
-      // Same resolver, same variable, same process as the setup run this prompt belongs to, so the URL
-      // consented to here is the one that gets provisioned and polled. A refused override says so first:
-      // consenting to "quota from 55423" while having asked for another port is not informed consent.
-      const endpoint = resolveTokdashEndpoint(process.env.COSYNCING_TOKDASH_URL);
+    async confirmQuotaWarnings(inspection, endpoint): Promise<SetupPromptResult<boolean>> {
       // The reason, never the refused value: an override can carry a credential, and this line is read on
       // screen and pasted into bug reports.
       if (endpoint.rejected) log.warn(text().quotaUrlRejected(endpoint.rejected, endpoint.baseUrl));
@@ -575,11 +571,10 @@ export function createNonInteractiveSetupPresenter(
     async chooseService(inspection): Promise<SetupServiceChoice> {
       return inspection.durableServiceAvailable ? inspection.durableServiceProvider : 'foreground';
     },
-    async confirmQuotaWarnings(inspection): Promise<boolean> {
+    async confirmQuotaWarnings(inspection, endpoint): Promise<boolean> {
       // Reported here too, at the same point the wizard reports it, so a scripted install is not the one
       // path where a refused override is silent. Tagged and English like every machine-readable line, and
       // carrying the reason only — the value can be a credential and this output lands in CI logs.
-      const endpoint = resolveTokdashEndpoint(process.env.COSYNCING_TOKDASH_URL);
       if (endpoint.rejected) {
         line(`[tokdash] url-rejected reason=${endpoint.rejected} `
           + `detail=${tokdashRejectionReason(endpoint.rejected)} url=${endpoint.baseUrl}`);

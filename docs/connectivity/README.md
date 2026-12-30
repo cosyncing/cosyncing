@@ -83,11 +83,11 @@ address is joined only when that address answers. Pairings that are no longer
 used stay in the server's device list until its owner revokes them. Entries that
 need a proxy can be merged after review.
 
-A server verifies only its advertised addresses: its local URL, and each address
-a device paired with through `cosy pair --broker-url`. An entry that was paired
-with an older server version, or entered by hand, can stay separate until you pair
-with that address again or add it under **Advertised addresses and browser
-origins**.
+A server verifies its local URL and each address a device paired with through
+`cosy pair --broker-url`. It also recognizes a [Tailscale Serve](tailscale-serve.md)
+address that forwards to this server, even if you entered it by hand or paired
+with an older version. For other addresses that stay separate, pair again with
+that address or add it under **Advertised addresses and browser origins**.
 
 Native clients offer reusable HTTP and SOCKS5 proxy profiles under an address's
 **Advanced** options. SOCKS5 resolves the destination through the proxy. A bound

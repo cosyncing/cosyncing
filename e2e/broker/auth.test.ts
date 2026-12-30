@@ -44,7 +44,7 @@ import { pairDevice, type PairedDevice } from '../harness/pairing.ts';
 // ── The authorization table ────────────────────────────────────────────────
 
 type Rule = 'public' | 'owner' | 'observe' | 'drive' | 'files' | 'observe+files' | 'pi' | 'omp';
-type Method = 'GET' | 'HEAD' | 'POST' | 'PATCH' | 'DELETE';
+type Method = 'GET' | 'HEAD' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 /**
  * Who may call each route. A method not listed is owner-only: an unclassified
@@ -97,6 +97,7 @@ const AUTHORIZATION: Record<string, Partial<Record<Method, Rule>>> = {
   '/api/media-preview-tickets': { POST: 'files' },
   // These handlers require a live file capability instead of broker headers.
   '/api/media-previews/{id}': { GET: 'public', HEAD: 'public', DELETE: 'public' },
+  '/api/pins': { GET: 'drive', PUT: 'drive' },
   '/api/projects/rename': { PATCH: 'drive', POST: 'drive' },
   '/api/push/wake': { POST: 'owner' },
   '/api/push/wake-tokens': { GET: 'observe', POST: 'observe' },

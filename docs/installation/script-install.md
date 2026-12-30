@@ -18,7 +18,7 @@ That keeps installing the files and starting the service as two separate decisio
 
 ## What a release carries
 
-The release carries JavaScript and the web sidecar, plus matching Flutter desktop
+The release carries JavaScript and the web sidecar, plus matching Electron desktop
 clients. It carries no compiled native broker and no Bun runtime archive. You do
 not need to preinstall Bun: both installers reuse a suitable runtime or download
 the pinned runtime directly from upstream. The broker still runs under that
@@ -194,32 +194,15 @@ set, where a GUI is a package nothing can start.
 
 ### Updating the installer-owned desktop client
 
-Settings → Updates is the app's update entry point. It checks this device and
-saved servers independently; selecting a server does not change the active
-connection. Review the selected versions and interruptions, then choose
-**Update selected**. Downloads are prepared before an installation starts.
-Closing the app or losing a server response preserves the operation; reopen
-Updates and choose **Continue remaining updates** to recover the original jobs.
+Open **Settings → Updates** to see your desktop version and check for a
+newer release. If you installed the app separately, choose **Download** and
+replace that copy. If the one-line installer placed it with the server, use
+`cosy update`. Windows Setup also points you to that command if it finds
+the one-line installer's `client-receipt`.
 
-Internal desktop installation is available only when both the installed helper
-and the signed release support this platform. The app saves drafts, quits
-completely, and reopens after replacement. Success requires startup from the
-installed build. A failed or unconfirmed startup retains recovery information;
-restoration is allowed only when the release declares compatible durable state
-and the candidate has stopped. Standalone apps keep the Download action.
-
-Existing desktop apps need one manual upgrade to acquire this UI. On macOS,
-run the new signed all-in-one installer once to register the independent user
-helper. The client retains App Sandbox; its helper uses a private capability
-in the client container and remains independent of the selected server.
-A standard device pairing also allows server updates through the server’s
-own installer. Revoke the pairing to remove the device’s access.
-
-Each desktop platform must complete native lifecycle acceptance before releases
-advertise internal installation. Building its native adapter alone does not
-enable it. Missing support remains a manual download or setup requirement.
-
-The terminal update path remains available:
+A paired device can also update a server through the server's own installer,
+from **Settings → Updates** in the phone and browser apps. Revoke the pairing to
+remove the device's access.
 
 `cosy update` updates the desktop client recorded by the all-in-one installer.
 Quit that client first, including its notification-area icon if its window is
@@ -253,6 +236,32 @@ The public 0.6.4 Linux archive has this version metadata. The 0.6.4 Windows and
 Mac archives do not, so run the new signed all-in-one installer once with those
 clients closed to register them. Unrecognized clients and applications outside
 the exact destinations, including a macOS app in `/Applications`, stay unchanged.
+
+### Linux sandbox
+
+Ubuntu 23.10 and later can restrict user namespaces through AppArmor.
+When the system blocks them and there is no root-owned setuid sandbox
+helper or cosyncing profile, the launcher disables Chromium's sandbox.
+To keep it on with AppArmor, create `/etc/apparmor.d/cosyncing` with
+the absolute path to the **binary** inside the installed folder.
+For the default installation, run these commands as the user who installed
+the app. Adjust the path if you installed it elsewhere.
+
+```bash
+sudo tee /etc/apparmor.d/cosyncing >/dev/null <<EOF
+abi <abi/4.0>,
+include <tunables/global>
+
+profile cosyncing "$HOME/.cosyncing/client/app/cosyncing" flags=(unconfined) {
+  userns,
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/cosyncing
+```
+
+Restart the app. A profile cannot override a system-wide ban on user
+namespaces. If your administrator disabled them, ask them about enabling
+the sandbox before adding the profile.
 
 ### If the Linux desktop client opens without authentication
 
@@ -314,7 +323,7 @@ paths, independently of interactive-shell registration.
 The installer verifies the signed release manifest and checksum list before it downloads anything
 else, then checks each artifact against a digest baked into the script itself. It verifies Ed25519
 where the local `openssl` can, and ECDSA P-256 where it cannot — stock macOS ships LibreSSL, which
-cannot load an Ed25519 key at all. A signature that *fails* is always fatal. Only a host whose
+cannot load an Ed25519 key at all, and OpenSSL 1.1 has no option to verify with one. A signature that *fails* is always fatal. Only a host whose
 `openssl` can verify neither algorithm degrades to the embedded digests, and it says so in its output.
 
 ## Windows x64

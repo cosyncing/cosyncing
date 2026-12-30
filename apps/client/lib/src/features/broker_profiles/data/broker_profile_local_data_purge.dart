@@ -51,6 +51,7 @@ final class BrokerProfileLocalDataPurge {
     'workspace.serverIcon.v1:',
     'broker_identity:',
     'broker_hello:',
+    'roster_pins_v1:',
     'open_file_panes_v1:',
     'storage.cleanup.',
   ];

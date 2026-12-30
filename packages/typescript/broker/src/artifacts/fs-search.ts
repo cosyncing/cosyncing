@@ -9,7 +9,7 @@ const skippedDirectories = new Set(['.git', 'node_modules', '.cache', '.dart_too
 export async function searchSessionFiles(
   cwd: string,
   rawQuery: string | null,
-  options: { maxEntries?: number; maxMatches?: number; maxDepth?: number; maxMs?: number; signal?: AbortSignal } = {},
+  options: { partial?: boolean; maxEntries?: number; maxMatches?: number; maxDepth?: number; maxMs?: number; signal?: AbortSignal } = {},
 ): Promise<FsSearchResult> {
   const query = rawQuery?.trim().replaceAll('\\', '/') ?? '';
   if (!query || query.length > 4096 || /[\x00-\x1f]/.test(query)
@@ -24,7 +24,8 @@ export async function searchSessionFiles(
   const maxDepth = options.maxDepth ?? 16;
   const deadline = performance.now() + (options.maxMs ?? 1000);
   const pending = [{ path: '', depth: 0 }];
-  const result: FsSearchResult = { query, matches: [], truncated: false };
+  const result: FsSearchResult = { query, matches: [], truncated: false, ...(options.partial && { partial: true }) };
+  const needle = query.toLowerCase();
   let visited = 0;
   const exhausted = () => options.signal?.aborted || performance.now() >= deadline || visited >= maxEntries;
   for (let cursor = 0; cursor < pending.length; cursor++) {
@@ -44,7 +45,8 @@ export async function searchSessionFiles(
           if (entry.isDirectory() && !skippedDirectories.has(entry.name)) {
             if (directory.depth < maxDepth) pending.push({ path, depth: directory.depth + 1 });
             else result.truncated = true;
-          } else if (entry.isFile() && (path === query || path.endsWith(`/${query}`))) {
+          } else if (entry.isFile() && (options.partial ? (needle.includes('/') ? path : entry.name).toLowerCase().includes(needle) :
+            path === query || path.endsWith(`/${query}`))) {
             // The same authoritative stat/containment check used by Open.
             const stat = readSessionStat(cwd, path);
             if (stat.isRegularFile) result.matches.push(stat);

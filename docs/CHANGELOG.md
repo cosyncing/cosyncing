@@ -4,30 +4,70 @@ This file records notable product and contributor-facing changes. Internal
 implementation logs and physical evidence are maintained separately and are
 not copied here.
 
-The signed JavaScript broker and downloadable Flutter clients are separate release
+The signed JavaScript broker and downloadable clients are separate release
 channels. They can share a product version, but each channel retains its own
 publication and acceptance controls. Artifact-specific notes and downloads are
 available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases).
 
 ## Unreleased
 
+## 0.17.0 — 2026-12-31
+
+### Added
+
+- **A new desktop app for Windows, Mac and Linux.** It replaces the previous
+  desktop app in the downloads, in the one-line installers and with `cosy update`.
+  On Windows and Linux your servers, sign-ins, settings and drafts come over at the
+  first start. On a Mac choose **Continue from the previous app**, because macOS
+  asks before it hands over a sign-in. The phone and browser apps stay as they are.
+- Work in tabs and in up to four panes side by side. Drag a session or tab to the
+  edge of a pane, or move it to a window of its own on another monitor. Your
+  windows, panes and drafts are back after a restart.
+- Conversations are saved whole in the background, so opening one, scrolling back
+  and searching do not wait for the server. Use ↑ and ↓ beside a conversation, or
+  Alt+Up and Alt+Down, to go from one of your messages to the next.
+- Read files beside the conversation: a file tree, tabs, code colors, search,
+  Markdown with pictures and formulas, tables, JSON, notebooks and PDFs. File names
+  and web addresses in a conversation are links. Review changes side by side.
+- The state of a session is a dot on its agent's logo: blue while it works, orange
+  when it is ready to review, red with a question mark when it needs you. Choose the
+  colors, or none, in Settings.
+- Background agents, commands, goals and task lists stay on one line above the
+  message box. Click one to follow its output, or to stop or clear it.
+- Overview and usage show all your servers together: today by the hour, usage by
+  agent, model and project, limits and what needs you. Usage that two servers read
+  from the same place counts once.
+- Pin projects and sessions above the list. Pins are kept on the server, so the
+  desktop, phone and browser apps show the same ones.
+- Windows has a Setup program as well. It can also set up a server on the computer.
+- **Settings › Updates** shows whether this app is current and how to update it.
+  The app also tells you once when a new version is out.
+- In the phone and browser apps, Overview's **All servers** shows usage limits
+  across saved servers. Shared accounts appear once, with the latest reading.
+
 ### Changed
 
-- Flutter starts reading saved messages while connecting, reuses HTTP
-  connections across sessions on the same route, and batches saves during
-  streaming replies. Native apps compress large local transcript snapshots
-  in the background when this saves space.
-- Paged conversations lay out the newest rows first. Mouse wheel ticks
-  move farther in native apps. Fast scrolling loads
-  history earlier, and a slow page of collapsed steps can load the next
-  page when there is still no room to scroll.
-- Typing a message no longer redraws the conversation. Sessions you are not
-  looking at no longer lay out new messages until you return to them.
-- Long turns of tool calls do less work for each step and save in batches.
+- Downloads and one-line installers for Windows, Mac and Linux contain the new
+  desktop app. File names stay the same, and the previous app's data stays on your
+  computer.
+- The phone and browser apps start reading saved messages while connecting, reuse
+  HTTP connections across sessions on the same route, and batch saves during
+  streaming replies. The phone app compresses large saved conversations in the
+  background when this saves space.
+- Paged conversations in the phone and browser apps lay out the newest rows first.
+  Fast scrolling loads history earlier, and a slow page of collapsed steps can load
+  the next page when there is still no room to scroll.
+- In the phone and browser apps, typing a message no longer redraws the
+  conversation. Sessions you are not looking at no longer lay out new messages
+  until you return to them.
+- Long turns of tool calls do less work for each step there and save in batches.
   A code block that is still being written colors only its new lines.
 
 ### Fixed
 
+- The one-line installer for Mac and Linux works where OpenSSL 1.1 comes first,
+  as on Ubuntu 20.04, Debian 11 or with an older Homebrew. It refused the release
+  there with "release manifest signature verification failed".
 - The message box no longer goes back to an older draft, or to a prompt
   that was already sent, after returning to a session, closing its tab,
   updating the app or switching between browser tabs. A draft from another
@@ -37,17 +77,23 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   now moves from **Queued** to the place where Claude read it, and is still
   there after a reload. Repeating the same message no longer mixes up which
   one is still waiting. This needs the updated server.
-- Scrolling up shows one loading indicator, in the place where messages are
-  loading. Before the server has sent its history, scrolling waits for it
-  instead of asking for a page that never arrives.
-- A gap in a conversation fills next to you in the direction you scroll.
-  Scrolling away from a gap no longer loads it.
-- Pages of collapsed steps keep loading until there is a screen of messages
-  to read, so scrolling up no longer stops after each page.
-- Earlier messages stay on screen when a new message arrives at the end of a
-  conversation with collapsed steps.
-- When the server sends the same history again, the conversation stays where
-  you are reading and your scroll gesture continues.
+- Scrolling back in the phone and browser apps is steadier:
+  - One loading indicator, in the place where messages are loading. Before the
+    server has sent its history, scrolling waits for it.
+  - A gap in a conversation fills next to you in the direction you scroll.
+    Scrolling away from a gap no longer loads it.
+  - Pages of collapsed steps keep loading until there is a screen of messages to
+    read, so scrolling up no longer stops after each page.
+  - Earlier messages stay on screen when a new message arrives at the end of a
+    conversation with collapsed steps.
+  - When the server sends the same history again, the conversation stays where
+    you are reading and your scroll gesture continues.
+- If you saved the same server under both its local address and its Tailscale
+  Serve address, the app now joins them into one entry automatically. This needs
+  the updated server.
+- Usage and quota now follow Tokdash when its port changes. Windows and WSL
+  can each show their own figures without a manual port setting. This needs the
+  updated server.
 
 ## 0.16.6 — 2026-12-29
 

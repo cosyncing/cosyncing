@@ -68,7 +68,7 @@ publication lane does not call it: `scripts/ci/audit-workflows.sh`
 refuses JavaScript publication workflows that reference the native builder or
 `--compile`. Signed GitHub staging, assembly and promotion additionally enforce
 flat exact asset inventories and parse the broker payload as JavaScript, so an
-executable renamed to `cosyncing-app.js` is rejected. Expected Flutter desktop
+executable renamed to `cosyncing-app.js` is rejected. Expected Electron desktop
 client archives are allowed. Bun runtime archives are downloaded directly from
 upstream by installers and are never cosyncing release assets.
 

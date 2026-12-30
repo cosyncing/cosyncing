@@ -68,7 +68,7 @@ export function useTransfers(client: Client, account: string, windowKey: string)
   return { list, cancel, start, clear, reveal, pending, full: pending >= 3 };
 }
 const size = (n: number) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MiB' : Math.ceil(n / 1024) + ' KiB';
-export function Transfers({ manager }: { manager: ReturnType<typeof useTransfers> }) {
+export function Transfers({ manager, focused }: { manager: ReturnType<typeof useTransfers>; focused: boolean }) {
   const { list, cancel, clear, start, full } = manager;
   const [filter, search] = useState('');
   const [status, choose] = useState('');
@@ -77,13 +77,14 @@ export function Transfers({ manager }: { manager: ReturnType<typeof useTransfers
   const all = () => select(visible.map(j => j.id));
   const invert = () => select(visible.map(j => j.id).filter(id => !selected.includes(id)));
   useEffect(() => {
+    if (!focused) return;
     function key(e: KeyboardEvent) {
       if (document.querySelector('dialog[open]')) return;
       if (e.target instanceof HTMLInputElement && e.target.type === 'search' && e.key !== 'Escape') return;
       if ((e.ctrlKey || e.metaKey) && e.key === 'a') all();
       else if ((e.ctrlKey || e.metaKey) && e.key === 'i') invert();
       else if (e.key === 'Delete') selected.forEach(cancel);
-      else if (e.key === 'Escape') { select([]); search(''); }
+      else if (e.key === 'Escape' && (selected.length || filter)) { select([]); search(''); }
       else return;
       e.preventDefault(); e.stopImmediatePropagation();
     }
@@ -94,10 +95,10 @@ export function Transfers({ manager }: { manager: ReturnType<typeof useTransfers
     <div className="search"><input type="search" value={filter} placeholder={t('Filter downloads')} onChange={e => search(e.target.value)}/>
       <select value={status} aria-label={t('Transfer status')} onChange={e => choose(e.target.value)}><option value="">{t('All')}</option>
         {['Downloading', 'Sent to downloads', 'Failed', 'Canceled'].map(s => <option key={s} value={s}>{t(s)}</option>)}</select></div>
-    <div className="bar"><button onClick={all}>{t('Select all')}</button><button onClick={invert}>{t('Invert')}</button>
-      <button onClick={() => selected.forEach(cancel)}>{t('Cancel selected')}</button>
+    <div className="bar"><button disabled={!visible.length} onClick={all}>{t('Select all')}</button><button disabled={!visible.length} onClick={invert}>{t('Invert')}</button>
+      <button disabled={!list.some(j => selected.includes(j.id) && j.status === 'Downloading')} onClick={() => selected.forEach(cancel)}>{t('Cancel selected')}</button>
       <button onClick={() => { clear(selected); select([]); }}>{t('Clear finished')}</button></div>
-    {!visible.length && <p>{t('No matching downloads in this window.')}</p>}
+    {!visible.length && <div className="empty"><ArrowDownToLine/>{t('No matching downloads in this window.')}</div>}
     {visible.map(j => <section key={j.id}><div className="bar notice">
       <input type="checkbox" aria-label={j.source.path} checked={selected.includes(j.id)} onChange={e =>
         select(e.target.checked ? [...selected, j.id] : selected.filter(id => id !== j.id))}/>

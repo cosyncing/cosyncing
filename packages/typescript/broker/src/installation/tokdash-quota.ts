@@ -2,9 +2,13 @@
  * Read-only Tokdash subscription-quota boundary and low-quota transition evaluator.
  *
  * This module deliberately owns no settings, routes, timers, or attention delivery. Callers inject
- * cosyncing's separate opt-in and decide how often to read Tokdash. The only upstream request
- * implemented here is `GET /api/quota`; provider refresh and consent mutations remain Tokdash-owned.
+ * cosyncing's separate opt-in and decide how often to read Tokdash. Provider refresh and consent
+ * mutations remain Tokdash-owned.
  */
+import { lstatSync } from 'node:fs';
+import { isIPv4, isIPv6 } from 'node:net';
+import { join } from 'node:path';
+import type { SetupDiagnosisContext } from '@cosyncing/adapter-api';
 
 export interface TokdashQuotaBucket {
   account: string;
@@ -250,8 +254,10 @@ export interface TokdashEndpoint {
   baseUrl: string;
   /** True when {@link baseUrl} is Tokdash's own default endpoint. */
   isDefault: boolean;
+  /** Present only for an endpoint discovered from a local installation. */
+  installMtimeMs?: number;
   /**
-   * Why an override was refused; {@link baseUrl} is then the default. Present so the refusal is reported
+   * Why an override was refused. Present so the refusal is reported
    * rather than inferred — every caller says so in its own voice instead of dropping it.
    *
    * A REASON, never the value. A refused override is operator-supplied text that can carry a credential
@@ -277,17 +283,120 @@ export function tokdashRejectionReason(rejection: TokdashEndpointRejection): str
   }[rejection];
 }
 
-/**
- * Resolve the endpoint from a raw `COSYNCING_TOKDASH_URL`. Never throws: an unusable override falls back to
- * the default and reports why, so setup and the runtime agree on both the endpoint and the complaint instead
- * of diverging.
- */
-export function resolveTokdashEndpoint(input: unknown): TokdashEndpoint {
-  const raw = typeof input === 'string' ? input.trim() : '';
-  if (!raw) return { baseUrl: TOKDASH_DEFAULT_BASE_URL, isDefault: true };
-  const parsed = parseTokdashBaseUrl(raw);
-  if (!parsed.ok) return { baseUrl: TOKDASH_DEFAULT_BASE_URL, isDefault: true, rejected: parsed.rejection };
-  return { baseUrl: parsed.baseUrl, isDefault: parsed.baseUrl === TOKDASH_DEFAULT_BASE_URL };
+function tokdashDataDir(context: SetupDiagnosisContext): string {
+  return context.env.TOKDASH_DATA_DIR?.trim() || join(context.homeDir, '.tokdash');
+}
+
+const TOKDASH_RECORD_LIMIT = 64 * 1024;
+
+function readTokdashRecord(context: SetupDiagnosisContext, path: string): Record<string, unknown> | undefined {
+  const file = context.readText(path, TOKDASH_RECORD_LIMIT);
+  if (!file.ok) return undefined;
+  try {
+    const record: unknown = JSON.parse(file.text);
+    return isRecord(record) ? record : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function recordedHost(bind: unknown): string | undefined {
+  if (typeof bind !== 'string') return undefined;
+  if (bind === '0.0.0.0' || bind.toLowerCase() === 'localhost') return '127.0.0.1';
+  if (isIPv4(bind) && bind.startsWith('127.')) return bind;
+  const address = bind.startsWith('[') && bind.endsWith(']') ? bind.slice(1, -1) : bind;
+  if (!address.includes('%') && isIPv6(address)) {
+    const host = new URL(`http://[${address}]`).hostname;
+    if (host === '[::]' || host === '[::1]') return '[::1]';
+  }
+  return undefined;
+}
+
+/** An explicit loopback URL wins. Only Tokdash's local listener may be inferred from disk. */
+export function resolveTokdashEndpoint(context: SetupDiagnosisContext, previous?: TokdashEndpoint): TokdashEndpoint {
+  const raw = context.env.COSYNCING_TOKDASH_URL?.trim();
+  const parsed = raw ? parseTokdashBaseUrl(raw) : undefined;
+  if (parsed?.ok) return { baseUrl: parsed.baseUrl, isDefault: parsed.baseUrl === TOKDASH_DEFAULT_BASE_URL };
+  const fallback: TokdashEndpoint = { baseUrl: TOKDASH_DEFAULT_BASE_URL, isDefault: true };
+  if (parsed) fallback.rejected = parsed.rejection;
+
+  const path = join(tokdashDataDir(context), 'install.json');
+  let stat;
+  try {
+    stat = lstatSync(path);
+  } catch {
+    return fallback;
+  }
+  if (!stat.isFile() || stat.size > TOKDASH_RECORD_LIMIT) return fallback;
+  if (previous?.installMtimeMs === stat.mtimeMs) return previous;
+  const record = readTokdashRecord(context, path);
+  if (record?.schema !== 1) return fallback;
+  const host = recordedHost(record.bind);
+  const port = record.port;
+  if (!host || typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return fallback;
+  const baseUrl = new URL(`http://${host}:${port}`).origin;
+  return { ...fallback, baseUrl, isDefault: baseUrl === TOKDASH_DEFAULT_BASE_URL, installMtimeMs: stat.mtimeMs };
+}
+
+/** A forwarded default port can belong to a different installation, especially across WSL. */
+export async function findRunningTokdash(
+  context: SetupDiagnosisContext,
+  endpoint: TokdashEndpoint,
+): Promise<string | undefined> {
+  const primary = await context.fetchJson(`${endpoint.baseUrl}/health`);
+  if (primary.status === 'ok' && isRecord(primary.json) && primary.json.service === 'tokdash') return endpoint.baseUrl;
+  if (endpoint.isDefault || endpoint.installMtimeMs === undefined) return undefined;
+
+  const other = await context.fetchJson(`${TOKDASH_DEFAULT_BASE_URL}/health`);
+  if (other.status !== 'ok' || !isRecord(other.json) || other.json.service !== 'tokdash') return undefined;
+  const remoteId = optionalText(other.json.instance_id);
+  if (remoteId) {
+    const local = readTokdashRecord(context, join(tokdashDataDir(context), 'instance.json'));
+    const localId = local?.schema_version === 1 ? optionalText(local.instance_id) : null;
+    if (localId && localId !== remoteId) return undefined;
+  }
+  return TOKDASH_DEFAULT_BASE_URL;
+}
+
+/** Recheck on demand. A failed read can discover a move before the next minute. */
+export class TokdashReader {
+  readonly #context: SetupDiagnosisContext;
+  readonly #now: () => number;
+  #endpoint?: TokdashEndpoint;
+  #checkAt = 0;
+
+  constructor(context: SetupDiagnosisContext, now = Date.now) {
+    this.#context = context;
+    this.#now = now;
+  }
+
+  get endpoint(): TokdashEndpoint {
+    if (!this.#endpoint || this.#now() >= this.#checkAt) {
+      this.#endpoint = resolveTokdashEndpoint(this.#context, this.#endpoint);
+      this.#checkAt = this.#now() + 60_000;
+    }
+    return this.#endpoint;
+  }
+
+  async read<T>(request: (baseUrl: string) => Promise<T>): Promise<T> {
+    const endpoint = this.endpoint;
+    try {
+      return await request(endpoint.baseUrl);
+    } catch (error) {
+      const current = resolveTokdashEndpoint(this.#context);
+      // A missing file during a move must not bypass the identity check at the default port.
+      if (current.baseUrl !== endpoint.baseUrl && !current.isDefault) {
+        this.#endpoint = current;
+        this.#checkAt = this.#now() + 60_000;
+        return request(current.baseUrl);
+      }
+      if (!endpoint.isDefault && endpoint.installMtimeMs !== undefined) {
+        const running = await findRunningTokdash(this.#context, endpoint);
+        if (running && running !== endpoint.baseUrl) return request(running);
+      }
+      throw error;
+    }
+  }
 }
 
 /** One parse, returning the refusal as a code. The thrown wrapper below is the same answer for throwing callers. */
@@ -338,6 +447,7 @@ export async function fetchTokdashQuota(
   try {
     response = await (options.fetch ?? fetch)(quotaEndpoint(baseUrl), {
       method: 'GET',
+      redirect: 'error',
       headers: { accept: 'application/json' },
       cache: 'no-store',
       signal: controller.signal,

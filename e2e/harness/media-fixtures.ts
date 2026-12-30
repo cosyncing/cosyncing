@@ -57,7 +57,7 @@ const WEBM =
   'AAiAAKOVgQ2sALEBAAEQEBRgAGFgv9AAIgAAo5WBD6AAsQEAARAQABgAGFgv9AAIgACjlYERlACxAQABEBAAGAAYWC/0AAiAABxT' +
   'u2uRu4+zgQC3iveBAfGCAZ/wgQM=';
 
-function pdf(): Buffer {
+export function pdf(): Buffer {
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>'];
   for (const [index, word] of ['one', 'two'].entries()) {
     const text = `BT /F1 24 Tf 40 240 Td (Preview PDF page ${word}) Tj ET\n`;

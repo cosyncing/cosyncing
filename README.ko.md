@@ -194,6 +194,11 @@ npm 배포는 **0.6.6**에서 종료되었으며, 새 설치나 [기존 설치 �
 [GitHub Releases](https://github.com/cosyncing/cosyncing/releases?q=%22cosyncing%20client%22)에서 받을 수 있습니다.
 iOS 클라이언트는 이후 TestFlight로 제공할 예정입니다.
 
+Electron 데스크톱 앱은 Windows 11 x64(설치 프로그램 또는 휴대용 ZIP),
+Apple Silicon Mac(DMG 또는 ZIP), Linux x64(tar.gz)를 지원합니다.
+Linux에서는 그래픽 데스크톱과 GTK 3, NSS, ALSA가 필요합니다. 로그인 정보 저장과
+Chromium 샌드박스 사용 방법은 [데스크톱 요구 사항](docs/installation/prerequisites.md#desktop-app)을 참고하세요.
+
 <p align="center">
   <a href="https://cosyncing.com/ko/demo/">
     <picture>
@@ -251,8 +256,8 @@ Broker는 여러분의 컴퓨터에서, 여러분의 계정 권한으로 실행�
 
 - `packages/typescript/` — Broker, 와이어 컨트랙트 소유자, 에이전트 어댑터, 전송, 암호화.
 - `packages/dart/` — 클라이언트 컨트랙트, 전송, Flutter 어댑터, 암호화.
-- `apps/client/` — Flutter 애플리케이션 전체. 각 플랫폼 러너, 테스트 스위트, 통합 드라이버,
-  개발 도구를 포함합니다.
+- `apps/desktop/` — Windows, macOS, Linux용 Electron 데스크톱 앱.
+- `apps/client/` — Android, iOS, 웹용 Flutter 앱과 기존 데스크톱 러너.
 - `contracts/generated/` — Broker가 소유하는, 평탄화된 클라이언트 컨트랙트 스냅샷.
 - `apps/poc-ui/` — 프로덕션용이 아닌 개념 검증 UI. 결정적 Broker 테스트를 위해 남겨 둡니다.
 

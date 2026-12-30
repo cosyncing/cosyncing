@@ -173,6 +173,7 @@ import {
 } from '../sessions/history-page-cache.ts';
 import { storedHistoryIndex } from '../sessions/stored-history-index.ts';
 import { refreshSessionOptions } from '../sessions/session-options.ts';
+import { SessionPinStore, validPins } from '../sessions/session-pin-store.ts';
 import { SessionVisibilityStore } from '../sessions/session-visibility-store.ts';
 import { SessionMetadataStore } from '../sessions/session-metadata-store.ts';
 import {
@@ -261,16 +262,16 @@ import { AuthFailureAttentionTracker } from '../attention/attention-policy.ts';
 import { BrokerHealthMonitor, type BrokerHealthSnapshot } from './broker-health.ts';
 import { BrokerHealthAttentionReconciler } from '../attention/broker-health-attention.ts';
 import { DeviceWakeCoalescer } from '../transport/push-wake.ts';
+import { createSetupDiagnosisContext } from '../installation/diagnosis-context.ts';
 import {
   fetchTokdashQuota,
-  resolveTokdashEndpoint,
+  TokdashReader,
   tokdashRejectionReason,
   TokdashQuotaEvaluator,
 } from '../installation/tokdash-quota.ts';
 import {
   checkTokdashReportWindow,
   fetchTokdashDayTokens,
-  fetchTokdashVersion,
   isTokdashReportDate,
   tokdashRecapUrl,
   withoutProjectNames,
@@ -851,18 +852,12 @@ function readMachinePeerConfig(): { peers: MachinePeerConfig[]; error?: string }
     return { peers: [], error: err instanceof Error ? err.message : String(err) };
   }
 }
-// The same resolution setup uses, from the same variable — an override that setup refuses must not be one
-// the runtime silently polls, and one setup accepts must not be one the runtime normalizes differently. The
-// refusal is logged rather than thrown: a typo in an optional variable must not stop the broker booting.
-const TOKDASH_ENDPOINT = resolveTokdashEndpoint(process.env.COSYNCING_TOKDASH_URL);
-if (TOKDASH_ENDPOINT.rejected) {
-  // The reason, never the value: `http://user:secret@127.0.0.1:55423` is refused for embedding credentials,
-  // and printing what was refused is how the secret reaches the broker log. Same rule, same words, as the
-  // wizard's — one refusal cannot read differently on two surfaces.
+const tokdash = new TokdashReader(createSetupDiagnosisContext());
+if (tokdash.endpoint.rejected) {
+  // A refused override may contain credentials. Only log the reason and the safe endpoint.
   console.warn(`${LOG_PREFIX} ignoring COSYNCING_TOKDASH_URL (value withheld): `
-    + `${tokdashRejectionReason(TOKDASH_ENDPOINT.rejected)}; using ${TOKDASH_ENDPOINT.baseUrl}`);
+    + `${tokdashRejectionReason(tokdash.endpoint.rejected)}; using ${tokdash.endpoint.baseUrl}`);
 }
-const TOKDASH_URL = TOKDASH_ENDPOINT.baseUrl;
 const TOKDASH_USAGE_PATHS = [
   '/api/usage/summary',
   '/api/usage/today',
@@ -987,6 +982,7 @@ process.env.COSYNCING_BROKER_BUILD_VERSION = BUILD_INFO.version;
 
 const sessionMetadata = new SessionMetadataStore();
 const sessionVisibility = new SessionVisibilityStore(setupStateHome());
+const pins = new SessionPinStore(setupStateHome(), sessionVisibility);
 // Test hook (source runs only): a short external-host discovery budget makes abandonment observable in about a second.
 const registry = new AgentRegistry(
   BUILD_INFO.packaged ? {} : { discoveryBudgetCapMs: envNumber('COSYNCING_TEST_DISCOVERY_BUDGET_MS', 0) || undefined },
@@ -1464,7 +1460,7 @@ const updateManagement = openUpdateManagementHost({
     userHome: os.homedir(),
   },
 });
-const serverRoutes = new ServerRoutes(setupStateHome(), [BROKER_URL], transportPairings.routeIdentity());
+const serverRoutes = new ServerRoutes(setupStateHome(), PORT, transportPairings.routeIdentity());
 function connectionCheck(principal: AuthenticatedPrincipal) {
   const authorization = artifactAuthorization(principal);
   return { capability: 'server-routes-v1' as const, identityPublicKey: serverRoutes.identityPublicKey,
@@ -1588,9 +1584,9 @@ function observeRosterViews(info: SessionInfo): void {
   rosterRevision.observe(decorated, MACHINE);
   const now = attentionClock.now();
   for (const [windowMs, store] of rosterWindowRevisions) {
-    if (filterSessionsByWindow([decorated], windowMs, now).length > 0) {
+    if (filterSessionsByWindow([decorated], windowMs, now, pins.includes).length > 0) {
       store.observe(decorated, MACHINE);
-      if (decorated.status === 'idle') {
+      if (decorated.status === 'idle' && !pins.includes(decorated)) {
         const timestamp = decorated.updatedAt ?? decorated.createdAt;
         if (timestamp !== undefined) {
           const expiry = timestamp + windowMs + 1;
@@ -1997,22 +1993,25 @@ function scheduleBrokerHealthAttentionReconcile(): void {
 }
 
 const tokdashQuotaEvaluator = new TokdashQuotaEvaluator();
-/**
- * Per-window report cache. The composite insights scan is a full pass over Tokdash's SQLite, and the
- * report page's period switcher walks the same handful of windows repeatedly.
- */
-const tokdashReportCache = new TokdashReportCache({
-  ttlMs: Math.max(0, envNumber('COSYNCING_TOKDASH_REPORT_CACHE_MS', 5 * 60_000)),
-});
-const tokdashReportService = new TokdashReportService({
-  baseUrl: TOKDASH_URL,
-  cache: tokdashReportCache,
-  identityTtlMs: Math.max(0, envNumber('COSYNCING_TOKDASH_FINGERPRINT_TTL_MS', 5 * 60_000)),
-});
+// A cached window and its in-flight scan belong to just one listener.
+let tokdashReportService: TokdashReportService | undefined;
+function tokdashReports(baseUrl: string): TokdashReportService {
+  if (tokdashReportService?.baseUrl !== baseUrl) {
+    tokdashReportService = new TokdashReportService({
+      baseUrl,
+      cache: new TokdashReportCache({
+        ttlMs: Math.max(0, envNumber('COSYNCING_TOKDASH_REPORT_CACHE_MS', 5 * 60_000)),
+      }),
+      identityTtlMs: Math.max(0, envNumber('COSYNCING_TOKDASH_FINGERPRINT_TTL_MS', 5 * 60_000)),
+    });
+  }
+  return tokdashReportService;
+}
+
 async function reconcileTokdashQuota(): Promise<void> {
   const optedIn = getQuotaWarningsEnabled();
   try {
-    const state = optedIn ? await fetchTokdashQuota(TOKDASH_URL) : undefined;
+    const state = optedIn ? await tokdash.read(fetchTokdashQuota) : undefined;
     // Durable rows are reconciled too: a restart begins with an empty evaluator.
     await reconcileQuotaWarnings(attentionService, tokdashQuotaEvaluator.evaluate(state, { optedIn }).active, state);
   } catch (error) {
@@ -2024,7 +2023,8 @@ async function reconcileTokdashQuota(): Promise<void> {
   if (!optedIn) return;
   try {
     const day = brokerLocalToday();
-    await reconcileDailyTokenMilestone(attentionService, day, await fetchTokdashDayTokens(TOKDASH_URL, day));
+    const tokens = await tokdash.read((baseUrl) => fetchTokdashDayTokens(baseUrl, day));
+    await reconcileDailyTokenMilestone(attentionService, day, tokens);
   } catch (error) {
     console.warn(`${LOG_PREFIX} Tokdash daily usage unavailable: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -2633,7 +2633,7 @@ function qualifyNativeSessionInfo(info: SessionInfo): SessionInfo {
 function decorateSession(info: SessionInfo): SessionInfo {
   info = qualifyNativeSessionInfo(info);
   clearDivergenceOnSharedRejoin(info);
-  sessionVisibility.observe([info]);
+  pins.observe([info]);
   return sessionVisibility.apply(sessionMetadata.apply({ ...info, machine: MACHINE }));
 }
 
@@ -2699,11 +2699,11 @@ function ageRosterWindow(windowMs: number | undefined, now: number): void {
   if (windowMs === undefined) return;
   const store = rosterRevisionForWindow(windowMs);
   const current = store.snapshot();
-  const included = filterSessionsByWindow(current, windowMs, now);
+  const included = filterSessionsByWindow(current, windowMs, now, pins.includes);
   // Filtering only removes rows. An unchanged window needs no journal clones
   // or field comparisons on each long-poll heartbeat or live publication.
   if (included.length !== current.length) store.reconcile(included, MACHINE);
-  const expiresAt = sessionWindowRepresentationExpiry(included, windowMs);
+  const expiresAt = sessionWindowRepresentationExpiry(included, windowMs, pins.includes);
   if (expiresAt === undefined) rosterWindowExpiresAt.delete(windowMs);
   else rosterWindowExpiresAt.set(windowMs, expiresAt);
 }
@@ -2745,7 +2745,7 @@ function refreshPollingRosters(): Promise<void> {
     for (const windowMs of rosterPollClients.keys()) {
       if (windowMs === recentWindow) continue;
       const store = rosterRevisionForWindow(windowMs);
-      const rows = filterSessionsByWindow(roster.rows, windowMs, now);
+      const rows = filterSessionsByWindow(roster.rows, windowMs, now, pins.includes);
       const key = windowMs === undefined ? 'all' : String(windowMs);
       if (windowMs !== undefined && windowMs < recentWindow) {
         store.reconcile(rows, MACHINE, { withheldTools: withheldBackends(roster.coverage) });
@@ -2880,6 +2880,11 @@ function startRosterSweep(
       onLegRows: (backendId, rows) => {
         for (const info of rows) sessionMetadata.observeNative(info);
         const observed = rows.map((info) => ({ ...info, [titleObservationEpoch]: titleEpoch }));
+        if (windowMs === undefined && pins.tools.has(backendId)) {
+          pins.observe(observed, { allTool: backendId });
+          // A bounded ETag can still include a pin this leg found missing.
+          rosterRepresentations.clear();
+        }
         rosterSweeps.seedLeg(key, seededAt, (existing) => mergeLegRows(existing, backendId, observed));
       },
     })
@@ -3051,15 +3056,41 @@ async function discoverLocalRoster(
   } finally { release(); }
 }
 
+// A separate registry reads only the agents with cold pins, with the usual
+// validation and yields between legs, outside the roster request's sweep.
+function loadPinnedSessions(lookups: Map<string, symbol>): void {
+  if (!lookups.size) return;
+  const reader = new AgentRegistry();
+  for (const tool of lookups.keys()) {
+    const backend = registry.get(tool);
+    if (backend) reader.register(backend);
+  }
+  const epoch = titleMutationEpoch;
+  void reader.discoverAll({
+    sweepBudgetMs: ROSTER_SWEEP_BUDGET_MS,
+    onLegRows: (tool, rows) => {
+      for (const row of pins.observe([...rows], { lookup: lookups.get(tool)! })) {
+        rosterPublication.submitWatcherSnapshot(retainAcceptedSessionTitle(row, epoch));
+      }
+    },
+  }).catch((error: unknown) => {
+    console.warn(`${LOG_PREFIX} could not resolve pinned sessions: ${String(error)}`);
+  });
+}
+
 async function discoverLocalRosterRetained(
   force: boolean, windowMs: number | undefined, now: number, allowSweeping: boolean,
 ): Promise<RosterSweepAnswer<SessionInfo>> {
   piBridgeIds.canonicalizeAll();
   ompBridgeIds.canonicalizeAll();
   const swept = await discoverAllCached(force, windowMs, now, allowSweeping);
+  if (pins.tools.size) {
+    const candidates = swept.rows.filter((row) => pins.tools.has(row.tool));
+    pins.observe(candidates);
+  }
   const sessions = filterSessionsByWindow(swept.rows.map((s) =>
     retainAcceptedSessionTitle({ ...s, machine: MACHINE },
-      (s as any)[titleObservationEpoch] ?? 0)), windowMs, now);
+      (s as any)[titleObservationEpoch] ?? 0)), windowMs, now, pins.includes);
   const withheldTools = withheldBackends(swept.coverage);
   // A native runtime may replace the adapter id while retaining one exact native identity (Claude
   // bridge continuation is the measured case). Retire every superseded Hub owner and remove its
@@ -3138,7 +3169,10 @@ async function discoverLocalRosterRetained(
       });
     }
   }
-  sessionVisibility.observe(sessions);
+  pins.observe(sessions);
+  if (windowMs !== undefined && pins.tools.size) {
+    loadPinnedSessions(pins.supplement(sessions, swept.coverage.kind !== 'sweeping'));
+  }
   const decorated = sessionMetadata
     .applyAll(sessions.map((s) => ({ ...s, machine: MACHINE })))
     .map((session) => sessionVisibility.apply(hub.projectSessionInfo(session)));
@@ -3170,9 +3204,9 @@ async function discoverLocalRosterRetained(
       // Each bounded representation owns an independent journal. Absence here
       // means deletion or age-out from THIS view only; it must never remove the
       // row from the authoritative all-time journal.
-      const included = filterSessionsByWindow(decorated, windowMs, attentionClock.now());
+      const included = filterSessionsByWindow(decorated, windowMs, attentionClock.now(), pins.includes);
       rosterRevisionForWindow(windowMs).reconcile(included, MACHINE, { withheldTools });
-      const expiresAt = sessionWindowRepresentationExpiry(rosterRevisionForWindow(windowMs).snapshot(), windowMs);
+      const expiresAt = sessionWindowRepresentationExpiry(rosterRevisionForWindow(windowMs).snapshot(), windowMs, pins.includes);
       if (expiresAt === undefined) rosterWindowExpiresAt.delete(windowMs);
       else rosterWindowExpiresAt.set(windowMs, expiresAt);
     }
@@ -5926,21 +5960,20 @@ function transportMailboxCapacityError(envelope: StoredTransportEnvelope): strin
 }
 
 async function fetchTokdashUsage(): Promise<Response> {
-  const baseUrl = TOKDASH_URL;
-  const checked: string[] = [];
-  for (const path of TOKDASH_USAGE_PATHS) {
-    const target = `${baseUrl}${path}`;
-    checked.push(path);
-    try {
-      const res = await fetch(target, { signal: AbortSignal.timeout(2500) });
-      if (!res.ok) continue;
-      const data = await res.json().catch(() => undefined);
-      if (data !== undefined) return json({ ok: true, baseUrl, endpoint: path, data });
-    } catch {
-      /* Try the next likely Tokdash endpoint. */
+  let baseUrl: string;
+  return tokdash.read(async (url) => {
+    baseUrl = url;
+    for (const path of TOKDASH_USAGE_PATHS) {
+      try {
+        const res = await fetch(`${url}${path}`, { signal: AbortSignal.timeout(2500), redirect: 'error' });
+        if (!res.ok) continue;
+        return json({ ok: true, baseUrl, endpoint: path, data: await res.json() });
+      } catch {
+        /* Try the next likely Tokdash endpoint. */
+      }
     }
-  }
-  return json({ ok: false, baseUrl, checked, error: 'Tokdash usage API unavailable' }, 502);
+    throw new Error('Tokdash usage API unavailable');
+  }).catch(() => json({ ok: false, baseUrl, checked: TOKDASH_USAGE_PATHS, error: 'Tokdash usage API unavailable' }, 502));
 }
 
 // Legacy derived label, kept only for /api/health back-compat. The persisted, user-facing concept is now
@@ -6396,7 +6429,7 @@ server = Bun.serve<WsData>({
     }
 
     if (path === '/api/connection/identity-proof' && req.method === 'POST') {
-      try { return Response.json(serverRoutes.proof(await req.json()), { headers: { 'cache-control': 'no-store' } }); }
+      try { return Response.json(await serverRoutes.proof(await req.json()), { headers: { 'cache-control': 'no-store' } }); }
       catch (error) { return json({ code: 'BAD_PARAM', error: error instanceof Error ? error.message : 'Invalid challenge' }, error instanceof RouteProofError ? error.status : 400); }
     }
     if (path === '/api/connection/configuration' && (req.method === 'GET' || req.method === 'POST')) {
@@ -7046,7 +7079,8 @@ server = Bun.serve<WsData>({
       if (!base) return json({ ok: false, error: 'session not found', code: 'NOT_FOUND' }, 404);
       if (!base.cwd) return json({ ok: false, error: 'session has no workspace directory', code: 'NO_CWD' }, 404);
       try {
-        return json({ ok: true, ...await searchSessionFiles(base.cwd, url.searchParams.get('query'), { signal: req.signal }) });
+        return json({ ok: true, ...await searchSessionFiles(base.cwd, url.searchParams.get('query'),
+          { partial: url.searchParams.get('partial') === '1', signal: req.signal }) });
       } catch (err) {
         return sessionBrowseErrorResponse(err);
       }
@@ -7247,6 +7281,23 @@ server = Bun.serve<WsData>({
           return uploadErrorResponse(err);
         }
       }
+    }
+
+    if (path === '/api/pins' && req.method === 'GET') return json(pins.snapshot);
+    if (path === '/api/pins' && req.method === 'PUT') {
+      const body = await req.json().catch(() => null) as { baseRevision?: number; items?: unknown } | null;
+      if (!body || !Number.isSafeInteger(body.baseRevision) || body.baseRevision! < 0 || !validPins(body.items)) {
+        return json({ error: 'expected baseRevision and up to 200 pins' }, 400);
+      }
+      if (body.baseRevision !== pins.snapshot.revision) return json(pins.snapshot, 409);
+      try {
+        pins.replace(body.items);
+      } catch {
+        return json({ error: 'pins could not be saved' }, 500);
+      }
+      rosterRepresentations.clear();
+      rosterSafetyReconciledAt.clear();
+      return json(pins.snapshot);
     }
 
     // Visibility is broker-authored metadata, never an adapter mutation or detach.
@@ -8274,8 +8325,10 @@ server = Bun.serve<WsData>({
 
     if (path === '/api/tokdash/quota' && req.method === 'GET') {
       try {
-        const data = await fetchTokdashQuota(TOKDASH_URL);
-        return json({ ok: true, baseUrl: TOKDASH_URL, endpoint: '/api/quota', data });
+        return await tokdash.read(async (baseUrl) => {
+          const data = await fetchTokdashQuota(baseUrl);
+          return json({ ok: true, baseUrl, endpoint: '/api/quota', data });
+        });
       } catch (error) {
         return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 502);
       }
@@ -8303,13 +8356,15 @@ server = Bun.serve<WsData>({
         return json({ ok: false, code: 'BAD_PARAM', error: refused }, 400);
       }
       try {
-        const { entry, servedFromCache } = await tokdashReportService.read(window);
+        const { baseUrl, entry, servedFromCache } = await tokdash.read(async (baseUrl) => ({
+          baseUrl, ...await tokdashReports(baseUrl).read(window),
+        }));
         // Project names are owner-only. The route stays observe-scoped because the counts are what
         // a paired device came for; it is the Amber facet that narrows, not the whole report.
         const owned = principal?.kind === 'owner';
         return json({
           ok: true,
-          baseUrl: TOKDASH_URL,
+          baseUrl,
           recapUrl: tokdashRecapUrl(process.env.COSYNCING_TOKDASH_WEB_URL, owned),
           cachedAt: entry.cachedAt,
           // Lets a device whose clock differs work out the reading's age.
@@ -8346,6 +8401,7 @@ server = Bun.serve<WsData>({
           : { kind: 'owner' },
         features: {
           httpWorkspaceBrowsing: HTTP_WORKSPACE_BROWSING_ENABLED,
+          pins: true,
         },
         ...healthWithSecurityState(),
       });
@@ -8808,6 +8864,7 @@ server = Bun.serve<WsData>({
           visibleSessions(roster.rows, visibility),
           windowMs,
           responseNow,
+          pins.includes,
         );
         const data: LocalRosterResponse = {
           machine: MACHINE,
@@ -8830,7 +8887,7 @@ server = Bun.serve<WsData>({
             revision: revisionStore.revision,
             etag,
             complete: data.complete,
-            expiresAt: sessionWindowRepresentationExpiry(sessions, windowMs),
+            expiresAt: sessionWindowRepresentationExpiry(sessions, windowMs, pins.includes),
             data,
           });
         }

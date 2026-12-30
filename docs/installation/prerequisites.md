@@ -7,6 +7,18 @@ The broker listens only on `127.0.0.1`. Cross-device access is an independent
 deployment choice; compare the [connectivity methods](../connectivity/README.md)
 after completing the local installation.
 
+## Desktop app
+
+The Electron downloads include the runtime for Windows 11 x64, macOS on Apple
+Silicon and Linux x64. Linux needs a graphical desktop, GTK 3, NSS and ALSA.
+Use an unlocked Secret Service keyring to remember sign-ins. See the
+[Linux sandbox instructions](script-install.md#linux-sandbox) for AppArmor.
+Android and the web app served at `/cosy/` use Flutter.
+
+For a separate desktop installation, follow the
+[download instructions](../release/client-release-notes.md#downloads).
+The one-line installer installs and pairs the app with the server.
+
 ## Required on the broker host: Bun
 
 cosyncing requires Bun 1.4.3 or newer. The broker contains JavaScript and does not
@@ -48,6 +60,17 @@ bun --version
 [Tokdash](https://github.com/JingbiaoMei/tokdash) provides local token and quota
 data. It is strongly recommended for quota tracking and warnings, but it is not
 required for the broker, sessions, pairing, or Drive.
+
+Setup and the broker use the local address in `COSYNCING_TOKDASH_URL` if
+it is a valid loopback HTTP or HTTPS URL without credentials. Otherwise
+they read the port from `install.json` in `TOKDASH_DATA_DIR` or, by default,
+`~/.tokdash`. Only local connections are allowed. The default address is
+`http://127.0.0.1:55423`.
+
+The broker checks for a port change on the next read after a minute or as
+soon as Tokdash stops answering. If the recorded port is down, the broker
+can use the default port unless Tokdash reports a different instance ID
+from the one in the local `instance.json`.
 
 When you enable Tokdash during `cosyncing setup`, setup behaves as follows:
 

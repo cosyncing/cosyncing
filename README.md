@@ -193,6 +193,11 @@ the broker. Android and desktop clients are available from
 [GitHub Releases](https://github.com/cosyncing/cosyncing/releases?q=%22cosyncing%20client%22).
 The iOS client will follow later through TestFlight.
 
+The Electron desktop app supports Windows 11 x64 (Setup or portable ZIP),
+Apple Silicon Macs (DMG or ZIP) and Linux x64 (tar.gz). Linux needs a graphical
+desktop, GTK 3, NSS and ALSA. See [desktop requirements](docs/installation/prerequisites.md#desktop-app)
+for saving sign-ins and running with the Chromium sandbox.
+
 <p align="center">
   <a href="https://cosyncing.com/demo/">
     <picture>
@@ -252,8 +257,8 @@ Report vulnerabilities through GitHub private vulnerability reporting, per [SECU
 
 - `packages/typescript/` — broker, wire-contract owner, agent adapters, transport, and crypto.
 - `packages/dart/` — client contract, transport, Flutter adapter, and crypto.
-- `apps/client/` — the Flutter application, including every platform runner, test suite,
-  integration driver, and developer tool.
+- `apps/desktop/` — The Electron desktop app for Windows, macOS and Linux.
+- `apps/client/` — Flutter for Android, iOS and the web, plus the retained desktop runners.
 - `contracts/generated/` — broker-owned, flattened client contract snapshot.
 - `apps/poc-ui/` — non-production proof-of-concept UI retained for deterministic broker tests.
 

@@ -59,6 +59,7 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
+  UpdateIcons();
   taskbar_created_message_ = RegisterWindowMessageW(L"TaskbarCreated");
   show_running_client_message_ =
       RegisterWindowMessageW(kShowRunningClientMessage);
@@ -89,9 +90,9 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   RemoveTrayIcon();
-  if (tray_icon_ != nullptr) {
-    DestroyIcon(tray_icon_);
-    tray_icon_ = nullptr;
+  for (HICON* icon : {&small_icon_, &large_icon_}) {
+    if (*icon != nullptr) DestroyIcon(*icon);
+    *icon = nullptr;
   }
   window_channel_ = nullptr;
   if (flutter_controller_) {
@@ -183,22 +184,62 @@ bool FlutterWindow::ShowAndRaise() {
   return SetForegroundWindow(hwnd) != FALSE;
 }
 
+void FlutterWindow::UpdateIcons() {
+  HWND hwnd = GetHandle();
+  if (hwnd == nullptr) return;
+  // The taskbar has a setting of its own, apart from the one for apps.
+  DWORD value = 0;
+  DWORD size = sizeof(value);
+  RegGetValueW(HKEY_CURRENT_USER,
+               L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\"
+               L"Personalize",
+               L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &value,
+               &size);
+  const bool light = value != 0;
+  if (small_icon_ != nullptr && light == light_icons_) return;
+  const auto load = [light](int width, int height) {
+    return static_cast<HICON>(LoadImageW(
+        GetModuleHandle(nullptr),
+        MAKEINTRESOURCEW(light ? IDI_LIGHT_ICON : IDI_DARK_ICON), IMAGE_ICON,
+        GetSystemMetrics(width), GetSystemMetrics(height), LR_DEFAULTCOLOR));
+  };
+  HICON small_icon = load(SM_CXSMICON, SM_CYSMICON);
+  HICON large_icon = load(SM_CXICON, SM_CYICON);
+  if (small_icon == nullptr || large_icon == nullptr) {
+    if (small_icon != nullptr) DestroyIcon(small_icon);
+    if (large_icon != nullptr) DestroyIcon(large_icon);
+    return;
+  }
+  SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
+               reinterpret_cast<LPARAM>(small_icon));
+  SendMessageW(hwnd, WM_SETICON, ICON_BIG,
+               reinterpret_cast<LPARAM>(large_icon));
+  if (tray_icon_added_) {
+    NOTIFYICONDATAW data = {};
+    data.cbSize = sizeof(data);
+    data.hWnd = hwnd;
+    data.uID = kTrayIconId;
+    data.uFlags = NIF_ICON;
+    data.hIcon = small_icon;
+    Shell_NotifyIconW(NIM_MODIFY, &data);
+  }
+  if (small_icon_ != nullptr) DestroyIcon(small_icon_);
+  if (large_icon_ != nullptr) DestroyIcon(large_icon_);
+  small_icon_ = small_icon;
+  large_icon_ = large_icon;
+  light_icons_ = light;
+}
+
 void FlutterWindow::AddTrayIcon() {
   HWND hwnd = GetHandle();
   if (hwnd == nullptr || tray_icon_added_) return;
-  if (tray_icon_ == nullptr) {
-    tray_icon_ = static_cast<HICON>(LoadImageW(
-        GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
-        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
-        LR_DEFAULTCOLOR));
-  }
   NOTIFYICONDATAW data = {};
   data.cbSize = sizeof(data);
   data.hWnd = hwnd;
   data.uID = kTrayIconId;
   data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
   data.uCallbackMessage = kTrayCallbackMessage;
-  data.hIcon = tray_icon_;
+  data.hIcon = small_icon_;
   wcsncpy_s(data.szTip, tray_tooltip_.c_str(), _TRUNCATE);
   if (!Shell_NotifyIconW(NIM_ADD, &data)) return;
   data.uVersion = NOTIFYICON_VERSION_4;
@@ -281,6 +322,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     tray_icon_added_ = false;
     if (keep_running_) AddTrayIcon();
     return 0;
+  }
+
+  if (message == WM_SETTINGCHANGE && lparam != 0 &&
+      wcscmp(reinterpret_cast<const wchar_t*>(lparam),
+             L"ImmersiveColorSet") == 0) {
+    UpdateIcons();
   }
 
   // Give Flutter, including plugins, an opportunity to handle window messages.

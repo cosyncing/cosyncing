@@ -638,6 +638,8 @@ export class ManagedConn {
   private liveTextTruncated = false;
   /** Whether a turn is currently running, so a mid-turn joiner gets a `running` status (not idle). */
   private liveRunning = false;
+  /** Why the running turn is waiting, such as a provider retry. Output ends it. */
+  private runningDetail?: string;
   private liveNeedsInput = false;
   /** The adapter-owned `conn.info.status` this wrapper has already folded (R0c.4).
    *
@@ -1434,6 +1436,8 @@ export class ManagedConn {
       else this.pendingQueuedUserKeys.delete(message.key);
       if (this.pendingQueuedUserKeys.size !== before) this.pendingQueuedRevision += 1;
     }
+    if (message.type === 'status') this.runningDetail = message.status === 'running' ? message.detail : undefined;
+    else if (['model-output', 'thinking', 'tool-call', 'tool-result'].includes(message.type)) this.runningDetail = undefined;
     if ((message.type === 'model-output' || message.type === 'thinking') && message.key) {
       const cur = this.liveText.get(message.key);
       if (!cur && this.liveText.size >= MAX_LIVE_TEXT_KEYS) {
@@ -1574,6 +1578,8 @@ export class ManagedConn {
         message: 'Earlier in-flight output exceeded the broker replay window; reconnect after the turn completes to load durable history.',
       });
     }
+    // After the text, because a client takes later output as the end of the wait.
+    if (this.liveRunning && this.runningDetail) out.push({ type: 'status', status: 'running', detail: this.runningDetail });
     out.push(...this.pendingInput.values());
     return out;
   }

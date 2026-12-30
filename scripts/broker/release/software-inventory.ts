@@ -45,11 +45,11 @@ export interface CompiledSoftwareInventory {
 
 export interface JavaScriptSoftwareInventory extends Omit<CompiledSoftwareInventory, 'format'> {
   format: 'cosyncing-javascript-software-inventory';
-  scope: 'Broker JavaScript dependency closure; Flutter dependencies retain their notices inside each web/client archive';
+  scope: 'Broker JavaScript dependency closure; web and client dependencies retain their notices inside each archive';
   externalRuntime: { name: 'Bun'; minimumVersion: string; bundled: false; acquisition: 'https://github.com/oven-sh/bun/releases' };
   releaseArtifacts: Array<{
     name: string;
-    kind: 'javascript-broker' | 'flutter-web' | 'flutter-desktop' | 'flutter-android';
+    kind: 'javascript-broker' | 'flutter-web' | 'electron-desktop' | 'flutter-android';
   }>;
 }
 
@@ -197,8 +197,8 @@ export function createJavaScriptThirdPartyNotices(inventory: CompiledSoftwareInv
     ...(inventory.format === 'cosyncing-javascript-software-inventory' ? [
       '',
       'The web sidecar retains Flutter dependency notices in app/assets/NOTICES.',
-      'Matching desktop client archives retain their own Flutter and plugin licence files.',
-      'The broker dependency inventory below does not enumerate those Flutter dependencies.',
+      'Matching desktop client archives retain their own Electron, Chromium and package licence files.',
+      'The broker dependency inventory below does not enumerate those dependencies.',
     ] : []),
     '',
     'Bundled npm dependency closure',
@@ -352,7 +352,7 @@ export function createJavaScriptSoftwareInventory(options: {
   return {
     ...createCompiledSoftwareInventory(options),
     format: 'cosyncing-javascript-software-inventory',
-    scope: 'Broker JavaScript dependency closure; Flutter dependencies retain their notices inside each web/client archive',
+    scope: 'Broker JavaScript dependency closure; web and client dependencies retain their notices inside each archive',
     externalRuntime: {
       name: 'Bun', minimumVersion: MINIMUM_BUN_RUNTIME_VERSION, bundled: false,
       acquisition: 'https://github.com/oven-sh/bun/releases',
@@ -404,7 +404,7 @@ export function createSpdxSoftwareBom(
         licenseConcluded: 'NOASSERTION', licenseDeclared: 'NOASSERTION', copyrightText: 'NOASSERTION',
         comment: item.kind === 'javascript-broker'
           ? 'JavaScript bundle; broker dependency closure is enumerated separately. Bun is an external runtime, not bundled.'
-          : 'Flutter archive; dependency notices remain inside this asset. This SBOM does not enumerate its dependency closure.',
+          : 'Web or client archive; dependency notices remain inside this asset. This SBOM does not enumerate its dependency closure.',
       })) : [])],
     relationships: [
       {

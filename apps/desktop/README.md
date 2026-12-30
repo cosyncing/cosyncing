@@ -1,8 +1,11 @@
-# Desktop workspace preview
+# Cosyncing desktop
 
-The Electron and browser entries share the React workspace, session state and
-TypeScript broker client. The preview has its own profile. Existing downloads,
-automatic updates and the default browser site continue to use Flutter.
+The Electron app runs on Linux x64, Apple Silicon macOS and Windows 11 x64.
+It shares the React workspace, session state and TypeScript broker client
+with the separate browser entry in `apps/web/`. Android and the web app
+served by the broker at `/cosy/` use Flutter.
+
+## Build and run
 
 With the pinned Bun and Node 22.14 or newer installed, run these from the root.
 On Windows x64 the build also uses the system .NET Framework compiler and
@@ -27,6 +30,47 @@ until you forget the server or start the application again. Browser profiles
 with a token keep credentials, drafts and files in memory for the current tab.
 Other profiles use local app storage. Forget removes that profile's data.
 Use a disposable profile for review.
+
+## Package and check
+
+After installing dependencies and the Electron runtime, run from the root
+on the target system. Use a disposable account on Windows because the
+check creates shortcuts, registers and uninstalls the app, and tests
+Setup with a temporary receipt in the Windows profile.
+
+```sh
+bun run workspace:build
+bun run scripts/desktop/package.ts
+bun run scripts/desktop/check-package.ts
+```
+
+On Linux, use `xvfb-run -a bun run scripts/desktop/check-package.ts` for
+the last step. The check extracts the updater archive with the broker,
+validates it, moves it into a temporary installation and opens the first
+screen. It checks that the updater sees the running app and detects exit.
+It also opens the app from the DMG on macOS and tests Setup on Windows.
+
+`output/client-release/` contains the Linux tarball, macOS DMG and ZIP,
+or Windows Setup and portable ZIP for the root package version. See
+[Downloads](../../docs/release/client-release-notes.md#downloads) for
+first-launch instructions and unsigned builds. For the app installed
+with the server, quit and run `cosy update`. For a separate copy, use
+**Settings → Updates → Download**. Uninstalling through Windows Settings
+keeps the server and lets you choose whether to delete the app profile.
+
+## Local server
+
+**Set up this computer** on the first screen, or in **Settings → Servers**,
+installs a server here and connects the app to it. It runs the
+[server-only installer](../../docs/installation/script-install.md), then
+`cosy setup --yes --accept-managed-runtime-ownership`, and pairs. The terms are
+shown above the button: the server runs in the background from then on and may
+start, restart and stop the agent runtimes it manages. The Windows installer asks
+the same question on its own page and passes the answer to the app. Silent
+installs and upgrades never set up a server.
+
+Cancel stops a download or the placing of files, and **Retry** continues with the
+step that did not finish. The setup step itself is not interrupted.
 
 ## Connections and migration
 
@@ -61,12 +105,15 @@ Open sessions keep retrying with up to 30 seconds between attempts. You can
 keep drafting while offline. Press **Ctrl+Enter** (**⌘+Enter** on macOS) to
 send once Drive is available again. **Enter** inserts a new line.
 
-After closing Flutter, choose **Settings → Import Flutter appearance** and
-select its standalone SQLite database (up to 64 MiB). The preview reads a
-temporary copy and shows supported differences. Choose the preferences to
-apply. **Undo import** restores those settings from the previous import.
-Text sizes map to desktop pixels and both roomy layouts use regular spacing.
-Credentials, servers, drafts and files stay with Flutter.
+The app stores its profile in `cosyncing-desktop` under the system app
+data directory. It can import servers, settings and drafts from the
+previous Flutter app using a private copy. The original files stay in place.
+Use **Settings → General** to review the import.
+Sign-ins depend on access to the system credential store. **Choose the file**
+lets you select a database manually and leaves sign-ins behind.
+The installer can pair the app automatically. When a server already runs on
+the same computer, the first screen and **Settings → Servers** offer to connect
+to it without an address or a token.
 
 `bun run workspace:build` also emits `apps/web/dist` for a separate review
 broker's `COSYNCING_WEB_DIR`. The app uses that broker's origin. Use a separate
@@ -83,7 +130,11 @@ multiple tabs. Choose the active session title to see its status, related
 sessions, actions and transcript visibility. Open Overview → All servers
 to search connected rosters. Recent matches appear while older sessions
 load. Searches reuse each server's results until you leave the page or
-refresh that server. Secure browsers with Web Locks allow one
+refresh that server. The sidebar and All servers share the background and
+IDE visibility settings. Sessions that need input stay visible under both
+settings. Use ↑ and ↓ to move between rows, Home and End to jump to the
+first and last match, and Enter to open a session.
+Secure browsers with Web Locks allow one
 editor per session within a browser profile.
 
 Search conversations covers up to ten recently viewed histories in this
@@ -107,7 +158,27 @@ a local helper and installed System.Speech recognition for the selected
 language. Speak one phrase and
 pause to add it to the draft. Cancel or leave the window to discard it.
 Recognition ends after 25 seconds at most. Where unavailable, use your OS
-dictation shortcut in the message field. Keep using Flutter for signed
-installation, app updates and larger browser transfers.
-This preview cannot replace the production clients yet. The release
-installers do not package it.
+dictation shortcut in the message field.
+
+## Reviewing the workspace
+
+Use **Overview** to inspect recent sessions, work in progress, decisions and
+unread completions. A running subagent keeps its parent in the working list.
+The sidebar filters apply to the currently loaded window. Expand **Today’s
+activity** to request a usage report. Open **Settings** with Ctrl+, (⌘+, on
+macOS). Display sets the default transcript mode. A session can override it
+from its status panel. General manages saved layouts and local search history.
+
+Consecutive completed tool calls fold into a summary. Expand it to inspect
+a command, file preview, change or structured response. Failed commands
+stay visible. Open **Raw data** inside a step for the original arguments
+and output. Hover over a compact token count to see the exact number.
+
+The existing desktop journey walks an isolated workspace with synthetic
+agents. It opens a draft, visits session tools, navigation and settings,
+and returns in a narrow dark window. On a pull request, download the
+**check-windows** or **check-web** artifact from the CI run and open the
+numbered PNGs in its **desktop** directory. Each shows an Electron window.
+The macOS lane exercises the same controls without archiving images. The
+journey checks behavior and layout, while visual judgments require reviewing
+the images. Avoid capturing personal sessions or generated pairing offers.

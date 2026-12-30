@@ -36,8 +36,8 @@ import {
 } from './install-state.ts';
 import { serviceFlutterWebRoot, type RuntimeAssetReport } from '../runtime/runtime-assets.ts';
 import { readSetupState, setupStateHome } from './setup-state.ts';
-import { resolveTokdashEndpoint } from './tokdash-quota.ts';
-import { probeTokdash, readTokdashRuntime } from './tokdash-provision.ts';
+import { findRunningTokdash, resolveTokdashEndpoint } from './tokdash-quota.ts';
+import { readTokdashRuntime } from './tokdash-provision.ts';
 import { brokerHostVerdict, supportedBrokerHostList } from './supported-hosts.ts';
 import { shippedAdapters } from './shipped-adapters.ts';
 import { brokerManagedHostIdentities } from './managed-host-posture.ts';
@@ -1778,11 +1778,12 @@ async function endpointAndRuntimeChecks(options: {
  * learns to ignore.
  */
 async function tokdashVersionCheck(context: SetupDiagnosisContext): Promise<SetupCheck> {
-  const endpoint = resolveTokdashEndpoint(context.env.COSYNCING_TOKDASH_URL);
+  const endpoint = resolveTokdashEndpoint(context);
   const id = 'runtime.tokdash-version';
   // Nothing answering is not a finding: Tokdash is optional, and quota consent may simply be off. The
   // endpoint is named as evidence so an operator who expected one can see which address was probed.
-  if (!(await probeTokdash(context, endpoint.baseUrl))) {
+  const baseUrl = await findRunningTokdash(context, endpoint);
+  if (!baseUrl) {
     return {
       id,
       status: 'skip',
@@ -1791,7 +1792,7 @@ async function tokdashVersionCheck(context: SetupDiagnosisContext): Promise<Setu
       evidence: { endpoint: endpoint.baseUrl },
     };
   }
-  const runtime = await readTokdashRuntime(context, endpoint.baseUrl);
+  const runtime = await readTokdashRuntime(context, baseUrl);
   return {
     id,
     status: runtime.belowMinimum ? 'warn' : 'pass',
@@ -1800,11 +1801,11 @@ async function tokdashVersionCheck(context: SetupDiagnosisContext): Promise<Setu
       : 'tokdash-version-current',
     summary: runtime.belowMinimum
       ? runtime.version === null
-        ? `Tokdash at ${endpoint.baseUrl} does not report a version; the usage report needs ${runtime.minimumVersion} or later.`
+        ? `Tokdash at ${baseUrl} does not report a version; the usage report needs ${runtime.minimumVersion} or later.`
         : `Tokdash ${runtime.version} is older than ${runtime.minimumVersion}, which the usage report needs.`
       : `Tokdash ${runtime.version} meets the ${runtime.minimumVersion} floor the usage report needs.`,
     evidence: {
-      endpoint: endpoint.baseUrl,
+      endpoint: baseUrl,
       version: runtime.version ?? 'unknown',
       minimumVersion: runtime.minimumVersion,
     },

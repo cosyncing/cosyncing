@@ -179,6 +179,7 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
         ? AllServerRoster(
             searchFocusNode: widget.searchFocusNode,
             onOpenSession: _openSession,
+            onNewProject: (project) => _newSession(project: project),
             onRefresh: _refresh,
           )
         : _rosterFor(listState);
@@ -411,6 +412,7 @@ class _SidebarRoster extends ConsumerWidget {
       ),
       sessions: ref.watch(rosterSessionsProvider),
       status: listState.status,
+      rosterComplete: listState.rosterComplete,
       error: listState.error,
       cachedRoster: listState.cachedRoster,
       activeKey: activeKey,

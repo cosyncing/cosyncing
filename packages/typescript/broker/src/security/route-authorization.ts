@@ -22,7 +22,7 @@ export type RouteAuthorizationDecision =
 
 type BrokerRoute = (typeof BROKER_ROUTES)[number];
 type IntegrationRoute = (typeof BROKER_INTEGRATION_ROUTES)[number];
-type HttpMethod = 'DELETE' | 'GET' | 'HEAD' | 'PATCH' | 'POST';
+type HttpMethod = 'DELETE' | 'GET' | 'HEAD' | 'PATCH' | 'POST' | 'PUT';
 
 interface RoutePolicyEntry<Route extends string = BrokerRoute | IntegrationRoute> {
   route: Route;
@@ -95,6 +95,7 @@ export const BROKER_ROUTE_POLICIES: readonly RoutePolicyEntry<BrokerRoute>[] = [
   { route: '/api/health', methods: ['GET', 'HEAD'], policy: PUBLIC },
   { route: '/api/machines', methods: ['GET'], policy: OBSERVE },
   { route: '/api/machines/resolve', methods: ['GET'], policy: OBSERVE },
+  { route: '/api/pins', methods: ['GET', 'PUT'], policy: DRIVE },
   { route: '/api/projects/rename', methods: ['PATCH', 'POST'], policy: DRIVE },
   { route: '/api/push/wake', methods: ['POST'], policy: OWNER_ONLY },
   { route: '/api/push/wake-tokens', methods: ['GET', 'POST'], policy: OBSERVE },

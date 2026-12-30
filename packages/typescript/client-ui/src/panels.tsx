@@ -1,14 +1,14 @@
-import { formatMessage, t } from './i18n';
-import { memo, useEffect, useState, useMemo, useRef, type ReactNode } from 'react';
-import { ArrowLeft, ChevronRight, Download, FileText, Folder, SquareArrowOutUpRight, X } from 'lucide-react';
-import Markdown from 'react-markdown';
-import gfm from 'remark-gfm';
-import type { Ref, Client, BrowserFile } from '@cosyncing/broker-client';
-import type { AgentMessage, DiffBodyRef } from '@cosyncing/protocol';
-import { type Row, type Snapshot, words, errorText } from '@cosyncing/client-core';
+import { Code } from './code';
+import { formatMessage, t, tr } from './i18n';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Copy, GitFork, Undo2, Redo2, ChevronRight, Download, X } from 'lucide-react';
+import Markdown, { defaultUrlTransform } from 'react-markdown';
+import { CodeName, FileName, linkedFile, WebLink } from './links';
+import { useMarkdown } from './markdown';
+import type { Client } from '@cosyncing/broker-client';
+import type { AgentMessage, DiffBodyRef, FileChange, SessionInfo } from '@cosyncing/protocol';
+import { type Conversation, type Row, type Snapshot, errorText } from '@cosyncing/client-core';
 import { Resource, download } from './common';
-import type { Conversation } from '@cosyncing/client-core';
-import type { SessionInfo } from '@cosyncing/protocol';
 
 export function TerminalOutput({ rows }: { rows: Row[] }) {
   const [all, show] = useState(false);
@@ -21,14 +21,14 @@ export function TerminalOutput({ rows }: { rows: Row[] }) {
     <small>{result}</small></div><pre>{text || t('No output')}</pre></section>;
 }
 
-export function SessionActions({ client, session, conversation, opened, enabled }: {
-  client: Client; session: SessionInfo; conversation: Conversation; opened: (s: SessionInfo) => void; enabled: boolean;
+export function SessionActions({ client, session, conversation, opened, disabled }: {
+  client: Client; session: SessionInfo; conversation: Conversation; opened: (s: SessionInfo) => void; disabled?: string;
 }) {
   const [error, fail] = useState('');
   const [working, set] = useState(false);
   const ref = conversation.ref;
   const info = conversation.snapshot();
-  async function run(action: string) {
+  async function run(action: string, label: string) {
     if (working) return;
     fail(''); set(true);
     try {
@@ -44,7 +44,7 @@ export function SessionActions({ client, session, conversation, opened, enabled 
         const bytes = await client.request('artifact', { ...ref, url: artifact.fetchUrl });
         download(new Blob([new Uint8Array(bytes)]), artifact.name);
       } else {
-        if (!confirm(formatMessage('Confirm {action} for {session}?', { action, session: session.title || session.id }))) return;
+        if (!confirm(formatMessage('Confirm {action} for {session}?', { action: label, session: session.title || session.id }))) return;
         if (action === 'fork' || action === 'clone') {
           const result = await client.request(action, ref);
           if (result.session) opened(result.session);
@@ -53,204 +53,90 @@ export function SessionActions({ client, session, conversation, opened, enabled 
     } catch (e) { fail(errorText(e)); }
     finally { set(false); }
   }
-  return <section>
-    <h3>{t('Session actions')}</h3>
-    <Resource query={() => client.request('agents', null)}>{({ agents }) => {
-      const features = agents.find(a => a.id === ref.tool);
-      return <>{features?.canFork && <button disabled={working || !enabled} onClick={() => run('fork')}>{t('Fork')}</button>}
-        {features?.canClone && <button disabled={working || !enabled} onClick={() => run('clone')}>{t('Clone')}</button>}
-        {features?.canTranscriptExport && <button disabled={working} onClick={() => run('export')}>{t('Export transcript')}</button>}</>;
-    }}</Resource>
-    {info.commands.filter(c => ['compact', 'undo', 'redo'].includes(c.name)).map(c =>
-      <button key={c.name} disabled={working || !enabled} onClick={() => run(c.name)}>{c.name}</button>)}
+  function action(name: string, label: string, icon: ReactNode) {
+    const reason = working ? t('Action in progress') : name === 'export' ? undefined : disabled;
+    return <button className="outline" key={name} title={reason} disabled={!!reason}
+      aria-description={reason} onClick={() => run(name, label)}>{icon}{label}</button>;
+  }
+  return <>
+    <div className="bar" role="group" aria-label={t('Session actions')}>
+      <Resource name="agents" query={() => client.request('agents', null)}>{({ agents }) => {
+        const features = agents.find(a => a.id === ref.tool);
+        return <>{features?.canFork && action('fork', t('Fork'), <GitFork/>)}
+          {features?.canClone && action('clone', t('Clone'), <Copy/>)}
+          {features?.canTranscriptExport && action('export', tr('export'), <Download/>)}</>;
+      }}</Resource>
+      {['undo', 'redo'].map(name => {
+        const command = info.commands.find(c => c.name.replace(/^\//, '') === name);
+        return command && (name === 'undo' ? action(command.name, tr('inboxEnhancementUndo'), <Undo2/>) :
+          action(command.name, t('Redo'), <Redo2/>));
+      })}
+    </div>
+    {working && <small role="status">{t('Action in progress')}</small>}
     {error && <p role="alert">{error}</p>}
-  </section>;
+  </>;
 }
 const numberOfMiB = (bytes: number) => (bytes / 1048576).toFixed(1);
 
-export function RichText({ source }: { source: string }) {
-  return <Markdown remarkPlugins={[gfm]} components={{
-    img: ({ alt }) => <span>{alt}</span>,
-    a: ({ href, children }) => href && /^https?:\/\//i.test(href) ?
-      <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
-  }}>{source}</Markdown>;
+type Rich = { source: string; typed?: boolean; pictures?: Record<string, string> };
+export function RichText(props: Rich) {
+  // Show the formula's source until its renderer has loaded.
+  return <Suspense fallback={<Rendered {...props} plain/>}><Rendered {...props}/></Suspense>;
 }
-function HtmlPreview({ data }: { data: string }) {
-  const [visible, set] = useState(!document.hidden);
-  const sent = useRef<HTMLIFrameElement>(null);
-  useEffect(() => {
-    const onVisibility = () => set(!document.hidden);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, []);
-  return visible ? <iframe title={t('HTML preview')} sandbox="allow-scripts" src="./preview.html"
-    referrerPolicy="no-referrer" onLoad={event => {
-      if (sent.current !== event.currentTarget) {
-        sent.current = event.currentTarget;
-        event.currentTarget.contentWindow?.postMessage({ documentText: data }, '*');
-      }
-    }}/> : null;
-}
-function Media({ blob, name }: { blob: Blob; name: string }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    let active = '';
-    function sync() {
-      if (active) URL.revokeObjectURL(active);
-      active = document.hidden ? '' : URL.createObjectURL(blob);
-      setUrl(active);
-    }
-    sync();
-    document.addEventListener('visibilitychange', sync);
-    return () => { document.removeEventListener('visibilitychange', sync); if (active) URL.revokeObjectURL(active); };
-  }, [blob]);
-  if (!url) return null;
-  if (blob.type.startsWith('image/')) return <img alt={name} src={url}/>;
-  if (blob.type.startsWith('video/')) return <video aria-label={name} src={url} controls/>;
-  if (blob.type.startsWith('audio/')) return <audio aria-label={name} src={url} controls/>;
-  return <p>{t('Download to view this file.')}</p>;
-}
-function Reader({ file }: { file: BrowserFile }) {
-  const [source, setSource] = useState(false);
-  const isHtml = /\.html?$/i.test(file.path);
-  const rendered = !file.truncated && file.encoding === 'utf8' && (isHtml || /\.(md|markdown|json)$/i.test(file.path));
-  let output: ReactNode;
-  if (file.encoding === 'base64' && !file.truncated && /^(image|video|audio)\//.test(file.mimeType)) {
-    const bytes = Uint8Array.from(atob(file.data), c => c.charCodeAt(0));
-    output = <Media blob={new Blob([bytes], { type: file.mimeType })} name={file.path}/>;
-  } else if (file.encoding !== 'utf8') output = <p>{t('Binary file. Download to open.')}</p>;
-  else if (!rendered || source) output = <pre>{file.data}</pre>;
-  else if (isHtml) output = <HtmlPreview data={file.data}/>;
-  else if (/\.json$/i.test(file.path)) {
-    let text = file.data;
-    try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* Preserve malformed source. */ }
-    output = <pre>{text}</pre>;
-  } else output = <article><RichText source={file.data}/></article>;
-  return <>{rendered && <button onClick={() => setSource(!source)}>{source ? t('Rendered') : t('Source')}</button>}
-    {file.truncated && <p>{t('Preview shortened. Download the original for the full file.')}</p>}{output}</>;
+function Rendered({ source, typed, pictures, plain }: Rich & { plain?: boolean }) {
+  return <Markdown {...useMarkdown(source, plain, typed)} urlTransform={(url, key) => key === 'href' || pictures ? url : defaultUrlTransform(url)} components={{
+    code: ({ className, children }) => {
+      const language = /language-(\S+)/.exec(className ?? '')?.[1];
+      if (typeof children !== 'string') return <code>{children}</code>;
+      // A block of code ends its last line. A code mark has none.
+      return language ? <Code text={children} language={language}/> : children.includes('\n') ? <code>{children}</code> : <CodeName text={children}/>;
+    },
+    img: ({ src, alt }) => {
+      if (!pictures || typeof src !== 'string') return <span>{alt}</span>;
+      const url = /^data:image\/(?:png|gif|webp|jpeg|svg\+xml)[;,]/i.test(src) ? src : Object.hasOwn(pictures, src) && pictures[src];
+      return url ? <img src={url} alt={alt}/> : <span>{alt}</span>;
+    },
+    a: ({ href, children, node }) => {
+      const web = href && /^https?:\/\//i.test(href);
+      const file = href && !web ? linkedFile(href) : undefined;
+      return <span data-md={node?.properties['data-md']} data-link={href}>{web ? <WebLink href={href}>{children}</WebLink> :
+        file ? <FileName file={file} label={children !== file.path}>{children}</FileName> : children}</span>;
+    },
+  }}/>;
 }
 export type Attachment = Extract<AgentMessage, { type: 'file-artifact' }>;
-function Delivered({ file, bytes }: { file: Attachment; bytes: Uint8Array }) {
-  const blob = useMemo(() => new Blob([new Uint8Array(bytes)], { type: file.mimeType }), [bytes, file.mimeType]);
-  const text = /^(text\/|application\/(json|xml))/.test(file.mimeType);
-  return <>
-    <button onClick={() => download(blob, file.name)}><Download/>{t('Download')} {file.name}</button>
-    {file.deliveryClass === 'export-attachment' ? <p>{file.redactionSummary || 'Download only'}</p> :
-      text ? <Reader file={{ encoding: 'utf8', data: new TextDecoder().decode(bytes.slice(0, 2 ** 21)),
-        mimeType: file.mimeType, truncated: bytes.length > 2 ** 21, path: file.name }}/> :
-      <Media blob={blob} name={file.name}/>}
-  </>;
-}
-export function Files({ client, target, initial, opened, artifact, openHtml, transfers }: {
-  transfers: ReturnType<typeof import('./transfers').useTransfers>;
-  openHtml?: (text: string) => Promise<void>;
-  artifact?: Attachment;
-  client: Client; target: Ref; initial?: string; opened: (path: string) => void;
-}) {
-  const [path, set] = useState(initial ?? '');
-  const [query, search] = useState('');
-  const [error, fail] = useState('');
-  const latest = transfers.list.find(j => j.source.path === path && j.source.id === target.id);
-  if (artifact) {
-    if (artifact.removedAt || !artifact.fetchUrl) return <p>{t('Attachment unavailable.')}</p>;
-    return <Resource query={() => client.request('artifact', { ...target, url: artifact.fetchUrl! })}>
-      {bytes => <Delivered file={artifact} bytes={bytes}/>}</Resource>;
-  }
-  return <div className="files">
-    <form className="search" onSubmit={e => {
-      e.preventDefault(); search(String(new FormData(e.currentTarget).get('file') ?? '').trim());
-    }}><input placeholder={t('Find a file')} name="file" aria-label={t('Find a file')}/><button>{t('Search')}</button></form>
-    {query && <Resource key={'search:' + query} query={() => client.request('findFiles', { ...target, query })}>
-      {({ matches }) => <div className="file-list">{matches.map(item =>
-        <button key={item.path} onClick={() => { search(''); set(item.path); opened(item.path); }}>{item.path}</button>)}
-        {!matches.length && <p>{t('No matching files')}</p>}<button onClick={() => search('')}>{t('Close results')}</button></div>}</Resource>}
-    <div className="bar">
-    <button disabled={!path} aria-label={t('Up one folder')} onClick={() => set(path.split('/').slice(0, -1).join('/'))}><ArrowLeft/></button>
-    <strong className="truncate" title={path}>{path || 'Workspace'}</strong></div>
-    {error && <p role="alert">{error}</p>}
-    <Resource key={path} query={() => client.request('files', { ...target, path })}>{directory => {
-      if (directory.entries) return <div className="file-list">{directory.entries.map(item => {
-        const name = [path, item.name].filter(Boolean).join('/');
-        return <button key={name} onClick={() => { set(name); if (item.type === 'file') opened(name); }}>
-          {item.type === 'directory' ? <Folder/> : <FileText/>}{item.name}</button>;
-      })}{!directory.entries.length && <p>{t('Empty folder')}</p>}</div>;
-      return <><button disabled={transfers.full} onClick={() => transfers.start({ ...target, path })}><Download/>{t('Download')}</button>
-        {latest && <small>{latest.error || latest.status}</small>}
-        <Resource query={() => client.request('read', { ...target, path })}>{file => <>
-          {openHtml && !file.truncated && file.encoding === 'utf8' && /\.html?$/i.test(file.path) &&
-            <button onClick={() => openHtml(file.data).catch(e => fail(errorText(e)))}>{t('Open in browser')}</button>}
-          <Reader file={file}/></>}</Resource></>;
-    }}</Resource></div>;
-}
-
-function turns(rows: Row[]) {
-  const groups: { key: string; title: string; rows: Row[] }[] = [];
-  let turn: string | undefined;
-  for (const item of rows) {
-    const m = item.message;
-    if (!groups.length || m.type === 'user-message' && !m.queued && !m.steeringId && (!m.turnId || m.turnId !== turn)) {
-      turn = m.type === 'user-message' ? m.turnId : undefined;
-      groups.push({ key: item.key, title: words(item.message).slice(0, 100) || 'Earlier turn', rows: [] });
-    }
-    groups.at(-1)!.rows.push(item);
-  }
-  return groups;
-}
-const Lines = memo(function Lines({ diff }: { diff: string }) {
-  const rows = useMemo(() => diff.split('\n'), [diff]);
-  const [limit, set] = useState(500);
-  const unified = /^@@/m.test(diff);
-  return <><pre>{rows.slice(0, limit).map((line, n) => <div key={n}
-    className={line.startsWith('+') ? 'addition' : line.startsWith('-') ? 'deletion' : ''}
-    data-hunk={line.startsWith('@@') || n === 0 && !unified ? true : undefined}>{line || ' '}</div>)}</pre>
-    {rows.length > limit && <button onClick={() => set(limit + 500)}>{t('More lines')} · {limit} of {rows.length} shown</button>}</>;
-});
-function DiffReference({ body, client, target }: { body: DiffBodyRef; client: Client; target: Ref }) {
-  const [opened, show] = useState(false);
-  if (!opened) return <button onClick={() => show(true)}>{t('Load full tool diff')} · {Math.ceil(body.byteSize / 1024)} KiB</button>;
-  return <Resource query={() => client.request('artifact', { ...target, url: body.fetchUrl })}>{bytes =>
-    <>{body.truncated && <p>{t('Diff truncated')}</p>}<Lines diff={new TextDecoder().decode(bytes)}/></>}</Resource>;
-}
-export function Changes({ rows, jump, client, target }: {
-  rows: Row[]; jump: (key: string) => void; client: Client; target: Ref;
-}) {
-  const groups = useMemo(() => turns(rows).reverse(), [rows]);
-  const [selection, select] = useState('');
-  const index = Math.max(0, groups.findIndex(g => g.key === selection));
-  const [hunk, go] = useState(-1);
-  const panel = useRef<HTMLDivElement>(null);
-  const files = new Map<string, { key: string; diff?: string; ref?: DiffBodyRef; truncated?: boolean; binary?: boolean }[]>();
-  for (const { message: m, key } of groups[index]?.rows ?? []) {
+export function changedFiles(rows: Row[]) {
+  const files = new Map<string, { items: { key: string; diff?: string; ref?: DiffBodyRef; truncated?: boolean; binary?: boolean }[];
+    additions?: number; deletions?: number; added?: boolean }>();
+  for (const { message: m, key } of rows) {
     if (m.type !== 'tool-result' && m.type !== 'fs-edit') continue;
-    const changes = m.type === 'tool-result' && m.fileChanges?.length ? m.fileChanges :
-      m.diff || (m.type === 'tool-result' && m.diffRef) ? [{ path: m.path ?? 'Changes', diff: m.diff }] : [];
+    const result = m.type === 'tool-result' ? m : undefined;
+    const changes: (Partial<FileChange> & { path: string })[] = result?.fileChanges?.length ? result.fileChanges :
+      m.type === 'fs-edit' || m.diff || result?.diffRef ?
+        [{ path: m.path || t('Changes'), diff: m.diff, truncated: result?.truncated }] : [];
     for (const file of changes) {
-      const list = files.get(file.path) ?? [];
-      list.push({ key, diff: file.diff, ref: m.type === 'tool-result' ? m.diffRef : undefined,
-        truncated: 'truncated' in file && !!file.truncated, binary: 'binary' in file && !!file.binary });
-      files.set(file.path, list);
+      const group = files.get(file.path) ?? { items: [], added: file.operation === 'create' || /^--- \/dev\/null$/m.test(file.diff ?? '') };
+      group.items.push({ key, diff: file.diff, ref: result?.diffRef, truncated: file.truncated, binary: file.binary });
+      let { additions, deletions } = file;
+      if (changes.length === 1) {
+        additions ??= result?.additions;
+        deletions ??= result?.deletions;
+      }
+      if (file.diff && !file.binary && !file.truncated && (additions == null || deletions == null)) {
+        const patch = file.diff.slice(Math.max(0, file.diff.search(/^@@/m)));
+        additions ??= patch.match(/^\+/gm)?.length;
+        deletions ??= patch.match(/^-/gm)?.length;
+      }
+      if (additions != null) group.additions = (group.additions ?? 0) + additions;
+      if (deletions != null) group.deletions = (group.deletions ?? 0) + deletions;
+      files.set(file.path, group);
     }
   }
-  function step(by: number) {
-    const hunks = panel.current!.querySelectorAll('[data-hunk]');
-    if (!hunks.length) return;
-    const i = (hunk < 0 && by < 0 ? hunks.length - 1 : (hunk + by + hunks.length) % hunks.length);
-    go(i);
-    hunks[i]?.scrollIntoView({ block: 'center' });
-  }
-  return <div className="changes" ref={panel}>
-    <select aria-label={t('Conversation turn')} value={groups[index]?.key ?? ''} onChange={e => { select(e.target.value); go(-1); }}>
-      {groups.map(group => <option key={group.key} value={group.key}>{group.title}</option>)}</select>
-    <p>{t('Changes in loaded messages only')}</p>
-    {!files.size ? <p>{t('No changes in this turn.')}</p> : <div className="bar"><button onClick={() => step(-1)}>{t('Previous hunk')}</button>
-      <button onClick={() => step(1)}>{t('Next hunk')}</button></div>}
-    {[...files].map(([path, items]) => <section key={path}><h3>{path}</h3>
-      {items.map(({ key, diff, ref, truncated, binary }, i) => <div key={key + i}><button onClick={() => jump(key)}><SquareArrowOutUpRight/>{t('Show in chat')}</button>
-        {truncated && <p>{t('Partial diff')}</p>}
-        {binary ? <p>{t('Binary change')}</p> : diff ? <Lines diff={diff}/> : ref ?
-          <DiffReference key={ref.contentHash} body={ref} client={client} target={target}/> :
-          <p>{t('Diff body unavailable in this window.')}</p>}</div>)}</section>)}
-  </div>;
+  return files;
+}
+export function ChangeCount({ additions, deletions }: { additions?: number; deletions?: number }) {
+  return <span className="change-count">{!!additions && <span>+{additions}</span>}
+    {!!deletions && <span className="deletions">−{deletions}</span>}</span>;
 }
 // One fixed-size buffer per window. Keep no input text, timestamps or session identifiers.
 const inputFrames: number[] = [];
@@ -305,7 +191,7 @@ export function Diagnostics({ state, latency }: { state: Snapshot; latency: numb
     <button onClick={() => download(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), 'performance.json')}>
       <Download/>{t('Export measurements')}</button></section>;
 }
-export function Panel({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
-  return <aside className="panel"><header><ChevronRight/><strong>{title}</strong><button aria-label={t('Close panel')} onClick={close}><X/></button></header>
+export function Panel({ title, children, dock, close }: { title: string; children: ReactNode; dock?: ReactNode; close: () => void }) {
+  return <aside className="panel"><header><ChevronRight/><strong>{title}</strong>{dock}<button aria-label={t('Close panel')} onClick={close}><X/></button></header>
     <div className="panel-content">{children}</div></aside>;
 }

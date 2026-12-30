@@ -3,6 +3,7 @@ import { PROMPT_ATTACHMENT_LIMITS } from '@cosyncing/protocol';
 
 export type PendingFile = { file: File; uploadId?: string; stagedRef?: string };
 const memory = new Map<string, PendingFile[]>();
+export function filesPending(key: string) { return memory.has(key); }
 let database: Promise<IDBDatabase> | undefined;
 function store() {
   database ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -99,4 +100,29 @@ export async function stageFiles(key: string, client: Client, ref: Ref, files: P
   }
   signal.throwIfAborted();
   return staged;
+}
+
+// Files can be the entire draft. Upload handles belong to the old credential.
+export async function moveDraftFiles(from: string, to: string) {
+  const db = await store();
+  const prefix = from + ':draft:';
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('files', 'readwrite');
+    const files = tx.objectStore('files');
+    const rows = files.openCursor(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+    rows.onsuccess = () => {
+      const row = rows.result;
+      if (!row) return;
+      const key = to + String(row.key).slice(from.length);
+      const existing = files.get(key);
+      existing.onsuccess = () => {
+        const incoming = (row.value as PendingFile[]).map(({ file }) => ({ file }));
+        files.put([...(existing.result ?? []), ...incoming], key);
+        row.delete();
+        row.continue();
+      };
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(Error('Could not restore the attachments.'));
+  });
 }

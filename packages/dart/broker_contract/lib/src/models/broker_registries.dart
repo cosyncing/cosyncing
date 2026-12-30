@@ -59,6 +59,7 @@ const List<String> brokerRoutes = <String>[
   '/api/health',
   '/api/machines',
   '/api/machines/resolve',
+  '/api/pins',
   '/api/projects/rename',
   '/api/push/wake',
   '/api/push/wake-tokens',

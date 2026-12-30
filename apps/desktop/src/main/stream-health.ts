@@ -35,20 +35,23 @@ export function openSocket(url: string, dispatcher: Dispatcher, suspect: () => v
     socket.close();
     connection?.destroy();
   }
-  function check() {
+  // Waking up or changing networks usually means the stream is dead, so ask
+  // for a quick answer. A routine check allows for a server that is busy
+  // reading a large session.
+  function check(deadline = 4000) {
     // Repeated network notifications must not postpone a missed pong.
     if (challenge) return;
     clearTimeout(timer);
     if (socket.readyState !== Socket.OPEN) return expire();
     challenge = randomBytes(12);
-    timer = setTimeout(expire, 4000);
+    timer = setTimeout(expire, deadline);
     try { ping(socket, challenge); }
     catch { expire(); }
   }
   function schedule() {
     clearTimeout(timer);
     challenge = undefined;
-    timer = setTimeout(check, 10000);
+    timer = setTimeout(check, 20000, 12000);
   }
   // A pong can be queued behind a single large history frame. Undici
   // delivers the message only when complete, so measure silence on the wire.

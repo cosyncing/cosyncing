@@ -53,9 +53,26 @@ void main() {
         await app.expandProject('/work/studio');
         expect(find.text('Ancient refactor'), findsOneWidget);
 
+        await app.tester.longPress(app.row('old-1'));
+        await app.settle();
+        await app.tap(find.text(en.sessionRosterPin));
+        expect(studio.requestsTo('/api/pins'), isEmpty);
         studio.requests.clear();
         final again = await f.restart();
         expect(windowOf(again.rosterReads(studio).first), 'all');
+        await again.waitFor(again.row('old-1'));
+        expect(find.text(en.filePinned), findsOneWidget);
+
+        studio.supportsPins = true;
+        await again.tapKey('roster-freshness-refresh');
+        await again.pumpUntil(
+          () => studio.requestsTo('/api/pins', method: 'PUT').isNotEmpty,
+          reason: 'the server now accepts the device pin',
+        );
+        await again.settle();
+        await again.tapKey('roster-freshness-refresh');
+        expect(studio.requestsTo('/api/pins', method: 'PUT'), hasLength(1));
+        expect(again.row('old-1'), findsOneWidget);
       },
     );
 
@@ -63,7 +80,9 @@ void main() {
       'the activity filter changes what the broker is asked for, both ways',
       (f) async {
         final studio = f.network.add('http://studio.test:7734')
+          ..supportsPins = true
           ..addSession('fresh', 'Fresh work')
+          ..addSession('pinned', 'Pinned work', updatedAt: daysAgo(4))
           ..addSession('week', 'Last week', updatedAt: daysAgo(3))
           ..addSession('month', 'Last month', updatedAt: daysAgo(20));
         await f.storage.seedServer(studio);
@@ -72,6 +91,13 @@ void main() {
         expect(find.text('Fresh work'), findsOneWidget);
         expect(find.text('Last week'), findsOneWidget);
         expect(find.text('Last month'), findsNothing);
+
+        await app.tester.longPress(app.row('pinned'));
+        await app.settle();
+        await app.tap(find.text(en.sessionRosterPin));
+        expect(find.text(en.filePinned), findsOneWidget);
+        expect(app.row('pinned'), findsOneWidget);
+        expect(find.text('Pinned work'), findsOneWidget);
 
         await app.tapKey('session-roster-filter-button');
         await app.choose(
@@ -86,6 +112,7 @@ void main() {
         await app.expandProject('/work/studio');
         expect(find.text('Fresh work'), findsOneWidget);
         expect(find.text('Last week'), findsNothing);
+        expect(find.text('Pinned work'), findsOneWidget);
         final label = app.tester.widget<Text>(
           find.byKey(const Key('session-roster-window-label')),
         );
@@ -98,6 +125,27 @@ void main() {
         );
         await app.expandProject('/work/studio');
         expect(find.text('Last month'), findsOneWidget);
+        expect(app.row('pinned'), findsOneWidget);
+        await app.tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await app.settle();
+        await app.openProjectMenu('/work/studio');
+        await app.tap(find.text(en.sessionRosterPinProject));
+        await app.expandProject('/work/studio');
+        expect(app.row('pinned'), findsOneWidget);
+        expect(app.row('fresh'), findsOneWidget);
+        expect(app.projectHeader('/work/studio'), findsOneWidget);
+        studio.respondNext('PUT', '/api/pins', const FakeBrokerResponse(500));
+        await app.tester.longPress(app.row('pinned'));
+        await app.settle();
+        await app.tap(find.text(en.sessionRosterUnpin));
+        await app.waitFor(find.text(en.sessionRosterPinsFailed));
+        expect(
+          find.descendant(of: app.row('pinned'), matching: find.text('studio')),
+          findsOneWidget,
+        );
+        await app.search('Fresh work');
+        expect(app.row('pinned'), findsNothing);
+        expect(app.row('fresh'), findsOneWidget);
       },
     );
   });

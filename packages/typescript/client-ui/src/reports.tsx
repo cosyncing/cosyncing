@@ -1,126 +1,283 @@
-import { formatMessage, t } from './i18n';
-import { useState } from 'react';
-import { Download, RefreshCw } from 'lucide-react';
+import { formatMessage, t, tr, msg } from './i18n';
+import { useEffect, useState } from 'react';
+import { ChevronRight, Clock, RefreshCw, RotateCcw } from 'lucide-react';
+import { compactCount, Count, elapsed } from './counts';
+import type { AgentRuntimeUpdateStatus } from '@cosyncing/protocol';
 import type { Client, Report, Totals } from '@cosyncing/broker-client';
 import { errorText, type Account, type Host } from '@cosyncing/client-core';
-import { Resource, download } from './common';
+import { quotaCards, type Bucket, type Quota } from './quota';
+import { quotaSelection } from './preferences';
+import { Busy, Resource, save } from './common';
+import { saveLater } from './saved';
+import { when } from './tools';
+import { AgentMark } from './session-list';
+import { Choice, Group, Toggle } from './fields';
+import { distinct, distribution, hourRange, hours, money, sameDay, windowOf } from './usage';
 
-const date = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-const number = (n: number) => Number.isFinite(n) ? n.toLocaleString() : '—';
-const money = (n: number) => Number.isFinite(n) ? n.toLocaleString(undefined, { style: 'currency', currency: 'USD' }) : '—';
-const delta = (n?: number) => n === undefined ? '' : (n > 0 ? '+' : '') + n + '%';
-function png(data: Report, includeCost: boolean, range: string) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1200;
-  canvas.height = 630;
-  const ctx = canvas.getContext('2d')!;
-  function line(text: string, y: number, size: number, color = '#eff7eb') {
-    ctx.fillStyle = color;
-    ctx.font = size + 'px system-ui';
-    ctx.fillText(text, 80, y, 1040);
-  }
-  ctx.fillStyle = '#12392f';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  line('cosyncing   /   ' + range, 105, 30, '#bce2cc');
-  line(number(data.totals.tokens), 245, 100);
-  line('tokens across ' + number(data.totals.requests) + ' requests', 306, 36);
-  const days = data.daily ?? [];
-  const max = Math.max(1, ...days.map(d => d.tokens));
-  ctx.fillStyle = '#96d4ae';
-  days.forEach((d, i) => {
-    const w = 1040 / days.length, h = d.tokens / max * 115;
-    ctx.fillRect(80 + i * w, 485 - h, w * .85, h);
-  });
-  line(includeCost ? 'Estimated cost  ' + money(data.totals.cost) : 'Daily tokens', 560, 26, '#bce2cc');
-  canvas.toBlob(blob => { if (blob) download(blob, 'usage.png'); });
+export type Reading = {
+  day: string; usage?: Report | null; quota?: Quota | null;
+  pending: Map<'usage' | 'quota', Promise<void>>; saved?: boolean; failed?: boolean;
+};
+
+// Keep in-flight reads across server switches. Each response can paint on its own.
+// The Usage page loads its own figures and only needs the limits.
+export function useReports(host: Host, accounts: Account[], cache: Map<string, Reading>, wanted: 'all' | 'quota' | undefined, revision: number) {
+  const [, update] = useState(0);
+  useEffect(() => {
+    if (!wanted) return;
+    let active = true;
+    function scan() {
+      const range = windowOf('day');
+      for (const account of accounts) {
+        const { id } = account;
+        let reading = cache.get(id);
+        if (!reading || reading.day !== range.from) {
+          reading = { day: range.from, pending: new Map(), quota: reading?.quota };
+          cache.set(id, reading);
+        }
+        const client = host.client(id);
+        if (!reading.pending.size) reading.failed = false;
+        if (wanted === 'all' && !reading.pending.has('usage'))
+          reading.pending.set('usage', client.request('usage', range).then(({ data }) => {
+            reading.usage = data;
+            if (cache.get(id) === reading) saveLater(host, account, 'usage', () => ({ day: range.from, usage: data }));
+          }, () => { reading.usage ??= null; reading.failed = true; }));
+        if (!reading.pending.has('quota'))
+          reading.pending.set('quota', client.request('quota', null).then(({ data }) => {
+            reading.quota = data;
+            if (cache.get(id) === reading) saveLater(host, account, 'quota', () => ({ quota: data }));
+          }, () => { reading.quota ??= null; reading.failed = true; }));
+        for (const [kind, request] of reading.pending) void request.then(() => {
+          if (reading.pending.get(kind) === request) reading.pending.delete(kind);
+          if (!reading.pending.size && wanted === 'all') reading.saved = false;
+          if (active) update(n => n + 1);
+        });
+      }
+    }
+    scan();
+    const timer = setInterval(() => { if (!document.hidden) scan(); }, 60000);
+    return () => { active = false; clearInterval(timer); };
+  }, [wanted, revision, accounts, host, cache]);
 }
-function Breakdown({ report, range }: { report: Report; range: string }) {
-  const [cost, include] = useState(false);
-  const [group, choose] = useState('day');
-  const [metric, measure] = useState<keyof Totals>('tokens');
-  if (!report.totals) return <p>{t('Totals unavailable for this period.')}</p>;
-  const rows = group === 'hour' ? report.hourly?.buckets.map(x => ({ ...x, label: String(x.hour).padStart(2, '0') + ':00' })) :
-    group === 'tool' ? report.tools : report.daily?.map(x => ({ ...x, label: x.date }));
-  const max = Math.max(1, ...(rows?.map(x => x[metric]) ?? []));
+
+const providers: Record<string, string> = { minimax: 'MiniMax', commandcode: 'Command Code', zai: 'Z.ai', opencode_go: 'OpenCode Go' };
+const scopes: Record<string, string> = { bengalfox: 'Sparks' };
+const title = (id: string) => id.slice(0, 1).toUpperCase() + id.slice(1);
+// Scoped pools carry the model in their id. Name it, or two rows read alike.
+function windowName(provider: string, { bucket, bucket_label: label = '' }: Bucket) {
+  const id = bucket.toLowerCase();
+  const scoped = provider === 'codex' ? /^codex_(.+)_(5h|7d)$/.exec(id) : provider === 'claude' ? /^weekly_scoped_(.+)$/.exec(id) : null;
+  if (scoped) {
+    const model = scopes[scoped[1]!] ?? (label.includes(' · ') ? label.split(' · ')[0]! : title(scoped[1]!));
+    return tr(scoped[2] === '5h' ? msg('settingsQuotaWindowScopedFiveHour') : msg('settingsQuotaWindowScopedWeekly'), { model });
+  }
+  if (['5h', 'five_hour', 'session'].includes(id) || id.endsWith('_5h') || /(?<![\w.])5\s*-?\s*h/i.test(label)) return tr('settingsQuotaWindowFiveHour');
+  if (['7d', 'seven_day', 'plan', 'weekly', 'weekly_all'].includes(id) || id.endsWith('_7d')) return tr('settingsQuotaWindowWeekly');
+  return label || bucket || tr('settingsQuotaWindowGeneric');
+}
+function Reset({ seconds, compact }: { seconds?: number | null; compact?: boolean }) {
+  const at = new Date((seconds ?? NaN) * 1000);
+  if (!seconds || !Number.isFinite(at.getTime())) return null;
+  const minutes = Math.ceil((at.getTime() - Date.now()) / 60000);
+  const text = minutes < 1 ? at.toLocaleDateString(document.documentElement.lang) : minutes < 60 ? tr('settingsQuotaResetsInMinutes', { count: minutes }) :
+    minutes < 1440 ? tr('settingsQuotaResetsInHours', { count: Math.round(minutes / 60) }) :
+      tr('settingsQuotaResetsInDays', { count: Math.round(minutes / 1440) });
+  if (compact && minutes > 0) {
+    const count = minutes < 60 ? minutes : Math.round(minutes / (minutes < 1440 ? 60 : 1440));
+    const unit = minutes < 60 ? 'minute' : minutes < 1440 ? 'hour' : 'day';
+    const name = new Intl.NumberFormat(document.documentElement.lang, { style: 'unit', unit, unitDisplay: 'narrow' })
+      .formatToParts(count).find(part => part.type === 'unit')?.value;
+    const short = count.toLocaleString(document.documentElement.lang) + ' ' + name;
+    return <time dateTime={at.toISOString()} title={text} aria-label={text}>{short}</time>;
+  }
+  return <time dateTime={at.toISOString()} title={at.toLocaleString(document.documentElement.lang)}>{text}</time>;
+}
+const providerName = (id: string) => providers[id] ?? title(id);
+export function Quotas({ sources, compact }: { compact?: boolean; sources: { name: string; quota?: Quota | null; selected?: string[] }[] }) {
+  const { recent, old } = quotaCards(sources, Date.now() / 1000);
+  const missing = sources.filter(s => s.quota === null).length;
+  function grid(cards: typeof recent) {
+    return <div className="quotas">{cards.map(({ reading, servers }, i) => <section key={i} aria-label={providerName(reading.id)}>
+      <h4><AgentMark tool={reading.id}/>{providerName(reading.id)}<small>{reading.plan}</small>
+        {reading.failed && !!reading.captured && <small className="captured" title={t('Could not update. This is the last reading.')}>
+          <Clock/>{when(reading.captured * 1000)}</small>}</h4>
+      <div className="gauges">{reading.buckets.map(bucket => {
+        const left = bucket.remaining_percent;
+        const name = windowName(reading.id, bucket);
+        const known = !bucket.unlimited && left != null;
+        const text = bucket.unlimited ? t('Unlimited') : left == null ? '—' : tr('settingsQuotaPercentRemaining', { percent: Math.round(left) });
+        return <div className="quota" key={bucket.bucket}>
+          <span className="gauge" role={known ? 'meter' : 'img'} aria-label={name} {...known && { 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': left }}
+            aria-valuetext={text} title={text} data-low={!known ? undefined : left <= 10 ? 'critical' : left <= 25 ? 'low' : undefined}>
+            <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17.5"/>
+              {(known || bucket.unlimited) && <circle cx="20" cy="20" r="17.5" pathLength="100" strokeDasharray={(bucket.unlimited ? 100 : left) + ' 100'}/>}</svg>
+            <b>{bucket.unlimited ? '∞' : left == null ? '—' : Math.round(left)}{known && <small>%</small>}</b></span>
+          <span className="truncate" title={name}>{name}</span><small><Reset compact={compact} seconds={bucket.resets_at}/></small></div>;
+      })}</div>
+      {sources.length > 1 && <small>{servers.join(', ')}</small>}
+    </section>)}</div>;
+  }
   return <>
-    <div className="metrics">{(['tokens', 'requests', 'cost'] as const).map(m => <button key={m} aria-pressed={metric === m}
-      onClick={() => measure(m)}><b>{m === 'cost' ? money(report.totals[m]) : number(report.totals[m])}</b>
-      {m === 'cost' ? t('Estimated cost') : t(m)}<small>{delta(report.comparison?.[(m + 'Pct') as keyof NonNullable<Report['comparison']>])}</small>
-    </button>)}</div>
-    <div className="bar"><select aria-label={t('View by')} value={group} onChange={e => choose(e.target.value)}>
-      <option value="day">{t('By day')}</option><option value="hour">{t('By hour')}</option><option value="tool">{t('By agent')}</option>
-    </select><small>{report.timezone} {report.activeTime && ' · ' + (report.activeTime.activeMs / 3600000).toFixed(1) + ' active hours'}</small></div>
-    <div className="bars">{rows?.map(row => <div key={row.label}><span>{row.label}</span>
-      <meter min={0} max={max} value={row[metric]}/><span>{metric === 'cost' ? money(row[metric]) : number(row[metric])}</span></div>)}</div>
-    {!!report.sourceErrors?.length && <p role="alert">{t('Some sources could not be included.')}</p>}
-    <div className="bar"><button onClick={() => png(report, cost, range)}><Download/>{t('Save PNG')}</button>
-      <label><input type="checkbox" checked={cost} onChange={e => include(e.target.checked)}/>{t('Include cost in image')}</label></div>
+    {!!recent.length && grid(recent)}
+    {!!old.length && <details className="older"><summary><ChevronRight/>
+      {old.length === 1 ? t('1 agent without a recent reading') :
+        formatMessage('{count} agents without a recent reading', { count: old.length })}
+      <small>{[...new Set(old.map(c => providerName(c.reading.id)))].join(', ')}</small></summary>{grid(old)}</details>}
+    {missing > 0 && <p className="hint">{sources.length === 1 ? tr('settingsQuotaUnavailable') :
+      tr('serverReporting', { count: sources.filter(s => s.quota).length, total: sources.length })}</p>}
+    {!recent.length && !old.length && !missing && (sources.some(s => s.quota === undefined) ?
+      <Busy shape="quota"/> : <p className="hint">{sources.some(s => s.quota?.enabled) ? tr('settingsQuotaNoReadings') : tr('settingsQuotaMonitoringOff')}</p>)}
   </>;
 }
-function ServerReport({ client, from, to }: { client: Client; from: string; to: string }) {
-  return <Resource query={() => client.request('usage', { from, to })}>{(result, retry) => <>
-    <div className="bar"><small>{result.servedFromCache ? 'Cached ' : 'Updated '}{new Date(result.cachedAt).toLocaleString()}</small>
-      <button onClick={retry} title={t('Refresh report')}><RefreshCw/></button>
-      {result.recapUrl && /^https?:\/\//i.test(result.recapUrl) && <a target="_blank" rel="noopener noreferrer" href={result.recapUrl}>{t('Tokdash recap')}</a>}</div>
-    <Breakdown report={result.data} range={from + ' – ' + to}/>
-  </>}</Resource>;
-}
-export function Usage({ host, accounts, account }: { host: Host; accounts: Account[]; account: Account }) {
-  const [all, setAll] = useState(false);
-  const [range, set] = useState({ from: date(6), to: date(0) });
-  const targets = all ? [...new Map([...accounts, account].map(a => [a.origin, a])).values()] : [account];
-  return <><h2>{t('Usage and quota')}</h2>
-    <form className="bar" onSubmit={e => {
-      e.preventDefault();
-      const f = new FormData(e.currentTarget);
-      set({ from: String(f.get('from')), to: String(f.get('to')) });
-    }}>
-      <input type="date" name="from" aria-label={t('Start date')} required defaultValue={range.from}/>
-      <input type="date" name="to" aria-label={t('End date')} required defaultValue={range.to}/>
-      <button className="primary">{t('Apply')}</button>
-      <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>{t('All servers')}</label>
-    </form>
-    {targets.map(a => <section key={a.id}><h3>{new URL(a.origin).host}</h3>
-      <ServerReport key={range.from + range.to} client={host.client(a.id)} {...range}/>
-      <h3>{t('Quota')}</h3><Resource query={() => host.client(a.id).request('quota', null)}>{({ data }) =>
-        !data.enabled ? <p>{t('Quota monitoring is off.')}</p> : Object.entries(data.providers ?? {}).map(([name, p]) =>
-          <section key={name}><strong>{name}</strong> · {p.status}
-            {p.buckets?.map(b => <p key={b.bucket}>{b.bucket_label || b.bucket} · {b.remaining_percent ?? '—'}% remaining
-              {b.resets_at && ' · ' + new Date(b.resets_at).toLocaleString()}</p>)}</section>)}</Resource>
-    </section>)}</>;
-}
 
-export function RuntimeSettings({ client }: { client: Client }) {
+function versions(r: AgentRuntimeUpdateStatus) {
+  const unknown = tr('settingsRuntimeVersionUnknown');
+  const text = tr('settingsRuntimeVersionsRow', { running: r.runningVersion || unknown, installed: r.installedVersion || unknown });
+  return r.pendingChanges?.includes('configuration') ? tr('settingsRuntimeVersionsRowConfigChanged', { versions: text }) : text;
+}
+function blockers(r: AgentRuntimeUpdateStatus) {
+  if (r.blockerComposition) return tr('settingsRuntimeBlockersComposition', r.blockerComposition);
+  if (r.blockers !== undefined) return tr('settingsRuntimeBlockersCount', { count: r.blockers });
+  if (r.state === 'current') return tr('settingsRuntimeNoRestartNeeded');
+  return r.autoRestartReady ? tr('settingsRuntimeNoBlockingSessions') : tr('settingsRuntimeActivityUnavailable');
+}
+// What each account has left, with the choice of what Overview shows.
+export function Limits({ sources, id }: { sources: { name: string; quota?: Quota | null }[]; id: string }) {
+  const [selected, select] = useState(() => quotaSelection(id));
+  const options = [...new Set([...sources.flatMap(s => Object.keys(s.quota?.providers ?? {})), ...(selected ?? [])])];
+  return <section className="limits"><h3>{tr('settingsQuotaPanelTitle')}</h3>
+    <Quotas sources={sources}/>
+    {sources.some(s => s.quota?.enabled) && !!options.length && <details className="older"><summary><ChevronRight/>{t('Overview')} · {tr('overviewQuotaChoose')}</summary>
+      {options.map(key => <label className="bar" key={key}><input type="checkbox" checked={!selected || selected.includes(key)}
+        onChange={e => {
+          const next = e.target.checked ? [...(selected ?? []), key] : (selected ?? options).filter(k => k !== key);
+          save(id + ':quota', next);
+          select(next);
+        }}/>{providerName(key)}</label>)}</details>}
+  </section>;
+}
+export function AgentSettings({ client, owner }: { client: Client; owner: boolean }) {
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
+  const [fresh, probe] = useState(0);
   async function change(action: () => Promise<unknown>, reload: () => void) {
     fail(''); setBusy(true);
-    try { await action(); reload(); } catch (e) { fail(errorText(e)); } finally { setBusy(false); }
+    try { await action(); reload(); } catch (e) { fail(tr('settingsRuntimeActionFailed', { detail: errorText(e) })); } finally { setBusy(false); }
   }
-  return <><h3>{t('Managed agents')}</h3>
+  return <>
     {error && <p role="alert">{error}</p>}
-    <Resource query={() => client.request('runtimes', null)}>{({ updates }, reload) => <>
-      <button onClick={reload}><RefreshCw/>{t('Refresh')}</button>
-      {updates.map(r => <section key={r.agent}><strong>{r.displayName}</strong> · {r.state}
-        <small> · {r.managed ? t('Broker managed') : t('External')}</small>
-        <p>{t('Running')} {r.runningVersion || '—'} · Installed {r.installedVersion || '—'} · {r.blockers || 0} blockers</p>
-        {r.detail && <p>{r.detail}</p>}
-        {r.blockerDetails?.map(b => <p key={b.id}>{b.id} · {b.status} {b.detail}</p>)}
-        {r.managed && r.updateAvailable && <button disabled={busy} onClick={() => {
-          if (confirm((r.restartWarning || t('This may interrupt active sessions.')) + ' ' +
-              formatMessage('Restart {agent}?', { agent: r.displayName }))) {
-            void change(() => client.request('restart', r.agent), reload);
-          }
-        }}>{t('Restart agent')}</button>}
-      </section>)}
-    </>}</Resource>
-    <Resource query={() => client.request('policy', null)}>{(data, reload) =>
-      <label>{t('Codex automatic restart')}<select value={data.codexUpdatePolicy} disabled={busy} onChange={e => {
-        const policy = e.target.value === 'when-idle' ? 'when-idle' : 'when-detached';
-        if (confirm(t('Changing this policy may restart the managed runtime. Continue?'))) void change(() => client.request('policy', policy), reload);
-      }}><option value="when-detached">{t('When detached')}</option><option value="when-idle">{t('When idle')}</option></select></label>}</Resource>
-    <Resource query={() => client.request('warnings', null)}>{(data, reload) => <label>
-      <input type="checkbox" disabled={busy} checked={data.enabled} onChange={() =>
-        change(() => client.request('warnings', !data.enabled), reload)}/>{t('Quota warnings')}</label>}</Resource>
+    <Group title={tr('settingsManagedAgentRuntimesTitle')} hint={tr('settingsRuntimeOwnershipNotice')}>
+      <Resource name="runtimes" key={fresh} query={() => client.request('runtimes', fresh ? 'fresh' : null)}>{({ updates }) => <>
+        {updates.map(r => {
+          const pending = r.updateAvailable || r.state === 'pending' || !!r.pendingChanges?.length;
+          return <div key={r.agent} className="setting"><AgentMark tool={r.agent}/>
+            <span className="setting-copy"><span>{r.displayName}{pending && <em>{tr('settingsUpdateReady')}</em>}</span>
+              <small>{versions(r)}</small><small>{blockers(r)}</small></span>
+            {r.managed && owner && <button className={pending ? 'outline' : 'danger'} disabled={busy} onClick={() => {
+              const [heading, body] = pending ?
+                [tr('settingsRestartRuntimeConfirmTitle', { agentName: r.displayName }), r.restartWarning || tr('settingsRestartRuntimeConfirmBody')] :
+                [tr('settingsForceRestartRuntimeConfirmTitle', { agentName: r.displayName }), tr('settingsForceRestartRuntimeConfirmBody')];
+              if (confirm(heading + '\n\n' + body)) void change(() => client.request('restart', r.agent), () => probe(n => n + 1));
+            }}>{pending ? tr('settingsRestartNow') : tr('settingsForceRestartRuntimeAction')}</button>}
+          </div>;
+        })}
+        {!updates.length && <p className="hint">{t('This server manages no agent runtimes.')}</p>}
+      </>}</Resource>
+      {owner && <Resource name="policy" query={() => client.request('policy', null)}>{(data, reload) =>
+        <Choice title={tr('settingsAutomaticUpdatePolicyLabel')} hint={tr('settingsAutomaticUpdatePolicyHint')} disabled={busy}
+          value={data.codexUpdatePolicy} options={[['when-detached', tr('settingsPolicyWhenDetached')], ['when-idle', tr('settingsPolicyWhenIdle')]]}
+          change={policy => {
+            if (policy === 'when-idle' && !confirm(tr('settingsIdleTerminalsDisconnectTitle') + '\n\n' + tr('settingsIdleTerminalsDisconnectBody'))) return;
+            void change(() => client.request('policy', policy), reload);
+          }}/>}</Resource>}
+      <div className="setting-actions"><button className="outline" disabled={busy} onClick={() => probe(n => n + 1)}><RefreshCw/>{t('Check for updates')}</button>
+        {owner && <button className="danger" disabled={busy} onClick={() => {
+          if (confirm(tr('settingsRestartEverythingConfirmTitle') + '\n\n' + tr('settingsRestartEverythingConfirmBody')))
+            void change(() => client.request('restartAll', null), () => {});
+        }}><RotateCcw/>{tr('settingsRestartEverythingAction')}</button>}</div>
+    </Group>
   </>;
+}
+
+export function Today({ sources, usage }: {
+  sources: { name: string; color: number; usage?: Report | null }[]; usage(): void;
+}) {
+  const [metric, measure] = useState<keyof Totals>('tokens');
+  const now = new Date();
+  const day = windowOf('day', 0, now).from;
+  const readings = sources.flatMap(({ name, color, usage: report }) => {
+    const range = report?.range;
+    if (!report?.totals || range && (!range.recognized || range.from !== day || range.to !== day)) return [];
+    return [{ name, color, report, aligned: sources.length === 1 || sameDay(report, now) }];
+  });
+  const reports = distinct(readings, true);
+  const sum = (field: keyof Totals) => reports.reduce((n, r) => n + r.report.totals[field], 0);
+  const times = reports.map(r => r.report.activeTime?.activeMsSum ?? r.report.activeTime?.activeMs);
+  const labels = { tokens: t('Tokens'), cost: t('Estimated cost'), requests: t('Messages'), time: t('Agent time') };
+  const format = (n: number) => metric === 'cost' ? money(n) : metric === 'tokens' ? compactCount(n) : n.toLocaleString(document.documentElement.lang);
+  // Filter before grouping shared readings so a remote name or bucket cannot enter a local series.
+  const local = readings.filter(r => r.aligned);
+  const hourly = local.length === readings.length ? reports : distinct(local, true);
+  // Counted in the totals, so the legend says where the rest of them is.
+  const elsewhere = reports.filter(({ aligned, report: { totals } }) => !aligned && (totals.tokens || totals.requests || totals.cost));
+  const series = hourly.map(({ name, color, report }) => {
+    const { data } = distribution(report, metric, true);
+    return { name, color, total: report.totals[metric], data };
+  });
+  // Keep the first four saved positions even when a server is offline.
+  const other = series.filter(s => s.color >= 4);
+  const stacks = series.filter(s => s.color < 4);
+  if (other.length) stacks.push({ name: t('Other'), color: 4, total: other.reduce((n, r) => n + r.total, 0),
+    data: hours.map(h => other.some(r => r.data[h] == null) ? null : other.reduce((n, r) => n + r.data[h]!, 0)) });
+  const columns = hours.map(h => {
+    const future = h > now.getHours();
+    const known = stacks.every(r => r.data[h] != null);
+    const parts = future || !known ? [] : stacks.filter(r => r.data[h]! > 0);
+    const total = parts.reduce((n, r) => n + r.data[h]!, 0);
+    const label = hourRange(h);
+    return { h, label, future, known, parts, total };
+  });
+  const max = Math.max(...columns.map(c => c.total));
+  const available = series.length > 0 && series.every(s => s.data.some(n => n != null));
+  const loading = sources.some(s => s.usage === undefined);
+  return <section className="activity">
+    <header><h3>{tr('workspaceToday')}</h3>
+      {sources.length > 1 && <small>{tr('serverReporting', { count: readings.length, total: sources.length })}</small>}
+      <button onClick={usage}>{tr('workspaceUsageDetails')}<ChevronRight/></button></header>
+    {!reports.length ? loading ? <Busy shape="chart"/> : <p className="hint">{t('Totals unavailable for this period.')}</p> : <>
+      <div className="figures">{(['tokens', 'time', 'cost', 'requests'] as const).map(key =>
+        key === 'time' ? <div key={key}><small>{labels.time}</small><strong>{times.some(ms => ms == null) ? '—' :
+          elapsed(times.reduce<number>((n, ms) => n + ms!, 0))}</strong></div> :
+          <button key={key} aria-pressed={metric === key} onClick={() => measure(key)}><small>{labels[key]}</small>
+            <strong>{key === 'cost' ? money(sum(key)) : key === 'tokens' ? <Count value={sum(key)}/> :
+              sum(key).toLocaleString(document.documentElement.lang)}</strong></button>)}</div>
+      {available ? <>
+        <div className="hours">
+          {columns.map(({ h, label, known, parts, total, future }) => <div key={h}
+            className={future || known ? 'hour' : 'hour unknown'} tabIndex={0} role="group"
+            aria-label={label} aria-describedby={'hour-' + h}>
+            {parts.slice().reverse().map(r => <i className={'series-' + r.color} key={r.color}
+              style={{ height: Math.max(1, (111 * total / max - 2 * (parts.length - 1)) * r.data[h]! / total) + 'px' }}/>)}
+            <div className="hour-tip" id={'hour-' + h} role="tooltip"><b>{label}</b>
+              {future ? '—' : stacks.map(r => <span key={r.color}><i className={'series-' + r.color}/>{r.name}
+                <em>{r.data[h] == null ? t('Unknown') : format(r.data[h])}</em></span>)}</div>
+          </div>)}
+        </div>
+        <div className="axis" aria-hidden="true">{['00', '06', '12', '18', '23'].map(h => <small key={h}>{h}</small>)}</div>
+        <table className="hour-table"><caption>{tr('workspaceToday')} · {labels[metric]}</caption>
+          <thead><tr><th>{t('Time')}</th>{series.map(s => <th key={s.color}>{s.name}</th>)}</tr></thead>
+          <tbody>{columns.map(({ h, label, future }) => <tr key={h}><th>{label}</th>
+            {series.map(s => <td key={s.color}>{future ? '—' : s.data[h] == null ? t('Unknown') :
+              metric === 'cost' ? money(s.data[h]) : s.data[h].toLocaleString(document.documentElement.lang)}</td>)}</tr>)}</tbody>
+        </table>
+      </> : <p className="hint">{series.length ? t('Hourly data is unavailable.') : t('Different day boundaries prevent an hourly comparison.')}</p>}
+      {sources.length > 1 && <div className="legend">{stacks.map(r => r.color < 4 ?
+        <span key={r.color}><i className={'series-' + r.color}/>{r.name}<b>{format(r.total)}</b></span> :
+        <details key={r.color}><summary><i className="series-4"/>{r.name}<b>{format(r.total)}</b><ChevronRight/></summary>
+          {other.map(s => <span key={s.color}>{s.name}<b>{format(s.total)}</b></span>)}</details>)}
+        {series.length > 0 && elsewhere.map(({ name, report }) => <span key={name} className="elsewhere"><i/>{name}<b>{format(report.totals[metric])}</b>
+          <small>{t('Another time zone, not in the chart')}</small></span>)}</div>}
+      {reports.some(r => r.report.sourceErrors?.length) && <p role="alert">{t('Some sources could not be included.')}</p>}
+    </>}
+  </section>;
 }

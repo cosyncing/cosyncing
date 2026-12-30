@@ -5,7 +5,7 @@ their own licenses as declared in `bun.lock`, `pubspec.lock`, and upstream
 packages. Signed JavaScript broker releases generate `software-inventory.json`
 and an SPDX SBOM for the broker dependency closure, including the reviewed
 `@clack/prompts` dependency closure. They identify web and desktop archives
-separately, with their Flutter/plugin notices retained inside each archive.
+separately. The web sidecar retains its Flutter notices in `app/assets/NOTICES`.
 Candidate assembly emits `THIRD_PARTY_NOTICES.txt` from the exact licence file
 of every external JavaScript package. These assets are covered by signed
 checksums. Bun is an external requirement installed directly from upstream or
@@ -30,7 +30,7 @@ broker distribution is fail-closed until the conditions in
 met and explicitly approved.
 
 The project was informed by the MIT-licensed Happy Coder project, credited in
-NOTICE. No third-party research PDFs, papers, screenshots, fonts, archived
+NOTICE. No third-party research PDFs, papers, screenshots, archived
 plugins, or predecessor `thirdparty/` trees are distributed from this public
 lineage. The one adapted package is listed under
 [Copied or adapted material](#copied-or-adapted-material). `apps/poc-ui/` is
@@ -40,13 +40,40 @@ If copied or adapted third-party material is added later, its source, version,
 license, modification status, and required notice must be recorded here before
 merge.
 
+## Desktop downloads
+
+Each desktop download includes the Apache-2.0 `LICENSE.txt`, `NOTICE`,
+the release notes as `README.md`, and `THIRD-PARTY-LICENSES.txt`. Electron
+45.8.2 and its Chromium runtime ship with `LICENSE.electron.txt` and
+`LICENSES.chromium.html` beside the binary on Windows and under `app/`
+on Linux. The Mac app keeps all these files in `Contents/Resources`.
+
+The desktop build records the external packages resolved by Bun for the
+renderer, worker, main process and preload. Packaging collects their licence
+texts plus undici (loaded separately), Lato (SIL Open Font License), and the
+reader resources below. The published remark-math and rehype-katex packages
+give the MIT attribution in their READMEs. The reader notices supply the
+full MIT terms shared with KaTeX. A missing package licence stops packaging.
+
+## Desktop and browser file readers
+
+Both builds include `reader-licenses.txt` with the notices for these packages
+and the PDF fonts, character maps and image decoders.
+
+| Package | Version | License | Bundled resources |
+| --- | --- | --- | --- |
+| pdfjs-dist | 6.5.438 | Apache-2.0 | Worker, standard fonts, character maps, JavaScript JBIG2 and OpenJPEG decoders |
+| katex | 0.16.47 | MIT | Stylesheet with WOFF2 sources only and the WOFF2 fonts |
+| remark-math | 6.0.0 | MIT | Markdown math parser |
+| rehype-katex | 7.0.1 | MIT | Formula renderer |
+
 ## Copied or adapted material
 
 | Path | Source | Version | License | Modified |
 | --- | --- | --- | --- | --- |
 | `packages/dart/flutter_local_notifications_windows/` | [`flutter_local_notifications_windows`](https://github.com/MaikuB/flutter_local_notifications/tree/master/flutter_local_notifications_windows) (pub.dev) | 3.1.1, forked as `3.1.1+cosyncing.1` | BSD-3-Clause, Copyright 2024 Michael Bui | Yes |
 
-The Windows client uses this fork through `dependency_overrides`. The fork
+The Flutter Windows build uses this fork through `dependency_overrides`. The fork
 keeps upstream's `LICENSE` unchanged, and marks every change `cosyncing:` in
 the source. Its `README-fork.md` lists the changes, the upstream files it left
 out, and how to update it. Flutter bundles the package's `LICENSE` into the

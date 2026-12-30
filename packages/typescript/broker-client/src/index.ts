@@ -6,7 +6,8 @@ import {
   type SessionConnectionAuthority, type ModelOption, type ModeOption, type SessionOwnerRevision,
   type BrokerClientCompatibility, type ClientMessageKind, type AgentRuntimeUpdateStatus, type CodexRuntimeUpdatePolicy,
   type UpdateInventory, type UpdateCheckResponse, type UpdatePlan, type UpdatePlanRequest, type UpdateJob,
-  type UpdateJobSubmission, type UpdateHistoryEntry,
+  type UpdateJobSubmission, type UpdateHistoryEntry, type StorageInventory, type StorageReviewItem,
+  type StorageCleanupJob, type StorageCleanupPlan,
 } from '@cosyncing/protocol';
 
 export type Ref = Pick<SessionInfo, 'id' | 'tool'>;
@@ -16,37 +17,68 @@ export function newId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
 }
 export type Profile = { origin: string; peer?: boolean; token?: string; offer?: string };
-export type Attach = { mode?: 'observe' | 'live' | 'resume'; reason?: 'join-existing' | 'app-restore' | 'takeover' | 'create'; owner?: SessionOwnerRevision };
+export type Attach = { since?: string; historyOnly?: boolean; mode?: 'observe' | 'live' | 'resume'; reason?: 'join-existing' | 'app-restore' | 'takeover' | 'create'; owner?: SessionOwnerRevision };
 export type Frame =
   | { kind: 'hello'; compatibility: BrokerClientCompatibility }
   | { kind: 'session'; info: SessionInfo; authority?: SessionConnectionAuthority;
       joinExisting?: { ownerRevision: SessionOwnerRevision }; restoreDrive?: { reason: 'app-restore' } }
-  | { kind: 'history'; messages: AgentMessage[]; olderCursor?: string; endCursor?: string; reset?: boolean; attachTicket?: string;
-      gap?: { message: string }; newerHistory?: boolean; truncated?: { shown: number; total: number } }
+  | { kind: 'history'; messages: AgentMessage[]; olderCursor?: string; endCursor?: string; reset?: boolean; cursor?: string; attachTicket?: string;
+      gap?: { message: string }; hasEarlier?: boolean; newerHistory?: boolean; truncated?: { shown: number; total: number } }
   | { kind: 'history-page'; messages: AgentMessage[]; cursor?: string; hasMore: boolean; clientMessageId?: string; direction?: 'newer' }
   | { kind: 'message'; message: AgentMessage; seq: number }
-  | { kind: 'commands'; commands: Array<{ name: string; description?: string }> }
+  | { kind: 'commands'; commands: Array<{ name: string; description?: string; kind?: 'action' | 'prompt' }> }
   | { kind: 'options'; models: ModelOption[]; modes?: ModeOption[]; agents: { name: string }[] }
   | { kind: 'draft'; text: string; revision: number; updateId?: string }
   | { kind: 'ack'; clientMessageId?: string; pending?: boolean; draftCleared?: boolean; draftRevision?: number }
-  | { kind: 'nack' | 'error' | 'notice' | 'attach-conflict'; clientMessageId?: string; message: string }
+  | { kind: 'nack' | 'error' | 'notice' | 'attach-conflict'; clientMessageId?: string; code?: string; message: string }
   | { kind: 'ended' | 'disconnected'; reason?: string; occupied?: boolean };
 export type Outgoing = { kind: ClientMessageKind; clientMessageId?: string; [key: string]: unknown };
 export type BrowserFile = { path: string; data: string; encoding: string; mimeType: string; truncated: boolean };
-export type Directory = { path: string; entries?: { name: string; type: string }[]; stat: { type: string } };
+export type Directory = { path: string; entries?: { name: string; type: string }[]; stat: { path: string; type: string } };
 export type Totals = { tokens: number; cost: number; requests: number };
 export type Report = {
-  timezone?: string; totals: Totals; activeTime?: { activeMs: number };
-  tools?: (Totals & { label: string })[]; daily?: (Totals & { date: string })[];
-  hourly?: { buckets: (Totals & { hour: number })[] }; sourceErrors?: unknown[];
-  comparison?: { tokensPct?: number; costPct?: number; requestsPct?: number };
+  timezone?: string | null; day?: { start: number; end: number }; range?: { from: string; to: string; recognized: boolean };
+  totals: Totals & { tokensIn?: number | null; tokensOut?: number | null; tokensCache?: number | null };
+  activeTime?: { activeMs: number | null; activeMsSum?: number | null; activeMsPct?: number | null; sessions?: number | null } | null;
+  tools?: { tool: string; label: string | null; tokens: number; cost: number; requests: number | null;
+    sessions?: number | null; activeMs?: number | null }[];
+  topModelsByTokens?: ReportModel[]; topModelsByCost?: ReportModel[];
+  // Names of projects go to the owner of the server only.
+  projects?: { rows: (Totals & { project: string })[] } | null; projectsUnavailable?: string | null;
+  daily?: (Totals & { date: string; intensity?: number | null })[] | null;
+  streaks?: { activeDays: number | null; currentStreak: number | null } | null;
+  weekday?: { buckets: (Totals & { weekday: number })[] } | null;
+  hourly?: { buckets: (Totals & { hour: number })[] } | null; sourceErrors?: unknown[];
+  comparison?: { tokensPct?: number | null; costPct?: number | null; requestsPct?: number | null;
+    tokensPrev?: number | null; costPrev?: number | null; requestsPrev?: number | null } | null;
 };
+type ReportModel = { name: string; tokens: number; cost: number; requests: number | null };
 export type Agent = { id: string; displayName: string; canCreateSession?: boolean;
   canSelectModelAtCreation?: boolean; canSelectPermissionModeAtCreation?: boolean;
   canFork?: boolean; canClone?: boolean; canTranscriptExport?: boolean };
+export type Health = {
+  status?: string; machine?: string; principal?: { kind?: string };
+  features?: { httpWorkspaceBrowsing?: boolean; pins?: boolean }; [key: string]: unknown;
+};
+// What the reader keeps above the list, in their order.
+export type Pin = { kind: 'session'; tool: string; id: string } | { kind: 'project'; path: string };
+export type Pins = { revision: number; items: Pin[] };
 type RosterQuery = { window: '7d' | 'all'; refresh?: boolean; etag?: string };
-export type Roster = { sessions: SessionInfo[]; complete?: boolean; etag?: string };
+export type Roster = { sessions: SessionInfo[]; revision?: number; complete?: boolean; etag?: string };
+export type RosterBatch = {
+  revision: number; resetRequired?: boolean;
+  deltas: { revision: number; tool: string; sessionId: string; changedFields?: string[]; session?: SessionInfo; removed?: boolean }[];
+};
+type StorageScan = { scanId: string; state: string; inventoryId?: string };
+type StorageFilter = { category: 'stored-files' | 'staging'; failedJob?: string };
 export type Operations = {
+  storage: [null, StorageInventory];
+  storageScan: [string | null, StorageScan];
+  storageItems: [StorageFilter & { inventoryId: string; cursor?: string }, { items: StorageReviewItem[]; nextCursor?: string }];
+  storagePlan: [{ inventoryId: string; filter: StorageFilter }, StorageCleanupPlan];
+  cleanup: [{ planId: string; idempotencyKey: string }, StorageCleanupJob];
+  cleanupJob: [string, StorageCleanupJob];
+  cancelCleanup: [string, StorageCleanupJob];
   // A conditional read returns null on 304. Never send unchanged rows
   // through desktop IPC, or share a validator between windows or profiles.
   roster: [boolean | RosterQuery, Roster | null];
@@ -66,14 +98,18 @@ export type Operations = {
   } }];
   exportTranscript: [Ref & { nonce: string }, { artifact: Extract<AgentMessage, { type: 'file-artifact' }> }];
   visibility: [Ref & { hidden: boolean }, unknown];
+  pins: [null, Pins];
+  // A conflict answers with the list as it is now.
+  savePins: [{ baseRevision: number; items: Pin[] }, Pins & { conflict?: boolean }];
   files: [Ref & { path: string }, Directory];
   read: [Ref & { path: string }, BrowserFile];
+  readWhole: [Ref & { path: string }, Uint8Array];
   download: [Ref & { path: string; transfer?: string }, Uint8Array | { size: number; saved: string }];
   revealDownload: [string, void];
   cancelDownload: [string, void];
   downloadProgress: [string, { received: number; total: number } | undefined];
   artifact: [Ref & { url: string }, Uint8Array];
-  findFiles: [Ref & { query: string }, { matches: { path: string }[] }];
+  findFiles: [Ref & { query: string; partial?: boolean }, { matches: { path: string; type?: string }[]; partial?: boolean; truncated?: boolean }];
   upload: [Ref & { name: string; size: number; mimeType: string }, { uploadId: string }];
   chunk: [Ref & { uploadId: string; offset: number; chunk: Uint8Array }, { offset: number }];
   complete: [Ref & { uploadId: string }, { stagedRef: string }];
@@ -88,11 +124,16 @@ export type Operations = {
   scheduleAction: [{ id: string; expectedRevision: number; action: ScheduleAction | 'cancel' }, unknown];
   usage: [{ from: string; to: string }, { data: Report; cachedAt: number; servedFromCache: boolean; recapUrl?: string }];
   quota: [null, { data: { enabled: boolean; providers?: Record<string, {
-    status: string; buckets?: { bucket: string; bucket_label?: string; remaining_percent?: number; resets_at?: string }[]
+    plan?: string | null; status: string; status_at?: number | null; updated_at?: number | null;
+    buckets?: { bucket: string; bucket_label?: string; remaining_percent?: number | null; resets_at?: number | null;
+      account?: string; captured_at?: number; status?: string; unlimited?: boolean }[]
   }> } }];
   warnings: [boolean | null, { enabled: boolean }];
-  health: [null, unknown];
-  runtimes: [null, { updates: AgentRuntimeUpdateStatus[] }];
+  health: [null, Health];
+  version: [null, { version?: string }];
+  restartAll: [null, unknown];
+  browsing: [boolean, unknown];
+  runtimes: [null | 'fresh', { updates: AgentRuntimeUpdateStatus[] }];
   restart: [string, unknown];
   policy: [CodexRuntimeUpdatePolicy | null, { codexUpdatePolicy: CodexRuntimeUpdatePolicy }];
   updates: [boolean, { inventory: UpdateInventory }];
@@ -111,7 +152,28 @@ export type Api = <K extends Operation>(op: K, args: Arguments<K>) => Promise<Re
 export type Stream = { send(frame: Outgoing): void; close(): void };
 export interface Client {
   request: Api;
+  waitForDeltas(after: number): { result: Promise<RosterBatch | null>; cancel(): void };
   attach(ref: Ref, options: Attach, receive: (event: Frame) => void): Stream;
+}
+// The broker explains a refusal in a small JSON body. Read a bounded amount
+// and keep only its message: a proxy may answer with a whole page instead.
+async function refusal(response: Response) {
+  const fallback = 'Server declined this request (' + response.status + ').';
+  const reader = response.body?.getReader();
+  if (!reader) return fallback;
+  const decoder = new TextDecoder();
+  let text = '';
+  try {
+    while (text.length < 8192) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    const body = JSON.parse(text) as { error?: unknown; message?: unknown } | null;
+    const reason = [body?.message, body?.error].find(item => typeof item === 'string' && item.trim());
+    return typeof reason === 'string' ? reason.trim().slice(0, 400) : fallback;
+  } catch { return fallback; }
+  finally { await reader.cancel().catch(() => {}); }
 }
 const encode = (part: string) => {
   if (typeof part !== 'string' || !part || part === '.' || part === '..') throw Error('Invalid identifier');
@@ -167,7 +229,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       throw error;
     }
   }
-  type RequestOptions = { binary?: boolean; transfer?: string; name?: string; selected?: Endpoint; roster?: RosterQuery };
+  type RequestOptions = { binary?: boolean; transfer?: string; name?: string; selected?: Endpoint; roster?: RosterQuery; wait?: AbortSignal };
   async function fetchBroker(path: string, method = 'GET', body?: unknown, options: RequestOptions = {}) {
     const { selected, roster, binary, transfer } = options;
     const destination = selected ?? await endpoint();
@@ -177,8 +239,8 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     // connection. Only ordinary roster reads get the short polling budget.
     const scan = roster?.refresh || roster?.window === 'all';
     function attempt(target: Endpoint) {
-      const fast = (target.retired && poll) || (route && path === '/api/ws-auth-tickets');
-      const ms = scan ? 90000 : fast ? 5000 : path === '/api/broker/updates/jobs' ? 600000 :
+      const ticket = route && path === '/api/ws-auth-tickets';
+      const ms = options.wait ? 35000 : scan ? 90000 : target.retired && poll ? 5000 : ticket ? 10000 : path === '/api/broker/updates/jobs' ? 600000 :
         files && transfer ? 1800000 : binary ? 120000 : path.startsWith('/api/broker/updates/') ? 30000 : 20000;
       return withDeadline(target, ms, signal => fetchOnce(target, signal, path, method, body, options));
     }
@@ -194,21 +256,33 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
     }
   }
   async function fetchOnce(destination: Endpoint, timeout: AbortSignal, path: string, method: string,
-    body: unknown, { binary, transfer, name, roster }: RequestOptions) {
+    body: unknown, { binary, transfer, name, roster, wait }: RequestOptions) {
     const active = transfer && downloads.get(transfer);
+    const cancel = wait ?? (active && active.abort.signal);
     const validator = roster && !roster.refresh && roster.etag;
     const response = await destination.fetch(path, {
       method, redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: validator ? { ...headers, 'if-none-match': validator } :
         body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: active ? AbortSignal.any([timeout, active.abort.signal]) : timeout,
+      signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout,
     });
+    if (wait && [404, 405, 501].includes(response.status)) {
+      await response.body?.cancel();
+      return null;
+    }
     if (response.status === 304 && validator) return null;
     if (!response.ok) {
-      await response.body?.cancel();
-      if (response.status === 401) throw Error('Server rejected the credential. Check access.');
-      throw Error('Server declined this request (' + response.status + ').');
+      if (path === '/api/pins' && response.status === 409) return { ...await response.json() as Pins, conflict: true };
+      if (path.startsWith('/api/storage') && [403, 404, 409].includes(response.status)) {
+        await response.body?.cancel();
+        throw Error('Storage ' + response.status);
+      }
+      if (response.status === 401) {
+        await response.body?.cancel();
+        throw Error('Server rejected the credential. Check access.');
+      }
+      throw Error(await refusal(response));
     }
     if (roster) {
       const data = await response.json() as Roster;
@@ -254,7 +328,30 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
   type Call = { [K in Operation]: [K, Arguments<K>] }[Operation];
   async function request(...[op, args]: Call) {
     switch (op) {
+      case 'storage': return fetchBroker('/api/storage');
+      case 'storageScan': return args === null ? fetchBroker('/api/storage/scans', 'POST') :
+        fetchBroker('/api/storage/scans/' + encode(args) + '?waitMs=10000');
+      case 'storageItems': {
+        const { inventoryId, category, cursor, failedJob } = args;
+        const query = new URLSearchParams({ inventoryId, category, limit: '200' });
+        if (cursor) query.set('cursor', cursor);
+        if (failedJob) query.set('failedJob', failedJob);
+        return fetchBroker('/api/storage/items?' + query);
+      }
+      case 'storagePlan': return fetchBroker('/api/storage/cleanup-plans', 'POST', {
+        inventoryId: args.inventoryId, mode: args.filter.category === 'staging' ? 'cache' : 'stored-files',
+        filter: args.filter, selectAll: true,
+      });
+      case 'cleanup': return fetchBroker('/api/storage/cleanup-jobs', 'POST', {
+        planId: args.planId, idempotencyKey: args.idempotencyKey,
+      });
+      case 'cleanupJob': return fetchBroker('/api/storage/cleanup-jobs/' + encode(args) + '?waitMs=10000');
+      case 'cancelCleanup': return fetchBroker('/api/storage/cleanup-jobs/' + encode(args) + '/cancel', 'POST');
       case 'health': return fetchBroker('/api/broker/health');
+      case 'version': return fetchBroker('/api/health');
+      case 'restartAll': return fetchBroker('/api/broker/restart-all', 'POST', { confirmRestart: true });
+      case 'browsing': return fetchBroker('/api/broker/features/workspace-browsing', 'POST',
+        { enabled: args, ...(args && { confirmRemoteFileAccess: true }) });
       case 'peers': return fetchBroker('/api/transport/peers');
       case 'revoke': return fetchBroker('/api/transport/peers/' + encode(args), 'DELETE');
       case 'offer': return fetchBroker('/api/transport/pairings', 'POST', { clientLabel: args.clientLabel, brokerUrl: origin });
@@ -272,8 +369,11 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       case 'prepareExport': return fetchBroker(pathOf(args) + '/export/preflight', 'POST', {});
       case 'exportTranscript': return fetchBroker(pathOf(args) + '/export', 'POST', { nonce: args.nonce });
       case 'visibility': return fetchBroker(pathOf(args) + '/visibility', 'PATCH', { hidden: args.hidden });
+      case 'pins': return fetchBroker('/api/pins');
+      case 'savePins': return fetchBroker('/api/pins', 'PUT', args);
       case 'files': return fetchBroker(pathOf(args) + '/fs?path=' + encodeURIComponent(args.path));
       case 'read': return fetchBroker(pathOf(args) + '/fs/read?path=' + encodeURIComponent(args.path) + '&maxBytes=8388608');
+      case 'readWhole': return fetchBroker(pathOf(args) + '/fs/download?path=' + encodeURIComponent(args.path), 'GET', undefined, { binary: true });
       case 'download': {
         const path = pathOf(args) + '/fs/download?path=' + encodeURIComponent(args.path);
         const id = args.transfer ?? newId();
@@ -288,7 +388,8 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
         const value = downloads.get(args);
         return value && { received: value.received, total: value.total };
       }
-      case 'findFiles': return fetchBroker(pathOf(args) + '/fs/search?query=' + encodeURIComponent(args.query));
+      case 'findFiles': return fetchBroker(pathOf(args) + '/fs/search?query=' + encodeURIComponent(args.query) +
+        (args.partial ? '&partial=1' : ''));
       case 'artifact': {
         const url = new URL(args.url, origin);
         const prefix = pathOf(args) + '/artifact/';
@@ -328,7 +429,7 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       case 'quota': return fetchBroker('/api/tokdash/quota');
       case 'warnings': return args === null ? fetchBroker('/api/tokdash/quota-preference') :
         fetchBroker('/api/tokdash/quota-preference', 'POST', { enabled: args });
-      case 'runtimes': return fetchBroker('/api/agent-runtime-updates');
+      case 'runtimes': return fetchBroker('/api/agent-runtime-updates' + (args === 'fresh' ? '?fresh=1' : ''));
       case 'restart': return fetchBroker('/api/agent-runtime-updates/' + encode(args) + '/restart', 'POST', { confirmRestart: true });
       case 'policy': return args === null ? fetchBroker('/api/agent-runtime-update-policy') :
         fetchBroker('/api/agent-runtime-update-policy', 'POST', { codexUpdatePolicy: args });
@@ -349,6 +450,13 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
   }
   return {
     request: request as Api,
+    waitForDeltas(after) {
+      if (!Number.isSafeInteger(after) || after < 0) throw Error('Invalid roster revision.');
+      const controller = new AbortController();
+      const path = '/api/session-roster-deltas?contractRevision=' + revision + '&window=7d&waitMs=25000&after=' + after;
+      const result = fetchBroker(path, 'GET', undefined, { wait: controller.signal });
+      return { result, cancel: () => controller.abort() };
+    },
     attach(ref, options, receive) {
       const path = pathOf(ref) + '/stream';
       let socket: WebSocket | undefined;
@@ -368,11 +476,13 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
       }
       async function open() {
         const params: Record<string, string> = {
-          clientVersion: 'desktop-preview', contractRevision: revision, initialHistory: '100', artifactMode: 'reference',
+          clientVersion: 'workspace', contractRevision: revision, initialHistory: '100', artifactMode: 'reference',
           minimumBrokerRevision: String(CLIENT_MINIMUM_BROKER_CONTRACT_REVISION),
           contractSurfaceHash: BROKER_CONTRACT_SURFACE_HASH,
         };
         if (options.mode) params.mode = options.mode;
+        if (options.since) params.since = options.since;
+        if (options.historyOnly) params.readOnly = '1';
         if (options.reason) params.reason = options.reason;
         if (options.owner) {
           params.ownerEpoch = options.owner.epoch;
@@ -416,7 +526,10 @@ export function connect(profile: Profile, profileId?: string, files?: DownloadHo
           }
         };
       }
-      void open().catch(() => { if (!stopped) receive({ kind: 'disconnected', reason: 'Could not open session.' }); });
+      void open().catch(error => {
+        if (!stopped) receive({ kind: 'disconnected', reason: error instanceof Error && /^Server /.test(error.message) ?
+          error.message : 'Could not open session.' });
+      });
       return {
         close,
         send(frame) {

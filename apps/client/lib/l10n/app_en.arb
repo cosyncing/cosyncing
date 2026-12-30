@@ -6529,6 +6529,13 @@
   "inboxEnhancementReview": "Review",
   "inboxEnhancementMarkRead": "Mark read",
   "workspaceOverview": "Overview",
+  "sessionRosterPin": "Pin",
+  "sessionRosterUnpin": "Unpin",
+  "sessionRosterPinProject": "Pin project",
+  "sessionRosterUnpinProject": "Unpin project",
+  "sessionRosterReorder": "Reorder",
+  "sessionRosterMissingSession": "Missing session",
+  "sessionRosterPinsFailed": "Couldn’t save pins.",
   "sessionRosterProjectsLabel": "Projects",
   "sessionRosterFilters": "Filter sessions",
   "sessionRosterProjectAttention": "Needs input or has finished work to review",
@@ -7001,6 +7008,27 @@
     }
   },
   "workspaceCloseSelectedTabs": "Close {count} selected tabs",
+  "overviewQuotaReporting": "{count} of {total} servers reporting",
+  "overviewQuotaChooseFor": "Choose providers for {server}",
+  "@overviewQuotaReporting": {
+    "description": "Saved servers reporting usage limits in Overview.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "@overviewQuotaChooseFor": {
+    "description": "Identifies the server whose provider choices are being edited.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
   "overviewQuotaChoose": "Choose providers",
   "overviewQuotaAllCompact": "All",
   "overviewQuotaAll": "All quotas",

@@ -15,6 +15,16 @@ public tree; historical copies live only in the private internal-docs archive.
 shards), web, and the Windows broker lane when relevant. Separate jobs build
 Linux, Android, macOS, iOS simulator and Windows clients. The client suite also
 owns the reusable Dart packages.
+
+Alongside the Flutter builds, the Linux, macOS and Windows jobs build the
+Electron app and run the same package checks as the client release. They use
+the broker's archive extractor and staging validator, open the app at its
+install path and check process detection before and after quitting. Linux
+runs the launcher under Xvfb. macOS also checks the DMG. Windows exercises
+Setup, uninstall and refusal when a client receipt exists. CI keeps
+`desktop-linux-x64`, `desktop-macos-arm64-unsigned` and
+`desktop-windows-x64-unsigned` for five days.
+
 `broker-release-gate.yml` builds ephemeral native package evidence and checks
 the bundled JavaScript broker against its web sidecar, without publishing.
 `nightly.yml` repeats broker, adapter and packaging suites three times without

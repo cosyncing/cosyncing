@@ -83,11 +83,13 @@ const assetSuffixes = [
   '-macos-arm64-unsigned.dmg',
   // The same macOS app as the DMG, in the archive the all-in-one installer can unpack unattended.
   '-macos-arm64-unsigned.zip',
+  '-windows-x64-unsigned-Setup.exe',
   '-windows-x64-unsigned.zip',
 ];
 for (const suffix of assetSuffixes) {
-  check(candidate.includes(suffix), `candidate workflow names ${suffix} explicitly`);
-  check(promotion.includes(suffix), `promotion verifies ${suffix} explicitly`);
+  const asset = 'cosyncing-client-$version' + suffix;
+  check(candidate.split('\n').filter(line => line.trim() === asset).length === 2, `both candidate inventories include ${suffix}`);
+  check(promotion.includes(asset), `promotion verifies ${suffix} explicitly`);
 }
 
 check(
@@ -240,7 +242,7 @@ check(
   'client promotion never claims the latest pointer the broker update channel resolves through',
 );
 check(
-  !/(flutter build|client:build|gh release upload)/.test(promotion),
+  !/(flutter build|client:build|workspace:build|desktop\/package\.ts|gh release upload)/.test(promotion),
   'stable promotion cannot rebuild or replace candidate assets',
 );
 

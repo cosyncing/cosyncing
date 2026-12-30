@@ -220,6 +220,13 @@
       "minimumClientRevision": 17,
       "clientMinimumBrokerRevision": 16,
       "change": "Adds origin-bound server identity proofs, owner-managed advertised routes and trusted browser origins, an authenticated read-only connection-check WebSocket, and owner storage inventory, finite cleanup plans and durable jobs. Retired file artifacts preserve conversation identity with removedAt and no usable remote action. Existing single-address clients remain compatible."
+    },
+    {
+      "revision": 36,
+      "surfaceHash": "fnv1a32:8d62108a",
+      "minimumClientRevision": 17,
+      "clientMinimumBrokerRevision": 16,
+      "change": "Add ordered session and project pins with revision-checked replacement. Clients use device storage when the broker does not advertise pins."
     }
   ]
 }

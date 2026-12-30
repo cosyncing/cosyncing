@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Mic, Pause, Play, Square, Volume2 } from 'lucide-react';
 import { load, useSaved } from './common';
 import type { Host } from '@cosyncing/client-core';
-import { t } from './i18n';
+import { Choice, Group, Toggle } from './fields';
+import { t, tr } from './i18n';
 
 function localVoices() {
   return window.speechSynthesis?.getVoices().filter(v => v.localService) ?? [];
@@ -53,16 +54,17 @@ export function VoiceSettings({ check }: { check: Host['speechAvailable'] }) {
     window.speechSynthesis?.addEventListener('voiceschanged', refresh);
     return () => { window.speechSynthesis?.removeEventListener('voiceschanged', refresh); stopReading(); };
   }, []);
-  return <section><h3>{t('Voice')}</h3>
-    {voices.length ? <><label>{t('Local voice')}<select value={voice} onChange={e => select(e.target.value)}>
-      <option value="">{t('Automatic')}</option>{voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name} · {v.lang}</option>)}
-    </select></label>
-    <label>{t('Reading speed')} · {rate}×<input type="range" min=".5" max="2" step=".1" value={rate}
-      onChange={e => speed(+e.target.value)}/></label>
-    <div className="bar"><button onClick={() => readText(t('Ready to read messages aloud.'))}><Volume2/>{t('Test voice')}</button>
-      <button onClick={stopReading}><Square/>{t('Stop')}</button></div></> : <p>{t('No local voice available.')}</p>}
-    {check ? <><p>{t('Dictation uses installed Windows speech recognition. Pause to insert one phrase into your draft.')}</p>
-      <button disabled={recognition === 'Loading…'} onClick={async () => {
+  return <><Group title={tr('settingsReadAloudTitle')}>
+    {voices.length ? <>
+      <Choice title={t('Local voice')} value={voice} change={value => select(value)}
+        options={[['', t('Automatic')], ...voices.map(v => [v.voiceURI, v.name + ' · ' + v.lang] as const)]}/>
+      <Choice title={tr('readAloudSpeed')} hint={tr('settingsReadAloudSpeedSubtitle')} value={rate} change={value => speed(value)}
+        options={[...new Set([.75, 1, 1.25, 1.5, rate])].sort((a, b) => a - b).map(value => [value, value + '×'] as const)}/>
+      <div className="setting-actions"><button className="outline" onClick={() => readText(t('Ready to read messages aloud.'))}><Volume2/>{t('Test voice')}</button>
+        <button onClick={stopReading}><Square/>{t('Stop')}</button></div></> : <p className="hint">{t('No local voice available.')}</p>}
+  </Group><Group title={t('Dictate')}>
+    {check ? <><p className="hint">{t('Dictation uses installed Windows speech recognition. Pause to insert one phrase into your draft.')}</p>
+      <div className="setting-actions"><button className="outline" disabled={recognition === 'Loading…'} onClick={async () => {
         report('Loading…');
         try {
           report(await check(document.documentElement.lang) ? 'Speech language installed.' : 'Speech language not installed.');
@@ -71,11 +73,11 @@ export function VoiceSettings({ check }: { check: Host['speechAvailable'] }) {
           report(t('Could not check installed speech recognition.') + (stage ? ' ' + stage : ''));
         }
       }}>{t('Check dictation language')}</button>
-      {recognition && <p role="status">{t(recognition)}</p>}</> :
-      Recognizer ? <label><input type="checkbox" checked={service} onChange={e => allow(e.target.checked)}/>
-      {t('Allow browser recognition services that may transmit audio. Otherwise dictation requires on-device recognition.')}</label> :
-      <p>{t('Use your system’s dictation shortcut in the message field. This runtime has no available speech recognizer.')}</p>}
-  </section>;
+      {recognition && <small role="status">{t(recognition)}</small>}</div></> :
+      Recognizer ? <Toggle title={t('Allow browser recognition services')} checked={service} change={allow}
+        hint={t('Audio may leave this device. Otherwise dictation requires on-device recognition.')}/> :
+      <p className="hint">{t('Use your system’s dictation shortcut in the message field. This runtime has no available speech recognizer.')}</p>}
+  </Group></>;
 }
 export function Playback() {
   const [playing, set] = useState('');
@@ -88,7 +90,7 @@ export function Playback() {
     return () => { clearInterval(timer); stopReading(); };
   }, []);
   if (!playing) return null;
-  return <div className="bar notice"><small>{t('Read aloud')}</small>
+  return <div className="bar playback"><small>{t('Read aloud')}</small>
     {playing === 'paused' ? <button onClick={() => speechSynthesis.resume()}><Play/>{t('Resume')}</button> :
       <button onClick={() => speechSynthesis.pause()}><Pause/>{t('Pause')}</button>}
     <button onClick={stopReading}><Square/>{t('Stop')}</button></div>;

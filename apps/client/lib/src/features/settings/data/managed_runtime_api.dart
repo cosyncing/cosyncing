@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:broker_client/broker_client.dart';
 import 'package:broker_contract/broker_contract.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/data/server_reads.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -159,6 +161,40 @@ managedRuntimeQuotaProvider = FutureProvider.autoDispose<TokdashQuotaResponse?>(
     }
   },
 );
+
+// Keep cards in place during a refresh, only for the same saved profiles.
+final AutoDisposeProvider<ServerReads<TokdashQuotaResponse>> _heldQuotas =
+    Provider.autoDispose<ServerReads<TokdashQuotaResponse>>(
+      (ref) {
+        ref.watch(savedServersProvider);
+        return {};
+      },
+    );
+
+/// Latest quota responses and whether any replacements are still pending.
+typedef ServerQuotaSnapshot = ({
+  ServerReads<TokdashQuotaResponse> reads,
+  bool pending,
+});
+
+/// Quota reads for All servers, including the active server's chooser.
+final AutoDisposeStreamProvider<ServerQuotaSnapshot> serverQuotaProvider =
+    StreamProvider.autoDispose<ServerQuotaSnapshot>((ref) {
+      if (!watchServerReadVisibility(ref)) return const Stream.empty();
+      final profiles = ref.watch(savedServersProvider);
+      final held = ref.watch(_heldQuotas);
+      return readServers(
+        ref,
+        profiles,
+        (client, _) => client.getTokdashQuota(),
+      ).map((results) {
+        held.addAll(results);
+        return (
+          reads: Map.unmodifiable(held),
+          pending: results.length < profiles.length,
+        );
+      });
+    });
 
 final class _BrokerManagedRuntimeApi implements ManagedRuntimeApi {
   const _BrokerManagedRuntimeApi(this.client);

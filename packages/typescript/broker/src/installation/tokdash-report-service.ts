@@ -28,7 +28,7 @@ function localReportZone(label: string | null, at: number): string | null {
 
 /** Failed identity reads are coalesced only while in flight, never memoized afterwards. */
 export class TokdashReportService {
-  readonly #baseUrl: string;
+  readonly baseUrl: string;
   readonly #cache: TokdashReportCache;
   readonly #store: TokdashReportStore;
   readonly #now: () => number;
@@ -45,7 +45,7 @@ export class TokdashReportService {
     fetch?: typeof fetch;
     identityTtlMs?: number;
   }) {
-    this.#baseUrl = options.baseUrl;
+    this.baseUrl = options.baseUrl;
     this.#cache = options.cache ?? new TokdashReportCache();
     this.#store = options.store ?? new TokdashReportStore();
     this.#now = options.now ?? Date.now;
@@ -56,10 +56,10 @@ export class TokdashReportService {
   async #readIdentity(): Promise<Identity | null> {
     const options = { fetch: this.#fetch, timeoutMs: 5_000 };
     const [version, pricing] = await Promise.all([
-      fetchTokdashVersion(this.#baseUrl, options),
-      fetchTokdashPricingIdentity(this.#baseUrl, options),
+      fetchTokdashVersion(this.baseUrl, options),
+      fetchTokdashPricingIdentity(this.baseUrl, options),
     ]);
-    const fingerprint = tokdashReportStoreFingerprint(version, pricing);
+    const fingerprint = tokdashReportStoreFingerprint(version, pricing, this.baseUrl);
     const value = version !== null && pricing !== null && fingerprint !== null
       ? { version, fingerprint, checkedAt: this.#now() } : null;
     this.#identity = value === null ? undefined : { value, at: this.#now() };
@@ -98,7 +98,7 @@ export class TokdashReportService {
     return this.#cache.load(window, async () => {
       // Resolve after acquiring the scan slot: a queued scan must not inherit the lookup memo.
       const before = storable ? await this.#readIdentity() : null;
-      const report = await fetchTokdashReport(this.#baseUrl, window, {
+      const report = await fetchTokdashReport(this.baseUrl, window, {
         fetch: this.#fetch, refresh: storable,
       });
       if (window.from === window.to && window.to === brokerLocalToday(new Date(this.#now()))) {

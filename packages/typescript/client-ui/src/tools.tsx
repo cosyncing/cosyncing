@@ -1,48 +1,51 @@
-import { formatMessage, t } from './i18n';
+import { useHistorySearch, type SearchSource } from './history-search';
+import { formatMessage, t, tr } from './i18n';
+import { Welcome } from './previous';
+import { Copy, Group } from './fields';
+import { Keys } from './keys';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
-import { ArrowUpRight, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
+import { Bell, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
 import type { AttentionEventView, SessionInfo, ScheduleCreate, ScheduleRecord, ScheduleRetryPolicy, ModelOption } from '@cosyncing/protocol';
 import type { Client, Profile, Agent } from '@cosyncing/broker-client';
-import { errorText, type Account, type Host, type Row, words } from '@cosyncing/client-core';
+import { errorText, type Account, type Host, type Row } from '@cosyncing/client-core';
+import { StatusMark } from './session-list';
 import { Dialog, Resource } from './common';
-import { Addresses } from './routes';
 
-export function Servers({ host, accounts, active, choose, forget, close }: {
-  host: Host; accounts: Account[]; active?: string; choose: (account: Account) => void; forget: (id: string) => void; close: () => void;
+export function Servers({ host, renew, choose, close }: {
+  host: Host; renew?: Account; choose: (account: Account) => void; close?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
   const [pairing, pair] = useState(false);
-  const [routing, manage] = useState<Account>();
-  if (routing && host.routes) return <Addresses account={routing} edit={host.routes} back={() => manage(undefined)} close={close}/>;
+  // Unknown until the system answers. The box stays disabled meanwhile, so a
+  // click never lands on a value that is about to change.
+  const [kept, keep] = useState(host.canRemember ? undefined : true);
+  useEffect(() => { void host.canRemember?.().then(keep, () => keep(false)); }, [host]);
   async function add(form: FormData) {
     setBusy(true);
     fail('');
     try {
-      const input: Profile = { origin: String(form.get('origin')).trim(), token: String(form.get('token') || '').trim(),
+      const input: Profile = { origin: renew?.origin ?? String(form.get('origin')).trim(), token: String(form.get('token') || '').trim(),
         offer: String(form.get('offer') || '').trim(), peer: form.has('peer') };
-      choose(await host.add(input, form.has('remember')));
+      choose(await host.add(input, form.has('remember'), renew?.id));
     } catch (e) { fail(errorText(e)); }
     finally { setBusy(false); }
   }
-  return <Dialog title={t('Servers')} close={close}>
-    {accounts.map(account => <div className="bar" key={account.id}>
-      <button onClick={() => choose(account)}>{account.id === active ? '● ' : ''}{account.origin}</button>
-      {host.routes && <button onClick={() => manage(account)}>{t('Connection routes')}</button>}
-      <button title={t('Forget server')} onClick={() => { if (confirm(t('Remove this server and its local drafts?'))) forget(account.id); }}><X/></button>
-    </div>)}
-    <form className="form" onSubmit={e => { e.preventDefault(); void add(new FormData(e.currentTarget)); }}>
-      <label>{t('Server address')}<input type="url" required name="origin" defaultValue={host.desktop ? 'http://127.0.0.1:7734' : location.origin}/></label>
-      {host.desktop && <label><input type="checkbox" checked={pairing} onChange={e => pair(e.target.checked)}/>{t('Use a one-time pairing link')}</label>}
-      {pairing ? <label>{t('Pairing link')}<input name="offer" type="password" autoComplete="off" placeholder="cosyncing://pair…" required/></label> : <>
-        <label>{t('Access token')}<input type="password" autoComplete="off" name="token" placeholder={t('If required')}/></label>
-        <label><input type="checkbox" name="peer"/>{t('Paired device credential')}</label></>}
-      {host.desktop && <label><input type="checkbox" name="remember"/>{t('Remember on this computer')}</label>}
-      {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{busy ? t('Connecting…') : t('Connect')}</button>
-    </form>
-  </Dialog>;
+  const form = <form className="form" onSubmit={e => { e.preventDefault(); void add(new FormData(e.currentTarget)); }}>
+    <label>{t('Server address')}<input type="url" required name="origin" readOnly={!!renew}
+      defaultValue={renew?.origin ?? (host.desktop ? 'http://127.0.0.1:7734' : location.origin)}/></label>
+    {host.desktop && <label className="check"><input type="checkbox" checked={pairing} onChange={e => pair(e.target.checked)}/>{t('Use a one-time pairing link')}</label>}
+    {pairing ? <label>{t('Pairing link')}<input name="offer" type="password" autoComplete="off" placeholder="cosyncing://pair…" required/></label> : <>
+      <label>{t('Access token')}<input type="password" autoComplete="off" name="token" placeholder={t('If required')}/></label>
+      <label className="check"><input type="checkbox" name="peer"/>{t('Paired device credential')}</label></>}
+    {host.desktop && <label className="check"><input type="checkbox" name="remember" checked={kept ?? true} disabled={kept === undefined}
+      onChange={e => keep(e.target.checked)}/>{t('Remember on this computer')}</label>}
+    {error && <p role="alert">{t(error)}</p>}<button disabled={busy} className="primary">{busy ? t('Connecting…') : t('Connect')}</button>
+  </form>;
+  if (!close) return <Welcome host={host}>{form}</Welcome>;
+  return <Dialog title={renew ? t('Sign in again') : tr('serversAddTitle')} close={close}>{form}</Dialog>;
 }
-export type Action = { label: string; hint?: string; disabled?: string; run: () => void; icon?: ReactNode };
+export type Action = { label: string; group?: boolean; hint?: string; shortcut?: string; disabled?: string; run: () => void; icon?: ReactNode };
 export function Devices({ client, origin }: { client: Client; origin: string }) {
   const [error, fail] = useState('');
   const [offer, show] = useState<{ qr: string; expiresAt: string }>();
@@ -52,24 +55,24 @@ export function Devices({ client, origin }: { client: Client; origin: string }) 
     const timer = setTimeout(() => show(undefined), Math.max(0, Date.parse(offer.expiresAt) - Date.now()));
     return () => clearTimeout(timer);
   }, [offer]);
-  return <section><h3>{t('Paired devices')}</h3>
-    <Resource query={() => client.request('peers', null)}>{({ peers }, refresh) => <>
-      {peers.map(p => <div key={p.peerId} className="bar"><span className="truncate">{p.label || p.peerId}</span>
-        <small>{p.roles.join(', ')}</small><button onClick={() => {
+  return <Group title={t('Paired devices')}>
+    <Resource name="peers" query={() => client.request('peers', null)}>{({ peers }, refresh) => <>
+      {peers.map(p => <div key={p.peerId} className="setting"><Copy title={p.label || p.peerId}
+        hint={p.roles.join(', ') + ' · ' + new Date(p.acceptedAt).toLocaleDateString(document.documentElement.lang)}/><button className="danger" onClick={() => {
           if (!confirm(formatMessage('Revoke access for {device}?', { device: p.label || p.peerId }))) return;
           void client.request('revoke', p.peerId).then(refresh, e => fail(errorText(e)));
         }}>{t('Revoke')}</button></div>)}
-      <form className="bar" onSubmit={e => {
+      <form className="setting" onSubmit={e => {
         e.preventDefault(); fail(''); pending(true);
         const clientLabel = String(new FormData(e.currentTarget).get('name'));
         void client.request('offer', { clientLabel, brokerUrl: origin }).then(show, e => fail(errorText(e))).finally(() => pending(false));
       }}><input name="name" aria-label={t('Device name')} required placeholder={t('Device name')}/>
-        <button disabled={busy}>{t('Create pairing link')}</button></form>
-      {offer && <><p>{t('Share only with the intended device. Expires')} {new Date(offer.expiresAt).toLocaleTimeString()}.</p>
+        <button className="outline" disabled={busy}>{t('Create pairing link')}</button></form>
+      {offer && <div className="setting-form"><p className="hint">{t('Share only with the intended device. Expires')} {new Date(offer.expiresAt).toLocaleTimeString()}.</p>
         <input aria-label={t('One-time pairing link')} value={offer.qr} readOnly type="password"/>
         <button onClick={() => navigator.clipboard.writeText(offer.qr).catch(e => fail(errorText(e)))}>{t('Copy link')}</button>
-        <button onClick={() => { show(undefined); refresh(); }}>{t('Done')}</button></>}
-    </>}</Resource>{error && <p role="alert">{error}</p>}</section>;
+        <button onClick={() => { show(undefined); refresh(); }}>{t('Done')}</button></div>}
+    </>}</Resource>{error && <p role="alert">{error}</p>}</Group>;
 }
 export function Palette({ actions, close, title, find, changed, pending }: {
   pending?: boolean;
@@ -78,7 +81,7 @@ export function Palette({ actions, close, title, find, changed, pending }: {
   const [query, set] = useState('');
   const [index, select] = useState(0);
   const current = useRef<HTMLButtonElement>(null);
-  const filtered = actions.filter(a => ((a.icon ? a.label : t(a.label)) + ' ' + (a.hint ?? '')).toLowerCase().includes(query.trim().toLowerCase())).slice(0, 100);
+  const filtered = actions.filter(a => ((a.icon ? a.label : t(a.label)) + ' ' + (a.hint ?? '') + ' ' + (a.shortcut ?? '')).toLowerCase().includes(query.trim().toLowerCase())).slice(0, 100);
   const active = Math.min(index, filtered.length - 1);
   function run(action?: Action) { if (action && !action.disabled) { close(); action.run(); } }
   // Some engines return a promise from scrollIntoView. React must not
@@ -98,14 +101,15 @@ export function Palette({ actions, close, title, find, changed, pending }: {
         }}/></div>
     <div className="choices">{filtered.map((a, i) => <button key={i} ref={i === active ? current : undefined}
       disabled={!!a.disabled} className={i === active ? 'selected' : ''} onClick={() => run(a)}>{a.icon}<span>{a.icon ? a.label : t(a.label)}</span>
-      <small>{a.disabled ? t(a.disabled) : a.hint}</small></button>)}
+      <small>{a.disabled ? t(a.disabled) : a.shortcut ? <Keys of={a.shortcut}/> : a.hint}</small></button>)}
       {pending ? <p>{t('Loading…')}</p> : !filtered.length && <p>{t('No matches in the available results.')}</p>}</div>
   </Dialog>;
 }
-export function SearchHistory({ entries, go, close, more, clear }: {
+export function SearchHistory({ entries, go, close, more, clear, source, start }: {
+  source: SearchSource; start?: number;
   clear?: () => void;
-  entries: [string, { title: string; rows: Row[] }][]; go: (session: string, key: string, text: string) => void;
-  close: () => void; more?: { cursor?: string; load: () => void; pending: boolean };
+  entries: [string, { title: string; rows: Row[] }][]; go: (session: string, key: string, text: string, position?: number) => void;
+  close: () => void; more?: { older?: string; newer?: string; load: (newer: boolean) => void; pending: boolean; error?: 'older' | 'newer' };
 }) {
   const [query, set] = useState('');
   const [composing, compose] = useState(false);
@@ -113,24 +117,20 @@ export function SearchHistory({ entries, go, close, more, clear }: {
   const [auto, setAuto] = useState(true);
   const [excluded, exclude] = useState<string[]>([]);
   const needle = query.trim().toLowerCase();
-  const hits = entries.filter(([id]) => !excluded.includes(id)).flatMap(([id, entry]) => entry.rows.slice().reverse().flatMap(({ key, message }) => {
-    if (!needle || (message.type !== 'model-output' && message.type !== 'user-message')) return [];
-    const text = words(message);
-    const at = text.toLowerCase().indexOf(needle);
-    return at < 0 ? [] : [{ key, id, title: entry.title, text, at }];
-  })).slice(0, 100);
+  const { hits, choices, busy } = useHistorySearch(source, more ? entries[0]?.[0] : undefined,
+    composing ? '' : needle, excluded, entries, start);
   const active = Math.min(selected, hits.length - 1);
   function open(i: number) {
     const hit = hits[i];
-    if (hit) { close(); go(hit.id, hit.key, hit.text); }
+    if (hit) go(hit.id, hit.key, hit.text, hit.position);
   }
   const lookup = useRef(more);
   lookup.current = more;
   useEffect(() => {
-    if (!needle || composing || hits.length || !auto || !more?.cursor || more.pending) return;
-    const timer = setTimeout(() => { setAuto(false); lookup.current?.load(); }, 500);
+    if (!needle || composing || busy || hits.length || !auto || !more || more.error || !more.older && !more.newer || more.pending) return;
+    const timer = setTimeout(() => { setAuto(false); if (!document.hidden) lookup.current?.load(!lookup.current.older); }, 500);
     return () => clearTimeout(timer);
-  }, [needle, composing, hits.length, auto, more?.cursor, more?.pending]);
+  }, [needle, composing, busy, hits.length, auto, more?.older, more?.newer, more?.pending, more?.error]);
   return <Dialog title={t(more ? 'Find in session' : 'Search conversations')} close={close}>
     <div className="search"><Search/><input autoFocus placeholder={t('Search messages')} aria-label={t('Search messages')} value={query}
       onCompositionStart={() => compose(true)} onCompositionEnd={() => compose(false)}
@@ -143,27 +143,57 @@ export function SearchHistory({ entries, go, close, more, clear }: {
           document.querySelectorAll('.choices button')[i]?.scrollIntoView({ block: 'nearest' });
         }
       }}/></div>
-    <p>{more ? t('Loaded prompts and replies') :
-      formatMessage('Local history from {count} recently opened sessions on this server', { count: entries.length })} · {' '}
+    <p>{more ? t('Saved and open messages') :
+      formatMessage('Local history from {count} sessions on this server', { count: choices.size })} · {' '}
       {formatMessage('{count} matches', { count: hits.length })}</p>
     {clear && <><details><summary>{t('Choose sessions')}</summary>
-      {entries.map(([id, { title, rows }]) => <label key={id} style={{ display: 'block' }}>
+      {[...choices].map(([id, { title, count }]) => <label key={id} style={{ display: 'block' }}>
         <input type="checkbox" checked={!excluded.includes(id)} onChange={e => {
           exclude(e.target.checked ? excluded.filter(k => k !== id) : [...excluded, id]); select(0);
-        }}/>{title} · {rows.length} messages</label>)}</details>
+        }}/>{title} · {count}</label>)}</details>
       <button onClick={clear}>{t('Clear local search history')}</button></>}
     <div className="choices">{hits.map(({ title, text, at }, i) => <button key={i}
       className={i === active ? 'selected' : ''} onClick={() => open(i)}><span>{text.slice(Math.max(at - 30, 0), at)}
       <mark>{text.slice(at, at + needle.length)}</mark>{text.slice(at + needle.length, at + needle.length + 60)}</span><small>{title}</small></button>)}</div>
-    {more?.cursor && <button disabled={more.pending} onClick={more.load}>{more.pending ? t('Searching…') : t('Search older messages')}</button>}
+    {busy && <p role="status">{t('Searching…')}</p>}
+    {more && (more.pending ? <p role="status">{t('Searching…')}</p> : more.error ?
+      <p role="alert">{t('Could not load messages.')} <button onClick={() => more.load(more.error === 'newer')}>{t('Retry')}</button></p> : <>
+        {more.older && <button onClick={() => more.load(false)}>{t('Search older messages')}</button>}
+        {more.newer && <button onClick={() => more.load(true)}>{t('Search newer messages')}</button>}
+      </>)}
   </Dialog>;
 }
-export function Inbox({ events, open, act, refresh }: { events: AttentionEventView[];
-  open: (event: AttentionEventView) => void; act: (event: AttentionEventView, dismiss: boolean) => void; refresh: () => void }) {
-  return <section><header><h2>{t('Notifications')}</h2><button onClick={refresh} title={t('Refresh')}><RefreshCw/></button></header>
-    {!events.length && <p>{t('No notifications')}</p>}{events.map(event => <div className="notice" key={event.id}>
-      <button onClick={() => { open(event); act(event, false); }}><span>{event.title}<small>{event.sessionTitle || event.summary}</small></span><ArrowUpRight/></button>
-      <button title={t('Dismiss')} onClick={() => act(event, true)}><X/></button>
+export const when = (time?: number) => {
+  if (!time) return null;
+  const date = new Date(time);
+  const locale = document.documentElement.lang;
+  return <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>{date.toLocaleString(locale,
+    date.toDateString() === new Date().toDateString() ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : { day: 'numeric', month: 'short' })}</time>;
+};
+export type Notice = { account: Account; name: string; event: AttentionEventView };
+export function eventStatus(event: AttentionEventView) {
+  if (event.kind === 'run-failed' || event.kind === 'scheduled-send-failed') return 'failed';
+  if (event.state === 'active' && (event.kind === 'question-required' || event.kind === 'permission-required')) return 'needs-input';
+  return event.readAt ? undefined : 'unread';
+}
+export function Inbox({ notices, act, refresh, clear, scope, loading }: { notices: Notice[]; clear: ReactNode; scope: ReactNode;
+  loading: boolean; act(notice: Notice, dismiss: boolean): void; refresh(): void }) {
+  const [unread, filter] = useState(false);
+  const fresh = notices.filter(n => !n.event.readAt);
+  const visible = unread ? fresh : notices;
+  return <section><header className="page-title"><h2>{t('Notifications')}</h2>{scope}</header>
+    <div className="bar"><div className="segments">{[false, true].map(value =>
+      <button key={String(value)} aria-pressed={unread === value} onClick={() => filter(value)}>
+        {t(value ? 'Unread' : 'All')}<small>{value ? fresh.length : notices.length}</small>
+      </button>)}</div><span className="spacer"/>{clear}<button onClick={refresh} title={t('Refresh')}><RefreshCw/></button></div>
+    {!visible.length && <div className="empty"><Bell/>{loading ? t('Loading…') : t('No notifications')}</div>}
+    {visible.map(n => <div className={'notice' + (n.event.readAt ? '' : ' fresh')} key={n.account.id + ':' + n.event.id}>
+      <button className="queue-row" onClick={() => act(n, false)}>
+        <StatusMark status={eventStatus(n.event)}/>
+        <strong className="truncate">{n.event.sessionTitle || n.event.title}</strong>
+        <small className="truncate">{n.event.sessionTitle ? n.event.title : n.event.summary}</small>
+        {n.name && <small className="truncate" title={n.name}>{n.name}</small>}{when(n.event.updatedAt)}</button>
+      <button title={t('Dismiss')} onClick={() => act(n, true)}><X/></button>
     </div>)}</section>;
 }
 function RetryFields({ policy }: { policy?: ScheduleRetryPolicy }) {
@@ -179,8 +209,8 @@ function retries(data: FormData): ScheduleRetryPolicy | undefined {
   return maxRetries ? { maxRetries, delayMs: Number(data.get('delay')) * 1000,
     backoff: data.has('double') ? 'exponential' : 'fixed', retryOn: data.has('quota') ? ['delivery', 'quota'] : ['delivery'] } : undefined;
 }
-export function Launch({ client, session, schedule, created, close }: {
-  client: Client; session?: SessionInfo; schedule?: boolean; created: (s: SessionInfo, mode: 'resume' | 'live', draft: string) => void; close: () => void;
+export function Launch({ client, session, schedule, directory, created, close }: {
+  client: Client; session?: SessionInfo; schedule?: boolean; directory?: string; created: (s: SessionInfo, mode: 'resume' | 'live', draft: string) => void; close: () => void;
 }) {
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -216,14 +246,14 @@ export function Launch({ client, session, schedule, created, close }: {
   return <Dialog title={t(schedule ? 'Schedule a message' : 'New session')} close={close}>
     <form className="form" onSubmit={e => { e.preventDefault(); void submit(new FormData(e.currentTarget)); }}>
       {existing ? <h3>{session.title}</h3> : <>
-        <Resource query={() => client.request('agents', null)}>{data =>
+        <Resource name="agents" query={() => client.request('agents', null)}>{data =>
           <label>{t('Agent')}<select required name="tool" value={selected?.id ?? ''} onChange={e => {
             choose(undefined); select(data.agents.find(a => a.id === e.target.value));
           }}>
-            <option value="">{t('Select an agent')}</option>{data.agents.map(a =>
+            <option value="">{t('Select an agent')}</option>{[...data.agents].sort((a, b) => +!!b.canCreateSession - +!!a.canCreateSession).map(a =>
               <option key={a.id} value={a.id} disabled={!a.canCreateSession}>{a.displayName || a.id}{a.canCreateSession ? '' : ' · ' + t('Unavailable')}</option>)}
           </select></label>}</Resource>
-        {selected?.canSelectModelAtCreation && <Resource key={'models' + selected.id} query={() => client.request('models', selected.id)}>
+        {selected?.canSelectModelAtCreation && <Resource name={'models:' + selected.id} key={'models' + selected.id} query={() => client.request('models', selected.id)}>
           {({ models }) => <label>{t('Model')}<select name="model" defaultValue="-1" onChange={e => choose(models[+e.target.value])}>
             <option value="-1">{t('Agent default')}</option>
             {models.map((m, i) => <option key={i} value={i}>{m.label}</option>)}</select></label>}</Resource>}
@@ -235,10 +265,10 @@ export function Launch({ client, session, schedule, created, close }: {
             <option value="">{t('Default')}</option>{model.serviceTiers.map(tier => <option key={tier.id} value={tier.id}>{tier.label}</option>)}
           </select></label>}
         </div>}
-        {!schedule && selected?.canSelectPermissionModeAtCreation && <Resource key={'modes' + selected.id} query={() => client.request('modes', selected.id)}>
+        {!schedule && selected?.canSelectPermissionModeAtCreation && <Resource name={'modes:' + selected.id} key={'modes' + selected.id} query={() => client.request('modes', selected.id)}>
           {({ modes }) => <label>{t('Permission mode')}<select name="mode"><option value="">{t('Agent default')}</option>
             {modes.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>}</Resource>}
-        <label>{t('Project directory')}<input name="directory" defaultValue={session?.cwd}/></label>
+        <label>{t('Project directory')}<input name="directory" defaultValue={directory ?? session?.cwd}/></label>
         <label>{t('Session name')}<input name="title"/></label>
         {!schedule && <label>{t('First message · review before sending')}<textarea name="message" rows={3}/></label>}
       </>}
@@ -254,7 +284,7 @@ export function Launch({ client, session, schedule, created, close }: {
     </form>
   </Dialog>;
 }
-export function Schedules({ client, add }: { client: Client; add: () => void }) {
+export function Schedules({ client, name, account }: { account: Account; client: Client; name: string }) {
   const [error, fail] = useState('');
   const [editing, edit] = useState<ScheduleRecord>();
   const [busy, setBusy] = useState(false);
@@ -264,11 +294,11 @@ export function Schedules({ client, add }: { client: Client; add: () => void }) 
     catch (e) { fail(errorText(e) + ' Refresh to review any changes before retrying.'); }
     finally { setBusy(false); }
   }
-  return <><button onClick={add}><CalendarClock/>{t('Schedule new session')}</button>
+  return <section>{name && <h3>{name}</h3>}
     {error && <p role="alert">{error}</p>}
-    <Resource query={() => client.request('schedules', null)}>{({ schedules }, reload) => <>
+    <Resource name="schedules" server={account} query={() => client.request('schedules', null)}>{({ schedules }, reload) => <>
       <button onClick={reload}><RefreshCw/>{t('Refresh')}</button>
-      {!schedules.length && <p>{t('No scheduled messages.')}</p>}
+      {!schedules.length && <div className="empty"><CalendarClock/>{t('No scheduled messages.')}</div>}
       {schedules.map(s => <section key={s.id}><h3>{s.title || s.sessionTitle || s.tool}</h3><p>{s.text}</p>
         <small>{new Date(s.at).toLocaleString()} · {s.state} · {s.cron?.expression ?? s.repeat ?? 'Once'} {s.cron?.timeZone ?? s.timeZone}</small>
         {s.lastError && <p role="alert">{s.lastError}</p>}
@@ -299,5 +329,5 @@ export function Schedules({ client, add }: { client: Client; add: () => void }) 
           <RetryFields policy={editing.retryPolicy}/>
           {error && <p role="alert">{error}</p>}<button disabled={busy} className="primary">{t('Save changes')}</button>
         </form></Dialog>}
-    </>}</Resource></>;
+    </>}</Resource></section>;
 }
