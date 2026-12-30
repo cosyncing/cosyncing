@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Server } from 'bun';
 import type { ServerRouteIdentityProof } from '@cosyncing/protocol';
+import { brokerInternalUrl } from '../runtime/configuration.ts';
 import {
   atomicWriteOwnerOnly,
   readOwnerOnlyText,
@@ -52,16 +53,57 @@ interface RouteConfiguration {
   trustedClientOrigins: string[];
 }
 
+async function tailscaleServeAddresses(port: number): Promise<Set<string>> {
+  const addresses = new Set<string>();
+  const executable =
+    process.platform === 'win32'
+      ? Bun.which('tailscale.exe') ??
+        Bun.which(
+          join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe')
+        )
+      : Bun.which('tailscale') ??
+        Bun.which('/usr/bin/tailscale') ??
+        Bun.which('/usr/local/bin/tailscale') ??
+        Bun.which('/opt/homebrew/bin/tailscale') ??
+        Bun.which('/Applications/Tailscale.app/Contents/MacOS/Tailscale');
+  if (!executable) return addresses;
+  const child = Bun.spawn([executable, 'serve', 'status', '--json'], {
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'ignore',
+    windowsHide: true,
+    timeout: 3_000,
+    killSignal: 'SIGKILL',
+    maxBuffer: 1024 * 1024,
+  });
+  const [output, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    child.exited,
+  ]);
+  if (exitCode !== 0) return addresses;
+
+  const { Web } = JSON.parse(output);
+  const targets = new Set([brokerInternalUrl(port), `http://localhost:${port}`]);
+  for (const address of Object.keys(Web ?? {})) {
+    const root = Web[address]?.Handlers?.['/'];
+    if (root?.Path || root?.Text || typeof root?.Proxy !== 'string') continue;
+    if (targets.has(root.Proxy.replace(/\/$/, '')))
+      addresses.add(address.toLowerCase());
+  }
+  return addresses;
+}
+
 /** Owner-controlled directions of trust are deliberately separate. */
 export class ServerRoutes {
   private readonly path: string;
   private config: RouteConfiguration;
   private windowStart = 0;
   private proofs = 0;
+  private serveAddresses?: Promise<Set<string>>;
 
   constructor(
     home: string,
-    initialOrigins: string[],
+    private readonly port: number,
     private readonly signer: {
       publicKey: string;
       sign: (bytes: Uint8Array) => string;
@@ -72,7 +114,7 @@ export class ServerRoutes {
     this.config = {
       version: 1,
       generation: 1,
-      advertisedOrigins: initialOrigins.map(canonicalRouteOrigin),
+      advertisedOrigins: [canonicalRouteOrigin(brokerInternalUrl(port))],
       trustedClientOrigins: [],
     };
     if (existsSync(this.path)) {
@@ -130,7 +172,24 @@ export class ServerRoutes {
     return [...new Set(input.map(canonicalRouteOrigin))];
   }
 
-  proof(input: unknown): ServerRouteIdentityProof {
+  private async servedByTailscale(origin: string): Promise<boolean> {
+    const url = new URL(origin);
+    if (url.protocol !== 'https:' || !url.hostname.endsWith('.ts.net'))
+      return false;
+
+    // Share one lookup across hosts, including concurrent challenges and failures.
+    this.serveAddresses ??= tailscaleServeAddresses(this.port)
+      .catch(() => new Set<string>())
+      .finally(() => {
+        setTimeout(() => {
+          this.serveAddresses = undefined;
+        }, 60_000).unref();
+      });
+    const addresses = await this.serveAddresses;
+    return addresses.has(`${url.hostname}:${url.port || '443'}`);
+  }
+
+  async proof(input: unknown): Promise<ServerRouteIdentityProof> {
     const now = this.now();
     if (now - this.windowStart >= 60_000) {
       this.windowStart = now;
@@ -152,15 +211,23 @@ export class ServerRoutes {
     } catch {
       throw new RouteProofError(400, 'Invalid origin');
     }
-    if (!this.config.advertisedOrigins.includes(origin))
-      throw new RouteProofError(403, 'Origin is not advertised by this server');
+    if (!this.config.advertisedOrigins.includes(origin)) {
+      if (!(await this.servedByTailscale(origin)))
+        throw new RouteProofError(403, 'Origin is not advertised by this server');
+      try {
+        this.advertise(origin);
+      } catch {
+        console.warn('Could not save the verified Tailscale address.');
+      }
+    }
+    const issuedAt = this.now();
     const proof = {
       version: 1 as const,
       nonce: body.nonce,
       origin,
       identityPublicKey: this.signer.publicKey,
-      issuedAt: now,
-      expiresAt: now + 15_000,
+      issuedAt,
+      expiresAt: issuedAt + 15_000,
     };
     return { ...proof, signature: this.signer.sign(identityProofBytes(proof)) };
   }

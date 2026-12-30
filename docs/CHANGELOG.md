@@ -11,6 +11,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Fixed
+
+- If you saved the same server under both its local address and its Tailscale
+  Serve address, the app now joins them into one entry automatically.
+
 ## 0.16.6 — 2026-12-29
 
 ### Changed

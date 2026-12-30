@@ -1464,7 +1464,7 @@ const updateManagement = openUpdateManagementHost({
     userHome: os.homedir(),
   },
 });
-const serverRoutes = new ServerRoutes(setupStateHome(), [BROKER_URL], transportPairings.routeIdentity());
+const serverRoutes = new ServerRoutes(setupStateHome(), PORT, transportPairings.routeIdentity());
 function connectionCheck(principal: AuthenticatedPrincipal) {
   const authorization = artifactAuthorization(principal);
   return { capability: 'server-routes-v1' as const, identityPublicKey: serverRoutes.identityPublicKey,
@@ -6396,7 +6396,7 @@ server = Bun.serve<WsData>({
     }
 
     if (path === '/api/connection/identity-proof' && req.method === 'POST') {
-      try { return Response.json(serverRoutes.proof(await req.json()), { headers: { 'cache-control': 'no-store' } }); }
+      try { return Response.json(await serverRoutes.proof(await req.json()), { headers: { 'cache-control': 'no-store' } }); }
       catch (error) { return json({ code: 'BAD_PARAM', error: error instanceof Error ? error.message : 'Invalid challenge' }, error instanceof RouteProofError ? error.status : 400); }
     }
     if (path === '/api/connection/configuration' && (req.method === 'GET' || req.method === 'POST')) {
