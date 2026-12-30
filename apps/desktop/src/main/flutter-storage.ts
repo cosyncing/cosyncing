@@ -19,7 +19,8 @@ export async function database(window?: BrowserWindow) {
   const support = join(app.getPath('appData'), bundle);
   const folders = process.platform === 'darwin' ? [
     support, join(home, 'Library/Containers', bundle, 'Data/Documents'), join(support, 'unmigrated'),
-  ] : [app.getPath('documents'), join(home, 'Documents')];
+    // Without a configured documents folder, xdg-user-dir answers with the home folder.
+  ] : [app.getPath('documents'), join(home, 'Documents'), home];
   for (const folder of new Set(folders)) {
     const path = join(folder, 'cosyncing_client.sqlite');
     if (await info(path)) return path;
