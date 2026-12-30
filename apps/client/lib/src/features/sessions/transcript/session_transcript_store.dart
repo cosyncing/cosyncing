@@ -66,10 +66,10 @@ const int maxPersistedTranscriptSnapshotBytes =
 
 // Offload large native cache operations. Keep small tails on the fast path
 // without paying an isolate startup on each live update.
-const _largeSnapshotBytes = 64 * 1024;
+const int _largeSnapshotBytes = 64 * 1024;
 // The decoded estimate includes UTF-16 strings and per-object overhead.
 // Hundreds of short messages can still encode to a small JSON list.
-const _largeDecodedBytes = 2 * _largeSnapshotBytes;
+const int _largeDecodedBytes = 2 * _largeSnapshotBytes;
 
 typedef _EncodedTail = ({String messagesJson, int shown, int bytes});
 

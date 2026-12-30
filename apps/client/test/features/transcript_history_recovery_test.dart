@@ -4,6 +4,8 @@
 // copy saved on the device) the reader sees the same turns in the same order,
 // each row once. A card still waiting for an answer is still waiting after a
 // reconnect only if the broker says so.
+import 'dart:async';
+
 import 'package:cosyncing_client/src/features/sessions/sessions.dart'
     show SessionDetailKey, sessionTranscriptRepositoryProvider;
 import 'package:flutter/material.dart';
@@ -660,8 +662,7 @@ void main() {
       final repository = app.container.read(
         sessionTranscriptRepositoryProvider,
       );
-      var saved = false;
-      final writes = database
+      final committed = database
           .select(database.sessionTranscriptRows)
           .watch()
           .asyncMap((rows) async {
@@ -683,16 +684,15 @@ void main() {
             }
             return true;
           })
-          .listen((ready) => saved = ready);
-      try {
-        await app.pumpNativeIoUntil(
-          () => saved,
-          reason: 'wait for the final long, short and quiet tails to commit',
-        );
-      } finally {
-        await writes.cancel();
-      }
-      await f.quit();
+          .firstWhere((ready) => ready, orElse: () => false);
+      // firstWhere also finishes cancelling the Drift subscription. Keep
+      // servicing both clocks until then, before unmounting the app.
+      var saved = false;
+      unawaited(committed.then((ready) => saved = ready));
+      await app.pumpNativeIoUntil(
+        () => saved,
+        reason: 'wait for the final long, short and quiet tails to commit',
+      );
 
       final restarted = await f.restart();
       await restarted.go('/sessions/codex/long');

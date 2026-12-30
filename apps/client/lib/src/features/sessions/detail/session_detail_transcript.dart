@@ -183,7 +183,7 @@ final class _TranscriptScrollPosition extends ScrollPositionWithSingleContext {
         delta.abs() <= 16) {
       return delta;
     }
-    final extra = math.min(40.0, delta.abs() - 16);
+    final extra = math.min<double>(40, delta.abs() - 16);
     final travel = delta + delta.sign * extra;
     _wheel = (input: delta, travel: travel);
     return travel;
@@ -1824,6 +1824,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _scheduleProgressRefresh();
       if (notification is ScrollEndNotification) {
         _userDrivenScroll = false;
+        // A jump can return to a failed boundary without changing the list
+        // dimensions. Reconsider due retries once, even without a new gesture.
+        if (_prefetch.retryDue(_prefetchNow())) _schedulePrefetchEvaluation();
         // Flutter ends each wheel tick separately. Keep the recent samples
         // until the gesture settles so the next tick sees the reader's speed.
         _scheduleSemanticViewportCapture();
@@ -1888,12 +1891,13 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   // Unlike natural settling, an explicit cancellation must not resume when
   // the outstanding request finally lands on another folded page.
   void _cancelPrefetchMovement() {
-    _movingToward = null;
+    // Keep the direction for a failed boundary the reader may return to.
+    // Cancel only the right to chain a successful page into another one.
     _userDrivenScroll = false;
     _prefetchSettleTimer?.cancel();
     _prefetchRetryTimer?.cancel();
     _movementSamples.clear();
-    _prefetch.settle();
+    _prefetch.settle(cancelContinuation: true);
   }
 
   void _onPrefetchSettleTimer() {

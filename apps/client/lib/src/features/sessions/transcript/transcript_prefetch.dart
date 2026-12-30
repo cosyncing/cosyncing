@@ -164,6 +164,7 @@ final class _InFlight {
 
   final String key;
   final TranscriptPrefetchDirection direction;
+  bool allowContinuation = true;
 
   /// When the request was first seen on its way, or null until then.
   Duration? sentAt;
@@ -274,6 +275,7 @@ final class TranscriptPrefetchController {
     _moving = direction;
     _underHand = physical;
     if (physical) {
+      _inFlight?.allowContinuation = true;
       _physicalSinceRequest = true;
       _flingRequests = 0;
     }
@@ -283,10 +285,12 @@ final class TranscriptPrefetchController {
   /// transcript since the last one and still does.
   bool get _earned => _physicalSinceRequest && _underHand;
 
-  /// Records that the reader's scrolling settled.
-  void settle() {
+  /// Explicit cancellation also stops a late success from continuing at
+  /// the edge. A failed page can still retry if the reader returns to it.
+  void settle({bool cancelContinuation = false}) {
     _active = false;
     _landedKey = null;
+    if (cancelContinuation) _inFlight?.allowContinuation = false;
   }
 
   /// Records the scroll offset, with every correction that moved nothing on
@@ -399,7 +403,7 @@ final class TranscriptPrefetchController {
     if (inFlight == null) return;
     _inFlight = null;
     if (!applied) return;
-    _landedKey = inFlight.key;
+    _landedKey = inFlight.allowContinuation ? inFlight.key : null;
     _failures.remove(inFlight.key);
     final sentAt = inFlight.sentAt;
     if (sentAt == null) return;

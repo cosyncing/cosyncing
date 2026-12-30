@@ -265,21 +265,19 @@ void main() {
       expect(controller.older, hasLength(1));
 
       final half = position.viewportDimension / 2;
-      var travelled = 40.0;
-      while (travelled < half - 40) {
-        await _wheel(tester, dy: 40);
-        await tester.pump();
-        travelled += 40;
-        expect(
-          controller.newer,
-          isEmpty,
-          reason: 'turned around ${travelled - 40} px back',
-        );
-      }
-      for (var tick = 0; tick < 3 && controller.newer.isEmpty; tick++) {
+      // Measure the actual reversal from its extremum. A native mouse tick
+      // can move the viewport farther than the input delta.
+      final turnedAt = position.pixels;
+      final limit = (half / 40).ceil() + 1;
+      for (var tick = 0; tick < limit && controller.newer.isEmpty; tick++) {
         await _wheel(tester, dy: 40);
         await tester.pump();
       }
+      expect(
+        position.pixels - turnedAt,
+        greaterThanOrEqualTo(half),
+        reason: 'the first reverse request needs half a viewport of travel',
+      );
       expect(controller.newer, [
         (cursor: gap.forwardCursor!, until: gap.reloadCursor!),
       ]);
