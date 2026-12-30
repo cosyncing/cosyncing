@@ -230,7 +230,7 @@ packages:
     source: hosted
     version: "3.0.7"
   cryptography:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: cryptography
       sha256: "3eda3029d34ec9095a27a198ac9785630fe525c0eb6a49f3d575272f8e792ef0"
@@ -275,7 +275,7 @@ packages:
       path: "../../packages/dart/desktop_drop"
       relative: true
     source: path
-    version: "0.7.1+cosyncing.5"
+    version: "0.7.1+cosyncing.6"
   desktop_webview_window:
     dependency: "direct main"
     description:

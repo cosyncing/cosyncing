@@ -321,7 +321,7 @@ class AttentionFeedDeliveryProcessor {
         clientId: clientId,
       );
       if (!await _isAdmitted()) return 0;
-      return repository.reconcileBulkDismissResult(
+      return await repository.reconcileBulkDismissResult(
         brokerProfileId: brokerScopeKey,
         result: result,
       );

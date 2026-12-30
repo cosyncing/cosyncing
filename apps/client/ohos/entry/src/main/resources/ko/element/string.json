@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "paste_reason", "value": "붙여넣기를 선택할 때 텍스트, 파일 또는 이미지를 읽습니다." },
+    { "name": "microphone_reason", "value": "음성 입력을 시작할 때 말한 내용을 텍스트로 변환합니다." }
+  ]
+}

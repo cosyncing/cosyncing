@@ -1,3 +1,4 @@
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/speech/speech_capabilities.dart';
 import 'package:cosyncing_client/src/platform/speech/speech_output.dart';
 import 'package:cosyncing_client/src/platform/speech/speech_output_state.dart';
@@ -15,8 +16,8 @@ import 'package:flutter/foundation.dart';
 /// running on a Linux host is not disabled (web TTS works through the browser,
 /// not the host OS).
 ///
-/// **Native whitelist:** when [isWeb] is `false`, only Android, iOS, macOS,
-/// and Windows are supported. Linux, Fuchsia, and any other target return
+/// Android, iOS, HarmonyOS, macOS and Windows support native speech output.
+/// Linux, Fuchsia and any other native target return
 /// [UnavailableSpeechOutput] without calling [createSupportedAdapter].
 ///
 /// If [createSupportedAdapter] throws synchronously, the result degrades to
@@ -37,10 +38,9 @@ SpeechOutput createSpeechOutputForPlatform({
     }
   }
 
-  // Native: only Android, iOS, macOS, and Windows are supported by flutter_tts.
+  // The HarmonyOS build supplies its own flutter_tts implementation.
   // Linux, Fuchsia, and other targets degrade honestly.
-  if (platform == TargetPlatform.android ||
-      platform == TargetPlatform.iOS ||
+  if (isHandheld(platform) ||
       platform == TargetPlatform.macOS ||
       platform == TargetPlatform.windows) {
     try {

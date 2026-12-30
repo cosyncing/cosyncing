@@ -493,7 +493,7 @@ void main() {
             directory,
           ),
           saveTargetProvider: _FakeArtifactSaveTargetProvider(),
-          exportTarget: AndroidArtifactExportTarget(),
+          exportTarget: NativeDocumentExportTarget(),
         );
         final cached = SessionArtifactCachedFile(
           cachedFilePath: source.path,

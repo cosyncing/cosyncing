@@ -4,22 +4,27 @@ import 'dart:io';
 import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_lifetime.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_preview_html_policy.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 /// Linux and Windows retain Source and the explicit external-browser handoff.
-bool get canRenderHtmlInPane => switch (debugDefaultTargetPlatformOverride ??
-    (Platform.isAndroid
-        ? TargetPlatform.android
-        : Platform.isIOS
-        ? TargetPlatform.iOS
-        : Platform.isMacOS
-        ? TargetPlatform.macOS
-        : TargetPlatform.linux)) {
-  TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.macOS => true,
-  _ => false,
-};
+bool get canRenderHtmlInPane =>
+    isHarmonyDevice ||
+    switch (debugDefaultTargetPlatformOverride ??
+        (Platform.isAndroid
+            ? TargetPlatform.android
+            : Platform.isIOS
+            ? TargetPlatform.iOS
+            : Platform.isMacOS
+            ? TargetPlatform.macOS
+            : TargetPlatform.linux)) {
+      TargetPlatform.android ||
+      TargetPlatform.iOS ||
+      TargetPlatform.macOS => true,
+      _ => false,
+    };
 
 /// [document] opens as a trusted wrapper with an opaque-origin sandboxed
 /// child. No file URL or authenticated base URL is installed here; the only

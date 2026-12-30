@@ -1,5 +1,6 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/material.dart';
 
 /// Two independent scopes share the same control in Overview and the roster.
@@ -28,12 +29,8 @@ class ServerScopeSelector extends StatelessWidget {
     final tokens = context.tokens;
     final l = AppLocalizations.of(context);
     final scope = compact ? 'usage' : 'roster';
-    final touch = switch (Theme.of(context).platform) {
-      TargetPlatform.android ||
-      TargetPlatform.iOS ||
-      TargetPlatform.fuchsia => true,
-      _ => false,
-    };
+    final platform = Theme.of(context).platform;
+    final touch = isHandheld(platform) || platform == TargetPlatform.fuchsia;
     final label = Theme.of(context).textTheme.labelMedium;
     return Material(
       type: MaterialType.transparency,

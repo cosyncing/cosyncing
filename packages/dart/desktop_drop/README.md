@@ -9,7 +9,7 @@ Repository-owned fork of the pub package `desktop_drop`, used only by
 | --- | --- |
 | Upstream | https://github.com/MixinNetwork/flutter-plugins/tree/main/packages/desktop_drop |
 | Forked from | pub.dev `desktop_drop` 0.7.1 |
-| Fork version | `0.7.1+cosyncing.5` |
+| Fork version | `0.7.1+cosyncing.6` |
 | License | unchanged, see `LICENSE` |
 
 The fork version carries the `+cosyncing.N` build suffix so it is never
@@ -75,7 +75,11 @@ than failing the drop surface. Web is unaffected — the browser hands its whole
 **Windows no longer prints dropped paths.** Upstream wrote every dropped file
 path to stdout from `IDropTarget::Drop`.
 
-**Formatting only.** `lib/src/channel.dart`, `lib/src/drop_target.dart`, and
+**HarmonyOS coordinates.** The app's ArkTS host sends drag positions through
+the existing channel. The codec can encode whole coordinates as integers.
+The Dart receiver accepts either numeric representation for enter and move.
+
+**Formatting only.** `lib/src/drop_target.dart` and
 `lib/src/events.dart` differ from upstream only by `dart format` under this
 repository's line length. Do not treat these as behavioral changes.
 
