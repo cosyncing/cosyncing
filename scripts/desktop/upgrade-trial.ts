@@ -1,0 +1,171 @@
+/** Install a published release as its reader would, update it, and open the app. Clean hosted machines only. */
+import { Database } from 'bun:sqlite';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+if (process.env.GITHUB_ACTIONS !== 'true' && process.env.TRIAL_SESSION !== '1') throw Error('Hosted machines only.');
+const from = process.env.TRIAL_FROM!, to = process.env.TRIAL_TO!;
+const windows = process.platform === 'win32', mac = process.platform === 'darwin';
+const results = resolve(process.env.TRIAL_RESULTS ?? 'output/upgrade-trial');
+mkdirSync(results, { recursive: true });
+const home = join(homedir(), '.cosyncing');
+const place = windows ? join(process.env.LOCALAPPDATA!, 'cosyncing/client') : mac ? join(homedir(), 'Applications/Cosyncing.app') : join(home, 'client');
+const program = windows ? join(place, 'cosyncing.exe') : mac ? join(place, 'Contents/MacOS/Cosyncing') : join(place, 'cosyncing');
+const release = (version: string) => `https://github.com/cosyncing/cosyncing/releases/download/broker-v${version}/`;
+const shell = windows ? join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe') : '/bin/sh';
+
+const steps: { step: string; ok: boolean; seen: unknown }[] = [];
+function note(step: string, ok: boolean, seen: unknown = '') {
+  steps.push({ step, ok, seen });
+  console.log((ok ? 'ok   ' : 'FAIL ') + step + (seen === '' ? '' : '  ' + JSON.stringify(seen)));
+  writeFileSync(join(results, 'summary.json'), JSON.stringify(steps, null, 1));
+}
+// Pairing answers never get here. Addresses with a key would be cut as well.
+const clean = (text: string) => text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/cosyncing:\S+|[A-Za-z0-9_+/=-]{40,}/g, '[cut]');
+async function run(name: string, command: string[], input?: string) {
+  const child = Bun.spawn(command, { stdin: input === undefined ? 'ignore' : new Blob([input]), stdout: 'pipe', stderr: 'pipe', env: process.env });
+  const timer = setTimeout(() => child.kill(), 600_000);
+  const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  clearTimeout(timer);
+  if (name) writeFileSync(join(results, name + '.log'), clean(out + '\n--- errors\n' + err + '\n--- exit ' + code));
+  return { code, out, err };
+}
+const cosy = (name: string, ...args: string[]) => run(name, windows
+  ? [shell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-Command', `& '${join(home, 'bin/cosy.cmd')}' ${args.map(a => `'${a}'`).join(' ')}; exit $LASTEXITCODE`]
+  : [existsSync(join(home, 'shell-bin/cosy')) ? join(home, 'shell-bin/cosy') : join(home, 'bin/cosy'), ...args]);
+async function until<T>(what: string, look: () => T | Promise<T>, seconds = 60) {
+  const end = Date.now() + seconds * 1000;
+  let seen: unknown;
+  for (;;) {
+    try { const value = await look(); if (value) return value; } catch (error) { seen = error; }
+    if (Date.now() > end) throw Error('No ' + what + ' after ' + seconds + ' s. ' + (seen ?? ''));
+    await Bun.sleep(500);
+  }
+}
+const receipt = () => Object.fromEntries(readFileSync(join(home, 'client-receipt'), 'utf8').trim().split(/\r?\n/).map(line => line.split(/=(.*)/s).slice(0, 2)));
+const health = async () => (await (await fetch('http://127.0.0.1:7734/api/health', { signal: AbortSignal.timeout(5000) })).json()) as { version?: string; ok?: boolean };
+async function picture(name: string) {
+  const file = join(results, name + '.png');
+  if (windows) await run('', [shell, '-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing,System.Windows.Forms; $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=[Drawing.Bitmap]::new($s.Width,$s.Height); [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${file}')`]);
+  else await run('', mac ? ['screencapture', '-x', file] : ['import', '-window', 'root', file]);
+}
+async function install(version: string) {
+  const name = windows ? 'install.ps1' : 'install.sh';
+  const text = await (await fetch(release(version) + name)).text();
+  const file = join(windows ? process.env.TEMP! : '/tmp', name);
+  writeFileSync(file, text);
+  return run('install-' + version, windows ? [shell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file] : [shell, file]);
+}
+function open(...args: string[]) {
+  const child = spawn(program, args, { detached: true, stdio: 'ignore', env: process.env, windowsHide: false });
+  child.on('error', error => note('the app starts', false, String(error)));
+  child.unref();
+  return child;
+}
+const running = async () => String((await run('', windows
+  ? [shell, '-NoProfile', '-Command', `Get-Process cosyncing -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '${place}*' } | ForEach-Object Id`]
+  : ['pgrep', '-f', place])).out.split(/\r?\n/).filter(Boolean).length);
+async function stop() {
+  await run('', windows ? [shell, '-NoProfile', '-Command', `Get-Process cosyncing | Where-Object { $_.Path -like '${place}*' } | Stop-Process -Force`]
+    : ['pkill', '-KILL', '-f', mac ? place + '/Contents/' : place]);
+  await until('end of the app', async () => await running() === '0', 20);
+}
+// The file the installer leaves for the app it is about to open.
+async function offer() {
+  const { out } = await cosy('', 'pair', '--json', '--broker-url', 'http://127.0.0.1:7734');
+  const { qr, brokerUrl, expiresAt } = JSON.parse(out);
+  const file = join(home, 'client-pairing.json');
+  writeFileSync(file + '.part', JSON.stringify({ schemaVersion: 1, qr, brokerUrl, expiresAt }), { mode: 0o600 });
+  if (windows) await run('', ['icacls', file + '.part', '/inheritance:r', '/grant:r', process.env.USERNAME + ':F']);
+  renameSync(file + '.part', file);
+  return () => !readdirSync(home).some(name => name.startsWith('client-pairing.json'));
+}
+function previousServers() {
+  const support = join(homedir(), 'Library/Application Support/com.cosyncing.client');
+  for (const folder of [support, join(homedir(), 'Library/Containers/com.cosyncing.client/Data/Documents'), join(homedir(), 'Documents')]) {
+    const file = join(folder, 'cosyncing_client.sqlite');
+    if (!existsSync(file)) continue;
+    const db = new Database(file, { readonly: true });
+    try { return (db.query('SELECT count(*) AS n FROM broker_profile_rows').get() as { n: number }).n; } finally { db.close(); }
+  }
+  return 0;
+}
+// The new app is asked through Chromium's own debugging port. Nothing in the package changes.
+async function page() {
+  const port = 9333;
+  const target = await until('window of the new app', async () => ((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[])
+    .find(t => t.type === 'page'), 60);
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise(ready => { socket.onopen = ready; });
+  let count = 0;
+  const waiting = new Map<number, (value: any) => void>();
+  socket.onmessage = event => { const message = JSON.parse(String(event.data)); waiting.get(message.id)?.(message.result); };
+  const send = (method: string, params = {}) => new Promise<any>(done => { waiting.set(++count, done); socket.send(JSON.stringify({ id: count, method, params })); });
+  return {
+    text: async () => (await send('Runtime.evaluate', { expression: 'document.body.innerText', returnByValue: true })).result.value as string,
+    run: async (expression: string) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value,
+    async shot(name: string) { writeFileSync(join(results, name + '.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64')); },
+    close: () => socket.close(),
+  };
+}
+
+try {
+  const manifest = release(to) + 'release-manifest.json';
+  const electron = Number(to.split('.')[1]) >= 17;
+
+  let made = await install(from);
+  note('install ' + from, made.code === 0 && receipt().version === from, { exit: made.code, app: receipt().version });
+  const setup = await cosy('setup', 'setup', '--yes', '--accept-managed-runtime-ownership');
+  note('server runs', (await until('server', health, 90)).ok === true, { exit: setup.code, version: (await health()).version });
+
+  const taken = await offer();
+  open();
+  await until('pairing of the previous app', taken, 60).catch(error => note('previous app took the offer', false, String(error)));
+  await until('server in the previous app', () => previousServers() > 0, 30).catch(() => 0);
+  note('previous app has a server', previousServers() > 0, previousServers());
+  await picture('1-previous-app');
+
+  const refused = await cosy('update-while-open', 'update', '--manifest', manifest);
+  note('update leaves an open app alone', receipt().version === from && /running/i.test(refused.out + refused.err), { exit: refused.code, app: receipt().version, server: (await health().catch(() => ({ version: 'down' }))).version });
+  await stop();
+
+  const updated = await cosy('update', 'update', '--manifest', manifest);
+  await until('server', health, 90);
+  note('update to ' + to, updated.code === 0 && receipt().version === to && (await health()).version === to, { exit: updated.code, app: receipt().version, server: (await health()).version });
+  if (!electron) { open(); await Bun.sleep(8000); note('app runs after the update', await running() !== '0', await running()); await picture('2-updated-app'); await stop(); }
+  else {
+    open('--remote-debugging-port=9333');
+    let view = await page();
+    await until('first screen', async () => (await view.text()).length > 40, 60);
+    await Bun.sleep(8000);
+    await view.shot('2-new-app');
+    const text = await view.text();
+    const imported = await view.run(`(async()=>(await window.workspace.list()).map(a=>[a.name,a.origin,!!a.needsSignIn]))()`) as unknown[];
+    writeFileSync(join(results, 'new-app.txt'), clean(text));
+    // On a Mac the reader chooses to bring servers over, because the system asks for each sign-in.
+    note('new app opens with the server of the previous one', mac ? /previous app/i.test(text) : imported.length === 1, { imported, text: clean(text).slice(0, 160) });
+    const about = await view.run(`(async()=>[window.workspace.release.version, await window.workspace.release.check().catch(String)])()`);
+    note('new app knows its version', (about as unknown[])?.[0] === to, about);
+    view.close();
+    const again = await cosy('update-again', 'update', '--manifest', manifest);
+    note('nothing to update with the new app open', receipt().version === to, { exit: again.code, running: await running() });
+    await stop();
+    open('--remote-debugging-port=9333');
+    view = await page();
+    await until('session list', async () => /New session/.test(await view.text()), 60).catch(() => 0);
+    await view.shot('3-reopened');
+    note('new app opens again', /New session|previous app/i.test(await view.text()));
+    view.close();
+    await stop();
+  }
+} catch (error) {
+  note('trial', false, clean(String(error)));
+  await picture('9-failed').catch(() => {});
+}
+for (const name of ['broker.log']) {
+  const file = join(home, 'logs', name);
+  if (existsSync(file) && statSync(file).size < 5e6) writeFileSync(join(results, name), clean(readFileSync(file, 'utf8')).slice(-60_000));
+}
+process.exit(steps.every(s => s.ok) ? 0 : 1);
