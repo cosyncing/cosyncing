@@ -81,9 +81,10 @@ export class ClaudeHistoryStore {
     // 6: `peerNames` gained sessions, and a sent message's row its recipient and display class.
     // 7: enqueues are overlays, and absorbed deliveries retain the original run.
     // 8: a prompt Claude queued for itself settles on its meta row; older indexes hold it waiting.
-    if (this.get('schema') !== 8) {
+    // 9: messages sent through the mod into a running turn are rows; older indexes left them out.
+    if (this.get('schema') !== 9) {
       this.db.exec('DELETE FROM meta; DROP TABLE state; CREATE TABLE state (space TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(space,key)); DELETE FROM messages; DELETE FROM dependencies;');
-      this.set('schema', 8);
+      this.set('schema', 9);
     }
   }
 

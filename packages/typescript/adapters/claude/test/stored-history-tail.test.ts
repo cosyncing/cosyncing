@@ -131,6 +131,28 @@ test('stored terminal queue is transient and delivery follows the intervening wo
     assert(!resumed.rows.some((m) => m.type === 'user-message' && m.text.startsWith('Earlier notes')));
     assert(resumed.rows.some((m) => m.type === 'run-summary' && m.turnId === 'auto' && m.status === 'running'));
     assert.equal(resumed.stable, resumed.rows.length);
+    // What the app sent through the mod into a running turn is a `plugin_note` (2.1.330 to 2.1.358).
+    const note = (rowUuid: string, attachment: object) => append({ type: 'attachment', isSidechain: false, uuid: `line-${rowUuid}`,
+      timestamp: '2026-10-10T11:05:00Z', attachment: { type: 'plugin_note', plugin: 'cosyncing-claude', rowUuid, ...attachment } });
+    note('taken', { content: ['use the staging host'], sentAs: 'system' });
+    note('kept', { content: [], heldContent: ['and tag it'] });
+    const steered = await read();
+    const steer = steered.rows.find((m) => m.type === 'event' && m.name === 'steering.message');
+    assert(steer?.type === 'event');
+    assert.deepEqual(steer.payload, { text: 'use the staging host', source: 'cosyncing-claude', key: 'taken' });
+    const kept = steered.rows.at(-1);
+    assert(kept?.type === 'user-message' && kept.queued && kept.text === 'and tag it');
+    assert.equal(steered.stable, steered.rows.length - 1);
+    // The held one survives a reopen, and is delivered into the turn that is open by then.
+    await connection.close();
+    connection = open();
+    append({ type: 'user', uuid: 'after', timestamp: '2026-10-10T12:00:00Z', message: { content: 'ship it' } });
+    note('kept', { content: ['and tag it'], sentAs: 'beside' });
+    const tagged = await read();
+    assert.deepEqual(tagged.rows.filter((m) => m.type === 'user-message' && m.key === kept.key)
+      .map((m) => m.type === 'user-message' && [Boolean(m.queued), m.steeringId, m.turnId]), [[false, 'kept', 'after']]);
+    assert.equal(tagged.rows.at(-1)?.type, 'user-message');
+    assert.equal(tagged.stable, tagged.rows.length);
   } finally {
     await connection.close();
     if (previousHome === undefined) delete process.env.COSYNCING_HOME;
