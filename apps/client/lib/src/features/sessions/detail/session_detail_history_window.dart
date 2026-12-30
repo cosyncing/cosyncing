@@ -2538,11 +2538,18 @@ _fitTranscriptBudget(
 
   // The first live row after a page lands must not open a gap in that
   // page again. Use the same on-screen allowance during live updates, but
-  // always make room for the live tail when it reaches its own limit.
+  // always make room for the live tail when it reaches its own limit. A
+  // reader at the end protects no row, yet with steps folded the earlier pages
+  // they loaded can still be on screen there.
   var screening =
       keepReaderRows &&
       inView.isNotEmpty &&
-      (pinned != null || (protectedKey != null && !tailOver(input)));
+      (pinned != null ||
+          (!tailOver(input) &&
+              (protectedKey != null ||
+                  input.any(
+                    (page) => !page.isTail && page.messages.any(visibleRow),
+                  ))));
   bool onScreen(TranscriptHistoryPage page) =>
       screening && page.messages.any(visibleRow);
 

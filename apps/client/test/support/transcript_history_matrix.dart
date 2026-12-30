@@ -900,14 +900,7 @@ final class MatrixClient {
         continue;
       }
       if (gapAbove != null && !notice) {
-        final forward = gapAbove.forwardCursor;
-        if (window.reloadsOnlyForward(gapAbove.reloadCursor!) &&
-            forward != null &&
-            _controller.canLoadNewerHistory) {
-          await _loadNewer(forward, gapAbove.reloadCursor!);
-        } else {
-          await _loadOlder(gapAbove.reloadCursor!);
-        }
+        await _loadOlder(gapAbove.reloadCursor!);
         remaining -= 1;
         continue;
       }

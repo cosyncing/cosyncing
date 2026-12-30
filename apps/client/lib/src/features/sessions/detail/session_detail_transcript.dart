@@ -1049,6 +1049,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   bool _historyPageWasLoading = false;
   String? _automaticHistoryCursorInFlight;
 
+  /// The way the reader moved while the attach had yet to bring its first
+  /// history, so the page they asked for then is asked for once it has.
+  TranscriptPrefetchDirection? _movedWhileAttaching;
+
   /// Which way the page in flight extends the transcript from the reader:
   /// earlier rows above them, or newer rows below. It names the loading row.
   bool _historyLoadUpward = true;
@@ -1155,6 +1159,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   SessionViewportRecord? _semanticRestoreRecord;
   GlobalKey<State<StatefulWidget>>? _semanticRestoreItemKey;
   bool _semanticViewportRestorePending = false;
+
+  /// Whether the pending restore was armed by a transcript replacement under a
+  /// mounted view, whose rows may still be where they were.
+  bool _semanticRestoreAfterReset = false;
   bool _semanticViewportRestoreScheduled = false;
   int _semanticViewportRestoreAttempts = 0;
   int _semanticViewportStableChecks = 0;
@@ -1600,6 +1608,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _cancelPromptNavigation(restoreFollow: true);
     }
     if (oldWidget.state.source != widget.state.source) {
+      _movedWhileAttaching = null;
       _viewportKey = null;
       _viewportMembershipGeneration = null;
       _semanticRestoreRecord = null;
@@ -1615,11 +1624,13 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             widget.state.transcriptResetGeneration &&
         !_semanticViewportRestorePending &&
         !_followTail) {
-      // Capture against the still-mounted old row geometry, then hide the
-      // replacement transcript until that semantic row is exact again.
+      // Capture against the still-mounted old row geometry. The build holds
+      // the reader's row in place when the replacement kept it, and otherwise
+      // hides the transcript until that semantic row is exact again.
       final capture = _semanticViewportCapture();
       _scheduleCapturedViewportCommit(capture);
       _armSemanticViewportRestore(capture: capture);
+      _semanticRestoreAfterReset = _semanticViewportRestorePending;
     }
     if (!oldWidget.isConnected && widget.isConnected) _connectionEpoch += 1;
     if (oldWidget.isConnected != widget.isConnected ||
@@ -1630,11 +1641,18 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     // A new session, source, connection or transcript replacement starts a
     // new generation: whatever was asked for before it answers nothing now.
     _startPrefetchGeneration();
+    if (_bootstrapAwaitsHistory(oldWidget.state.bootstrapState) &&
+        !_bootstrapAwaitsHistory(widget.state.bootstrapState)) {
+      _resumeMovementAfterAttach();
+    }
     if (oldWidget.state.historyPageLoading &&
         !widget.state.historyPageLoading) {
       _automaticHistoryCursorInFlight = null;
       _completePrefetchRequest();
     }
+    // A request that waits for a background read has not been sent, so
+    // neither of the two readings below says it finished.
+    if (widget.controller.historyPageRequestWaiting) return;
     if (oldWidget.state.olderHistoryCursor != widget.state.olderHistoryCursor) {
       final hadRequest = _automaticHistoryCursorInFlight != null;
       _automaticHistoryCursorInFlight = null;
@@ -1966,6 +1984,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       return;
     }
     final state = widget.state;
+    if (_bootstrapAwaitsHistory(state.bootstrapState)) {
+      _movedWhileAttaching = direction;
+      return;
+    }
     if (!widget.isConnected ||
         state.historyPageLoading ||
         _automaticHistoryCursorInFlight != null) {
@@ -1994,6 +2016,22 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     );
     if (decision == TranscriptPrefetchDecision.request) target.request();
     _armPrefetchRetry();
+  }
+
+  /// Asks for what the reader scrolled toward while only saved messages were
+  /// shown, if they are still there. The broker answers no page until the
+  /// attach has brought its first history, so nothing was asked for then.
+  void _resumeMovementAfterAttach() {
+    final direction = _movedWhileAttaching;
+    _movedWhileAttaching = null;
+    if (direction == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _semanticViewportRestorePending) return;
+      _recordRealScrollMovement(
+        upward: direction == TranscriptPrefetchDirection.older,
+        confirmed: false,
+      );
+    });
   }
 
   /// Whether the window refused the page behind [key] for want of room while
@@ -2071,7 +2109,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
 
   /// The boundary nearest the reader in [direction] that can load: the start
   /// of what is loaded, or a released range, with its distance beyond the
-  /// viewport edge (zero on screen) and how to ask for it.
+  /// viewport edge (zero on screen) and how to ask for it. A range on screen
+  /// that the reader is moving away from is not one (see [_belowReader]).
   ({String key, double distance, VoidCallback request})? _nearestPrefetchTarget(
     TranscriptPrefetchDirection direction,
     ScrollPosition position,
@@ -2141,7 +2180,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       final key = 'gap:${gap.id}';
       void request() => _requestGapFill(gap, upward: upward, prefetchKey: key);
       if (onScreen) {
-        consider(key, 0, request);
+        if (_belowReader(top, viewport) != upward) consider(key, 0, request);
       } else if (upward && bottom < 0) {
         consider(key, -bottom, request);
       } else if (!upward && top > viewport) {
@@ -2236,13 +2275,12 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
 
   /// Loads into [gap].
   ///
-  /// Moving down, the gap fills from its older edge with a newer page where
-  /// the broker pages forward (contract revision 28), so the rows arrive where
-  /// the reader is heading. Moving up, it fills from its newer edge — unless
-  /// it is an open range (see
-  /// [TranscriptHistoryNavigation.reloadsOnlyForward]), which only a newer
-  /// page can fill without running past where it began. Without forward
-  /// paging, both directions page back from the newer edge.
+  /// The rows always arrive next to the reader. Moving down, the gap fills
+  /// from its older edge with a newer page where the broker pages forward
+  /// (contract revision 28). Moving up, it fills from its newer edge, whether
+  /// or not the range's row count is known: a page that runs past where such a
+  /// range began joins the rows before it. Without forward paging, both
+  /// directions page back from the newer edge.
   void _requestGapFill(
     TranscriptHistoryGapSegment gap, {
     required bool upward,
@@ -2250,12 +2288,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }) {
     final reload = gap.reloadCursor!;
     final forward = gap.forwardCursor;
-    final forwardWanted =
-        !upward ||
-        widget.state.activeTranscriptWindow.reloadsOnlyForward(reload);
-    if (forward != null &&
-        forwardWanted &&
-        widget.controller.canLoadNewerHistory) {
+    if (!upward && forward != null && widget.controller.canLoadNewerHistory) {
       _requestNewerHistoryCursor(
         forward,
         until: reload,
@@ -2282,6 +2315,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     required String prefetchKey,
   }) {
     if (!widget.isConnected ||
+        _bootstrapAwaitsHistory(widget.state.bootstrapState) ||
         widget.state.historyPageLoading ||
         cursor.isEmpty ||
         _automaticHistoryCursorInFlight == cursor) {
@@ -2436,6 +2470,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }) {
     final state = widget.state;
     if (!widget.isConnected ||
+        _bootstrapAwaitsHistory(state.bootstrapState) ||
         (leadingEdge && state.historyStartReached) ||
         state.historyPageLoading ||
         cursor.isEmpty ||
@@ -2464,8 +2499,12 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     );
   }
 
-  /// Whether [gap]'s row sits in the lower half of the viewport or below it,
-  /// so the rows it holds are newer than what the reader is reading.
+  /// Whether a range whose row starts at [top] in a viewport [viewport] tall
+  /// sits in its lower half or below it, so the rows it holds are newer than
+  /// what the reader is reading.
+  static bool _belowReader(double top, double viewport) => top > viewport / 2;
+
+  /// Whether [gap]'s row is below the reader (see [_belowReader]).
   bool _gapBelowReader(TranscriptHistoryGapSegment gap) {
     final position = _positionOrNull();
     final key = _itemKeysByIdentity[gap.id];
@@ -2474,7 +2513,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     }
     final row = _rowGeometry(key);
     if (row == null) return false;
-    return row.top - position.pixels > position.viewportDimension / 2;
+    return _belowReader(
+      row.top - position.pixels,
+      position.viewportDimension,
+    );
   }
 
   /// The bottom of the last row, when the viewport has laid it out.
@@ -2574,12 +2616,14 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     if (position == null || !position.hasContentDimensions) return;
     // Collect membership in the same layout walk as the anchor. A live
     // event can arrive between requests, including just after a gap fills.
-    final reading =
+    // A reader at the end sees rows too: with steps folded, earlier pages they
+    // loaded can still fit on screen there.
+    final visibleKeys =
         _viewportKey != null &&
-        _viewportMembershipGeneration != null &&
-        !_followTail &&
-        !_semanticViewportRestorePending;
-    final visibleKeys = reading ? <String>{} : null;
+            _viewportMembershipGeneration != null &&
+            !_semanticViewportRestorePending
+        ? <String>{}
+        : null;
     final reader = _readerRow(position, visibleKeys: visibleKeys);
     widget.controller.liveHistoryViewportRowKeys = visibleKeys ?? const {};
     if (reader == null) return;
@@ -2592,7 +2636,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     _anchorStart = position.pixels <= position.minScrollExtent + 0.5
         ? position.pixels
         : null;
-    if (visibleKeys != null) {
+    if (visibleKeys != null && !_followTail) {
       final stableKey = _messageStableKeyByItemKey[reader.key];
       if (stableKey != null) {
         widget.controller.protectHistoryViewportAnchor(stableKey);
@@ -3408,6 +3452,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }
 
   void _prepareSemanticViewportRestore() {
+    final afterReset = _semanticRestoreAfterReset;
+    _semanticRestoreAfterReset = false;
     if (!_semanticViewportRestorePending) return;
     final record = _semanticRestoreRecord;
     final stableKey = record?.anchorMessageKey;
@@ -3418,6 +3464,14 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     final target =
         _itemKeyByStableMessageKey[stableKey] ?? _closedStepsHolding(stableKey);
     if (target != null) {
+      if (afterReset && _rowGeometry(target) != null) {
+        // The replacement kept the row where the reader sees it. The list is
+        // already centered to hold it, so there is nothing to hide, and
+        // whatever gesture is moving the transcript carries on.
+        _semanticViewportRestorePending = false;
+        _semanticRestoreRecord = null;
+        return;
+      }
       _semanticRestoreItemKey = target;
       _scheduleSemanticViewportRestore();
       return;
@@ -3700,11 +3754,28 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             _schedulePrefetchEvaluation();
           }
           _historyPageWasLoading = historyLoading;
-          // Which way the page in flight extends the list, and which range it
-          // fills. A request this surface did not make (a retry the controller
-          // issued itself) is not tied to any one range.
+          // Which way the page in flight extends the list, and the one place
+          // it loads into: the range its position is an edge of, or else the
+          // start of what is loaded. The controller knows the position even
+          // for a page it asked for again itself; a search shows its own
+          // progress and has none here.
           final loadingUpward = _historyLoadUpward;
-          final cursorInFlight = _automaticHistoryCursorInFlight;
+          final cursorInFlight = !historyLoading
+              ? null
+              : widget.controller.promptNavigationActive
+              ? widget.controller.historyPageCursorInFlight
+              : widget.controller.historyPageCursorInFlight ??
+                    _automaticHistoryCursorInFlight;
+          bool loadsInto(TranscriptHistoryGapSegment gap) =>
+              cursorInFlight != null &&
+              (cursorInFlight == gap.reloadCursor ||
+                  cursorInFlight == gap.forwardCursor);
+          final loadingEarlier =
+              cursorInFlight != null &&
+              cursorInFlight == widget.state.olderHistoryCursor &&
+              !chatItems.any(
+                (item) => item is _ChatHistoryGapItem && loadsInto(item.gap),
+              );
 
           Widget wrapContextRegion(AgentMessage message, Widget child) {
             return _MessageContextRegion(
@@ -3825,12 +3896,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
               _ChatHistoryGapItem(:final gap) => _HistoryDecodedGapRow(
                 gap: gap,
                 connected: widget.isConnected,
-                loading:
-                    widget.state.historyPageLoading &&
-                    !widget.state.historyGapRefused(gap) &&
-                    (cursorInFlight == null ||
-                        cursorInFlight == gap.reloadCursor ||
-                        cursorInFlight == gap.forwardCursor),
+                loading: loadsInto(gap) && !widget.state.historyGapRefused(gap),
                 loadingNewer: !loadingUpward,
                 errorCode: widget.state.historyPageErrorCode,
                 failed:
@@ -4040,9 +4106,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
                     hasEarlier: widget.state.hasEarlierHistory,
                     startReached: widget.state.historyStartReached,
                     connected: widget.isConnected,
-                    // The top of the list shows only a page that extends it
-                    // upward; a range filling below the reader says so there.
-                    loading: historyLoading && loadingUpward,
+                    // Only a page that extends the start; a range that is
+                    // filling says so where it is.
+                    loading: loadingEarlier,
                     pagingError:
                         widget.state.historyPageError ??
                         (widget.state.olderHistoryRefusal == null
@@ -4339,6 +4405,11 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
                     bootstrap: widget.state.bootstrapState,
                     retrying: widget.bootstrapRetrying,
                     onRetry: widget.onRetryBootstrap,
+                    // Above saved messages the page already shows that it is
+                    // waiting for the server.
+                    showProgress: !_bootstrapShowsInlineStatus(
+                      widget.state.bootstrapState,
+                    ),
                   ),
                 ),
             ],

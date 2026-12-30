@@ -242,15 +242,6 @@ extension TranscriptHistoryNavigation on TranscriptHistoryWindow {
     return null;
   }
 
-  /// Whether the gap reloading from [reloadCursor] is an open range: one
-  /// whose row count is unknown (the gap a capped reconnect left). A backward
-  /// page cannot know where such a range began, so it fills from its older
-  /// edge with newer pages, which stop exactly where it ends.
-  bool reloadsOnlyForward(String reloadCursor) {
-    final range = releasedRanges[reloadCursor];
-    return range != null && range.pageableRows == null;
-  }
-
   /// Rows the open tail received live past its broker boundary — the rows a
   /// boundary refresh can name — and their decoded estimate. Rows the
   /// transcript never renders are not counted: no refresh has to place them.

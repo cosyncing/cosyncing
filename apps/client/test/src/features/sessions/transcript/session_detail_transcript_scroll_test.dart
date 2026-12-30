@@ -385,22 +385,29 @@ void main() {
           await tester.pump(const Duration(milliseconds: 16));
         }
         expect(connection.historyPageRequestCount, 4);
-        connection.emitEvent(
-          HistoryPageWireEvent(
-            messages: _agentMessages(2, startSeq: 193),
-            cursor: 'page-before-1',
-            hasMore: true,
-            endOfHistory: false,
-            clientMessageId: connection.lastHistoryPageClientMessageId,
-          ),
-        );
+        // Pages this short keep following without the reader moving until a
+        // screen of rows is above them, up to a limit.
+        var answered = 3;
+        while (answered < connection.historyPageRequestCount && answered < 30) {
+          connection.emitEvent(
+            HistoryPageWireEvent(
+              messages: _agentMessages(2, startSeq: 199 - 2 * answered),
+              cursor: 'page-before-${answered - 2}',
+              hasMore: true,
+              endOfHistory: false,
+              clientMessageId: connection.lastHistoryPageClientMessageId,
+            ),
+          );
+          answered += 1;
+          for (var frame = 0; frame < 10; frame++) {
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+        }
         await tester.pumpAndSettle();
         expect(
           connection.historyPageRequestCount,
-          4,
-          reason:
-              'without the reader moving, at most two pages follow the last '
-              'one their movement asked for',
+          inInclusiveRange(4, 2 + debugTranscriptPrefetch!.policy.shortPages),
+          reason: 'a still reader is not paged on and on',
         );
       },
     );
@@ -484,6 +491,18 @@ void main() {
         expect(find.byKey(Key('${gap.id}-reload')), findsNothing);
         expect(controller.requestedCursors, isEmpty);
 
+        // Above the reader, where moving up leads into it.
+        position.jumpTo(
+          position.pixels +
+              tester.getTopLeft(gapFinder).dy -
+              tester
+                  .getTopLeft(
+                    find.byKey(const Key('session-detail-chat-scroll')),
+                  )
+                  .dy -
+              position.viewportDimension * 0.3,
+        );
+        await tester.pump();
         await tester.sendEventToBinding(
           PointerScrollEvent(
             position: tester.getCenter(
