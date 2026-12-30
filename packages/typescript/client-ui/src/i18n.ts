@@ -223,6 +223,8 @@ const extra: Record<string, [string, string, string, string]> = {
   "Notify": ["通知", "通知", "알림", "Avisar"],
   "Send": ["发送", "送信", "보내기", "Enviar"],
   "Switch to this server": ["切换到此服务器", "このサーバーに切り替え", "이 서버로 전환", "Cambiar a este servidor"],
+  "{count} agents": ["{count} 个智能体", "エージェント {count} 件", "에이전트 {count}개", "{count} agentes"],
+  "{count} commands": ["{count} 条命令", "コマンド {count} 件", "명령 {count}개", "{count} comandos"],
   "{count} running": ["{count} 个运行中", "{count} 件実行中", "{count}개 실행 중", "{count} en curso"],
   "Only the owner of the server can manage its devices.": ["只有服务器所有者可以管理其设备。", "デバイスを管理できるのはサーバーの所有者だけです。", "서버 소유자만 기기를 관리할 수 있습니다.", "Solo el propietario del servidor puede administrar sus dispositivos."],
   "Conversations saved on this device": ["保存在此设备上的对话", "このデバイスに保存された会話", "이 기기에 저장된 대화", "Conversaciones guardadas en este dispositivo"],

@@ -71,7 +71,7 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   to return to the latest message. Conversations now use the full pane by
   default. Choose a narrower width in **Settings › Display**.
 - The Electron and browser previews keep background agents, commands,
-  workflows, goals, plans and task lists pinned above the conversation.
+  workflows, goals, plans and task lists on one line above the message box.
   The strip counts what is running, paused or failed. Open it to follow a
   command's output, stop or pause work, and clear what has finished. These no
   longer appear as ordinary messages.

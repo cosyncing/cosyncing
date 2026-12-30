@@ -90,11 +90,10 @@ kbd {font:inherit;color:var(--muted)}
 .keys.wide kbd {justify-content:center;min-width:26px;height:25px;padding:0 7px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--bg);color:var(--ink);font-size:.82rem;line-height:1}
 
 /* State marks */
-i.needs-input,i.unread,i.ok,.phase i {display:inline-block;width:7px;height:7px;border-radius:50%;flex:none;background:var(--faint)}
-i.unread,.phase.running i {background:var(--working)}
-i.needs-input,.phase.needs-input i,.phase.paused i {background:var(--amber)}
-i.ok,.phase.done i {background:var(--good)}
-.phase.failed i {background:var(--error)}
+i.needs-input,i.unread,i.ok {display:inline-block;width:7px;height:7px;border-radius:50%;flex:none;background:var(--faint)}
+i.unread {background:var(--working)}
+i.needs-input {background:var(--amber)}
+i.ok {background:var(--good)}
 .status-mark {flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;font:700 11px/1 Lato}
 /* Three dots, as in the mobile app, but still: work goes on without asking for
    attention. */
@@ -156,7 +155,7 @@ nav>.search {position:relative}
 .applied-filters svg {width:12px;height:12px;color:var(--muted)}
 .section-label {display:flex;align-items:center;justify-content:space-between;padding:10px 0 2px 8px}
 .section-label .range {font-size:.86rem;color:var(--muted);padding:3px 8px}
-.roster,.page,.strip,.panel-content,.choices,.live-cards {overflow:auto}
+.roster,.page,.strip,.panel-content,.choices {overflow:auto}
 .roster {min-height:0;overflow-x:hidden;margin-right:-8px;padding-right:8px}
 .roster>.hint {padding:10px 8px}
 .roster {overflow-anchor:none}
@@ -236,7 +235,6 @@ nav>.search {position:relative}
 @container pane (max-height:380px) {
   .chat footer {max-height:40%;padding-block:3px}
   .chat .composer {padding-block:3px}
-  .chat .live-band {max-height:22%}
   .chat .toolbar {min-height:40px;padding-block:0}
   /* A short pane is for reading. One row to type in, none if nothing can be sent. */
   .chat .composer {display:flex;flex-wrap:wrap;align-items:end}
@@ -308,7 +306,8 @@ nav>.search {position:relative}
 .banner,.observe-bar {display:flex;align-items:center;gap:6px;flex:none;padding:5px 12px 5px 18px;font-size:.92rem;background:var(--hover);overflow-wrap:anywhere}
 /* Above the message box of the pane in use, or at the bottom of a page. */
 .pane.focus .composer {anchor-name:--composer}
-.toasts {position:absolute;z-index:9;bottom:16px;bottom:calc(anchor(--composer top, 4px) + 12px);left:50%;left:anchor(--composer center, 50%);translate:-50%;display:grid;justify-items:center;gap:8px;max-width:min(520px,calc(100% - 24px))}
+.pane.focus .live-band:has(.live-line>button) {anchor-name:--live}
+.toasts {position:absolute;z-index:9;bottom:16px;bottom:calc(anchor(--live top, anchor(--composer top, 4px)) + 12px);left:50%;left:anchor(--composer center, 50%);translate:-50%;display:grid;justify-items:center;gap:8px;max-width:min(520px,calc(100% - 24px))}
 .toast {display:flex;align-items:center;gap:10px;min-height:40px;padding:5px 6px 5px 14px;border:1px solid var(--border);border-radius:10px;
   background:var(--surface);color:var(--ink);font-size:.92rem;line-height:1.4;box-shadow:0 6px 24px light-dark(#0000001f,#000a)}
 .toast>span {display:grid;min-width:0;overflow-wrap:anywhere}
@@ -325,49 +324,72 @@ nav>.search {position:relative}
 .draft-conflict small {color:var(--muted)}
 .draft-conflict button {flex:none;padding:5px 11px;font-size:.87rem;background:var(--surface)}
 
-/* Pinned live work */
-.live-band {flex:none;display:flex;flex-direction:column;max-height:min(45%,420px);overflow:auto;background:var(--nav);margin:0 12px;border-radius:8px}
-.live-strip,.live-row {display:flex;align-items:center;flex:none}
-.live-strip>button:first-child,.live-row>:first-child {flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:8px 10px;white-space:nowrap}
-.live-strip>button:first-child {min-height:38px;border-radius:8px}
-.live-strip strong {font-weight:600}
-.live-band svg {width:16px;height:16px;color:var(--muted)}
-.live-band .dismiss {padding:6px;margin-right:6px;color:var(--faint)}
-.live-row>span:empty {width:0}
-.turn-notice {font-size:.93rem;user-select:text}
-.turn-notice>[role=status]:empty {padding:0}
-.turn-notice [role=timer] {flex:none;padding-right:10px;font-variant-numeric:tabular-nums}
-.phase {display:inline-flex;align-items:center;gap:6px;font-size:.88rem;color:var(--muted);flex:none;font-variant-numeric:tabular-nums}
+/* Work in the background: one line on top of the message box. Its panels open
+   upward over the conversation, which stays where it is. */
+/* 12px is the scroll bar's room, which the message box keeps free as well. */
+.live-band {flex:none;padding:0 calc(var(--gutter) + 12px) 0 var(--gutter);font-size:.88rem}
+.live-line {display:flex;align-items:center;gap:2px;min-width:0;margin:0 -8px;color:var(--muted)}
+.live-line:has(>button,.turn-notice>:not(:empty)) {padding-top:4px}
+.live-line>button {flex:0 1 auto;min-width:44px;height:28px;padding:0 8px;gap:7px;font-size:inherit;border-radius:7px;color:inherit}
+.live-line>button[aria-expanded=true] {background:var(--active);color:var(--ink)}
+.live-line>button:not(:has(.truncate)) {flex:none}
+@container (width < 520px) {.live-line .truncate {display:none}}
+.live-line>button>span:not(.truncate) {display:inline-flex;align-items:center;gap:6px;flex:none}
+.live-line>button>span+span:not(.truncate) {margin-left:5px}
+.live-line small {flex:none;font-size:.94em;color:var(--faint);font-variant-numeric:tabular-nums}
+.live-line svg,.live-row svg {flex:none;width:15px;height:15px}
+.live-line>button>svg {color:var(--working)}
+.live-line .failed {color:var(--error)}
+.turn-notice {display:flex;align-items:center;min-width:0;user-select:text}
+.turn-notice:not(:has(>:not(:empty))) {position:absolute}
+.turn-notice>[role=status]:not(:empty) {display:flex;align-items:center;gap:7px;min-width:0;height:28px;padding:0 8px}
+.phase {display:inline-flex;align-items:center;gap:6px;font-size:.94em;color:var(--muted);flex:none;font-variant-numeric:tabular-nums}
+.phase.failed {color:var(--error)}
+.phase:is(.needs-input,.paused) {color:var(--amber)}
+.live-panel {position:absolute;z-index:5;bottom:calc(100% + 6px);width:min(600px,100%);max-height:min(440px,58cqb);overflow:auto;padding:5px;
+  border:1px solid var(--line);border-radius:11px;background:var(--surface);box-shadow:var(--shadow)}
+.live-panel .phase:is(.running,.done) {display:none}
+.live-ask {max-height:45cqb;overflow:auto;margin-top:6px;padding:5px;border:1px solid var(--border);border-radius:11px;background:var(--surface)}
+.live-row {display:flex;align-items:center}
+.live-row>:first-child {flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:34px;padding:5px 9px;font-size:inherit;white-space:nowrap;border-radius:7px}
+.live-row svg {color:var(--muted)}
+.live-row>button:not(:first-child) {flex:none;padding:6px;color:var(--faint)}
+.live-row>button:not(:first-child):hover {color:var(--ink)}
+.live-row>button:not(:first-child) svg {width:14px;height:14px;color:inherit}
+.live-panel .dismiss:not(:focus-visible) {opacity:0}
+.live-panel .live-row:hover .dismiss {opacity:1}
+@media (hover:none) {.live-panel .dismiss {opacity:1}}
+.live-name {flex:1;min-width:0;display:flex;align-items:baseline;gap:9px;font-weight:500}
+.live-name small {flex:0 100 auto;font-weight:400}
+.live-time {flex:none;font-variant-numeric:tabular-nums}
+.live-time:empty {display:none}
 .turn {transition:transform .15s}
 [aria-expanded=true]>.turn {transform:rotate(180deg)}
-.live-cards {padding-bottom:6px}
-.live-name {flex:1;min-width:0;display:grid}
-.live-name small {font-size:.86rem;font-variant-numeric:tabular-nums}
-.live-body {padding:0 14px 10px 36px;display:grid;gap:6px;font-size:.92rem}
-.live-body pre {margin:0;max-height:220px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:8px 10px}
-.live-body pre.command {color:var(--muted)}
+.live-body {padding:1px 12px 9px 34px;display:grid;gap:6px}
+.live-body pre {margin:0;max-height:240px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-radius:7px;padding:8px 10px}
+.live-body pre.command {background:none;padding:0;color:var(--muted)}
 .live-body textarea,.live-body input {width:100%;border:1px solid var(--border);border-radius:6px;padding:7px 9px;background:var(--surface)}
 .live-body .bar {flex-wrap:nowrap}
-.live-step {display:flex;align-items:baseline;gap:9px}
-.live-step svg {align-self:center;width:14px;height:14px}
+.live-step {display:flex;align-items:baseline;gap:9px;line-height:1.6}
+.live-step svg {flex:none;align-self:center;width:14px;height:14px;color:var(--faint)}
 .live-step span {flex:1;min-width:0;overflow-wrap:anywhere}
-.live-step small {font-size:.86rem}
 .live-step span small {display:block}
-.live-step.done span,.live-step.cancelled span {color:var(--muted)}
+.live-step:is(.done,.cancelled) span {color:var(--muted)}
 .live-step.cancelled span {text-decoration:line-through}
-.live-band svg.working {color:var(--working)}
+.live-step svg.working {color:var(--working)}
+.live-step svg.unsuccessful {color:var(--error)}
 .live-actions {display:flex;gap:4px;margin-left:-8px}
 .live-actions .primary {margin-left:8px}
 .live-actions .primary svg {color:inherit}
-.live-ended {display:flex;justify-content:space-between;padding:2px 8px 0}
-.live-ended button {color:var(--muted);font-size:.88rem}
+.live-ended {display:flex;justify-content:flex-end;padding-top:3px}
+.live-ended button {color:var(--muted);font-size:inherit}
 
 /* Conversation */
 .transcript-wrap {display:flex;flex-direction:column;position:relative}
 .transcript {flex:1;min-height:0;overflow:auto;overflow-anchor:none;padding:0 var(--gutter);scrollbar-gutter:stable}
-.paper,.composer,.observe-bar,.playback {width:100%;margin-inline:auto;position:relative}
-[data-reading=comfortable] :is(.paper,.composer,.observe-bar,.playback) {max-width:1200px}
-[data-reading=narrow] :is(.paper,.composer,.observe-bar,.playback) {max-width:900px}
+.paper,.composer,.observe-bar,.playback,.live-band>div {width:100%;margin-inline:auto;position:relative}
+[data-reading=comfortable] :is(.paper,.composer,.observe-bar,.playback,.live-band>div) {max-width:1200px}
+[data-reading=narrow] :is(.paper,.composer,.observe-bar,.playback,.live-band>div) {max-width:900px}
 .glance {position:sticky;top:0;height:0;z-index:2}
 .glance>div {overflow:hidden;background:var(--bg)}
 .row {position:absolute;top:0;left:0;width:100%;padding-bottom:var(--gap);overflow-wrap:anywhere}

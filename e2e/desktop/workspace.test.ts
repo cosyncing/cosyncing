@@ -1225,13 +1225,13 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await dialog.getByLabel('Project directory').inputValue()).toBe(pi.cwd);
       await capture('new-session');
       await close();
-      // Work in the background stays pinned above the conversation. It is
-      // never a row that scrolls away with the messages.
+      // Work in the background has a line of its own above the message box. It
+      // is never a row that scrolls away with the messages.
       await rail.getByText('Add CSV import').click();
       const band = page.locator('.live-band');
-      const strip = band.locator('.live-strip');
-      await strip.getByText('3 running').waitFor();
-      await strip.getByText('1 failed').waitFor();
+      const work = (id: string) => band.locator('[data-part=' + id + ']');
+      await work('commands').getByText('Run the browser tests').waitFor();
+      await work('ended').getByText('1 failed').waitFor();
       await page.locator('.transcript').getByText('The checks are running.').waitFor();
       expect(await page.locator('.transcript').innerText()).not.toContain('Background agent');
       await capture('background-work');
@@ -1240,20 +1240,24 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await status.getByText('Review the error messages').waitFor();
       expect(await status.innerText()).not.toContain('Run the browser tests');
       await button('Close panel').click();
-      await strip.getByRole('button').first().click();
       const card = (name: string) => band.locator('.live-card').filter({ hasText: name });
-      expect(await card('Review the error messages').innerText()).toMatch(/Background agent · \d+m \d+s[\s\S]*Running/);
+      await work('agents').click();
+      expect(await card('Review the error messages').innerText()).toMatch(/\d+m \d+s/);
+      await band.getByRole('button', { name: 'Build the upload screen' }).click();
       await card('Tasks').getByText('Build the upload screen').waitFor();
-      await card('Run the browser tests').getByRole('button', { expanded: false }).click();
+      await work('commands').click();
       await card('Run the browser tests').getByText('imports a Shopify file').waitFor();
-      await band.getByRole('button', { name: /^Finished/ }).click();
+      await work('ended').click();
       expect(await card('Type-check the workspace').innerText()).toContain('Failed');
       await capture('background-work-open');
-      await band.getByRole('button', { name: 'Clear finished' }).click();
+      await page.keyboard.press('Escape');
       await card('Type-check the workspace').waitFor({ state: 'hidden' });
+      await work('ended').click();
+      await band.getByRole('button', { name: 'Clear finished' }).click();
+      await work('ended').waitFor({ state: 'hidden' });
       await page.reload();
-      await strip.getByText('3 running').waitFor();
-      expect(await strip.innerText()).not.toContain('failed');
+      await work('commands').waitFor();
+      expect(await work('ended').count()).toBe(0);
       const draft = page.getByLabel('Message', { exact: true });
       const transcript = page.locator('.transcript');
       const message = 'The provider is busy. Please try again later.';
@@ -1264,7 +1268,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await transcript.getByText('seeded answer 2').waitFor();
       await band.getByTitle(message + ' (retry #2)').waitFor();
       await rail.getByText('Add CSV import').click();
-      await strip.getByText('3 running').waitFor();
+      await work('commands').waitFor();
       await rail.getByText('Review release notes').click();
       await band.getByTitle(message + ' (retry #2)').waitFor();
       await capture('provider-retry');
@@ -1285,7 +1289,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await band.getByRole('timer').filter({ hasText: /[1-9]\d*s/ }).waitFor();
       await capture('compact-progress');
       await rail.getByText('Add CSV import').click();
-      await strip.getByText('3 running').waitFor();
+      await work('commands').waitFor();
       await rail.getByText('Review release notes').click();
       await summary.waitFor();
       await page.reload();

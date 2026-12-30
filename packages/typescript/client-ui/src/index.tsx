@@ -6,7 +6,7 @@ import { Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as Fi
   PanelBottom, PanelLeft, PanelRight, PanelsTopLeft, RefreshCw, Search, Settings, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Pin, Attach, Roster } from '@cosyncing/broker-client';
-import { type Account, type ContentResult, type Host, type PreviousResult, type WindowEvent, type Page, pageOf, pages, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, sessionRef, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
+import { type Account, type ContentResult, type Host, type PreviousResult, type WindowEvent, type Page, pageOf, pages, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, sessionRef, project, errorText, newId, withHistory, rosterLineage, type RosterNode, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
 import { useHistory } from './history';
 import { identities, saveLater } from './saved';
 import { windowOf } from './usage';
@@ -1437,13 +1437,22 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
     const timer = setTimeout(() => expire(true), 120);
     return () => clearTimeout(timer);
   }, [switching, conversation]);
+  // Not every agent names a subagent's session and its live entry alike.
+  const kin = useRef<RosterNode['children']>([]);
+  kin.current = lineage.get(active)?.children ?? [];
+  const go = useRef(open);
+  go.current = open;
+  const visit = useCallback((agent: { key: string; title: string }) => {
+    const child = kin.current.find(({ session: s }) => agent.key === 'agent:' + (s.nativeId ?? s.id)) ?? kin.current.find(node => node.session.title === agent.title);
+    return child && (() => go.current(child.key));
+  }, []);
   // Report refreshes and interactions with another pane leave the editor alone.
   const editor = useMemo(() => <>
-    {/* Returning to a session keeps the band's space, but shows it only once it is current. */}
-    <div style={{ display: 'contents', visibility: updating ? 'hidden' : undefined }} inert={updating}>
-      {(!updating || state.loaded) && <LiveBand key={'live' + active} account={id} state={state} conversation={conversation}/>}</div>
     <div style={{ display: 'contents' }} inert={!!switching}>{switching ? expired ?
       <Busy shape="chat-lines" delay={0}/> : previous.current!.transcript : transcript}</div>
+    {/* Returning to a session keeps the band's space, but shows it only once it is current. */}
+    <div style={{ display: 'contents', visibility: updating ? 'hidden' : undefined }} inert={updating}>
+      {(!updating || state.loaded) && <LiveBand key={'live' + active} account={id} state={state} conversation={conversation} visit={visit}/>}</div>
     {(switching || !!prior?.length) && <div className="composer-space" aria-hidden="true"/>}
     {authorized && (!updating || !prior && state.status === 'Offline') && !switching && !state.occupied && (state.attached || state.status === 'Offline') &&
       <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation}

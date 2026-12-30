@@ -1,35 +1,36 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Bot, Check, ChevronDown, Circle, CircleCheck, CircleDashed, CircleX, FoldVertical, ListChecks, RefreshCw, Target, Terminal, Workflow, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowUpRight, Bot, Check, ChevronDown, Circle, CircleCheck, CircleDashed, CircleX, FoldVertical, ListChecks, RefreshCw, Target, Terminal, Workflow, X } from 'lucide-react';
 import type { PlanAction } from '@cosyncing/protocol';
 import { type Activity, type Conversation, type Goal, type LiveItem, type Phase, type Snapshot, type TaskList,
   errorText, finished, liveItems, sessionKey } from '@cosyncing/client-core';
 import { load, save } from './common';
-import { clock, compactCount } from './counts';
+import { clock, compactCount, elapsed as spent } from './counts';
 import { formatMessage, t, tr } from './i18n';
 import { cleanText } from './tool-output';
 
 const phaseLabel: Record<Phase, string> = {
   'needs-input': 'Needs input', running: 'Running', paused: 'Paused', failed: 'Failed', done: 'Done',
 };
-const counted = [['running', '{count} running'], ['paused', '{count} paused'], ['failed', '{count} failed'], ['done', '{count} done']] as const;
 const activityLabel = { command: 'Background command', workflow: 'Background workflow', subagent: 'Background agent' };
 
 function mark(item: LiveItem) {
   if (item.kind === 'goal') return <Target/>;
   if (item.kind === 'tasks') return <ListChecks/>;
-  return item.value.kind === 'command' ? <Terminal/> : item.value.kind === 'workflow' ? <Workflow/> : <Bot/>;
+  const label = t(activityLabel[item.value.kind] ?? 'Background activity');
+  const Icon = item.value.kind === 'command' ? Terminal : item.value.kind === 'workflow' ? Workflow : Bot;
+  return <Icon role="img" aria-label={label}/>;
 }
 function Status({ phase }: { phase: Phase }) {
-  return <span className={'phase ' + phase}><i/>{t(phaseLabel[phase])}</span>;
+  return <span className={'phase ' + phase}>{t(phaseLabel[phase])}</span>;
 }
 
 // Tick only while something on screen is actually running.
-function useNow(ticking: boolean) {
+function useNow(ticking: boolean, every = 1000) {
   const [now, set] = useState(Date.now);
   useEffect(() => {
     if (!ticking) return;
     set(Date.now());
-    const timer = setInterval(() => { if (!document.hidden) set(Date.now()); }, 1000);
+    const timer = setInterval(() => { if (!document.hidden) set(Date.now()); }, every);
     return () => clearInterval(timer);
   }, [ticking]);
   return now;
@@ -54,24 +55,26 @@ function ActivityBody({ activity: a }: { activity: Activity }) {
       a.kind === 'command' && <small>{t(a.status === 'running' ? 'No output yet' : 'No output')}</small>}
   </div>;
 }
-function ActivityCard({ item, activity: a, dismiss }: { item: LiveItem; activity: Activity; dismiss: ReactNode }) {
-  const [open, toggle] = useState(false);
+function ActivityCard({ item, activity: a, alone, dismiss, visit }: {
+  item: LiveItem; activity: Activity; alone: boolean; dismiss: ReactNode; visit?(): void;
+}) {
+  const [open, toggle] = useState(alone);
   const elapsed = useElapsed(a.status === 'running', a.startedAtMs, a.elapsedMs);
   const tokens = a.tokens?.input ?? a.tokens?.output;
   const command = a.kind === 'command';
   // A command always opens: having written nothing yet is a fact about it.
   const expandable = command || !!a.children?.length || !!a.output;
-  const facts = [t(activityLabel[a.kind] ?? 'Background activity'), elapsed, !command && a.subtitle,
+  const facts = [!command && a.subtitle,
     (a.agentsTotal ?? 0) > 1 && formatMessage('{done}/{total} agents', { done: a.agentsDone ?? 0, total: a.agentsTotal! }),
     tokens !== undefined && formatMessage('↓{count} tokens', { count: compactCount(tokens, true) }),
     a.toolCalls !== undefined && formatMessage('{count} tools', { count: a.toolCalls }),
     a.exitCode !== undefined && formatMessage('exit {code}', { code: a.exitCode })].filter(Boolean).join(' · ');
-  const summary = <>{mark(item)}<span className="live-name"><span className="truncate">{cleanText(a.title)}</span>
-    <small className="truncate">{facts}</small></span><Status phase={item.phase}/></>;
+  const summary = <>{mark(item)}<span className="live-name"><span className="truncate" title={cleanText(a.title)}>{cleanText(a.title)}</span>
+    <small className="truncate">{facts}</small></span>{finished(item) && <Status phase={item.phase}/>}<small className="live-time">{elapsed}</small></>;
   return <section className="live-card">
     <div className="live-row">{expandable ?
       <button aria-expanded={open} onClick={() => toggle(!open)}>{summary}<ChevronDown className="turn"/></button> :
-      <div>{summary}</div>}{dismiss}</div>
+      <div>{summary}</div>}{visit && <button title={t('Open session')} onClick={visit}><ArrowUpRight/></button>}{dismiss}</div>
     {open && expandable && <ActivityBody activity={a}/>}
   </section>;
 }
@@ -155,33 +158,84 @@ function TurnNotices({ compact, retryDetail }: Snapshot['live']) {
   const summary = tr('compactionProgress');
   // Keep the live regions mounted and the ticking clock outside them.
   return <>
-    <div className="live-row turn-notice">
+    <div className="turn-notice">
       <div role="status">{compact && <><FoldVertical/><span className="truncate" title={summary}>{summary}</span></>}</div>
       {compact && <small role="timer">{elapsed}</small>}
     </div>
-    <div className="live-row turn-notice">
+    <div className="turn-notice">
       <div role="status">{retryDetail && <><RefreshCw/><span className="truncate">{tr('sessionOpenCodeRetrying')}</span>
         <small className="truncate spacer" title={retryDetail}>{retryDetail}</small></>}</div>
     </div>
   </>;
 }
 
+// Whole minutes: next to the message box nothing should move every second.
+function Age({ start }: { start: number }) {
+  const minutes = Math.floor((useNow(true, 20000) - start) / 60000);
+  return minutes > 0 ? <small>{spent(minutes * 60000)}</small> : null;
+}
+
+// Everything of one kind, as one button.
+type Part = { id: string; items: LiveItem[]; many?: string };
+function partsOf(items: LiveItem[]): Part[] {
+  const live = items.filter(item => item.phase !== 'needs-input' && !finished(item));
+  const command = (item: LiveItem) => item.kind === 'activity' && item.value.kind === 'command';
+  return [...live.filter(item => item.kind !== 'activity').map(item => ({ id: item.id, items: [item] })),
+    { id: 'agents', items: live.filter(item => item.kind === 'activity' && !command(item)), many: '{count} agents' },
+    { id: 'commands', items: live.filter(command), many: '{count} commands' },
+    { id: 'ended', items: items.filter(finished) }].filter(part => part.items.length);
+}
+function PartLabel({ part: { id, items, many } }: { part: Part }) {
+  const [item] = items as [LiveItem];
+  if (id === 'ended') {
+    const failed = items.filter(item => item.phase === 'failed').length, done = items.length - failed;
+    return <>{!!failed && <span className="failed"><CircleX/>{formatMessage('{count} failed', { count: failed })}</span>}
+      {!!done && <span><CircleCheck/>{formatMessage('{count} done', { count: done })}</span>}</>;
+  }
+  const start = item.kind === 'activity' ? item.value.startedAtMs : item.kind === 'goal' ? item.value.startedAt : undefined;
+  return <>{mark(item)}{items.length > 1 ? <span>{formatMessage(many!, { count: items.length })}</span> : <>
+    <span className="truncate">{item.title ? cleanText(item.title) : t(item.kind === 'goal' ? 'Current goal' : 'Tasks')}</span>
+    {!!item.total && <small>{item.done}/{item.total}</small>}
+    {item.phase === 'paused' ? <Status phase="paused"/> : start !== undefined && <Age start={start}/>}</>}</>;
+}
+
 const dismissalLimit = 256;
-// Work that is happening now stays above the conversation, however far the
-// reader scrolls. One strip stands for all of it and opens into the cards.
-export function LiveBand({ account, state, conversation }: { account: string; state: Snapshot; conversation: Conversation }) {
+// Work that is happening now stands on top of the message box, one button for
+// each kind. A panel opens upward from it, so the conversation never moves.
+// What waits for an answer is shown in full.
+export function LiveBand({ account, state, conversation, visit }: {
+  account: string; state: Snapshot; conversation: Conversation; visit(agent: Activity): (() => void) | undefined;
+}) {
   const key = account + ':dismissed:' + sessionKey(conversation.ref);
   const [dismissed, hide] = useState(() => load<Record<string, string>>(key, {}));
   const all = useMemo(() => liveItems(state.live), [state.live]);
   const items = all.filter(item => item.phase === 'needs-input' || dismissed[item.id] !== item.identity);
-  const asking = items.some(item => item.phase === 'needs-input');
-  const [open, toggle] = useState(asking);
-  useEffect(() => { if (asking) toggle(true); }, [asking]);
-  const [outcomes, unfold] = useState<boolean>();
-  const front = items[0];
-  const live = items.filter(item => !finished(item));
-  const ended = items.filter(finished);
-  const unfolded = outcomes ?? !live.length;
+  const parts = partsOf(items);
+  const [open, show] = useState<string>();
+  const shown = parts.find(part => part.id === open);
+  const root = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!shown) return;
+    const outside = (e: PointerEvent) => { if (!root.current!.contains(e.target as Node)) show(undefined); };
+    const leave = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (root.current!.contains(document.activeElement)) root.current!.querySelector<HTMLElement>('[aria-haspopup][aria-expanded=true]')?.focus();
+      show(undefined);
+    };
+    document.addEventListener('pointerdown', outside);
+    window.addEventListener('keydown', leave, true);
+    return () => { document.removeEventListener('pointerdown', outside); window.removeEventListener('keydown', leave, true); };
+  }, [!shown]);
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    const line = el.parentElement!;
+    const from = line.querySelector<HTMLElement>('[aria-haspopup][aria-expanded=true]')!.offsetLeft;
+    el.style.left = Math.max(0, Math.min(from, line.clientWidth - el.offsetWidth)) + 'px';
+  }, [open, !shown]);
   function dismiss(list: LiveItem[]) {
     const next = Object.entries({ ...dismissed, ...Object.fromEntries(list.map(item => [item.id, item.identity])) }).slice(-dismissalLimit);
     hide(Object.fromEntries(next));
@@ -189,36 +243,23 @@ export function LiveBand({ account, state, conversation }: { account: string; st
   }
   const writable = state.compatible && state.status === 'Online' && state.session?.authority?.prompt === 'full';
   const goal = state.commands.find(c => c.name.replace(/^\//, '') === 'goal' && c.kind === 'action')?.name;
-  const card = (item: LiveItem) => {
-    const close = item.phase === 'needs-input' ? <span/> :
+  const card = (item: LiveItem, _: number, list: LiveItem[]) => {
+    const close = item.phase !== 'needs-input' &&
       <button className="dismiss" title={t('Dismiss')} aria-label={t('Dismiss')} onClick={() => dismiss([item])}><X/></button>;
-    return item.kind === 'activity' ? <ActivityCard key={item.id} item={item} activity={item.value} dismiss={close}/> :
+    return item.kind === 'activity' ? <ActivityCard key={item.id} item={item} activity={item.value} alone={list.length === 1} dismiss={close}
+        visit={item.value.kind === 'command' ? undefined : visit(item.value)}/> :
       item.kind === 'goal' ? <GoalCard key={item.id} item={item} goal={item.value} conversation={conversation}
         writable={writable} command={goal} dismiss={close}/> :
         <TaskCard key={item.id} item={item} list={item.value} conversation={conversation} writable={writable} dismiss={close}/>;
   };
-  const kind = !front ? '' : front.kind === 'goal' ? 'Goal' : front.kind === 'tasks' ? front.value.semantic ? 'Plan' : 'Tasks' :
-    front.value.kind === 'subagent' ? 'Activity' : activityLabel[front.value.kind] ?? 'Activity';
-  return <section className="live-band" aria-label={front ? t('Activity') : undefined}>
-    <TurnNotices {...state.live}/>
-    {front && <div className="live-strip">
-      <button aria-expanded={open} onClick={() => toggle(!open)}>{mark(front)}<strong>{t(kind)}</strong>
-        {items.length > 1 ? counted.map(([phase, label]) => {
-          const count = items.filter(item => item.phase === phase).length;
-          return count > 0 && <span className={'phase ' + phase} key={phase}><i/>{formatMessage(label, { count })}</span>;
-        }) : <Status phase={front.phase}/>}
-        {!!front.total && <small>{front.done}/{front.total}</small>}
-        <small className="truncate spacer">{front.title && cleanText(front.title)}</small><ChevronDown className="turn"/></button>
-      {front.phase !== 'needs-input' && <button className="dismiss" title={t('Dismiss')} aria-label={t('Dismiss')}
-        onClick={() => dismiss([front])}><X/></button>}
-    </div>}
-    {front && open && <div className="live-cards">
-      {live.map(card)}
-      {items.length === 1 ? ended.map(card) : !!ended.length && <>
-        <div className="live-ended"><button aria-expanded={unfolded} onClick={() => unfold(!unfolded)}>
-          <ChevronDown className="turn"/>{formatMessage('Finished · {count}', { count: ended.length })}</button>
-          <button onClick={() => dismiss(ended)}>{t('Clear finished')}</button></div>
-        {unfolded && ended.map(card)}</>}
-    </div>}
-  </section>;
+  const asking = items.filter(item => item.phase === 'needs-input');
+  return <section className="live-band" ref={root} aria-label={items.length ? t('Activity') : undefined}><div>
+    {!!asking.length && <div className="live-ask">{asking.map(card)}</div>}
+    <div className="live-line"><TurnNotices {...state.live}/>
+      {parts.map(part => <button key={part.id} data-part={part.id} aria-haspopup="dialog" aria-expanded={open === part.id}
+        title={part.items.length > 1 ? undefined : cleanText(part.items[0]!.title)}
+        onClick={() => show(open === part.id ? undefined : part.id)}><PartLabel part={part}/></button>)}</div>
+    {shown && <div className="live-panel" ref={panel} key={shown.id}>{shown.items.map(card)}
+      {shown.id === 'ended' && <div className="live-ended"><button onClick={() => { dismiss(shown.items); show(undefined); }}>{t('Clear finished')}</button></div>}</div>}
+  </div></section>;
 }
