@@ -1265,6 +1265,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         return before!;
       }, height);
       const tall = await resize(560);
+      await dailyTokens.hover();
       const scrolled = () => overview.evaluate(node => {
         const { scrollTop, clientHeight, scrollHeight } = node.parentElement!;
         return scrollTop > 0 && scrollTop + clientHeight > scrollHeight - 2;
