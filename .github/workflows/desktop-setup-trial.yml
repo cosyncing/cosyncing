@@ -1,0 +1,61 @@
+name: Desktop setup trial
+
+on:
+  push:
+    branches: [agent/desktop-setup-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - run: '"TRIAL_DATE=$(Get-Date -Format yyyyMMdd)" >> $env:GITHUB_ENV'
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.14.0
+      - run: bun install --frozen-lockfile
+        id: dependencies
+      - run: node apps/desktop/node_modules/electron/install.js
+        id: electron
+      - run: bun run workspace:build
+        id: build
+      - run: bun run scripts/desktop/package.ts
+        id: package
+      - name: Install, connect, reopen and remove the preview
+        id: trial
+        env:
+          TRIAL_RUNNER: ${{ runner.environment }}
+        timeout-minutes: 23
+        shell: powershell
+        run: bun run scripts/desktop/setup-trial.ts
+      - name: Record step outcomes even if the build failed
+        if: ${{ always() }}
+        run: |
+          $date = $env:TRIAL_DATE
+          $folder = "output/$date-desktop-setup-trial"
+          New-Item -ItemType Directory -Force $folder | Out-Null
+          @(
+            "Dependencies ${{ steps.dependencies.outcome }}"
+            "Electron ${{ steps.electron.outcome }}"
+            "Build ${{ steps.build.outcome }}"
+            "Package ${{ steps.package.outcome }}"
+            "Trial ${{ steps.trial.outcome }}"
+          ) | Set-Content "$folder/$date-workflow.log"
+      - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
+        if: ${{ always() }}
+        with:
+          name: desktop-setup-trial-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            output/*-desktop-setup-trial/*.png
+            output/*-desktop-setup-trial/*.json
+            output/*-desktop-setup-trial/*.log
+          retention-days: 5
