@@ -96,6 +96,8 @@ export function Overview({ updating, offline, retry, sources, scope, notices, lo
   const nothing = !requests.length && !notifications.length && !upcoming.length;
   useEffect(() => { if (settled) save('overview-quiet', nothing); }, [settled, nothing]);
   const quiet = nothing && (settled || load('overview-quiet', false));
+  // A new server without a usage reader has no last reading to speak of.
+  const unmeasured = !updating && sources.every(s => s.failed && !s.usage && !s.quota);
   const queueList = <section className="queue" aria-label={tr('sessionsTitle')} ref={queue} tabIndex={-1}>
     <div className="views">{labels.slice(0, updating ? 1 : undefined).map((label, i) => <button key={i} aria-pressed={i === category} onClick={() => show(i)}>
       {label}{i > 0 && <small>{rows[i]!.length}</small>}</button>)}</div>
@@ -138,15 +140,17 @@ export function Overview({ updating, offline, retry, sources, scope, notices, lo
       })}</div>{scope}
     </header>
     {/* The banner already says that the server cannot be reached. */}
-    {!updating && sources.some(s => s.failed) && <div role="alert" className="refresh-error">{t('Could not update. This is the last reading.')}
+    {!updating && !unmeasured && sources.some(s => s.failed) && <div role="alert" className="refresh-error">{t('Could not update. This is the last reading.')}
       <button onClick={retry}>{t('Retry')}</button></div>}
     <div className="columns">
       <div className="main-column">
+        {unmeasured ? <section><header><h3>{tr('workspaceToday')}</h3></header>
+          <div className="refresh-error">{t('No usage figures yet.')}<button onClick={retry}>{t('Retry')}</button></div></section> : <>
         <Today sources={sources} usage={usage}/>
         <section className="limits"><header><h3>{tr('settingsQuotaPanelTitle')}</h3><small>{tr('settingsQuotaRemainingLegend')}</small>
           <button onClick={quota}>{tr('settingsEnhancementAgentsQuota')}<ChevronRight/></button></header>
           <Quotas compact sources={sources}/>
-        </section>
+        </section></>}
         {!quiet && queueList}
       </div>
       <aside className="rail">

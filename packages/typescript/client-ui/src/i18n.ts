@@ -335,6 +335,7 @@ const extra: Record<string, [string, string, string, string]> = {
   "Search by action or key": ["按操作或按键搜索", "操作またはキーで検索", "동작 또는 키로 검색", "Buscar por acción o tecla"],
   "No matching shortcuts": ["没有匹配的快捷键", "一致するショートカットはありません", "일치하는 단축키가 없습니다", "No hay atajos que coincidan"],
   "Keys without a modifier work while you are not typing.": ["单个按键在未输入文字时有效。", "修飾キーのないキーは、文字を入力していないときに使えます。", "단일 키는 입력 중이 아닐 때 작동합니다.", "Las teclas sin modificador funcionan cuando no estás escribiendo."],
+  "No usage figures yet.": ["还没有用量数据。", "使用量データはまだありません。", "아직 사용량 데이터가 없습니다.", "Todavía no hay datos de uso."],
   "In use": ["正在使用", "使用中", "사용 중", "En uso"],
   "Switch": ["切换", "切り替え", "전환", "Cambiar"],
   "Server settings": ["服务器设置", "サーバー設定", "서버 설정", "Ajustes del servidor"],
