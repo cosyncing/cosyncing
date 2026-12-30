@@ -44,7 +44,7 @@ function Item({ item, paused }: { item: Toast; paused: boolean }) {
     return () => clearTimeout(timer);
   }, [paused]);
   return <div className="toast" role={failed ? 'alert' : 'status'}>{failed && <CircleAlert/>}
-    <span>{about && <strong className="truncate">{about}</strong>}{text}</span>
+    <span>{about && <strong className="truncate">{about}</strong>}<span>{text}</span></span>
     {action && <button className="outline" onClick={() => { close(); action.run(); }}>{action.label}</button>}
     <button title={t('Dismiss')} onClick={close}><X/></button></div>;
 }
