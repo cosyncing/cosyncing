@@ -73,7 +73,8 @@ export function PreviousApp({ previous, first, finished, imported }: {
   const choose = <button className={first ? 'quiet' : 'outline'} disabled={busy} onClick={() => void look(true)}>{t('Choose the file')}</button>;
   const problem = data?.issue ? t(issues[data.issue]) : error && t(error);
   // Nothing to offer: the welcome screen only keeps a way to point at the file.
-  if (first && !some && !problem) return <p className="elsewhere">{t('Moving from the previous app?')} {choose}</p>;
+  // Opening the password store can take a while, so say that it is looking.
+  if (first && !some && !problem) return <p className="elsewhere">{busy ? t('Looking for the previous app…') : <>{t('Moving from the previous app?')} {choose}</>}</p>;
   const names = data?.servers.map(s => s.name).join(', ');
   const row = (key: keyof PreviousChoices, title: string, hint?: string) => counts[key] > 0 && <label className="setting pick">
     <input type="checkbox" checked={choices[key]} disabled={busy} onChange={e => select({ ...choices, [key]: e.target.checked })}/>
