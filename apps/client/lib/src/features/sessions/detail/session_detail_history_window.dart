@@ -1064,15 +1064,26 @@ final class TranscriptHistoryWindow {
   /// newest frame plus live rows). A tail whose leading rows were released
   /// carries no older cursor, because paging from the old boundary would skip
   /// the released rows.
-  ({List<AgentMessage> messages, String? olderCursor, bool headReleased})
+  ({
+    List<AgentMessage> messages,
+    String? olderCursor,
+    bool headReleased,
+    int estimatedBytes,
+  })
   persistableTail() {
     final tailIndex = pages.lastIndexWhere((page) => page.isTail);
     if (tailIndex < 0) {
-      return (messages: const [], olderCursor: null, headReleased: false);
+      return (
+        messages: const [],
+        olderCursor: null,
+        headReleased: false,
+        estimatedBytes: 0,
+      );
     }
     final tail = pages[tailIndex];
     return (
       messages: tail.messages,
+      estimatedBytes: tail.estimatedBytes,
       olderCursor: tail.headReleased ? null : tail.olderCursor,
       headReleased: tail.headReleased,
     );

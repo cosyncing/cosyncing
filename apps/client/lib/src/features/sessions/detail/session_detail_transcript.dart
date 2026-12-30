@@ -168,6 +168,34 @@ final class _TranscriptScrollPosition extends ScrollPositionWithSingleContext {
   /// out: it changes only when the reader scrolls.
   double get travelled => pixels - rebased - held;
 
+  // The pointer resolver still decides which scrollable consumes the event.
+  // Only extend a vertical mouse tick if it actually reaches this position.
+  // Leave fine motion, diagonal trackpad gestures and touch physics alone.
+  ({double input, double travel})? _wheel;
+
+  double prepareWheel(PointerScrollEvent event) {
+    final delta = event.scrollDelta.dy;
+    _wheel = null;
+    if (event.kind != PointerDeviceKind.mouse ||
+        event.scrollDelta.dx != 0 ||
+        delta.abs() <= 16) {
+      return delta;
+    }
+    final extra = math.min(40.0, delta.abs() - 16);
+    final travel = delta + delta.sign * extra;
+    _wheel = (input: delta, travel: travel);
+    return travel;
+  }
+
+  @override
+  void pointerScroll(double delta) {
+    final wheel = _wheel;
+    _wheel = null;
+    super.pointerScroll(
+      wheel != null && wheel.input == delta ? wheel.travel : delta,
+    );
+  }
+
   /// The velocity of a fling under way, in pixels per second (positive
   /// toward the newest rows); zero when nothing is flinging.
   double get flingVelocity {
@@ -1793,7 +1821,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _scheduleProgressRefresh();
       if (notification is ScrollEndNotification) {
         _userDrivenScroll = false;
-        _movementSamples.clear();
+        // Flutter ends each wheel tick separately. Keep the recent samples
+        // until the gesture settles so the next tick sees the reader's speed.
         _scheduleSemanticViewportCapture();
       }
     }
@@ -1822,6 +1851,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     if (_movingToward != direction) _movementSamples.clear();
     _movingToward = direction;
     if (time != null && delta != 0) {
+      if (_movementSamples.isNotEmpty && time <= _movementSamples.last.time) {
+        _movementSamples.clear();
+      }
       _movementSamples.addLast((time: time, delta: delta));
       while (_movementSamples.length > 1 &&
           time - _movementSamples.first.time > _velocityWindow) {
@@ -2026,6 +2058,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             _requestHistoryCursor(cursor, leadingEdge: true, prefetchKey: key),
       );
     }
+    // The usual case is a contiguous window. Its leading edge is already
+    // known from the scroll metrics, so neither wheel nor fling needs to
+    // walk the row registry looking for geometry.
+    if (_reloadableGapByItemKey.isEmpty) return nearest;
     final estimate = _mountedRowSpan();
     for (final entry in _reloadableGapByItemKey.entries) {
       final gap = entry.value;
@@ -2768,11 +2804,14 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _prefetch.settle();
     },
     onPointerSignal: (event) {
-      if (event is PointerScrollEvent && event.scrollDelta.dy.abs() > 0.01) {
+      if (event is PointerScrollEvent) {
+        final delta =
+            _transcriptPosition()?.prepareWheel(event) ?? event.scrollDelta.dy;
+        if (delta.abs() <= 0.01) return;
         _recordRealScrollMovement(
-          upward: event.scrollDelta.dy < 0,
+          upward: delta < 0,
           time: event.timeStamp,
-          delta: event.scrollDelta.dy,
+          delta: delta,
           confirmed: false,
         );
         // The wheel moves the list after this event; the
@@ -3597,7 +3636,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
           // list and the layout-time anchor placed it already.
           if (_historyPageWasLoading && !historyLoading) {
             _forgetFillingRangeAfterFrame();
-            if (!_followTail) _schedulePrefetchEvaluation();
+            // A whole page of finished steps can fold into the existing row.
+            // A list that still fits on screen is at both ends at once.
+            _schedulePrefetchEvaluation();
           }
           _historyPageWasLoading = historyLoading;
           // Which way the page in flight extends the list, and which range it
@@ -3830,7 +3871,15 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
           }
           final centerIndex = _resolveCenter(
             itemIdentities,
-            preferredIndex: messageCount > 0 ? messageOffset : 0,
+            // A paged history opens at the latest message. Measure that
+            // end first instead of building the oldest rows offstage and
+            // jumping across an estimated extent to discover the last row.
+            // Existing centers and restored reading positions win above.
+            preferredIndex: _followTail && widget.state.hasEarlierHistory
+                ? totalItems - 1
+                : messageCount > 0
+                ? messageOffset
+                : 0,
           );
           final centerGeneration = _centerGeneration;
           _syncItemRegistry(

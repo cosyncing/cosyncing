@@ -4,6 +4,8 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
+import 'package:cosyncing_client/src/platform/storage/transcript_compression_stub.dart'
+    if (dart.library.io) 'package:cosyncing_client/src/platform/storage/transcript_compression_io.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,7 +30,7 @@ const int maxPersistedTranscriptMessages = 500;
 /// never evicted.
 const int maxRetainedTranscriptSessions = 100;
 
-/// Maximum serialized bytes persisted in one transcript snapshot (DR1).
+/// Maximum serialized bytes before compression in one transcript snapshot.
 ///
 /// Count caps alone let one unusually large message dominate the cache. When
 /// the encoded snapshot would exceed this budget, the oldest messages are
@@ -41,7 +43,7 @@ const int maxRetainedTranscriptSessions = 100;
 /// authoritative for anything the cache cannot hold.
 const int maxPersistedTranscriptBytesPerSession = 4 * 1024 * 1024;
 
-/// Maximum serialized transcript bytes retained per broker profile (DR1).
+/// Maximum stored transcript bytes retained per broker profile.
 ///
 /// Enforced inside the upsert transaction after the session-count eviction:
 /// least-recently updated rows are deleted until the profile total fits. The
@@ -62,6 +64,13 @@ const int maxPersistedTranscriptSnapshotBytes =
     ? maxPersistedTranscriptBytesPerSession
     : maxRetainedTranscriptBytesPerProfile;
 
+// Offload large native cache operations. Keep small tails on the fast path
+// without paying an isolate startup on each live update.
+const _largeSnapshotBytes = 64 * 1024;
+// The decoded estimate includes UTF-16 strings and per-object overhead.
+// Hundreds of short messages can still encode to a small JSON list.
+const _largeDecodedBytes = 2 * _largeSnapshotBytes;
+
 /// One transactionally committed transcript/checkpoint snapshot.
 @immutable
 final class SessionTranscriptSnapshot {
@@ -72,6 +81,7 @@ final class SessionTranscriptSnapshot {
     required this.messages,
     required this.hasEarlier,
     required this.updatedAt,
+    this.estimatedBytes,
     this.cursor,
     this.olderCursor,
     this.headReleased = false,
@@ -90,6 +100,10 @@ final class SessionTranscriptSnapshot {
 
   /// Canonical reduced transcript and state messages.
   final List<AgentMessage> messages;
+
+  /// The live window already accounts for decoded bytes on every append.
+  /// Used only to schedule encoding. The byte cap uses the real JSON size.
+  final int? estimatedBytes;
 
   /// Latest opaque reconnect cursor represented by [messages].
   final String? cursor;
@@ -157,26 +171,18 @@ final class DriftSessionTranscriptRepository
             .getSingleOrNull();
     if (row == null) return null;
 
-    final decodedMessages = jsonDecode(row.messagesJson);
-    if (decodedMessages is! List<Object?>) {
-      throw const FormatException('Transcript messages must be a JSON list.');
-    }
-    final messages = <AgentMessage>[];
-    for (final value in decodedMessages) {
-      if (value is! Map<Object?, Object?>) {
-        throw const FormatException(
-          'Transcript messages must contain JSON objects.',
-        );
-      }
-      messages.add(
-        AgentMessage.fromJson(Map<String, dynamic>.from(value)),
-      );
-    }
+    final stored = row.messagesJson;
+    final messages =
+        !kIsWeb &&
+            (isCompressedTranscript(stored) ||
+                stored.length >= _largeSnapshotBytes)
+        ? await compute(_decodeMessages, stored)
+        : _decodeMessages(stored);
 
     return SessionTranscriptSnapshot(
       brokerProfileId: brokerProfileId,
       sessionKey: sessionKey,
-      messages: List<AgentMessage>.unmodifiable(messages),
+      messages: messages,
       cursor: row.cursor,
       olderCursor: row.olderCursor,
       hasEarlier: row.hasEarlier && row.olderCursor != null,
@@ -190,10 +196,38 @@ final class DriftSessionTranscriptRepository
     );
   }
 
+  static List<AgentMessage> _decodeMessages(String stored) {
+    final decoded = jsonDecode(
+      expandTranscript(stored, maxPersistedTranscriptSnapshotBytes),
+    );
+    if (decoded is! List<Object?> ||
+        decoded.length > maxPersistedTranscriptMessages) {
+      throw const FormatException('Expected a bounded transcript list.');
+    }
+    return List<AgentMessage>.unmodifiable(
+      decoded.map((value) {
+        if (value is! Map<String, dynamic>) {
+          throw const FormatException('Expected a transcript message object.');
+        }
+        return AgentMessage.fromJson(value);
+      }),
+    );
+  }
+
   @override
-  Future<void> upsert(SessionTranscriptSnapshot snapshot) {
+  Future<void> upsert(SessionTranscriptSnapshot snapshot) =>
+      // Enter synchronously so a concurrent clear cannot overtake the encode.
+      writeFence.write(() => _save(snapshot));
+
+  Future<void> _save(SessionTranscriptSnapshot snapshot) async {
     final bounded = _boundForPersistence(snapshot);
-    final encoded = _encodeWithByteBudget(bounded.messages);
+    final messages = bounded.messages;
+    final encoded =
+        !kIsWeb &&
+            (bounded.estimatedBytes ?? _estimateBytes(messages)) >=
+                _largeDecodedBytes
+        ? await compute(_encodeWithByteBudget, messages)
+        : _encodeWithByteBudget(messages);
     final truncation = encoded.shown < bounded.messages.length
         ? HistoryTruncation(
             shown: encoded.shown,
@@ -243,15 +277,22 @@ final class DriftSessionTranscriptRepository
       ),
       updatedAt: bounded.updatedAt,
     );
-    return writeFence.write(
-      () => database.transaction(() async {
-        await database
-            .into(database.sessionTranscriptRows)
-            .insertOnConflictUpdate(companion);
-        await _evictBeyondSessionCap(bounded);
-        await _evictBeyondByteCap(bounded);
-      }),
-    );
+    await database.transaction(() async {
+      await database
+          .into(database.sessionTranscriptRows)
+          .insertOnConflictUpdate(companion);
+      await _evictBeyondSessionCap(bounded);
+      await _evictBeyondByteCap(bounded);
+    });
+  }
+
+  static int _estimateBytes(List<AgentMessage> messages) {
+    var estimate = 0;
+    for (final message in messages) {
+      estimate += estimatedAgentMessageDecodedBytes(message);
+      if (estimate >= _largeDecodedBytes) break;
+    }
+    return estimate;
   }
 
   /// Encodes [messages] as the stored JSON list, dropping the oldest entries
@@ -263,26 +304,27 @@ final class DriftSessionTranscriptRepository
   /// pathological message set the cache size. The returned `shown` count
   /// reports how many entries survived, so the caller keeps truncation metadata
   /// honest and the broker cursor still fetches what the cache dropped.
-  ({String messagesJson, int shown}) _encodeWithByteBudget(
+  static ({String messagesJson, int shown}) _encodeWithByteBudget(
     List<AgentMessage> messages,
   ) {
-    if (messages.isEmpty) return (messagesJson: '[]', shown: 0);
-    final encoded = messages
-        .map((message) => jsonEncode(message.toJson()))
-        .toList(growable: false);
+    final retained = <String>[];
     // Accumulate newest-first: serialized length is '[' + entries + commas +
     // ']', so each entry after the first also costs its separator.
     var bytes = 2;
-    var shown = 0;
-    for (var index = encoded.length - 1; index >= 0; index--) {
-      final next = bytes + utf8Length(encoded[index]) + (shown == 0 ? 0 : 1);
+    for (final message in messages.reversed) {
+      final encoded = jsonEncode(message.raw);
+      final next = bytes + utf8Length(encoded) + (retained.isEmpty ? 0 : 1);
       if (next > maxPersistedTranscriptSnapshotBytes) break;
       bytes = next;
-      shown++;
+      retained.add(encoded);
     }
-    if (shown == 0) return (messagesJson: '[]', shown: 0);
-    final retained = encoded.sublist(encoded.length - shown);
-    return (messagesJson: '[${retained.join(',')}]', shown: shown);
+    final json = '[${retained.reversed.join(',')}]';
+    return (
+      messagesJson: bytes >= _largeSnapshotBytes
+          ? compressTranscript(json, bytes)
+          : json,
+      shown: retained.length,
+    );
   }
 
   /// Deletes the least-recently updated rows for this snapshot's profile until

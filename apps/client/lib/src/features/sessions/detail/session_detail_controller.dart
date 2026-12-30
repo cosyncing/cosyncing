@@ -1688,6 +1688,7 @@ class SessionDetailController
       brokerProfileId: brokerProfileId,
       sessionKey: arg,
       messages: run.messages,
+      estimatedBytes: run.estimatedBytes,
       cursor: state.historyCursor,
       olderCursor: run.olderCursor,
       hasEarlier: run.olderCursor != null,

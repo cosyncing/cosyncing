@@ -105,6 +105,11 @@ extension _SessionDetailBootstrap on SessionDetailController {
 
     _adoptStagedAttachments(source.storageKey);
 
+    // Local storage and route/credential resolution are independent. Do not
+    // publish a snapshot or use its cursor until this attempt owns the source.
+    final cached = state.events.isEmpty
+        ? _readCachedTranscript(source.storageKey)
+        : null;
     Object? clientError;
     final client = await ref.read(brokerClientProvider.future).catchError((
       Object error,
@@ -166,6 +171,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
     final hasCachedMessages = await _hydrateTranscript(
       source.storageKey,
       attempt,
+      cached,
     );
 
     if (!_isCurrentBootstrapAttempt(attempt) ||
@@ -482,23 +488,42 @@ extension _SessionDetailBootstrap on SessionDetailController {
     await _resetConnectionForProfileSwitch();
   }
 
+  Future<SessionTranscriptSnapshot?> _readCachedTranscript(
+    String brokerProfileId,
+  ) async {
+    try {
+      return await ref
+          .read(sessionTranscriptRepositoryProvider)
+          .load(brokerProfileId: brokerProfileId, sessionKey: arg);
+    } on Object {
+      // The client can fail before the attach ever awaits this read.
+      return null;
+    }
+  }
+
   Future<bool> _hydrateTranscript(
     String brokerProfileId,
     int attempt,
+    Future<SessionTranscriptSnapshot?>? cached,
   ) async {
     if (!_isCurrentBootstrapAttempt(attempt) || state.events.isNotEmpty) {
       return state.bootstrapState.hasCachedMessages ||
           state.messageEvents.isNotEmpty;
     }
     try {
-      final snapshot = await ref
-          .read(sessionTranscriptRepositoryProvider)
-          .load(brokerProfileId: brokerProfileId, sessionKey: arg);
-      if (snapshot == null || _brokerScopeKey != brokerProfileId) {
+      final snapshot = await cached;
+      if (snapshot == null ||
+          !_isCurrentBootstrapAttempt(attempt) ||
+          snapshot.brokerProfileId != brokerProfileId ||
+          snapshot.sessionKey != arg ||
+          _brokerScopeKey != brokerProfileId ||
+          RosterSource.of(ref.read(activeBrokerProfileProvider))?.storageKey !=
+              brokerProfileId) {
         return false;
       }
-      if (!_isCurrentBootstrapAttempt(attempt)) {
-        return false;
+      if (state.events.isNotEmpty) {
+        return state.bootstrapState.hasCachedMessages ||
+            state.messageEvents.isNotEmpty;
       }
       _transcriptScopeKey = brokerProfileId;
       // A snapshot larger than one broker frame cannot resume incrementally:
@@ -526,6 +551,11 @@ extension _SessionDetailBootstrap on SessionDetailController {
         headReleased: snapshot.headReleased,
       );
       state = state.copyWith(
+        // A live-only session can still be waiting for its roster instruction.
+        // Let the reader see the saved tail while that decision is pending.
+        bootstrapState: state.bootstrapState.copyWith(
+          hasCachedMessages: snapshot.messages.isNotEmpty,
+        ),
         events: appendSessionDetailEventLog(const [], history),
         transcriptWindow: transcriptWindow,
         // Hydrating the durable snapshot replaces the transcript just like a

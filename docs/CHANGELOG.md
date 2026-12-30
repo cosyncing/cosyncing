@@ -11,6 +11,15 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Changed
+
+- Flutter starts reading saved messages while connecting and lays out the
+  newest rows first in paged conversations. Native apps compress large
+  local transcript snapshots when this saves space.
+- Mouse wheel ticks move farther in conversations. Fast scrolling loads
+  history earlier, and a slow page of collapsed steps can load the next
+  page when there is still no room to scroll.
+
 ## 0.16.6 — 2026-12-29
 
 ### Changed

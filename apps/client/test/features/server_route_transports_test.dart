@@ -438,6 +438,28 @@ void main() {
             isTrue,
           );
           expect(frames.current, {'kind': 'ready'});
+          // A live update following a large history frame must arrive after
+          // its base, even though the page is decoded on another isolate.
+          final history = {
+            'kind': 'history',
+            'messages': [
+              {'type': 'model-output', 'text': 'a' * (160 * 1024)},
+            ],
+          };
+          const live = {
+            'kind': 'message',
+            'message': {'type': 'model-output', 'text': 'next'},
+          };
+          socket
+            ..sendJson(history)
+            ..sendJson(live);
+          for (final expected in [history, live]) {
+            expect(
+              await frames.moveNext().timeout(const Duration(seconds: 10)),
+              isTrue,
+            );
+            expect(frames.current, expected);
+          }
         } finally {
           await frames.cancel();
           await socket.close();
