@@ -1,25 +1,24 @@
 # Client distribution
 
-Client releases are separate from the npm broker package and signed JavaScript
-broker releases. A `client-vX.Y.Z` tag stages five client artifacts from the
-reviewed tag:
+A `client-vX.Y.Z` release has six downloads. Android uses Flutter. The three
+desktop builds use Electron and include their own runtime.
 
-- a project-key-signed Android APK;
-- a Linux x64 tarball;
-- an unsigned Apple Silicon macOS DMG;
-- an unsigned Apple Silicon macOS ZIP; and
-- an unsigned Windows x64 portable ZIP.
+| Platform | Files after the `cosyncing-client-X.Y.Z-` prefix | Contents |
+| --- | --- | --- |
+| Linux x64 | `linux-x64.tar.gz` | One folder with the `cosyncing` launcher and `app/cosyncing` |
+| macOS arm64 | `macos-arm64-unsigned.dmg`, `macos-arm64-unsigned.zip` | The same `Cosyncing.app` in both, alone in the ZIP |
+| Windows x64 | `windows-x64-unsigned.zip`, `windows-x64-unsigned-Setup.exe` | One portable folder with `cosyncing.exe`, or a per-user installer |
+| Android | `android.apk` | APK signed with the project's release key |
 
-The macOS DMG and ZIP hold the same app. The DMG is the browser download and
-hits Gatekeeper's Finder gate; the ZIP is what the all-in-one installer places,
-because `ditto -x -k` unpacks it into `~/Applications` with no mount, no prompt
-and no `sudo`.
+The DMG and Setup are only in the client release. Setup adds shortcuts and
+offers to install a local server. If the one-line installer has already
+recorded the app, Setup directs the user to `cosy update` and exits.
 
 iOS distribution is deferred. TestFlight and App Store distribution require an
 active Apple Developer Program membership; simulator compilation remains part
 of public CI.
 
-## The desktop clients also ship inside the broker release
+## Desktop archives in the broker release
 
 The all-in-one installers (`install.sh`, `install.ps1`) place a desktop client
 beside the broker, so the broker release carries the three desktop artifacts —
@@ -27,11 +26,16 @@ Linux x64, macOS arm64 ZIP, Windows x64 ZIP — copied from the matching
 `client-vX.Y.Z` release rather than rebuilt. They are the same bytes a user
 downloading by hand would get.
 
-They are covered by the broker release's signed `SHA256SUMS`, and each
-installer carries their digests baked in. They are deliberately **not** in the
-release manifest's broker `artifacts` array: that array describes what a
-running broker can replace itself with, and a GUI client is not a broker
-upgrade.
+Keep the names, archive roots and executable paths compatible with installed
+0.16.x updaters. The packed limit is 256 MiB and the expanded limit is 768 MiB.
+Only the Mac bundle may contain links, all internal. Its executable is
+`Contents/MacOS/Cosyncing`. The Linux installer looks for the launcher's
+absolute path in the running process command line.
+
+The broker release covers these archives in its signed `SHA256SUMS` and
+the `desktopClients` table in its signed manifest. Each installer also
+contains the archive digests. The manifest reserves the `artifacts` array
+for broker upgrades.
 
 This makes a broker release depend on the matching client release already
 existing, which is the client-first order below stated as a build step rather
@@ -41,22 +45,13 @@ and PowerShell installers ignore it; Android clients use it as their stable
 update channel and hand it to Android's system installer after explicit user
 action.
 
-Native clients check the signed stable manifest at startup and again after a
-sufficiently long background interval, without requiring a broker connection.
-They authenticate the exact manifest bytes with the release key pinned in the
-application and in `docs/release/release-public-key.txt`. Linux, macOS, and
-Windows use its accepted semantic version to offer the exact platform download
-in the browser. A desktop app replaces itself only through the in-app update
-below, on a host a release supports, after the user confirms; it never does so
-silently.
+Android and the desktop app check the signed stable manifest for new
+versions. They verify the manifest using the release key pinned in the
+app and in `docs/release/release-public-key.txt`.
 
-Native clients read that manifest, Android downloads its APK, and an in-app
-desktop update downloads its archive from the download mirror
-`https://dl.cosyncing.com` first and from the GitHub release second. The broker
-uses the same order for the official release URLs: `cosy update`, the server
-update the app starts, and the installed desktop helper read the release
-manifest, the broker artifact, the web app and the desktop archive from the
-mirror first. The mirror holds a byte-identical copy of each promoted broker
+The broker tries the download mirror `https://dl.cosyncing.com` first and
+GitHub second for the release manifest, broker, web app and desktop archive.
+The mirror holds a byte-identical copy of each promoted broker
 release under `broker-v<version>/`, plus `latest/release-manifest.json` and its
 `.sig`. It is only a transport: every reader verifies the same signature and
 digests whichever source answered, and any failure there, including a bad
@@ -81,42 +76,17 @@ same-origin handoff and does not show native-client update controls.
 
 ## In-app desktop updates
 
-Each running desktop app works out who owns it before it offers anything:
+**Settings → Updates** shows the installed version and any newer release.
+For the app placed by the all-in-one installer, quit the app and run
+`cosy update`. For a separate copy, use **Download** and replace it manually.
 
-- **The installer's copy.** `client-receipt` in the broker's state home names
-  this executable and its digest. The installed broker bundle is its helper
-  (its `client-update` command): it stages the reviewed release beside the
-  app while the app keeps running, and after the app quits it swaps the
-  folders, reopens the app and keeps the update only once the new build
-  reports that it started. This copy is also updated by `cosy update`.
-- **A copy the user downloaded.** Nothing is replaced until the user enables
-  in-app updates for that copy on the Updates screen, which records an
-  enrollment receipt in the app's own support directory. The app then downloads
-  and verifies the release itself and hands the swap to a script it ships.
-  Copies in protected or packaged locations, a translocated macOS app and one
-  on a mounted disk image are refused with guidance instead.
-- **Anything else** keeps the download link.
-
-Both paths pin the release the user reviewed and verify the archive against the
-signed manifest's size and digest. They restore the previous version when the
-new one does not start and the release allows it; otherwise both copies are kept
-for recovery. Release assembly allows it while the app's saved-data version is
-the one earlier apps already use. After a release that raises that version, the
-previous app could not open the newer data, so it is not reopened.
-
-For the installer's copy, a new version that is still running is never closed to
-go back. The update also stops before the app closes when another copy of the
-same install is running, and the user can retry, force quit that copy, or
-cancel.
-
-A release offers an in-app update only to hosts it advertises: `updater.desktop`
-for the installer's copy and `standaloneUpdater.hosts` for a downloaded copy.
-Release assembly writes a host there only once it is listed in
-`QUALIFIED_DESKTOP_UPDATER_HOSTS` or `QUALIFIED_STANDALONE_CLIENT_HOSTS`, after
-acceptance on real hardware for that host. Both lists are empty today, so a
-downloaded copy keeps the download link and the installer's copy is sent to
-`cosy update`. The installer's copy is never offered the download, which would
-add a second app beside it.
+Keep both `QUALIFIED_DESKTOP_UPDATER_HOSTS` (installer-owned copies) and
+`QUALIFIED_STANDALONE_CLIENT_HOSTS` (separate downloads) empty. The helper
+currently treats Electron's additional processes as other running copies.
+It must distinguish one app's processes from separate instances, and the
+newly started app must confirm startup with `client-update ack` before the
+helper can commit the replacement. Verify the full update and recovery on
+each host before advertising it in `updater.desktop` or `standaloneUpdater.hosts`.
 
 The macOS app no longer runs in the App Sandbox. Older sandboxed builds reach
 the helper through a launchd agent that earlier installers set up; `cosy
@@ -170,7 +140,7 @@ flowchart LR
 ```
 
 The workflow builds each platform on its native hosted runner, creates or resets
-only the matching draft after the gates pass, attaches the five final assets, generates
+only the matching draft after the gates pass, attaches the six final assets, generates
 `SHA256SUMS`, downloads and verifies the remote set, and publishes a GitHub
 prerelease for physical acceptance. It never builds or ships the native broker.
 
@@ -187,8 +157,8 @@ branch, for example `gh workflow run client-release.yml --repo cosyncing/cosynci
 
 After physical acceptance, `.github/workflows/client-release-promote.yml`
 requires the exact tag plus typed `PROMOTE` confirmation. It verifies the same
-six remote assets and promotes them stable — without the `latest` pointer, and
-without rebuilding or replacing anything.
+seven remote assets (including `SHA256SUMS`) and promotes the accepted release
+without rebuilding, replacing files or moving the `latest` pointer.
 
 ## Client-first rollout order
 

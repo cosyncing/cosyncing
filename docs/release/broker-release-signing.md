@@ -4,7 +4,7 @@ The signed GitHub release distributes the broker as JavaScript with a separate
 web sidecar. The short installer URLs on `cosyncing.com` serve copies of the
 accepted stable release's scripts.
 
-1. After matching Flutter clients have been released and physically accepted,
+1. After matching desktop and Android clients have been released and physically accepted,
    a new `broker-vX.Y.Z` tag on accepted public `main` starts verification and
    packaging in parallel.
 2. The JavaScript job builds `cosyncing-app.js` with `bun build --target=bun`,
@@ -96,13 +96,14 @@ an earlier accepted website mirror, restore all four scripts and their
 
 ## Final asset inventory
 
-The release contains 28 files. `<version>` is the new release version:
+The release contains 29 files for the new `<version>`.
 
 - `cosyncing-app.js` and `cosyncing-web-app.tar.gz`, each with
   `.intoto.jsonl` provenance and its `.intoto.jsonl.sig` Ed25519 signature;
 - `cosyncing-client-<version>-linux-x64.tar.gz`,
-  `cosyncing-client-<version>-macos-arm64-unsigned.zip`, and
-  `cosyncing-client-<version>-windows-x64-unsigned.zip`;
+  `cosyncing-client-<version>-macos-arm64-unsigned.zip`,
+  `cosyncing-client-<version>-windows-x64-unsigned.zip` and
+  `cosyncing-client-<version>-android.apk`
 - `install.sh`, `install-server.sh`, `install.ps1`, `install-server.ps1`;
 - `release-manifest.json` and `SHA256SUMS`, each with `.sig`, `.p256.sig`
   and `.p256.der.sig` signatures;
@@ -115,13 +116,14 @@ Staging evidence is not a final asset. No `cosyncing-linux-*` or
 published. The exact-set checks include hidden files, directories and symlinks.
 The JavaScript payload check requires UTF-8 JavaScript with the Bun interpreter
 line and parses its syntax; renaming a native executable to `.js` cannot pass.
-Flutter client binaries remain allowed inside their expected desktop archives.
+Electron client binaries remain allowed inside their expected desktop archives.
 
 The software inventory and SPDX 2.3 SBOM enumerate the broker JavaScript
 dependency closure and identify the distributed web/client archives. They do
-not claim to enumerate Flutter's dependency closure: the web sidecar retains
-`app/assets/NOTICES`, and desktop archives retain their Flutter/plugin licence
-files. Generated broker notices contain each bundled JavaScript dependency's
+not enumerate client dependencies. The Flutter web sidecar retains
+`app/assets/NOTICES`, and each desktop archive carries the
+[Electron, Chromium and application notices](../legal/third-party-licenses.md#desktop-downloads).
+Generated broker notices contain each bundled JavaScript dependency's
 licence. Bun is recorded as an **external runtime requirement**, not a bundled
 component. Installers reuse a suitable Bun or fetch the pinned upstream archive
 directly; users do not need to preinstall Bun. cosyncing does not mirror that

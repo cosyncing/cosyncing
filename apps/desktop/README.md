@@ -1,8 +1,11 @@
-# Desktop workspace preview
+# Cosyncing desktop
 
-The Electron and browser entries share the React workspace, session state and
-TypeScript broker client. The preview has its own profile. Existing downloads,
-automatic updates and the default browser site continue to use Flutter.
+The Electron app runs on Linux x64, Apple Silicon macOS and Windows 11 x64.
+It shares the React workspace, session state and TypeScript broker client
+with the separate browser entry in `apps/web/`. Android and the web app
+served by the broker at `/cosy/` use Flutter.
+
+## Build and run
 
 With the pinned Bun and Node 22.14 or newer installed, run these from the root.
 On Windows x64 the build also uses the system .NET Framework compiler and
@@ -28,30 +31,34 @@ with a token keep credentials, drafts and files in memory for the current tab.
 Other profiles use local app storage. Forget removes that profile's data.
 Use a disposable profile for review.
 
-## Unsigned installers
+## Package and check
 
-After installing dependencies and Electron as above, run both commands
-from the repository root on Windows x64 or Apple Silicon macOS.
+After installing dependencies and the Electron runtime, run from the root
+on the target system. Use a disposable account on Windows because the
+check creates shortcuts, registers and uninstalls the app, and tests
+Setup with a temporary receipt in the Windows profile.
 
 ```sh
 bun run workspace:build
 bun run scripts/desktop/package.ts
+bun run scripts/desktop/check-package.ts
 ```
 
-The build uses the root package version. Look in `output/desktop` for
-`cosyncing-<version>-windows-x64-unsigned-Setup.exe` or
-`cosyncing-<version>-macos-arm64-unsigned.dmg`. CI keeps these preview
-builds for five days. They have no publisher signature or automatic updates.
+On Linux, use `xvfb-run -a bun run scripts/desktop/check-package.ts` for
+the last step. The check extracts the updater archive with the broker,
+validates it, moves it into a temporary installation and opens the first
+screen. It checks that the updater sees the running app and detects exit.
+It also opens the app from the DMG on macOS and tests Setup on Windows.
 
-- On Windows, SmartScreen may say “Windows protected your PC” and list an
-  unknown publisher. Setup installs for the current user and adds shortcuts
-  to the desktop and Start menu. Uninstall leaves the server in place and
-  keeps the preview profile unless you select the option to delete it.
-- On macOS, drag the app to Applications. Gatekeeper may block the first
-  launch and say Apple cannot verify that the app is free of malware.
-  The app has only the local ad hoc signature required on Apple Silicon.
+`output/client-release/` contains the Linux tarball, macOS DMG and ZIP,
+or Windows Setup and portable ZIP for the root package version. See
+[Downloads](../../docs/release/client-release-notes.md#downloads) for
+first-launch instructions and unsigned builds. For the app installed
+with the server, quit and run `cosy update`. For a separate copy, use
+**Settings → Updates → Download**. Uninstalling through Windows Settings
+keeps the server and lets you choose whether to delete the app profile.
 
-Only open a build if you trust its source.
+## Local server
 
 **Set up this computer** on the first screen, or in **Settings → Servers**,
 installs a server here and connects the app to it. It runs the
@@ -98,9 +105,10 @@ Open sessions keep retrying with up to 30 seconds between attempts. You can
 keep drafting while offline. Press **Ctrl+Enter** (**⌘+Enter** on macOS) to
 send once Drive is available again. **Enter** inserts a new line.
 
-Choose **Continue from the previous app** at startup or in **Settings → General**
-to review and import servers, settings and drafts. The desktop app reads a
-private copy while Flutter stays open. Existing choices stay in place.
+The app stores its profile in `cosyncing-desktop` under the system app
+data directory. It can import servers, settings and drafts from the
+previous Flutter app using a private copy. The original files stay in place.
+Use **Settings → General** to review the import.
 Sign-ins depend on access to the system credential store. **Choose the file**
 lets you select a database manually and leaves sign-ins behind.
 The installer can pair the app automatically. When a server already runs on
@@ -150,10 +158,7 @@ a local helper and installed System.Speech recognition for the selected
 language. Speak one phrase and
 pause to add it to the draft. Cancel or leave the window to discard it.
 Recognition ends after 25 seconds at most. Where unavailable, use your OS
-dictation shortcut in the message field. Keep using Flutter for signed
-installation, app updates and larger browser transfers.
-This preview cannot replace the production clients yet. The release
-installers do not package it.
+dictation shortcut in the message field.
 
 ## Reviewing the workspace
 

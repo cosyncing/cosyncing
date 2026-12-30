@@ -254,32 +254,15 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-      - name: Install Linux desktop build dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev
-      - run: flutter pub get
-        working-directory: apps/client
-      - name: Build and package Linux x64
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(bun -e 'console.log((await Bun.file("package.json").json()).version)')"
-          bun run client:build:desktop -- --target linux --mode release
-          bundle="$(find apps/client/build/linux -type d -path '*/release/bundle' -print -quit)"
-          test -n "$bundle"
-          test -x "$bundle/cosyncing"
-          stage="$RUNNER_TEMP/cosyncing-client-$version-linux-x64"
-          mkdir -p "$stage"
-          cp -R "$bundle"/. "$stage"/
-          cp LICENSE "$stage/LICENSE.txt"
-          cp docs/release/client-release-notes.md "$stage/README.md"
-          mkdir -p output/client-release
-          asset="output/client-release/cosyncing-client-$version-linux-x64.tar.gz"
-          tar -czf "$asset" -C "$RUNNER_TEMP" "$(basename "$stage")"
+          node-version: ${{ env.NODE_VERSION }}
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0t64 libnss3 libasound2t64
+      - run: bun install --frozen-lockfile
+      - run: node apps/desktop/node_modules/electron/install.js
+      - run: bun run workspace:build
+      - run: bun run scripts/desktop/package.ts
+      - run: xvfb-run -a bun run scripts/desktop/check-package.ts
       - name: Keep packaged linux staging inputs
         uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
         with:
@@ -302,42 +285,14 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-      - run: flutter pub get
-        working-directory: apps/client
-      - name: Build and package unsigned macOS arm64 app
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(bun -e 'console.log((await Bun.file("package.json").json()).version)')"
-          test "$(uname -m)" = arm64
-          bun run client:build:desktop -- --target macos --mode release
-          app="$(find apps/client/build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' -print -quit)"
-          test -n "$app"
-          codesign -dv --verbose=4 "$app" 2> "$RUNNER_TEMP/codesign.txt" || true
-          if grep -q '^Authority=' "$RUNNER_TEMP/codesign.txt"; then
-            echo 'The unsigned macOS lane unexpectedly produced a certificate-signed app.' >&2
-            exit 1
-          fi
-          stage="$RUNNER_TEMP/cosyncing-client-$version-macos-arm64"
-          mkdir -p "$stage"
-          cp -R "$app" "$stage/Cosyncing.app"
-          cp LICENSE "$stage/LICENSE.txt"
-          cp docs/release/client-release-notes.md "$stage/README.md"
-          ln -s /Applications "$stage/Applications"
-          mkdir -p output/client-release
-          asset="output/client-release/cosyncing-client-$version-macos-arm64-unsigned.dmg"
-          hdiutil create -volname "Cosyncing $version" -srcfolder "$stage" -ov -format UDZO "$asset"
-          # A ZIP of the same app beside the DMG. The DMG is the browser download; the ZIP is what the
-          # all-in-one installer places, because `ditto -x -k` unpacks it into ~/Applications with no
-          # mount, no prompt and no sudo, where a DMG needs hdiutil and a Finder gesture. `--keepParent`
-          # so the archive's one top-level entry is Cosyncing.app.
-          zip_asset="output/client-release/cosyncing-client-$version-macos-arm64-unsigned.zip"
-          ditto -c -k --sequesterRsrc --keepParent "$stage/Cosyncing.app" "$zip_asset"
+          node-version: ${{ env.NODE_VERSION }}
+      - run: bun install --frozen-lockfile
+      - run: node apps/desktop/node_modules/electron/install.js
+      - run: bun run workspace:build
+      - run: bun run scripts/desktop/package.ts
+      - run: bun run scripts/desktop/check-package.ts
       - name: Keep packaged macos staging inputs
         uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
         with:
@@ -360,36 +315,14 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-      - run: flutter pub get
-        working-directory: apps/client
-      - name: Build and package unsigned Windows x64 app
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = (bun -e 'console.log((await Bun.file("package.json").json()).version)').Trim()
-          bun run client:build:desktop -- --target windows --mode release
-          if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed.' }
-          $bundle = 'apps/client/build/windows/x64/runner/Release'
-          $exe = Join-Path $bundle 'cosyncing.exe'
-          if (-not (Test-Path $exe)) { throw "Missing Windows executable at $exe" }
-          $signature = Get-AuthenticodeSignature $exe
-          if ($signature.Status -ne 'NotSigned') {
-            throw "The unsigned Windows lane produced signature status $($signature.Status)."
-          }
-          $stage = Join-Path $env:RUNNER_TEMP "cosyncing-client-$version-windows-x64"
-          New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          Copy-Item "$bundle/*" $stage -Recurse -Force
-          Copy-Item LICENSE (Join-Path $stage 'LICENSE.txt')
-          Copy-Item docs/release/client-release-notes.md (Join-Path $stage 'README.md')
-          New-Item -ItemType Directory -Path output/client-release -Force | Out-Null
-          $asset = "output/client-release/cosyncing-client-$version-windows-x64-unsigned.zip"
-          Compress-Archive -Path $stage -DestinationPath $asset -CompressionLevel Optimal
-          if ($LASTEXITCODE -ne 0) { throw "Failed to upload $asset" }
+          node-version: ${{ env.NODE_VERSION }}
+      - run: bun install --frozen-lockfile
+      - run: node apps/desktop/node_modules/electron/install.js
+      - run: bun run workspace:build
+      - run: bun run scripts/desktop/package.ts
+      - run: bun run scripts/desktop/check-package.ts
       - name: Keep packaged windows staging inputs
         uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
         with:
@@ -587,10 +520,11 @@ jobs:
           cosyncing-client-$version-linux-x64.tar.gz
           cosyncing-client-$version-macos-arm64-unsigned.dmg
           cosyncing-client-$version-macos-arm64-unsigned.zip
+          cosyncing-client-$version-windows-x64-unsigned-Setup.exe
           cosyncing-client-$version-windows-x64-unsigned.zip
           EOF
           )"
-          actual="$(find dist -maxdepth 1 -type f -printf '%f\n' | sort)"
+          actual="$(find dist -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)"
           test "$actual" = "$expected"
           gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           (cd dist && sha256sum * > SHA256SUMS)
@@ -603,10 +537,11 @@ jobs:
           cosyncing-client-$version-linux-x64.tar.gz
           cosyncing-client-$version-macos-arm64-unsigned.dmg
           cosyncing-client-$version-macos-arm64-unsigned.zip
+          cosyncing-client-$version-windows-x64-unsigned-Setup.exe
           cosyncing-client-$version-windows-x64-unsigned.zip
           EOF
           )"
-          verified_actual="$(find verified -maxdepth 1 -type f -printf '%f\n' | sort)"
+          verified_actual="$(find verified -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)"
           test "$verified_actual" = "$verified_expected"
           (cd verified && sha256sum --check SHA256SUMS)
       - name: Publish immutable assets for owner acceptance

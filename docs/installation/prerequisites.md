@@ -7,6 +7,18 @@ The broker listens only on `127.0.0.1`. Cross-device access is an independent
 deployment choice; compare the [connectivity methods](../connectivity/README.md)
 after completing the local installation.
 
+## Desktop app
+
+The Electron downloads include the runtime for Windows 11 x64, macOS on Apple
+Silicon and Linux x64. Linux needs a graphical desktop, GTK 3, NSS and ALSA.
+Use an unlocked Secret Service keyring to remember sign-ins. See the
+[Linux sandbox instructions](script-install.md#linux-sandbox) for AppArmor.
+Android and the web app served at `/cosy/` use Flutter.
+
+For a separate desktop installation, follow the
+[download instructions](../release/client-release-notes.md#downloads).
+The one-line installer installs and pairs the app with the server.
+
 ## Required on the broker host: Bun
 
 cosyncing requires Bun 1.4.3 or newer. The broker contains JavaScript and does not

@@ -1,7 +1,7 @@
 # cosyncing client downloads
 
-These are broker-independent Flutter clients. Install and run the broker first,
-then use `cosy pair` to authorize the client.
+The desktop app can set up a server on this computer or connect to one
+you already run. Use `cosy pair` on an existing server to get a pairing link.
 
 ## Update your client with this release
 
@@ -33,17 +33,27 @@ See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.1
   long-lived Android release key. Sideloading requires permission to install
   apps from the browser or file manager you use. Keep the same signing key for
   every update; Android refuses an update signed by a different key.
-- **Linux x64:** extract `cosyncing-client-*-linux-x64.tar.gz`, keep the bundle
-  together, and run `cosyncing`. GTK 3, WebKitGTK 4.1, libsoup 3, and libsecret
-  must be available on the host.
-- **macOS Apple Silicon:** the DMG is intentionally not Developer ID signed or
-  notarized. Drag Cosyncing to Applications, then Control-click it and choose
-  **Open** on first launch. Only continue if you trust this repository and the
-  published checksum.
-- **Windows x64:** extract the complete ZIP before running `cosyncing.exe`.
-  The build is intentionally unsigned and may show a Microsoft Defender
-  SmartScreen warning. Choose **More info → Run anyway** only if you trust this
-  repository and the published checksum.
+- **Linux x64** requires a graphical desktop with GTK 3, NSS and ALSA.
+  Extract `cosyncing-client-*-linux-x64.tar.gz` and run `./cosyncing` in
+  the extracted folder. Keep the whole folder together. An unlocked Secret
+  Service keyring lets the app remember sign-ins. On Ubuntu, see the
+  [sandbox instructions](https://github.com/cosyncing/cosyncing/blob/main/docs/installation/script-install.md#linux-sandbox).
+- **macOS on Apple Silicon** can open either download. Open
+  `cosyncing-client-*-macos-arm64-unsigned.dmg` and drag Cosyncing to
+  Applications, or extract `cosyncing-client-*-macos-arm64-unsigned.zip`
+  and move `Cosyncing.app` there. The app is not Developer ID signed or
+  notarized. If Gatekeeper blocks it, use **System Settings → Privacy &
+  Security → Open Anyway** only if you trust the download.
+- **Windows x64** requires Windows 11. Run
+  `cosyncing-client-*-windows-x64-unsigned-Setup.exe` for Start menu and
+  desktop shortcuts. Clear the server checkbox to connect only to other
+  computers. For a portable copy, extract all of
+  `cosyncing-client-*-windows-x64-unsigned.zip` and run `cosyncing.exe`.
+  Both downloads are intentionally unsigned. If SmartScreen warns you,
+  choose **More info → Run anyway** only if you trust the download.
+
+If the one-line installer installed the app with the server, quit the app
+and run `cosy update`. Windows Setup will direct you to that command.
 
 iOS is not distributed in this release. TestFlight and App Store distribution
 require an active Apple Developer Program membership. The iOS source and

@@ -211,6 +211,8 @@ rg -q 'docs/release/android-signing-certificate\.sha256' "$client_workflow"
 rg -q 'actual_signer.*!=.*expected_signer' "$client_workflow"
 rg -q 'macos-arm64-unsigned\.dmg' "$client_workflow"
 rg -q 'windows-x64-unsigned\.zip' "$client_workflow"
+rg -q 'windows-x64-unsigned-Setup\.exe' "$client_workflow"
+rg -q 'windows-x64-unsigned-Setup\.exe' "$client_promote"
 if rg -n 'flutter build ios|client:build:.*ios|\.ipa\b' "$client_workflow"; then
   echo 'ERROR: iOS distribution is deferred until an Apple Developer Program membership exists.' >&2
   exit 1
@@ -225,7 +227,7 @@ rg -q '^    if: \$\{\{ inputs\.confirm == '\''PROMOTE'\'' \}\}$' "$client_promot
 }
 rg -q '^    environment: client-production$' "$client_promote"
 rg -q 'sha256sum --check SHA256SUMS' "$client_promote"
-if rg -n 'flutter build|client:build|gh release upload' "$client_promote"; then
+if rg -n 'flutter build|client:build|workspace:build|desktop/package\.ts|gh release upload' "$client_promote"; then
   echo 'ERROR: stable client promotion must not rebuild or replace candidate assets.' >&2
   exit 1
 fi

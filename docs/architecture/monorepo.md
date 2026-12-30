@@ -1,6 +1,13 @@
 # Monorepo architecture
 
-The complete Flutter application lives under `apps/client/`. Its platform
+The desktop app lives in `apps/desktop/`. Its Electron main process handles
+server connections and local storage. A preload bridge connects it to the
+React renderer. The separate `apps/web/` entry shares the renderer, session
+state and broker client in `packages/typescript/{client-ui,client-core,broker-client}`.
+`scripts/desktop/` builds the workspace and packages the desktop releases.
+
+`apps/client/` supplies the Flutter Android app and the web app served at
+`/cosy/`. CI still builds the Flutter desktop runners. The platform
 runners, unit tests, integration drivers, test driver, web sources, and
 developer-only Dart validation helpers stay together under that app root. Pure
 Dart packages live under `packages/dart/`. TypeScript semantic contracts,

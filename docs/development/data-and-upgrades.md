@@ -1,10 +1,12 @@
 # Local data and predecessor upgrades
 
-The consolidated application uses a new `cosyncing_client` application
-identity. Existing installations of the predecessor client start fresh. There
-is no legacy database, preference, or secure-storage key migration. Old data is
-left orphaned on the local device so this release cannot silently reinterpret
-or delete it.
+The Electron desktop app uses its own `cosyncing-desktop` profile. It can
+import servers, settings, drafts and available sign-ins from the previous
+Flutter desktop app while leaving that app's files in place. See
+[connections and migration](../../apps/desktop/README.md#connections-and-migration).
+
+The Flutter app uses the `cosyncing_client` identity. It leaves data belonging
+to its own predecessor untouched.
 
 The client stores its database and preferences in the platform application-data
 location and credentials in platform secure storage. Artifact previews and

@@ -172,6 +172,10 @@ setup 完成后，`cosy doctor` 只诊断、不改动机器；`cosy status` 汇�
 客户端可从 [GitHub Releases](https://github.com/cosyncing/cosyncing/releases?q=%22cosyncing%20client%22) 下载。
 iOS 客户端将在后续通过 TestFlight 发布。
 
+Electron 桌面应用支持 Windows 11 x64（安装程序或便携 ZIP）、Apple Silicon Mac
+（DMG 或 ZIP）和 Linux x64（tar.gz）。Linux 需要图形桌面、GTK 3、NSS 和 ALSA。
+如需保存登录信息或开启 Chromium 沙盒，请参阅[桌面系统要求](docs/installation/prerequisites.md#desktop-app)。
+
 <p align="center">
   <a href="https://cosyncing.com/zh/demo/">
     <picture>
@@ -227,7 +231,8 @@ Broker 由你运行，跑在你自己的机器和账号下。Broker 状态存储
 
 - `packages/typescript/` — Broker、线上契约的所有者、智能体适配器、传输与加密包。
 - `packages/dart/` — 客户端契约、传输、Flutter 适配器与加密包。
-- `apps/client/` — 完整的 Flutter 应用，含全部平台 runner、测试套件、集成驱动与开发工具。
+- `apps/desktop/` — 适用于 Windows、macOS 和 Linux 的 Electron 桌面应用。
+- `apps/client/` — 适用于 Android、iOS 和网页的 Flutter 应用，以及保留的桌面端运行器。
 - `contracts/generated/` — 由 Broker 拥有、扁平化的客户端契约快照。
 - `apps/poc-ui/` — 非生产的概念验证 UI，保留用于确定性的 Broker 测试。
 

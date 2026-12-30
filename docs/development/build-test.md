@@ -39,7 +39,26 @@ flutter analyze
 flutter test
 ```
 
-Platform smoke builds mirror CI:
+## Electron desktop packages
+
+Use Node 22.14.0 and the pinned Bun on Linux x64, Windows x64 or Apple
+Silicon macOS. After `bun install --frozen-lockfile`, run from the root:
+
+```bash
+node apps/desktop/node_modules/electron/install.js
+bun run workspace:build
+bun run scripts/desktop/package.ts
+bun run scripts/desktop/check-package.ts
+```
+
+On Linux run the last command under `xvfb-run -a`. On Windows use a clean
+disposable account because the check runs Setup and its uninstaller.
+See the [desktop build instructions](../../apps/desktop/README.md) for
+prerequisites and package details.
+
+## Flutter builds
+
+CI retains Flutter desktop smoke builds alongside Android, iOS and web:
 
 ```bash
 bun run scripts/client/run-client-command.ts flutter build web --release
@@ -54,5 +73,5 @@ Run only commands supported by the current host. GitHub-hosted jobs provide the
 authoritative cross-platform result. Tests may create ignored files under
 `output/`; they are ephemeral and must not be committed.
 
-Linux desktop builds also require the standard GTK, WebKitGTK 4.1, and libsoup
+Flutter Linux builds also require the standard GTK, WebKitGTK 4.1, and libsoup
 3 development packages installed by `ci.yml`.

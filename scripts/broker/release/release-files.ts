@@ -851,7 +851,7 @@ export function assembleRelease(options: ReleaseAssemblyOptions): ReleaseAssembl
     releaseArtifacts: [
       { name: RELEASE_JAVASCRIPT_APP_NAME, kind: 'javascript-broker' },
       { name: WEB_SIDECAR_NAME, kind: 'flutter-web' },
-      ...clients.map((client) => ({ name: client.name, kind: 'flutter-desktop' as const })),
+      ...clients.map((client) => ({ name: client.name, kind: 'electron-desktop' as const })),
       { name: androidClient.name, kind: 'flutter-android' as const },
     ],
   });

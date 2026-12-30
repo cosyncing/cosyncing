@@ -116,6 +116,7 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- Downloads and installers for Windows, Mac and Linux now include the new desktop app.
 - Flutter starts reading saved messages while connecting, reuses HTTP
   connections across sessions on the same route, and batches saves during
   streaming replies. Native apps compress large local transcript snapshots
