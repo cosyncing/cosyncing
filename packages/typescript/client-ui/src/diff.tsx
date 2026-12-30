@@ -140,7 +140,8 @@ export function DiffReference({ body, client, target, render }: {
 }
 
 const Hunks = memo(function Hunks({ file, split }: { file: FileDiff; split: boolean }) {
-  const language = languageOf(file.path);
+  const first = file.hunks[0]?.lines[0];
+  const language = languageOf(file.path, first?.current === 1 || first?.old === 1 ? first.text : '');
   return file.binary ? <p>{t('Binary change')}</p> :
     file.hunks.map((hunk, i) => <HunkRows key={i} hunk={hunk} split={split} language={language}/>);
 });

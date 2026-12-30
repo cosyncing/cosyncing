@@ -1164,7 +1164,10 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       ],
     });
     writeReaderFiles(pi.cwd);
-    writeFileSync(join(pi.cwd, 'README.md'), '# Atlas\n\nSearch index notes');
+    writeFileSync(join(pi.cwd, 'README.md'), '# Atlas\n\nSearch index notes\n\n```latex\n\\section{Index} % notes\n```');
+    writeFileSync(join(pi.cwd, 'CMakeLists.txt'), 'project(Atlas) # indexer');
+    writeFileSync(join(pi.cwd, 'config.yaml.example'), 'index: true');
+    writeFileSync(join(pi.cwd, 'reindex'), '#!/usr/bin/env python3\ndef reindex(): pass');
     mkdirSync(join(pi.cwd, 'src'));
     writeFileSync(join(pi.cwd, 'src/index.ts'), Array.from({ length: 80 }, (_, i) =>
       i === 40 ? 'init(); // startup' : 'const entry' + (i + 1) + ' = ' + i + ';').join('\n'));
@@ -1523,10 +1526,17 @@ test('walk the desktop workspace from overview to settings with a draft open', a
           await page.getByRole('treeitem', { name: 'index.ts' }).waitFor();
           await page.getByRole('treeitem', { name: 'README.md' }).click();
           await page.getByRole('heading', { name: 'Atlas' }).waitFor();
+          await page.locator('.doc-code .syntax-keyword').filter({ hasText: '\\section' }).waitFor();
           await button('Expand reader').click();
           await button('File tree').click();
           await page.getByRole('treeitem', { name: 'index.ts' }).waitFor();
           await capture('expanded-reader');
+          await page.getByRole('treeitem', { name: 'CMakeLists.txt' }).click();
+          await page.locator('.file-source .syntax-keyword').filter({ hasText: 'project' }).waitFor();
+          await page.getByRole('treeitem', { name: 'config.yaml.example' }).click();
+          await page.locator('.file-source .syntax-name').filter({ hasText: 'index' }).waitFor();
+          await page.getByRole('treeitem', { name: 'reindex' }).click();
+          await page.locator('.file-source .syntax-keyword').filter({ hasText: 'def' }).waitFor();
           await readFiles(page);
           await page.getByRole('treeitem', { name: 'README.md' }).click();
           await page.getByRole('heading', { name: 'Atlas' }).waitFor();

@@ -78,7 +78,7 @@ export function Source({ text, path, location, position, find, quote }: {
   const [query, setQuery] = useState('');
   const [hit, select] = useState(0);
   const [selection, selected] = useState<{ label: string; text: string }>();
-  const language = languageOf(path);
+  const language = useMemo(() => languageOf(path, text), [path, text]);
   const context = useMemo(() => multiline(text, language), [text, language]);
   const { starts, longest } = useMemo(() => {
     const starts = [0];

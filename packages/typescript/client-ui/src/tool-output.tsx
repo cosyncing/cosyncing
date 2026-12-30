@@ -107,7 +107,7 @@ function Output({ result, semantic }: { result: Result; semantic?: ToolSemantic 
   }
   if (semantic?.kind === 'file-read' && semantic.preview) {
     const start = semantic.startLine;
-    return <>{start == null ? <Text language={languageOf(semantic.path)} text={semantic.preview}/> :
+    return <>{start == null ? <Text language={languageOf(semantic.path, semantic.preview)} text={semantic.preview}/> :
       <Excerpt text={cleanText(semantic.preview)} path={semantic.path} start={start}/>}
       {semantic.previewTruncated && !result.truncated && <small>{t('Preview truncated.')}</small>}</>;
   }
