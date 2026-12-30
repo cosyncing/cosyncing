@@ -224,7 +224,6 @@ nav>.search {position:relative}
 
 /* Tabs and session header */
 .panes {position:relative;flex:1;min-height:0}
-.panes.above {flex:none;height:40px}
 .pane {position:absolute;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;container:pane / size}
 @container pane (max-height:380px) {
   .chat footer {max-height:40%;padding-block:3px}
@@ -240,8 +239,6 @@ nav>.search {position:relative}
   .chat .observe-bar+.composer:not(:focus-within,:has([role=alert],.chips)):has(textarea:placeholder-shown) {display:none}
 }
 .pane.focus .composer {border-color:var(--faint)}
-.panes.above .tabs:not(:has(.tab)) {background:var(--bg)}
-.panes.above .tabs:not(:has(.tab))>button:last-child {display:none}
 .pane:not(.focus) .tab.selected {color:var(--muted)}
 .sash {position:absolute;touch-action:none;cursor:ew-resize}
 .sash:before {content:"";position:absolute;inset:0 2px;background:var(--line)}
@@ -561,7 +558,6 @@ iframe {width:100%;border:0;flex:1;background:white}
 /* Pages */
 .page {flex:1;width:100%;overflow:auto;padding:20px var(--gutter) 60px;container-type:inline-size}
 .page>* {flex-shrink:0;min-width:0}
-.page>.back {align-self:flex-start;margin:-14px 0 14px -8px;color:var(--muted)}
 .page-title {margin-bottom:22px;gap:10px;flex-wrap:wrap}
 .page-title>:first-child {flex:1;margin-right:auto}
 .page-title>button:not(.primary) {color:var(--muted)}

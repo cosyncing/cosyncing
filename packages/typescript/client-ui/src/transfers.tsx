@@ -68,7 +68,7 @@ export function useTransfers(client: Client, account: string, windowKey: string)
   return { list, cancel, start, clear, reveal, pending, full: pending >= 3 };
 }
 const size = (n: number) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MiB' : Math.ceil(n / 1024) + ' KiB';
-export function Transfers({ manager }: { manager: ReturnType<typeof useTransfers> }) {
+export function Transfers({ manager, focused }: { manager: ReturnType<typeof useTransfers>; focused: boolean }) {
   const { list, cancel, clear, start, full } = manager;
   const [filter, search] = useState('');
   const [status, choose] = useState('');
@@ -77,6 +77,7 @@ export function Transfers({ manager }: { manager: ReturnType<typeof useTransfers
   const all = () => select(visible.map(j => j.id));
   const invert = () => select(visible.map(j => j.id).filter(id => !selected.includes(id)));
   useEffect(() => {
+    if (!focused) return;
     function key(e: KeyboardEvent) {
       if (document.querySelector('dialog[open]')) return;
       if (e.target instanceof HTMLInputElement && e.target.type === 'search' && e.key !== 'Escape') return;

@@ -2,11 +2,11 @@ import { language, t, tr } from './i18n';
 import { StatusPanel } from './status-panel';
 import { Component, useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore, type DragEvent, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, Pin as PinIcon, PinOff, MessageSquare, Monitor, MoreHorizontal,
+import { Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, Pin as PinIcon, PinOff, MessageSquare, Monitor, MoreHorizontal,
   PanelLeft, PanelsTopLeft, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Pin, Attach, Roster } from '@cosyncing/broker-client';
-import { type Account, type ContentResult, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
+import { type Account, type ContentResult, type Host, type WindowEvent, type Page, pageOf, pages, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, sessionRef, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
 import { useHistory } from './history';
 import { identities, saveLater } from './saved';
 import { windowOf } from './usage';
@@ -27,18 +27,18 @@ import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './nav
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
 import { Preferences, type Category } from './settings';
-import { AgentMark, SessionList, groupRoster, StatusMark, unreadCompletions } from './session-list';
+import { TabIcon } from './tab-icon';
+import { SessionList, groupRoster, StatusMark, unreadCompletions } from './session-list';
 import { Applied, Filters, filtering, noFilters, reachesBack } from './filters';
 import { moveTo, pinKey, projectPin, sessionPin, shift, usePins, without } from './pins';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Notice, type Action } from './tools';
-import { arrange, leaves, patch, place, showFile, readLayout, remove, replace, splitReason, type Layout, type Leaf, type Edge, type Side, type SavedLayout } from './layout';
+import { arrange, leaves, patch, place, sessionIn, showFile, readLayout, remove, replace, splitReason, type Layout, type Leaf, type Edge, type Side, type SavedLayout } from './layout';
 
-type Page = 'Overview' | 'Notifications' | 'Scheduled sends' | 'Settings' | 'Transfers' | 'Updates' |
-  'All servers';
 type Pop = 'Commands' | 'Switch session' | 'Find' | 'Search' | 'New' | 'Schedule' | 'Schedule new' | 'Rename' | 'Save layout';
 type Menu = { key: string; pane: string; x: number; y: number; roster?: boolean; folder?: string };
 type Request = { key: string; jump?: { key: string; text?: string; position?: number }; options?: Attach };
 type Destination = { account: Account; key: string; row?: string; position?: number; text?: string; path?: string; title?: string };
+type SettingsLocation = { category: Category; server?: string };
 type Target = Destination | { account: Account; page: Page; category?: Category; server?: string };
 function deviceId(id: string) {
   const key = id + ':client';
@@ -54,8 +54,8 @@ function layoutKey(id: string, windowId: string) {
 function stored(id: string, windowId: string) {
   return readLayout(load<SavedLayout | undefined>(layoutKey(id, windowId), undefined), windowId !== 'primary');
 }
-function tabList(layout: Layout) {
-  return leaves(layout.tree).flatMap(pane => pane.tabs.map(key => [key, pane.id] as [string, string]));
+function sessionTabs(layout: Layout) {
+  return leaves(layout.tree).flatMap(pane => pane.tabs.filter(key => !pageOf(key)).map(key => [key, pane.id] as [string, string]));
 }
 // One faulty message must not take the whole window with it.
 class Guard extends Component<{ children: ReactNode }, { error?: unknown }> {
@@ -90,6 +90,7 @@ function App({ host }: { host: Host }) {
   const [active, pick] = useState(load(activeKey, ''));
   const [adding, show] = useState<{ renew?: Account }>();
   const [destination, target] = useState<Target>();
+  const [settings, configure] = useState<SettingsLocation>({ category: 'General' });
   const [epoch, reload] = useState(0);
   const [error, fail] = useState('');
   useEffect(() => {
@@ -126,7 +127,7 @@ function App({ host }: { host: Host }) {
             localStorage.removeItem(key);
           }
         }
-        const tabs = tabList(layout);
+        const tabs = sessionTabs(layout);
         if (tabs.length && account.id !== active) void host.windows.register(account.id, tabs);
       }
       if (windowId !== 'primary') return;
@@ -163,7 +164,7 @@ function App({ host }: { host: Host }) {
   if (!accounts) return <Busy/>;
   if (!account) return <Servers host={host} choose={choose}/>;
   return <><div className="workspace"><Server.Provider value={account}><Workspace reports={reports} rosters={rosters} key={account.id + ':' + epoch} account={account} host={host} accounts={accounts}
-    choose={(to, next) => choose(to, next)} destination={destination} servers={renew => show({ renew })}
+    settings={settings} configure={configure} choose={choose} destination={destination} servers={renew => show({ renew })}
     forget={id => void forget(id).catch(e => fail(errorText(e)))}/></Server.Provider></div>
     {adding && <Servers host={host} renew={adding.renew} choose={choose} close={() => show(undefined)}/>}</>;
 }
@@ -173,7 +174,8 @@ function offersLive(s?: SessionInfo) {
   const sync = s?.control?.terminalSync;
   return s?.attachMode === 'live' || s?.tool === 'claude' && !!sync?.supported && !!sync.active && sync.input !== 'answer-only';
 }
-function Workspace({ host, reports, rosters, account, servers, accounts, choose, forget, destination }: {
+function Workspace({ host, reports, rosters, account, servers, accounts, choose, forget, destination, settings, configure }: {
+  settings: SettingsLocation; configure(to: SettingsLocation): void;
   host: Host; reports: Map<string, Reading>; rosters: Map<string, Roster>; account: Account; servers: (renew?: Account) => void; accounts: Account[];
   choose: (account: Account, to?: Target) => void; forget(id: string): void; destination?: Target;
 }) {
@@ -215,14 +217,14 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   // A separate window goes with its last tab, on whichever server that was.
   const used = useRef(false);
   useEffect(() => {
-    if (tabList(layout).length) used.current = true;
-    else if (detached && used.current && accounts.every(a => a.id === id || !tabList(stored(a.id, windowId)).length)) window.close();
+    if (panes.some(p => p.tabs.length)) used.current = true;
+    else if (detached && used.current && accounts.every(a => a.id === id || !leaves(stored(a.id, windowId).tree).some(p => p.tabs.length))) window.close();
   }, [layout]);
-  const registration = JSON.stringify(tabList(layout));
+  const registration = JSON.stringify(sessionTabs(layout));
   useLayoutEffect(() => {
     if (!windows) return;
     let current = true;
-    void windows.register(id, tabList(layout)).then(occupied => {
+    void windows.register(id, sessionTabs(layout)).then(occupied => {
       if (current && occupied.length) update(layout => remove(layout, occupied));
     }, e => fail(errorText(e)));
     return () => { current = false; };
@@ -271,10 +273,11 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     prefill(path);
     modal('New');
   }
-  const [page, visit] = useState<Page>();
-  const [category, selectCategory] = useState<Category>('General');
-  // The server whose own page is open in Settings.
-  const [inspected, inspect] = useState<string>();
+  function pageFor(pane: Leaf) {
+    return pageOf(pane.active) ?? (!pane.active && panes.length === 1 ? 'Overview' : undefined);
+  }
+  const page = pageFor(focused);
+  const { category, server: inspected } = settings;
   const [filter, search] = useState('');
   const [refining, refine] = useState(false);
   const [criteria, apply] = useState(noFilters);
@@ -285,10 +288,11 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const [selected, select] = useState<string[]>([]);
   const [narrow, resize] = useState(window.innerWidth < 810);
   const [drawer, toggle] = useState(false);
-  const home = page === 'Overview' || !page && !active && panes.length === 1;
+  const visible = new Set(panes.filter(p => boxes.has(p.id)).map(pageFor));
+  const home = visible.has('Overview');
   const multi = accounts.length > 1;
   const aggregate = all && multi;
-  useReports(host, accounts, reports, home ? 'all' : authorized && page === 'Settings' && category === 'Usage' ? 'quota' : undefined, revision);
+  useReports(host, accounts, reports, home ? 'all' : authorized && visible.has('Settings') && category === 'Usage' ? 'quota' : undefined, revision);
   const previousRoute = useRef('');
   const restoringRoute = useRef(false);
   const cache = useRef(new Map<string, { title: string; rows: Row[] }>());
@@ -310,28 +314,29 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   function reader(key: string) {
     let found = pool.get(key);
     if (!found) {
-      const [tool, session] = key ? JSON.parse(key) : ['', ''];
+      const ref = sessionRef(key);
       const compact = id + ':compact:' + key;
-      found = new Conversation(client, { tool, id: session },
+      found = new Conversation(client, ref ?? { tool: '', id: '' },
         { load: () => load(compact, undefined), save: value => save(compact, value) },
-        key && account.readingId ? new Archive(host, account.readingId, key) : undefined);
+        ref && account.readingId ? new Archive(host, account.readingId, key) : undefined);
     }
     pool.delete(key);
     pool.set(key, found);
     if (pool.size > 8) {
-      const unused = [...pool.keys()].find(k => !panes.some(p => p.active === k));
+      const unused = [...pool.keys()].find(k => !panes.some(p => sessionIn(p) === k));
       if (unused !== undefined) pool.delete(unused);
     }
     return found;
   }
   // Commands sample the focused reader. Only its pane subscribes to frames.
-  const conversation = reader(active);
-  useHistory(host, account, pool, panes, pinnedKeys, sessions, authorized && reachable !== false);
+  const conversation = reader(sessionIn(focused));
+  const streams = useMemo(() => panes.map(p => ({ active: sessionIn(p), tabs: p.tabs })), [panes]);
+  useHistory(host, account, pool, streams, pinnedKeys, sessions, authorized && reachable !== false);
   const state = conversation.snapshot();
-  const session = state.session?.info ?? activeSession;
+  const session = page ? undefined : state.session?.info ?? activeSession;
   const actionsAllowed = state.historyMs !== undefined && state.compatible && state.session?.authority?.canMutate;
   const ready = authorized && !!active && !!session;
-  const title = session?.title || focused.titles?.[active] || session?.id;
+  const title = page ? t(page) : session?.title || focused.titles?.[active] || session?.id;
   useEffect(() => {
     document.title = title ? title + ' · cosyncing' : 'cosyncing';
     return () => { document.title = 'cosyncing'; };
@@ -341,10 +346,9 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const looking = useRef(false);
   const set = (patch: Partial<Layout>) => update(l => ({ ...l, ...patch }));
   useEffect(() => {
-    if (!authorized) return;
-    const route = { id, active, page, ...(page === 'Settings' && { category, server: inspected }), side, file };
+    const route = { id, active, ...(page === 'Settings' && { category, server: inspected }), ...(!page && { side, file }) };
     const key = JSON.stringify(route);
-    if (previousRoute.current !== key) {
+    if (previousRoute.current !== key || restoringRoute.current) {
       if (!previousRoute.current || restoringRoute.current) history.replaceState(route, '');
       else history.pushState(route, '');
       previousRoute.current = key;
@@ -353,17 +357,15 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     function popstate(event: PopStateEvent) {
       const state = event.state;
       if (state?.id !== id || typeof state.active !== 'string') return;
-      if (state.active && !byKey.has(state.active) && !allByKey.has(state.active) && !panes.some(p => p.tabs.includes(state.active))) return;
+      const page = state.active ? pageOf(state.active) : 'Overview';
+      if (!page && !byKey.has(state.active) && !allByKey.has(state.active) && !panes.some(p => p.tabs.includes(state.active))) return;
       restoringRoute.current = true;
-      if (state.active) open(state.active, { values: { side: state.side, file: state.file } });
-      else visit(state.page ?? 'Overview');
-      modal(undefined);
-      if (state.page) visit(state.page);
-      if (state.category) { selectCategory(state.category); inspect(state.server); }
+      if (page) navigate(page, state.category, state.server);
+      else open(state.active, { values: { side: state.side, file: state.file } });
     }
     window.addEventListener('popstate', popstate);
     return () => window.removeEventListener('popstate', popstate);
-  }, [authorized, active, page, category, inspected, side, file, byKey, allByKey, panes]);
+  }, [active, page, category, inspected, side, file, byKey, allByKey, panes]);
   function listFailure(error: unknown) {
     const message = errorText(error);
     if (message.includes('rejected the credential')) {
@@ -568,7 +570,6 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     backup(undefined);
     update(next);
     select([]);
-    visit(undefined);
     modal(undefined);
     toggle(false);
   }
@@ -576,6 +577,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     options?: Attach; title?: string; jump?: Request['jump']; values?: Partial<Leaf>; into?: string; edge?: Edge; before?: string;
   } = {}) {
     const existing = panes.find(p => p.tabs.includes(key));
+    const page = pageOf(key);
     title ??= byKey.get(key)?.title ?? allByKey.get(key)?.title;
     function here() {
       if (closing.current) return;
@@ -590,10 +592,10 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         next = patch(next, next.focus, values.file && !values.file.startsWith('\0')
           ? { ...values, ...showFile(target, { path: values.file }) } : values);
       }
-      showRequest(current => ({ ...current, [next.focus]: { key, options, jump } }));
+      if (!page) showRequest(current => ({ ...current, [next.focus]: { key, options, jump } }));
       showLayout(next);
     }
-    if (!windows || existing || options) here();
+    if (!windows || existing || options || page) here();
     else void Promise.all([
       windows.focus(id, key, jump?.key, jump?.text, values?.file, jump?.position),
       reader(key).prepare(),
@@ -611,13 +613,12 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     backup(layout);
     update(remove(layout, keys, emptyPane));
   }
-  function navigate(where: Page, section: Category = 'General', server?: string) {
-    if (where === 'Settings') { selectCategory(section); inspect(server); }
-    modal(undefined); toggle(false); visit(where);
+  function navigate(where: Page, section?: Category, server?: string) {
+    if (where === 'Settings' && section) configure({ category: section, server });
+    open('page:' + where);
   }
   function panel(name: Side) {
     update(patch(layout, focused.id, { side: side === name ? undefined : name }));
-    visit(undefined);
   }
   function split(pane: Leaf, edge: Edge, key = pane.active) {
     const reason = disabled(pane, edge);
@@ -633,7 +634,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     if (!windows || !key) return;
     try {
       if (movingBlocked(id, pane, key)) { fail(moveError); return; }
-      if (!pane.tabs.includes(key) && await windows.focus(id, key)) return;
+      if (!pageOf(key) && !pane.tabs.includes(key) && await windows.focus(id, key)) return;
       await windows.move(tab(pane, key), to);
     } catch { fail(moveError); }
   }
@@ -695,11 +696,14 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       }
       // Drafts and staged uploads share a session key across windows. Check
       // the destination can read them before releasing the source stream.
-      const draft = server + ':draft:' + key;
-      const text = localStorage.getItem('cosy:' + draft);
-      if (text !== null && typeof JSON.parse(text) !== 'string') throw Error(moveError);
-      await restoreFiles(draft);
-      const next = place(base, dest, key, title, drop?.edge, drop?.before);
+      if (!pageOf(key)) {
+        const draft = server + ':draft:' + key;
+        const text = localStorage.getItem('cosy:' + draft);
+        if (text !== null && typeof JSON.parse(text) !== 'string') throw Error(moveError);
+        await restoreFiles(draft);
+      }
+      const existing = list.find(p => p.tabs.includes(key));
+      const next = existing ? place(base, existing, key) : place(base, dest, key, title, drop?.edge, drop?.before);
       if (closing.current || latest.current !== layout) { await windows.confirm(ticket); return; }
       if (!await windows.confirm(ticket, next.focus)) return;
       if (local) showLayout(next);
@@ -794,13 +798,22 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       setOthers(prev => new Map(prev).set(key, null));
     } finally { if (current()) reads.current.delete(key); }
   }
-  const followAttention = home || page === 'Notifications' || page === 'All servers';
   useEffect(() => {
     const saved = accounts.filter(a => a.id !== id);
     if (!saved.length) return;
     function poll() {
+      for (const other of saved) if (!document.hidden && !reads.current.has(other.id)) void readOther(other);
+    }
+    poll();
+    const timer = setInterval(poll, 30000);
+    return () => clearInterval(timer);
+  }, [accounts, revision]);
+  const followAttention = home || visible.has('Notifications') || visible.has('All servers');
+  useEffect(() => {
+    const saved = accounts.filter(a => a.id !== id);
+    if (!saved.length || !followAttention && (detached || !alerts.enabled)) return;
+    function poll() {
       for (const other of saved) {
-        if (!document.hidden && !reads.current.has(other.id)) void readOther(other);
         const notify = !detached && alerts.enabled && !alerts.muted.includes(other.id);
         if ((notify || followAttention && !document.hidden) && !attentionReads.current.has(other.id)) void readAttention(other, notify);
       }
@@ -899,20 +912,19 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       hint: edge === 'right' ? 'Ctrl \\' : 'Ctrl Shift \\', disabled: disabled(focused, edge), run: () => split(focused, edge) })),
     { label: 'Save layout', run: () => modal('Save layout') },
     ...layouts.map(l => ({ label: t('Restore') + ' ' + l.name, icon: <LayoutPanelLeft/>, run: () => restoreLayout(l) })),
-    ...(['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Settings', 'Updates'] as Page[])
-      .map(p => ({ label: p, run: () => navigate(p) })),
+    ...pages.map(p => ({ label: p, run: () => navigate(p) })),
     { label: 'Usage', run: () => navigate('Settings', 'Usage') },
     { label: 'Keyboard shortcuts', hint: 'F1', run: () => navigate('Settings', 'Shortcuts') },
+    ...(windows && active ? [{ label: 'Move to new window', hint: 'Ctrl Shift N', run: () => move(focused, active, 'new') },
+      ...(detached ? [{ label: 'Move to main window', run: () => move(focused, active, 'main') }] : [])] : []),
     ...(ready ? [
-      { label: 'Find in session', hint: 'Ctrl F', run: () => { visit(undefined); modal('Find'); } },
+      { label: 'Find in session', hint: 'Ctrl F', run: () => modal('Find') },
       { label: pinnedKeys.has(active) ? 'Unpin' : 'Pin', hint: session.title, icon: undefined, run: () => pin(pinnedKeys.has(active) ? without(active) : moveTo(sessionPin(active))) },
-      { label: 'Focus composer', hint: 'Ctrl K', run: () => { visit(undefined); requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus [data-prompt]')?.focus()); } },
+      { label: 'Focus composer', hint: 'Ctrl K', run: () => { requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus [data-prompt]')?.focus()); } },
       { label: 'Hand back to terminal', disabled: actionsAllowed && session.control?.drive.state === 'driving' &&
         session.control.drive.handoffAvailable !== false ? undefined : 'Requires an active, supported Drive session',
         run: () => { if (confirm(t('Hand control back to the terminal?'))) void conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e))); } },
       { label: 'Rename session', run: () => { renameTab(active); modal('Rename'); } },
-      ...(windows ? [{ label: 'Move to new window', hint: 'Ctrl Shift N', run: () => move(focused, active, 'new') },
-        ...(detached ? [{ label: 'Move to main window', run: () => move(focused, active, 'main') }] : [])] : []),
       { label: 'Schedule message', disabled: state.historyMs === undefined ? 'Updating' : undefined, run: () => modal('Schedule') },
       { label: session.appHidden ? 'Unhide session' : 'Hide session', run: () => {
         void client.request('visibility', { ...conversation.ref, hidden: !session.appHidden }).then(() => refresh(), e => fail(errorText(e)));
@@ -947,7 +959,6 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       else if (k === 'f6' && panes.length > 1) {
         const next = panes[(panes.indexOf(focused) + (e.shiftKey ? -1 : 1) + panes.length) % panes.length]!;
         focus(next.id);
-        visit(undefined);
         requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus')?.focus());
       }
       else if (k === 'f1') navigate('Settings', 'Shortcuts');
@@ -956,15 +967,18 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       }
       else if (k === 'f5' || mod && k === 'r') void refresh(true);
       else if (e.altKey && !mod && (k === 'arrowleft' || k === 'arrowright')) history.go(k === 'arrowleft' ? -1 : 1);
-      else if (mod && k === '1') visit(undefined);
+      else if (mod && k === '1') {
+        const last = sessionIn(focused) || tabs.findLast(key => !pageOf(key));
+        if (last) open(last);
+      }
       else if (mod && k === '2') navigate('Notifications');
       else if (mod && k === '3') navigate('Settings', 'Servers');
       else if (mod && k === '5') navigate('Transfers');
       else if (mod && (k === '4' || k === ',')) navigate('Settings');
-      else if (mod && k === 'f' && !e.shiftKey && ready) { visit(undefined); modal('Find'); }
+      else if (mod && k === 'f' && !e.shiftKey && ready) modal('Find');
       else if (mod && k === 'f' || bare && k === '/') {
         toggle(true); set({ collapsed: false }); requestAnimationFrame(() => searchBox.current?.focus());
-      } else if (mod && k === 'k') { visit(undefined); requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus [data-prompt]')?.focus()); }
+      } else if (mod && k === 'k') { requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus [data-prompt]')?.focus()); }
       else if (mod && (k === 'n' || host.desktop && k === 't')) launch();
       // An open editor other than the prompt keeps Escape for itself.
       else if (k === 'escape' && !page && !drawer && document.querySelector('.pane.focus [data-stop]') && !(e.target as Element)?.closest('input,textarea:not([data-prompt]),select')) {
@@ -980,7 +994,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         open(tabs[(tabs.indexOf(active) + by + tabs.length) % tabs.length]!);
       }
       else if (k === 'escape') {
-        if (drawer) toggle(false); else if (page) visit(undefined); else if (selected.length) select([]); else update(patch(layout, focused.id, { side: undefined }));
+        if (drawer) toggle(false); else if (selected.length) select([]); else if (!page) update(patch(layout, focused.id, { side: undefined }));
       } else return;
       e.preventDefault();
     }
@@ -1000,7 +1014,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       {older && loadingFull ? t('Loading…') : older ? t('All sessions') : t('Last 7 days')}</button>}</div>;
   const roster = useMemo(() => <SessionList groups={groups} kept={kept} pinned={places} pins={pins} pin={authorized ? pin : undefined} heading={heading}
     settled={!!full && full.complete !== false} unread={finished} folded={folded} fold={fold} filter={filtered ? JSON.stringify([filter, criteria]) : filter}
-    selected={page ? undefined : active} visible={page ? [] : panes.filter(p => boxes.has(p.id)).map(p => p.active)}
+    selected={page ? undefined : active} visible={panes.filter(p => boxes.has(p.id) && !pageOf(p.active)).map(p => p.active)}
     open={(key, beside) => {
       const edge = beside && (['right', 'bottom'] as const).find(edge => !disabled(focused, edge));
       if (edge) split(focused, edge, key);
@@ -1014,7 +1028,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const scope = multi && <div className="segments scope">{[false, true].map(value =>
     <button key={String(value)} aria-pressed={aggregate === value} onClick={() => setAll(value)}>
       {value ? tr('serverScopeAll') : tr('serverScopeCurrent')}</button>)}</div>;
-  const notices = !home && page !== 'Notifications' ? [] : targets.flatMap(from =>
+  const notices = !home && !visible.has('Notifications') ? [] : targets.flatMap(from =>
     (from.id === id ? events : otherEvents.get(from.id) ?? []).map(event =>
       ({ account: from, event, name: multi ? serverName(from, names) : '' })))
     .filter(n => !clearing.some(c => c.account.id === n.account.id && c.event.id === n.event.id && c.event.revision === n.event.revision))
@@ -1023,7 +1037,6 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const otherLineage = useMemo(() => new Map((home && aggregate ? accounts : []).map(({ id }) =>
     [id, rosterLineage(others.get(id)?.sessions ?? identities(rosters.get(id)?.sessions ?? []), showHidden)])),
     [home, aggregate, accounts, others, showHidden]);
-  const currentPage = home ? 'Overview' : page;
   const unread = targets.reduce((n, a) => n + (a.id === id ? events : otherEvents.get(a.id) ?? []).filter(e => !e.readAt).length, 0);
   const clearedSearch = useRef(0);
   const clearHistory = () => { clearedSearch.current = Date.now(); cache.current.clear(); remember([]); modal(undefined); };
@@ -1031,8 +1044,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const name = serverName(account, names);
   const readable = authorized || preview;
   const rejected = error.includes('rejected the credential');
-  const refused = loading ? <Busy/> : <div className="empty problem" role="alert"><strong>{name}</strong><p>{error}</p><div className="bar">
-    {(home || page === 'Notifications') && scope}
+  const refused = (page?: Page) => loading ? <Busy/> : <div className="empty problem" role="alert"><strong>{name}</strong><p>{error}</p><div className="bar">
+    {(page === 'Overview' || page === 'Notifications') && scope}
     {rejected && <button className="primary" onClick={() => servers(account)}>{t('Sign in again')}</button>}
     <button className="outline" onClick={() => refresh(true)}>{t('Retry')}</button>
     <button onClick={() => navigate('Settings', 'Servers')}>{t('Servers')}</button></div></div>;
@@ -1053,10 +1066,11 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   } else if (menu && menuPane) {
     const { key, roster } = menu;
     const opened = menuPane.tabs.includes(key);
+    const sessionTab = key && !pageOf(key);
     if (roster) actions.push({ label: 'Open', run: () => open(key) });
-    if (key && key === active && !roster && !page &&
+    if (sessionTab && key === active && !roster &&
         ((boxes.get(menuPane.id)?.width ?? 0) <= 520 || side)) {
-      actions.push({ label: 'Find in session', icon: <Search/>, run: () => { visit(undefined); modal('Find'); } },
+      actions.push({ label: 'Find in session', icon: <Search/>, run: () => modal('Find') },
         { label: 'Review changes', icon: <GitCompare/>, run: () => panel('Changes') },
         { label: 'Browse files', icon: <FilesIcon/>, run: () => panel('Files') },
         { label: 'Terminal output', icon: <Terminal/>, run: () => panel('Terminal') });
@@ -1071,8 +1085,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       actions.push({ label: opened ? 'Move to new window' : 'Open in new window', icon: <PanelsTopLeft/>, hint: roster ? undefined : 'Ctrl ⇧ N', run: () => move(menuPane, key, 'new') });
       if (detached) actions.push({ label: 'Move to main window', run: () => move(menuPane, key, 'main') });
     }
-    if (key && authorized) pinActions(key, sessionPin(key));
-    if (key && authorized) {
+    if (sessionTab && authorized) {
+      pinActions(key, sessionPin(key));
       actions.push({ label: 'Rename', group: true, run: () => { renameTab(key); modal('Rename'); } },
         { label: menuSession?.appHidden ? 'Unhide session' : 'Hide session', run: () => {
           void client.request('visibility', { ...reader(key).ref, hidden: !menuSession?.appHidden }).then(() => refresh(), e => fail(errorText(e)));
@@ -1084,7 +1098,42 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     if (others.length) actions.push({ label: 'Close all', run: () => closeTabs(menuPane.tabs) });
     if (!roster) actions.push({ label: 'Command palette', group: true, icon: <Command/>, hint: 'Ctrl ⇧ P', run: () => modal('Commands') });
   }
-  const back = page && page !== 'Overview' && page !== 'Settings' && page !== 'Notifications';
+  function renderPage(page: Page, focused: boolean) {
+    return <Guard key={page}><div className="page">
+      {page === 'Settings' ? <Preferences quota={of => reports.get(of)?.quota} category={category} server={inspected} select={(to, server) => navigate('Settings', to, server)}
+        navigate={navigate} host={host} account={account} running={new Map(accounts.map(a =>
+          [a.id, countSessions((a.id === id ? sessions : others.get(a.id)?.sessions) ?? [], { hidden: showHidden, background, ide }).running]))} accounts={accounts} client={authorized ? client : undefined} display={display} change={change} locale={locale} relocate={setLocale}
+        hidden={showHidden} showHidden={hidden} overrides={Object.keys(filters).length} resetOverrides={() => setFilters({})}
+        alerts={alerts} changeAlerts={changeAlerts} names={names} rename={rename} choose={to => { if (to.id !== id) choose(to); }}
+        add={() => servers()} forget={forget}
+        layouts={layouts} saveLayout={() => modal('Save layout')} restore={name => { const found = layouts.find(l => l.name === name); if (found) restoreLayout(found); }}
+        drop={name => setLayouts(layouts.filter(l => l.name !== name))} clearHistory={clearHistory} historyEmpty={!cache.current.size && !recent.length}/> :
+      page === 'Transfers' ? <Transfers manager={transfers} focused={focused}/> :
+      page === 'Updates' ? <Updates accounts={accounts} host={host} names={names}/> :
+      page === 'All servers' ? <section className="overview"><header className="page-title"><h2>{t(page)}</h2></header>
+        <AllServers accounts={accounts} host={host} active={id} recent={reachable === false ? null : { sessions, complete }} others={others}
+          reload={to => to.id === id ? refresh(true) : readOther(to, true)}
+          unread={finished} otherUnread={otherUnread} open={go} background={background} ide={ide} scale={scale}/></section> :
+      !authorized && !(page === 'Overview' && preview) &&
+        !((page === 'Overview' || page === 'Notifications') && (aggregate || loading)) ? refused(page) :
+      page === 'Notifications' ? <Inbox notices={notices} loading={loadingNotices} scope={scope}
+        refresh={() => refresh(true)} act={markEvent}
+        clear={clearing.length ? <button onClick={() => clear([])}>{t('Undo clear')} · {clearing.length}</button> :
+          notices.some(n => n.event.state !== 'active') &&
+            <button onClick={() => clear(notices.filter(n => n.event.state !== 'active'))}>{t('Clear resolved notifications')}</button>}/> :
+      page === 'Scheduled sends' ? <section><header className="page-title"><h2>{t('Scheduled sends')}</h2>{scope}
+        <button className="primary" onClick={() => modal('Schedule new')}><CalendarClock/>{t('Schedule new session')}</button></header>
+        {targets.map(a => <Schedules account={a} key={a.id} client={host.client(a.id)} name={aggregate ? serverName(a, names) : ''}/>)}</section> :
+      <Overview updating={preview} offline={reachable === false} retry={() => refresh(true)} sources={targets.map(a => ({ ...reports.get(a.id), account: a, name: serverName(a, names), color: accounts.indexOf(a),
+        lineage: a.id === id ? recentLineage : otherLineage.get(a.id) ?? new Map(),
+        complete: a.id === id ? authorized && complete : !!others.get(a.id) && others.get(a.id)?.complete !== false,
+        selected: quotaSelection(a.id) ?? quotaSelection(id), unread: a.id === id ? finished : otherUnread.get(a.id) }))}
+        scope={scope} host={host} accounts={accounts} revision={revision} notices={notices} loading={loadingNotices}
+        hidden={showHidden} background={background} ide={ide} open={go} read={n => markEvent(n, false)}
+        inbox={() => navigate('Notifications')} scheduled={() => navigate('Scheduled sends')}
+        usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Usage')}/>}
+    </div></Guard>;
+  }
   return <>
     {narrow && drawer && <button className="scrim" aria-label={t('Toggle sidebar')} onClick={() => toggle(false)}/>}
     {sidebar && <><nav style={style}><header><button className="brand" title={t('Overview')} aria-label="cosyncing" onClick={() => navigate('Overview')}>
@@ -1092,7 +1141,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       <button title={t('Refresh')} onClick={() => refresh(true)}><RefreshCw/></button>
       <button title={t('Toggle sidebar')} onClick={() => narrow ? toggle(false) : set({ collapsed: true })}><PanelLeft/></button></header>
       <button title={t('New session')} disabled={!authorized} onClick={() => launch()}><SquarePen/>{t('New session')}</button>
-      <button aria-current={home ? 'page' : undefined} onClick={() => navigate('Overview')}><LayoutPanelLeft/>{t('Overview')}</button>
+      <button aria-current={page === 'Overview' ? 'page' : undefined} onClick={() => navigate('Overview')}><LayoutPanelLeft/>{t('Overview')}</button>
       <button aria-current={page === 'Notifications' ? 'page' : undefined} onClick={() => navigate('Notifications')}>
         <Bell/><span>{t('Notifications')}</span>{!!unread && <small>{unread}</small>}</button>
       <div className="search"><Search/><input placeholder={tr('sessionRosterSearchHint')} aria-label={t('Filter sessions')} ref={searchBox}
@@ -1112,14 +1161,17 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         <button title={t('Settings')} aria-current={page === 'Settings' ? 'page' : undefined} onClick={() => navigate('Settings')}><Settings/></button></div>
     </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
     <main style={style} ref={main}>
-      <div className={'panes' + (currentPage || !readable ? ' above' : '')}>
+      <div className="panes">
         {panes.map(pane => {
-          const box = currentPage || !readable ? pane === focused ? { x: 0, y: 0, width: size.width, height: 40 } : undefined : boxes.get(pane.id);
+          const box = boxes.get(pane.id);
+          const page = pageFor(pane);
+          const stream = sessionIn(pane);
           return <Guard key={pane.id}><Pane pane={pane} box={box} disabled={edge => disabled(pane, edge)} focused={focused === pane}
-            right={!!box && box.x + box.width === size.width} sidebar={sidebar} page={!!currentPage}
+            right={!!box && box.x + box.width === size.width} sidebar={sidebar}
+            content={box && (page ? renderPage(page, focused === pane) : !readable ? refused() : null)}
             toggle={() => narrow ? toggle(!drawer) : set({ collapsed: !layout.collapsed })}
-            host={host} account={account} name={name} authorized={authorized} preview={preview} offline={reachable === false} conversation={reader(pane.active)}
-            request={requests[pane.id]?.key === pane.active ? requests[pane.id] : undefined} cache={cache.current}
+            host={host} account={account} name={name} authorized={authorized} preview={preview} offline={reachable === false} conversation={reader(stream)}
+            request={requests[pane.id]?.key === stream ? requests[pane.id] : undefined} cache={cache.current}
             byKey={byKey} allByKey={allByKey} lineage={lineage} finished={finished} transfers={transfers}
             latency={latency} filters={filters} setFilters={setFilters} display={display} fail={fail} setSessions={setSessions}
             recent={recent} remember={remember} modal={modal} open={open} context={context}
@@ -1129,7 +1181,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
             lift={lift} settle={settle} drop={drop} find={pop === 'Find' && pane === focused}/>
           </Guard>;
         })}
-        {!currentPage && readable && sashes.map(({ node, box, length, offset, min, max }, index) =>
+        {sashes.map(({ node, box, length, offset, min, max }, index) =>
           <Splitter key={index} value={offset} set={value => set({ tree: replace(layout.tree, node, { ...node, ratio: value / length }) })}
             sash={{ vertical: node.vertical, min, max, length, style: { left: box.x, top: box.y, width: box.width, height: box.height } }}/>)}
       </div>
@@ -1137,41 +1189,6 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         <button title={t('Dismiss')} onClick={() => fail('')}><X/></button></div>}
       {undo && <div className="toast">{t('Tab closed')}<button onClick={() => { update(undo); backup(undefined); }}>{t('Undo')}</button>
         <button title={t('Dismiss')} onClick={() => backup(undefined)}><X/></button></div>}
-      <Guard key={currentPage}>{currentPage ? <div className="page" key={currentPage}>
-        {back && <button className="back" onClick={() => page === 'All servers' ? navigate('Overview') : page === 'Updates' ? navigate('Settings', 'Servers') : navigate('Settings', 'General')}>
-          <ArrowLeft/>{t(page === 'All servers' ? 'Overview' : 'Settings')}</button>}
-        {page === 'Settings' ? <Preferences quota={of => reports.get(of)?.quota} category={category} server={inspected} select={(to, server) => navigate('Settings', to, server)}
-          navigate={navigate} host={host} account={account} running={new Map(accounts.map(a =>
-            [a.id, countSessions((a.id === id ? sessions : others.get(a.id)?.sessions) ?? [], { hidden: showHidden, background, ide }).running]))} accounts={accounts} client={authorized ? client : undefined} display={display} change={change} locale={locale} relocate={setLocale}
-          hidden={showHidden} showHidden={hidden} overrides={Object.keys(filters).length} resetOverrides={() => setFilters({})}
-          alerts={alerts} changeAlerts={changeAlerts} names={names} rename={rename} choose={to => { if (to.id !== id) choose(to); }}
-          add={() => servers()} forget={forget}
-          layouts={layouts} saveLayout={() => modal('Save layout')} restore={name => { const found = layouts.find(l => l.name === name); if (found) restoreLayout(found); }}
-          drop={name => setLayouts(layouts.filter(l => l.name !== name))} clearHistory={clearHistory} historyEmpty={!cache.current.size && !recent.length}/> :
-        page === 'Transfers' ? <Transfers manager={transfers}/> :
-        page === 'Updates' ? <Updates accounts={accounts} host={host} names={names}/> :
-        page === 'All servers' ? <section className="overview"><header className="page-title"><h2>{t(page)}</h2></header>
-          <AllServers accounts={accounts} host={host} active={id} recent={reachable === false ? null : { sessions, complete }} others={others}
-            reload={to => to.id === id ? refresh(true) : readOther(to, true)}
-            unread={finished} otherUnread={otherUnread} open={go} background={background} ide={ide} scale={scale}/></section> :
-        !authorized && !(home && preview) && !((home || page === 'Notifications') && (aggregate || loading)) ? refused :
-        page === 'Notifications' ? <Inbox notices={notices} loading={loadingNotices} scope={scope}
-          refresh={() => refresh(true)} act={markEvent}
-          clear={clearing.length ? <button onClick={() => clear([])}>{t('Undo clear')} · {clearing.length}</button> :
-            notices.some(n => n.event.state !== 'active') &&
-              <button onClick={() => clear(notices.filter(n => n.event.state !== 'active'))}>{t('Clear resolved notifications')}</button>}/> :
-        page === 'Scheduled sends' ? <section><header className="page-title"><h2>{t('Scheduled sends')}</h2>{scope}
-          <button className="primary" onClick={() => modal('Schedule new')}><CalendarClock/>{t('Schedule new session')}</button></header>
-          {targets.map(a => <Schedules account={a} key={a.id} client={host.client(a.id)} name={aggregate ? serverName(a, names) : ''}/>)}</section> :
-        <Overview updating={preview} offline={reachable === false} retry={() => refresh(true)} sources={targets.map(a => ({ ...reports.get(a.id), account: a, name: serverName(a, names), color: accounts.indexOf(a),
-          lineage: a.id === id ? recentLineage : otherLineage.get(a.id) ?? new Map(),
-          complete: a.id === id ? authorized && complete : !!others.get(a.id) && others.get(a.id)?.complete !== false,
-          selected: quotaSelection(a.id) ?? quotaSelection(id), unread: a.id === id ? finished : otherUnread.get(a.id) }))}
-          scope={scope} host={host} accounts={accounts} revision={revision} notices={notices} loading={loadingNotices}
-          hidden={showHidden} background={background} ide={ide} open={go} read={n => markEvent(n, false)}
-          inbox={() => navigate('Notifications')} scheduled={() => navigate('Scheduled sends')}
-          usage={() => navigate('Settings', 'Usage')} quota={() => navigate('Settings', 'Usage')}/>}
-      </div> : !readable ? refused : null}</Guard>
     </main>
     {menu && (menuPane || menu.folder) && <TabMenu menu={menu} actions={actions} close={() => context(undefined)}/>}
     {(pop === 'Switch session' || pop === 'Commands') && <Palette find={pop === 'Switch session'} title={t(pop)}
@@ -1242,13 +1259,14 @@ function Since({ start }: { start?: number }) {
 
 const tabType = 'application/x-session-tab';
 function movingBlocked(id: string, pane: Leaf, key: string) {
+  if (pageOf(key)) return false;
   return filesPending(id + ':draft:' + key) || key === pane.active &&
     !!document.querySelector('[data-pane="' + pane.id + '"] .composer[aria-busy=true]');
 }
-function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host, account, name, authorized, preview, offline, conversation,
+function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, host, account, name, authorized, preview, offline, conversation,
   request, cache, byKey, allByKey, lineage, finished, transfers, latency, filters, setFilters, display, fail, setSessions,
   recent, remember, modal, open, context, focus, close, split, set, selected, select, lift, settle, drop, find }: {
-  pane: Leaf; box?: Bounds; disabled(edge: Edge): string | undefined; focused: boolean; right: boolean; sidebar: boolean; page: boolean; toggle(): void;
+  pane: Leaf; box?: Bounds; disabled(edge: Edge): string | undefined; focused: boolean; right: boolean; sidebar: boolean; content?: ReactNode; toggle(): void;
   host: Host; account: Account; name: string; authorized: boolean; preview: boolean; offline: boolean; conversation: Conversation; request?: Request;
   cache: Map<string, { title: string; rows: Row[] }>; byKey: Map<string, SessionInfo>; allByKey: Map<string, SessionInfo>;
   lineage: ReturnType<typeof rosterLineage>; finished: Set<string>; transfers: ReturnType<typeof useTransfers>; latency: number;
@@ -1261,7 +1279,9 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   drop(ticket: string, item: Tab, target: Drop): void; find: boolean;
 }) {
   const { id } = account;
-  const { active, tabs, side } = pane;
+  const { tabs, side } = pane;
+  const active = sessionIn(pane);
+  const page = !!pageOf(pane.active);
   // Beside the conversation while both fit, below it in a narrow pane. The
   // toolbar and the message box stay in reach either way.
   const beside = !box || box.width >= 641;
@@ -1290,7 +1310,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   // Tabs narrow to their icon. Past that a list holds the rest: a tab is
   // never cut at the edge.
   const fit = room ? Math.max(1, 1 + Math.floor((room - 152) / 42)) : tabs.length;
-  const first = Math.max(0, Math.min(tabs.length - fit, tabs.indexOf(active) - fit + 1));
+  const first = Math.max(0, Math.min(tabs.length - fit, tabs.indexOf(pane.active) - fit + 1));
   const shownTabs = tabs.slice(first, first + fit);
   useLayoutEffect(() => { expand(false); anchor(undefined); locate(undefined); reviewFile(undefined); }, [active]);
   useLayoutEffect(() => { if (side !== 'Files' || page) { expand(false); anchor(undefined); } }, [side, page]);
@@ -1302,7 +1322,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   }, [conversation, preview, authorized]);
   // Until the first history since opening. A dropped connection keeps the page.
   const updating = state.historyMs === undefined;
-  const expanded = side === 'Files' && full && !updating;
+  const expanded = !page && side === 'Files' && full && !updating;
   const prior = useMemo(() => updating && state.rows.length ? previewRows(state.rows) : undefined, [updating, state.rows]);
   const reading = prior ? { ...state, rows: prior, compatible: false, outbox: undefined } : state;
   const searchWindow = state.findPage ?? reading;
@@ -1320,6 +1340,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
   const titles = useMemo(() => {
     const names: Record<string, string> = {};
     for (const key of tabs) {
+      if (pageOf(key)) continue;
       const row = byKey.get(key) ?? allByKey.get(key);
       const title = (key === active && session?.title) || row?.title || pane.titles?.[key] || row?.id;
       if (title) names[key] = title;
@@ -1383,8 +1404,24 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
     const timer = setTimeout(() => expire(true), 120);
     return () => clearTimeout(timer);
   }, [switching, conversation]);
+  // Report refreshes and interactions with another pane leave the editor alone.
+  const editor = useMemo(() => <>
+    {/* Returning to a session keeps the band's space, but shows it only once it is current. */}
+    <div style={{ display: 'contents', visibility: updating ? 'hidden' : undefined }} inert={updating}>
+      {(!updating || state.loaded) && <LiveBand key={'live' + active} account={id} state={state} conversation={conversation}/>}</div>
+    <div style={{ display: 'contents' }} inert={!!switching}>{switching ? expired ?
+      <Busy shape="chat-lines" delay={0}/> : previous.current!.transcript : transcript}</div>
+    {(switching || !!prior?.length) && <div className="composer-space" aria-hidden="true"/>}
+    {authorized && (!updating || !prior && state.status === 'Offline') && !switching && !state.occupied && (state.attached || state.status === 'Offline') &&
+      <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation}
+        client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
+  </>, [conversation, state, pane, session?.cwd, shows, jump, quoted, authorized, switching, expired, language]);
   if (!box) return null;
   const reason = disabled('right');
+  function label(key: string) {
+    const page = pageOf(key);
+    return page ? t(page) : titles[key] || t('Session');
+  }
   function area(event: DragEvent<HTMLDivElement>) {
     if (!event.dataTransfer.types.includes(tabType)) return;
     if ((event.target as Element).closest('.tabs')) return 'strip';
@@ -1395,7 +1432,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
     if (Math.min(x, y, 1 - x, 1 - y) < .3 && !disabled(edge)) return edge;
   }
   return <div className={'pane' + (focused ? ' focus' : '') + (!box.y ? ' top' : '') + (right ? ' right' : '') + (!box.x && !sidebar ? ' left' : '')}
-    data-pane={pane.id} tabIndex={-1} role="group" aria-label={titles[active] || t('Session')} onFocusCapture={focus} onPointerDownCapture={focus}
+    data-pane={pane.id} tabIndex={-1} role="group" aria-label={label(pane.active)} onFocusCapture={focus} onPointerDownCapture={focus}
     style={{ left: box.x, top: box.y, width: box.width, height: box.height, '--panel': (beside ? panelWidth : panelHeight) + 'px' } as CSSProperties}
     onDragOver={e => {
       const areaName = area(e);
@@ -1416,31 +1453,31 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
     <header className="tabs" inert={expanded}>{!sidebar && !box.x && !box.y && <button title={t('Toggle sidebar')} onClick={toggle}><PanelLeft/></button>}
       <div className="strip" ref={strip}>{shownTabs.map(key => <div key={key} data-key={key} draggable
         onContextMenu={e => { e.preventDefault(); context({ key, pane: pane.id, x: e.clientX, y: e.clientY }); }}
-        onDragStart={e => lift(e, pane, key)} onDragEnd={e => { highlight(undefined); settle(e); }} className={'tab' + (!page && key === active ? ' selected' : '') + (selected.includes(key) ? ' marked' : '')}
+        onDragStart={e => lift(e, pane, key)} onDragEnd={e => { highlight(undefined); settle(e); }} className={'tab' + (key === pane.active ? ' selected' : '') + (selected.includes(key) ? ' marked' : '')}
         onAuxClick={e => { if (e.button === 1) close([key]); }}>
-        <button aria-pressed={selected.includes(key)} title={titles[key]} onClick={e => {
+        <button aria-pressed={selected.includes(key)} title={label(key)} onClick={e => {
           if (e.ctrlKey || e.metaKey) select(selected.includes(key) ? selected.filter(t => t !== key) : [...selected, key]);
-          else if (e.shiftKey && active) {
-            const from = tabs.indexOf(active), to = tabs.indexOf(key);
+          else if (e.shiftKey && pane.active) {
+            const from = tabs.indexOf(pane.active), to = tabs.indexOf(key);
             select(tabs.slice(Math.min(from, to), Math.max(from, to) + 1));
           } else open(key);
-        }}><AgentMark tool={JSON.parse(key)[0]}/><span className="truncate">{titles[key] || t('Session')}</span>
-          {!(key === active && prior?.length) && <StatusMark status={lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/>}</button>
-        <button title={t('Close session')} onClick={() => close(selected.includes(key) ? selected : [key])}><X/></button></div>)}</div>
+        }}><TabIcon tab={key}/><span className="truncate">{label(key)}</span>
+          {!pageOf(key) && !(key === active && prior?.length) && <StatusMark status={lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/>}</button>
+        <button title={t(pageOf(key) ? 'Close' : 'Close session')} onClick={() => close(selected.includes(key) ? selected : [key])}><X/></button></div>)}</div>
       {tabs.length > 1 && fit < tabs.length && <button className="more-tabs" title={t('All tabs')} aria-haspopup="menu" onClick={e => {
         const rect = e.currentTarget.getBoundingClientRect();
         listTabs({ x: rect.left, y: rect.bottom });
       }}>{tabs.length}<ChevronDown/></button>}
-      {!page && <button title={t(reason ?? 'Split right')} aria-label={t('Split right')} disabled={!!reason} onClick={() => split('right')}><Columns2/></button>}
+      <button title={t(reason ?? 'Split right')} aria-label={t('Split right')} disabled={!!reason} onClick={() => split('right')}><Columns2/></button>
       <button title={t('More actions')} aria-haspopup="menu" onClick={e => {
         const rect = e.currentTarget.getBoundingClientRect();
-        context({ pane: pane.id, key: active, x: rect.left, y: rect.bottom });
+        context({ pane: pane.id, key: pane.active, x: rect.left, y: rect.bottom });
       }}><MoreHorizontal/></button>
     </header>
     {listed && <TabMenu menu={listed} close={() => listTabs(undefined)} actions={tabs.map(key => ({
-      label: titles[key] || 'Session', icon: <AgentMark tool={JSON.parse(key)[0]}/>, run: () => open(key) }))}/>}
+      label: label(key), icon: <TabIcon tab={key}/>, run: () => open(key) }))}/>}
     {zone && <div className={'drop ' + zone}>{t('Open here')}</div>}
-    {!page && (authorized || preview) && (!active ? <div className="empty">
+    {content ?? (!active ? <div className="empty">
       <button onClick={() => modal('Switch session')}>{t('Switch session')}</button>
       <button title={t('Close')} onClick={() => close([], pane.id)}><X/></button>
     </div> : <div className={beside ? 'body' : 'body stacked'}>
@@ -1463,15 +1500,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, page, toggle, host
           {state.status === 'Failed' && <button onClick={() => conversation.open()}>{t('Retry')}</button>}
           <button title={t('Dismiss')} onClick={() => conversation.dismiss()}><X/></button></div>}
         {focused && <Playback/>}
-        {/* Returning to a session keeps the band's space, but shows it only once it is current. */}
-        <div style={{ display: 'contents', visibility: updating ? 'hidden' : undefined }} inert={updating}>
-          {(!updating || state.loaded) && <LiveBand key={'live' + active} account={id} state={state} conversation={conversation}/>}</div>
-        <div style={{ display: 'contents' }} inert={!!switching}>{switching ? expired ?
-          <Busy shape="chat-lines" delay={0}/> : previous.current!.transcript : transcript}</div>
-        {(switching || !!prior?.length) && <div className="composer-space" aria-hidden="true"/>}
-        {authorized && (!updating || !prior && state.status === 'Offline') && !switching && !state.occupied && (state.attached || state.status === 'Offline') &&
-          <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation}
-            client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
+        {editor}
         </section>
         {side && updating && <aside className="panel"><Busy shape="list"/></aside>}
         {side && !updating && <>{beside ? <Splitter value={panelWidth} max={box.width - 341} set={width => set({ width })}/> :

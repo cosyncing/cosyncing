@@ -45,6 +45,19 @@ export type PreviousResult = Omit<PreviousSummary, 'servers'> & {
   existing: string[]; conflicts: string[]; blockedProxies: string[]; skippedAddresses: number;
   skipped: { group: keyof PreviousChoices; reason: 'existing' | 'missing' | 'full' | 'unselected'; count: number }[];
 };
+export const pages = ['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Settings', 'Updates'] as const;
+export type Page = typeof pages[number];
+export function pageOf(key: string) {
+  if (typeof key === 'string' && key.startsWith('page:')) return pages.find(name => key === 'page:' + name);
+}
+export function sessionRef(key: string): Ref | undefined {
+  if (typeof key !== 'string' || !key.startsWith('[')) return;
+  try {
+    const ref = JSON.parse(key);
+    if (Array.isArray(ref) && ref.length === 2 && ref.every(s => typeof s === 'string' && s) && JSON.stringify(ref) === key)
+      return { tool: ref[0], id: ref[1] };
+  } catch { /* Invalid tab key. */ }
+}
 export type Tab = { server: string; key: string; source: string; title?: string };
 export type Drop = { pane: string; edge?: 'left' | 'right' | 'top' | 'bottom'; before?: string };
 export type WindowEvent =

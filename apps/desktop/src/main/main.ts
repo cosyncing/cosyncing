@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { connect, originOf, type Client, type Profile, type Ref, type Stream, type Attach,
   type Operation, type Arguments, type Outgoing } from '@cosyncing/broker-client';
-import { sessionKey, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
+import { pageOf, sessionKey, sessionRef, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
 import { content } from './content';
 import { redeem } from './pairing';
 import * as installer from './install';
@@ -518,7 +518,7 @@ async function clearContent(id: string) {
 ipcMain.handle('content', (event, readingId: string, edit: ContentEdit) => {
   verify(event);
   const id = [...readingIds].find(([, key]) => key === readingId)?.[0];
-  if (!id || typeof edit === 'object' && 'transcript' in edit && !validKey(edit.transcript)) return {};
+  if (!id || typeof edit === 'object' && 'transcript' in edit && !sessionRef(edit.transcript)) return {};
   return content(home, id, edit, () => readingIds.get(id) === readingId && saved.has(id) && !sessionOnly.has(id));
 });
 let paired: { id: string; name: string } | undefined;
@@ -961,16 +961,11 @@ function focusWindow(window: BrowserWindow) {
   window.show();
   window.focus();
 }
-function validKey(key: string) {
-  if (typeof key !== 'string') return false;
-  const ref = JSON.parse(key);
-  return Array.isArray(ref) && ref.length === 2 && ref.every(s => typeof s === 'string' && s) && JSON.stringify(ref) === key;
-}
 // Register inactive tabs too. Switching servers leaves their ownership intact.
 ipcMain.handle('tabs', (event, server: string, tabs: [string, string][]) => {
   const window = senderWindow(event);
   if (!saved.has(server) && !temporary.has(server) || !Array.isArray(tabs) ||
-      !tabs.every(([key, pane]) => validPane(pane) && validKey(key))) throw Error('Invalid tabs.');
+      !tabs.every(([key, pane]) => validPane(pane) && sessionRef(key))) throw Error('Invalid tabs.');
   const occupied: string[] = [];
   for (const [key, owner] of owners) if (owner.window === window && owner.server === server) owners.delete(key);
   for (const [key, pane] of tabs) {
@@ -1016,11 +1011,14 @@ ipcMain.handle('tabs-ready', event => {
 });
 // A session from the sidebar need not be open anywhere yet.
 function movable(source: BrowserWindow, tab: Tab) {
+  if (!validPane(tab.source)) return false;
+  if (pageOf(tab.key)) return saved.has(tab.server) || temporary.has(tab.server);
+  if (!clients.has(tab.server) || !sessionRef(tab.key)) return false;
   const owner = owners.get(targetKey(tab.server, tab.key));
   return !owner || owner.window === source && owner.pane === tab.source;
 }
 function moveTab(source: BrowserWindow, tab: Tab, destination?: BrowserWindow, drop?: Drop, point?: Electron.Point, main = false) {
-  if (!validPane(tab.source) || !validKey(tab.key) || !clients.has(tab.server) || !movable(source, tab) ||
+  if (!movable(source, tab) ||
       source === destination || [...moves.values()].some(m => m.tab.key === tab.key && m.tab.server === tab.server || m.target === destination)) {
     send(source, { kind: 'failed', tab });
     return;
@@ -1041,16 +1039,18 @@ ipcMain.handle('confirm-tab', (event, ticket: string, pane?: string) => {
   const move = moves.get(ticket);
   if (!move || target !== move.target) return false;
   const { source, tab } = move;
-  const key = targetKey(tab.server, tab.key);
   if (!pane || !validPane(pane) || !movable(source, tab)) {
     cancelMove(ticket);
     return false;
   }
   clearTimeout(move.timer);
   moves.delete(ticket);
-  const win = source.webContents.id;
-  if (streams.get(win)?.get(tab.source)?.target === key) disconnect(win, tab.source);
-  owners.set(key, { window: target, server: tab.server, pane });
+  if (!pageOf(tab.key)) {
+    const key = targetKey(tab.server, tab.key);
+    const win = source.webContents.id;
+    if (streams.get(win)?.get(tab.source)?.target === key) disconnect(win, tab.source);
+    owners.set(key, { window: target, server: tab.server, pane });
+  }
   send(source, { kind: 'remove', tab });
   focusWindow(target);
   return true;
@@ -1059,7 +1059,7 @@ ipcMain.handle('confirm-tab', (event, ticket: string, pane?: string) => {
 let drag: { source: BrowserWindow; tab: Tab; ticket: string } | undefined;
 ipcMain.handle('drag-tab', (event, tab: Tab, ticket: string) => {
   const source = senderWindow(event);
-  if (validKey(tab.key) && movable(source, tab) && typeof ticket === 'string' && /^[a-f0-9-]{36}$/.test(ticket)) drag = { source, tab, ticket };
+  if (movable(source, tab) && typeof ticket === 'string' && /^[a-f0-9-]{36}$/.test(ticket)) drag = { source, tab, ticket };
 });
 ipcMain.handle('drop-tab', (event, ticket: string, drop: Drop) => {
   const target = senderWindow(event);

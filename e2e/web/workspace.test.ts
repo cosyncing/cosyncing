@@ -225,6 +225,13 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByRole('button', { name: 'About', exact: true }).click();
         await page.getByLabel('Show debug views').check();
         await page.keyboard.press('Control+1');
+        await page.locator('.toolbar').getByText('Release notes').waitFor();
+        await page.keyboard.press('Alt+ArrowLeft');
+        await page.getByLabel('Show debug views').waitFor();
+        await page.keyboard.press('Escape');
+        await page.locator('.tab.selected').getByTitle('Settings').waitFor();
+        await page.keyboard.press('Alt+ArrowRight');
+        await page.locator('.toolbar').getByText('Release notes').waitFor();
         await command('Diagnostics');
         await page.getByText('Retained messages').waitFor();
         const [report] = await Promise.all([page.waitForEvent('download'), page.getByText('Export measurements').click()]);
@@ -287,6 +294,8 @@ test('review a live change, chat, inspect an isolated document and return throug
         await page.getByRole('button', { name: 'Select all', exact: true }).click();
         await page.getByRole('button', { name: 'Clear finished', exact: true }).click();
         await page.getByText('No matching downloads in this window.').waitFor();
+        await page.keyboard.press('Control+1');
+        await page.locator('.toolbar').getByText('Other work').waitFor();
         await command('Schedule message');
         const schedule = page.getByRole('dialog');
         await schedule.locator('textarea').fill('Review again tomorrow');
@@ -331,7 +340,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         await pi.hello([{ t: 'user', key: 'summary', text: 'Summary so far' }, ...kept]);
         await conversation.getByText('Summary so far', { exact: true }).waitFor();
         expect(await conversation.getByText('Write the release notes', { exact: true }).count()).toBe(0);
-        await page.getByTitle('Settings', { exact: true }).click();
+        await roster.getByTitle('Settings', { exact: true }).click();
         const settings = page.locator('.settings-index');
         const usagePage = settings.getByRole('button', { name: 'Usage overview' });
         await usagePage.click();
@@ -357,6 +366,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         ] as const) {
           await page.locator('.page select:has(option[value=ja])').selectOption(locale);
           await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+          await page.locator('.tab.selected').getByTitle(heading, { exact: true }).waitFor();
           await page.getByRole('button', { name: appearance, exact: true }).click();
           await page.getByRole('heading', { name: appearance, exact: true }).waitFor();
           await page.getByRole('button', { name: general, exact: true }).click();

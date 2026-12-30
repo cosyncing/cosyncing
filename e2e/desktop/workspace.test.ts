@@ -293,6 +293,7 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       await search.fill(archive);
       await old.click();
       await first.locator('.tab.selected').getByText(archive, { exact: true }).waitFor();
+      await first.locator('.tab').getByTitle('All servers', { exact: true }).click({ button: 'middle' });
       await sidebar.getByText(pi.title, { exact: true }).click();
       await first.getByText('Inspect the queue', { exact: true }).waitFor();
       expect(primary.lists.filter(r => r.window === 'all')).toHaveLength(1);
@@ -454,7 +455,7 @@ test('All servers and the sidebar respect background and IDE settings without hi
           if (background) expected.push(exec.title || exec.id);
           if (showIde) expected.push(ide.title || ide.id);
           expected.sort();
-          await first.getByTitle('Settings', { exact: true }).click();
+          await first.getByRole('navigation').getByTitle('Settings', { exact: true }).click();
           await first.getByRole('button', { name: 'Conversation', exact: true }).click();
           await first.getByLabel('Show background sessions').setChecked(background);
           await first.getByLabel('Show VS Code sessions').setChecked(showIde);
@@ -594,6 +595,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       await connection.selectOption(backup.origin);
       await secondary.getByText('Active address').waitFor();
       const primaryStreams = primary.attachments;
+      await first.keyboard.press('Control+w');
       await replaceStaleStream(backup, 'online');
       expect(primary.attachments).toBe(primaryStreams);
       await first.getByTitle(primary.origin).click();
@@ -636,7 +638,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       await first.getByRole('menuitem', { name: 'Manage servers' }).click();
       await manage.click();
       await secondary.getByText('Active address').waitFor();
-      await first.keyboard.press('Escape');
+      await first.keyboard.press('Control+w');
       const settings = join(broker.paths.root, 'newer.sqlite');
       const db = new Database(settings);
       db.exec('PRAGMA user_version=999');
@@ -657,6 +659,7 @@ test('recover protected connections, keep transfers live and move the editor to 
       }
       await first.getByRole('navigation').getByText('Review queue', { exact: true }).click();
       await first.getByText('Inspect the queue', { exact: true }).waitFor();
+      await first.locator('.tab').getByTitle('Settings', { exact: true }).click({ button: 'middle' });
       await palette(first, 'Diagnostics');
       const metric = (name: string) => first.locator('.panel dl .bar').filter({ hasText: name }).locator('dd');
       await metric('Reconnects').filter({ hasText: /^[1-9]/ }).waitFor();
@@ -912,6 +915,14 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       await panes.nth(1).locator('.toolbar').getByText(right.title).waitFor();
       await other.locator('.composer button:enabled').and(other.getByTitle('Attach files')).waitFor();
       await other.locator('input[type=file]').setInputFiles({ name: 'plans.txt', mimeType: 'text/plain', buffer: Buffer.from('plans') });
+      await page.bringToFront();
+      await roster.getByRole('button', { name: 'Overview', exact: true }).click();
+      const target = panes.nth(1);
+      const box = (await target.boundingBox())!;
+      await target.locator('.tab.selected').getByTitle('Overview').dragTo(target,
+        { targetPosition: { x: box.width / 2, y: box.height - 30 } });
+      await panes.nth(2).locator('.dashboard').waitFor();
+      await target.locator('.toolbar').getByText(right.title).waitFor();
       // The app closes next, and it keeps only what is stored.
       await other.locator('.chips[aria-busy=false]').getByRole('button', { name: 'plans.txt' }).waitFor();
     });
@@ -922,6 +933,9 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       const [main, other] = await first.locator('.toolbar').getByText(notes.title).count() ? [second, first] : [first, second];
       await main.locator('.toolbar').getByText(left.title).waitFor();
       await main.locator('.toolbar').getByText(right.title).waitFor();
+      await main.locator('.pane.focus .dashboard').waitFor();
+      await main.keyboard.press('Control+w');
+      await main.locator('.dashboard').waitFor({ state: 'hidden' });
       await palette(main, 'Search conversations');
       await main.getByLabel('Search messages').fill('Review item 40 in');
       await main.getByRole('dialog').locator('mark').click();
@@ -942,7 +956,25 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       const saved = main.getByRole('region', { name: 'Conversations saved on this device' }).locator('.setting').first();
       await saved.getByRole('button', { name: 'Clear', exact: true }).click();
       await saved.getByText('0 bytes', { exact: true }).waitFor();
-      await main.keyboard.press('Escape');
+      await main.keyboard.press('Control+w');
+      expect(await main.locator('.pane.focus').getByLabel('Message', { exact: true }).inputValue()).toBe(summary);
+      await main.getByRole('button', { name: 'Undo', exact: true }).click();
+      await saved.waitFor();
+      const created = app.waitForEvent('window');
+      await palette(main, 'Move to new window');
+      const settings = await created;
+      await settings.locator('.pane.focus .settings-index').waitFor();
+      await main.locator('.tab').getByTitle('Settings').waitFor({ state: 'hidden' });
+      await main.bringToFront();
+      await main.keyboard.press('Control+4');
+      await saved.waitFor();
+      expect(await settings.locator('.settings-index').isVisible()).toBe(true);
+      await settings.bringToFront();
+      const closed = settings.waitForEvent('close');
+      await palette(settings, 'Move to main window');
+      await closed;
+      await main.locator('.tab').getByTitle('Settings').waitFor();
+      await main.keyboard.press('Control+1');
       expect(await main.locator('.pane.focus').getByLabel('Message', { exact: true }).inputValue()).toBe(summary);
       // Until this origin is advertised, the second login proves no match.
       await main.getByTitle(broker.url, { exact: true }).click();
@@ -1396,7 +1428,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await button('Add address').click();
       await page.getByLabel('Alternate address').waitFor();
       await capture('server');
-      const settings = () => title('Settings').click();
+      const settings = () => rail.getByTitle('Settings', { exact: true }).click();
       await settings();
       await heading('Settings');
       await capture('settings');
@@ -1542,6 +1574,8 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.locator('.page').getByRole('button', { name: 'Reset appearance' }).click();
       expect(await page.getByRole('radio', { name: 'System' }).isChecked()).toBe(true);
       await page.reload();
+      await heading('Settings');
+      await page.keyboard.press('Control+1');
       await draft.waitFor();
       await page.keyboard.press('Control+4');
       await heading('Settings');
