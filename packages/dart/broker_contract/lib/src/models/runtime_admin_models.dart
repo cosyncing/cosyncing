@@ -404,9 +404,7 @@ class CodexUpdatePolicyResponse {
 /// Request body for `POST /api/agent-runtime-update-policy`.
 class SetCodexUpdatePolicyRequest {
   /// Creates a [SetCodexUpdatePolicyRequest].
-  const SetCodexUpdatePolicyRequest({
-    required this.codexUpdatePolicy,
-  });
+  const SetCodexUpdatePolicyRequest({required this.codexUpdatePolicy});
 
   /// Policy string from user selection.
   final String codexUpdatePolicy;
@@ -461,9 +459,7 @@ class RuntimeUpdateRestartResponse {
 /// Response from `POST /api/agent-runtime-updates/:agent/restart` request body.
 class RuntimeUpdateRestartRequest {
   /// Creates a [RuntimeUpdateRestartRequest].
-  const RuntimeUpdateRestartRequest({
-    required this.confirmRestart,
-  });
+  const RuntimeUpdateRestartRequest({required this.confirmRestart});
 
   /// Must be true for state-changing runtime restart calls.
   final bool confirmRestart;
@@ -501,9 +497,7 @@ class BrokerHealthResponse {
       status: json['status'] as String? ?? 'unknown',
       checkedAt: _toInt(json['checkedAt']) ?? 0,
       components: componentsJson is Map
-          ? _parseBrokerHealthComponents(
-              componentsJson.cast<String, dynamic>(),
-            )
+          ? _parseBrokerHealthComponents(componentsJson.cast<String, dynamic>())
           : const <String, BrokerHealthComponentSnapshot>{},
       diagnostics: json['diagnostics'] is Map<String, dynamic>
           ? BrokerHealthDiagnostics.fromJson(
@@ -528,6 +522,12 @@ class BrokerHealthResponse {
 
   /// Whether owner-only administration should be presented by clients.
   bool get ownerOperationsAvailable => principalKind != 'peer';
+
+  /// Whether this server shares ordered roster pins across devices.
+  bool get supportsPins => switch (raw['features']) {
+    {'pins': true} => true,
+    _ => false,
+  };
 
   /// Active HTTP workspace-browsing gate, when advertised by this broker.
   bool? get httpWorkspaceBrowsingEnabled {
@@ -812,11 +812,7 @@ class BrokerRestartAllComponents {
 
   /// Creates [BrokerRestartAllComponents] from JSON.
   factory BrokerRestartAllComponents.fromJson(Map<String, dynamic> json) {
-    final knownKeys = {
-      'codex',
-      'opencode',
-      'broker',
-    };
+    final knownKeys = {'codex', 'opencode', 'broker'};
     final extras = <String, Map<String, dynamic>>{};
     for (final entry in json.entries) {
       if (!knownKeys.contains(entry.key) && entry.value is Map) {
@@ -1185,9 +1181,7 @@ class TokdashQuotaProvider {
   });
 
   /// Creates an intentionally minimal fallback provider from unknown shape.
-  factory TokdashQuotaProvider.empty({
-    required String provider,
-  }) {
+  factory TokdashQuotaProvider.empty({required String provider}) {
     return TokdashQuotaProvider(
       provider: provider,
       networkEnabled: false,
@@ -1208,9 +1202,7 @@ class TokdashQuotaProvider {
     final buckets = bucketsJson is List
         ? bucketsJson
               .whereType<Map<String, dynamic>>()
-              .map(
-                TokdashQuotaBucket.fromJson,
-              )
+              .map(TokdashQuotaBucket.fromJson)
               .toList()
         : const <TokdashQuotaBucket>[];
     final sourcesJson = json['sources'];
@@ -1523,9 +1515,7 @@ class TokdashQuotaPreferenceResponse {
 /// Request body for `POST /api/tokdash/quota-preference`.
 class TokdashQuotaPreferenceRequest {
   /// Creates a [TokdashQuotaPreferenceRequest].
-  const TokdashQuotaPreferenceRequest({
-    required this.enabled,
-  });
+  const TokdashQuotaPreferenceRequest({required this.enabled});
 
   /// New enabled state.
   final bool enabled;

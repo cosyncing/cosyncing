@@ -245,7 +245,8 @@ export function withServerRouteOrigins<T>(
         .map((s) => s.trim())
         .filter(Boolean);
       response =
-        ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'].includes(method) &&
+        (['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'].includes(method) ||
+          (method === 'PUT' && url.pathname === '/api/pins')) &&
         headers.every((h) => requestHeaders.includes(h))
           ? new Response(null, { status: 204 })
           : new Response('Preflight not allowed', { status: 403 });
@@ -255,7 +256,7 @@ export function withServerRouteOrigins<T>(
       response.headers.append('vary', 'Origin');
       response.headers.set(
         'access-control-allow-methods',
-        'GET, HEAD, POST, PATCH, DELETE, OPTIONS'
+        url.pathname === '/api/pins' ? 'GET, PUT, OPTIONS' : 'GET, HEAD, POST, PATCH, DELETE, OPTIONS'
       );
       response.headers.set(
         'access-control-allow-headers',

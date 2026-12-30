@@ -85,6 +85,7 @@ const Map<String, BrokerContractAdoption> brokerRouteAdoption = {
   '/api/machines/resolve': _adopted,
   '/api/media-preview-tickets': _adopted,
   '/api/media-previews/{id}': _adopted,
+  '/api/pins': _adopted,
   '/api/projects/rename': _adopted,
   '/api/push/wake': BrokerContractAdoption(
     BrokerContractAdoptionDisposition.brokerInternal,

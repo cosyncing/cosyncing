@@ -33,7 +33,7 @@ class RosterSwipe extends StatefulWidget {
   final String label;
 
   /// Runs once the row has slid out.
-  final VoidCallback onSwiped;
+  final VoidCallback? onSwiped;
 
   /// The row. Opaque, so that it covers the action's name at rest.
   final Widget child;
@@ -95,7 +95,7 @@ class _RosterSwipeState extends State<RosterSwipe>
       await _slideTo(_offset.isNegative ? -_width : _width);
       if (!mounted) return;
       _leaving = false;
-      widget.onSwiped();
+      widget.onSwiped?.call();
     }
     await _slideTo(0);
   }
@@ -114,6 +114,7 @@ class _RosterSwipeState extends State<RosterSwipe>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.onSwiped == null) return widget.child;
     final offset = _offset;
     final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
     return RawGestureDetector(

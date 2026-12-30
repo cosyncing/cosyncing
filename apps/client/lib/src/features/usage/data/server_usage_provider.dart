@@ -83,7 +83,7 @@ serverUsageProvider = StreamProvider.autoDispose
       final reads = readServers<UsageReportResponse>(
         ref,
         profiles,
-        (client) async => _onDeviceClock(
+        (client, _) async => _onDeviceClock(
           await client.getTokdashReport(from: window.from, to: window.to),
           clock(),
         ),

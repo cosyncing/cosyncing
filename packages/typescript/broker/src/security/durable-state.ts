@@ -35,6 +35,7 @@ export interface DurableStateLayout {
   peers: string;
   wakeRegistrations: string;
   sessionVisibility: string;
+  sessionPins: string;
   transportKeys: string;
   brokerToken: string;
   piIntegration: string;
@@ -46,7 +47,7 @@ export interface DurableStateLayout {
 }
 
 export interface DurableSchemaSpec {
-  id: 'config' | 'broker-instance' | 'setup' | 'install' | 'schedules' | 'attention' | 'peers' | 'wake-registrations' | 'artifacts' | 'session-visibility' | 'server-routes' | 'storage-operations' | 'artifact-retirements';
+  id: 'config' | 'broker-instance' | 'setup' | 'install' | 'schedules' | 'attention' | 'peers' | 'wake-registrations' | 'artifacts' | 'session-visibility' | 'session-pins' | 'server-routes' | 'storage-operations' | 'artifact-retirements';
   root: 'state' | 'cache';
   relativePath: string;
   versionField: 'schemaVersion' | 'version' | 'user_version';
@@ -65,6 +66,7 @@ export const DURABLE_SCHEMA_REGISTRY: readonly DurableSchemaSpec[] = Object.free
   { id: 'peers', root: 'state', relativePath: 'transport-peers.json', versionField: 'version', currentVersion: 2, sensitive: true },
   { id: 'wake-registrations', root: 'state', relativePath: 'push-wake-tokens.json', versionField: 'version', currentVersion: 2, sensitive: true },
   { id: 'session-visibility', root: 'state', relativePath: 'session-visibility.json', versionField: 'version', currentVersion: 1, sensitive: true },
+  { id: 'session-pins', root: 'state', relativePath: 'session-pins.json', versionField: 'version', currentVersion: 1, sensitive: true },
   { id: 'artifacts', root: 'cache', relativePath: 'artifacts/index.json', versionField: 'version', currentVersion: 1, sensitive: true },
   { id: 'server-routes', root: 'state', relativePath: 'server-routes.json', versionField: 'version', currentVersion: 1, sensitive: true },
   { id: 'storage-operations', root: 'state', relativePath: 'storage-operations.sqlite', format: 'sqlite', versionField: 'user_version', currentVersion: 1, sensitive: true },
@@ -154,6 +156,7 @@ export function durableStateLayout(options: { stateRoot?: string; cacheRoot?: st
     peers: join(stateRoot, 'transport-peers.json'),
     wakeRegistrations: join(stateRoot, 'push-wake-tokens.json'),
     sessionVisibility: join(stateRoot, 'session-visibility.json'),
+    sessionPins: join(stateRoot, 'session-pins.json'),
     transportKeys: join(stateRoot, 'transport-keys'),
     brokerToken: join(stateRoot, 'secrets', 'broker-token'),
     piIntegration: join(stateRoot, 'secrets', 'pi-integration.json'),
@@ -581,6 +584,7 @@ export function backupDurableStores(options: {
     { path: layout.peers, label: 'state/transport-peers.json', destination: join(path, 'state', 'transport-peers.json') },
     { path: layout.wakeRegistrations, label: 'state/push-wake-tokens.json', destination: join(path, 'state', 'push-wake-tokens.json') },
     { path: layout.sessionVisibility, label: 'state/session-visibility.json', destination: join(path, 'state', 'session-visibility.json') },
+    { path: layout.sessionPins, label: 'state/session-pins.json', destination: join(path, 'state', 'session-pins.json') },
     { path: layout.transportKeys, label: 'state/transport-keys', destination: join(path, 'state', 'transport-keys') },
     { path: layout.brokerToken, label: 'state/secrets/broker-token', destination: join(path, 'state', 'secrets', 'broker-token') },
     { path: layout.piIntegration, label: 'state/secrets/pi-integration.json', destination: join(path, 'state', 'secrets', 'pi-integration.json') },

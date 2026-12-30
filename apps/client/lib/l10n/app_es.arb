@@ -1648,6 +1648,13 @@
     }
   },
   "workspaceOverview": "Resumen",
+  "sessionRosterPin": "Fijar",
+  "sessionRosterUnpin": "Desfijar",
+  "sessionRosterPinProject": "Fijar proyecto",
+  "sessionRosterUnpinProject": "Desfijar proyecto",
+  "sessionRosterReorder": "Reordenar",
+  "sessionRosterMissingSession": "Sesión no encontrada",
+  "sessionRosterPinsFailed": "No se pudieron guardar los elementos fijados.",
   "sessionRosterProjectsLabel": "Proyectos",
   "sessionRosterFilters": "Filtrar sesiones",
   "sessionRosterProjectAttention": "Necesita una respuesta o tiene trabajo terminado para revisar",

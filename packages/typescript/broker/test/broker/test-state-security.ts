@@ -498,6 +498,7 @@ try {
     atomicWriteOwnerOnly(layout.artifactUrlSecret, 'artifact-secret');
 
     atomicWriteOwnerOnly(join(stateRoot, 'session-visibility.json'), JSON.stringify({ version: 1, revision: 1, hidden: ['session'], links: {}, changed: { session: 1 } }));
+    atomicWriteOwnerOnly(join(stateRoot, 'session-pins.json'), JSON.stringify({ version: 1, revision: 1, items: [{ kind: 'project', path: '/work' }] }));
     atomicWriteOwnerOnly(join(stateRoot, 'server-routes.json'), JSON.stringify({ version: 1, generation: 1, advertisedOrigins: [], trustedClientOrigins: [] }));
     for (const path of [join(stateRoot, 'storage-operations.sqlite'), join(cacheRoot, 'artifacts', 'retirements.sqlite')]) {
       const database = new Database(path, { create: true });
@@ -543,6 +544,7 @@ try {
       readFileSync(scheduleCopy, 'utf8').includes('FULL PRIVATE PROMPT') &&
         existsSync(join(backup.path, 'state', 'broker-instance.json')) &&
         existsSync(join(backup.path, 'state', 'session-visibility.json')) &&
+        existsSync(join(backup.path, 'state', 'session-pins.json')) &&
         existsSync(join(backup.path, 'state', 'transport-peers.json')) &&
         existsSync(join(backup.path, 'state', 'push-wake-tokens.json')) &&
         existsSync(join(backup.path, 'state', 'transport-keys', 'broker.json')) &&

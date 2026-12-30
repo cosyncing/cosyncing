@@ -20,6 +20,7 @@ export 'src/models/outbound_frame.dart';
 export 'src/models/push_tokens.dart';
 export 'src/models/rest_responses.dart';
 export 'src/models/roster_delta_models.dart';
+export 'src/models/roster_pins.dart';
 export 'src/models/runtime_admin_models.dart';
 export 'src/models/schedule_models.dart';
 export 'src/models/session_info.dart';

@@ -14,6 +14,8 @@ import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_pin_actions.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_pins_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_rename_region.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_roster_disclosure.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
@@ -31,6 +33,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+part 'server_pin_entries.dart';
 part 'session_roster_filter_panel.dart';
 
 /// Runs the shared display-only project-alias flow from either roster layout.
@@ -145,6 +148,7 @@ class SessionListPane extends ConsumerStatefulWidget {
     required this.activeKey,
     required this.onOpen,
     this.status = SessionListStatus.loaded,
+    this.rosterComplete = true,
     this.visibilityPreferences,
     this.onNewProject,
     this.onRenameProject,
@@ -179,6 +183,9 @@ class SessionListPane extends ConsumerStatefulWidget {
 
   /// Current roster fetch lifecycle.
   final SessionListStatus status;
+
+  /// Missing pins can only be identified after a complete roster.
+  final bool rosterComplete;
 
   /// Bounded last-known identity rows to stand in while [sessions] is empty and
   /// authoritative hydration is pending or unreachable (N3).
@@ -390,7 +397,21 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         customDays: widget.queryWindow.days,
       );
     }
-    if (widget.sessions.isEmpty) {
+    ref.listen(pinMigrationFailureProvider, (previous, next) {
+      if (next != null &&
+          next == RosterSource.of(ref.read(activeBrokerProfileProvider))) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context).sessionRosterPinsFailed),
+          ),
+        );
+      }
+    });
+    final pins = ref.watch(sessionPinsProvider);
+    if (widget.sessions.isEmpty &&
+        (pins == null ||
+            pins.items.isEmpty ||
+            widget.status != SessionListStatus.loaded)) {
       // Cached identity outranks both the spinner and the error pane, but only
       // while there is no authoritative roster: a successful response clears
       // `cachedRoster` in the same assignment that publishes its sessions, so
@@ -452,6 +473,8 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       childExpansion: _childExpansion,
       revealChildExpansion: _revealChildExpansion,
       filters: _filters,
+      pins: pins?.items ?? const [],
+      complete: widget.rosterComplete,
       readyToReviewKeys: _readyToReviewKeys,
       navigationRevealKeys: _navigationRevealKeys,
       ungroupedLabel: l10n.sessionRosterOtherSessions,
@@ -459,7 +482,10 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       lineage: lineage,
     );
     if (revealActiveProject) {
-      for (final group in projection.groups) {
+      for (final group in [
+        ...projection.pinned.values.whereType<SessionProjectGroup>(),
+        ...projection.groups,
+      ]) {
         if (group.rows.any(
           (row) => sessionRosterKey(row.session) == widget.activeKey,
         )) {
@@ -479,18 +505,37 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         widget.status != SessionListStatus.error && widget.cachedRoster == null;
     // One flat, lazily built list: only rows on screen are built, so a
     // 78-session project costs what is visible rather than its whole length.
+    Iterable<_RosterEntry> projectEntries(
+      SessionProjectGroup group,
+      double gap,
+    ) sync* {
+      yield _ProjectEntry(group, topGap: gap);
+      if (_projectCollapsed(group.key)) return;
+      if (group.rows.isEmpty) yield _EmptyProjectEntry(group.key);
+      for (var row = 0; row < group.rows.length; row++) {
+        yield _RowEntry(group, row);
+      }
+    }
+
     final entries = <_RosterEntry>[
-      const _SectionEntry(),
-      if (projection.groups.isEmpty) const _EmptyEntry(),
-      for (var index = 0; index < projection.groups.length; index++) ...[
-        _ProjectEntry(
+      if (projection.pinned.isNotEmpty) const _SectionEntry(pinned: true),
+      for (final entry in projection.pinned.entries)
+        if (entry.value == null)
+          _MissingEntry(entry.key)
+        else if (entry.key.tool == null)
+          ...projectEntries(entry.value!, 0)
+        else
+          for (var row = 0; row < entry.value!.rows.length; row++)
+            _RowEntry(entry.value!, row, standalone: row == 0),
+      if (projection.groups.isNotEmpty || projection.pinned.isEmpty)
+        const _SectionEntry(),
+      if (projection.groups.isEmpty && projection.pinned.isEmpty)
+        const _EmptyEntry(),
+      for (var index = 0; index < projection.groups.length; index++)
+        ...projectEntries(
           projection.groups[index],
-          topGap: _projectTopGap(projection.groups, index),
+          _projectTopGap(projection.groups, index),
         ),
-        if (!_projectCollapsed(projection.groups[index].key))
-          for (var row = 0; row < projection.groups[index].rows.length; row++)
-            _RowEntry(projection.groups[index], row),
-      ],
     ];
     // What hiding or showing a project changes: its top-level sessions, also
     // the ones a search leaves out, since the header names the whole project.
@@ -521,7 +566,11 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
 
     final entryIndex = <Key, int>{};
     Key entryKey(_RosterEntry entry) => switch (entry) {
-      _SectionEntry() => const Key('session-roster-section'),
+      _SectionEntry(:final pinned) => Key(
+        pinned ? 'session-pinned-section' : 'session-roster-section',
+      ),
+      _MissingEntry(:final pin) => ValueKey(pin),
+      _EmptyProjectEntry(:final path) => ValueKey('empty-project-$path'),
       _EmptyEntry() => const Key('session-roster-empty'),
       _ProjectEntry(:final group) => ValueKey('session-project-${group.key}'),
       _RowEntry(:final group, :final index) => Key(
@@ -532,15 +581,40 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       entryIndex[entryKey(entries[index])] = index;
     }
     Widget buildEntry(_RosterEntry entry) => switch (entry) {
-      _SectionEntry() => _RosterSectionLabel(
+      _SectionEntry(:final pinned) => _RosterSectionLabel(
         key: entryKey(entry),
+        pinned: pinned,
+        menu: pinned && projection.pinned.length >= 2
+            ? PinOrderButton(pins: pins!, visible: projection.pinned)
+            : null,
         activity: _filters.activity,
         customDays: _filters.customDays,
+      ),
+      _EmptyProjectEntry() => Padding(
+        key: entryKey(entry),
+        padding: const EdgeInsets.only(left: 28, bottom: 8),
+        child: Text(
+          l10n.sessionsEmptyWindowTitle,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+      _MissingEntry(:final pin) => Row(
+        key: entryKey(entry),
+        children: [
+          SessionHarnessLogo(tool: pin.tool!),
+          const SizedBox(width: 8),
+          Expanded(child: Text(l10n.sessionRosterMissingSession)),
+          TextButton(
+            onPressed: () => toggleRosterPin(context, pins!, pin),
+            child: Text(l10n.sessionRosterUnpin),
+          ),
+        ],
       ),
       _EmptyEntry() => _FilteredEmptyMessage(key: entryKey(entry)),
       _ProjectEntry(:final group, :final topGap) => _ProjectHeader(
         key: entryKey(entry),
         group: group,
+        pins: pins,
         topGap: topGap,
         signals: liveStatus
             ? _projectSignals(group, projection.lineage, _readyToReviewKeys)
@@ -555,23 +629,29 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
             : () => widget.onRenameProject!(group),
         hidden: _projectHidden(group),
         leftSwipeHides: widget.leftSwipeHides,
-        hideDisabledReason: () => rosterVisibilityDisabledReason(
-          context,
-          projectSessions(group).first,
-        ),
-        onToggleHidden: () => requestSessionVisibility(
-          context,
-          projectSessions(group),
-          hidden: !_projectHidden(group),
-        ),
+        hideDisabledReason: () => group.rows.isEmpty
+            ? null
+            : rosterVisibilityDisabledReason(
+                context,
+                projectSessions(group).first,
+              ),
+        onToggleHidden: group.rows.isEmpty
+            ? null
+            : () => requestSessionVisibility(
+                context,
+                projectSessions(group),
+                hidden: !_projectHidden(group),
+              ),
       ),
-      _RowEntry(:final group, :final index) => _leafRow(
+      _RowEntry(:final group, :final index, :final standalone) => _leafRow(
         group.rows[index],
+        project: standalone ? group.label : null,
         parent: projection.parentFor(group.rows[index].session),
         liveStatus: liveStatus,
         build: () => _SessionRow(
           key: entryKey(entry),
           row: group.rows[index],
+          project: standalone ? group.label : null,
           lineage: projection.lineage,
           liveStatus: liveStatus,
           readyKeys: _readyToReviewKeys,
@@ -665,6 +745,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
   Widget _leafRow(
     SessionRosterRow row, {
     required SessionInfo? parent,
+    required String? project,
     required bool liveStatus,
     required Widget Function() build,
   }) {
@@ -673,6 +754,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
     final updatedAt = session.updatedAt;
     final signature = (
       depth: row.depth,
+      project: project,
       status: row.effectiveStatus,
       liveStatus: liveStatus,
       readyToReview: _readyToReviewKeys.contains(row.key),
@@ -792,6 +874,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
 typedef _KeptRosterRow = ({
   ({
     int depth,
+    String? project,
     SessionStatus status,
     bool liveStatus,
     bool readyToReview,
@@ -1121,9 +1204,13 @@ class _RosterSectionLabel extends StatelessWidget {
   const _RosterSectionLabel({
     required this.activity,
     this.customDays = 3,
+    this.pinned = false,
+    this.menu,
     super.key,
   });
 
+  final bool pinned;
+  final Widget? menu;
   final int customDays;
 
   final SessionActivityWindow activity;
@@ -1135,24 +1222,42 @@ class _RosterSectionLabel extends StatelessWidget {
     final style = Theme.of(
       context,
     ).textTheme.labelMedium?.copyWith(color: tokens.textTertiary);
+    if (menu != null) {
+      return Row(
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 20, 12, 8),
+              child: Text(l10n.filePinned, style: style),
+            ),
+          ),
+          menu!,
+        ],
+      );
+    }
     // A wrap, not a row: at a large text size the window moves under the
     // caption instead of overflowing the pane.
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 20, 12, 8),
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 8,
         runSpacing: 4,
         children: [
-          Text(l10n.sessionRosterProjectsLabel, style: style),
           Text(
-            rosterWindowLabel(
-              l10n,
-              rosterQueryWindow(activity, customDays),
-            ),
-            key: const Key('session-roster-window-label'),
+            pinned ? l10n.filePinned : l10n.sessionRosterProjectsLabel,
             style: style,
           ),
+          if (!pinned)
+            Text(
+              rosterWindowLabel(
+                l10n,
+                rosterQueryWindow(activity, customDays),
+              ),
+              key: const Key('session-roster-window-label'),
+              style: style,
+            ),
         ],
       ),
     );
@@ -1165,7 +1270,18 @@ sealed class _RosterEntry {
 }
 
 final class _SectionEntry extends _RosterEntry {
-  const _SectionEntry();
+  const _SectionEntry({this.pinned = false});
+  final bool pinned;
+}
+
+final class _MissingEntry extends _RosterEntry {
+  const _MissingEntry(this.pin);
+  final RosterPin pin;
+}
+
+final class _EmptyProjectEntry extends _RosterEntry {
+  const _EmptyProjectEntry(this.path);
+  final String path;
 }
 
 final class _ProjectEntry extends _RosterEntry {
@@ -1176,7 +1292,8 @@ final class _ProjectEntry extends _RosterEntry {
 }
 
 final class _RowEntry extends _RosterEntry {
-  const _RowEntry(this.group, this.index);
+  const _RowEntry(this.group, this.index, {this.standalone = false});
+  final bool standalone;
 
   final SessionProjectGroup group;
   final int index;
@@ -1230,6 +1347,7 @@ class _ProjectHeader extends StatefulWidget {
   const _ProjectHeader({
     required this.group,
     required this.topGap,
+    required this.pins,
     required this.signals,
     required this.collapsed,
     required this.onToggleCollapsed,
@@ -1261,7 +1379,8 @@ class _ProjectHeader extends StatefulWidget {
 
   /// Why it cannot be hidden or shown now, read when a menu opens.
   final String? Function() hideDisabledReason;
-  final VoidCallback onToggleHidden;
+  final VoidCallback? onToggleHidden;
+  final RosterPins? pins;
 
   @override
   State<_ProjectHeader> createState() => _ProjectHeaderState();
@@ -1273,6 +1392,17 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
 
   String _hideLabel(AppLocalizations l10n) =>
       widget.hidden ? l10n.sessionProjectUnhide : l10n.sessionProjectHide;
+
+  String _pinLabel(AppLocalizations l) =>
+      widget.pins!.items.contains(RosterPin.project(widget.group.cwd!))
+      ? l.sessionRosterUnpinProject
+      : l.sessionRosterPinProject;
+
+  VoidCallback get _togglePin {
+    final pins = widget.pins!;
+    final project = RosterPin.project(widget.group.cwd!);
+    return () => toggleRosterPin(context, pins, project);
+  }
 
   Future<void> _showMenuAt(Offset position) async {
     final l10n = AppLocalizations.of(context);
@@ -1302,6 +1432,11 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
               ),
             ),
           ),
+        if (cwd != null && widget.pins != null)
+          PopupMenuItem<VoidCallback>(
+            value: _togglePin,
+            child: Text(_pinLabel(l10n)),
+          ),
         if (widget.onNew case final onNew?)
           PopupMenuItem<VoidCallback>(
             key: ValueKey('project-menu-new-${widget.group.key}'),
@@ -1314,18 +1449,19 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
             value: onRename,
             child: Text(l10n.sessionProjectRename),
           ),
-        PopupMenuItem<VoidCallback>(
-          key: ValueKey('project-menu-hide-${widget.group.key}'),
-          value: widget.onToggleHidden,
-          enabled: hideDisabled == null,
-          child: Tooltip(
-            message: hideDisabled ?? '',
-            child: Text(_hideLabel(l10n)),
+        if (widget.onToggleHidden != null)
+          PopupMenuItem<VoidCallback>(
+            key: ValueKey('project-menu-hide-${widget.group.key}'),
+            value: widget.onToggleHidden,
+            enabled: hideDisabled == null,
+            child: Tooltip(
+              message: hideDisabled ?? '',
+              child: Text(_hideLabel(l10n)),
+            ),
           ),
-        ),
       ],
     );
-    action?.call();
+    if (mounted) action?.call();
   }
 
   Future<void> _showSheet() async {
@@ -1333,6 +1469,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
     final hideDisabled = widget.hideDisabledReason();
     final tokens = context.tokens;
     final cwd = widget.group.cwd;
+    final togglePin = cwd != null && widget.pins != null ? _togglePin : null;
     final action = await showModalBottomSheet<VoidCallback>(
       context: context,
       showDragHandle: true,
@@ -1362,6 +1499,12 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                 ],
               ),
             ),
+            if (togglePin != null)
+              ListTile(
+                leading: const Icon(Icons.push_pin_outlined, size: 20),
+                title: Text(_pinLabel(l10n)),
+                onTap: () => Navigator.of(context).pop<VoidCallback>(togglePin),
+              ),
             if (widget.onNew case final onNew?)
               ListTile(
                 key: ValueKey('project-menu-new-${widget.group.key}'),
@@ -1376,23 +1519,24 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                 title: Text(l10n.sessionProjectRename),
                 onTap: () => Navigator.of(context).pop(onRename),
               ),
-            ListTile(
-              key: ValueKey('project-menu-hide-${widget.group.key}'),
-              leading: Icon(
-                sessionVisibilityIcon(hidden: widget.hidden),
-                size: 18,
+            if (widget.onToggleHidden != null)
+              ListTile(
+                key: ValueKey('project-menu-hide-${widget.group.key}'),
+                leading: Icon(
+                  sessionVisibilityIcon(hidden: widget.hidden),
+                  size: 18,
+                ),
+                title: Text(_hideLabel(l10n)),
+                subtitle: hideDisabled == null ? null : Text(hideDisabled),
+                enabled: hideDisabled == null,
+                onTap: () => Navigator.of(context).pop(widget.onToggleHidden),
               ),
-              title: Text(_hideLabel(l10n)),
-              subtitle: hideDisabled == null ? null : Text(hideDisabled),
-              enabled: hideDisabled == null,
-              onTap: () => Navigator.of(context).pop(widget.onToggleHidden),
-            ),
             const SizedBox(height: 8),
           ],
         ),
       ),
     );
-    action?.call();
+    if (mounted) action?.call();
   }
 
   void _openActions({Offset? at}) {
@@ -1517,7 +1661,10 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
             ): onNew,
           if (widget.onRename case final onRename?)
             CustomSemanticsAction(label: l10n.sessionProjectRename): onRename,
-          CustomSemanticsAction(label: _hideLabel(l10n)): widget.onToggleHidden,
+          if (cwd != null && widget.pins != null)
+            CustomSemanticsAction(label: _pinLabel(l10n)): _togglePin,
+          if (widget.onToggleHidden case final hide?)
+            CustomSemanticsAction(label: _hideLabel(l10n)): hide,
         },
         child: CallbackShortcuts(
           bindings: {
@@ -1579,6 +1726,7 @@ const int _kSessionRowMaxIndentDepth = 2;
 class _SessionRow extends StatelessWidget {
   const _SessionRow({
     required this.row,
+    required this.project,
     required this.lineage,
     required this.liveStatus,
     required this.readyKeys,
@@ -1593,6 +1741,7 @@ class _SessionRow extends StatelessWidget {
   });
 
   final SessionRosterRow row;
+  final String? project;
   final SessionRosterLineage lineage;
   final bool liveStatus;
   final Set<String> readyKeys;
@@ -1629,6 +1778,22 @@ class _SessionRow extends StatelessWidget {
     final needsInput =
         liveStatus && row.effectiveStatus == SessionStatus.needsInput;
     final hidden = session.appHidden ?? false;
+    final titleText = MarqueeText(
+      title,
+      // 13dp between the body roles, matching the
+      // reviewed roster density.
+      style: theme.textTheme.bodySmall?.copyWith(
+        fontSize: 13,
+        color: selected || needsInput
+            ? tokens.textPrimary
+            : tokens.textSecondary,
+        fontWeight: selected
+            ? FontWeight.w700
+            : needsInput
+            ? FontWeight.w600
+            : FontWeight.w400,
+      ),
+    );
     return Semantics(
       key: lineageLabel == null
           ? null
@@ -1677,22 +1842,24 @@ class _SessionRow extends StatelessWidget {
                             _subtitle(context, session),
                           ].join('\n'),
                           waitDuration: const Duration(milliseconds: 600),
-                          child: MarqueeText(
-                            title,
-                            // 13dp between the body roles, matching the
-                            // reviewed roster density.
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontSize: 13,
-                              color: selected || needsInput
-                                  ? tokens.textPrimary
-                                  : tokens.textSecondary,
-                              fontWeight: selected
-                                  ? FontWeight.w700
-                                  : needsInput
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
+                          child: project == null
+                              ? titleText
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    titleText,
+                                    Text(
+                                      project!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: tokens.textTertiary,
+                                          ),
+                                    ),
+                                  ],
+                                ),
                         ),
                       ),
                       if (childCount > 0) _childDisclosure(context),

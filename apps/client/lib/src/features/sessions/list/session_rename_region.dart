@@ -9,6 +9,8 @@ import 'package:cosyncing_client/src/features/sessions/list/open_sessions_contro
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_pin_actions.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_pins_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_visibility_action.dart';
 import 'package:cosyncing_client/src/platform/update/web_handoff_participants.dart';
 import 'package:flutter/material.dart';
@@ -120,6 +122,8 @@ class SessionRenameRegion extends StatelessWidget {
     final container = ProviderScope.containerOf(context, listen: false);
     final source = RosterSource.of(container.read(activeBrokerProfileProvider));
     final reason = rosterVisibilityDisabledReason(context, info);
+    final pins = container.read(sessionPinsProvider);
+    final item = RosterPin.session(tool, sessionId);
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final box = context.findRenderObject()! as RenderBox;
@@ -132,6 +136,15 @@ class SessionRenameRegion extends StatelessWidget {
         Offset.zero & overlay.size,
       ),
       items: [
+        if (pins != null)
+          PopupMenuItem(
+            value: 'pin',
+            child: Text(
+              pins.items.contains(item)
+                  ? l10n.sessionRosterUnpin
+                  : l10n.sessionRosterPin,
+            ),
+          ),
         PopupMenuItem(
           value: 'rename',
           child: Text(l10n.sessionDetailRenameTooltip),
@@ -153,7 +166,9 @@ class SessionRenameRegion extends StatelessWidget {
             source) {
       return;
     }
-    if (selected == 'rename') {
+    if (selected == 'pin' && pins != null) {
+      toggleRosterPin(context, pins, item);
+    } else if (selected == 'rename') {
       await _rename(context);
     } else if (selected == 'visibility') {
       await changeSessionVisibility(

@@ -111,6 +111,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   without losing its drafts and layouts.
 - In Overview, **All servers** now shows usage limits across saved servers.
   Shared accounts appear once with the latest reading and the server names.
+- Pin projects and sessions above the session list, arrange them in any
+  order, and see the same pins on every device connected to your server.
 
 ### Changed
 

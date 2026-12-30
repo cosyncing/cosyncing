@@ -604,6 +604,22 @@ describe('the session roster', () => {
       const hidden = await change(parent, true);
       expect(hidden.status).toBe(200);
       expect(hidden.body.session).toMatchObject({ appHidden: true, status: parent.status, attachMode: parent.attachMode });
+      expect((await client.get('/api/broker/health')).body.features.pins).toBe(true);
+      const pins = [
+        { kind: 'project', path: broker.paths.home },
+        { kind: 'session', tool: 'pi', id: pi.days20!.id },
+        { kind: 'session', tool: parent.tool, id: parent.id },
+      ];
+      const replace = (baseRevision: number, items: unknown[]) =>
+        client.request('PUT', '/api/pins', { baseRevision, items });
+      expect((await other.get('/api/pins')).body).toEqual({ revision: 0, items: [] });
+      expect((await replace(0, Array(201).fill(pins[0]))).status).toBe(400);
+      expect((await replace(0, pins)).body).toEqual({ revision: 1, items: pins });
+      const ordered = { revision: 2, items: pins.toReversed() };
+      expect((await replace(1, ordered.items)).body).toEqual(ordered);
+      const conflict = await other.request('PUT', '/api/pins', { baseRevision: 1, items: [] });
+      expect(conflict.status).toBe(409);
+      expect(conflict.body).toEqual(ordered);
       const published = await feed.waitFor((delta) => delta.sessionId === parent.id && delta.session?.appHidden === true);
       expect(published.changedFields).toContain('appHidden');
       let rows = (await rosterSnapshot(other)).body.sessions;
@@ -618,6 +634,13 @@ describe('the session roster', () => {
       expect(rows.find((row) => row.id === pi.recent!.id)?.appHidden).toBe(false);
       expect((await client.delete(`/api/sessions/${parent.tool}/${encodeURIComponent(parent.id)}/cache`)).status).toBe(200);
       await broker.restart();
+      // Pi skips old files on a bounded read. The cold response comes first,
+      // then the pin arrives on the same window's feed without another refresh.
+      const cold = await rosterSnapshot(other, { window: '7d', refresh: true });
+      expect(ids(cold.body.sessions)).not.toContain(pi.days20!.id);
+      const weekFeed = new RosterFeed(other, '7d');
+      weekFeed.cursor = cold.body.revision;
+      await weekFeed.waitFor((delta) => delta.sessionId === pi.days20!.id && delta.session?.status === 'idle');
       // A cold sweep can reach its discovery budget and return an explicitly
       // incomplete roster. Wait for the complete representation before
       // deciding whether the persisted visibility preference survived.
@@ -626,6 +649,12 @@ describe('the session roster', () => {
         expect(snapshot.status).toBe(200);
         return snapshot.body.complete === true ? snapshot.body.sessions : undefined;
       }, { timeoutMs: ROSTER_SWEEP_BUDGET_MS, what: 'a complete roster after cache clearing and restart' });
+      expect((await other.get('/api/pins')).body).toEqual(ordered);
+      const week = await rosterSnapshot(other, { window: '7d', refresh: true });
+      expect(week.body.sessions.find((row) => row.id === pi.days20!.id)).toMatchObject({ status: 'idle', tool: 'pi' });
+      expect(ids(week.body.sessions)).not.toContain(pi.days100!.id);
+      expect(week.body.sessions.find((row) => row.id === parent.id)?.appHidden).toBe(true);
+      expect((await replace(2, [])).status).toBe(200);
       expect(rows.find((row) => row.id === parent.id)?.appHidden).toBe(true);
       expect(rows.find((row) => row.id === child.id)?.appHidden).toBe(true);
       expect((await change(parent, false)).status).toBe(200);

@@ -12,6 +12,7 @@ const key = (tool: string, id: string): string => JSON.stringify([tool, id]);
 export class SessionVisibilityStore {
   private readonly file: string;
   private revision = 0;
+  private keepAliases = false;
   private hidden = new Set<string>();
   private links = new Map<string, Link>();
   private changed = new Map<string, number>();
@@ -30,6 +31,7 @@ export class SessionVisibilityStore {
           || (link.parent !== undefined && typeof link.parent !== 'string')) throw new Error('Invalid visibility ancestry');
         this.links.set(id, link);
       }
+      this.keepAliases = data.revision === 0;
       this.revision = data.revision;
       this.hidden = new Set(data.hidden);
       for (const [id, revision] of Object.entries(data.changed ?? {})) {
@@ -44,7 +46,7 @@ export class SessionVisibilityStore {
   }
 
   /** Batch before decorating a roster so discovering many ancestors writes once. */
-  observe(sessions: SessionInfo[]): void {
+  observe(sessions: SessionInfo[]): boolean {
     let next = this.links;
     let linksChanged = false;
     for (const info of sessions) {
@@ -74,7 +76,7 @@ export class SessionVisibilityStore {
         linksChanged = true;
       }
     }
-    if (!linksChanged) return;
+    if (!linksChanged) return false;
     // Before the first preference there is no authored state to preserve.
     const hidden = new Set([...this.hidden].map((id) => next.get(id)?.native ?? id));
     const changed = new Map<string, number>();
@@ -82,10 +84,23 @@ export class SessionVisibilityStore {
       const canonical = next.get(id)?.native ?? id;
       changed.set(canonical, Math.max(changed.get(canonical) ?? 0, revision));
     }
-    if (this.revision > 0) this.persist(hidden, next, this.revision, changed);
+    if (this.revision > 0 || this.keepAliases) this.persist(hidden, next, this.revision, changed);
     this.links = next;
     this.hidden = hidden;
     this.changed = changed;
+    return true;
+  }
+
+  /** Session pins also need the handle history, even before the first hide. */
+  retainAliases(enabled: boolean): void {
+    if (enabled && !this.keepAliases && !this.revision) {
+      this.persist(this.hidden, this.links, this.revision, this.changed);
+    }
+    this.keepAliases = enabled;
+  }
+
+  identity(tool: string, id: string): string {
+    return this.canonical(key(tool, id));
   }
 
   private canonical(id: string): string { return this.links.get(id)?.native ?? id; }
