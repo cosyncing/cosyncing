@@ -69,6 +69,7 @@ writeFileSync(
 const {
   ClaudeAdapter,
   mapLine,
+  mapTranscript,
   CLAUDE_KNOWN_LINE_TYPES,
 } = await import('../src/implementation.ts');
 const { CLAUDE_MOD_COMMAND_REFUSAL, CLAUDE_MOD_LIVE_CONFLICT } = await import('../src/mod-presence.ts');
@@ -221,7 +222,34 @@ check('a late receipt restates the exact row even for identical prompts',
   steerEvents[1]?.key === 'row-3' && !steerEvents[1].clientKey
     && steerEvents[2]?.key === 'row-3' && steerEvents[2].clientKey === 'send-3');
 unsubscribe();
+
+// A message Claude is still holding is a waiting row, and the same receipt names it.
+const rows: { type: string; key?: string; clientKey?: string }[] = [];
+const stopRows = live.subscribe((m) => { if (m.type === 'user-message') rows.push(m); });
+await live.sendPrompt({ text: 'held words', clientMessageId: 'send-4' } as never);
+const heldRow = { type: 'user-message', key: 'note:row-4', text: 'held words', sentAt: Date.now() };
+(modSeat as any).fanContent({ ...heldRow, queued: true });
+modSeat.noteSteerAppend(sent.at(-1)!.command.requestId, 'row-4');
+(modSeat as any).fanContent({ ...heldRow, steeringId: 'row-4' });
+check('a held message keeps its client through the receipt and the delivery',
+  rows.map((row) => row.clientKey).join() === ',send-4,send-4', JSON.stringify(rows));
+
+// An ordinary prompt has no receipt. It is matched by its words, but only to a row written after it.
 live.info.status = 'idle';
+rows.length = 0;
+const beforeSend = Date.now() - 60_000;
+await live.sendPrompt({ text: 'run it again', clientMessageId: 'send-5' } as never);
+await live.sendPrompt({ text: 'run it again', clientMessageId: 'send-6' } as never);
+const promptRow = (key: string, sentAt: number, extra = {}) => (modSeat as any).fanContent({ type: 'user-message', key, text: 'run it again', sentAt, ...extra });
+promptRow('older', beforeSend);
+promptRow('first', Date.now() + 5, { queued: true });
+promptRow('second', Date.now() + 6);
+promptRow('first', Date.now() + 5);
+promptRow('typed-in-the-terminal', Date.now() + 7);
+check('synced prompts carry the id of the exact send, in order, and nothing else does',
+  rows.map((row) => `${row.key}=${row.clientKey ?? ''}`).join()
+    === 'older=,first=send-5,second=send-6,first=send-5,typed-in-the-terminal=', JSON.stringify(rows));
+stopRows();
 
 const seen: { type?: string; name?: string; message?: string }[] = [];
 live.subscribe((m: { type?: string; name?: string; message?: string }) => seen.push(m));
@@ -466,6 +494,40 @@ check(
   'another plugin’s isMeta row is not claimed as steering',
   !sameShapeOtherPlugin.some((m) => m.name === 'steering.message'),
   JSON.stringify(sameShapeOtherPlugin).slice(0, 120),
+);
+
+// ── 5b. the same append as Claude records it from 2.1.330: an attachment, not a user row ──────
+const noteRow = (extra: Record<string, unknown>, uuid = 'note-line', timestamp = '2026-12-26T05:24:37.826Z') => ({
+  type: 'attachment', uuid, timestamp, isSidechain: false,
+  attachment: { type: 'plugin_note', plugin: 'cosyncing-claude', rowUuid: 'note-1', content: ['use the other approach'], sentAs: 'system', ...extra },
+});
+const mapNotes = (...lines: unknown[]) => mapTranscript(lines as never[]) as Record<string, any>[];
+const delivered = mapNotes(noteRow({}));
+check(
+  'a delivered note is the same steering event, keyed by the row the append named',
+  delivered.length === 1 && delivered[0]?.name === 'steering.message'
+    && delivered[0]?.payload?.text === 'use the other approach' && delivered[0]?.payload?.key === 'note-1',
+  JSON.stringify(delivered),
+);
+const held = noteRow({ content: [], heldContent: ['use the other approach'], sentAs: undefined }, 'held-line');
+const waiting = mapNotes(held);
+check(
+  'a note Claude is holding is a waiting message, not a missing one',
+  waiting.length === 1 && waiting[0]?.type === 'user-message' && waiting[0]?.queued === true
+    && waiting[0]?.text === 'use the other approach',
+  JSON.stringify(waiting),
+);
+const settled = mapNotes(held, { type: 'user', uuid: 'next', message: { content: 'next prompt' } }, noteRow({ sentAs: 'beside' }), noteRow({ sentAs: 'beside' }));
+const settledRow = settled.at(-1);
+check(
+  'its delivery takes over that row, once',
+  settled.map((m) => m.key).join() === `${waiting[0]?.key},next,${waiting[0]?.key}`
+    && settledRow?.queued === undefined && settledRow?.steeringId === 'note-1',
+  JSON.stringify(settled),
+);
+check(
+  'another plugin’s note, a subagent’s and an empty one are not shown',
+  mapNotes(noteRow({ plugin: 'some-other-mod' }), { ...noteRow({}), isSidechain: true }, noteRow({ content: [] })).length === 0,
 );
 
 // ── 6. a type the adapter does not know is reported once, per mapping run ─────
