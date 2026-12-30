@@ -274,7 +274,9 @@ nav>.search {position:relative}
 /* The sheet has a corner where the sidebar meets the tabs. */
 @media (width >= 810px) {
   [data-see-through] .splitter+main .panes:before {border-top-left-radius:11px}
-  [data-see-through] .splitter+main .pane.top:first-child>:not(.tabs) {border-top-left-radius:11px;overflow:hidden}
+  /* An expanded reader reaches up over the tabs, so nothing may cut it off. */
+  [data-see-through] .splitter+main .pane.top:first-child>:not(.tabs,:has(.files.expanded)) {border-top-left-radius:11px;overflow:hidden}
+  [data-see-through] .splitter+main .pane.top:first-child .files.expanded {border-top-left-radius:11px;overflow:hidden}
 }
 
 /* Tabs and session header */
@@ -416,6 +418,10 @@ nav>.search {position:relative}
 .live-line>button[aria-expanded=true] {background:var(--active);color:var(--ink)}
 .live-line>button:not(:has(.truncate)) {flex:none}
 @container (width < 520px) {.live-line .truncate {display:none}}
+@container (width < 360px) {
+  .live-line>button {min-width:0;padding:0 5px;gap:5px}
+  .live-line>button:has(.truncate) small {display:none}
+}
 .live-line>button>span:not(.truncate) {display:inline-flex;align-items:center;gap:6px;flex:none}
 .live-line>button>span+span:not(.truncate) {margin-left:5px}
 .live-line small {flex:none;font-size:.94em;color:var(--faint);font-variant-numeric:tabular-nums}
