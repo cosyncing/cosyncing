@@ -124,6 +124,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 - Dialogs with a search or text field in the desktop preview start in that
   field, so the command palette can be typed into at once.
+- Typing in the desktop and browser previews no longer replaces a draft from
+  another device before you chose one, and your own older draft is no longer
+  taken for a change on another device.
 - The desktop preview opens from a folder with `~`, `[` or `%` in its name.
 - Sessions in the previews show why they could not be opened and offer
   **Retry**, instead of reconnecting forever behind "No messages yet".
@@ -136,9 +139,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Usage in the Electron and browser previews now identifies agents even
   when the report omits their display names and shows the correct quota
   reset dates.
-- **All servers** now renders search matches as you scroll and keeps the
-  full count visible. It follows the sidebar's background and IDE settings
-  while still showing sessions that need input.
+- **All servers** follows the sidebar's background and IDE settings while
+  still showing sessions that need input.
 
 ## 0.16.4 — 2026-12-28
 
