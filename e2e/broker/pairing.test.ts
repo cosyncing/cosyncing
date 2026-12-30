@@ -45,6 +45,7 @@ import {
   startBroker,
 } from '../harness/index.ts';
 import { fixtureEnvironment, runCli } from '../harness/cli.ts';
+import { installFakeCommand } from '../harness/fakes/command.ts';
 import { type InstalledBroker, startInstalledBroker, writeInstalledState } from '../harness/installed.ts';
 import {
   acceptanceBody,
@@ -119,6 +120,20 @@ afterAll(async () => {
   await installed?.stop();
 });
 
+async function verifiedProof(origin: string, publicKey: string) {
+  const nonce = randomBytes(32).toString('base64url');
+  const proof = await owner.as({ kind: 'none' }).post('/api/connection/identity-proof', { nonce, origin });
+  expect(proof.status).toBe(200);
+  expect(proof.body).toMatchObject({ origin, nonce, identityPublicKey: publicKey });
+  const proofBytes = new TextEncoder().encode(JSON.stringify([
+    'cosyncing/server-routes-v1', nonce, origin, publicKey, proof.body.issuedAt, proof.body.expiresAt,
+  ]));
+  expect(verifySignature(publicKey, proofBytes, proof.body.signature)).toBe(true);
+  expect(proof.body.expiresAt - proof.body.issuedAt).toBe(15000);
+  expect(Object.keys(proof.body).sort()).toEqual(['expiresAt', 'identityPublicKey', 'issuedAt', 'nonce', 'origin', 'signature', 'version']);
+  return proof;
+}
+
 test('route proofs and read-only checks bind identity and caller; CORS trusts exact browser origins only', async () => {
   const configuration = (await owner.get('/api/connection/configuration')).body;
   const browserOrigin = 'https://app.example.test';
@@ -127,16 +142,7 @@ test('route proofs and read-only checks bind identity and caller; CORS trusts ex
   try {
     const nonce = randomBytes(32).toString('base64url');
     const anonymous = owner.as({ kind: 'none' });
-    const proof = await anonymous.post('/api/connection/identity-proof', { nonce, origin: broker.url });
-    expect(proof.status).toBe(200);
-    expect(proof.body.identityPublicKey).toBe(device.offer.payload.publicKey);
-    const proofBytes = new TextEncoder().encode(JSON.stringify([
-      'cosyncing/server-routes-v1', nonce, broker.url, proof.body.identityPublicKey,
-      proof.body.issuedAt, proof.body.expiresAt,
-    ]));
-    expect(verifySignature(device.offer.payload.publicKey, proofBytes, proof.body.signature)).toBe(true);
-    expect(proof.body.expiresAt - proof.body.issuedAt).toBe(15000);
-    expect(Object.keys(proof.body).sort()).toEqual(['expiresAt', 'identityPublicKey', 'issuedAt', 'nonce', 'origin', 'signature', 'version']);
+    const proof = await verifiedProof(broker.url, device.offer.payload.publicKey);
     expect((await anonymous.post('/api/connection/identity-proof', { nonce, origin: 'https://unadvertised.example.test' })).status).toBe(403);
     expect((await anonymous.get('/api/connection/check')).status).toBe(401);
     expect((await peer.post('/api/connection/configuration', configuration)).status).toBe(403);
@@ -354,8 +360,9 @@ describe('offers', () => {
     }
   });
 
-  describe('the address the owner names', () => {
+  describe('addresses the server can verify', () => {
     const brokerUrl = 'https://tunnel.example.test';
+    const full = Array.from({ length: 64 }, (_, index) => `https://address-${index}.example.test`);
     const configuration = async (): Promise<any> => {
       const current = await owner.get('/api/connection/configuration');
       expect(current.status).toBe(200);
@@ -373,7 +380,7 @@ describe('offers', () => {
       expect((await owner.post('/api/connection/configuration', { ...before, generation })).status).toBe(200);
     });
 
-    test('is one the server vouches for once a device has paired with it, also after a restart', async () => {
+    test('the server vouches for a paired address, also after a restart', async () => {
       await createOffer(owner, { brokerUrl });
       await pairDevice(owner, { peerId: 'phone-no-address' });
       expect(await configuration(), 'an unused offer and one with no address change nothing').toEqual(before);
@@ -394,13 +401,84 @@ describe('offers', () => {
       expect(await provenThere()).toBe(200);
     });
 
-    test('is left out of a full list, and the pairing still stands', async () => {
-      const full = Array.from({ length: 64 }, (_, index) => `https://address-${index}.example.test`);
+    test('a paired address is left out of a full list, and the pairing still stands', async () => {
       const filled = await owner.post('/api/connection/configuration', { ...before, advertisedOrigins: full });
       expect(filled.status).toBe(200);
       const device = await pairDevice(owner, { peerId: 'phone-full-list', brokerUrl });
       expect((await owner.as({ kind: 'peer', peerToken: device.peerToken }).get('/api/sessions')).status).toBe(200);
       expect((await configuration()).advertisedOrigins).toEqual(full);
+    });
+
+    // The Windows fake is a .cmd launcher, while the broker runs only tailscale.exe there.
+    test.skipIf(process.platform === 'win32')('Tailscale Serve proves only HTTPS roots forwarded to this server', async () => {
+      const origin = 'https://fixture.tailnet.ts.net';
+      const status = {
+        Web: {
+          'fixture.tailnet.ts.net:443': { Handlers: { '/': { Proxy: broker.url } } },
+          'fixture.tailnet.ts.net:8443': { Handlers: { '/': { Proxy: `http://localhost:${broker.port}/` } } },
+          'fixture.tailnet.ts.net:9001': { Handlers: { '/': { Proxy: 'http://127.0.0.1:1' } } },
+          'fixture.tailnet.ts.net:9002': { Handlers: { '/cosy': { Proxy: broker.url } } },
+          'fixture.tailnet.ts.net:9003': { Handlers: { '/': { Proxy: `http://remote.example.test:${broker.port}` } } },
+          'fixture.tailnet.ts.net:9004': { Handlers: { '/': { Text: broker.url } } },
+          'fixture.tailnet.ts.net:9005': { Handlers: { '/': { Path: '/' } } },
+        },
+        TCP: { '9006': { TCPForward: `127.0.0.1:${broker.port}` } },
+        AllowFunnel: { 'fixture.tailnet.ts.net:443': true, 'fixture.tailnet.ts.net:9001': true },
+      };
+      const tailscale = installFakeCommand(broker.paths.bin, 'tailscale', `console.log(JSON.stringify(${JSON.stringify(status)}));`);
+      const { identityPublicKey } = (await owner.get('/api/connection/check')).body;
+      const anonymous = owner.as({ kind: 'none' });
+      const refused = async (address: string) => {
+        const result = await anonymous.post('/api/connection/identity-proof', {
+          nonce: randomBytes(32).toString('base64url'), origin: address,
+        });
+        expect(result.status, address).toBe(403);
+        expect(result.body.error).toBe('Origin is not advertised by this server');
+      };
+      await verifiedProof(broker.url, identityPublicKey);
+      await refused('http://fixture.tailnet.ts.net:443');
+      await refused('https://unadvertised.example.test');
+      expect(tailscale.calls()).toHaveLength(0);
+
+      await Promise.all([
+        verifiedProof(origin, identityPublicKey),
+        refused('https://devbox.tailnet.ts.net'),
+        ...[9443, 9001, 9002, 9003, 9004, 9005, 9006].map((port) => refused(`${origin}:${port}`)),
+      ]);
+      const listed = await configuration();
+      expect(listed).toEqual({
+        ...before, generation: before.generation + 1, advertisedOrigins: [...before.advertisedOrigins, origin],
+      });
+
+      expect((await owner.post('/api/connection/configuration', { ...listed, advertisedOrigins: full })).status).toBe(200);
+      await verifiedProof(`${origin}:8443`, identityPublicKey);
+      await refused(`${origin}:9001`);
+      expect((await configuration()).advertisedOrigins).toEqual(full);
+      expect(tailscale.calls().map(({ argv }) => argv)).toEqual([['serve', 'status', '--json']]);
+    });
+
+    test.skipIf(process.platform === 'win32')('a missing or unresponsive Tailscale leaves the address unverified', async () => {
+      await using isolated = await startBroker({ name: 'pairing-serve-unavailable', token: true });
+      const anonymous = isolated.client({ kind: 'none' });
+      const request = () => anonymous.post('/api/connection/identity-proof', {
+        nonce: randomBytes(32).toString('base64url'), origin: 'https://fixture.tailnet.ts.net',
+      });
+      // Force ENOENT without falling through to a real installation on the host.
+      const fake = join(isolated.paths.bin, 'tailscale');
+      writeFileSync(fake, `#!${fake}-missing\n`, { mode: 0o700 });
+      const start = performance.now();
+      expect((await request()).status).toBe(403);
+      expect(performance.now() - start).toBeLessThan(5_000);
+      const hanging = installFakeCommand(isolated.paths.bin, 'tailscale', 'setInterval(() => {}, 60_000);');
+      expect((await request()).status).toBe(403);
+      expect(hanging.calls()).toHaveLength(0);
+
+      await isolated.restart();
+      const restarted = performance.now();
+      expect((await request()).status).toBe(403);
+      expect((await request()).status).toBe(403);
+      expect(performance.now() - restarted).toBeLessThan(5_000);
+      expect(hanging.calls()).toHaveLength(1);
     });
   });
 });

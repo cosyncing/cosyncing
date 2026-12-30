@@ -42,8 +42,13 @@ public exposure. On WSL, Tailscale Serve must run in the same WSL environment as
 the loopback broker; a Windows-host process cannot reach WSL loopback through
 the same path.
 
-cosyncing does not inspect, repair, or remove this route. Inspect and remove it
-yourself:
+When an app asks the server to verify an unlisted HTTPS address ending in
+`.ts.net`, the server reads `tailscale serve status --json` on this machine.
+It recognizes the address if Serve forwards `/` on that host and port to the
+server's own HTTP port on `127.0.0.1` or `localhost`. The server tries to save
+the address for future checks and leaves the Serve configuration unchanged.
+
+Use these commands to inspect and remove the route yourself.
 
 ```bash
 tailscale serve status

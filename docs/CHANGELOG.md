@@ -207,6 +207,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   reset dates.
 - **All servers** follows the sidebar's background and IDE settings while
   still showing sessions that need input.
+- If you saved the same server under both its local address and its Tailscale
+  Serve address, the app now joins them into one entry automatically.
 
 ## 0.16.6 — 2026-12-29
 
