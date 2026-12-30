@@ -4,7 +4,7 @@ import type { Roster } from '@cosyncing/broker-client';
 import type { SessionInfo } from '@cosyncing/protocol';
 import { errorText, project, sessionKey, withHistory, rosterLineage, type Account, type Host } from '@cosyncing/client-core';
 import { formatMessage, t, tr } from './i18n';
-import { AgentMark, StatusMark, lastActive, ownSessions, sessionVisible, type Visibility } from './session-list';
+import { SessionMark, StatusMark, lastActive, ownSessions, sessionVisible, type Visibility } from './session-list';
 import { Keys } from './keys';
 import { Applied, FilterMenu, filtering, noFilters, reachesBack, span, type Criteria } from './filters';
 import { useAnswers } from './common';
@@ -95,8 +95,8 @@ function ServerSessions({ account, current, snapshot, unread, host, names, reloa
     {older && full.error && <p role="alert">{full.error} <button onClick={refresh}>{t('Retry')}</button></p>}
     {results.slice(0, limit).map(({ s, status, at }) => <button key={sessionKey(s)} className="session-entry" title={s.cwd}
       onClick={() => open({ account, key: sessionKey(s), title: s.title || s.id })}>
-      <AgentMark tool={s.tool}/><strong className="truncate">{s.title || s.id}</strong><span className="truncate">{project(s)}</span>
-      {status === 'idle' && !unread?.has(sessionKey(s)) ? <i/> : <StatusMark status={status} unread={unread?.has(sessionKey(s))}/>}{lastActive(at || undefined, now) ?? <time/>}</button>)}
+      <SessionMark tool={s.tool} status={status} unread={unread?.has(sessionKey(s))}/><strong className="truncate">{s.title || s.id}</strong><span className="truncate">{project(s)}</span>
+      {lastActive(at || undefined, now) ?? <time/>}</button>)}
     {results.length > limit && <button className="more" onClick={() => more(next)}>
       {formatMessage('Show {count} more', { count: Math.min(results.length, next) - limit })}</button>}
     {!results.length && !pending && !offline && <p className="hint">{t(narrowed ? 'No matching sessions' : 'No sessions in the last seven days.')}</p>}

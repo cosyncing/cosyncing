@@ -13,7 +13,8 @@ import { ServerList, ServerPage, type ServerTab } from './server-page';
 import { Usage } from './usage-page';
 import { DeviceStorage } from './storage';
 import { VoiceSettings } from './voice';
-import { alertRule, alertTypes, densities, displayDefaults, spacings, textSizes, type Alerts, type Display } from './preferences';
+import { alertRule, alertTypes, densities, displayDefaults, spacings, stateColors, stateNames, textSizes, type Alerts, type Display } from './preferences';
+import { SessionMark } from './session-list';
 import type { Names } from './servers';
 
 const categories = [
@@ -30,7 +31,7 @@ const places: [Category, string, ServerTab?][] = [
   ['General', msg('languageLabel')], ['General', msg('desktopKeepRunningTitle')], ['General', 'Saved layouts'],
   ['General', msg('settingsScheduledSendsTitle')], ['General', msg('settingsTransfersTitle')], ['General', 'Continue from the previous app'],
   ['Appearance', msg('themeModeLabel')], ['Appearance', msg('textSizeLabel')], ['Appearance', msg('densityLabel')],
-  ['Appearance', 'Zoom'], ['Appearance', msg('settingsEnhancementMessageSpacing')], ['Appearance', 'Conversation width'],
+  ['Appearance', 'Zoom'], ['Appearance', 'Session state'], ['Appearance', msg('settingsEnhancementMessageSpacing')], ['Appearance', 'Conversation width'],
   ['Conversation', msg('toolsHideDefault')], ['Conversation', msg('toolsAssistantMessages')],
   ['Conversation', msg('settingsShowBackgroundSessionsTitle')], ['Conversation', msg('settingsShowVscodeSessionsTitle')],
   ['Conversation', 'Include hidden sessions'], ['Conversation', msg('settingsReadAloudTitle')], ['Conversation', 'Dictate'],
@@ -91,6 +92,13 @@ function Appearance({ display, change, host }: SettingsProps) {
       <Choice title={tr('densityLabel')} value={display.density} change={density => change({ density })}
         options={densities.map(([id, label]) => [id, tr(label)] as const)}/>
     </Group>
+    <Group title={t('Session state')} hint={t('A dot on the agent’s logo. Without a color, the logo stays as it is.')}>
+      {([['working', tr('sessionRosterStatusWorking'), 'working'], ['unread', tr('sessionRosterReadyToReview'), 'unread'], ['input', tr('sessionRosterStatusNeedsInput'), 'needs-input']] as const).map(([state, label, status]) =>
+        <fieldset className="setting swatches" key={state} aria-label={label}><legend><SessionMark tool="codex" status={status}/>{label}</legend>{stateNames.map(([name, title]) =>
+          <label key={name} title={t(title)}><input type="radio" name={'state-' + state} aria-label={t(title)} checked={display.marks[state] === name}
+            onChange={() => change({ marks: { ...display.marks, [state]: name } })}/>
+            {stateColors[name] ? <i style={{ background: 'light-dark(' + stateColors[name] + ')' }}/> : t(title)}</label>)}</fieldset>)}
+    </Group>
     <Group title={tr('settingsEnhancementConversation')}>
       <div className="sample" style={{ gap: display.spacing }} aria-hidden="true">
         <p>{t('Where is the date shown on the invoice?')}</p><p>{t('At the top right, next to the number. I can move it.')}</p></div>
@@ -100,7 +108,7 @@ function Appearance({ display, change, host }: SettingsProps) {
         options={[['full', t('Full')], ['comfortable', t('Comfortable')], ['narrow', t('Narrow')]]}/>
     </Group>
     <div className="setting-actions"><button className="outline" onClick={() => change({ theme: displayDefaults.theme, scale: displayDefaults.scale,
-      density: displayDefaults.density, spacing: displayDefaults.spacing,
+      density: displayDefaults.density, spacing: displayDefaults.spacing, marks: displayDefaults.marks,
       conversationWidth: displayDefaults.conversationWidth })}>{t('Reset appearance')}</button></div>
   </>;
 }

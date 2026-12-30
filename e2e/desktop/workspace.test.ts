@@ -451,7 +451,7 @@ test('All servers and the sidebar respect background and IDE settings without hi
       expect(exec).toBeDefined();
       expect(ide).toBeDefined();
       await desktop(broker, broker.url, async (_, first) => {
-        const sidebar = first.locator('.roster .session span');
+        const sidebar = first.locator('.roster .session .truncate');
         const results = first.locator('.session-entry strong');
         async function check(background: boolean, showIde: boolean) {
           const expected = ['Review parent', 'Review decision'];
@@ -1723,6 +1723,17 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.locator('.themes label').filter({ hasText: 'Dark' }).click();
       await page.locator('html[data-theme=dark]').waitFor();
       await capture('settings-dark');
+      // The state of a session is a dot on its logo, in a color of choice or none.
+      await running.hello();
+      await running.emit({ t: 'status', running: true });
+      const state = rail.locator('.session-line').filter({ hasText: running.title }).locator('.who').getByRole('img', { name: 'Working' });
+      await state.waitFor();
+      const colors = page.getByRole('group', { name: 'Working' }).locator('label');
+      await colors.filter({ hasText: 'None' }).click();
+      await state.waitFor({ state: 'hidden' });
+      await colors.nth(1).click();
+      await state.waitFor();
+      expect(await state.evaluate(node => getComputedStyle(node, '::before').backgroundColor)).toBe('rgb(52, 201, 107)');
       await rail.locator('.brand').click();
       await heading('Your day, in sync.');
       await capture('overview-dark');
@@ -1743,6 +1754,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await pick('Appearance');
       await page.locator('.page').getByRole('button', { name: 'Reset appearance' }).click();
       expect(await page.getByRole('radio', { name: 'System' }).isChecked()).toBe(true);
+      expect(await page.getByRole('group', { name: 'Working' }).getByRole('radio', { name: 'Blue' }).isChecked()).toBe(true);
       await page.reload();
       await heading('Settings');
       await page.keyboard.press('Control+1');

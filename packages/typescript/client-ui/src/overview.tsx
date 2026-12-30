@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import type { ScheduleRecord } from '@cosyncing/protocol';
 import { project, sessionKey, type Account, type Host, type RosterNode } from '@cosyncing/client-core';
-import { AgentMark, StatusMark, ownSessions, type Visibility } from './session-list';
+import { SessionMark, StatusMark, ownSessions, type Visibility } from './session-list';
 import { Quotas, Today, type Reading } from './reports';
 import { eventStatus, when, type Notice } from './tools';
 import { answersFor, Busy, load, save } from './common';
@@ -110,9 +110,9 @@ export function Overview({ updating, offline, retry, sources, scope, notices, lo
           if (completion) read(completion);
           else open({ account: source.account, key, title: session.title || session.id });
         }}>
-        <AgentMark tool={session.tool}/><strong className="truncate">{session.title || session.id}</strong>
+        <SessionMark tool={session.tool} status={status} unread={source.unread?.has(key)}/><strong className="truncate">{session.title || session.id}</strong>
         <small className="truncate">{project(session)}{all && ' · ' + source.name}</small>
-        <StatusMark status={status} unread={source.unread?.has(key)}/>{when(session.updatedAt)}
+        {when(session.updatedAt)}
       </button>)}
     {!count && loading ? <Busy shape="list"/> : !count && <p className="hint">{!complete ? t('Incomplete list') : tr('workspaceNothingHere')}</p>}
     {count > pageSize && <div className="pager">

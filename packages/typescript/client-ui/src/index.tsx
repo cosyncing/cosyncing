@@ -21,7 +21,7 @@ import { forgetFiles, restoreFiles, filesPending } from './uploads';
 import { Transfers, useTransfers } from './transfers';
 import { Playback, stopReading } from './voice';
 import { Updates } from './updates';
-import { AlertFeed, quotaSelection, useAlerts, useDisplay } from './preferences';
+import { AlertFeed, quotaSelection, stateColors, useAlerts, useDisplay } from './preferences';
 import { moveServers, serverName, useNames } from './servers';
 import { broughtOver, Welcome } from './previous';
 import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './navigation';
@@ -562,6 +562,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     root.dataset.reading = display.conversationWidth;
     root.style.fontSize = scale + 'px';
     root.style.setProperty('--gap', display.spacing + 'px');
+    for (const [state, name] of Object.entries(display.marks)) root.style.setProperty('--state-' + state, stateColors[name] ? 'light-dark(' + stateColors[name] + ')' : null);
+    root.dataset.unmarked = Object.entries(display.marks).filter(([, name]) => name === 'none').map(([state]) => state).join(' ');
     if (windows?.platform !== 'win32') return;
     const media = matchMedia('(prefers-color-scheme: dark)');
     const sync = () => windows.overlay(display.theme === 'dark' || display.theme === 'system' && media.matches);
@@ -1531,8 +1533,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
             const from = tabs.indexOf(pane.active), to = tabs.indexOf(key);
             select(tabs.slice(Math.min(from, to), Math.max(from, to) + 1));
           } else open(key);
-        }}><TabIcon tab={key}/><span className="truncate">{label(key)}</span>
-          {!pageOf(key) && !(key === active && prior?.length) && <StatusMark status={lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/>}</button>
+        }}><TabIcon tab={key} status={pageOf(key) || key === active && prior?.length ? undefined : lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/><span className="truncate">{label(key)}</span></button>
         <button title={t(pageOf(key) ? 'Close' : 'Close session')} onClick={() => close(selected.includes(key) ? selected : [key])}><X/></button></div>)}</div>
       {stop - first < tabs.length && <button className="more-tabs" title={t('All tabs')} aria-haspopup="menu" onClick={e => {
         const rect = e.currentTarget.getBoundingClientRect();

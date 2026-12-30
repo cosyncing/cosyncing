@@ -40,6 +40,11 @@ export function StatusMark({ status, unread, words, title }: { status?: Status; 
   </i>}{words && label}</>;
 }
 
+// The state sits on the agent's logo, and leaves the end of a row to the time.
+export function SessionMark({ tool, ...state }: { tool: string; status?: Status; unread?: boolean }) {
+  return <span className="who"><AgentMark tool={tool}/><StatusMark {...state}/></span>;
+}
+
 export function lastActive(timestamp: number | undefined, now: number) {
   if (!timestamp) return null;
   const date = new Date(timestamp);
@@ -312,15 +317,14 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
       onDragEnd={e => { carried.current = undefined; land(undefined); settle(e); if (slipped(e)) open(key, e.ctrlKey || e.metaKey); }}
       style={depth ? { paddingLeft: 38 + Math.min(depth - 1, 4) * 12 } : undefined}>
       <button className="session" title={session.title} aria-current={selected === key || undefined}
-        onClick={e => open(key, e.ctrlKey || e.metaKey)}>{!depth && <AgentMark tool={session.tool}/>}<span className="truncate">{session.title || session.id}</span></button>
+        onClick={e => open(key, e.ctrlKey || e.metaKey)}>{depth ? <StatusMark status={status} unread={unread.has(key)}/> : <SessionMark tool={session.tool} status={status} unread={unread.has(key)}/>}<span className="truncate">{session.title || session.id}</span></button>
       {!!count && <button className="kids" title={label} aria-label={label} aria-expanded={shown} onClick={() => {
         const next = new Set(expanded);
         if (shown) next.delete(key); else next.add(key);
         expand(next);
       }}><ChevronRight/>{count}</button>}
       {row.pin && <small className="of truncate" title={session.cwd}>{project(session)}</small>}
-      {status !== 'idle' || unread.has(key) ? <StatusMark status={status} unread={unread.has(key)}/> :
-        !row.pin && lastActive(session.updatedAt ?? session.createdAt, now)}
+      {!row.pin && lastActive(session.updatedAt ?? session.createdAt, now)}
       {!depth && <span className="row-tools">{toggle(sessionPin(key), !!row.pin)}</span>}
     </div>;
   }}</VirtualRows>;

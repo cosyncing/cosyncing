@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- In the desktop and browser previews, the state of a session is a dot on its
+  agent's logo: blue while it works, orange when it is ready to review, red with
+  a question mark when it needs you. Choose the colors, or none, in Settings.
 - On desktop and in the browser, more scripts, settings files and Markdown code
   blocks have code colours.
 - On Windows and Linux, the desktop preview adds new servers from the previous

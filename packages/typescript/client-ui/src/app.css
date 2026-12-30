@@ -26,6 +26,9 @@
   --error: light-dark(#dc2626,#ef4444);
   --addition: light-dark(#e6f4ea,#13251b);
   --deletion: light-dark(#fbe9e9,#2a1618);
+  --state-working: light-dark(#2563eb,#4c8dff);
+  --state-unread: light-dark(#dd6b0a,#ff9838);
+  --state-input: light-dark(#dc2626,#ff5a52);
   --shadow: 0 12px 40px light-dark(#0002,#000a);
   --gap: 12px;
   --gutter: clamp(20px, 2.4vw, 44px);
@@ -96,19 +99,24 @@ kbd {font:inherit;color:var(--muted)}
 .keys.wide kbd {justify-content:center;min-width:26px;height:25px;padding:0 7px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--bg);color:var(--ink);font-size:.82rem;line-height:1}
 
 /* State marks */
-i.needs-input,i.unread,i.ok {display:inline-block;width:7px;height:7px;border-radius:50%;flex:none;background:var(--faint)}
-i.unread {background:var(--working)}
-i.needs-input {background:var(--amber)}
+i.ok,i.needs-input:not(.status-mark) {display:inline-block;width:7px;height:7px;border-radius:50%;flex:none;background:var(--faint)}
+i.needs-input:not(.status-mark) {background:var(--amber)}
 i.ok {background:var(--good)}
 .status-mark {flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;font:700 11px/1 Lato}
-/* Three dots, as in the mobile app, but still: work goes on without asking for
-   attention. */
-.status-mark.working::before {content:"";width:4px;height:4px;margin-right:12px;border-radius:50%;background:var(--working);
-  box-shadow:6px 0 color-mix(in srgb,var(--working) 60%,transparent),12px 0 color-mix(in srgb,var(--working) 30%,transparent)}
-.status-mark.failed {color:white;background:var(--error)}
-.status-mark.needs-input {display:inline-flex;width:16px;height:16px;color:white;background:var(--amber)}
-.status-mark.unread {display:inline-flex;width:16px;height:16px;background:none}
-.status-mark.unread::before {content:"";width:8px;height:8px;border-radius:50%;background:var(--working)}
+/* One still dot for every state. What needs an answer also has a sign, since
+   red and orange look alike to many people. */
+.status-mark:is(.working,.unread) {background:none}
+.status-mark:is(.working,.unread)::before {content:"";width:8px;height:8px;border-radius:50%;background:var(--state-working)}
+.status-mark.unread::before {background:var(--state-unread)}
+.status-mark:is(.needs-input,.failed) {color:light-dark(#fff,#111);background:var(--state-input)}
+[data-unmarked~=working] .status-mark.working,[data-unmarked~=unread] .status-mark.unread,[data-unmarked~=input] .status-mark:is(.needs-input,.failed) {display:none}
+/* On a logo the dot has its own corner, cut out of the picture so it stands on
+   any background. */
+.who {position:relative;flex:none;display:block;width:17px;height:17px}
+.who>.status-mark {position:absolute;right:-7px;bottom:-7px}
+.who>.status-mark:is(.needs-input,.failed) {right:-5px;bottom:-5px;width:12px;height:12px;font-size:9px;font-weight:800}
+:root:not([data-unmarked~=working]) .who:has(>.working)>.agent-mark,:root:not([data-unmarked~=unread]) .who:has(>.unread)>.agent-mark {mask:radial-gradient(circle at calc(100% - 1px) calc(100% - 1px),#0000 5.4px,#000 5.9px)}
+:root:not([data-unmarked~=input]) .who:has(>:is(.needs-input,.failed))>.agent-mark {mask:radial-gradient(circle at calc(100% - 1px) calc(100% - 1px),#0000 7.4px,#000 7.9px)}
 .agent-mark {display:block;flex:none;width:17px;height:17px;object-fit:contain}
 :root[data-theme=dark] img.agent-mark {background:#fff;border-radius:3px}
 
@@ -164,7 +172,7 @@ nav>.search {position:relative}
 .roster,.page,.strip,.panel-content,.choices {overflow:auto}
 .roster {min-height:0;overflow-x:hidden;margin-right:-8px;padding-right:8px}
 .roster>.hint {padding:10px 8px}
-.roster {overflow-anchor:none}
+.roster {overflow-anchor:none;container:roster / inline-size}
 .roster-items {position:relative}
 .roster-row {position:absolute;inset:0 0 auto;display:flex}
 .roster button {width:100%;min-height:32px;padding-block:5px}
@@ -196,9 +204,11 @@ nav>.search {position:relative}
 .roster .session {flex:1;gap:9px;padding-inline:0}
 .roster .session:hover:not(:disabled) {background:none}
 .session::before {content:"";position:absolute;inset:0}
-.session-line .session>*,.session-line>.status-mark,.session-line>time {position:relative}
+.session-line .session>*,.session-line>time {position:relative}
+/* Below the logo of the session it belongs to. */
+.child .session>.status-mark {margin:0 -1px 0 -24px}
+@container roster (width < 220px) {.session-line time {display:none}}
 .session-line time {flex:none;font-size:.82rem;color:var(--faint);font-variant-numeric:tabular-nums}
-.session .agent-mark {width:15px;height:15px}
 .roster .child {color:var(--muted)}
 .roster .child.idle {color:var(--faint)}
 .roster .child.selected {color:var(--ink)}
@@ -267,14 +277,8 @@ nav>.search {position:relative}
 .tab button:first-child {gap:7px;padding:0 6px 0 0;flex:1;font-size:.9rem}
 .tab button:last-child {padding:3px;color:var(--faint);flex:none}
 .tab button:last-child svg {width:13px;height:13px}
-.tab button:first-child>:is(img,svg) {flex:none;width:14px;height:14px}
-/* The state stands where the close button is, until the tab is pointed at. The
-   width of a tab never changes with it. */
-@media (hover:hover) {
-  .tab .status-mark {position:absolute;right:5px;pointer-events:none}
-  .tab:has(.status-mark):not(:hover)>button:last-child:not(:focus-visible) {opacity:0}
-  .tab:is(:hover,:has(>button:last-child:focus-visible)) .status-mark {opacity:0}
-}
+.tab button:first-child>svg {flex:none;width:14px;height:14px}
+.tab .who,.tab .agent-mark {width:16px;height:16px}
 .tabs>.more-tabs {gap:2px;font-size:.84rem;font-variant-numeric:tabular-nums;color:var(--muted)}
 .more-tabs svg {width:13px;height:13px}
 :is([data-platform=win32],[data-platform=darwin]) :is(nav>header,.pane.top .tabs) {-webkit-app-region:drag}
@@ -797,13 +801,13 @@ iframe {width:100%;border:0;flex:1;background:white}
 .server-sessions header .outline {padding:4px 12px;font-size:.88rem;color:var(--ink)}
 .server-sessions header svg {width:15px;height:15px}
 .server-sessions>p {margin:8px 10px}
-.session-entry {display:grid;grid-template-columns:17px minmax(0,1fr) minmax(0,200px) 16px 62px;gap:12px;width:100%;padding:7px 10px;text-align:left}
+.session-entry {display:grid;grid-template-columns:17px minmax(0,1fr) minmax(0,200px) 62px;gap:12px;width:100%;padding:7px 10px;text-align:left}
 .session-entry strong {font-weight:500}
 .session-entry span,.session-entry time {color:var(--muted);font-size:.89rem}
 .session-entry time {text-align:right;font-variant-numeric:tabular-nums}
 .server-sessions .more {margin:2px 0 0 31px;color:var(--muted);font-size:.89rem}
 @container page (width < 620px) {
-  .session-entry {grid-template-columns:17px minmax(0,1fr) 16px 52px}
+  .session-entry {grid-template-columns:17px minmax(0,1fr) 52px}
   .session-entry span {display:none}
 }
 .quotas {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:20px 44px;margin-top:10px;overflow-wrap:anywhere}
@@ -1036,6 +1040,15 @@ button.go svg:last-child:not(:first-child) {width:15px;color:var(--faint)}
 .mini.system {background:linear-gradient(90deg,#fcfcfc 50%,#0a0a0a 50%) border-box;color:#8c8c8c}
 .themes :checked+.mini {outline:2px solid var(--working);outline-offset:2px;border-color:transparent}
 .themes :focus-visible+.mini {outline:2px solid var(--ink);outline-offset:2px}
+.swatches {border:0;margin:0;gap:2px}
+.swatches legend {float:left;display:flex;align-items:center;gap:14px;flex:1;padding:0}
+.swatches label {position:relative;display:grid;place-items:center;height:26px;min-width:26px;border-radius:7px;cursor:pointer;font-size:.88rem;color:var(--muted)}
+.swatches label:hover {background:var(--hover)}
+.swatches input {position:absolute;opacity:0;pointer-events:none}
+.swatches label>i {width:15px;height:15px;border-radius:50%}
+.swatches label:has(:checked) {background:var(--active);color:var(--ink)}
+.swatches label:has(:focus-visible) {outline:2px solid var(--ink)}
+.swatches label:last-child {padding:0 9px;margin-left:4px}
 .sample {display:grid;padding:16px;background:var(--bg)}
 .sample p {margin:0;line-height:1.5}
 .sample p:first-child {justify-self:end;background:var(--hover);padding:7px 12px;border-radius:12px}
