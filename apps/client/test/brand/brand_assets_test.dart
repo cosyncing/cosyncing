@@ -413,6 +413,12 @@ void main() {
     test('runner icon is the multi-resolution brand .ico', () {
       final sizes = icoSizes(File('windows/runner/resources/app_icon.ico'));
       expect(sizes, containsAll([16, 24, 32, 48, 64, 128, 256]));
+      for (final theme in ['light', 'dark']) {
+        final sizes = icoSizes(
+          File('windows/runner/resources/app_icon_$theme.ico'),
+        );
+        expect(sizes, {16, 20, 24, 32, 40, 48, 64, 96});
+      }
     });
   });
 }
