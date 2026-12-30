@@ -199,6 +199,12 @@ navegador que pueda llegar al broker. Los clientes de Android y de escritorio es
 [GitHub Releases](https://github.com/cosyncing/cosyncing/releases?q=%22cosyncing%20client%22). El cliente de iOS llegará
 más adelante por TestFlight.
 
+La aplicación de escritorio usa Electron y está disponible para Windows 11 x64
+(instalador o ZIP portátil), Mac con Apple Silicon (DMG o ZIP) y Linux x64
+(tar.gz). Linux requiere un entorno gráfico, GTK 3, NSS y ALSA. Consulta los
+[requisitos de escritorio](docs/installation/prerequisites.md#desktop-app)
+para guardar las credenciales y usar la zona de aislamiento de Chromium.
+
 <p align="center">
   <a href="https://cosyncing.com/es/demo/">
     <picture>
@@ -258,8 +264,8 @@ Informa de las vulnerabilidades por el canal privado de GitHub, según [SECURITY
 - `packages/typescript/` — broker, propietario del contrato de red, adaptadores de agentes,
   transporte y criptografía.
 - `packages/dart/` — contrato del cliente, transporte, adaptador de Flutter y criptografía.
-- `apps/client/` — la aplicación Flutter, con el lanzador de cada plataforma, la batería de pruebas,
-  el controlador de integración y las herramientas de desarrollo.
+- `apps/desktop/` — Aplicación de escritorio con Electron para Windows, macOS y Linux.
+- `apps/client/` — Flutter para Android, iOS y la web, con los lanzadores de escritorio anteriores.
 - `contracts/generated/` — instantánea aplanada del contrato del cliente, propiedad del broker.
 - `apps/poc-ui/` — interfaz de prueba de concepto, no destinada a producción, que se conserva para
   las pruebas deterministas del broker.

@@ -68,8 +68,17 @@ for (const locale of ['en', 'zh', 'ko', 'ja', 'es']) {
   tray[locale] = [strings.desktopTrayOpen, strings.desktopTrayQuit];
 }
 
+const packages = new Set<string>();
+function recordPackages(build: Bun.BuildOutput) {
+  for (const input of Object.keys(build.metafile!.inputs)) {
+    const folder = input.replaceAll('\\', '/').match(/^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0];
+    if (folder) packages.add(folder);
+  }
+}
+
 async function bundle(entry: string, dir: string, host = false) {
   const result = await Bun.build({
+    metafile: dir === output,
     entrypoints: [join(root, entry)], outdir: dir, target: host ? 'node' : 'browser',
     format: host ? 'cjs' : 'esm', splitting: !host, external: host ? ['electron', 'undici'] : [],
     naming: host ? '[name].cjs' : { entry: 'app.js', chunk: '[name]-[hash].js' }, minify: !host,
@@ -77,6 +86,7 @@ async function bundle(entry: string, dir: string, host = false) {
       WORKSPACE_MARKS: JSON.stringify(marks), ...(host ? { WORKSPACE_TRAY: JSON.stringify(tray) } : { process: 'undefined' }) },
   });
   if (!result.success) throw new AggregateError(result.logs, entry);
+  if (dir === output) recordPackages(result);
 }
 
 const modules = join(ui, '../node_modules');
@@ -84,8 +94,9 @@ const pdf = join(modules, 'pdfjs-dist');
 const katex = join(modules, 'katex/dist');
 
 async function readerAssets(dir: string) {
-  const worker = await Bun.build({ entrypoints: [join(ui, 'table-worker.ts')], target: 'browser', outdir: dir, minify: true });
+  const worker = await Bun.build({ entrypoints: [join(ui, 'table-worker.ts')], target: 'browser', outdir: dir, minify: true, metafile: dir === output });
   if (!worker.success) throw new AggregateError(worker.logs);
+  if (dir === output) recordPackages(worker);
   await copyFile(join(pdf, 'build/pdf.worker.min.mjs'), join(dir, 'pdf-worker.js'));
   for (const name of ['jbig2_nowasm_fallback.js', 'openjpeg_nowasm_fallback.js']) {
     await copyFile(join(pdf, 'wasm', name), join(dir, name));
@@ -165,6 +176,8 @@ for (const [name, icon] of [['app_icon', 'app'], ['app_icon_light', 'light'], ['
   await copyFile(join(root, 'apps/client/windows/runner/resources', name + '.ico'), join(output, icon + '.ico'));
 }
 await bundle('apps/desktop/src/preload/preload.ts', output, true);
+await mkdir(join(root, 'output/desktop'), { recursive: true });
+await writeFile(join(root, 'output/desktop/packages.json'), JSON.stringify([...packages].sort()));
 
 if (process.platform === 'win32') {
   // Compile with the Windows .NET Framework toolchain. Use a reference

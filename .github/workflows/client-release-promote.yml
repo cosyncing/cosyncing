@@ -57,10 +57,11 @@ jobs:
           cosyncing-client-$version-linux-x64.tar.gz
           cosyncing-client-$version-macos-arm64-unsigned.dmg
           cosyncing-client-$version-macos-arm64-unsigned.zip
+          cosyncing-client-$version-windows-x64-unsigned-Setup.exe
           cosyncing-client-$version-windows-x64-unsigned.zip
           EOF
           )"
-          actual="$(find dist -maxdepth 1 -type f -printf '%f\n' | sort)"
+          actual="$(find dist -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)"
           test "$actual" = "$expected"
           (cd dist && sha256sum --check SHA256SUMS)
       - name: Promote without rebuilding or replacing assets

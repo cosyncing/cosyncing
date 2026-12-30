@@ -756,6 +756,15 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   }
   const receiveEvent = useRef(receive);
   receiveEvent.current = receive;
+  // A newer version of this app. The mark on Settings stays, the notice comes once.
+  const [newer, mark] = useState('');
+  const showUpdates = useRef(() => {});
+  showUpdates.current = () => navigate('Updates');
+  useEffect(() => host.release?.listen((version, say) => {
+    mark(version);
+    if (say) toast(formatMessage('cosyncing {version} is available', { version }),
+      { kind: 'release', ms: 10000, action: { label: tr('updatesTitle'), run: () => showUpdates.current() } });
+  }), []);
   useEffect(() => windows?.listen(event => void receiveEvent.current(event)), [windows]);
   function chooseEvent(event: AttentionEventView, from: Account) {
     const action = event.action;
@@ -1200,7 +1209,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         add={() => servers()} manage={() => navigate('Settings', 'Servers')}/>
         {rejected ? <button className="offline" onClick={() => servers(account)}>{t('Sign in again')}</button> : reachable === false && <button className="offline" title={[error, t('Retry')].filter(Boolean).join('\n')} aria-label={t('Retry')} disabled={loading}
           onClick={() => { pending(true); void refresh(true); }}>{t('Offline')}<RefreshCw/></button>}
-        <button title={t('Settings')} aria-current={page === 'Settings' ? 'page' : undefined} onClick={() => navigate('Settings')}><Settings/></button></div>
+        <button title={t('Settings')} className={newer ? 'newer' : undefined} aria-current={page === 'Settings' ? 'page' : undefined} onClick={() => navigate('Settings')}><Settings/></button></div>
     </nav>{!narrow && <Splitter left value={layout.sidebar} set={sidebar => set({ sidebar })}/>}</>}
     <main style={style} ref={main}>
       <div className="panes">

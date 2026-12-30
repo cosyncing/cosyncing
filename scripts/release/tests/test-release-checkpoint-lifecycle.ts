@@ -330,7 +330,7 @@ async function exerciseStagingInputs(): Promise<void> {
   for (const kind of ['client', 'client-verified', 'broker'] as const) {
     const clients = {linux: [`cosyncing-client-${version}-linux-x64.tar.gz`],
       macos: [`cosyncing-client-${version}-macos-arm64-unsigned.dmg`,`cosyncing-client-${version}-macos-arm64-unsigned.zip`],
-      windows: [`cosyncing-client-${version}-windows-x64-unsigned.zip`], android: [`cosyncing-client-${version}-android.apk`]};
+      windows: [`cosyncing-client-${version}-windows-x64-unsigned-Setup.exe`, `cosyncing-client-${version}-windows-x64-unsigned.zip`], android: [`cosyncing-client-${version}-android.apk`]};
     const inventories: Record<string, string[]> = kind === 'client' ? clients
       : kind === 'client-verified' ? {complete: Object.values(clients).flat()}
       : {javascript: ['cosyncing-app.js','cosyncing-app.js.evidence.json'],

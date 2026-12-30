@@ -199,6 +199,11 @@ Broker に到達できるブラウザーで開いてください。Android と�
 [GitHub Releases](https://github.com/cosyncing/cosyncing/releases?q=%22cosyncing%20client%22) から入手できます。
 iOS クライアントは後日 TestFlight で提供予定です。
 
+Electron 版デスクトップアプリは Windows 11 x64（インストーラーまたはポータブル ZIP）、
+Apple Silicon 搭載 Mac（DMG または ZIP）、Linux x64（tar.gz）に対応しています。
+Linux ではグラフィカルデスクトップ、GTK 3、NSS、ALSA が必要です。ログイン情報の保存と
+Chromium のサンドボックスについては[動作要件](docs/installation/prerequisites.md#desktop-app)をご覧ください。
+
 <p align="center">
   <a href="https://cosyncing.com/ja/demo/">
     <picture>
@@ -260,8 +265,8 @@ Broker はあなたのマシンで、あなたのアカウントの権限で動�
 - `packages/typescript/` — Broker、ワイヤーコントラクトの所有者、エージェントのアダプター、
   トランスポート、暗号。
 - `packages/dart/` — クライアントのコントラクト、トランスポート、Flutter アダプター、暗号。
-- `apps/client/` — Flutter アプリケーション本体。各プラットフォームのランナー、テストスイート、
-  統合ドライバー、開発ツールを含みます。
+- `apps/desktop/` — Windows、macOS、Linux 向けの Electron 版デスクトップアプリ。
+- `apps/client/` — Android、iOS、Web 向けの Flutter アプリと従来のデスクトップ用ランナー。
 - `contracts/generated/` — Broker が所有する、フラット化されたクライアントコントラクトの
   スナップショット。
 - `apps/poc-ui/` — 本番向けではない概念実証 UI。決定的な Broker テストのために残しています。

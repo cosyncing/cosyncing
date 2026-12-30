@@ -1,0 +1,17 @@
+#!/bin/bash
+set -eu
+launcher=$(readlink -f -- "$0")
+app=${launcher%/*}/app
+helper=$app/chrome-sandbox
+
+# Chromium exits before startup if neither sandbox is available.
+if [[ ! -e /etc/apparmor.d/cosyncing ]] &&
+   ! [[ -u $helper && $(stat -Lc %u "$helper") == 0 ]] &&
+   { grep -qx 1 /proc/sys/kernel/apparmor_restrict_unprivileged_userns ||
+     grep -qx 0 /proc/sys/kernel/unprivileged_userns_clone ||
+     grep -qx 0 /proc/sys/user/max_user_namespaces; } 2>/dev/null; then
+  set -- --no-sandbox "$@"
+fi
+
+# Electron rewrites argv[0] in the process title. Keep the path for pgrep -f.
+exec -a "$launcher" "$app/cosyncing" --cosyncing-launcher="$launcher" "$@"

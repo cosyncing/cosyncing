@@ -1,12 +1,13 @@
 import { formatMessage, msg, t, tr } from './i18n';
 import { useEffect, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { Check, ChevronRight, Copy as Duplicate, Download } from 'lucide-react';
 import { isUpdateJobTerminal, type UpdateAcknowledgement, type UpdateCheckResponse, type UpdateInventory,
   type UpdateJob, type UpdatePlan } from '@cosyncing/protocol';
-import { type Account, type Host, errorText, newId } from '@cosyncing/client-core';
+import { type Account, type AppRelease, type Host, errorText, newId } from '@cosyncing/client-core';
 import { Resource, load, save, useAnswers } from './common';
 import { Copy, Group } from './fields';
 import { serverName, type Names } from './servers';
+import { fail as report } from './toasts';
 
 const phases: Record<UpdateJob['phase'], string> = {
   accepted: msg('updatesPreparing'), preparing: msg('updatesPreparing'), ready: msg('updatesReady'), applying: msg('updatesApplying'),
@@ -127,8 +128,29 @@ export function ServerUpdates({ account, host, name: hostName, title }: { accoun
           <p className="hint">{t('No past updates.')}</p>}</Resource>}</details>
   </Group>;
 }
+const command = 'cosy update';
+function ThisApp({ release }: { release: NonNullable<Host['release']> }) {
+  const [found, set] = useState<AppRelease | 'failed'>();
+  const [copied, mark] = useState(false);
+  function look() {
+    set(undefined);
+    release.check().then(set, () => set('failed'));
+  }
+  useEffect(look, []);
+  const next = found && found !== 'failed' && found.latest;
+  return <Group title={tr('updatesThisApp')}>
+    <div className="setting"><Copy title={'cosyncing ' + release.version} hint={!found ? tr('connectionCheckingTitle') :
+        found === 'failed' ? tr('updatesCheckFailed') : next ? tr('updatesAvailableBadge') + ' · ' + next : tr('updatesCurrent')}/>
+      <button className="outline" disabled={!found} onClick={look}>{t('Check for updates')}</button></div>
+    {next && (found.managed ? <div className="setting"><Copy title={tr('updatesInstalledWithServer')}/>
+      <code>{command}</code><button className="outline" title={t('Copy')} onClick={() =>
+        navigator.clipboard.writeText(command).then(() => mark(true), e => report(errorText(e)))}>{copied ? <Check/> : <Duplicate/>}</button></div> :
+      <div className="setting"><Copy title={tr('updatesDownloadNotice')}/>
+        <button className="primary" onClick={release.download}><Download/>{tr('updatesDownload')}</button></div>)}
+  </Group>;
+}
 export function Updates({ host, accounts, names }: { host: Host; accounts: Account[]; names: Names }) {
   return <><h2>{t('Updates')}</h2>
-    {host.desktop && <p className="hint">{t('This preview app does not update itself yet. Servers are updated here.')}</p>}
+    {host.release && <ThisApp release={host.release}/>}
     {accounts.map(account => <ServerUpdates host={host} account={account} name={serverName(account, names)} title={serverName(account, names)} key={account.id}/>)}</>;
 }

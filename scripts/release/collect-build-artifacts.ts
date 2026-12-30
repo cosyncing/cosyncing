@@ -9,7 +9,7 @@ const [kind, inputArgument, outputArgument] = process.argv.slice(2);
 const clientInventories = {
   linux: ['cosyncing-client-VERSION-linux-x64.tar.gz'],
   macos: ['cosyncing-client-VERSION-macos-arm64-unsigned.dmg', 'cosyncing-client-VERSION-macos-arm64-unsigned.zip'],
-  windows: ['cosyncing-client-VERSION-windows-x64-unsigned.zip'],
+  windows: ['cosyncing-client-VERSION-windows-x64-unsigned-Setup.exe', 'cosyncing-client-VERSION-windows-x64-unsigned.zip'],
   android: ['cosyncing-client-VERSION-android.apk'],
 };
 const inventories: Record<string, string[]> | undefined = kind === 'client' ? clientInventories
