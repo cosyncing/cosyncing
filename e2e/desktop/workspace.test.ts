@@ -1082,11 +1082,12 @@ test('walk the desktop workspace from overview to settings with a draft open', a
     date: new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate() - 27 + i)).toISOString().slice(0, 10),
     tokens: (i % 4 + 1) * 1000000, messages: i + 1, cost: i + 1, intensity: i % 4 + 1,
   }));
+  const buckets = Array.from({ length: 24 }, (_, hour) => ({
+    hour, tokens: 1000000 * (hour % 5 + 1), cost: hour + 1, messages: hour + 12,
+  }));
   const insights = insightsFixture({ range: undefined, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     daily,
-    hourly: { buckets: Array.from({ length: 24 }, (_, hour) => ({
-      hour, tokens: 1000000 * (hour % 5 + 1), cost: hour + 1, messages: hour + 12,
-    })) } });
+    hourly: { buckets } });
   usage.answer('insights', { json: insights });
   usage.answer('quota', { json: quotaState({
     codex: quotaProvider('codex', [quotaBucket('5h', 60, { account: 'default' })]),
@@ -1271,13 +1272,13 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await dialog.getByLabel('Project directory').inputValue()).toBe(pi.cwd);
       await capture('new-session');
       await close();
-      // Work in the background stays pinned above the conversation. It is
-      // never a row that scrolls away with the messages.
+      // Work in the background has a line of its own above the message box. It
+      // is never a row that scrolls away with the messages.
       await rail.getByText('Add CSV import').click();
       const band = page.locator('.live-band');
-      const strip = band.locator('.live-strip');
-      await strip.getByText('3 running').waitFor();
-      await strip.getByText('1 failed').waitFor();
+      const work = (id: string) => band.locator('[data-part=' + id + ']');
+      await work('commands').getByText('Run the browser tests').waitFor();
+      await work('ended').getByText('1 failed').waitFor();
       await page.locator('.transcript').getByText('The checks are running.').waitFor();
       expect(await page.locator('.transcript').innerText()).not.toContain('Background agent');
       await capture('background-work');
@@ -1286,20 +1287,24 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await status.getByText('Review the error messages').waitFor();
       expect(await status.innerText()).not.toContain('Run the browser tests');
       await button('Close panel').click();
-      await strip.getByRole('button').first().click();
       const card = (name: string) => band.locator('.live-card').filter({ hasText: name });
-      expect(await card('Review the error messages').innerText()).toMatch(/Background agent · \d+m \d+s[\s\S]*Running/);
+      await work('agents').click();
+      expect(await card('Review the error messages').innerText()).toMatch(/\d+m \d+s/);
+      await band.getByRole('button', { name: 'Build the upload screen' }).click();
       await card('Tasks').getByText('Build the upload screen').waitFor();
-      await card('Run the browser tests').getByRole('button', { expanded: false }).click();
+      await work('commands').click();
       await card('Run the browser tests').getByText('imports a Shopify file').waitFor();
-      await band.getByRole('button', { name: /^Finished/ }).click();
+      await work('ended').click();
       expect(await card('Type-check the workspace').innerText()).toContain('Failed');
       await capture('background-work-open');
-      await band.getByRole('button', { name: 'Clear finished' }).click();
+      await page.keyboard.press('Escape');
       await card('Type-check the workspace').waitFor({ state: 'hidden' });
+      await work('ended').click();
+      await band.getByRole('button', { name: 'Clear finished' }).click();
+      await work('ended').waitFor({ state: 'hidden' });
       await page.reload();
-      await strip.getByText('3 running').waitFor();
-      expect(await strip.innerText()).not.toContain('failed');
+      await work('commands').waitFor();
+      expect(await work('ended').count()).toBe(0);
       const draft = page.getByLabel('Message', { exact: true });
       const transcript = page.locator('.transcript');
       const message = 'The provider is busy. Please try again later.';
@@ -1310,7 +1315,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await transcript.getByText('seeded answer 2').waitFor();
       await band.getByTitle(message + ' (retry #2)').waitFor();
       await rail.getByText('Add CSV import').click();
-      await strip.getByText('3 running').waitFor();
+      await work('commands').waitFor();
       await rail.getByText('Review release notes').click();
       await band.getByTitle(message + ' (retry #2)').waitFor();
       await capture('provider-retry');
@@ -1331,7 +1336,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await band.getByRole('timer').filter({ hasText: /[1-9]\d*s/ }).waitFor();
       await capture('compact-progress');
       await rail.getByText('Add CSV import').click();
-      await strip.getByText('3 running').waitFor();
+      await work('commands').waitFor();
       await rail.getByText('Review release notes').click();
       await summary.waitFor();
       await page.reload();
@@ -1665,7 +1670,8 @@ test('walk the desktop workspace from overview to settings with a draft open', a
 
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1480, 960));
       const remote = startFakeTokdash();
-      remote.answer('insights', { json: insights });
+      // Other hours, but the same days.
+      remote.answer('insights', { json: { ...insights, hourly: { buckets: buckets.map(b => ({ ...b, tokens: b.tokens * 2 })) } } });
       remote.answer('quota', { json: quotaState({ codex: quotaProvider('codex', [
         quotaBucket('5h', 8, { account: 'default', resets_at: 1_900_000_030, captured_at: 1_799_999_900 }),
       ], { status: 'failed', updated_at: 1_800_000_100 }) }) });
@@ -1678,7 +1684,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await page.getByLabel('Server address').fill(second.url);
         await page.getByLabel('Access token').fill(second.token!);
         await button('Connect').click();
-        await overview.getByRole('button', { name: 'All servers' }).click();
+        await overview.getByRole('button', { name: 'All servers', pressed: true }).waitFor();
         const codex = overview.locator('.quotas section').filter({ hasText: 'Codex' });
         await codex.getByText(/Studio, /).waitFor();
         expect(await codex.count()).toBe(1);
@@ -1691,8 +1697,13 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await transcript.getByText('Where does the search index get rebuilt?').waitFor();
         await settings();
         await pick('Usage overview');
-        await page.locator('.usage-head').getByRole('button', { name: 'All servers' }).click();
+        await page.locator('.usage-head').getByRole('button', { name: 'All servers', pressed: true }).waitFor();
+        await button('Day').click();
         await page.locator('.metrics data').getByText('39.8B', { exact: true }).waitFor();
+        // Two servers that read the same usage do not double it.
+        await button('Week').click();
+        await page.locator('.metrics data').getByText('19.9B', { exact: true }).waitFor();
+        await page.getByText('Counted once, because it is the same usage: ').waitFor();
       } finally { await Promise.all([second.stop(), remote.stop()]); }
     });
   } finally { finish.resolve(); serve.stop(); await Promise.all([broker.stop(), usage.stop()]); }

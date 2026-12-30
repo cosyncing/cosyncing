@@ -6,7 +6,7 @@ import { Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as Fi
   PanelBottom, PanelLeft, PanelRight, PanelsTopLeft, RefreshCw, Search, Settings, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Pin, Attach, Roster } from '@cosyncing/broker-client';
-import { type Account, type ContentResult, type Host, type PreviousResult, type WindowEvent, type Page, pageOf, pages, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, sessionRef, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
+import { type Account, type ContentResult, type Host, type PreviousResult, type WindowEvent, type Page, pageOf, pages, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, sessionRef, project, errorText, newId, withHistory, rosterLineage, type RosterNode, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
 import { useHistory } from './history';
 import { identities, saveLater } from './saved';
 import { windowOf } from './usage';
@@ -31,6 +31,7 @@ import { fail, toast, Toasts } from './toasts';
 import { Keys } from './keys';
 import { Preferences, type Category } from './settings';
 import { TabIcon } from './tab-icon';
+import { fitTabs } from './tab-width';
 import { SessionList, groupRoster, StatusMark, unreadCompletions } from './session-list';
 import { Applied, FilterMenu, filtering, noFilters, reachesBack } from './filters';
 import { moveTo, pinKey, projectPin, sessionPin, shift, usePins, without } from './pins';
@@ -271,7 +272,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const [owner, own] = useState(false);
   const [keepsPins, supportPins] = useState<boolean>();
   const [clearing, clear] = useState<Notice[]>([]);
-  const [all, setAll] = useSaved('allServers', false);
+  const [all, setAll] = useSaved('everyServer', true);
   const [revision, rescan] = useState(0);
   // Every refresh also asks whether another device changed the pins.
   const [pinned, askPins] = useState(0);
@@ -1115,7 +1116,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   }
   function renderPage(page: Page, focused: boolean) {
     return <Guard key={page}><div className="page">
-      {page === 'Settings' ? <Preferences quota={of => reports.get(of)?.quota} category={category} server={inspected} select={(to, server) => navigate('Settings', to, server)}
+      {page === 'Settings' ? <Preferences scope={scope} all={aggregate} quota={of => reports.get(of)?.quota} category={category} server={inspected} select={(to, server) => navigate('Settings', to, server)}
         navigate={navigate} host={host} account={account} running={new Map(accounts.map(a =>
           [a.id, countSessions((a.id === id ? sessions : others.get(a.id)?.sessions) ?? [], { hidden: showHidden, background, ide }).running]))} accounts={accounts} client={authorized ? client : undefined} display={display} change={change} locale={locale} relocate={setLocale}
         hidden={showHidden} showHidden={hidden} overrides={Object.keys(filters).length} resetOverrides={() => setFilters({})}
@@ -1310,27 +1311,18 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
   const [jump, locate] = useState<Request['jump']>();
   const [zone, highlight] = useState<Edge | 'strip'>();
   const strip = useRef<HTMLDivElement>(null);
-  const [room, measure] = useState(0);
+  const [{ room, font }, measure] = useState({ room: 0, font: '' });
   const [listed, listTabs] = useState<{ x: number; y: number }>();
   useLayoutEffect(() => {
     const el = strip.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => measure(el.clientWidth));
+    const look = () => measure({ room: el.clientWidth, font: display.scale * .9 + 'px ' + getComputedStyle(el).fontFamily });
+    const observer = new ResizeObserver(look);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [!box]);
-  // A tab always shows its title and is never cut at the edge. The wheel moves
-  // along those that do not fit, and a list holds them all.
-  const fit = room ? Math.max(1, 1 + Math.floor((room - 152) / 130)) : tabs.length;
-  const [offset, shift] = useState(0);
-  const turned = useRef(0);
-  const most = Math.max(0, tabs.length - fit);
-  const first = Math.min(most, offset);
-  const shownTabs = tabs.slice(first, first + fit);
-  useLayoutEffect(() => {
-    const at = tabs.indexOf(pane.active);
-    if (at >= 0) shift(Math.max(at - fit + 1, Math.min(at, first)));
-  }, [pane.active, tabs, fit]);
+    let current = true;
+    void document.fonts.ready.then(() => { if (current) look(); });
+    return () => { current = false; observer.disconnect(); };
+  }, [!box, display.scale]);
   useLayoutEffect(() => { expand(false); anchor(undefined); locate(undefined); reviewFile(undefined); }, [active]);
   useLayoutEffect(() => { if (side !== 'Files' || page) { expand(false); anchor(undefined); } }, [side, page]);
   useLayoutEffect(() => { if (request?.jump) locate(request.jump); }, [request]);
@@ -1379,6 +1371,15 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
     }
     return names;
   }, [tabs, active, session?.title, byKey, allByKey, pane.titles]);
+  // A tab always shows its title and is never cut at the edge. The wheel moves
+  // along those that do not fit, and a list holds them all.
+  const [offset, shift] = useState(0);
+  const turned = useRef(0);
+  const { widths, back, end, first, stop } = fitTabs(tabs.map(label), font, room, offset);
+  useLayoutEffect(() => {
+    const at = tabs.indexOf(pane.active);
+    if (at >= 0) shift(Math.max(back(at), Math.min(at, first)));
+  }, [pane.active, tabs, room, font]);
   useEffect(() => {
     if (Object.keys(titles).length === Object.keys(pane.titles ?? {}).length &&
         tabs.every(key => titles[key] === pane.titles?.[key])) return;
@@ -1436,13 +1437,22 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
     const timer = setTimeout(() => expire(true), 120);
     return () => clearTimeout(timer);
   }, [switching, conversation]);
+  // Not every agent names a subagent's session and its live entry alike.
+  const kin = useRef<RosterNode['children']>([]);
+  kin.current = lineage.get(active)?.children ?? [];
+  const go = useRef(open);
+  go.current = open;
+  const visit = useCallback((agent: { key: string; title: string }) => {
+    const child = kin.current.find(({ session: s }) => agent.key === 'agent:' + (s.nativeId ?? s.id)) ?? kin.current.find(node => node.session.title === agent.title);
+    return child && (() => go.current(child.key));
+  }, []);
   // Report refreshes and interactions with another pane leave the editor alone.
   const editor = useMemo(() => <>
-    {/* Returning to a session keeps the band's space, but shows it only once it is current. */}
-    <div style={{ display: 'contents', visibility: updating ? 'hidden' : undefined }} inert={updating}>
-      {(!updating || state.loaded) && <LiveBand key={'live' + active} account={id} state={state} conversation={conversation}/>}</div>
     <div style={{ display: 'contents' }} inert={!!switching}>{switching ? expired ?
       <Busy shape="chat-lines" delay={0}/> : previous.current!.transcript : transcript}</div>
+    {/* Returning to a session keeps the band's space, but shows it only once it is current. */}
+    <div style={{ display: 'contents', visibility: updating ? 'hidden' : undefined }} inert={updating}>
+      {(!updating || state.loaded) && <LiveBand key={'live' + active} account={id} state={state} conversation={conversation} visit={visit}/>}</div>
     {(switching || !!prior?.length) && <div className="composer-space" aria-hidden="true"/>}
     {authorized && (!updating || !prior && state.status === 'Offline') && !switching && !state.occupied && (state.attached || state.status === 'Offline') &&
       <Composer key={'composer' + active} desktop={host.desktop} dictate={host.dictate} account={id} state={state} conversation={conversation}
@@ -1486,12 +1496,13 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
     }}>
     <header className="tabs" inert={expanded}>{!sidebar && !box.x && !box.y && <button title={t('Toggle sidebar')} onClick={toggle}><PanelLeft/></button>}
       <div className="strip" ref={strip} onWheel={e => {
-        if (!most || e.ctrlKey) return;
+        if (!end || e.ctrlKey) return;
         turned.current += e.deltaY || e.deltaX;
         const by = Math.trunc(turned.current / 60);
         turned.current -= by * 60;
-        if (by) shift(Math.max(0, Math.min(most, first + by)));
-      }}>{shownTabs.map(key => <div key={key} data-key={key} draggable
+        if (by) shift(Math.max(0, Math.min(end, first + by)));
+      }}>{tabs.slice(first, stop).map((key, i) => <div key={key} data-key={key} draggable
+        style={{ width: widths[i] }}
         onContextMenu={e => { e.preventDefault(); context({ key, pane: pane.id, x: e.clientX, y: e.clientY }); }}
         onDragStart={e => lift(e, pane, key)} onDragEnd={e => { highlight(undefined); settle(e); }} className={'tab' + (key === pane.active ? ' selected' : '') + (selected.includes(key) ? ' marked' : '')}
         onAuxClick={e => { if (e.button === 1) close([key]); }}>
@@ -1504,7 +1515,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
         }}><TabIcon tab={key}/><span className="truncate">{label(key)}</span>
           {!pageOf(key) && !(key === active && prior?.length) && <StatusMark status={lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/>}</button>
         <button title={t(pageOf(key) ? 'Close' : 'Close session')} onClick={() => close(selected.includes(key) ? selected : [key])}><X/></button></div>)}</div>
-      {tabs.length > 1 && fit < tabs.length && <button className="more-tabs" title={t('All tabs')} aria-haspopup="menu" onClick={e => {
+      {stop - first < tabs.length && <button className="more-tabs" title={t('All tabs')} aria-haspopup="menu" onClick={e => {
         const rect = e.currentTarget.getBoundingClientRect();
         listTabs({ x: rect.left, y: rect.bottom });
       }}>{tabs.length}<ChevronDown/></button>}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDownToLine, Bell, CalendarClock, ChartNoAxesColumn, HardDrive, Info, Keyboard, LayoutPanelLeft,
   MessageSquareText, Monitor, Palette, Minus, Plus, Search, Settings2, SquareArrowUp, Trash2 } from 'lucide-react';
 import type { Client } from '@cosyncing/broker-client';
@@ -170,7 +170,7 @@ function Notifications({ alerts, changeAlerts: change, host, accounts, select }:
 
 export type SettingsProps = {
   category: Category; select(value: Category, server?: string): void; navigate(page: Destination): void;
-  server?: string; host: Host; account: Account; accounts: Account[]; client?: Client; quota(id: string): Quota | null | undefined;
+  server?: string; host: Host; account: Account; accounts: Account[]; client?: Client; quota(id: string): Quota | null | undefined; scope: ReactNode; all: boolean;
   running: Map<string, number>; display: Display; change(patch: Partial<Display>): void; locale: string; relocate(value: string): void;
   hidden: boolean; showHidden(value: boolean): void; overrides: number; resetOverrides(): void;
   alerts: Alerts; changeAlerts(patch: Partial<Alerts>): void;
@@ -229,7 +229,7 @@ export function Preferences(p: SettingsProps) {
         forget={id => { select('Servers'); p.forget(id); }}/> :
         <ServerList host={host} accounts={accounts} account={account} names={p.names} running={p.running}
           open={id => { show('General'); select('Servers', id); }} add={p.add} updates={() => p.navigate('Updates')}/>)}
-      {category === 'Usage' && (client ? <Usage host={host} account={account} accounts={accounts} names={p.names} quota={p.quota}/> :
+      {category === 'Usage' && (client ? <Usage host={host} account={account} accounts={accounts} all={p.all} scope={p.scope} names={p.names} quota={p.quota}/> :
         <p className="hint">{tr('settingsConnectToInspectBroker')}</p>)}
       {category === 'Storage' && <>
         <DeviceStorage host={host} accounts={accounts} names={p.names}/>

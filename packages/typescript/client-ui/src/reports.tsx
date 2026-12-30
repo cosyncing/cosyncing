@@ -12,7 +12,7 @@ import { saveLater } from './saved';
 import { when } from './tools';
 import { AgentMark } from './session-list';
 import { Choice, Group, Toggle } from './fields';
-import { distribution, hourRange, hours, money, windowOf } from './usage';
+import { distinct, distribution, hourRange, hours, money, windowOf } from './usage';
 
 export type Reading = {
   day: string; usage?: Report | null; quota?: Quota | null;
@@ -212,11 +212,12 @@ export function Today({ sources, usage }: {
   const [metric, measure] = useState<keyof Totals>('tokens');
   const now = new Date();
   const day = windowOf('day', 0, now).from;
-  const reports = sources.flatMap(({ name, color, usage: report }) => {
+  const readings = sources.flatMap(({ name, color, usage: report }) => {
     const range = report?.range;
     if (!report?.totals || range && (!range.recognized || range.from !== day || range.to !== day)) return [];
     return [{ name, color, report }];
   });
+  const reports = distinct(readings, true);
   const sum = (field: keyof Totals) => reports.reduce((n, r) => n + r.report.totals[field], 0);
   const times = reports.map(r => r.report.activeTime?.activeMsSum ?? r.report.activeTime?.activeMs);
   const labels = { tokens: t('Tokens'), cost: t('Estimated cost'), requests: t('Messages'), time: t('Agent time') };
@@ -244,7 +245,7 @@ export function Today({ sources, usage }: {
   const loading = sources.some(s => s.usage === undefined);
   return <section className="activity">
     <header><h3>{tr('workspaceToday')}</h3>
-      {sources.length > 1 && <small>{tr('serverReporting', { count: reports.length, total: sources.length })}</small>}
+      {sources.length > 1 && <small>{tr('serverReporting', { count: readings.length, total: sources.length })}</small>}
       <button onClick={usage}>{tr('workspaceUsageDetails')}<ChevronRight/></button></header>
     {!reports.length ? loading ? <Busy shape="chart"/> : <p className="hint">{t('Totals unavailable for this period.')}</p> : <>
       <div className="figures">{(['tokens', 'time', 'cost', 'requests'] as const).map(key =>

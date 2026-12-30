@@ -37,6 +37,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   tabs instead of cutting them off, and open files and status below the
   conversation when there is no room beside it. Changes scroll as one piece
   and wrap long lines. Working sessions show a still mark.
+- Overview and usage show all servers from the start in the desktop and browser
+  previews. They share one choice, also for limits, and count usage that two
+  servers read from the same place once.
+- Drop-down lists in the desktop and browser previews look like the app's menus.
+  New session lists the agents you can use first.
 - Desktop and browser previews now show recent conversations and usage figures
   while they refresh. Clear saved content in Settings under Storage.
 
@@ -71,10 +76,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   to return to the latest message. Conversations now use the full pane by
   default. Choose a narrower width in **Settings › Display**.
 - The Electron and browser previews keep background agents, commands,
-  workflows, goals, plans and task lists pinned above the conversation.
-  The strip counts what is running, paused or failed. Open it to follow a
-  command's output, stop or pause work, and clear what has finished. These no
-  longer appear as ordinary messages.
+  workflows, goals, plans and task lists on one line above the message box.
+  Click a kind to follow a command's output, stop or pause work, or clear what
+  has finished. These no longer appear as ordinary messages.
 - The Electron preview can stay open when you close its window on Windows and
   macOS, so an agent that needs you can still notify you. Turn this off in
   **Settings › Notifications**.
@@ -99,13 +103,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Filters in the desktop preview are a menu with submenus, counts and several
   choices for status and agent. **All servers** shows each server with its
   state and latest sessions, and uses the same filters.
-- Notices in the desktop preview close by themselves, "Tab closed" after two
-  seconds. A draft changed on another device shows that text with two buttons.
+- Notices in the desktop preview appear above the message box and close by
+  themselves, "Tab closed" after two seconds. A draft changed on another device shows that text with two buttons.
   A server that cannot be reached is marked at its name instead of a banner.
 - In the desktop preview, a tab always shows its title. The mouse wheel moves
   along tabs that do not fit. The side panel stays beside the conversation in
-  narrower panes and can be moved below it. Working sessions carry the logo's
-  two corners instead of a ring.
+  narrower panes and can be moved below it. Tabs are as wide as their titles,
+  and only the longest get shorter when space is tight. Working sessions show
+  three still dots.
 - The Electron and browser previews now pair each tool with its result.
   Expand a group of completed steps to inspect commands, file previews
   and structured results. Failed steps remain visible. Overview uses

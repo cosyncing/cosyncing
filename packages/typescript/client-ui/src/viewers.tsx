@@ -190,7 +190,7 @@ export function Reader({ file, cwd, position, location, find, client, target, op
         <strong><Middle value={name}/></strong></div>
       {headings.length >= 3 && <label className="outline-list" title={t('Document outline')}><List/>
         <select aria-label={t('Document outline')} value="" onChange={e => headings[Number(e.target.value)]?.node.scrollIntoView({ block: 'start' })}>
-          <option disabled value="">{t('Document outline')}</option>
+          <option disabled hidden value="">{t('Document outline')}</option>
           {headings.map(({ title, level }, i) => <option key={i} value={i}>{'　'.repeat(level - 1)}{title}</option>)}
         </select></label>}
       {openHtml && !file.attachment && !truncated && text && /\.html?$/i.test(path) &&

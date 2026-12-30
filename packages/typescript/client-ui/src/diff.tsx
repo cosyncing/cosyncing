@@ -8,6 +8,7 @@ import { Code, languageOf } from './code';
 import { changedFiles, ChangeCount } from './panels';
 import { formatMessage, t } from './i18n';
 import type { Position } from './file-data';
+import { Chosen } from './fields';
 
 function turns(rows: Row[]) {
   const groups: { key: string; title: string; rows: Row[] }[] = [];
@@ -213,7 +214,7 @@ export function Changes({ rows, jump, client, target, initial, cwd }: {
   const files = useMemo(() => changedFiles(group.rows), [group]);
   return <DiffView key={group.key} initial={initial} chooser={
     <select aria-label={t('Conversation turn')} value={group.key} title={t('Changes in loaded messages only')} onChange={e => select(e.target.value)}>
-      {groups.map(group => <option key={group.key} value={group.key}>{group.title}</option>)}</select>}>
+      <Chosen text={group.title}/>{groups.map(group => <option key={group.key} value={group.key}>{group.title}</option>)}</select>}>
     {split => !files.size ? <p>{t('No changes in this turn.')}</p> : [...files].map(([path, file]) => {
       const local = localPath(path, cwd);
       return <details open key={path} data-path={path}><FileSummary path={local} {...file}/>
