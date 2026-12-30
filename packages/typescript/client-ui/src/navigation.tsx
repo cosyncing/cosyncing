@@ -23,8 +23,11 @@ function useServerHistory(host: Host, account: Account, enabled: boolean) {
   const [error, fail] = useState('');
   const [pending, loading] = useState(false);
   const [revision, retry] = useState(0);
+  // One scan serves the whole visit, also after the search or filter is cleared.
+  const wanted = useRef(false);
+  wanted.current ||= enabled;
   useEffect(() => {
-    if (!enabled) return;
+    if (!wanted.current) return;
     let current = true;
     async function read() {
       loading(true);
@@ -41,7 +44,7 @@ function useServerHistory(host: Host, account: Account, enabled: boolean) {
     }
     void read();
     return () => { current = false; };
-  }, [host, id, enabled, revision]);
+  }, [host, id, wanted.current, revision]);
   return { roster, pending, error, refresh: () => retry(n => n + 1) };
 }
 
