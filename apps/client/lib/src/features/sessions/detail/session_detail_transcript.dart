@@ -1080,6 +1080,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   /// Fires when a failed page may be asked for again.
   Timer? _prefetchRetryTimer;
   bool _prefetchEvaluationScheduled = false;
+  ScrollMetrics? _pendingRetryMetrics;
 
   /// The boundary of the last page the window refused for want of room, and
   /// the row the reader was reading when it was answered (see
@@ -2019,12 +2020,31 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
 
   /// Evaluates after this frame lays out, when a page landed or the list
   /// changed under a reader who may still be moving.
-  void _schedulePrefetchEvaluation() {
-    if (_prefetchEvaluationScheduled) return;
+  void _schedulePrefetchEvaluation({ScrollMetrics? retryMetrics}) {
+    if (_prefetchEvaluationScheduled) {
+      // Input and page completions take precedence over a passive retry.
+      if (_pendingRetryMetrics != null) _pendingRetryMetrics = retryMetrics;
+      return;
+    }
+    _pendingRetryMetrics = retryMetrics;
     _prefetchEvaluationScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _prefetchEvaluationScheduled = false;
-      if (mounted) _evaluatePrefetch();
+      final metrics = _pendingRetryMetrics;
+      _pendingRetryMetrics = null;
+      if (!mounted) return;
+      if (metrics != null) {
+        // A long jump through variable-height rows can revise the estimated
+        // start several times. A changed extent gets its own notification.
+        final position = _positionOrNull();
+        if (position == null ||
+            !position.hasContentDimensions ||
+            position.extentBefore != metrics.extentBefore ||
+            position.extentAfter != metrics.extentAfter) {
+          return;
+        }
+      }
+      _evaluatePrefetch();
     });
     WidgetsBinding.instance.scheduleFrame();
   }
@@ -4174,11 +4194,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             onNotification: (notification) {
               if (notification.depth == 0) {
                 _scheduleProgressRefresh();
-                // A jump ends before the lazy list measures its new rows.
-                // Use the resulting metrics for retries since a correction
-                // can put the failed boundary out of reach.
                 if (_prefetch.retryDue(_prefetchNow())) {
-                  _schedulePrefetchEvaluation();
+                  _schedulePrefetchEvaluation(
+                    retryMetrics: notification.metrics,
+                  );
                 }
               }
               return false;

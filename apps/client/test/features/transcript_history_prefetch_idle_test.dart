@@ -100,22 +100,33 @@ void main() {
   featureTest('a failed page left behind is asked for again when the reader '
       'moves back toward it', (f) async {
     final (app, broker) = await _failThenJumpToLatest(f);
-    // Back, beyond the shortest prefetch distance and never nearer: a jump
-    // there asks for nothing.
+    // A jump targets a point beyond the shortest prefetch distance.
+    // Intermediate estimates during the jump must not spend a retry.
     final position = app.position;
+    final distances = <double>[];
     for (var attempt = 0; attempt < 20; attempt++) {
       final target =
           position.minScrollExtent + position.viewportDimension * 2.5;
       if ((position.pixels - target).abs() < 1) break;
       position.jumpTo(target);
       await f.tester.pump();
+      distances.add(app.distanceToStart / position.viewportDimension);
+      expect(
+        broker.requests,
+        hasLength(1),
+        reason: 'jump distances in viewports $distances',
+      );
     }
     await app.pumpFor(const Duration(seconds: 1));
     expect(
       position.pixels - position.minScrollExtent,
       greaterThan(position.viewportDimension * 2),
     );
-    expect(broker.requests, hasLength(1));
+    expect(
+      broker.requests,
+      hasLength(1),
+      reason: 'settled after these distances in viewports $distances',
+    );
     // The reader moves toward it.
     for (var tick = 0; tick < 80 && broker.requests.length == 1; tick++) {
       await app.wheel(-40);
