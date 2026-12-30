@@ -11,7 +11,6 @@ const end = (p: Part) => p.start + p.rows.length;
 export function useHistoryWindow(conversation: Conversation, disk: DiskRange | undefined, tail: Row[],
   display: (rows: Row[]) => DisplayRow[], held: boolean, target?: number) {
   const [window, set] = useState<Window>();
-  const pending = useRef(new Set<number>());
   const center = useRef<number>(undefined);
   // What the thumb passes while it is held. The page keeps its size then, so
   // these messages lie over it instead of taking their place in it.
@@ -21,13 +20,13 @@ export function useHistoryWindow(conversation: Conversation, disk: DiskRange | u
   const holding = useRef(held);
   holding.current = held;
   const replay = disk?.replay;
-  const archive = conversation.archive;
+  const pending = useMemo(() => new Set<number>(), [replay]);
   const load = useCallback((position: number) => {
-    if (!archive || !disk || position < disk.start || position >= disk.stop || pending.current.has(position) ||
+    if (!disk || position < disk.start || position >= disk.stop || pending.has(position) ||
         window?.replay === replay && window?.parts.some(p => p.start <= position && end(p) > position)) return;
-    pending.current.add(position);
-    void archive.read(position, disk.replay).then(part => {
-      if (!part) return;
+    pending.add(position);
+    void conversation.read(position, disk.replay).then(part => {
+      if (!part || conversation.snapshot().disk?.replay !== replay) return;
       set(previous => {
         const parts = previous?.replay === disk.replay ? previous.parts : [];
         if (parts.some(p => p.start === part.start)) return previous;
@@ -45,10 +44,10 @@ export function useHistoryWindow(conversation: Conversation, disk: DiskRange | u
         return { replay: disk.replay, parts: kept.sort((a, b) => a.start - b.start) };
       });
     }).catch(() => {}).finally(() => {
-      pending.current.delete(position);
+      pending.delete(position);
       if (!holding.current) show(undefined);
     });
-  }, [disk, archive, window, replay, target]);
+  }, [disk, conversation, pending, window, replay, target]);
   useEffect(() => {
     if (!disk) return;
     load(disk.start);
@@ -94,17 +93,17 @@ export function useHistoryWindow(conversation: Conversation, disk: DiskRange | u
   async function look(position?: number) {
     wanted.current = position;
     if (position === undefined) { show(undefined); return; }
-    if (looking.current || !archive || !disk) return;
+    if (looking.current || !disk) return;
     looking.current = true;
     try {
       let last: number | undefined;
       while (wanted.current !== undefined && wanted.current !== last) {
         last = wanted.current;
-        const part = await archive.read(last, disk.replay);
+        const part = await conversation.read(last, disk.replay);
         if (!part) break;
         let found = part.rows.slice(last - part.start);
         if (found.length < 40 && end(part) < disk.stop)
-          found = found.concat((await archive.read(end(part), disk.replay))?.rows ?? []);
+          found = found.concat((await conversation.read(end(part), disk.replay))?.rows ?? []);
         if (wanted.current !== undefined) show({ position: last, rows: display(found.slice(0, 60)).slice(0, 24) });
       }
     } catch { /* The page itself loads this part once the thumb is let go. */ }

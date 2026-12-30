@@ -14,7 +14,8 @@ export type TranscriptEdit =
   | { transcript: string; remove: true }
   | { transcript: string; write: 'reset' | 'before' | 'after' | 'live'; rows: Row[]; at: number;
       revision?: string; first?: boolean; more?: boolean; older?: string; end?: string; since?: string; gap?: boolean; title?: string; opened?: boolean };
-export type TranscriptResult = { index?: TranscriptIndex; part?: Part; live?: Row[]; catalog?: TranscriptIndex[] };
+// An empty file also has a revision. A late first save must not undo a removal.
+export type TranscriptResult = { revision?: string; index?: TranscriptIndex; part?: Part; live?: Row[]; catalog?: TranscriptIndex[] };
 export const catalogLimit = 64;
 export const transcriptLimit = 10_000_000_000;
 export const livePosition = Number.MAX_SAFE_INTEGER;
@@ -34,11 +35,13 @@ export function decodePart(start: number, text: string, position: number): Part 
   return { start, rows };
 }
 
-export function transcriptWrite(previous: TranscriptIndex | undefined, edit: Extract<TranscriptEdit, { write: string }>) {
-  const { transcript: key, at, rows, write } = edit;
-  if (!Number.isSafeInteger(at) || at > Date.now() || previous?.revision !== edit.revision ||
+export function transcriptWrite(previous: TranscriptIndex | undefined, edit: Extract<TranscriptEdit, { write: string }>, empty?: string) {
+  const { transcript: key, rows, write } = edit;
+  if (!Number.isSafeInteger(edit.at) || !edit.revision || (previous?.revision ?? empty) !== edit.revision ||
       (!previous && write !== 'reset') || !Array.isArray(rows) || rows.length > 2000 ||
       previewRows(rows).length !== rows.length) return;
+  // The renderer's clock can run a little ahead of the store's.
+  const at = Math.min(edit.at, Date.now());
   const index: TranscriptIndex = write === 'reset' ?
     { format: 1, key, replay: newId(), revision: '', start: 0, stop: 0, opened: previous?.opened ?? 0,
       title: '', bytes: 0, liveBytes: 0, at, gap: edit.gap } : { ...previous! };

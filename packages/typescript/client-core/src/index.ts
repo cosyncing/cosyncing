@@ -1,6 +1,6 @@
 import { Archive, type DiskRange } from './archive';
 export * from './archive';
-import type { ContentEdit, ContentResult } from './content';
+import { previewRows, type ContentEdit, type ContentResult } from './content';
 import type { AgentMessage, SessionInfo } from '@cosyncing/protocol';
 import type { Attach, Client, Frame, Outgoing, Profile, Ref, Stream } from '@cosyncing/broker-client';
 import { newId } from '@cosyncing/broker-client';
@@ -187,6 +187,7 @@ export class Conversation {
   private resume?: { since: string; rows: Row[]; end: string };
   private preparing?: Promise<void>;
   private fill?: { id: string; cursor: string; done(ok?: boolean): void };
+  private reads = new Map<string, (page?: Extract<Frame, { kind: 'history-page' }>) => void>();
   private requested?: { cursor: string; newer: boolean; find: boolean };
   // Each cursor separates rows [0, index) from the next page or the live tail.
   private boundaries: { index: number; cursor: string }[] = [];
@@ -215,7 +216,9 @@ export class Conversation {
   }
   prepare() {
     if (!this.archive) return Promise.resolve();
-    if (!this.preparing) this.preparing = this.archive.open().then(({ index, rows, live }) => {
+    if (this.preparing) return this.preparing;
+    const preparing = this.archive.open().then(({ index, rows, live }) => {
+      if (this.preparing !== preparing) return;
       if (!index) {
         if (this.value.disk) this.publish({ disk: undefined, gap: true });
         return;
@@ -227,7 +230,7 @@ export class Conversation {
       this.publish({ rows: [...preview.values()], disk: this.archive?.range, older: index.older, gap: index.gap,
         interrupted: false, newer: undefined, pageError: undefined });
     }).catch(() => {});
-    return this.preparing;
+    return this.preparing = preparing;
   }
   snapshot = () => this.value;
   get attachment() { return this.generation; }
@@ -259,6 +262,7 @@ export class Conversation {
     this.replies.forEach(r => r.fail(Error('Delivery uncertain. Check the conversation before retrying.')));
     this.replies.clear();
     this.fill?.done();
+    this.reads.forEach(done => done());
     clearTimeout(this.pageTimer);
     clearTimeout(this.historyTimer);
   }
@@ -272,7 +276,7 @@ export class Conversation {
     this.paint = undefined;
     // A pooled reader can be painted again before the next attach effect.
     if (leaving) {
-      this.archive?.flush();
+      this.archive?.close();
       this.preparing = undefined;
       this.resume = undefined;
       this.value = { ...this.value, session: undefined, compatible: false, historyMs: undefined, attached: false,
@@ -553,12 +557,14 @@ export class Conversation {
         break;
       }
       case 'history-page': {
+        const read = event.clientMessageId && this.reads.get(event.clientMessageId);
+        if (read) { read(event); break; }
         const fill = this.fill;
         if (fill && fill.id === event.clientMessageId) {
           const older = event.hasMore ? event.cursor : undefined;
           if (event.direction || event.hasMore && (!older || older === fill.cursor)) { fill.done(); break; }
           const rows = event.messages.filter(m => !isRecord(m)).map(row);
-          void this.archive!.before(rows, older).then(disk => {
+          void this.archive!.before(rows, fill.cursor, older).then(disk => {
             if (this.fill !== fill) return;
             if (disk) this.publish({ disk, older, pageError: undefined });
             else {
@@ -625,6 +631,8 @@ export class Conversation {
         if (!this.value.loaded || this.value.status !== 'Online') this.publish({ refusal: event.message });
         break;
       case 'nack': case 'error': {
+        const read = event.clientMessageId && this.reads.get(event.clientMessageId);
+        if (read) { read(); break; }
         if (this.fill && event.clientMessageId === this.fill.id) {
           if (event.code === 'HISTORY_CURSOR_DIVERGED' || event.code === 'HISTORY_CURSOR_GONE') {
             this.fill.done(true);
@@ -693,6 +701,22 @@ export class Conversation {
     }
     this.publish({ findPage: undefined });
   }
+  read(position: number, replay: string) {
+    return this.archive!.read(position, replay, (cursor, older) => new Promise(resolve => {
+      if (!this.socket || this.resuming || this.value.status !== 'Online') { resolve(undefined); return; }
+      const id = newId();
+      const done = (page?: Extract<Frame, { kind: 'history-page' }>) => {
+        this.reads.delete(id);
+        clearTimeout(timer);
+        if (!page || page.direction || page.hasMore !== !!older || older && page.cursor !== older) resolve(undefined);
+        else resolve(previewRows(page.messages.filter(m => !isRecord(m)).map(row)));
+      };
+      this.reads.set(id, done);
+      const timer = setTimeout(done, 30000);
+      try { this.socket.send({ kind: 'history-page', cursor, limit: 100, clientMessageId: id }); }
+      catch { done(); }
+    }));
+  }
   private queued?: Promise<void>;
   fillOlder(background = true) {
     if (this.queued) {
@@ -700,7 +724,7 @@ export class Conversation {
       return this.queued;
     }
     const cursor = this.value.older;
-    if (!this.archive || !this.value.disk || !cursor || this.value.paging || this.resuming) return;
+    if (!this.archive || !cursor || this.value.paging || this.resuming) return;
     const generation = this.generation;
     const id = newId();
     if (!background) this.publish({ paging: id, pageError: undefined });
@@ -730,7 +754,7 @@ export class Conversation {
   }
   page(newer = false, find = false) {
     if (this.value.status !== 'Online' || this.value.historyMs === undefined || this.resuming) return;
-    if (!newer && this.value.disk) { void this.fillOlder(false); return; }
+    if (!newer && this.archive && (this.value.disk || !this.archive.failed)) { void this.fillOlder(false); return; }
     const source = find && this.value.findPage ? this.value.findPage : this.value;
     const cursor = newer ? source.newer : source.older;
     if (!cursor || this.value.paging) return;

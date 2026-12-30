@@ -126,6 +126,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- On desktop and in the browser, earlier messages now keep loading when you
+  open a conversation while it is being saved in the background.
 - In the desktop and browser previews, clicking a project in the sidebar folds
   it with a filter on too, and also when the mouse slips a little. Folded
   projects stay folded after a restart, and the pin and **+** buttons no longer

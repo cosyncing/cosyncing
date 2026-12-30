@@ -616,10 +616,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       showLayout(next);
     }
     if (!windows || existing || options || page) here();
-    else void Promise.all([
-      windows.focus(id, key, jump?.key, jump?.text, values?.file, jump?.position),
-      reader(key).prepare(),
-    ]).then(([elsewhere]) => {
+    else void windows.focus(id, key, jump?.key, jump?.text, values?.file, jump?.position).then(elsewhere => {
       if (!elsewhere) here();
       else modal(undefined);
     }, e => fail(errorText(e)));
@@ -1340,8 +1337,10 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
   const quote = useCallback((text: string) => addQuote({ text }), []);
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot);
   useLayoutEffect(() => {
-    if (active && (preview || authorized)) void conversation.prepare();
-  }, [conversation, preview, authorized]);
+    if (!active || !(preview || authorized)) return;
+    void conversation.prepare();
+    return () => conversation.close();
+  }, [conversation, preview || authorized]);
   // Until the first history since opening. A dropped connection keeps the page.
   const updating = state.historyMs === undefined;
   const expanded = !page && side === 'Files' && full && !updating;
@@ -1391,7 +1390,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
     void conversation.prepare().then(() => {
       if (current) conversation.open(request?.options ?? (offersLive(activeSession) ? { mode: 'live' } : undefined), client);
     });
-    return () => { current = false; conversation.close(); stopReading(); };
+    return () => { current = false; stopReading(); };
   }, [conversation, authorized]);
   useEffect(() => {
     if (!active || !authorized || page || !box || !state.session?.restoreDrive) return;

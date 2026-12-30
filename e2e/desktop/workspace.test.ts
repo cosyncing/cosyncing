@@ -869,7 +869,26 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
     const summary = 'Include both query plans';
     await desktop(broker, broker.url, async (app, page) => {
       const roster = page.getByRole('navigation');
+      // Recent conversations are saved ahead. Open this one while a page of
+      // it is still on its way to the disk.
+      const saving = app.evaluate(({ ipcMain }, id) => new Promise<void>(resolve => {
+        const save = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers.get('content')!;
+        ipcMain.removeHandler('content');
+        ipcMain.handle('content', async (event, server, edit) => {
+          const test = globalThis as { land?(): void };
+          if (edit.write === 'before' && edit.transcript.includes(id) && !test.land) {
+            await new Promise<void>(land => { test.land = land; resolve(); });
+          }
+          const result = await save(event, server, edit);
+          // At the latest when the conversation has read what is saved.
+          if (edit.open && edit.transcript.includes(id)) test.land?.();
+          return result;
+        });
+      }), left.id);
+      await saving;
       await roster.getByText(left.title).click();
+      await page.locator('.tab.selected').getByText(left.title).waitFor();
+      await app.evaluate(() => (globalThis as { land?(): void }).land!());
       const panes = page.locator('.pane');
       // A pane this narrow shows the status without its words.
       await panes.first().locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });

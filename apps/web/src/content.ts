@@ -1,4 +1,4 @@
-import { SavedContent, catalogLimit, decodePart, livePosition, missingRecent, transcriptWrite, validIndex,
+import { SavedContent, catalogLimit, decodePart, livePosition, missingRecent, newId, transcriptWrite, validIndex,
   type ContentEdit, type ContentResult, type TranscriptIndex } from '@cosyncing/client-core';
 
 let database: Promise<IDBDatabase> | undefined;
@@ -38,11 +38,13 @@ export async function content(id: string, edit: ContentEdit): Promise<ContentRes
   function remove(key: string) {
     parts.delete(IDBKeyRange.bound([key, -Infinity], [key, Infinity]));
     headers.delete(key);
+    store.delete([id, key]);
   }
   async function apply(): Promise<ContentResult> {
     if (edit === 'clear') {
       headers.clear();
       parts.clear();
+      store.clear();
       store.put({ cleared: Date.now() }, id);
       return { size: 0 };
     }
@@ -53,9 +55,10 @@ export async function content(id: string, edit: ContentEdit): Promise<ContentRes
       if ('remove' in edit) { remove(key); return {}; }
       const index: TranscriptIndex | undefined = await get(headers.get(key));
       if (index && !validIndex(index, key)) { remove(key); return {}; }
+      const empty = !index ? await get(store.get([id, key])) : undefined;
       if ('write' in edit) {
         if (edit.at <= ((await get(store.get(id)))?.cleared ?? 0)) return {};
-        const next = transcriptWrite(index, edit);
+        const next = transcriptWrite(index, edit, empty);
         if (!next) return {};
         if (edit.first && index?.staging) parts.delete(IDBKeyRange.bound([key, -Infinity], [key, index.start], false, true));
         if (edit.write === 'reset') remove(key);
@@ -75,7 +78,12 @@ export async function content(id: string, edit: ContentEdit): Promise<ContentRes
         }
         return kept ? { index: next.index } : {};
       }
-      if (!index) return {};
+      if (!index) {
+        if (empty || edit.open === undefined) return { revision: empty };
+        const revision = newId();
+        store.put(revision, [id, key]);
+        return { revision };
+      }
       if (edit.open) {
         index.opened = Date.now();
         headers.put(index, key);

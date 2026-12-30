@@ -28,7 +28,7 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
     const visible = () => current.current.panes.map(p => p.active).filter(Boolean);
     function close() {
       unsubscribe?.();
-      if (idle?.snapshot().older && !idle.snapshot().pageError) seen.delete(sessionKey(idle.ref));
+      if (idle?.snapshot().older && !idle.snapshot().pageError && !idle.archive?.failed) seen.delete(sessionKey(idle.ref));
       idle?.close();
       idle = undefined;
     }
@@ -76,6 +76,7 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
           }
           close();
         }
+        if (!navigator.locks) { running = false; return; }
         if (Date.now() < nextAttach) {
           running = false;
           timer = setTimeout(run, nextAttach - Date.now());
@@ -101,7 +102,7 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
           const reader = idle = new Conversation(host.client(account.id, 'history'), ref, undefined,
             new Archive(host, server!, key, true));
           await reader.prepare();
-          if (stopped || reader !== idle || visible().includes(key)) { close(); return; }
+          if (stopped || reader !== idle || visible().includes(key) || reader.archive?.failed) { close(); return; }
           unsubscribe = reader.subscribe(schedule);
           reader.open({ mode: 'observe', historyOnly: true });
           return;
@@ -129,6 +130,11 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
     const clear = () => { stopped = true; clearTimeout(timer); close(); };
     const channel = new BroadcastChannel('readings:' + server);
     channel.onmessage = e => {
+      if (idle && e.data === sessionKey(idle.ref)) {
+        close();
+        schedule();
+        return;
+      }
       if (e.data !== 'clear') return;
       clear();
       for (const reader of pool.values()) {

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, unlinkSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,6 +15,7 @@ const nameOf = (key: string) => createHash('sha256').update(key).digest('hex');
 // participate in an append, even when a transcript is hundreds of MB.
 export class Transcripts {
   private files = new Map<string, File>();
+  private empty = new Map<string, string>();
   size = 0;
   constructor(readonly directory: string) {
     mkdirSync(directory, { mode: 0o700, recursive: true });
@@ -26,7 +27,11 @@ export class Transcripts {
       this.size += size;
     }
   }
-  remove(key: string) { this.drop(nameOf(key)); }
+  remove(key: string) {
+    const name = nameOf(key);
+    this.empty.delete(name);
+    this.drop(name);
+  }
   private drop(name: string) {
     const file = this.files.get(name);
     if (!file) return;
@@ -45,9 +50,10 @@ export class Transcripts {
         const index = JSON.parse(String(db.prepare('SELECT data FROM header').get()!.data)) as TranscriptIndex;
         if (nameOf(index.key) !== name || !validIndex(index, index.key)) throw Error();
         catalog.push({ ...index, opened: file.opened });
-      } catch {
+      } catch (error) {
         db?.close();
-        this.drop(name);
+        // OS and SQLite errors can be temporary. Only discard invalid data.
+        if (error instanceof Error && !('code' in error)) this.drop(name);
       } finally { if (db?.isOpen) db.close(); }
     }
     return { catalog };
@@ -56,11 +62,18 @@ export class Transcripts {
     const key = edit.transcript;
     if (typeof key !== 'string' || !key.startsWith('[') || key.length > 1024) return {};
     const name = nameOf(key);
-    if ('remove' in edit) { this.drop(name); return {}; }
+    if ('remove' in edit) { this.remove(key); return {}; }
+    const empty = this.empty.get(name);
     let file = this.files.get(name);
     const fresh = !file;
     if (!file) {
-      if (!('write' in edit) || edit.write !== 'reset' || edit.revision) return {};
+      if (!('write' in edit)) {
+        if (empty || edit.open === undefined) return { revision: empty };
+        const revision = randomUUID();
+        this.empty.set(name, revision);
+        return { revision };
+      }
+      if (!empty || edit.write !== 'reset' || edit.revision !== empty) return {};
       const path = join(this.directory, name + '.sqlite');
       closeSync(openSync(path, 'wx', 0o600));
       file = { path, size: 0, opened: 0 };
@@ -68,7 +81,6 @@ export class Transcripts {
     }
     let db: DatabaseSync | undefined;
     const result: TranscriptResult = {};
-    let writing = false;
     try {
       db = new DatabaseSync(file.path);
       if (fresh) db.exec('PRAGMA auto_vacuum=FULL; CREATE TABLE header(data TEXT); CREATE TABLE parts(pos INTEGER PRIMARY KEY, data TEXT)');
@@ -77,12 +89,11 @@ export class Transcripts {
       if (!fresh && (!index || !validIndex(index, key))) throw Error();
       if (index) index.opened = file.opened;
       if ('write' in edit) {
-        const next = transcriptWrite(index, edit);
+        const next = transcriptWrite(index, edit, empty);
         if (!next) {
           if (fresh) throw Error();
           return {};
         }
-        writing = true;
         db.exec('BEGIN');
         if (edit.first && index?.staging) db.prepare('DELETE FROM parts WHERE pos<?').run(index.start);
         if (edit.write === 'reset') db.exec('DELETE FROM parts');
@@ -91,6 +102,7 @@ export class Transcripts {
         db.exec('DELETE FROM header');
         db.prepare('INSERT INTO header VALUES (?)').run(JSON.stringify(next.index));
         db.exec('COMMIT');
+        this.empty.delete(name);
         result.index = next.index;
       } else if (index) {
         result.index = index;
@@ -103,20 +115,22 @@ export class Transcripts {
         if (position !== undefined && position >= index.start && position < index.stop) result.part = read(position);
         if ((edit.open || edit.readAt === livePosition) && index.liveBytes) result.live = read(livePosition).rows;
       }
-    } catch {
+    } catch (error) {
       db?.close();
-      if (!writing || fresh) this.drop(name);
+      if (fresh || !('write' in edit) && error instanceof Error && !('code' in error)) this.drop(name);
       return {};
     } finally { if (db?.isOpen) db.close(); }
     file.opened = result.index?.opened ?? 0;
     if ('write' in edit || edit.open) {
       // Background writes must not make an unopened session look recently read.
       const opened = new Date(file.opened);
-      utimesSync(file.path, opened, opened);
+      try { utimesSync(file.path, opened, opened); } catch { /* The transaction already committed. */ }
     }
-    const size = lstatSync(file.path).size;
-    this.size += size - file.size;
-    file.size = size;
+    try {
+      const size = lstatSync(file.path).size;
+      this.size += size - file.size;
+      file.size = size;
+    } catch { /* The next access measures it again. */ }
     return result;
   }
   trim(overview: number) {
