@@ -323,7 +323,7 @@ paths, independently of interactive-shell registration.
 The installer verifies the signed release manifest and checksum list before it downloads anything
 else, then checks each artifact against a digest baked into the script itself. It verifies Ed25519
 where the local `openssl` can, and ECDSA P-256 where it cannot — stock macOS ships LibreSSL, which
-cannot load an Ed25519 key at all. A signature that *fails* is always fatal. Only a host whose
+cannot load an Ed25519 key at all, and OpenSSL 1.1 has no option to verify with one. A signature that *fails* is always fatal. Only a host whose
 `openssl` can verify neither algorithm degrades to the embedded digests, and it says so in its output.
 
 ## Windows x64

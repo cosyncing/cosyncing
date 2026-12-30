@@ -116,9 +116,6 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
-- Downloads and installers for Windows, Mac and Linux now include the new desktop app.
-- The desktop app says when a new version is out and how to get it: with `cosy
-  update` where it was installed together with a server, otherwise as a download.
 - Flutter starts reading saved messages while connecting, reuses HTTP
   connections across sessions on the same route, and batches saves during
   streaming replies. Native apps compress large local transcript snapshots
@@ -127,6 +124,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   move farther in native apps. Fast scrolling loads
   history earlier, and a slow page of collapsed steps can load the next
   page when there is still no room to scroll.
+- Downloads and installers for Windows, Mac and Linux now include the new desktop app.
+- The desktop app says when a new version is out and how to get it: with `cosy
+  update` where it was installed together with a server, otherwise as a download.
 - On Windows, the desktop preview shows the cosyncing logo in the taskbar and
   notification area, on white in light mode and on black in dark mode.
 - The desktop preview zooms the whole window with Ctrl or ⌘ and `+`, `-`, `0`
@@ -165,11 +165,18 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- The one-line installer for Mac and Linux works where OpenSSL 1.1 comes first,
+  as on Ubuntu 20.04, Debian 11 or with an older Homebrew. It refused the release
+  there with "release manifest signature verification failed".
 - The message box no longer goes back to an older draft, or to a prompt
   that was already sent, after returning to a session, closing its tab,
   updating the app or switching between browser tabs. A draft from another
   device no longer replaces words typed after it, and **Keep what I typed**
   keeps the text as it is when you choose it.
+- In a synced Claude Code session, a message sent while Claude is working
+  now moves from **Queued** to the place where Claude read it, and is still
+  there after a reload. Repeating the same message no longer mixes up which
+  one is still waiting. This needs the updated server.
 - With All servers, one server in another time zone no longer hides the hourly
   chart of the others. Its total is listed below the chart.
 - In the desktop and browser previews, your own messages show their Markdown and
