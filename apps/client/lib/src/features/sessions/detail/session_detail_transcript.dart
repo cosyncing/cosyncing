@@ -1824,9 +1824,6 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _scheduleProgressRefresh();
       if (notification is ScrollEndNotification) {
         _userDrivenScroll = false;
-        // A jump can return to a failed boundary without changing the list
-        // dimensions. Reconsider due retries once, even without a new gesture.
-        if (_prefetch.retryDue(_prefetchNow())) _schedulePrefetchEvaluation();
         // Flutter ends each wheel tick separately. Keep the recent samples
         // until the gesture settles so the next tick sees the reader's speed.
         _scheduleSemanticViewportCapture();
@@ -4177,9 +4174,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             onNotification: (notification) {
               if (notification.depth == 0) {
                 _scheduleProgressRefresh();
-                // A failed boundary whose backoff passed while the reader was
-                // away is asked for again once a change like this one (a
-                // jump, a row changing height) brings it back into reach.
+                // A jump ends before the lazy list measures its new rows.
+                // Use the resulting metrics for retries since a correction
+                // can put the failed boundary out of reach.
                 if (_prefetch.retryDue(_prefetchNow())) {
                   _schedulePrefetchEvaluation();
                 }
