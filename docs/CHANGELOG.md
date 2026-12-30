@@ -11,6 +11,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ## Unreleased
 
+### Changed
+
+- On Windows, the taskbar and notification area show a white logo tile when
+  Windows is light and a black one when it is dark.
+
 ## 0.16.6 — 2026-12-29
 
 ### Changed

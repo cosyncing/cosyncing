@@ -31,6 +31,9 @@ Everything here is mechanical:
   * iOS 20 px (20x20@1x) renders the locked M1 squared micro-mark
     (cosyncing-mark-micro-reverse.svg) composed on the obsidian tile at the
     approved 62% mark fraction, rasterized at the exact target size.
+- the Windows notification area and taskbar follow the system's light or dark
+  setting: white tile with the light two-tone mark, obsidian tile with the dark
+  one. 16, 20 and 24 px are drawn on whole pixels.
 - scaffold artwork that nothing references any more is deleted (web
   favicon.png + Icon-*.png, iOS LaunchImage.imageset).
 
@@ -41,10 +44,12 @@ validates that the catalogs and these rasters agree.
 Run via scripts/wire_brand_icons.sh (uses the cairosvg venv).
 """
 
+import io
 import shutil
 from pathlib import Path
 
 import cairosvg
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 LAYERS = ROOT / "assets" / "brand" / "source" / "cosyncing-icon-layers"
@@ -58,6 +63,10 @@ WINDOWS_RESOURCES = ROOT / "windows" / "runner" / "resources"
 APP_ICON = LAYERS / "app-icon.svg"
 FAVICON_16 = LAYERS / "favicon-16.svg"
 MICRO_REVERSE = ROOT / "assets" / "brand" / "source" / "cosyncing-mark-micro-reverse.svg"
+THEME_MARKS = {
+    "light": ("#FFFFFF", "cosyncing-mark-two-tone-light.svg"),
+    "dark": ("#0B0E14", "cosyncing-mark-two-tone-dark-teal-leads.svg"),
+}
 
 # exports/ ships the adaptive layers in all five densities at the correct
 # 108dp mapping (108/162/216/324/432 px); the wiring copies them verbatim.
@@ -157,6 +166,53 @@ def render_micro_on_tile(size, out):
     print(f"rendered {out.relative_to(ROOT)} ({size}px, M1 micro on tile)")
 
 
+# Size: margin around the mark, stroke, and length of each arm, in pixels.
+PIXEL_MARKS = {16: (3, 2, 7), 20: (4, 2, 8), 24: (4, 3, 10)}
+
+
+def theme_tile(theme, size):
+    fill, master = THEME_MARKS[theme]
+    mark = (ROOT / "assets" / "brand" / "source" / master).read_text(encoding="utf-8")
+    inner = mark[mark.index(">", mark.index("<svg")) + 1 : mark.index("</svg>")]
+    # The masters draw the lower right arc first.
+    lower, upper = (part.split('"')[0] for part in inner.split('fill="')[1:])
+    if size in PIXEL_MARKS:
+        margin, stroke, arm = PIXEL_MARKS[size]
+        end, rest = size - margin, arm - stroke
+        inner = (
+            f'<path fill="{upper}" d="M{margin},{margin}h{arm}v{stroke}h-{rest}v{rest}h-{stroke}Z"/>'
+            f'<path fill="{lower}" d="M{end},{end}h-{arm}v-{stroke}h{rest}v-{rest}h{stroke}Z"/>'
+        )
+        radius = max(2, round(size * 0.2))
+    else:
+        inner = f'<g transform="scale({size / 100}) translate(11 11) scale(.78)">{inner}</g>'
+        radius = size * 0.21
+    # A white tile needs an edge on a white surface.
+    edge = (
+        f'<rect x=".5" y=".5" width="{size - 1}" height="{size - 1}" rx="{radius - 0.5}" '
+        f'fill="none" stroke="{OBSIDIAN}" stroke-opacity=".16"/>'
+        if theme == "light"
+        else ""
+    )
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}">'
+        f'<rect width="{size}" height="{size}" rx="{radius}" fill="{fill}"/>{inner}{edge}</svg>'
+    )
+    png = cairosvg.svg2png(bytestring=svg.encode(), output_width=size, output_height=size)
+    return Image.open(io.BytesIO(png)).convert("RGBA")
+
+
+def render_theme_icons():
+    sizes = [16, 20, 24, 32, 40, 48, 64, 96]
+    for theme in THEME_MARKS:
+        out = WINDOWS_RESOURCES / f"app_icon_{theme}.ico"
+        *small, largest = [theme_tile(theme, size) for size in sizes]
+        largest.save(
+            out, sizes=[(s, s) for s in sizes], append_images=small, bitmap_format="bmp"
+        )
+        print(f"rendered {out.relative_to(ROOT)}")
+
+
 def copy(src, dst):
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, dst)
@@ -204,6 +260,7 @@ def main():
 
     # Windows runner icon (hand-tuned multi-resolution .ico from the pipeline).
     copy(EXPORTS / "windows" / "app.ico", WINDOWS_RESOURCES / "app_icon.ico")
+    render_theme_icons()
 
     # Scaffold artwork nothing references any more.
     for path in SCAFFOLD_REMOVALS:

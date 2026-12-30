@@ -57,7 +57,9 @@ What is wired:
    monochrome icon set, `manifest.json` purposes and theme/background `#0B0E14`,
    `apple-touch-icon-180.png`; service-worker precache covers both favicons.
 4. **Windows** (`windows/runner/resources/`): scaffold `.ico` replaced with the brand
-   16–256 multi-layer ICO.
+   16–256 multi-layer ICO. The window, taskbar and notification area use
+   `app_icon_light.ico` (white tile) or `app_icon_dark.ico` (obsidian tile), after the
+   system's setting. The script draws both from the two-tone masters.
 5. **Launch screens**: minimal per doc 14 — flat scheme-aware background, no imagery.
 
 Rules that must survive wiring (from the decision record):

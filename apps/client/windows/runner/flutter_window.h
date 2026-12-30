@@ -42,6 +42,10 @@ class FlutterWindow : public Win32Window {
   // and brings it to the front. Returns whether it became the foreground.
   bool ShowAndRaise();
 
+  // Uses the light or dark tile of the system's setting for the window, the
+  // taskbar and the notification area.
+  void UpdateIcons();
+
   // Adds or removes the notification-area icon.
   void AddTrayIcon();
   void RemoveTrayIcon();
@@ -79,7 +83,9 @@ class FlutterWindow : public Win32Window {
   std::optional<bool> dark_frame_;
 
   bool tray_icon_added_ = false;
-  HICON tray_icon_ = nullptr;
+  HICON small_icon_ = nullptr;
+  HICON large_icon_ = nullptr;
+  bool light_icons_ = false;
   std::wstring tray_tooltip_ = L"Cosyncing";
   std::wstring tray_open_label_ = L"Open Cosyncing";
   std::wstring tray_quit_label_ = L"Quit Cosyncing";
