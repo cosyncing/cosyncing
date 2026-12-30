@@ -120,7 +120,7 @@ try {
   if (mac) {
     // Which openssl does the installer meet, and what does it say about the published signature?
     const asset = (name: string) => `curl -fsSLO ${release(from)}${name}`;
-    writeFileSync('/tmp/key.pem', (await (await fetch(release(from) + 'install.sh')).text()).match(/-----BEGIN PUBLIC KEY-----[\s\S]+?-----END PUBLIC KEY-----\n?/)![0]);
+    writeFileSync('/tmp/key.pem', '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA212/jMFGHeMA4GFANcquhrjxzNOA37XXpUbYj4lusI8=\n-----END PUBLIC KEY-----\n');
     await run('openssl', ['/bin/sh', '-c', `cd /tmp; ${asset('release-manifest.json')}; ${asset('release-manifest.json.sig')}; ls -l release-manifest.json*; which -a openssl
       for o in $(which -a openssl) /usr/bin/openssl; do echo "== $o"; $o version; $o pkey -pubin -in key.pem -noout; echo "key $?"; $o pkeyutl -verify -pubin -inkey key.pem -rawin -in release-manifest.json -sigfile release-manifest.json.sig; echo "verify $?"; done 2>&1`]);
   }
