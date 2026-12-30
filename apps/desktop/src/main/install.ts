@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { InstallProgress } from '@cosyncing/client-core';
-import { command, fixture, look } from './local-server';
+import { command, fixture, look, ready, type LocalServer } from './local-server';
 import { run, windowsShell } from './system';
 
 const windows = process.platform === 'win32';
@@ -32,23 +32,32 @@ function plain(raw: string) {
 // The caller has shown what setup adds and what it may manage. Trying again
 // continues with the step that did not finish.
 export async function install(progress: (value?: InstallProgress) => void,
-  pair: (signal: AbortSignal, line: (text: string) => void) => Promise<void>) {
+  pair: (server: LocalServer, signal: AbortSignal) => Promise<void>) {
   if (active) return;
   const controller = new AbortController();
   active = controller;
   const limit = (ms: number) => AbortSignal.any([controller.signal, AbortSignal.timeout(ms)]);
   let step: InstallProgress['step'] = 'download';
   let detail = '';
+  let setupFailed = false;
+  let reason = '';
   function report(state: InstallProgress['state']) {
     current = { step, state, detail: detail || undefined };
     progress(current);
   }
   function line(raw: string) {
     const text = plain(raw);
+    // Keep the reason when the next line gives the diagnostic path.
+    // Even a redacted failure still counts.
+    if (step === 'setup' && /^\[(failed|failure|blocked|declined|cancelled|error)\]/.test(raw)) {
+      setupFailed = true;
+      if (text.startsWith('[failure] reason=')) reason = text.slice('[failure] reason='.length);
+      else if (!reason && text && !text.startsWith('[failure]')) reason = text.replace(/^\[\w+\]\s*/, '');
+    }
     if (!text) return;
     lines.push(text);
     if (lines.length > 200) lines.shift();
-    detail = text;
+    detail = reason || text;
     report('running');
   }
   try {
@@ -79,17 +88,30 @@ export async function install(progress: (value?: InstallProgress) => void,
         files, { input, line });
       else await run('/bin/sh', [], files, { input, line });
     }
-    if (retry !== 'pair') {
-      step = 'setup';
-      detail = '';
-      report('running');
+    step = retry === 'pair' ? 'pair' : 'setup';
+    detail = '';
+    report('running');
+    if (step === 'setup') {
       const cosy = await command(limit(600000), line);
       await cosy(['setup', '--yes', '--accept-managed-runtime-ownership']);
+      if (setupFailed) {
+        line('Setup reported failure but exited with code 0.');
+        throw Error();
+      }
     }
+    // Verify the local listener before ticking setup, even on a zero exit.
+    const signal = limit(60000);
+    detail = '';
+    const server = await command(signal, line).then(ready).catch(error => {
+      if (controller.signal.aborted) throw error;
+      step = 'setup';
+      if (!detail) line('The local server did not become ready.');
+      throw error;
+    });
     step = 'pair';
     detail = '';
     report('running');
-    await pair(limit(60000), line);
+    await pair(server, signal);
     report('done');
     current = undefined;
     lines.length = 0;
