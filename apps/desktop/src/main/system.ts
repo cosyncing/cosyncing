@@ -2,6 +2,10 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 
+// PowerShell 7 passes on a module path with which Windows PowerShell cannot
+// load its own modules. Without one it uses its default.
+if (process.platform === 'win32') delete process.env.PSModulePath;
+
 // Never propagate child output or command details in errors.
 export function output(file: string, args: string[], env = process.env): Promise<string> {
   return new Promise((resolve, reject) => {
