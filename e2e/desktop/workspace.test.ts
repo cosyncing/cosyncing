@@ -1723,6 +1723,12 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.locator('.themes label').filter({ hasText: 'Dark' }).click();
       await page.locator('html[data-theme=dark]').waitFor();
       await capture('settings-dark');
+      // A name that fits its tab is never shortened, not even by a pixel.
+      expect(await page.locator('.tab').filter({ hasText: pi.title }).locator('.truncate').evaluate(name => {
+        const text = document.createRange();
+        text.selectNodeContents(name);
+        return text.getBoundingClientRect().width - name.getBoundingClientRect().width;
+      })).toBeLessThan(.02);
       // The state of a session is a dot on its logo, in a color of choice or none.
       await running.hello();
       await running.emit({ t: 'status', running: true });

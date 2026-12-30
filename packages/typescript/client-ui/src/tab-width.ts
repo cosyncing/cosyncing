@@ -1,8 +1,8 @@
 // A tab is as wide as its title. When they do not all fit, the longest give
 // way first, and those that still do not fit are left out whole.
 const most = 240, floor = 124, gap = 2;
-// The icon, the close button and the space around them.
-const frame = 61;
+// The logo, the close button and the space around them.
+const frame = 63;
 let pen: CanvasRenderingContext2D | null | undefined;
 
 export function fitTabs(titles: string[], font: string, room: number, offset: number) {
@@ -27,5 +27,7 @@ export function fitTabs(titles: string[], font: string, room: number, offset: nu
     if (width > share) { cap = share; break; }
     left -= width;
   }
-  return { widths: shown.map(width => Math.min(width, cap) - gap), back, end, first, stop };
+  // A tab that fits takes the size of its title from the browser, which a
+  // measurement can miss by a pixel.
+  return { widths: shown.map(width => width > cap ? cap - gap : undefined), back, end, first, stop };
 }
