@@ -79,7 +79,7 @@ test('review a live change, chat, inspect an isolated document and return throug
         await overview.locator('.queue').getByText('Release notes').waitFor();
         // Empty sections do not add headings above the day's activity.
         for (const name of ['Needs you', 'Scheduled']) expect(await overview.getByRole('heading', { name }).count()).toBe(0);
-        const switcher = roster.locator('button[aria-haspopup=menu]');
+        const switcher = roster.locator('.server > button[aria-haspopup=menu]');
         await switcher.click();
         await page.getByRole('menuitemradio', { checked: true }).press('Escape');
         await page.getByRole('menu').waitFor({ state: 'hidden' });
