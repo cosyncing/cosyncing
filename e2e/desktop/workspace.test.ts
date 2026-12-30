@@ -1425,12 +1425,15 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await rail.getByText(running.title, { exact: true }).click({ modifiers: ['ControlOrMeta'] });
       await page.locator('.pane.focus .toolbar').getByText(running.title).waitFor();
       await capture('split');
-      // A name that fits its tab is never shortened, not even by a pixel.
-      expect(await page.locator('.pane.focus .tab .truncate').evaluate(name => {
+      // A name is only shortened, even by a pixel, when the tabs fill their
+      // row. On Windows the buttons of the window take a part of it.
+      expect(await page.locator('.pane.focus .strip').evaluate(strip => {
+        const tab = strip.querySelector('.tab')!, name = tab.querySelector('.truncate')!;
         const text = document.createRange();
         text.selectNodeContents(name);
-        return text.getBoundingClientRect().width - name.getBoundingClientRect().width;
-      })).toBeLessThan(.02);
+        const cut = text.getBoundingClientRect().width - name.getBoundingClientRect().width > .02;
+        return cut ? strip.getBoundingClientRect().right - tab.getBoundingClientRect().right : 0;
+      })).toBeLessThan(4);
       await page.locator('.pane.focus .tab').click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Split down' }).waitFor();
       await capture('split-menu');
