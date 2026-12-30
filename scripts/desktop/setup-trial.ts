@@ -79,7 +79,8 @@ $settings.ClearTextPassword = [Net.NetworkCredential]::new('', $password).Passwo
 
 $terminal = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $deny = Get-ItemPropertyValue $terminal fDenyTSConnections
-$addresses = (Get-NetIPAddress).IPAddress -notmatch '^(127\.|::1$)'
+# An IPv6 address of one network card ends in %number, which a rule refuses.
+$addresses = @((Get-NetIPAddress).IPAddress -notmatch '^(127\.|::1$)' -replace '%.*$', '' | Select-Object -Unique)
 $block = New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Block -Service TermService -LocalAddress $addresses
 try {
   Set-ItemProperty $terminal fDenyTSConnections 0
