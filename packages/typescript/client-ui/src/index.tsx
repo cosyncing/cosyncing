@@ -971,6 +971,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   ];
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      // An open drop-down list has the keys for itself.
+      if (e.target instanceof HTMLOptionElement) return;
       if (e.key === 'Escape' && !e.defaultPrevented) {
         const restore = document.querySelector<HTMLButtonElement>('.pane.focus .files.expanded [data-dock]');
         if (restore) { e.preventDefault(); restore.click(); return; }

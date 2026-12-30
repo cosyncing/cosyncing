@@ -1640,7 +1640,11 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         matchMedia('(prefers-reduced-transparency: reduce)').matches ? 'solid' : 'liquid']);
       const [glass, wanted] = await look();
       expect(glass).toBe(wanted);
-      await page.getByRole('combobox', { name: /menus$/i }).selectOption('solid');
+      const material = page.getByRole('combobox', { name: /menus$/i });
+      await material.click();
+      await page.locator('option:focus').press('Escape');
+      expect(await material.evaluate(list => list.matches(':open'))).toBe(false);
+      await material.selectOption('solid');
       expect((await look())[0]).toBe('solid');
       expect(await page.locator('html[data-see-through]').count()).toBe(0);
       // Like an editor, Ctrl + and − zoom the window and leave the text size alone.

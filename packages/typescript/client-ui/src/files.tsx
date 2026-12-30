@@ -134,7 +134,7 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
         previewClick.current = false;
       }}
       onKeyDownCapture={e => {
-        if (e.key === 'Escape' && expanded && !(e.target as Element).closest('.source-tools.search')) {
+        if (e.key === 'Escape' && expanded && !(e.target as Element).closest('.source-tools.search,option')) {
           e.stopPropagation(); e.preventDefault(); expand(false);
         }
       }}
