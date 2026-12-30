@@ -223,6 +223,7 @@ const extra: Record<string, [string, string, string, string]> = {
   "Notify": ["通知", "通知", "알림", "Avisar"],
   "Send": ["发送", "送信", "보내기", "Enviar"],
   "Switch to this server": ["切换到此服务器", "このサーバーに切り替え", "이 서버로 전환", "Cambiar a este servidor"],
+  "Counted once, because it is the same usage: {servers}": ["用量相同，只计一次：{servers}", "同じ使用量のため 1 回だけ集計: {servers}", "사용량이 같아 한 번만 집계: {servers}", "Contado una sola vez por ser el mismo uso: {servers}"],
   "{count} agents": ["{count} 个智能体", "エージェント {count} 件", "에이전트 {count}개", "{count} agentes"],
   "{count} commands": ["{count} 条命令", "コマンド {count} 件", "명령 {count}개", "{count} comandos"],
   "{count} running": ["{count} 个运行中", "{count} 件実行中", "{count}개 실행 중", "{count} en curso"],

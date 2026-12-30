@@ -25,7 +25,8 @@ function sameAccount(a: Reading, b: Reading) {
   let match = false;
   for (const window of a.buckets) {
     const reset = b.buckets.find(other => other.bucket === window.bucket)?.resets_at;
-    if (!reset || !window.resets_at) continue;
+    // The older reading can still show a window that has started again since.
+    if (!reset || !window.resets_at || Math.min(reset, window.resets_at) <= Math.max(a.captured, b.captured)) continue;
     if (Math.abs(reset - window.resets_at) > 60) return false;
     match = true;
   }

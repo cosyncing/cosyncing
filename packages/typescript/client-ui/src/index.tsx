@@ -272,7 +272,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const [owner, own] = useState(false);
   const [keepsPins, supportPins] = useState<boolean>();
   const [clearing, clear] = useState<Notice[]>([]);
-  const [all, setAll] = useSaved('allServers', false);
+  const [all, setAll] = useSaved('everyServer', true);
   const [revision, rescan] = useState(0);
   // Every refresh also asks whether another device changed the pins.
   const [pinned, askPins] = useState(0);
@@ -1116,7 +1116,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   }
   function renderPage(page: Page, focused: boolean) {
     return <Guard key={page}><div className="page">
-      {page === 'Settings' ? <Preferences quota={of => reports.get(of)?.quota} category={category} server={inspected} select={(to, server) => navigate('Settings', to, server)}
+      {page === 'Settings' ? <Preferences scope={scope} all={aggregate} quota={of => reports.get(of)?.quota} category={category} server={inspected} select={(to, server) => navigate('Settings', to, server)}
         navigate={navigate} host={host} account={account} running={new Map(accounts.map(a =>
           [a.id, countSessions((a.id === id ? sessions : others.get(a.id)?.sessions) ?? [], { hidden: showHidden, background, ide }).running]))} accounts={accounts} client={authorized ? client : undefined} display={display} change={change} locale={locale} relocate={setLocale}
         hidden={showHidden} showHidden={hidden} overrides={Object.keys(filters).length} resetOverrides={() => setFilters({})}

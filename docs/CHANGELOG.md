@@ -37,6 +37,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   tabs instead of cutting them off, and open files and status below the
   conversation when there is no room beside it. Changes scroll as one piece
   and wrap long lines. Working sessions show a still mark.
+- Overview and usage show all servers from the start in the desktop and browser
+  previews. They share one choice, also for limits, and count usage that two
+  servers read from the same place once.
 - Drop-down lists in the desktop and browser previews look like the app's menus.
   New session lists the agents you can use first.
 - Desktop and browser previews now show recent conversations and usage figures

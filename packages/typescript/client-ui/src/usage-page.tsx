@@ -7,7 +7,7 @@ import { Resource } from './common';
 import { formatMessage, t, tr } from './i18n';
 import { AgentMark } from './session-list';
 import { serverName, type Names } from './servers';
-import { calendar, combine, dayMs, distribution, hourRange, money, periods, rangeLabel, shades,
+import { calendar, combine, dayMs, distinct, distribution, hourRange, money, periods, rangeLabel, shades,
   timeline, weekday, weekdays, windowOf, type Period, type ReportWindow } from './usage';
 import { ShareUsage } from './usage-share';
 import type { Quota } from './quota';
@@ -195,10 +195,9 @@ function ReportView({ report, period, range, metric, measure, open, share }: Rep
   </>;
 }
 
-export function Usage({ host, accounts, account, names, quota }: {
-  host: Host; accounts: Account[]; account: Account; names: Names; quota(id: string): Quota | null | undefined;
+export function Usage({ host, accounts, account, all, scope, names, quota }: {
+  host: Host; accounts: Account[]; account: Account; all: boolean; scope: ReactNode; names: Names; quota(id: string): Quota | null | undefined;
 }) {
-  const [all, setAll] = useState(false);
   const [period, choose] = useState<Period>('week');
   const [back, step] = useState(0);
   // Held here, so it survives the report being replaced for another period.
@@ -218,14 +217,15 @@ export function Usage({ host, accounts, account, names, quota }: {
     const results = answers.flatMap(a => a.status === 'fulfilled' ? [a.value] : []);
     const failed = answers.find(a => a.status === 'rejected');
     if (!results.length) throw failed?.reason;
-    return { data: results.length > 1 ? combine(results.map(r => r.data)) : results[0]!.data, cachedAt: Math.min(...results.map(r => r.cachedAt)),
+    const readings = answers.flatMap((a, i) => a.status === 'fulfilled' && a.value.data.totals ? [{ name: serverName(targets[i]!, names), report: a.value.data }] : []);
+    const sources = distinct(readings, !!window.from && window.from === window.to);
+    return { data: sources.length > 1 ? combine(sources.map(s => s.report)) : sources[0]?.report ?? results[0]!.data,
+      shared: sources.filter(s => s.names.length > 1).map(s => s.names.join(' · ')), cachedAt: Math.min(...results.map(r => r.cachedAt)),
       recapUrl: targets.length > 1 ? undefined : results[0]!.recapUrl,
       missing: targets.filter((_, i) => answers[i]!.status === 'rejected').map(a => serverName(a, names)) };
   }
   const id = (all ? 'usage:all:' : 'usage:') + JSON.stringify(range);
-  return <div className="usage-report"><header className="usage-head"><h2>{tr('usageHubTileTitle')}</h2>
-      {accounts.length > 1 && <div className="segments scope">{[t('This server'), tr('serverScopeAll')].map((label, i) =>
-        <button key={i} aria-pressed={all === !!i} onClick={() => setAll(!!i)}>{label}</button>)}</div>}</header>
+  return <div className="usage-report"><header className="usage-head"><h2>{tr('usageHubTileTitle')}</h2>{scope}</header>
     <Limits key={String(all)} id={account.id} sources={targets.map(a => ({ name: serverName(a, names), quota: quota(a.id) }))}/>
     <div className="bar usage-range">
       <div className="segments">{periods.map(([id, label]) =>
@@ -241,7 +241,8 @@ export function Usage({ host, accounts, account, names, quota }: {
       {sharing && <ShareUsage host={host} load={window => query(window).then(r => r.data)} scope={all ? 'all' : ''}
         report={result.data} period={period} range={range} close={() => share(false)}/>}
       <footer className="bar"><small>{formatMessage('Updated {time}', { time: new Date(result.cachedAt).toLocaleString(document.documentElement.lang) })}
-        {result.data.timezone && ' · ' + tr('usageWhenTz', { zone: result.data.timezone })}</small>
+        {result.data.timezone && ' · ' + tr('usageWhenTz', { zone: result.data.timezone })}
+        {!!result.shared.length && <><br/>{formatMessage('Counted once, because it is the same usage: {servers}', { servers: result.shared.join('; ') })}</>}</small>
         {result.recapUrl && /^https?:\/\//i.test(result.recapUrl) && <a target="_blank" rel="noopener noreferrer" href={result.recapUrl}>{t('Tokdash recap')}</a>}
         <button onClick={retry} title={t('Refresh report')}><RefreshCw/></button></footer>
     </>}</Resource>

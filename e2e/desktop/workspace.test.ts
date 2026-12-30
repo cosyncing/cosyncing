@@ -1036,11 +1036,12 @@ test('walk the desktop workspace from overview to settings with a draft open', a
     date: new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate() - 27 + i)).toISOString().slice(0, 10),
     tokens: (i % 4 + 1) * 1000000, messages: i + 1, cost: i + 1, intensity: i % 4 + 1,
   }));
+  const buckets = Array.from({ length: 24 }, (_, hour) => ({
+    hour, tokens: 1000000 * (hour % 5 + 1), cost: hour + 1, messages: hour + 12,
+  }));
   const insights = insightsFixture({ range: undefined, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     daily,
-    hourly: { buckets: Array.from({ length: 24 }, (_, hour) => ({
-      hour, tokens: 1000000 * (hour % 5 + 1), cost: hour + 1, messages: hour + 12,
-    })) } });
+    hourly: { buckets } });
   usage.answer('insights', { json: insights });
   usage.answer('quota', { json: quotaState({
     codex: quotaProvider('codex', [quotaBucket('5h', 60, { account: 'default' })]),
@@ -1623,7 +1624,8 @@ test('walk the desktop workspace from overview to settings with a draft open', a
 
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1480, 960));
       const remote = startFakeTokdash();
-      remote.answer('insights', { json: insights });
+      // Other hours, but the same days.
+      remote.answer('insights', { json: { ...insights, hourly: { buckets: buckets.map(b => ({ ...b, tokens: b.tokens * 2 })) } } });
       remote.answer('quota', { json: quotaState({ codex: quotaProvider('codex', [
         quotaBucket('5h', 8, { account: 'default', resets_at: 1_900_000_030, captured_at: 1_799_999_900 }),
       ], { status: 'failed', updated_at: 1_800_000_100 }) }) });
@@ -1636,7 +1638,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await page.getByLabel('Server address').fill(second.url);
         await page.getByLabel('Access token').fill(second.token!);
         await button('Connect').click();
-        await overview.getByRole('button', { name: 'All servers' }).click();
+        await overview.getByRole('button', { name: 'All servers', pressed: true }).waitFor();
         const codex = overview.locator('.quotas section').filter({ hasText: 'Codex' });
         await codex.getByText(/Studio, /).waitFor();
         expect(await codex.count()).toBe(1);
@@ -1649,8 +1651,13 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         await transcript.getByText('Where does the search index get rebuilt?').waitFor();
         await settings();
         await pick('Usage overview');
-        await page.locator('.usage-head').getByRole('button', { name: 'All servers' }).click();
+        await page.locator('.usage-head').getByRole('button', { name: 'All servers', pressed: true }).waitFor();
+        await button('Day').click();
         await page.locator('.metrics data').getByText('39.8B', { exact: true }).waitFor();
+        // Two servers that read the same usage do not double it.
+        await button('Week').click();
+        await page.locator('.metrics data').getByText('19.9B', { exact: true }).waitFor();
+        await page.getByText('Counted once, because it is the same usage: ').waitFor();
       } finally { await Promise.all([second.stop(), remote.stop()]); }
     });
   } finally { finish.resolve(); serve.stop(); await Promise.all([broker.stop(), usage.stop()]); }

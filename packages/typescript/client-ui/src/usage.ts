@@ -105,6 +105,34 @@ function merge<T extends Totals>(lists: (T[] | null | undefined)[], key: (row: T
   }
   return [...rows.values()];
 }
+// Servers can read the same Tokdash, for example on Windows and in WSL. What
+// has ended is then the same in every hour or day. Only the last one can
+// differ, because each server keeps its report for some minutes.
+function sameSource(a: Report, b: Report, oneDay: boolean) {
+  const hours = [a, b].map(r => r.hourly?.buckets.map(row => ({ ...row, at: row.hour })));
+  // In a longer period every hour adds up its days, also the one still running.
+  const days = [a, b].map(r => r.daily?.map(row => ({ ...row, at: Date.parse(row.date) })));
+  for (const pair of oneDay ? [hours] : [days, hours]) {
+    const [x, y] = pair.map(rows => (rows ?? []).filter(r => r.tokens || r.requests).sort((p, q) => p.at - q.at));
+    const last = Math.min(x!.at(-1)?.at ?? 0, y!.at(-1)?.at ?? 0);
+    const [p, q] = [x!, y!].map(rows => rows.filter(r => r.at < last).map(r => [r.at, r.tokens, r.requests]).join());
+    if (p || q) return p === q;
+  }
+  return a.totals.tokens > 0 && a.totals.tokens === b.totals.tokens && a.totals.requests === b.totals.requests;
+}
+export function distinct<T extends { name: string; report: Report }>(readings: T[], oneDay: boolean) {
+  const sources: (T & { names: string[] })[] = [];
+  for (const reading of readings) {
+    const i = sources.findIndex(s => sameSource(s.report, reading.report, oneDay));
+    const known = sources[i];
+    if (!known) { sources.push({ ...reading, names: [reading.name] }); continue; }
+    const names = [...known.names, reading.name];
+    sources[i] = { ...known, name: names.join(' · '), names,
+      report: reading.report.totals.tokens > known.report.totals.tokens ? reading.report : known.report };
+  }
+  return sources;
+}
+
 // Several servers as one report. Each counts its own hours and days.
 export function combine(reports: Report[]): Report {
   const sum = (of: (report: Report) => number | null | undefined) => reports.map(of).reduce<number | null>((n, value) => add(n, value), null);
