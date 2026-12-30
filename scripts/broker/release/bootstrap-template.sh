@@ -433,8 +433,13 @@ assert_signed_artifact() {
 #
 # Signature FAILURE is always fatal, in either branch. Only genuine inability to verify — neither algorithm
 # loadable — degrades, and it says so.
+#
+# Loading the key is not enough: OpenSSL 1.1 loads it but has no `pkeyutl -rawin` to verify with, and an
+# installer that took that branch refused a good release. It verifies P-256 as well.
 SIGNATURE_ALGORITHM=''
-if openssl pkey -pubin -in "$WORK/release-key.pem" -noout >/dev/null 2>&1; then
+PKEYUTL_OPTIONS="$(openssl pkeyutl -help 2>&1)" || :
+if [ "${PKEYUTL_OPTIONS#*-rawin}" != "$PKEYUTL_OPTIONS" ] \
+  && openssl pkey -pubin -in "$WORK/release-key.pem" -noout >/dev/null 2>&1; then
   SIGNATURE_ALGORITHM='ed25519'
 elif openssl pkey -pubin -in "$WORK/release-key-p256.pem" -noout >/dev/null 2>&1; then
   SIGNATURE_ALGORITHM='p256'

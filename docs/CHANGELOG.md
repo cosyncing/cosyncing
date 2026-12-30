@@ -165,6 +165,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- The one-line installer for Mac and Linux works where OpenSSL 1.1 comes first,
+  as on Ubuntu 20.04, Debian 11 or with an older Homebrew. It refused the release
+  there with "release manifest signature verification failed".
 - The message box no longer goes back to an older draft, or to a prompt
   that was already sent, after returning to a session, closing its tab,
   updating the app or switching between browser tabs. A draft from another

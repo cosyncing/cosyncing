@@ -1806,6 +1806,36 @@ case "\${1:-}" in
 esac
 exec /usr/bin/openssl "$@"
 `, { mode: 0o755 });
+  // OpenSSL 1.1 loads the Ed25519 key, but its pkeyutl knows no -rawin.
+  const openSsl11Bin = join(root, 'openssl11-bin');
+  mkdirSync(openSsl11Bin);
+  writeFakeCurl(join(openSsl11Bin, 'curl'));
+  writeFakeBun(join(openSsl11Bin, 'bun'));
+  writeFileSync(join(openSsl11Bin, 'openssl'), `#!/usr/bin/env bash
+if [ "\${1:-}" = pkeyutl ]; then
+  case " $* " in
+    *' -rawin '*) echo 'pkeyutl: Option unknown option -rawin' >&2; exit 1 ;;
+    *' -help '*) /usr/bin/openssl "$@" 2>&1 | grep -v -- -rawin; exit 0 ;;
+  esac
+fi
+exec /usr/bin/openssl "$@"
+`, { mode: 0o755 });
+  const openSsl11Home = join(root, 'openssl11-home');
+  mkdirSync(openSsl11Home);
+  const openSsl11 = await run(['bash', join(releaseDirectory, 'install-server.sh')], {
+    cwd: root,
+    env: {
+      PATH: `${openSsl11Bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      HOME: openSsl11Home,
+      FAKE_RELEASE_ROOT: releaseDirectory,
+      LANG: 'C.UTF-8',
+    },
+  });
+  check('an OpenSSL 1.1 host verifies the release with P-256 instead of refusing it',
+    openSsl11.exitCode === 0 && existsSync(join(openSsl11Home, '.cosyncing', 'bin', 'cosyncing'))
+      && /Release signature: verified \(ECDSA P-256 over the signed release manifest and checksum list\)/
+        .test(openSsl11.stdout),
+    `${openSsl11.exitCode}: ${openSsl11.stdout.trim().split('\n').slice(-4).join(' | ')}`);
   const libreSslHome = join(root, 'libressl-home');
   mkdirSync(libreSslHome);
   const libreSsl = await run(['bash', join(releaseDirectory, 'install-server.sh')], {
