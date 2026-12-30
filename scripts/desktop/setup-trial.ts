@@ -269,7 +269,15 @@ function Confirm-Page($process, $choice, $expected) {
   $button = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, '1')
   $next = [IntPtr]$window.FindFirst([Windows.Automation.TreeScope]::Children, $button).Current.NativeWindowHandle
   $null = [Native.Buttons]::PostMessage($next, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
-  if (!$process.WaitForExit(120000) -or $process.ExitCode -ne 0) { throw 'Installer failed.' }
+  # Removal ends on a page of its own, whose Close button is the same control.
+  $until = $clock.Elapsed.TotalSeconds + 120
+  while (!$process.WaitForExit(1000) -and $clock.Elapsed.TotalSeconds -lt $until) {
+    if (!$expected -and [Native.Buttons]::IsWindowEnabled($next)) {
+      Record-Step $step @{ closing = $true; picture = Save-Picture $window }
+      $null = [Native.Buttons]::PostMessage($next, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
+    }
+  }
+  if (!$process.HasExited -or $process.ExitCode -ne 0) { throw 'Installer failed.' }
 }
 function Check-Health {
   $receipt = [IO.File]::ReadAllLines("$server\bootstrap-receipt")
@@ -302,6 +310,7 @@ try {
   if ($env:COSYNCING_HOME -or (Test-Path $server) -or (Test-Path $folder) -or (Test-Path $profileDir) -or
       (Test-Path $shortcut) -or (Listening) -or (Get-Command bun,node,git -ErrorAction SilentlyContinue)) { throw 'Expected a clean machine.' }
   Add-Type -Namespace Native -Name Buttons -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window, int message, IntPtr a, IntPtr b);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, int message, IntPtr a, IntPtr b);'
   Record-Step 'install' @{ standardUser = $true; remoteDesktop = $true; cleanProfile = $true; portFree = $true }
   $installer = Start-Process "$PSScriptRoot\Setup.exe" -PassThru
