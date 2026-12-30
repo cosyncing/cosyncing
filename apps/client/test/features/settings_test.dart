@@ -1018,21 +1018,45 @@ void main() {
 
     featureTest('Overview saves chosen providers per broker without changing '
         'quota warning consent', (f) async {
-      final studio = await studioSeeded(f);
+      final studio = f.network.add('http://studio.test:7734');
+      await f.storage.seedServer(studio, displayName: 'Studio');
+      final now = DateTime.now();
+      final reset = now.add(const Duration(hours: 3));
+      final weekly = reset.add(const Duration(days: 3));
       final desk = RuntimeDesk(studio)
         ..quotaBody = quotaSnapshot({
-          'codex': quotaProvider(
-            'codex',
-            buckets: [
-              quotaBucket(),
-              quotaBucket(id: '7d', label: 'Weekly', remaining: 81),
-            ],
-          ),
+          'codex':
+              quotaProvider(
+                  'codex',
+                  buckets: [
+                    for (final bucket in [
+                      quotaBucket(),
+                      quotaBucket(id: '7d', label: 'Weekly', remaining: 81),
+                    ])
+                      bucket
+                        ..['account'] = 'shared'
+                        ..['captured_at'] = now
+                            .subtract(const Duration(days: 1))
+                            .millisecondsSinceEpoch,
+                  ],
+                )
+                // It tried again just now, but its numbers are a day old.
+                ..['updated_at'] = now.millisecondsSinceEpoch,
           'claude': quotaProvider(
             'claude',
             buckets: [
-              quotaBucket(id: 'session', label: 'Session', remaining: 96),
-              quotaBucket(id: 'weekly_all', label: 'Weekly', remaining: 21),
+              quotaBucket(
+                id: 'session',
+                label: 'Session',
+                remaining: 96,
+                resetsAt: reset,
+              ),
+              quotaBucket(
+                id: 'weekly_all',
+                label: 'Weekly',
+                remaining: 21,
+                resetsAt: weekly,
+              ),
               quotaBucket(
                 id: 'weekly_scoped_fable',
                 label: 'Fable',
@@ -1045,8 +1069,42 @@ void main() {
           'zai': quotaProvider('zai', buckets: [quotaBucket()]),
         });
       final tower = f.network.add('http://tower.test:7734');
-      RuntimeDesk(tower).quotaBody = desk.quotaBody;
-      await f.storage.seedServer(tower, active: false);
+      final towerDesk = RuntimeDesk(tower);
+      final weeklyWindow = quotaBucket(
+        id: 'weekly_all',
+        label: 'Weekly',
+        resetsAt: weekly,
+      );
+      towerDesk.quotaBody = quotaSnapshot({
+        'codex':
+            quotaProvider(
+                'codex',
+                buckets: [
+                  quotaBucket(remaining: 78)
+                    ..['account'] = 'shared'
+                    ..['captured_at'] = now
+                        .subtract(const Duration(hours: 1))
+                        .millisecondsSinceEpoch,
+                ],
+              )
+              ..['updated_at'] = now
+                  .subtract(const Duration(hours: 1))
+                  .millisecondsSinceEpoch,
+        'claude': quotaProvider(
+          'claude',
+          buckets: [
+            quotaBucket(
+              id: 'session',
+              resetsAt: reset.add(const Duration(seconds: 60)),
+            ),
+            weeklyWindow,
+          ],
+        ),
+        'grok': quotaProvider('grok', buckets: [quotaBucket(remaining: 12)]),
+      });
+      await f.storage.seedServer(tower, displayName: 'Tower', active: false);
+      final lab = f.network.add('http://lab.test:7734')..reachable = false;
+      await f.storage.seedServer(lab, displayName: 'Lab', active: false);
       var app = await f.launch();
       await app.tapKey('overview-quota-choose');
       await app.tapKey('overview-quota-provider-codex');
@@ -1055,6 +1113,14 @@ void main() {
       await app.tapKey('overview-quota-provider-minimax');
       await app.tapKey('overview-quota-provider-zai');
       await app.tapKey('overview-quota-done');
+      final quota = find.byKey(const Key('workspace-overview-quota'));
+      Finder inQuota(String text) =>
+          find.descendant(of: quota, matching: find.text(text));
+      // Nobody has chosen providers on Tower, so it follows this server.
+      await app.waitFor(inQuota('12%'));
+      expect(inQuota('Studio, Tower'), findsNWidgets(2));
+      await app.tapKey('usage-scope-current');
+      await app.waitFor(find.byKey(const Key('settings-quota-row-codex-7d')));
       await app.waitFor(find.byKey(const Key('settings-quota-row-codex-5h')));
       expect(
         find.byKey(const Key('settings-quota-row-codex-7d')),
@@ -1084,7 +1150,7 @@ void main() {
         }
       }
 
-      for (final width in [320.0, 390.0, 1440.0]) {
+      for (final width in [320.0, 390.0, 768.0, 1440.0]) {
         app.tester.view.physicalSize = Size(width, 844);
         await app.settle();
         final codex = find.byKey(const Key('settings-quota-provider-codex'));
@@ -1131,6 +1197,7 @@ void main() {
       await f.storage.preferences.setThemeMode('dark');
       app = await f.restart();
       expect(app.theme.brightness, Brightness.dark);
+      await app.tapKey('usage-scope-current');
       expectPackedColumns(2);
       await app.reveal(find.byKey(const Key('workspace-overview-quota')));
       await app.captureReview('quota-packed-dark-desktop');
@@ -1139,16 +1206,62 @@ void main() {
         findsOneWidget,
       );
       await app.switchServer(tower.baseUri.toString());
-      expect(
-        find.byKey(const Key('settings-quota-row-codex-5h')),
-        findsNothing,
-      );
+      await app.tapKey('usage-scope-all');
+      await app.waitFor(inQuota(en.overviewQuotaReporting(2, 3)));
+      expect(inQuota('Lab'), findsNothing);
+      expect(inQuota('78%'), findsNothing);
+      expect(inQuota('Studio'), findsNWidgets(5));
+
+      await app.tapKey('usage-scope-current');
+      expect(providers.first, findsNothing);
+      await app.tapKey('usage-scope-all');
+      await app.tapKey('overview-quota-choose');
+      expect(find.text(en.overviewQuotaChooseFor('Tower')), findsOneWidget);
+      await app.tapKey('overview-quota-provider-codex');
+      await app.tapKey('overview-quota-provider-claude');
+      await app.tapKey('overview-quota-done');
+      // Each pair shares an account ID or matching resets.
+      await app.waitFor(inQuota('78%'));
+      expect(providers.first, findsOneWidget);
+      expect(providers[1], findsOneWidget);
+      expect(inQuota('Studio, Tower'), findsNWidgets(2));
+      expect(inQuota('81%'), findsNothing);
+      expect(inQuota('12%'), findsNothing);
+
+      // A shared weekly window now disagrees, despite the matching session.
+      weeklyWindow['resets_at'] = weekly
+          .add(const Duration(seconds: 61))
+          .millisecondsSinceEpoch;
+      await app.tapKey('overview-quota-refresh');
+      await app.waitFor(inQuota('Tower'));
+      expect(providers[1], findsNWidgets(2));
+      expect(inQuota('Studio, Tower'), findsOneWidget);
+      // A provider name alone never joins two default accounts.
+      await app.tapKey('overview-quota-choose');
+      await app.tapKey('overview-quota-provider-grok');
+      await app.tapKey('overview-quota-done');
+      await app.waitFor(inQuota('12%'));
+      expect(providers[2], findsNWidgets(2));
+      await app.reveal(quota);
+      await app.captureReview('quota-all-servers');
+
       await app.switchServer(studio.baseUri.toString());
-      expect(
-        find.byKey(const Key('settings-quota-row-codex-5h')),
-        findsOneWidget,
-      );
+      await app.tapKey('usage-scope-current');
+      await app.waitFor(inQuota('81%'));
+      expect(inQuota('78%'), findsNothing);
+      final slow = tower.hold('GET', '/api/tokdash/quota');
+      try {
+        await app.tapKey('usage-scope-all');
+        await app.waitFor(inQuota('Studio'));
+        expect(slow.arrivals, 1);
+        expect(inQuota('81%'), findsOneWidget);
+      } finally {
+        slow.release();
+      }
+      await app.waitFor(inQuota('Studio, Tower'));
+      expect(inQuota('78%'), findsOneWidget);
       expect(desk.quotaPreferenceWrites, isEmpty);
+      expect(towerDesk.quotaPreferenceWrites, isEmpty);
     });
     featureTest(
       'the quota panel states what remains in every window it can read',

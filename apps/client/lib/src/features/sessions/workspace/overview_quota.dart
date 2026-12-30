@@ -5,11 +5,13 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/overview_quota_preferences.dart';
 import 'package:cosyncing_client/src/features/settings/data/managed_runtime_api.dart';
 import 'package:cosyncing_client/src/features/settings/view/quota_status_panel.dart';
+import 'package:cosyncing_client/src/features/usage/model/multi_server_quota.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -17,7 +19,11 @@ import 'package:go_router/go_router.dart';
 /// Overview's focused quotas; shares normalized presentation and broker reads.
 class OverviewQuota extends ConsumerStatefulWidget {
   /// Creates the source-scoped quota section.
-  const OverviewQuota({super.key});
+  const OverviewQuota({required this.all, super.key});
+
+  /// Include the chosen providers of every saved server.
+  final bool all;
+
   @override
   ConsumerState<OverviewQuota> createState() => _OverviewQuotaState();
 }
@@ -42,10 +48,87 @@ class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
     final selected = preferences.isLoading || preferences.hasError
         ? const <String>[]
         : preferences.valueOrNull ?? const <String>[];
-    final reading = ref.watch(managedRuntimeQuotaProvider);
-    final quota = reading.isReloading || reading.hasError
-        ? null
-        : reading.valueOrNull;
+    final active = ref.watch(activeBrokerProfileProvider);
+    final source = RosterSource.of(active);
+    final TokdashQuotaResponse? quota;
+    final VoidCallback? refresh;
+    final List<Widget> content;
+    if (widget.all) {
+      final profiles = ref.watch(savedServersProvider);
+      final batch = ref.watch(serverQuotaProvider);
+      final snapshot = batch.isReloading || batch.hasError
+          ? null
+          : batch.valueOrNull;
+      quota = snapshot?.reads[source]?.value;
+      refresh = () => ref.invalidate(serverQuotaProvider);
+      final reports = <ServerQuota>[];
+      final notices = <Widget>[];
+      final caption = Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: t.textSecondary,
+      );
+      for (final profile in profiles) {
+        final owner = RosterSource.ofProfile(profile);
+        final read = snapshot?.reads[owner];
+        if (read == null || !read.reached) continue;
+        final choices = owner == source
+            ? selected
+            // A server without choices of its own follows the one in use.
+            : ref.watch(serverQuotaChoicesProvider(owner)).valueOrNull ??
+                  selected;
+        final response = read.value;
+        final data = response?.data;
+        if ((response?.ok ?? true) && data != null && data.enabled) {
+          reports.add((
+            name: profile.displayName,
+            data: data,
+            selected: choices,
+          ));
+        } else if (choices.isNotEmpty) {
+          notices.addAll([
+            const SizedBox(height: 8),
+            Text(profile.displayName, style: caption),
+            QuotaStatusPanel(quota: response, embedded: true),
+          ]);
+        }
+      }
+      final cards = mergeServerQuotas(reports);
+      content = [
+        Text(
+          [
+            l10n.overviewQuotaReporting(reports.length, profiles.length),
+            if (batch.isLoading || (snapshot?.pending ?? false))
+              l10n.workspaceLoading,
+          ].join(' · '),
+          key: const Key('server-quota-coverage'),
+          style: caption,
+        ),
+        if (cards.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          QuotaStatusPanel(cards: cards, embedded: true),
+        ],
+        ...notices,
+        if (batch.hasError) const QuotaStatusPanel(embedded: true),
+      ];
+    } else {
+      final reading = ref.watch(managedRuntimeQuotaProvider);
+      quota = reading.isReloading || reading.hasError
+          ? null
+          : reading.valueOrNull;
+      refresh = reading.isLoading
+          ? null
+          : () => ref.invalidate(managedRuntimeQuotaProvider);
+      content = [
+        if (selected.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          QuotaStatusPanel(
+            quota: quota,
+            loading: reading.isLoading,
+            selectedProviders: selected,
+            embedded: true,
+          ),
+        ],
+      ];
+    }
     final available = <String>{
       ...selected,
       for (final entry
@@ -53,7 +136,6 @@ class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
               .entries)
         if (quotaProviderHasPresentation(entry.value)) entry.key,
     }.toList();
-    final source = RosterSource.of(ref.watch(activeBrokerProfileProvider));
     return Column(
       key: const Key('workspace-overview-quota'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -128,6 +210,15 @@ class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
+                                    if (widget.all && active != null)
+                                      Padding(
+                                        padding: const EdgeInsets.all(12),
+                                        child: Text(
+                                          l10n.overviewQuotaChooseFor(
+                                            active.displayName,
+                                          ),
+                                        ),
+                                      ),
                                     if (available.isEmpty)
                                       Padding(
                                         padding: const EdgeInsets.all(16),
@@ -217,9 +308,7 @@ class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
                 IconButton(
                   key: const Key('overview-quota-refresh'),
                   tooltip: l10n.refresh,
-                  onPressed: reading.isLoading
-                      ? null
-                      : () => ref.invalidate(managedRuntimeQuotaProvider),
+                  onPressed: refresh,
                   icon: const StrokeIcon(StrokeGlyph.refresh, size: 16),
                 ),
                 TextButton(
@@ -239,15 +328,7 @@ class _OverviewQuotaState extends ConsumerState<OverviewQuota> {
         ),
         if (preferences.hasError)
           InlineNotice(text: l10n.overviewQuotaSaveFailed),
-        if (selected.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          QuotaStatusPanel(
-            quota: quota,
-            loading: reading.isLoading,
-            selectedProviders: selected,
-            embedded: true,
-          ),
-        ],
+        ...content,
       ],
     );
   }

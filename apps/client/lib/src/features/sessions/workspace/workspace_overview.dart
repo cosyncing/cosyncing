@@ -489,7 +489,7 @@ class _WorkspaceOverviewState extends ConsumerState<WorkspaceOverview> {
                 const _TodayUsage(),
                 const SizedBox(height: 32),
               ],
-              const OverviewQuota(),
+              OverviewQuota(all: multiple && _allServers),
               const SizedBox(height: 36),
               Row(
                 children: [

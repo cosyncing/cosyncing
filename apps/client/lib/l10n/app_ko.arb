@@ -1948,6 +1948,8 @@
     }
   },
   "workspaceCloseSelectedTabs": "선택한 탭 {count}개 닫기",
+  "overviewQuotaReporting": "서버 {total}대 중 {count}대에서 사용 한도 수신",
+  "overviewQuotaChooseFor": "{server}의 공급자 선택",
   "overviewQuotaChoose": "공급자 선택",
   "overviewQuotaAllCompact": "전체",
   "overviewQuotaAll": "모든 할당량",

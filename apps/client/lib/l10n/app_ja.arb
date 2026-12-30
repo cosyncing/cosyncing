@@ -1948,6 +1948,8 @@
     }
   },
   "workspaceCloseSelectedTabs": "選択した {count} 個のタブを閉じる",
+  "overviewQuotaReporting": "{total} 台中 {count} 台のサーバーから利用上限を取得",
+  "overviewQuotaChooseFor": "{server} のプロバイダーを選択",
   "overviewQuotaChoose": "プロバイダーを選択",
   "overviewQuotaAllCompact": "すべて",
   "overviewQuotaAll": "すべての割り当て",

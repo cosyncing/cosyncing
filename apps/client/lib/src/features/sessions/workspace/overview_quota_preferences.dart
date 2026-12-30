@@ -11,6 +11,38 @@ final overviewQuotaPreferencesProvider =
       OverviewQuotaPreferences.new,
     );
 
+String _choicesKey(RosterSource source) =>
+    'workspace.quotaProviders.v1:${source.storageKey}';
+
+/// Read-only choices for a saved server without switching the active editor.
+/// Null when nobody has chosen providers there yet.
+final AutoDisposeStreamProviderFamily<List<String>?, RosterSource>
+serverQuotaChoicesProvider = StreamProvider.autoDispose
+    .family<List<String>?, RosterSource>((ref, source) {
+      final database = ref.watch(appDatabaseProvider);
+      final query = database.select(database.appSettingRows)
+        ..where((table) => table.key.equals(_choicesKey(source)));
+      return query.watchSingleOrNull().map(
+        (row) => row == null ? null : _decodeChoices(row),
+      );
+    });
+
+List<String> _decodeChoices(AppSettingRow? row) {
+  if (row == null) return const [];
+  try {
+    final value = jsonDecode(row.value);
+    return value is List
+        ? value
+              .whereType<String>()
+              .where((id) => id.isNotEmpty)
+              .toSet()
+              .toList()
+        : const [];
+  } on FormatException {
+    return const [];
+  }
+}
+
 /// Stores provider choices in the existing local settings table.
 class OverviewQuotaPreferences extends AsyncNotifier<List<String>> {
   String? _key;
@@ -21,28 +53,14 @@ class OverviewQuotaPreferences extends AsyncNotifier<List<String>> {
   Future<List<String>> build() async {
     _generation++;
     final source = RosterSource.of(ref.watch(activeBrokerProfileProvider));
-    _key = source == null
-        ? null
-        : 'workspace.quotaProviders.v1:${source.storageKey}';
+    _key = source == null ? null : _choicesKey(source);
     if (_key == null) return const [];
     final database = ref.watch(appDatabaseProvider);
     final key = _key!;
     final row = await (database.select(
       database.appSettingRows,
     )..where((table) => table.key.equals(key))).getSingleOrNull();
-    if (row == null) return const [];
-    try {
-      final value = jsonDecode(row.value);
-      return value is List
-          ? value
-                .whereType<String>()
-                .where((id) => id.isNotEmpty)
-                .toSet()
-                .toList()
-          : const [];
-    } on FormatException {
-      return const [];
-    }
+    return _decodeChoices(row);
   }
 
   /// Writes a selection once, serializing concurrent saves and fencing sources.

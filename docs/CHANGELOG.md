@@ -109,6 +109,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Notifications in the previews can be chosen for each type of event and muted
   for each server. Servers can be renamed, and you can sign in to one again
   without losing its drafts and layouts.
+- In Overview, **All servers** now shows usage limits across saved servers.
+  Shared accounts appear once with the latest reading and the server names.
 
 ### Changed
 
