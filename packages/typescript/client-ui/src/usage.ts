@@ -24,6 +24,13 @@ export function windowOf(period: Period, back = 0, now = new Date()) {
   return { from: '2000-01-01', to: iso(today) };
 }
 
+// Older brokers only supplied the zone name. Prefer both midnights, even on a DST change.
+export function sameDay({ day, timezone }: Report, now: Date) {
+  if (day) return day.start === new Date(now).setHours(0, 0, 0, 0) && day.end === new Date(now).setHours(24, 0, 0, 0);
+  const zone = (name: string) => /^(Etc\/)?(GMT|UTC)$/.test(name) ? 'UTC' : name;
+  return !!timezone && zone(timezone) === zone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+
 export const hourLabel = (hour: number) => String(hour).padStart(2, '0') + ':00';
 export const hours = Array.from({ length: 24 }, (_, i) => i);
 export const hourRange = (hour: number) => tr('usageHourRange', { from: hourLabel(hour), to: hourLabel(hour + 1) });

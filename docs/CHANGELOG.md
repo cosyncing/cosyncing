@@ -135,6 +135,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- With All servers, one server in another time zone no longer hides the hourly
+  chart of the others. Its total is listed below the chart.
 - In the desktop and browser previews, your own messages show their Markdown and
   formulas, as in the mobile app.
 - In the desktop and browser previews, copying part of a reply or a Markdown

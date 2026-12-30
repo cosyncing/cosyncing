@@ -1744,8 +1744,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
 
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1480, 960));
       const remote = startFakeTokdash();
-      // Other hours, but the same days.
-      remote.answer('insights', { json: { ...insights, hourly: { buckets: buckets.map(b => ({ ...b, tokens: b.tokens * 2 })) } } });
+      // Another time zone and different hours, but the same daily readings for the weekly report.
+      const timezone = insights.timezone === 'Asia/Tokyo' ? 'America/New_York' : 'Asia/Tokyo';
+      remote.answer('insights', { json: { ...insights, timezone, hourly: { buckets: buckets.map(b => ({ ...b, tokens: b.tokens * 2 })) } } });
       remote.answer('quota', { json: quotaState({ codex: quotaProvider('codex', [
         quotaBucket('5h', 8, { account: 'default', resets_at: 1_900_000_030, captured_at: 1_799_999_900 }),
       ], { status: 'failed', updated_at: 1_800_000_100 }) }) });
@@ -1764,7 +1765,12 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         expect(await codex.count()).toBe(1);
         expect(await codex.locator('.quota b').innerText()).toBe('60%');
         await overview.getByText('2 of 2 reporting').waitFor();
-        expect(await hours.first().locator(':scope > i').count()).toBe(2);
+        expect(await overview.locator('.legend .elsewhere').innerText()).toMatch(/19\.9B\s*Another time zone, not in the chart/);
+        expect(await dailyTokens.textContent()).toBe('39.8B');
+        expect(await hours.count()).toBe(24);
+        expect(await hours.first().locator(':scope > i').count()).toBe(1);
+        expect(await hours.first().locator('.hour-tip span').allTextContents()).toEqual(['Studio1.0M']);
+        expect(await overview.locator('.hour-table thead th').allTextContents()).toEqual(['Time', 'Studio']);
         await capture('overview-all');
         await queue.locator('.queue-row').filter({ hasText: pi.title }).filter({ hasText: 'Studio' }).click();
         await title(broker.url).waitFor();

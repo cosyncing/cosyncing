@@ -64,6 +64,7 @@ const extra: Record<string, [string, string, string, string]> = {
   "1 agent without a recent reading": ["1 个智能体没有近期数据", "最新データがないエージェント 1 件", "최근 데이터가 없는 에이전트 1개", "1 agente sin datos recientes"],
   "{count} agents without a recent reading": ["{count} 个智能体没有近期数据", "最新データがないエージェント {count} 件", "최근 데이터가 없는 에이전트 {count}개", "{count} agentes sin datos recientes"],
   "Hourly data is unavailable.": ["暂无每小时数据。", "時間別データがありません。", "시간별 데이터가 없습니다.", "No hay datos por hora."],
+  "Another time zone, not in the chart": ["时区不同，未计入图表", "タイムゾーンが異なるためグラフには含まれません", "시간대가 달라 차트에 포함되지 않음", "Otra zona horaria, no está en el gráfico"],
   "Different day boundaries prevent an hourly comparison.": ["每日起止时间不同，无法按小时比较。", "1 日の区切りが異なるため、時間別に比較できません。", "하루의 시작과 끝이 달라 시간별로 비교할 수 없습니다.", "Los días empiezan a distintas horas y no se pueden comparar por hora."],
   "Show automated runs and subagents without a parent session. Linked subagents always appear under their parent.": [
     "显示自动运行和没有父会话的子智能体。已关联的子智能体始终显示在父会话下方。",

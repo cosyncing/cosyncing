@@ -12,7 +12,7 @@ import { saveLater } from './saved';
 import { when } from './tools';
 import { AgentMark } from './session-list';
 import { Choice, Group, Toggle } from './fields';
-import { distinct, distribution, hourRange, hours, money, windowOf } from './usage';
+import { distinct, distribution, hourRange, hours, money, sameDay, windowOf } from './usage';
 
 export type Reading = {
   day: string; usage?: Report | null; quota?: Quota | null;
@@ -199,13 +199,6 @@ export function AgentSettings({ client, owner }: { client: Client; owner: boolea
   </>;
 }
 
-function sameDay(report: Report, now: Date) {
-  const { day, timezone } = report;
-  if (day) return day.start === new Date(now).setHours(0, 0, 0, 0) && day.end === new Date(now).setHours(24, 0, 0, 0);
-  const zone = (name?: string | null) => /^(Etc\/)?(GMT|UTC)$/.test(name ?? '') ? 'UTC' : name;
-  return !!timezone && zone(timezone) === zone(Intl.DateTimeFormat().resolvedOptions().timeZone);
-}
-
 export function Today({ sources, usage }: {
   sources: { name: string; color: number; usage?: Report | null }[]; usage(): void;
 }) {
@@ -215,15 +208,19 @@ export function Today({ sources, usage }: {
   const readings = sources.flatMap(({ name, color, usage: report }) => {
     const range = report?.range;
     if (!report?.totals || range && (!range.recognized || range.from !== day || range.to !== day)) return [];
-    return [{ name, color, report }];
+    return [{ name, color, report, aligned: sources.length === 1 || sameDay(report, now) }];
   });
   const reports = distinct(readings, true);
   const sum = (field: keyof Totals) => reports.reduce((n, r) => n + r.report.totals[field], 0);
   const times = reports.map(r => r.report.activeTime?.activeMsSum ?? r.report.activeTime?.activeMs);
   const labels = { tokens: t('Tokens'), cost: t('Estimated cost'), requests: t('Messages'), time: t('Agent time') };
   const format = (n: number) => metric === 'cost' ? money(n) : metric === 'tokens' ? compactCount(n) : n.toLocaleString(document.documentElement.lang);
-  const aligned = sources.length === 1 || reports.every(r => sameDay(r.report, now));
-  const series = reports.map(({ name, color, report }) => {
+  // Filter before grouping shared readings so a remote name or bucket cannot enter a local series.
+  const local = readings.filter(r => r.aligned);
+  const hourly = local.length === readings.length ? reports : distinct(local, true);
+  // Counted in the totals, so the legend says where the rest of them is.
+  const elsewhere = reports.filter(({ aligned, report: { totals } }) => !aligned && (totals.tokens || totals.requests || totals.cost));
+  const series = hourly.map(({ name, color, report }) => {
     const { data } = distribution(report, metric, true);
     return { name, color, total: report.totals[metric], data };
   });
@@ -241,7 +238,7 @@ export function Today({ sources, usage }: {
     return { h, label, future, known, parts, total };
   });
   const max = Math.max(...columns.map(c => c.total));
-  const available = aligned && series.every(s => s.data.some(n => n != null));
+  const available = series.length > 0 && series.every(s => s.data.some(n => n != null));
   const loading = sources.some(s => s.usage === undefined);
   return <section className="activity">
     <header><h3>{tr('workspaceToday')}</h3>
@@ -273,11 +270,13 @@ export function Today({ sources, usage }: {
             {series.map(s => <td key={s.color}>{future ? '—' : s.data[h] == null ? t('Unknown') :
               metric === 'cost' ? money(s.data[h]) : s.data[h].toLocaleString(document.documentElement.lang)}</td>)}</tr>)}</tbody>
         </table>
-      </> : <p className="hint">{aligned ? t('Hourly data is unavailable.') : t('Different day boundaries prevent an hourly comparison.')}</p>}
+      </> : <p className="hint">{series.length ? t('Hourly data is unavailable.') : t('Different day boundaries prevent an hourly comparison.')}</p>}
       {sources.length > 1 && <div className="legend">{stacks.map(r => r.color < 4 ?
         <span key={r.color}><i className={'series-' + r.color}/>{r.name}<b>{format(r.total)}</b></span> :
         <details key={r.color}><summary><i className="series-4"/>{r.name}<b>{format(r.total)}</b><ChevronRight/></summary>
-          {other.map(s => <span key={s.color}>{s.name}<b>{format(s.total)}</b></span>)}</details>)}</div>}
+          {other.map(s => <span key={s.color}>{s.name}<b>{format(s.total)}</b></span>)}</details>)}
+        {series.length > 0 && elsewhere.map(({ name, report }) => <span key={name} className="elsewhere"><i/>{name}<b>{format(report.totals[metric])}</b>
+          <small>{t('Another time zone, not in the chart')}</small></span>)}</div>}
       {reports.some(r => r.report.sourceErrors?.length) && <p role="alert">{t('Some sources could not be included.')}</p>}
     </>}
   </section>;
