@@ -84,7 +84,7 @@ async function offer() {
 }
 function previousServers() {
   const support = join(homedir(), 'Library/Application Support/com.cosyncing.client');
-  for (const folder of [support, join(homedir(), 'Library/Containers/com.cosyncing.client/Data/Documents'), join(homedir(), 'Documents')]) {
+  for (const folder of [support, join(homedir(), 'Library/Containers/com.cosyncing.client/Data/Documents'), join(homedir(), 'Documents'), homedir()]) {
     const file = join(folder, 'cosyncing_client.sqlite');
     if (!existsSync(file)) continue;
     const db = new Database(file, { readonly: true });
@@ -115,6 +115,13 @@ try {
   const manifest = release(to) + 'release-manifest.json';
   const electron = Number(to.split('.')[1]) >= 17;
 
+  if (mac) {
+    // Which openssl does the installer meet, and what does it say about the published signature?
+    const asset = (name: string) => `curl -fsSLO ${release(from)}${name}`;
+    writeFileSync('/tmp/key.pem', (await (await fetch(release(from) + 'install.sh')).text()).match(/-----BEGIN PUBLIC KEY-----[\s\S]+?-----END PUBLIC KEY-----\n?/)![0]);
+    await run('openssl', ['/bin/sh', '-c', `cd /tmp; ${asset('release-manifest.json')}; ${asset('release-manifest.json.sig')}; ls -l release-manifest.json*; which -a openssl
+      for o in $(which -a openssl) /usr/bin/openssl; do echo "== $o"; $o version; $o pkey -pubin -in key.pem -noout; echo "key $?"; $o pkeyutl -verify -pubin -inkey key.pem -rawin -in release-manifest.json -sigfile release-manifest.json.sig; echo "verify $?"; done 2>&1`]);
+  }
   let made = await install(from);
   note('install ' + from, made.code === 0 && receipt().version === from, { exit: made.code, app: receipt().version });
   const setup = await cosy('setup', 'setup', '--yes', '--accept-managed-runtime-ownership');
@@ -127,11 +134,11 @@ try {
   note('previous app has a server', previousServers() > 0, previousServers());
   await picture('1-previous-app');
 
-  const refused = await cosy('update-while-open', 'update', '--manifest', manifest);
+  const refused = await cosy('update-while-open', 'update', '--yes', '--manifest', manifest);
   note('update leaves an open app alone', receipt().version === from && /running/i.test(refused.out + refused.err), { exit: refused.code, app: receipt().version, server: (await health().catch(() => ({ version: 'down' }))).version });
   await stop();
 
-  const updated = await cosy('update', 'update', '--manifest', manifest);
+  const updated = await cosy('update', 'update', '--yes', '--manifest', manifest);
   await until('server', health, 90);
   note('update to ' + to, updated.code === 0 && receipt().version === to && (await health()).version === to, { exit: updated.code, app: receipt().version, server: (await health()).version });
   if (!electron) { open(); await Bun.sleep(8000); note('app runs after the update', await running() !== '0', await running()); await picture('2-updated-app'); await stop(); }
@@ -149,7 +156,7 @@ try {
     const about = await view.run(`(async()=>[window.workspace.release.version, await window.workspace.release.check().catch(String)])()`);
     note('new app knows its version', (about as unknown[])?.[0] === to, about);
     view.close();
-    const again = await cosy('update-again', 'update', '--manifest', manifest);
+    const again = await cosy('update-again', 'update', '--yes', '--manifest', manifest);
     note('nothing to update with the new app open', receipt().version === to, { exit: again.code, running: await running() });
     await stop();
     open('--remote-debugging-port=9333');
