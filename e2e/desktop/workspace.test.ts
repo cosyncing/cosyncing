@@ -1230,14 +1230,23 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(tops).toHaveLength(4);
       expect(tops).toEqual([...tops].sort((a, b) => a - b));
       await capture('overview');
-      // The wheel reaches the end of the page, also where its corner is round.
+      // The wheel reaches the end of a page that does not fit, also where its corner is round.
+      const resize = (height?: number) => app.evaluate(({ BrowserWindow }, height) => {
+        const window = BrowserWindow.getAllWindows()[0]!, [width, before] = window.getContentSize();
+        window.setContentSize(width!, height ?? before!);
+        return before!;
+      }, height);
+      const tall = await resize(560);
       const scrolled = () => overview.evaluate(node => {
         const { scrollTop, clientHeight, scrollHeight } = node.parentElement!;
         return scrollTop > 0 && scrollTop + clientHeight > scrollHeight - 2;
       });
-      await page.mouse.wheel(0, 5000);
-      await eventually(scrolled, { what: 'the end of Overview' });
+      await eventually(async () => {
+        await page.mouse.wheel(0, 5000);
+        return scrolled();
+      }, { what: 'the end of Overview' });
       await page.mouse.wheel(0, -5000);
+      await resize(tall);
       const queue = page.locator('.queue');
       await page.locator('.queues').getByText('Running').click();
       await queue.locator('.queue-row').filter({ hasText: running.title }).waitFor();
