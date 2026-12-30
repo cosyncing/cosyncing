@@ -335,6 +335,10 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
         } finally { primary.resume(); }
       }
       await wheelToStart(/^Review item 0 /);
+      // The way back to the latest message floats. A row of its own would move
+      // the page whenever the reader leaves the end.
+      await first.locator('.tail').waitFor();
+      expect(await transcript.evaluate(view => view.clientHeight === view.parentElement!.clientHeight)).toBe(true);
       await first.keyboard.press('Control+End');
       await transcript.getByText('Inspect the queue').waitFor();
       // The messages under the thumb change before the button is released.
@@ -1412,10 +1416,6 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await docs.locator('summary').click();
       await docs.getByRole('cell', { name: 'File change' }).waitFor();
       await docs.getByRole('table').evaluate(table => table.scrollIntoView({ block: 'center' }));
-      // The way back to the latest message floats. A row of its own would move
-      // the page whenever the reader leaves the end.
-      await page.locator('.tail').waitFor();
-      expect(await transcript.evaluate(view => view.clientHeight === view.parentElement!.clientHeight)).toBe(true);
       await capture('tool-table');
       await steps.click();
       await failed.locator('summary').click();
