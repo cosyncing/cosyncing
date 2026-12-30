@@ -1,3 +1,4 @@
+import { app } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { Agent, ProxyAgent, type Dispatcher } from 'undici';
 import { openSocket } from './stream-health';
@@ -16,7 +17,7 @@ type Policy = { binding: Omit<Binding, 'authGeneration'> & { authGeneration?: nu
 export type Access = Profile & { boundKey?: string; policy?: Policy };
 const contract = { revision: BROKER_CONTRACT_REVISION, minimumBrokerRevision: CLIENT_MINIMUM_BROKER_CONTRACT_REVISION,
   surfaceHash: BROKER_CONTRACT_SURFACE_HASH };
-const params = { clientVersion: 'desktop-preview', contractRevision: String(contract.revision),
+const params = { clientVersion: 'desktop-' + app.getVersion(), contractRevision: String(contract.revision),
   minimumBrokerRevision: String(contract.minimumBrokerRevision), contractSurfaceHash: contract.surfaceHash };
 class Rejected extends Error {}
 export const local = (url: string) => ['127.0.0.1', '[::1]', 'localhost'].includes(new URL(url).hostname);

@@ -186,7 +186,7 @@ final AutoDisposeStreamProvider<ServerQuotaSnapshot> serverQuotaProvider =
       return readServers(
         ref,
         profiles,
-        (client) => client.getTokdashQuota(),
+        (client, _) => client.getTokdashQuota(),
       ).map((results) {
         held.addAll(results);
         return (

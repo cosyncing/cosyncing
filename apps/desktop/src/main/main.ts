@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { connect, originOf, type Client, type Profile, type Ref, type Stream, type Attach,
   type Operation, type Arguments, type Outgoing } from '@cosyncing/broker-client';
 import { pageOf, sessionKey, sessionRef, type Account, type Alert, type Tab, type Drop, type WindowEvent } from '@cosyncing/client-core';
+import { home, introduce } from './identity';
 import { content } from './content';
 import { redeem } from './pairing';
 import * as installer from './install';
@@ -17,11 +18,10 @@ import { Routes, local, proxies, type Access, type Binding, type Proxy } from '.
 import { recheckStreams } from './stream-health';
 import { discover, summary, type Previous, type Transfer } from './import';
 import { credentials } from './flutter-storage';
+import { checkRelease, downloadPage } from './release';
 import { dictate, speechAvailable, stopCapture } from './speech';
 import type { InstallProgress, PreviousChoices, ContentEdit, ProxyEdit, RouteEdit } from '@cosyncing/client-core';
 
-const home = join(app.getPath('appData'), 'cosyncing-desktop-preview');
-app.setPath('userData', home);
 const resources = join(app.getAppPath(), 'dist');
 const index = join(resources, 'index.html');
 // Compare files, not addresses: Node and Chromium write "~" and "[" differently.
@@ -155,6 +155,24 @@ function dependents(id: string) {
 function proxyList() {
   return [...proxies.values()].map(({ id, name, origin, sealed, locked }) =>
     ({ id, name, origin, authenticated: !!sealed || !!locked, addresses: dependents(id) }));
+}
+ipcMain.handle('release', event => { verify(event); return checkRelease(); });
+ipcMain.handle('release-download', event => {
+  verify(event);
+  const page = downloadPage();
+  if (page) return shell.openExternal(page);
+});
+// Every window marks it, and the first to ask says it, once for each version.
+ipcMain.handle('release-new', event => {
+  verify(event);
+  if (!waiting) return;
+  const say = waiting !== told;
+  if (say) { told = waiting; void saveOptions().catch(() => {}); }
+  return { version: waiting, say };
+});
+async function lookForRelease() {
+  waiting = (await checkRelease().catch(() => undefined))?.latest ?? waiting;
+  if (waiting) for (const window of windows) window.webContents.send('release-new');
 }
 ipcMain.handle('proxies', (event, edit: ProxyEdit) => {
   verify(event);
@@ -343,7 +361,10 @@ function reveal() {
   if (!window) return void createWindow();
   focusWindow(window);
 }
-const saveOptions = (change = {}) => writeFile(optionsFile, JSON.stringify({ staying, zoom, glass, theme: nativeTheme.themeSource, ...change }), { mode: 0o600 });
+// The last version this app told its user about.
+let told: string | undefined;
+let waiting: string | undefined;
+const saveOptions = (change = {}) => writeFile(optionsFile, JSON.stringify({ staying, zoom, glass, told, theme: nativeTheme.themeSource, ...change }), { mode: 0o600 });
 // A white tile on a light taskbar, a black one on a dark taskbar.
 const themeIcon = () => nativeImage.createFromPath(join(resources,
   nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark.ico' : 'light.ico'));
@@ -997,7 +1018,7 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
     ...(process.platform === 'win32' ? { icon: themeIcon(), titleBarStyle: 'hidden', titleBarOverlay: overlay(), ...(glass ? { backgroundMaterial: 'acrylic' } : {}) } :
       process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', ...(glass ? { vibrancy: 'sidebar' } : {}) } : {}),
     minWidth: 480, minHeight: 420, backgroundColor: backdrop(), autoHideMenuBar: true,
-    webPreferences: { additionalArguments: ['--workspace-id=' + placement, ...(canSeeThrough ? ['--glass'] : [])], preload: join(resources, 'preload.cjs'), sandbox: true,
+    webPreferences: { additionalArguments: ['--workspace-id=' + placement, '--app-version=' + app.getVersion(), ...(canSeeThrough ? ['--glass'] : [])], preload: join(resources, 'preload.cjs'), sandbox: true,
       contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false, zoomFactor: zoom },
   });
   windows.add(window);
@@ -1277,6 +1298,7 @@ else {
       const options = JSON.parse(await readFile(optionsFile, 'utf8'));
       staying = canStay && options.staying !== false;
       if (zooms.includes(options.zoom)) zoom = options.zoom;
+      told = options.told;
       glass = canSeeThrough && options.glass !== false;
       if (['light', 'dark'].includes(options.theme)) nativeTheme.themeSource = options.theme;
     } catch { /* Not chosen yet. */ }
@@ -1286,6 +1308,12 @@ else {
     });
     if (positions.size) for (const key of positions.keys()) createWindow(key);
     else createWindow();
+    if (app.isPackaged) {
+      void introduce(join(resources, 'app.ico')).catch(() => { console.warn('Could not register for notifications.'); });
+      // Not in the way of the first list of sessions.
+      setTimeout(lookForRelease, 20000);
+      setInterval(lookForRelease, 6 * 3600000).unref();
+    }
     const checkInstaller = () => change(() => receive(preparePairing, savePairing));
     watchInstaller(checkInstaller);
     void checkInstaller().then(() => {

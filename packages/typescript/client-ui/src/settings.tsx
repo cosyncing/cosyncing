@@ -249,9 +249,9 @@ export function Preferences(p: SettingsProps) {
           <Go icon={<Monitor/>} title={t('Files on a server')} hint={t('Each server shows and cleans up its own files.')} open={() => select('Servers')}/></Group>
       </>}
       {category === 'About' && <>
-        <Group><div className="setting"><Copy title={host.desktop ? t('cosyncing desktop preview') : 'cosyncing'}
-          hint={host.desktop ? t('This preview app does not update itself yet. Servers are updated here.') : undefined}/></div>
-          <Go icon={<SquareArrowUp/>} title={t('Update servers')} hint={t('Check and update your saved servers')} open={() => p.navigate('Updates')}/></Group>
+        <Group><div className="setting"><Copy title={['cosyncing', host.release?.version].filter(Boolean).join(' ')}/></div>
+          <Go icon={<SquareArrowUp/>} title={host.release ? tr('updatesTitle') : t('Update servers')}
+            hint={host.release ? tr('updatesSubtitle') : t('Check and update your saved servers')} open={() => p.navigate('Updates')}/></Group>
         <Group><Toggle title={tr('settingsShowDebugViewsTitle')} hint={tr('settingsShowDebugViewsSubtitle')}
           checked={p.display.debug} change={debug => p.change({ debug })}/></Group>
       </>}
