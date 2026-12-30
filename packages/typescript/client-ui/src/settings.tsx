@@ -31,7 +31,7 @@ const places: [Category, string, ServerTab?][] = [
   ['General', msg('languageLabel')], ['General', msg('desktopKeepRunningTitle')], ['General', 'Saved layouts'],
   ['General', msg('settingsScheduledSendsTitle')], ['General', msg('settingsTransfersTitle')], ['General', 'Continue from the previous app'],
   ['Appearance', msg('themeModeLabel')], ['Appearance', msg('textSizeLabel')], ['Appearance', msg('densityLabel')],
-  ['Appearance', 'Zoom'], ['Appearance', 'Session state'], ['Appearance', msg('settingsEnhancementMessageSpacing')], ['Appearance', 'Conversation width'],
+  ['Appearance', 'Zoom'], ['Appearance', 'Session state'], ['Appearance', 'Liquid glass'], ['Appearance', msg('settingsEnhancementMessageSpacing')], ['Appearance', 'Conversation width'],
   ['Conversation', msg('toolsHideDefault')], ['Conversation', msg('toolsAssistantMessages')],
   ['Conversation', msg('settingsShowBackgroundSessionsTitle')], ['Conversation', msg('settingsShowVscodeSessionsTitle')],
   ['Conversation', 'Include hidden sessions'], ['Conversation', msg('settingsReadAloudTitle')], ['Conversation', 'Dictate'],
@@ -91,6 +91,8 @@ function Appearance({ display, change, host }: SettingsProps) {
       {host.windows && <Zoom windows={host.windows}/>}
       <Choice title={tr('densityLabel')} value={display.density} change={density => change({ density })}
         options={densities.map(([id, label]) => [id, tr(label)] as const)}/>
+      <Choice title={t(host.windows?.glass ? 'Sidebar and menus' : 'Menus')} value={display.glass} change={glass => change({ glass })}
+        options={[['liquid', t('Liquid glass')], ['frosted', t('Frosted glass')], ['solid', t('Solid')]]}/>
     </Group>
     <Group title={t('Session state')} hint={t('A dot on the agent’s logo. Without a color, the logo stays as it is.')}>
       {([['working', tr('sessionRosterStatusWorking'), 'working'], ['unread', tr('sessionRosterReadyToReview'), 'unread'], ['input', tr('sessionRosterStatusNeedsInput'), 'needs-input']] as const).map(([state, label, status]) =>
@@ -108,7 +110,7 @@ function Appearance({ display, change, host }: SettingsProps) {
         options={[['full', t('Full')], ['comfortable', t('Comfortable')], ['narrow', t('Narrow')]]}/>
     </Group>
     <div className="setting-actions"><button className="outline" onClick={() => change({ theme: displayDefaults.theme, scale: displayDefaults.scale,
-      density: displayDefaults.density, spacing: displayDefaults.spacing, marks: displayDefaults.marks,
+      density: displayDefaults.density, spacing: displayDefaults.spacing, marks: displayDefaults.marks, glass: displayDefaults.glass,
       conversationWidth: displayDefaults.conversationWidth })}>{t('Reset appearance')}</button></div>
   </>;
 }

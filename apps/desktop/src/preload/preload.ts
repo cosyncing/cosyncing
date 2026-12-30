@@ -88,7 +88,8 @@ if (process.isMainFrame) {
     windows: {
       id: process.argv.find(arg => arg.startsWith('--workspace-id='))!.slice('--workspace-id='.length),
       platform: process.platform,
-      overlay: (dark: boolean) => { void invoke('overlay', dark); },
+      glass: process.argv.includes('--glass'),
+      look: (theme: 'system' | 'light' | 'dark', glass: boolean) => { void invoke('look', theme, glass); },
       zoom(receive: (change: { factor: number; say?: boolean }) => void) {
         const listener = (_event: unknown, change: { factor: number; say?: boolean }) => receive(change);
         ipcRenderer.on('zoom', listener);

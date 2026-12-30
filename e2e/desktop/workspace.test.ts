@@ -1250,6 +1250,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.getByRole('menuitemcheckbox', { name: /^Working/ }).click();
       await page.getByRole('menuitem', { name: /^Agent/ }).click();
       await page.getByRole('menuitemcheckbox', { name: /^pi/ }).click();
+      // The edge of a glass menu bends what is behind it, in the menu's own size.
+      expect(await page.locator('.filter-menu').first().evaluate(menu => document.documentElement.dataset.glass === 'solid' ||
+        getComputedStyle(menu).backdropFilter.includes('#lens-' + (menu as HTMLElement).offsetWidth + '-'))).toBe(true);
       await capture('filters');
       await page.getByRole('menuitem', { name: /^Last active/ }).click();
       await page.getByRole('menuitemradio', { name: 'Last hour' }).click();
@@ -1632,6 +1635,14 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.getByLabel('Search settings').fill('');
       await pick('Appearance');
       await page.getByRole('combobox', { name: 'Text size' }).selectOption('17');
+      // Glass is the default, unless the system turns transparency off.
+      const look = () => page.evaluate(() => [document.documentElement.dataset.glass,
+        matchMedia('(prefers-reduced-transparency: reduce)').matches ? 'solid' : 'liquid']);
+      const [glass, wanted] = await look();
+      expect(glass).toBe(wanted);
+      await page.getByRole('combobox', { name: /menus$/i }).selectOption('solid');
+      expect((await look())[0]).toBe('solid');
+      expect(await page.locator('html[data-see-through]').count()).toBe(0);
       // Like an editor, Ctrl + and − zoom the window and leave the text size alone.
       const width = await page.evaluate(() => innerWidth);
       // Keys from the test protocol skip the main process, where the window zooms.

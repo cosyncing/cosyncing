@@ -189,14 +189,15 @@ nav>.search {position:relative}
 .folder strong {font-weight:600;color:var(--ink);flex:1}
 .folder svg {width:16px;height:16px}
 .folder small {font-variant-numeric:tabular-nums}
-/* Shown on the row under the pointer, over its time. */
-.row-tools {position:absolute;right:2px;top:0;bottom:0;display:flex;align-items:center;opacity:0;pointer-events:none;border-radius:6px;background:var(--hover);box-shadow:-10px 0 8px -2px var(--hover)}
+/* Shown on the row under the pointer, in place of its time. */
+.row-tools {position:absolute;right:2px;top:0;bottom:0;display:flex;align-items:center;opacity:0;pointer-events:none}
 .roster .row-tools button,.roster .note .pin {width:26px;min-height:26px;padding:0;justify-content:center;color:var(--muted)}
 .roster .row-tools button:hover,.roster .note .pin:hover {color:var(--ink);background:var(--active)}
 .row-tools svg,.note .pin svg {width:14px;height:14px}
 :is(.folder-line,.session-line):is(:hover,:has(:focus-visible)) .row-tools {opacity:1;pointer-events:auto}
-.session-line.selected .row-tools {background:var(--active);box-shadow:-10px 0 8px -2px var(--active)}
-@media (hover:none) {.folder-line .row-tools {opacity:1;pointer-events:auto;background:none;box-shadow:none}}
+.session-line:is(:hover,:has(:focus-visible)):has(.row-tools) time {opacity:0}
+.folder-line:is(:hover,:has(:focus-visible)) strong {mask:linear-gradient(90deg,#000 calc(100% - 58px),#0000 calc(100% - 46px))}
+@media (hover:none) {.folder-line .row-tools {opacity:1;pointer-events:auto}}
 .session-line.top {padding-left:8px}
 .session-line .of {flex:none;max-width:40%;font-size:.82rem;color:var(--faint)}
 .land-before::before,.land-after::after {content:"";position:absolute;left:4px;right:4px;height:2px;border-radius:1px;background:var(--working);pointer-events:none}
@@ -210,7 +211,10 @@ nav>.search {position:relative}
 .session-line .session>*,.session-line>time {position:relative}
 /* Below the logo of the session it belongs to. */
 .child .session>.status-mark {margin:0 -1px 0 -24px}
-@container roster (width < 220px) {.session-line time {display:none}}
+@container roster (width < 220px) {
+  .session-line time {display:none}
+  .session-line:is(:hover,:has(:focus-visible)):has(.row-tools) {padding-right:32px}
+}
 .session-line time {flex:none;font-size:.82rem;color:var(--faint);font-variant-numeric:tabular-nums}
 .roster .child {color:var(--muted)}
 .roster .child.idle {color:var(--faint)}
@@ -247,6 +251,31 @@ nav>.search {position:relative}
 .splitter:hover {background:var(--faint)}
 .splitter.below {width:auto;height:1px;cursor:ns-resize}
 .splitter.below:after {inset:-3px 0}
+
+/* A window of glass. The sidebar and the row of tabs lie on it. Everything to
+   read stays on a solid sheet. Behind an inactive window Windows shows plain
+   grey, so the tint alone has to look right. */
+[data-see-through] {
+  background:none;
+  & .workspace {background:light-dark(#f7f7f8cf,#0e0e10d6)}
+  & nav,& .pane.top>.tabs {--hover:light-dark(#0000000d,#ffffff12);--active:light-dark(#00000017,#ffffff1f);--line:light-dark(#0000001a,#ffffff1f);
+    --faint:light-dark(#56565a,#adadb2);--muted:light-dark(#434347,#c8c8cc);background:none}
+  & .pane.top .tab.selected {background:light-dark(#ffffffb8,#ffffff1f)}
+  & .splitter:not(:hover,.below) {background:none}
+  & .panes:before {content:"";position:absolute;inset:40px 0 0;background:var(--bg)}
+}
+[data-see-through][data-glass=liquid] {
+  & .workspace {background:light-dark(#f3f3f5b0,#0b0b0dcc)}
+  & nav {z-index:4;isolation:isolate;margin:8px 7px 8px 8px;width:calc(min(var(--sidebar),40vw) - 8px);border-radius:13px;background:light-dark(#ffffff70,#ffffff0a);
+    box-shadow:inset 0 0 0 1px light-dark(#ffffff9c,#ffffff1a),inset 0 1.5px 1px -.5px light-dark(#fff,#ffffff5c),inset 0 -1.5px 1px -.5px light-dark(#ffffffc4,#ffffff26),0 4px 18px light-dark(#00000014,#0005)}
+  & nav:before {content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;
+    background:linear-gradient(155deg,light-dark(#ffffff8c,#ffffff14),transparent 26%,transparent 78%,light-dark(#ffffff52,#ffffff0d))}
+}
+/* The sheet has a corner where the sidebar meets the tabs. */
+@media (width >= 810px) {
+  [data-see-through] .splitter+main .panes:before {border-top-left-radius:11px}
+  [data-see-through] .splitter+main .pane.top:first-child>:not(.tabs) {border-top-left-radius:11px;overflow:hidden}
+}
 
 /* Tabs and session header */
 .panes {position:relative;flex:1;min-height:0}
@@ -298,6 +327,21 @@ nav>.search {position:relative}
 .tab-menu svg {width:16px;color:var(--muted)}
 .tab-menu .keys,.tab-menu small {margin-left:auto;font-size:.8rem;color:var(--faint)}
 .tab-menu small {white-space:normal;max-width:150px}
+/* Glass: what is behind a menu shows through. A lens bends it at the edge of
+   liquid glass (glass.ts). Text on it is darker or lighter than elsewhere. */
+[data-glass=frosted],[data-glass=liquid] {
+  & :is(.tab-menu,.server-menu),& ::picker(select) {--line:light-dark(#0000001f,#ffffff24);--hover:light-dark(#00000012,#ffffff1c);--active:light-dark(#0000001c,#ffffff29);
+    --faint:light-dark(#515155,#b9b9be);--muted:light-dark(#434347,#cfcfd3)}
+}
+[data-glass=frosted] {
+  & :is(.tab-menu,.server-menu),& ::picker(select) {background:light-dark(#ffffffb0,#1f1f21b0);backdrop-filter:blur(26px) saturate(1.8);border-color:light-dark(#0000001a,#ffffff21);
+    box-shadow:inset 0 0 0 1px light-dark(#ffffff80,#ffffff08),var(--shadow)}
+}
+[data-glass=liquid] {
+  & :is(.tab-menu,.server-menu),& ::picker(select) {background:light-dark(#ffffff99,#1c1c1ea6);backdrop-filter:var(--lens,blur(9px)) saturate(1.7);border-color:transparent;border-radius:18px;
+    box-shadow:inset 0 0 0 1px light-dark(#ffffffb0,#ffffff1f),inset 1.5px 2px 1.5px -1px light-dark(#fff,#ffffff80),inset -1.5px -2px 1.5px -1px light-dark(#ffffffd9,#ffffff40),0 0 0 .5px light-dark(#0000002b,#000),0 14px 44px light-dark(#0000002e,#000b)}
+  & :is(.tab-menu,.server-menu) button,& option {border-radius:12px}
+}
 /* Lists to choose from look like those menus. Where a browser cannot style its
    list, only the closed field is ours. */
 @supports not (appearance:base-select) {
@@ -1143,6 +1187,8 @@ input[type=search]::-webkit-search-cancel-button {filter:grayscale(1)}
   .scrim {position:absolute;inset:0;z-index:7;border-radius:0}
   .scrim,.scrim:hover:not(:disabled) {background:#0005}
   nav {position:absolute;inset:0 auto 0 0;width:min(86vw,330px);box-shadow:var(--shadow);z-index:8}
+  :root[data-see-through][data-glass] nav {margin:0;width:min(86vw,330px);border-radius:0;background:var(--surface);box-shadow:var(--shadow);z-index:8}
+  :root[data-see-through][data-glass] nav:before {display:none}
   .splitter {display:none}
   .page {padding-block:22px 44px}
 }

@@ -5,10 +5,11 @@ import { msg } from './i18n';
 
 export type Density = 'compact' | 'comfortable' | 'spacious';
 export type Display = {
-  theme: string; scale: number; density: Density;
+  theme: 'system' | 'light' | 'dark'; scale: number; density: Density;
   spacing: number; conversationWidth: 'full' | 'comfortable' | 'narrow'; hideTools: boolean; finalOnly: boolean;
   background: boolean; ide: boolean; debug: boolean;
   marks: { working: string; unread: string; input: string };
+  glass: 'liquid' | 'frosted' | 'solid';
 };
 // Colors for the state of a session, on light and on dark. `none` leaves it out.
 export const stateColors: Record<string, string> = {
@@ -23,7 +24,7 @@ export const densities = [['compact', msg('densityCompact')], ['comfortable', ms
 export const spacings = [[8, msg('densityCompact')], [12, msg('densityComfortable')], [20, msg('densitySpacious')]] as const;
 export const displayDefaults: Display = { theme: 'system', scale: 15, density: 'comfortable', spacing: 12,
   conversationWidth: 'full', hideTools: false, finalOnly: false, background: false, ide: true, debug: false,
-  marks: { working: 'blue', unread: 'orange', input: 'red' } };
+  marks: { working: 'blue', unread: 'orange', input: 'red' }, glass: 'liquid' };
 
 // Earlier previews kept these one per key. Read them once as the starting point.
 function savedDisplay(): Display {

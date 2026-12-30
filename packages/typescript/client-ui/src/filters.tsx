@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { Bot, Check, ChevronRight, CircleDashed, Clock, SlidersHorizontal, X } from 'lucide-react';
 import { t, tr } from './i18n';
 import { AgentMark, StatusMark } from './session-list';
+import { useLens } from './glass';
 
 const day = 86400000;
 const spans = [['', 'Any time'], ['hour', 'Last hour'], ['today', 'Today'], ['yesterday', 'Yesterday'], ['3', 'Last 3 days'],
@@ -60,6 +61,8 @@ export function FilterMenu({ rows, value, change, hidden, label }: {
   }, [rows]);
   const agents = useMemo(() => [...new Set([...rows.map(row => row.tool), ...value.agent])].sort(), [rows, value.agent]);
   const names = chosen(value);
+  useLens(menu, open);
+  useLens(part, open && section);
   function close(back = true) {
     clearTimeout(waiting.current);
     show(false);

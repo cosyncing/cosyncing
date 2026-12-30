@@ -6,6 +6,7 @@ import { errorText, project, sessionKey, withHistory, rosterLineage, type Accoun
 import { formatMessage, t, tr } from './i18n';
 import { SessionMark, StatusMark, lastActive, ownSessions, sessionVisible, type Visibility } from './session-list';
 import { Keys } from './keys';
+import { useLens } from './glass';
 import { Applied, FilterMenu, filtering, noFilters, reachesBack, span, type Criteria } from './filters';
 import { useAnswers } from './common';
 import { Group } from './fields';
@@ -210,6 +211,7 @@ export function ServerSwitcher({ accounts, account, names, sessions, others, loc
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
+  useLens(menu, open);
   return <>
     <button ref={trigger} title={account.origin} aria-haspopup="menu" aria-expanded={open} onClick={() => show(!open)}
       onKeyDown={e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); show(true); } }}>

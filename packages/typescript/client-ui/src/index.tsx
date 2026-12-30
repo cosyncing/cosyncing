@@ -28,6 +28,7 @@ import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './nav
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
 import { fail, toast, Toasts } from './toasts';
+import { fitLists, useLens } from './glass';
 import { fullTitle, moveTitles } from './moving';
 import { findFile, type FileMatch, type FileReference } from './links';
 import { Keys } from './keys';
@@ -557,6 +558,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     };
   }, []);
   useEffect(moveTitles, []);
+  useEffect(fitLists, []);
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = display.theme;
@@ -566,12 +568,18 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     root.style.setProperty('--gap', display.spacing + 'px');
     for (const [state, name] of Object.entries(display.marks)) root.style.setProperty('--state-' + state, stateColors[name] ? 'light-dark(' + stateColors[name] + ')' : null);
     root.dataset.unmarked = Object.entries(display.marks).filter(([, name]) => name === 'none').map(([state]) => state).join(' ');
-    if (windows?.platform !== 'win32') return;
-    const media = matchMedia('(prefers-color-scheme: dark)');
-    const sync = () => windows.overlay(display.theme === 'dark' || display.theme === 'system' && media.matches);
+    // The system can turn transparency off for every app.
+    const plain = matchMedia('(prefers-reduced-transparency: reduce), (forced-colors: active)');
+    const sync = () => {
+      const glass = plain.matches ? 'solid' : display.glass;
+      const through = glass !== 'solid' && !!windows?.glass;
+      root.dataset.glass = glass;
+      root.toggleAttribute('data-see-through', through);
+      windows?.look(display.theme, through);
+    };
     sync();
-    media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
+    plain.addEventListener('change', sync);
+    return () => plain.removeEventListener('change', sync);
   }, [display]);
   // The main process zooms, so it works in dialogs and on the start page too.
   useEffect(() => windows?.zoom(({ factor, say }) => {
@@ -1236,6 +1244,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
 
 function TabMenu({ menu, actions, close }: { menu: { x: number; y: number }; actions: Action[]; close(): void }) {
   const ref = useRef<HTMLDivElement>(null);
+  useLens(ref);
   useLayoutEffect(() => {
     const el = ref.current!;
     el.style.left = Math.max(4, Math.min(menu.x, innerWidth - el.offsetWidth - 4)) + 'px';

@@ -13,6 +13,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- In the desktop preview, the sidebar and the row of tabs are liquid glass on
+  Windows 11 and macOS. Menus and drop-down lists are glass on every system and in
+  the browser. Choose liquid, frosted or solid in Settings.
 - In the desktop and browser previews, a session name that is too long moves to its
   end while you point at it, in the session list, in tabs and above the conversation.
 - In the desktop and browser previews, the state of a session is a dot on its

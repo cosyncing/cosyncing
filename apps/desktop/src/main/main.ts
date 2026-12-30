@@ -11,7 +11,7 @@ import { content } from './content';
 import { redeem } from './pairing';
 import * as installer from './install';
 import { look, pairLocal, receive, watchInstaller } from './local-server';
-import { hostname } from 'node:os';
+import { hostname, release } from 'node:os';
 import { downloadsFor } from './downloads';
 import { Routes, local, proxies, type Access, type Binding, type Proxy } from './routes';
 import { recheckStreams } from './stream-health';
@@ -327,6 +327,9 @@ let staying = canStay;
 // The steps of a browser. Every window uses the same zoom, as in an editor.
 const zooms = [.5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 let zoom = 1;
+// From Windows 11 22H2 and on a Mac, a window can show what is behind it.
+const canSeeThrough = process.platform === 'darwin' || process.platform === 'win32' && Number(release().split('.')[2]) >= 22621;
+let glass = canSeeThrough;
 let quitting = false;
 let tray: Tray | undefined;
 declare const WORKSPACE_TRAY: Record<string, [open: string, quit: string]>;
@@ -340,7 +343,7 @@ function reveal() {
   if (!window) return void createWindow();
   focusWindow(window);
 }
-const saveOptions = (options: { staying: boolean; zoom: number }) => writeFile(optionsFile, JSON.stringify(options), { mode: 0o600 });
+const saveOptions = (change = {}) => writeFile(optionsFile, JSON.stringify({ staying, zoom, glass, theme: nativeTheme.themeSource, ...change }), { mode: 0o600 });
 // A white tile on a light taskbar, a black one on a dark taskbar.
 const themeIcon = () => nativeImage.createFromPath(join(resources,
   nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark.ico' : 'light.ico'));
@@ -362,7 +365,7 @@ function showTray() {
 ipcMain.handle('keep-running', async (event, value?: boolean) => {
   verify(event);
   if (typeof value === 'boolean' && canStay) {
-    await saveOptions({ staying: value, zoom });
+    await saveOptions({ staying: value });
     staying = value;
     showTray();
   }
@@ -942,10 +945,9 @@ ipcMain.handle('placement', (event, rect?: Rectangle) => {
   }
   return window.getNormalBounds();
 });
-const dark = new WeakMap<BrowserWindow, boolean>();
 // The window's own buttons don't zoom. Keep them level with the tab strip.
 function fitButtons(window: BrowserWindow) {
-  if (process.platform === 'win32') window.setTitleBarOverlay(overlay(dark.get(window) ?? nativeTheme.shouldUseDarkColors));
+  if (process.platform === 'win32') window.setTitleBarOverlay(overlay());
   if (process.platform === 'darwin') window.setWindowButtonPosition(zoom === 1 ? null : { x: 12, y: Math.max(4, Math.round(20 * zoom - 7)) });
 }
 function setZoom(to: unknown, from?: Electron.WebContents) {
@@ -958,29 +960,44 @@ function setZoom(to: unknown, from?: Electron.WebContents) {
     fitButtons(window);
     window.webContents.send('zoom', { factor: zoom, say: window.webContents === from });
   }
-  void saveOptions({ staying, zoom }).catch(() => { console.warn('Could not save the zoom.'); });
+  void saveOptions().catch(() => { console.warn('Could not save the zoom.'); });
 }
 ipcMain.handle('zoom', (event, to?: unknown) => {
   verify(event);
   setZoom(to);
   return zoom;
 });
-function overlay(dark: boolean) {
-  return { height: Math.round(40 * zoom), color: dark ? '#101010' : '#f7f7f7', symbolColor: dark ? '#ededed' : '#222222' };
+function overlay() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  return { height: Math.round(40 * zoom), color: glass ? '#00000000' : dark ? '#101010' : '#f7f7f7', symbolColor: dark ? '#ededed' : '#222222' };
 }
-ipcMain.handle('overlay', (event, value: boolean) => {
-  verify(event);
-  const window = BrowserWindow.fromWebContents(event.sender)!;
-  dark.set(window, value === true);
+const backdrop = () => glass ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#fcfcfc';
+function dress(window: BrowserWindow) {
+  if (canSeeThrough && process.platform === 'win32') window.setBackgroundMaterial(glass ? 'acrylic' : 'none');
+  if (process.platform === 'darwin') window.setVibrancy(glass ? 'sidebar' : null);
+  // Last, since a change of material resets the color.
+  window.setBackgroundColor(backdrop());
   fitButtons(window);
+}
+// Glass is light or dark with the app, not with the system.
+nativeTheme.on('updated', () => { for (const window of windows) if (!window.isDestroyed()) dress(window); });
+ipcMain.handle('look', async (event, theme: unknown, through: unknown) => {
+  verify(event);
+  if (theme !== 'system' && theme !== 'light' && theme !== 'dark') return;
+  const next = canSeeThrough && through === true;
+  if (theme === nativeTheme.themeSource && next === glass) return;
+  nativeTheme.themeSource = theme;
+  glass = next;
+  for (const window of windows) if (!window.isDestroyed()) dress(window);
+  await saveOptions().catch(() => { console.warn('Could not save the look of the window.'); });
 });
 function createWindow(placement = 'primary', bounds = positions.get(placement)) {
   const window = new BrowserWindow({
     title: 'cosyncing', ...fit(bounds),
-    ...(process.platform === 'win32' ? { icon: themeIcon(), titleBarStyle: 'hidden', titleBarOverlay: overlay(nativeTheme.shouldUseDarkColors) } :
-      process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),
-    minWidth: 480, minHeight: 420, backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#fcfcfc', autoHideMenuBar: true,
-    webPreferences: { additionalArguments: ['--workspace-id=' + placement], preload: join(resources, 'preload.cjs'), sandbox: true,
+    ...(process.platform === 'win32' ? { icon: themeIcon(), titleBarStyle: 'hidden', titleBarOverlay: overlay(), ...(glass ? { backgroundMaterial: 'acrylic' } : {}) } :
+      process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', ...(glass ? { vibrancy: 'sidebar' } : {}) } : {}),
+    minWidth: 480, minHeight: 420, backgroundColor: backdrop(), autoHideMenuBar: true,
+    webPreferences: { additionalArguments: ['--workspace-id=' + placement, ...(canSeeThrough ? ['--glass'] : [])], preload: join(resources, 'preload.cjs'), sandbox: true,
       contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false, zoomFactor: zoom },
   });
   windows.add(window);
@@ -1260,6 +1277,8 @@ else {
       const options = JSON.parse(await readFile(optionsFile, 'utf8'));
       staying = canStay && options.staying !== false;
       if (zooms.includes(options.zoom)) zoom = options.zoom;
+      glass = canSeeThrough && options.glass !== false;
+      if (['light', 'dark'].includes(options.theme)) nativeTheme.themeSource = options.theme;
     } catch { /* Not chosen yet. */ }
     if (canStay) showTray();
     screen.on('display-removed', () => {

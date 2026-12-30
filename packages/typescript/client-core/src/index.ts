@@ -69,7 +69,9 @@ export interface Host {
   windows?: {
     id: string;
     platform: string;
-    overlay(dark: boolean): void;
+    // Whether this system can show what is behind the window through it.
+    glass: boolean;
+    look(theme: 'system' | 'light' | 'dark', glass: boolean): void;
     // Reports the zoom at once and after each change. `say` marks the window that asked.
     zoom(receive: (change: { factor: number; say?: boolean }) => void): () => void;
     setZoom(to: 'in' | 'out' | 1): void;
