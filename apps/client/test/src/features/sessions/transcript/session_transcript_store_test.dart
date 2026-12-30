@@ -589,6 +589,35 @@ void main() {
       },
     );
 
+    test(
+      'a short decoded tail that is large in UTF-8 also compresses',
+      () async {
+        final text = '中文记录' * 7500;
+        await repository.upsert(
+          SessionTranscriptSnapshot(
+            brokerProfileId: 'profile-a',
+            sessionKey: key,
+            messages: [
+              AgentMessage.fromJson({'type': 'model-output', 'text': text}),
+            ],
+            cursor: 'resume-here',
+            hasEarlier: false,
+            updatedAt: DateTime.utc(2026, 12, 30),
+          ),
+        );
+        final row = await database
+            .select(database.sessionTranscriptRows)
+            .getSingle();
+        expect(row.messagesJson, startsWith('z1:'));
+        final restored = await repository.load(
+          brokerProfileId: 'profile-a',
+          sessionKey: key,
+        );
+        expect(restored!.messages.single.raw['text'], text);
+        expect(restored.cursor, 'resume-here');
+      },
+    );
+
     test('a cache row cannot inflate beyond the snapshot budget', () async {
       final text = 'x' * maxPersistedTranscriptSnapshotBytes;
       final body = utf8.encode(

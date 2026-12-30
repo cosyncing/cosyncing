@@ -32,11 +32,16 @@ final class SessionCacheWriteAdmission {
 /// tokens and may rebuild the cache after deletion.
 final class SessionCacheWriteFence {
   Future<void> _tail = Future<void>.value();
+  Future<void>? _lastClear;
   final Set<SessionCacheWriteAdmission> _activeAdmissions = {};
   int _generation = 0;
 
   /// Changes whenever a cache write or clear enters the serialized boundary.
   int get generation => _generation;
+
+  /// New reads wait for deletions already requested, without queuing behind
+  /// ordinary writes or serializing their decompression with other sessions.
+  Future<void>? get lastClear => _lastClear;
 
   /// Inspects a settled cache without invalidating pending controller events.
   Future<T> inspect<T>(Future<T> Function() operation) => _enqueue(operation);
@@ -66,7 +71,7 @@ final class SessionCacheWriteFence {
     return admission;
   }
 
-  /// Claims [admission] immediately before its repository call.
+  /// Claims [admission] immediately before writing or publishing a cache read.
   ///
   /// The claim and the repository's synchronous FIFO admission happen in one
   /// event-loop turn. False means a clear invalidated the work and no durable
@@ -104,7 +109,7 @@ final class SessionCacheWriteFence {
         admission._valid = false;
       }
     }
-    return _enqueue(operation);
+    return _enqueueClear(operation);
   }
 
   /// Invalidates all transcript/roster work, drains writes, then deletes all.
@@ -113,7 +118,14 @@ final class SessionCacheWriteFence {
     for (final admission in _activeAdmissions) {
       admission._valid = false;
     }
-    return _enqueue(operation);
+    return _enqueueClear(operation);
+  }
+
+  Future<T> _enqueueClear<T>(Future<T> Function() operation) {
+    final result = _enqueue(operation);
+    // The queue tail settles even if deletion fails.
+    _lastClear = _tail;
+    return result;
   }
 
   Future<T> _enqueue<T>(Future<T> Function() operation) {

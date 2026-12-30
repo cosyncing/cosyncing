@@ -71,6 +71,8 @@ const _largeSnapshotBytes = 64 * 1024;
 // Hundreds of short messages can still encode to a small JSON list.
 const _largeDecodedBytes = 2 * _largeSnapshotBytes;
 
+typedef _EncodedTail = ({String messagesJson, int shown, int bytes});
+
 /// One transactionally committed transcript/checkpoint snapshot.
 @immutable
 final class SessionTranscriptSnapshot {
@@ -222,12 +224,19 @@ final class DriftSessionTranscriptRepository
   Future<void> _save(SessionTranscriptSnapshot snapshot) async {
     final bounded = _boundForPersistence(snapshot);
     final messages = bounded.messages;
-    final encoded =
-        !kIsWeb &&
-            (bounded.estimatedBytes ?? _estimateBytes(messages)) >=
-                _largeDecodedBytes
-        ? await compute(_encodeWithByteBudget, messages)
-        : _encodeWithByteBudget(messages);
+    final _EncodedTail encoded;
+    if (!kIsWeb &&
+        (bounded.estimatedBytes ?? _estimateBytes(messages)) >=
+            _largeDecodedBytes) {
+      encoded = await compute(_encodeAndCompress, messages);
+    } else {
+      final json = _encodeWithByteBudget(messages);
+      // Short CJK and escape-heavy strings can cross the UTF-8 threshold
+      // despite a small decoded estimate. Keep zlib off the UI isolate too.
+      encoded = !kIsWeb && json.bytes >= _largeSnapshotBytes
+          ? await compute(_compress, json)
+          : json;
+    }
     final truncation = encoded.shown < bounded.messages.length
         ? HistoryTruncation(
             shown: encoded.shown,
@@ -295,6 +304,18 @@ final class DriftSessionTranscriptRepository
     return estimate;
   }
 
+  static _EncodedTail _encodeAndCompress(List<AgentMessage> messages) =>
+      _compress(_encodeWithByteBudget(messages));
+
+  static _EncodedTail _compress(_EncodedTail json) {
+    if (json.bytes < _largeSnapshotBytes) return json;
+    return (
+      messagesJson: compressTranscript(json.messagesJson, json.bytes),
+      shown: json.shown,
+      bytes: json.bytes,
+    );
+  }
+
   /// Encodes [messages] as the stored JSON list, dropping the oldest entries
   /// until the serialized form fits [maxPersistedTranscriptSnapshotBytes].
   ///
@@ -304,7 +325,7 @@ final class DriftSessionTranscriptRepository
   /// pathological message set the cache size. The returned `shown` count
   /// reports how many entries survived, so the caller keeps truncation metadata
   /// honest and the broker cursor still fetches what the cache dropped.
-  static ({String messagesJson, int shown}) _encodeWithByteBudget(
+  static _EncodedTail _encodeWithByteBudget(
     List<AgentMessage> messages,
   ) {
     final retained = <String>[];
@@ -319,12 +340,7 @@ final class DriftSessionTranscriptRepository
       retained.add(encoded);
     }
     final json = '[${retained.reversed.join(',')}]';
-    return (
-      messagesJson: bytes >= _largeSnapshotBytes
-          ? compressTranscript(json, bytes)
-          : json,
-      shown: retained.length,
-    );
+    return (messagesJson: json, shown: retained.length, bytes: bytes);
   }
 
   /// Deletes the least-recently updated rows for this snapshot's profile until

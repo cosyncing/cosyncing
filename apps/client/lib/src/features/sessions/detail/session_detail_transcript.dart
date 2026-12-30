@@ -176,7 +176,9 @@ final class _TranscriptScrollPosition extends ScrollPositionWithSingleContext {
   double prepareWheel(PointerScrollEvent event) {
     final delta = event.scrollDelta.dy;
     _wheel = null;
-    if (event.kind != PointerDeviceKind.mouse ||
+    // Web engines can label a trackpad wheel gesture as a mouse wheel.
+    if (kIsWeb ||
+        event.kind != PointerDeviceKind.mouse ||
         event.scrollDelta.dx != 0 ||
         delta.abs() <= 16) {
       return delta;
@@ -1610,6 +1612,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _initializeSemanticViewport();
     } else if (oldWidget.state.transcriptResetGeneration !=
             widget.state.transcriptResetGeneration &&
+        !_semanticViewportRestorePending &&
         !_followTail) {
       // Capture against the still-mounted old row geometry, then hide the
       // replacement transcript until that semantic row is exact again.
@@ -1844,7 +1847,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     double delta = 0,
     bool confirmed = true,
   }) {
-    if (confirmed) _cancelPromptNavigation(restoreFollow: false);
+    if (confirmed) {
+      _forgetMissingViewportTarget();
+      _cancelPromptNavigation(restoreFollow: false);
+    }
     final direction = upward
         ? TranscriptPrefetchDirection.older
         : TranscriptPrefetchDirection.newer;
@@ -1871,6 +1877,18 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
 
   /// The span the reader's pointer speed is averaged over.
   static const Duration _velocityWindow = Duration(milliseconds: 100);
+
+  // Unlike natural settling, an explicit cancellation must not resume when
+  // the outstanding request finally lands on another folded page.
+  void _cancelPrefetchMovement() {
+    _movingToward = null;
+    _userDrivenScroll = false;
+    _roomAwaited = null;
+    _prefetchSettleTimer?.cancel();
+    _prefetchRetryTimer?.cancel();
+    _movementSamples.clear();
+    _prefetch.settle();
+  }
 
   void _onPrefetchSettleTimer() {
     if (!mounted) return;
@@ -2329,9 +2347,6 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     if (!upward && !downward) return KeyEventResult.ignored;
 
     if (key == LogicalKeyboardKey.end) {
-      // A jump to the latest rows reads no released range on the way.
-      _prefetchSettleTimer?.cancel();
-      _prefetch.settle();
       // End is explicit tail intent even when its offset is already the end.
       _jumpToLatest();
       if (!_historyShortcutFocusNode.hasFocus) {
@@ -2342,6 +2357,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     // Before the jump, from what the reader was looking at when they
     // pressed it: a released range on screen is filled even when the jump
     // carries them past it.
+    _movementSamples.clear();
     _recordRealScrollMovement(upward: upward);
     final position = _positionOrNull();
     if (position == null || !position.hasContentDimensions) {
@@ -2649,6 +2665,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }
 
   void _jumpToLatest() {
+    _cancelPrefetchMovement();
+    _forgetMissingViewportTarget();
     _cancelPromptNavigation(restoreFollow: false);
     _readingLatched = false;
     final position = _positionOrNull();
@@ -2800,8 +2818,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     },
     onPointerCancel: (_) {
       _pointerSelectedFile = null;
-      _prefetchSettleTimer?.cancel();
-      _prefetch.settle();
+      _cancelPrefetchMovement();
     },
     onPointerSignal: (event) {
       if (event is PointerScrollEvent) {
@@ -3249,6 +3266,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }
 
   _SemanticViewportCapture? _semanticViewportCapture() {
+    if (_semanticViewportRestorePending) return null;
     _ensureViewportAdmission();
     final key = _viewportKey;
     final generation = _viewportMembershipGeneration;
@@ -3348,6 +3366,19 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     widget.controller.protectHistoryViewportAnchor(record.anchorMessageKey);
   }
 
+  // When the saved anchor is outside the cached tail, show what is available
+  // while waiting for history. Actual reading in that preview takes priority.
+  void _forgetMissingViewportTarget() {
+    if (!_semanticViewportRestorePending || _semanticRestoreItemKey != null) {
+      return;
+    }
+    _semanticViewportRestorePending = false;
+    _semanticRestoreRecord = null;
+    _semanticViewportRestoreAttempts = 0;
+    _semanticViewportStableChecks = 0;
+    _scheduleSemanticViewportCapture();
+  }
+
   void _prepareSemanticViewportRestore() {
     if (!_semanticViewportRestorePending) return;
     final record = _semanticRestoreRecord;
@@ -3363,12 +3394,13 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _scheduleSemanticViewportRestore();
       return;
     }
-    if (_orderedItemKeys.isEmpty) {
-      _scheduleSemanticViewportRestore();
-      return;
-    }
-    if (!_bootstrapHasSettledTranscript(widget.state)) {
-      _scheduleSemanticViewportRestore();
+    if (_orderedItemKeys.isEmpty ||
+        !_bootstrapHasSettledTranscript(widget.state)) {
+      // Wait for a state change. Layout retries are only for a row that
+      // actually exists, never a timer for a pending network response.
+      _semanticRestoreItemKey = null;
+      _semanticViewportRestoreAttempts = 0;
+      _semanticViewportStableChecks = 0;
       return;
     }
 
@@ -3418,14 +3450,13 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }
 
   void _restoreSemanticViewport() {
-    if (!_semanticViewportRestorePending) return;
+    final targetKey = _semanticRestoreItemKey;
+    if (!_semanticViewportRestorePending || targetKey == null) return;
     _semanticViewportRestoreAttempts++;
     final position = _positionOrNull();
-    final targetKey = _semanticRestoreItemKey;
     final record = _semanticRestoreRecord;
     if (position == null ||
         !position.hasContentDimensions ||
-        targetKey == null ||
         record?.anchorViewportTop == null) {
       _retrySemanticViewportRestore();
       return;
@@ -3875,7 +3906,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             // end first instead of building the oldest rows offstage and
             // jumping across an estimated extent to discover the last row.
             // Existing centers and restored reading positions win above.
-            preferredIndex: _followTail && widget.state.hasEarlierHistory
+            preferredIndex:
+                _followTail &&
+                    (widget.state.hasEarlierHistory ||
+                        widget.state.activeTranscriptWindow.leadingEdgeReleased)
                 ? totalItems - 1
                 : messageCount > 0
                 ? messageOffset
@@ -4261,14 +4295,18 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
           // is ready — never a blank region. The [Offstage] and [Stack]
           // shapes are constant, so toggling never remounts the scroll
           // subtree or its rows.
+          final hideUntilPositioned =
+              _tailRevealPending ||
+              (_semanticViewportRestorePending &&
+                  _semanticRestoreItemKey != null);
           return Stack(
             children: [
               Offstage(
                 key: const Key('session-transcript-tail-reveal-gate'),
-                offstage: _tailRevealPending || _semanticViewportRestorePending,
+                offstage: hideUntilPositioned,
                 child: scrollSurface,
               ),
-              if (_tailRevealPending || _semanticViewportRestorePending)
+              if (hideUntilPositioned)
                 Positioned.fill(
                   child: _SessionDetailBootstrapSurface(
                     bootstrap: widget.state.bootstrapState,

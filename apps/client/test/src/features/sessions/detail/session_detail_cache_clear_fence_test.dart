@@ -9,6 +9,100 @@ import '../../../../support/session_detail_controller_test_harness.dart';
 void main() {
   const key = SessionDetailKey(tool: 'claude', sessionId: 'session-1');
 
+  MessageWireEvent delta(int seq) => MessageWireEvent(
+    seq: seq,
+    message: AgentMessage.fromJson({
+      'type': 'model-output',
+      'key': 'stream',
+      'delta': '$seq',
+    }),
+  );
+
+  testWidgets(
+    'streaming saves have a fixed deadline and final frames flush immediately',
+    (tester) async {
+      final connection = FakeSessionDetailConnection();
+      final repository = RecordingSessionTranscriptRepository();
+      final container = buildControllerContainer(
+        key,
+        connection,
+        FakeControllerAttachmentPicker(),
+        transcriptRepository: repository,
+      );
+      try {
+        keepSessionDetailAlive(container, key);
+        final controller = container.read(
+          sessionDetailControllerProvider(key).notifier,
+        );
+        await controller.attach();
+        connection.emitEvent(delta(1));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        connection.emitEvent(delta(2));
+        await tester.pump();
+        expect(repository.upserts, isEmpty);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(repository.upserts.single.messages.single.modelOutputText, '12');
+
+        connection.emitEvent(delta(3));
+        await tester.pump();
+        expect(repository.upserts, hasLength(1));
+        connection.emitEvent(
+          MessageWireEvent(
+            seq: 4,
+            message: AgentMessage.fromJson(const {
+              'type': 'model-output',
+              'key': 'stream',
+              'final': true,
+            }),
+          ),
+        );
+        await tester.pump();
+        expect(repository.upserts, hasLength(2));
+        expect(repository.stored!.messages.single.modelOutputText, '123');
+        expect(repository.stored!.messages.single.modelOutputFinal, isTrue);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(repository.upserts, hasLength(2));
+      } finally {
+        container.dispose();
+      }
+    },
+  );
+
+  for (final clear in [false, true]) {
+    testWidgets(
+      'disposal flushes only admitted streaming data (clear $clear)',
+      (tester) async {
+        final connection = FakeSessionDetailConnection();
+        final repository = RecordingSessionTranscriptRepository();
+        final container = buildControllerContainer(
+          key,
+          connection,
+          FakeControllerAttachmentPicker(),
+          transcriptRepository: repository,
+        );
+        final fence = container.read(sessionCacheWriteFenceProvider);
+        repository.writeFence = fence;
+        keepSessionDetailAlive(container, key);
+        try {
+          await container
+              .read(sessionDetailControllerProvider(key).notifier)
+              .attach();
+          connection.emitEvent(delta(1));
+          await tester.pump();
+          expect(repository.upserts, isEmpty);
+          if (clear) await fence.clearAll(() async {});
+        } finally {
+          container.dispose();
+        }
+        await tester.pump();
+        expect(repository.upserts, hasLength(clear ? 0 : 1));
+        await tester.pump(const Duration(seconds: 1));
+        expect(repository.upserts, hasLength(clear ? 0 : 1));
+      },
+    );
+  }
+
   test('clear invalidates a controller-pending transcript snapshot', () async {
     final connection = FakeSessionDetailConnection();
     final repository = RecordingSessionTranscriptRepository();

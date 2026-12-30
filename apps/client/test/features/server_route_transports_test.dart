@@ -188,6 +188,18 @@ void main() {
             bindResolverRoute(ordinary.resolver, transferRoute);
             final backend = BrokerArtifactDownloadBackend(ordinary);
             try {
+              final sessions = transferRoute.sessionClient();
+              final probe = transferRoute.probeClient();
+              expect(probe, isNot(same(sessions)));
+              transferRoute.abandonProbeClient(probe);
+              expect(transferRoute.sessionClient(), same(sessions));
+              final ready = await sessions.getUri<Map<String, dynamic>>(
+                route.origin.replace(path: '/ready'),
+                options: Options(
+                  headers: {'x-cosyncing-token': 'broker-fixture-token'},
+                ),
+              );
+              expect(ready.data!['ok'], isTrue);
               await withPinnedBrokerRoute(ordinary, () async {
                 final first = await backend.fetchArtifactUrlRangeBounded(
                   '/file',
@@ -200,6 +212,16 @@ void main() {
                 // already admitted transfer's next range on the old path.
                 ordinary.close();
                 transferRoute.retire(allowPinned: true);
+                expect(
+                  transferRoute.sessionClient,
+                  throwsA(isA<BrokerRouteException>()),
+                );
+                await expectLater(
+                  sessions.getUri<void>(
+                    route.origin.replace(path: '/must-not-arrive'),
+                  ),
+                  throwsA(isA<DioException>()),
+                );
                 final next = await backend.fetchArtifactUrlRangeBounded(
                   '/file',
                   rangeStart: 32,

@@ -285,72 +285,86 @@ void main() {
     expect(state.hasEarlierHistory, isTrue);
   });
 
-  test(
-    'reads the saved tail during client resolution but waits to show it',
-    () async {
-      final connection = FakeSessionDetailConnection();
-      final clientResolution = Completer<BrokerClient?>();
-      final transcriptRepository = HeldLoadSessionTranscriptRepository();
-      final container = _buildBootstrapControllerContainer(
-        connection: connection,
-        transcriptRepository: transcriptRepository,
-        brokerClientFuture: clientResolution.future,
-        activeProfile: profile,
-        timeout: _longHistoryDeadline,
-      );
-      addTearDown(container.dispose);
-      keepSessionDetailAlive(container, key);
+  for (final clear in ['none', 'other', 'same', 'all']) {
+    test(
+      'publishes a prefetched tail only if still valid after client resolution (clear $clear)',
+      () async {
+        final connection = FakeSessionDetailConnection();
+        final clientResolution = Completer<BrokerClient?>();
+        final transcriptRepository = HeldLoadSessionTranscriptRepository();
+        final container = _buildBootstrapControllerContainer(
+          connection: connection,
+          transcriptRepository: transcriptRepository,
+          brokerClientFuture: clientResolution.future,
+          activeProfile: profile,
+          timeout: _longHistoryDeadline,
+        );
+        addTearDown(container.dispose);
+        keepSessionDetailAlive(container, key);
 
-      final attach = container
-          .read(sessionDetailControllerProvider(key).notifier)
-          .attach();
-      await drainSessionDetailMicrotasks();
+        final attach = container
+            .read(sessionDetailControllerProvider(key).notifier)
+            .attach();
+        await drainSessionDetailMicrotasks();
 
-      expect(transcriptRepository.loadStarted.isCompleted, isTrue);
-      transcriptRepository.loadResult.complete(
-        SessionTranscriptSnapshot(
-          brokerProfileId: RosterSource.ofProfile(profile).storageKey,
-          sessionKey: key,
-          messages: [
-            AgentMessage.fromJson({'type': 'user-message', 'text': 'Saved'}),
-          ],
-          hasEarlier: false,
-          updatedAt: DateTime.utc(2026, 12, 30),
-        ),
-      );
-      await drainSessionDetailMicrotasks();
-      expect(
-        container.read(sessionDetailControllerProvider(key)).messageEvents,
-        isEmpty,
-      );
-      expect(
-        container
-            .read(sessionDetailControllerProvider(key))
-            .bootstrapState
-            .readiness,
-        SessionDetailBootstrapReadiness.resolvingProfile,
-      );
-      expect(connection.connectCount, 0);
+        expect(transcriptRepository.loadStarted.isCompleted, isTrue);
+        transcriptRepository.loadResult.complete(
+          SessionTranscriptSnapshot(
+            brokerProfileId: RosterSource.ofProfile(profile).storageKey,
+            sessionKey: key,
+            cursor: 'saved-cursor',
+            messages: [
+              AgentMessage.fromJson({'type': 'user-message', 'text': 'Saved'}),
+            ],
+            hasEarlier: false,
+            updatedAt: DateTime.utc(2026, 12, 30),
+          ),
+        );
+        await drainSessionDetailMicrotasks();
+        expect(
+          container.read(sessionDetailControllerProvider(key)).messageEvents,
+          isEmpty,
+        );
+        expect(
+          container
+              .read(sessionDetailControllerProvider(key))
+              .bootstrapState
+              .readiness,
+          SessionDetailBootstrapReadiness.resolvingProfile,
+        );
+        expect(connection.connectCount, 0);
 
-      clientResolution.complete(FakeControllerBrokerClient());
-      await attach;
-      expect(
-        container
-            .read(sessionDetailControllerProvider(key))
-            .messageEvents
-            .single
-            .raw['text'],
-        'Saved',
-      );
-      expect(
-        container
-            .read(sessionDetailControllerProvider(key))
-            .bootstrapState
-            .readiness,
-        SessionDetailBootstrapReadiness.awaitingInitialHistory,
-      );
-    },
-  );
+        final fence = container.read(sessionCacheWriteFenceProvider);
+        if (clear == 'all') {
+          await fence.clearAll(() async {});
+        } else if (clear != 'none') {
+          await fence.clearTranscript(
+            brokerSourceKey: RosterSource.ofProfile(profile).storageKey,
+            tool: key.tool,
+            sessionId: clear == 'same' ? key.sessionId : 'another-session',
+            operation: () async {},
+          );
+        }
+        clientResolution.complete(FakeControllerBrokerClient());
+        await attach;
+        final state = container.read(sessionDetailControllerProvider(key));
+        final cleared = clear == 'same' || clear == 'all';
+        expect(
+          state.messageEvents.map((event) => event.raw['text']),
+          cleared ? <String>[] : ['Saved'],
+        );
+        expect(state.historyCursor, cleared ? null : 'saved-cursor');
+        expect(connection.seededHistoryCursor, cleared ? null : 'saved-cursor');
+        expect(
+          container
+              .read(sessionDetailControllerProvider(key))
+              .bootstrapState
+              .readiness,
+          SessionDetailBootstrapReadiness.awaitingInitialHistory,
+        );
+      },
+    );
+  }
 
   test('holds hydratingCachedTranscript at the cache boundary', () async {
     final connection = FakeSessionDetailConnection();

@@ -278,8 +278,8 @@ class SessionDetailController
   SessionDetailAttachIntent? _establishedAttachIntent;
   final Set<_TransportAttachCancellation> _transportAttachCancellations = {};
   late SessionCacheWriteFence _cacheWriteFence;
-  SessionTranscriptSnapshot? _pendingTranscriptSnapshot;
-  SessionCacheWriteAdmission? _pendingTranscriptAdmission;
+  _PendingTranscript? _pendingTranscript;
+  Timer? _transcriptSaveTimer;
   final List<_PendingAttachTicket> _pendingTranscriptTickets =
       <_PendingAttachTicket>[];
   var _transcriptCommitInFlight = false;
@@ -444,8 +444,7 @@ class SessionDetailController
       _releaseStagedAttachments();
       _releaseRouteInterest?.call();
       _releaseRouteInterest = null;
-      _cacheWriteFence.release(_pendingTranscriptAdmission);
-      _pendingTranscriptAdmission = null;
+      _flushTranscriptPersistence(retiring: true);
       final transportCancellations = _requestTransportAttachCancellation();
       _abortBootstrapActionRefresh();
       _commandProgressTimer?.cancel();
@@ -708,6 +707,7 @@ class SessionDetailController
   }
 
   Future<void> _suspendTransportBody() async {
+    _flushTranscriptPersistence();
     final cancellations = _requestTransportAttachCancellation();
     _cancelInitialHistoryTimeout();
     _abortBootstrapActionRefresh();
@@ -1131,6 +1131,8 @@ class SessionDetailController
   }
 
   Future<void> _resetConnectionForProfileSwitch() async {
+    _flushTranscriptPersistence(retiring: true);
+    _connectionSource = null;
     // Fields are taken and cleared BEFORE any await for the same reason as in
     // `_listen`: a superseding attach may interleave with a superseded body,
     // and this teardown must only ever touch what it captured.
@@ -1272,6 +1274,7 @@ class SessionDetailController
   /// session's Drive provenance (unlike route disposal or a dropped socket,
   /// which preserve it).
   Future<void> disconnect() async {
+    _flushTranscriptPersistence();
     _stopBootstrapForManualDisconnect();
     _requestedDriveReason = null;
     _liveAttachArmed = false;
@@ -1684,7 +1687,7 @@ class SessionDetailController
     // tail with that tail's real boundary, so hydration never claims a
     // contiguous range that has a hole in it.
     final run = state.activeTranscriptWindow.persistableTail();
-    _pendingTranscriptSnapshot = SessionTranscriptSnapshot(
+    final snapshot = SessionTranscriptSnapshot(
       brokerProfileId: brokerProfileId,
       sessionKey: arg,
       messages: run.messages,
@@ -1697,7 +1700,21 @@ class SessionDetailController
       truncation: state.latestHistoryTruncation,
       updatedAt: DateTime.now(),
     );
-    _pendingTranscriptAdmission = _replaceTranscriptAdmission(brokerProfileId);
+    final previous = _pendingTranscript;
+    if (previous != null && !_cacheWriteFence.claim(previous.admission)) {
+      // A clear between two coalesced events also abandons the older tickets.
+      _pendingTranscriptTickets.clear();
+    }
+    _pendingTranscript = (
+      snapshot: snapshot,
+      admission: _cacheWriteFence.admitTranscript(
+        brokerSourceKey: brokerProfileId,
+        tool: arg.tool,
+        sessionId: arg.sessionId,
+      ),
+      repository:
+          previous?.repository ?? ref.read(sessionTranscriptRepositoryProvider),
+    );
 
     final attachTicket = event is HistoryWireEvent
         ? event.attachTicket?.trim()
@@ -1718,14 +1735,28 @@ class SessionDetailController
       }
     }
 
-    _drainTranscriptPersistence();
+    if (event is MessageWireEvent &&
+        event.message.type == AgentMessageType.modelOutput &&
+        event.message.modelOutputDelta != null &&
+        !event.message.modelOutputFinal) {
+      // One fixed deadline per batch. A continuous stream must still reach
+      // disk, and a delta must never delay an already due write or receipt.
+      if (previous == null) {
+        _transcriptSaveTimer = Timer(
+          const Duration(milliseconds: 500),
+          _flushTranscriptPersistence,
+        );
+      }
+      return;
+    }
+    _flushTranscriptPersistence();
   }
 
   Future<void> _commitTranscriptSnapshot(
-    SessionTranscriptSnapshot snapshot, {
-    required SessionCacheWriteAdmission admission,
+    _PendingTranscript pending, {
     required List<_PendingAttachTicket> tickets,
   }) async {
+    final (:snapshot, :admission, :repository) = pending;
     // Snapshots are profile-scoped. If the active profile already changed away
     // from this snapshot's profile, never write it or touch its tickets; the
     // original broker reissues any unacknowledged ticket on reattach.
@@ -1738,9 +1769,10 @@ class SessionDetailController
       return;
     }
     try {
-      await ref.read(sessionTranscriptRepositoryProvider).upsert(snapshot);
+      await repository.upsert(snapshot);
     } on Object catch (error) {
       for (final ticket in tickets) {
+        if (_disposed) return;
         if (_brokerScopeKey == ticket.brokerScopeKey &&
             identical(_connection, ticket.connection)) {
           try {
@@ -1750,7 +1782,7 @@ class SessionDetailController
           }
         }
       }
-      if (_brokerScopeKey == snapshot.brokerProfileId) {
+      if (!_disposed && _brokerScopeKey == snapshot.brokerProfileId) {
         state = state.copyWith(
           error: LocalizedFailure.from(error, lead: FailureLead.saveTranscript),
         );
@@ -1762,6 +1794,7 @@ class SessionDetailController
     // later snapshot supersedes earlier ones for the same session, acking every
     // accumulated ticket after this one commit is sound.
     for (final ticket in tickets) {
+      if (_disposed) return;
       if (_brokerScopeKey != ticket.brokerScopeKey ||
           !identical(_connection, ticket.connection)) {
         // Never forward an old profile/connection's ticket to a newly selected
@@ -1772,7 +1805,7 @@ class SessionDetailController
       try {
         await ticket.connection.sendAck(ticket.ticket);
       } on Object catch (error) {
-        if (_brokerScopeKey == ticket.brokerScopeKey) {
+        if (!_disposed && _brokerScopeKey == ticket.brokerScopeKey) {
           state = state.copyWith(
             error: LocalizedFailure.from(
               error,
@@ -1811,6 +1844,7 @@ class SessionDetailController
         return;
       }
       if (status != SessionDetailConnectionStatus.connected) {
+        _flushTranscriptPersistence();
         _interruptTurnGeneration++;
         _interruptClientMessageId = null;
         _clearHistoryPageTracking();
@@ -2442,6 +2476,9 @@ class SessionDetailController
         _completeHandoff(false);
       }
       _enqueueTranscriptPersistence(event);
+      if (turnEnded || event is EndedWireEvent) {
+        _flushTranscriptPersistence();
+      }
       if (event is HistoryWireEvent || event is MessageWireEvent) {
         // State is committed by here, so the transcript this reads is the one
         // the frame just produced.

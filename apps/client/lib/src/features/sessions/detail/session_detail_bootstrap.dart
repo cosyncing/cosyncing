@@ -25,14 +25,33 @@ extension _SessionDetailBootstrap on SessionDetailController {
   }) {
     final cancellation = _TransportAttachCancellation();
     _transportAttachCancellations.add(cancellation);
-    final body = _attachOnceBody(intent, routeContinuation: routeContinuation);
+    // Capture the endpoint as well as the profile id once per attempt. A
+    // re-pointed profile must never consume the previous broker's read.
+    final source = RosterSource.of(ref.read(activeBrokerProfileProvider));
+    final fence = _cacheWriteFence;
+    final readAdmission = source == null
+        ? null
+        : fence.admitTranscript(
+            brokerSourceKey: source.storageKey,
+            tool: arg.tool,
+            sessionId: arg.sessionId,
+          );
+    final body = _attachOnceBody(
+      intent,
+      source: source,
+      readAdmission: readAdmission,
+      routeContinuation: routeContinuation,
+    );
     return cancellation.settle(body).whenComplete(() {
+      fence.release(readAdmission);
       _transportAttachCancellations.remove(cancellation);
     });
   }
 
   Future<void> _attachOnceBody(
     SessionDetailAttachIntent intent, {
+    required RosterSource? source,
+    required SessionCacheWriteAdmission? readAdmission,
     SessionRouteContinuation? routeContinuation,
   }) async {
     final attempt = ++_bootstrapAttempt;
@@ -56,9 +75,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
       detachedByUser: false,
     );
 
-    final profile = ref.read(activeBrokerProfileProvider);
-    if (profile == null) {
-      _connectionSource = null;
+    if (source == null) {
       await _resetConnectionForProfileSwitch();
       state = state.copyWith(
         connectionStatus: SessionDetailConnectionStatus.disconnected,
@@ -74,13 +91,6 @@ extension _SessionDetailBootstrap on SessionDetailController {
       return;
     }
 
-    // The broker this attach is for: (profile, endpoint), not the profile id
-    // alone. Re-pointing a profile at another machine keeps its id, so
-    // comparing ids reused the connection to the OLD broker and let its frames
-    // land as the new one's. This is the value every guard below compares
-    // against — it is read ONCE, so a switch mid-attach cannot make an earlier
-    // step believe it is still current.
-    final source = RosterSource.ofProfile(profile);
     final connectedSource = _connectionSource;
     final transcriptScope = _transcriptScopeKey;
     final brokerChanged =
@@ -126,7 +136,6 @@ extension _SessionDetailBootstrap on SessionDetailController {
     }
 
     if (client == null) {
-      _connectionSource = null;
       await _resetConnectionForProfileSwitch();
       state = state.copyWith(
         connectionStatus: SessionDetailConnectionStatus.disconnected,
@@ -172,6 +181,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
       source.storageKey,
       attempt,
       cached,
+      readAdmission!,
     );
 
     if (!_isCurrentBootstrapAttempt(attempt) ||
@@ -472,26 +482,30 @@ extension _SessionDetailBootstrap on SessionDetailController {
   }
 
   bool _isCurrentBootstrapAttempt(int attempt) =>
+      !_disposed &&
       attempt == _bootstrapAttempt &&
       _bootstrapAttempt != 0 &&
       state.bootstrapState.attempt == attempt;
 
   Future<void> _retireBootstrapAfterProfileChange(int attempt) async {
-    if (attempt != _bootstrapAttempt) return;
+    if (_disposed || attempt != _bootstrapAttempt) return;
     _abortBootstrapActionRefresh(attempt: attempt);
-    _connectionSource = null;
+    final reset = _resetConnectionForProfileSwitch();
     _transcriptScopeKey = null;
     _historyViewportAnchorKey = null;
     _establishedAttachIntent = null;
     _releaseStagedAttachments();
     state = SessionDetailState(tool: arg.tool, sessionId: arg.sessionId);
-    await _resetConnectionForProfileSwitch();
+    await reset;
   }
 
   Future<SessionTranscriptSnapshot?> _readCachedTranscript(
     String brokerProfileId,
   ) async {
     try {
+      final clear = _cacheWriteFence.lastClear;
+      if (clear != null) await clear;
+      if (_disposed) return null;
       return await ref
           .read(sessionTranscriptRepositoryProvider)
           .load(brokerProfileId: brokerProfileId, sessionKey: arg);
@@ -505,6 +519,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
     String brokerProfileId,
     int attempt,
     Future<SessionTranscriptSnapshot?>? cached,
+    SessionCacheWriteAdmission readAdmission,
   ) async {
     if (!_isCurrentBootstrapAttempt(attempt) || state.events.isNotEmpty) {
       return state.bootstrapState.hasCachedMessages ||
@@ -514,6 +529,7 @@ extension _SessionDetailBootstrap on SessionDetailController {
       final snapshot = await cached;
       if (snapshot == null ||
           !_isCurrentBootstrapAttempt(attempt) ||
+          !_cacheWriteFence.claim(readAdmission) ||
           snapshot.brokerProfileId != brokerProfileId ||
           snapshot.sessionKey != arg ||
           _brokerScopeKey != brokerProfileId ||

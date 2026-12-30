@@ -652,7 +652,28 @@ void main() {
         for (var i = 0; i < 10; i++) answerRow('Live $i', key: 'l$i'),
       ], id: 'short');
       await app.go('/sessions/codex/quiet');
-      await app.elapse(const Duration(seconds: 5));
+      // The larger tail can be encoded in a real isolate. Advancing fake
+      // time alone cannot guarantee that even the initial row was written.
+      final database = f.storage.database;
+      var saved = false;
+      final writes = database
+          .select(database.sessionTranscriptRows)
+          .watch()
+          .listen((rows) {
+            final byId = {for (final row in rows) row.sessionId: row};
+            saved =
+                byId['quiet']?.cursor == 'r100' &&
+                (byId['short']?.messagesJson.contains('"Live 9"') ?? false) &&
+                (byId['long']?.messagesJson.contains('"Live 999"') ?? false);
+          });
+      try {
+        await app.pumpNativeIoUntil(
+          () => saved,
+          reason: 'wait for the final long, short and quiet tails to commit',
+        );
+      } finally {
+        await writes.cancel();
+      }
       await f.quit();
 
       final restarted = await f.restart();

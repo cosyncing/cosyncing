@@ -17,6 +17,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/features/sessions/sessions.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/feature/app_driver.dart';
@@ -107,28 +108,45 @@ void main() {
       },
     );
 
-    featureTest('a delayed page that folds into the only line keeps loading '
-        'until there is room to scroll', (f) async {
-      final (app, broker) = await openPaging(
-        f,
-        total: 500,
-        latency: const Duration(milliseconds: 400),
-        row: (index) {
-          if (index < 300) return shortPagingRow(index);
-          final id = 'command-${index ~/ 2}';
-          return index.isEven ? toolCallRow(id) : toolResultRow(id);
-        },
-      );
-      expect(broker.older, isEmpty);
-      await app.wheel(-40);
-      expect(broker.older, hasLength(1));
-      await app.pumpFor(const Duration(seconds: 2));
-      expect(broker.older.map((request) => request.cursor), ['b400', 'b300']);
-      expect(
-        app.position.maxScrollExtent,
-        greaterThan(app.position.minScrollExtent),
-      );
-    });
+    for (final end in [false, true]) {
+      featureTest('a delayed folded page continues only while the reader '
+          'still wants older rows (End $end)', (f) async {
+        final (app, broker) = await openPaging(
+          f,
+          total: 500,
+          latency: const Duration(milliseconds: 400),
+          row: (index) {
+            if (index < 300) return shortPagingRow(index);
+            final id = 'command-${index ~/ 2}';
+            return index.isEven ? toolCallRow(id) : toolResultRow(id);
+          },
+        );
+        expect(broker.older, isEmpty);
+        await app.wheel(-40);
+        expect(broker.older, hasLength(1));
+        if (end) {
+          f.tester
+              .widget<SelectionArea>(
+                find.byKey(const Key('session-history-shortcut-focus')),
+              )
+              .focusNode!
+              .requestFocus();
+          await f.tester.pump();
+          await app.pageKey(LogicalKeyboardKey.end);
+        }
+        await app.pumpFor(const Duration(seconds: 2));
+        if (end) {
+          expect(broker.older.map((request) => request.cursor), ['b400']);
+          await app.wheel(-40);
+          await app.pumpFor(const Duration(seconds: 1));
+        }
+        expect(broker.older.map((request) => request.cursor), ['b400', 'b300']);
+        expect(
+          app.position.maxScrollExtent,
+          greaterThan(app.position.minScrollExtent),
+        );
+      });
+    }
 
     featureTest('a page is asked for once while it is on its way, and the '
         'wait the reader sat through is what is learned', (f) async {

@@ -201,6 +201,68 @@ void main() {
     );
 
     testWidgets(
+      'a slow replay keeps the reading position missing from a cached tail',
+      (tester) async {
+        useRoomyTestViewport(tester);
+        final connection = ScriptedSessionDetailConnection(
+          events: const [],
+          autoConnect: false,
+        );
+        final cache = InMemorySessionTranscriptRepository()
+          ..snapshot = SessionTranscriptSnapshot(
+            brokerProfileId: testBrokerScope(),
+            sessionKey: const SessionDetailKey(
+              tool: 'claude',
+              sessionId: 'session-1',
+            ),
+            messages: _variableHeightAgentMessages(2, startSeq: 119),
+            hasEarlier: false,
+            updatedAt: DateTime.utc(2026, 12, 30),
+          );
+        await tester.pumpWidget(
+          buildSessionDetailTestPage(
+            events: const [],
+            connection: connection,
+            transcriptRepository: cache,
+            viewportSeed: const SessionViewportSeed(
+              followTail: false,
+              anchorMessageKey: 'user-message:id:variable-message-55',
+              anchorViewportTop: 24,
+            ),
+          ),
+        );
+        // More than the layout retry limit. The cached messages remain
+        // readable, but cannot supply the saved anchor or replace it.
+        for (var frame = 0; frame < 36; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(
+          find.textContaining('Variable-height message 120.'),
+          findsOneWidget,
+        );
+        connection
+          ..emitState(SessionDetailConnectionStatus.connected)
+          ..emitEvent(
+            HistoryWireEvent(
+              messages: _variableHeightAgentMessages(120),
+              reset: true,
+              cursor: 'tail',
+            ),
+          );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Variable-height message 55.'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Variable-height message 120.'),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'continued trackpad movement pages again, and holding still chains a '
       'bounded number',
       (tester) async {

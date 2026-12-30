@@ -278,7 +278,9 @@ class BrokerSessionDetailConnection
              resolverRoute(resolver)?.socket ??
              adapterFactory ??
              FlutterWebSocketAdapter.new,
-         dio: resolverRoute(resolver)?.dio() ?? brokerTransportDio(transport),
+         dio:
+             resolverRoute(resolver)?.sessionClient() ??
+             brokerTransportDio(transport),
        );
 
   final SessionConnection _inner;
