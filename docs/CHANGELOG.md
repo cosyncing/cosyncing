@@ -40,6 +40,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Overview and usage show all servers from the start in the desktop and browser
   previews. They share one choice, also for limits, and count usage that two
   servers read from the same place once.
+- In the desktop and browser previews, web addresses and file names in a conversation
+  are links. A file opens beside the conversation at its line, and a name with
+  several matches lets you choose. Hold Ctrl, or Cmd on a Mac, to open any address
+  or path in the text, also in your own messages and in command output.
 - Drop-down lists in the desktop and browser previews look like the app's menus.
   New session lists the agents you can use first.
 - Desktop and browser previews now show recent conversations and usage figures

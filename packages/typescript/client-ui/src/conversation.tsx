@@ -1,7 +1,8 @@
 import { t, tr } from './i18n';
 import { clock, compactCount } from './counts';
 import { ToolAction, ToolGroup, toolRows, type DisplayRow } from './tool-activity';
-import { StructuredValue, Workspace } from './tool-output';
+import { StructuredValue } from './tool-output';
+import { useHeldLinks, WithLinks, Workspace, type FileReference } from './links';
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { elementScroll, observeElementOffset, useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, MonitorSmartphone, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
@@ -97,7 +98,7 @@ const TextMessage = memo(function TextMessage({ message, files, open, quote }: {
     {files && <div className="sent-files">{files.map(file => <FileCard key={file.artifactKey ?? file.path} file={file} open={open}/>)}</div>}
     {!files && paths.length > 0 && <div className="sent-files">{paths.map(file => <button className="attachment" key={file.path} title={file.path}
       onClick={() => workspace?.open(file.path)}><Paperclip/><span className="truncate">{file.name}</span></button>)}</div>}
-    {message.type === 'user-message' ? (body || message.queued) && <div className="bubble">{body}{message.queued && <small>{t('Queued')}</small>}</div> : <RichText source={text}/>}
+    {message.type === 'user-message' ? (body || message.queued) && <div className="bubble"><WithLinks text={body}/>{message.queued && <small>{t('Queued')}</small>}</div> : <RichText source={text}/>}
     {'bodyTruncated' in message && message.bodyTruncated && <small>{t('Message shortened by server')}</small>}
     <div className="row-actions">
       <button title={t('Copy Markdown')} onClick={() => navigator.clipboard.writeText(getText())}><Copy/></button>
@@ -231,9 +232,9 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
 // change when a call, its result and the rest of the group arrive separately.
 type Place = { key: string; top: number; position?: number; block?: number; offset?: number; previewY?: number };
 export const places = new WeakMap<Conversation, Place>();
-export function Transcript({ state, updating, conversation, client, jump, openFile, quote, mode }: {
+export function Transcript({ state, updating, conversation, client, jump, openFile, findFile, quote, mode }: {
   updating: boolean; client: Client; state: Snapshot; conversation: Conversation; jump?: { key: string; text?: string; position?: number }; openFile: (path: string, file?: Attachment, line?: number) => void;
-  quote: (text: string) => void; mode: Mode;
+  findFile: (file: FileReference, at: { x: number; y: number }) => void; quote: (text: string) => void; mode: Mode;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const follow = useRef(!places.has(conversation));
@@ -296,7 +297,11 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   const opener = useRef(openFile);
   opener.current = openFile;
   const workspace = useMemo(() => ({ client, target: conversation.ref,
-    open: (path: string, line?: number) => opener.current(path, undefined, line) }), [client, conversation]);
+    open: (path: string, line?: number) => opener.current(path, undefined, line),
+    find: (file: FileReference, at: { x: number; y: number }) => finder.current(file, at) }), [client, conversation]);
+  const finder = useRef(findFile);
+  finder.current = findFile;
+  useHeldLinks(container, workspace);
 
   function position(y: number) {
     y += shift;

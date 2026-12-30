@@ -493,6 +493,7 @@ const extra: Record<string, [string, string, string, string]> = {
   "Attachment unavailable.": ["附件不可用。", "添付ファイルを利用できません。", "첨부 파일을 사용할 수 없습니다.", "Adjunto no disponible."],
   "Find a file": ["查找文件", "ファイルを検索", "파일 찾기", "Buscar archivo"],
   "Search": ["搜索", "検索", "검색", "Buscar"],
+  "{file} was not found in this project": ["在此项目中未找到 {file}", "このプロジェクトに {file} は見つかりませんでした", "이 프로젝트에서 {file}을(를) 찾을 수 없습니다", "No se encontró {file} en este proyecto"],
   "No matching files": ["无匹配文件", "一致するファイルなし", "일치하는 파일 없음", "Sin archivos coincidentes"],
   "Close results": ["关闭结果", "結果を閉じる", "결과 닫기", "Cerrar resultados"],
   "Up one folder": ["上级目录", "上のフォルダへ", "상위 폴더로", "Subir una carpeta"],

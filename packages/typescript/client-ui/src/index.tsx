@@ -2,7 +2,7 @@ import { formatMessage, language, t, tr } from './i18n';
 import { StatusPanel } from './status-panel';
 import { Component, useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore, type DragEvent, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, Pin as PinIcon, PinOff, MessageSquare, Monitor, MoreHorizontal,
+import { FileText, Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, Pin as PinIcon, PinOff, MessageSquare, Monitor, MoreHorizontal,
   PanelBottom, PanelLeft, PanelRight, PanelsTopLeft, RefreshCw, Search, Settings, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Pin, Attach, Roster } from '@cosyncing/broker-client';
@@ -28,6 +28,7 @@ import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './nav
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
 import { fail, toast, Toasts } from './toasts';
+import { findFile, type FileMatch, type FileReference } from './links';
 import { Keys } from './keys';
 import { Preferences, type Category } from './settings';
 import { TabIcon } from './tab-icon';
@@ -1313,6 +1314,8 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
   const strip = useRef<HTMLDivElement>(null);
   const [{ room, font }, measure] = useState({ room: 0, font: '' });
   const [listed, listTabs] = useState<{ x: number; y: number }>();
+  const [choice, choose] = useState<{ x: number; y: number; actions: Action[] }>();
+  const looking = useRef({});
   useLayoutEffect(() => {
     const el = strip.current;
     if (!el) return;
@@ -1417,13 +1420,29 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
     anchor({ path: tab.path, line });
     set({ side: 'Files', ...showFile(pane, tab) });
   }
+  // A file a message names. One match opens, several let the reader choose.
+  function lookUp(file: FileReference, at: { x: number; y: number }) {
+    const here = looking.current = {};
+    const show = ({ path, type }: FileMatch) => {
+      if (type !== 'directory') return openFile(path, undefined, file.line);
+      anchor({ folder: localPath(path, session?.cwd) });
+      set({ side: 'Files' });
+    };
+    void findFile(client, conversation.ref, file, conversation.snapshot().rows).then(({ matches, more }) => {
+      if (looking.current !== here) return;
+      if (matches.length === 1 && !more) show(matches[0]!);
+      else if (matches.length) choose({ ...at, actions: matches.slice(0, 20).map(match =>
+        ({ label: localPath(match.path, session?.cwd), icon: match.type === 'directory' ? <Folder/> : <FileText/>, run: () => show(match) })) });
+      else toast(formatMessage('{file} was not found in this project', { file: file.path }), { ms: 4000 });
+    }).catch(e => fail(errorText(e)));
+  }
   const shows = filters[active] ?? (display.finalOnly ? 'answers' : display.hideTools ? 'concise' : 'full');
   const control = state.status === 'Offline' ? tr('sessionControlReconnecting') : state.status !== 'Online' ? t(state.status) :
     state.session?.authority?.prompt === 'answer-only' ? t('Answer only') : state.session?.authority?.prompt !== 'full' ? tr('sessionControlObserving') :
       session?.control?.terminalSync?.active ? tr('sessionControlSynced') : tr('sessionControlDriving');
 
   const transcript = <Transcript key={active} client={client} state={reading} conversation={conversation} jump={jump}
-    openFile={openFile} quote={quote} mode={shows} updating={updating}/>;
+    openFile={openFile} findFile={lookUp} quote={quote} mode={shows} updating={updating}/>;
   const previous = useRef<{ key: string; transcript: ReactNode }>(undefined);
   const [expired, expire] = useState(false);
   const switching = previous.current && previous.current.key !== active && !reading.rows.length &&
@@ -1525,6 +1544,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
         context({ pane: pane.id, key: pane.active, x: rect.left, y: rect.bottom });
       }}><MoreHorizontal/></button>
     </header>
+    {choice && <TabMenu menu={choice} actions={choice.actions} close={() => choose(undefined)}/>}
     {listed && <TabMenu menu={listed} close={() => listTabs(undefined)} actions={tabs.map(key => ({
       label: label(key), icon: <TabIcon tab={key}/>, run: () => open(key) }))}/>}
     {zone && <div className={'drop ' + zone}>{t('Open here')}</div>}

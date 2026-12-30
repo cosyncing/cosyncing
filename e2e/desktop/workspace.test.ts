@@ -1147,7 +1147,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         { t: 'tool-call', callId: 'check', name: 'bash', args: check },
         { t: 'tool-result', callId: 'check', name: 'bash', args: check, isError: true, details: { exitCode: 1 },
           result: 'No matching test files found for watcher.test.ts' },
-        { t: 'final', key: 'answer', text: 'The index is rebuilt in **two places**.\n\n- On startup, the app reads the saved index.\n- When a document changes, only its own entry is updated.\n\nThe next step is to check the watcher in `src/index.ts`. A full scan costs $n^2$ comparisons.' },
+        { t: 'final', key: 'answer', text: 'The index is rebuilt in **two places**.\n\n- On startup, the app reads the saved index.\n- When a document changes, only its own entry is updated.\n\nThe next step is to check the watcher in `src/index.ts`. A full scan costs $n^2$ comparisons. The [guide](https://example.com/guide) says more.' },
         { t: 'run', key: 'review', turnId: 'review', status: 'done', assistantMessageKey: 'answer', totalRuntimeMs: 13200,
           tokens: { input: 126450, output: 12848, cacheRead: 1200000, cacheWrite: 875, cost: 0.0512 } },
         { t: 'runtime-totals', value: { turnCount: 1, agentRuntimeMs: 12000, totalRuntimeMs: 13200 } },
@@ -1383,6 +1383,29 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await output.innerText()).not.toContain('"description"');
       await steps.scrollIntoViewIfNeeded();
       await capture('tools');
+      // With Ctrl or Cmd any path in the text is a link.
+      const source = page.locator('.panel .source');
+      const line = () => source.locator('mark').evaluate(node => node.parentElement!.dataset.line);
+      await output.getByText(/src\/index\.ts:42:rebuildIndex/).click({ modifiers: ['ControlOrMeta'], position: { x: 24, y: 14 } });
+      await source.locator('mark').waitFor();
+      expect(await line()).toBe('42');
+      await button('Close panel').click();
+      // A file in a reply opens with a click. An address asks first, unless
+      // the key says it is meant.
+      await transcript.locator('a.file-name').getByText('src/index.ts').click();
+      await source.getByText('// startup').waitFor();
+      await button('Close panel').click();
+      await app.evaluate(({ dialog, shell }) => {
+        const opened: string[] = [];
+        Object.assign(globalThis, { opened });
+        Object.assign(dialog, { showMessageBox: async () => { opened.push('asked'); return { response: 0 }; } });
+        Object.assign(shell, { openExternal: async (url: string) => { opened.push(url); } });
+      });
+      const opened = () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+      await transcript.getByRole('link', { name: 'guide' }).click();
+      await eventually(async () => (await opened()).join() === 'asked', { what: 'the question before leaving the app' });
+      await transcript.getByRole('link', { name: 'guide' }).click({ modifiers: ['ControlOrMeta'] });
+      await eventually(async () => (await opened()).join() === 'asked,https://example.com/guide', { what: 'the address in the browser' });
       await command.locator('summary').click();
       const file = actions.filter({ hasText: 'Read index.ts' });
       await file.locator('summary').click();
@@ -1390,7 +1413,6 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await file.locator('.lines').innerText()).toBe('41\n42\n43');
       // A tool's own path opens the file at the line it read.
       await file.getByRole('button', { name: 'src/index.ts:41' }).click();
-      const source = page.locator('.panel .source');
       await source.locator('mark').waitFor();
       expect(await source.evaluate(node => {
         const row = node.querySelector('mark')!.getBoundingClientRect();

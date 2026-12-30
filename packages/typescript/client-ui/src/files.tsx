@@ -10,7 +10,7 @@ import { Reader } from './viewers';
 import { deliveredFile, mediaType, readError, readFile, type ReaderFile, type Position } from './file-data';
 import { t } from './i18n';
 
-export type FileLocation = { path?: string; line?: number; hash?: string };
+export type FileLocation = { path?: string; line?: number; hash?: string; folder?: string };
 const positions = new Map<string, Position>();
 
 export function Files({ pane, set, account, client, target, rows, cwd, location, anchor, expanded, expand,
@@ -72,7 +72,8 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
     if (!panel.current?.contains(document.activeElement) && panel.current?.closest('.pane.focus')) focusTab();
   }, [selected]);
   useLayoutEffect(() => {
-    if (location && panel.current!.clientWidth < 620) { toggle(false); focusTab(); }
+    if (location?.folder !== undefined) { toggle(true); show({ path: location.folder }); }
+    else if (location && panel.current!.clientWidth < 620) { toggle(false); focusTab(); }
   }, [location]);
   useEffect(() => {
     let current = true;
