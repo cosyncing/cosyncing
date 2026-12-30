@@ -14,7 +14,7 @@ export const ready = new Promise<void>((resolve, reject) => {
 });
 
 const render = rehypeKatex({ trust: false, maxSize: 10, maxExpand: 300, strict: 'error' });
-type Root = Parameters<typeof render>[0];
+export type Root = Parameters<typeof render>[0];
 type Child = Root['children'][number];
 
 export function formulas(): typeof render {
@@ -33,7 +33,9 @@ export function formulas(): typeof render {
         const part: Root = { type: 'root', children: [node] };
         const before = file.messages.length;
         if (source.length <= 4096) render(part, file);
-        children[i] = file.messages.length > before || source.length > 4096 ? { type: 'text', value: source } : part.children[0]!;
+        const result = file.messages.length > before || source.length > 4096 ? { type: 'text' as const, value: source } : part.children[0]!;
+        if (result.type === 'element') result.properties['data-md'] = node.properties['data-md'];
+        children[i] = result;
       }
     }
     visit(tree.children);

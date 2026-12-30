@@ -10,6 +10,7 @@ import { CONTEXT_INJECTION_EVENT, PEER_MESSAGE_EVENT, STEERING_MESSAGE_EVENT, ty
 import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { measureInput, RichText, type Attachment } from './panels';
+import { copyMarkdown, markdownSource, selectionText } from './copy-markdown';
 import { Dictation, readText, stopReading } from './voice';
 import { HistoryBar, type Bar } from './history-bar';
 import { messageKeys, useHistoryWindow } from './history-window';
@@ -92,19 +93,23 @@ const TextMessage = memo(function TextMessage({ message, files, open, quote }: {
   const text = words(message);
   const { body, paths } = message.type === 'user-message' ? splitFiles(text) : { body: text, paths: [] };
   const workspace = useContext(Workspace);
-  const getText = () => window.getSelection()?.toString() || text;
-  return <article className={message.type === 'user-message' ? 'mine' + (message.queued ? ' queued' : '') : 'reply'}>
+  const getText = (button: HTMLElement, markdown = true) => {
+    const article = button.closest('article')!;
+    return selectionText(article, markdown) || (markdown ? text : article.innerText);
+  };
+  return <article ref={message.type === 'user-message' ? undefined : markdownSource(text)}
+    className={message.type === 'user-message' ? 'mine' + (message.queued ? ' queued' : '') : 'reply'}>
     {files && <div className="sent-files">{files.map(file => <FileCard key={file.artifactKey ?? file.path} file={file} open={open}/>)}</div>}
     {!files && paths.length > 0 && <div className="sent-files">{paths.map(file => <button className="attachment" key={file.path} title={file.path}
       onClick={() => workspace?.open(file.path)}><Paperclip/><span className="truncate">{file.name}</span></button>)}</div>}
     {message.type === 'user-message' ? (body || message.queued) && <div className="bubble">{body}{message.queued && <small>{t('Queued')}</small>}</div> : <RichText source={text}/>}
     {'bodyTruncated' in message && message.bodyTruncated && <small>{t('Message shortened by server')}</small>}
-    <div className="row-actions">
-      <button title={t('Copy Markdown')} onClick={() => navigator.clipboard.writeText(getText())}><Copy/></button>
-      <button title={t('Quote')} onClick={() => quote(getText())}><Quote/></button>
-      {'speechSynthesis' in window && <button title={t('Read aloud or stop')} onClick={() => {
+    <div className="row-actions" onMouseDown={e => e.preventDefault()}>
+      <button title={t('Copy Markdown')} onClick={e => navigator.clipboard.writeText(getText(e.currentTarget))}><Copy/></button>
+      <button title={t('Quote')} onClick={e => quote(getText(e.currentTarget))}><Quote/></button>
+      {'speechSynthesis' in window && <button title={t('Read aloud or stop')} onClick={e => {
         if (speechSynthesis.speaking) stopReading();
-        else readText(getText());
+        else readText(getText(e.currentTarget, false));
       }}><Volume2/></button>}
     </div>
   </article>;
@@ -115,7 +120,7 @@ function Aside({ icon, title, source, text, truncated }: {
 }) {
   return <details className="tool-action aside"><summary>{icon}<span className="tool-name"><span>{title}</span>
     <small className="truncate">{text.trim().split('\n')[0]!.slice(0, 200)}</small></span><ChevronRight/></summary>
-    <div className="tool-output">{source && <small>{source}</small>}<RichText source={text}/>
+    <div className="tool-output" ref={markdownSource(text)}>{source && <small>{source}</small>}<RichText source={text}/>
       {truncated && <small>{tr('transcriptContextTruncated')}</small>}</div></details>;
 }
 function NamedEvent({ name, payload }: { name: string; payload: unknown }) {
@@ -573,7 +578,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
         conversation.page(state.pageError === 'newer');
       }}>{t('Retry')}</button></> : seeking ? <><LoaderCircle className="spin"/>{t('Going to the start…')}</> : t('Loading…')}
     </div>}
-    <div className="transcript" id={id} ref={container} tabIndex={0} aria-label={t('Conversation')} onClickCapture={e => {
+    <div className="transcript" id={id} ref={container} tabIndex={0} onCopy={copyMarkdown} aria-label={t('Conversation')} onClickCapture={e => {
       if ((e.target as Element).closest('summary, .tool-output button')) {
         follow.current = false;
         remember(e.currentTarget);

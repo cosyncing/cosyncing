@@ -1132,6 +1132,11 @@ test('walk the desktop workspace from overview to settings with a draft open', a
     const scan = { command: 'cd atlas && rg -n rebuildIndex src', description: 'Find the index entry points' };
     const read = { path: 'src/index.ts', offset: 40, limit: 3 };
     const check = { command: 'bun test watcher.test.ts', description: 'Check the file watcher' };
+    const introduction = 'The index is rebuilt in **two places**.\n\n- On startup, the app reads the saved index.\n- When a document changes, only its own entry is updated.';
+    const triggers = '| Trigger | Work |\n|---|---|\n| Startup | Load |\n| Change | Update |';
+    const instructions = 'The next step is to check the [watcher](https://example.com/watch) in `src/index.ts`. ' +
+      'A full scan costs $5 for $n^2$ comparisons.\n\n```sh\nbun test watcher.test.ts\n```';
+    const answer = introduction + '\n\n---\n\n' + triggers + '\n\n' + instructions;
     const pi = await PiBridgeSession.open(api, broker.paths.root, 'atlas', {
       title: 'Review the search index',
       history: [
@@ -1147,7 +1152,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
         { t: 'tool-call', callId: 'check', name: 'bash', args: check },
         { t: 'tool-result', callId: 'check', name: 'bash', args: check, isError: true, details: { exitCode: 1 },
           result: 'No matching test files found for watcher.test.ts' },
-        { t: 'final', key: 'answer', text: 'The index is rebuilt in **two places**.\n\n- On startup, the app reads the saved index.\n- When a document changes, only its own entry is updated.\n\nThe next step is to check the watcher in `src/index.ts`. A full scan costs $n^2$ comparisons.' },
+        { t: 'final', key: 'answer', text: answer },
         { t: 'run', key: 'review', turnId: 'review', status: 'done', assistantMessageKey: 'answer', totalRuntimeMs: 13200,
           tokens: { input: 126450, output: 12848, cacheRead: 1200000, cacheWrite: 875, cost: 0.0512 } },
         { t: 'runtime-totals', value: { turnCount: 1, agentRuntimeMs: 12000, totalRuntimeMs: 13200 } },
@@ -1363,6 +1368,49 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await transcript.locator('.run-summary data').textContent()).toBe('12.8k');
       await transcript.locator('.katex-html').getByText('2', { exact: true }).waitFor();
       await capture('conversation');
+      const reply = transcript.locator('article.reply').filter({ hasText: 'two places' });
+      const copyButton = reply.getByTitle('Copy Markdown');
+      await transcript.focus();
+      const copied = (expected: string) => eventually(async () => {
+        const text = await app.evaluate(({ clipboard }) => clipboard.readText());
+        expect(text.replaceAll('\r\n', '\n')).toBe(expected);
+        return true;
+      }, { what: 'copied Markdown' });
+      async function copyReply(first: string, last = first, from = 0, to?: number) {
+        await reply.evaluate((article, { first, last, from, to }) => {
+          const range = document.createRange();
+          const start = article.querySelector(first)!, end = article.querySelector(last)!;
+          range.setStart(start.firstChild!, from);
+          if (to == null) range.setEnd(end, end.childNodes.length);
+          else range.setEnd(end.firstChild!, to);
+          window.getSelection()!.removeAllRanges();
+          window.getSelection()!.addRange(range);
+        }, { first, last, from, to });
+        await page.keyboard.press('ControlOrMeta+c');
+      }
+      await copyReply('p', 'table');
+      await copied(introduction + '\n\n---\n\n' + triggers);
+      await copyReply('th:last-child', 'td');
+      await copied('|  | Work |\n| --- | --- |\n| Startup |  |');
+      await copyReply('p:last-of-type', 'p a', 'The next step is to '.length, 5);
+      await copied('check the [watch](https://example.com/watch)');
+      await copyReply('p:last-of-type', 'pre code');
+      await copied(instructions);
+      await copyReply('pre code');
+      await copied('bun test watcher.test.ts');
+      await copyReply('.katex');
+      await copied('$n^2$');
+      await reply.locator('p a').evaluate(link => window.getSelection()!.selectAllChildren(link));
+      await copyButton.click();
+      await copied('[watcher](https://example.com/watch)');
+      await transcript.locator('.run-summary').evaluate(footer => window.getSelection()!.selectAllChildren(footer));
+      await copyButton.click();
+      await copied(answer);
+      await copyReply('p code');
+      await copied('src/index.ts');
+      await page.evaluate(() => window.getSelection()!.removeAllRanges());
+      await copyButton.click();
+      await copied(answer);
       await rail.getByText(running.title, { exact: true }).click({ modifiers: ['ControlOrMeta'] });
       await page.locator('.pane.focus .toolbar').getByText(running.title).waitFor();
       await capture('split');

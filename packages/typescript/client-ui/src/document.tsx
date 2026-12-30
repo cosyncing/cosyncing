@@ -1,7 +1,8 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy, Link } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
-import Markdown from 'react-markdown';
+import Markdown, { type ExtraProps } from 'react-markdown';
+import { copyMarkdown, markdownSource } from './copy-markdown';
 import { useMarkdown } from './markdown';
 import { Code } from './code';
 import { t } from './i18n';
@@ -51,11 +52,11 @@ function Picture({ path, alt, read }: { path: string; alt: string; read: ReturnT
   return url && !error ? <img src={url} alt={alt} onError={() => fail(t('Picture unavailable.'))}/> :
     <span>{alt}{error && <small> · {error}</small>}</span>;
 }
-function Block({ children }: { children?: ReactNode }) {
+function Block({ children, node }: { children?: ReactNode } & ExtraProps) {
   const pre = useRef<HTMLPreElement>(null);
   const [copied, set] = useState(false);
   const [error, fail] = useState('');
-  return <div className="doc-code"><pre ref={pre}>{children}</pre>
+  return <div className="doc-code"><pre ref={pre} data-md={node?.properties['data-md']}>{children}</pre>
     {error && <small role="alert">{error}</small>}
     <button aria-label={t('Copy')} onBlur={() => { set(false); fail(''); }} onClick={() =>
       navigator.clipboard.writeText(pre.current!.textContent).then(() => set(true), e => fail(readError(e)))}>
@@ -104,8 +105,8 @@ export const Document = memo(function Document({ path, text, client, target, ope
   const markdown = useMarkdown(frontMatter.body);
   const content = useMemo(() => {
     const { lines, fields, table } = frontMatter;
-    const heading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') => ({ children }: { children?: ReactNode }) =>
-      <Tag>{children}<a className="heading-link" aria-label={t('Heading link')} href="#" onClick={e => {
+    const heading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') => ({ children, node }: { children?: ReactNode } & ExtraProps) =>
+      <Tag data-md={node?.properties['data-md']}>{children}<a className="heading-link" aria-label={t('Heading link')} href="#" onClick={e => {
         e.preventDefault();
         e.currentTarget.parentElement?.scrollIntoView({ block: 'start' });
       }}><Link/></a></Tag>;
@@ -114,7 +115,7 @@ export const Document = memo(function Document({ path, text, client, target, ope
         <tr key={i}><th>{field?.[1]}</th><td>{field?.[2] ?? lines![i]}</td></tr>)}</tbody></table></div>}
       <Markdown {...markdown} skipHtml urlTransform={url => url} components={{
         h1: heading('h1'), h2: heading('h2'), h3: heading('h3'), h4: heading('h4'), h5: heading('h5'), h6: heading('h6'),
-        table: ({ children }) => <div className="doc-table"><table>{children}</table></div>,
+        table: ({ children, node }) => <div className="doc-table"><table data-md={node?.properties['data-md']}>{children}</table></div>,
         pre: Block,
         code: ({ className, children }) => typeof children === 'string' ?
           <Code text={children} language={/language-(\S+)/.exec(className ?? '')?.[1]}/> : <code>{children}</code>,
@@ -125,14 +126,15 @@ export const Document = memo(function Document({ path, text, client, target, ope
           return file ? <Picture path={file} alt={alt || file} read={read}/> :
             <span className="blocked">{alt} · {address}</span>;
         },
-        a: ({ href, children }) => {
-          if (!href) return <span>{children}</span>;
-          if (/^https?:\/\//i.test(href)) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+        a: ({ href, children, node }) => {
+          const link = { 'data-md': node?.properties['data-md'], 'data-link': href };
+          if (!href) return <span {...link}>{children}</span>;
+          if (/^https?:\/\//i.test(href)) return <a {...link} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
           const hash = href.split('#')[1];
           const file = relative(path, href.replace(/:\d+(?::\d+)?$/, ''));
-          if (!file && !href.startsWith('#')) return <span>{children}</span>;
+          if (!file && !href.startsWith('#')) return <span {...link}>{children}</span>;
           const line = /(?:#L|:)(\d+)(?:[-:].*)?$/i.exec(href)?.[1];
-          return <a href={href.startsWith('#') ? href : '#'} onClick={e => {
+          return <a {...link} href={href.startsWith('#') ? href : '#'} onClick={e => {
             e.preventDefault();
             if (!file && !line) follow(hash ?? '');
             else opener.current(file ?? path, line ? { line: Number(line) } : { hash });
@@ -141,6 +143,6 @@ export const Document = memo(function Document({ path, text, client, target, ope
       }}/>
     </>;
   }, [text, path, read]);
-  return <article ref={root} className="document" onScroll={e => { position.document = e.currentTarget.scrollTop; }}>
-    <div>{content}</div></article>;
+  return <article ref={root} className="document" onCopy={copyMarkdown} onScroll={e => { position.document = e.currentTarget.scrollTop; }}>
+    <div ref={markdownSource(frontMatter.body)}>{content}</div></article>;
 });

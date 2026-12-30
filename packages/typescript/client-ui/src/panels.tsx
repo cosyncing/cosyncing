@@ -93,8 +93,11 @@ function Rendered({ source, pictures, plain }: Rich & { plain?: boolean }) {
       const url = /^data:image\/(?:png|gif|webp|jpeg|svg\+xml)[;,]/i.test(src) ? src : Object.hasOwn(pictures, src) && pictures[src];
       return url ? <img src={url} alt={alt}/> : <span>{alt}</span>;
     },
-    a: ({ href, children }) => href && /^https?:\/\//i.test(href) ?
-      <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
+    a: ({ href, children, node }) => {
+      const link = { 'data-md': node?.properties['data-md'], 'data-link': href };
+      return href && /^https?:\/\//i.test(href) ?
+        <a {...link} href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span {...link}>{children}</span>;
+    },
   }}/>;
 }
 export type Attachment = Extract<AgentMessage, { type: 'file-artifact' }>;
