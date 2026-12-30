@@ -265,7 +265,9 @@ nav>.search {position:relative}
   .splitter+main .panes:before {border-top-left-radius:11px}
   /* An expanded reader reaches up over the tabs, so nothing may cut it off. */
   .splitter+main .pane.top:first-child>:not(.tabs,:has(.files.expanded)),
-  .splitter+main .pane.top:first-child .files.expanded {border-top-left-radius:11px;overflow:hidden}
+  .splitter+main .pane.top:first-child .files.expanded {border-top-left-radius:11px}
+  .splitter+main .pane.top:first-child>.body:not(:has(.files.expanded)),
+  .splitter+main .pane.top:first-child .files.expanded {overflow:hidden}
 }
 /* Where the system can, that surface shows what is behind the window. Liquid
    glass is clearer than frosted glass. Behind an inactive window Windows shows
