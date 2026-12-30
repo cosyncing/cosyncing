@@ -6,7 +6,9 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 if (process.env.GITHUB_ACTIONS !== 'true' && process.env.TRIAL_SESSION !== '1') throw Error('Hosted machines only.');
-const from = process.env.TRIAL_FROM!, to = process.env.TRIAL_TO || process.env.TRIAL_FROM!;
+// A fresh computer gets the new release at once.
+const fresh = process.env.TRIAL_MODE === 'fresh';
+const from = fresh ? process.env.TRIAL_TO! : process.env.TRIAL_FROM!, to = process.env.TRIAL_TO || process.env.TRIAL_FROM!;
 // The unpacked package, when there is no published release to update to yet.
 const built = process.env.TRIAL_TO ? '' : resolve(process.env.TRIAL_BUILT ?? 'output/built');
 const windows = process.platform === 'win32', mac = process.platform === 'darwin';
@@ -124,6 +126,28 @@ try {
   const setup = await cosy('setup', 'setup', '--yes', '--accept-managed-runtime-ownership');
   note('server runs', (await until('server', health, 90)).ok === true, { exit: setup.code, version: (await health()).version });
 
+  if (fresh) {
+    const paired = await offer();
+    open('--remote-debugging-port=9333');
+    let view = await page();
+    await until('pairing of the new app', paired, 60).catch(error => note('new app took the offer', false, String(error)));
+    await until('paired server', () => view.run('window.workspace.list().then(l=>l.length)'), 30).catch(() => 0);
+    await Bun.sleep(3000);
+    await view.shot('1-first-start'); await picture('1-first-screen');
+    note('new app is paired at the first start', ((await view.run('window.workspace.list().then(l=>l.length)')) as number) === 1, clean(await view.text()).slice(0, 200));
+    view.close();
+    await stop();
+    open('--remote-debugging-port=9333');
+    view = await page();
+    await until('session list', async () => /New session/.test(await view.text()), 60).catch(() => 0);
+    await view.shot('2-reopened');
+    note('new app opens again', /New session/.test(await view.text()));
+    const about = await view.run(`(async()=>[window.workspace.release.version, await window.workspace.release.check().catch(String)])()`);
+    note('new app knows its version', (about as unknown[])?.[0] === to, about);
+    view.close();
+    await stop();
+    process.exit(steps.every(s => s.ok) ? 0 : 1);
+  }
   const taken = await offer();
   open();
   await until('pairing of the previous app', taken, 60).catch(error => note('previous app took the offer', false, String(error)));

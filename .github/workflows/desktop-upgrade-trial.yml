@@ -11,17 +11,20 @@ permissions:
 env:
   TRIAL_FROM: 0.16.6
   # Empty: put the package built here in place of the installed app.
-  TRIAL_TO: ''
+  TRIAL_TO: 0.17.0
 
 jobs:
   upgrade:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.mode }} ${{ matrix.os }}
+    env:
+      TRIAL_MODE: ${{ matrix.mode }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        os: [ubuntu-24.04, windows-2025, macos-15]
+        mode: [update, fresh]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -73,6 +76,6 @@ jobs:
       - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
         if: ${{ always() }}
         with:
-          name: upgrade-trial-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: upgrade-trial-${{ matrix.mode }}-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: output/upgrade-trial
           retention-days: 5
