@@ -99,13 +99,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Filters in the desktop preview are a menu with submenus, counts and several
   choices for status and agent. **All servers** shows each server with its
   state and latest sessions, and uses the same filters.
-- Notices in the desktop preview close by themselves, "Tab closed" after two
-  seconds. A draft changed on another device shows that text with two buttons.
+- Notices in the desktop preview appear above the message box and close by
+  themselves, "Tab closed" after two seconds. A draft changed on another device shows that text with two buttons.
   A server that cannot be reached is marked at its name instead of a banner.
 - In the desktop preview, a tab always shows its title. The mouse wheel moves
   along tabs that do not fit. The side panel stays beside the conversation in
-  narrower panes and can be moved below it. Working sessions carry the logo's
-  two corners instead of a ring.
+  narrower panes and can be moved below it. Tabs are as wide as their titles,
+  and only the longest get shorter when space is tight. Working sessions show
+  three still dots.
 - The Electron and browser previews now pair each tool with its result.
   Expand a group of completed steps to inspect commands, file previews
   and structured results. Failed steps remain visible. Overview uses
