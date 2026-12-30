@@ -174,15 +174,18 @@ try {
     note('new app knows its version', (about as unknown[])?.[0] === to, about);
     view.close();
     if (!built) {
-      const again = await cosy('update-again', 'update', '--yes', '--manifest', manifest);
-      note('nothing to update with the new app open', receipt().version === to, { exit: again.code, running: await running() });
+      const twice = await cosy('update-again', 'update', '--yes', '--manifest', manifest);
+      note('nothing to update with the new app open', receipt().version === to, { exit: twice.code, running: await running() });
     }
     await stop();
     open('--remote-debugging-port=9333');
     view = await page();
+    if (!mac) await view.run("[...document.querySelectorAll('button')].find(b=>b.innerText==='Done')?.click()");
+    const again = Date.now();
     await until('session list', async () => /New session/.test(await view.text()), 60).catch(() => 0);
+    const opened = Math.round((Date.now() - again) / 1000);
     await view.shot('3-reopened');
-    note('new app opens again', /New session|previous app/i.test(await view.text()));
+    note('new app opens again', mac ? /previous app/i.test(await view.text()) : /New session/.test(await view.text()), { opened });
     view.close();
     await stop();
   }
