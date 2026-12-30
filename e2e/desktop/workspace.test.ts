@@ -406,7 +406,11 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       try {
         await first.locator('.tab.selected').getByTitle('Close session').click();
         await transcript.getByText(/^Review item 0 /).waitFor();
-        await first.locator('.control').filter({ hasText: 'Updating' }).waitFor();
+        // The session list already tells the state while the answer is missing.
+        await first.locator('.control').filter({ hasText: /^(Idle|Working|Ready to review) · Updating$/ }).waitFor();
+        await first.getByTitle('Session status').click();
+        await first.locator('.status-panel .now').getByText('Updating', { exact: true }).waitFor();
+        await first.getByTitle('Session status').click();
         expect(await first.locator('[data-prompt], [data-decision], .live-band:visible').count()).toBe(0);
       } finally { primary.resume(); }
       await first.locator('.control').filter({ hasText: 'Updating' }).waitFor({ state: 'hidden' });

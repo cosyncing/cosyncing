@@ -1365,6 +1365,9 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
   }, [conversation, preview || authorized]);
   // Until the first history since opening. A dropped connection keeps the page.
   const updating = state.historyMs === undefined;
+  const opening = updating && !offline && (state.status === 'Connecting' || state.status === 'Online');
+  // The list already tells what the session does.
+  const known = opening && authorized ? lineage.get(active)?.status ?? activeSession?.status : undefined;
   const expanded = !page && side === 'Files' && full && !updating;
   const prior = useMemo(() => updating && state.rows.length ? previewRows(state.rows) : undefined, [updating, state.rows]);
   const reading = prior ? { ...state, rows: prior, compatible: false, outbox: undefined } : state;
@@ -1468,6 +1471,9 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
     state.session?.authority?.prompt === 'answer-only' ? t('Answer only') : state.session?.authority?.prompt !== 'full' ? tr('sessionControlObserving') :
       session?.control?.terminalSync?.active ? tr('sessionControlSynced') : tr('sessionControlDriving');
 
+  const waiting = !updating ? undefined : offline || state.status === 'Offline' ? t('Offline') :
+    opening && (known || prior?.length) ? t('Updating') : undefined;
+
   const transcript = <Transcript key={active} client={client} state={reading} conversation={conversation} jump={jump}
     openFile={openFile} findFile={lookUp} quote={quote} mode={shows} updating={updating}/>;
   const previous = useRef<{ key: string; transcript: ReactNode }>(undefined);
@@ -1505,6 +1511,8 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
         client={client} quoted={quoted} schedule={() => modal('Schedule')}/>}
   </>, [conversation, state, pane, session?.cwd, shows, jump, quoted, authorized, switching, expired, language]);
   if (!box) return null;
+  // Status shows what is known so far. The other panels read the messages.
+  const settled = !updating || side === 'Status' || authorized && (state.slow || !opening);
   const reason = disabled('right');
   function label(key: string) {
     const page = pageOf(key);
@@ -1558,7 +1566,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
             const from = tabs.indexOf(pane.active), to = tabs.indexOf(key);
             select(tabs.slice(Math.min(from, to), Math.max(from, to) + 1));
           } else open(key);
-        }}><TabIcon tab={key} status={pageOf(key) || key === active && prior?.length ? undefined : lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/><span className="truncate">{label(key)}</span></button>
+        }}><TabIcon tab={key} status={pageOf(key) || key === active && prior?.length && !known ? undefined : lineage.get(key)?.status ?? allByKey.get(key)?.status ?? (key === active ? session?.status : undefined)} unread={finished.has(key)}/><span className="truncate">{label(key)}</span></button>
         <button title={t(pageOf(key) ? 'Close' : 'Close session')} onClick={() => close(selected.includes(key) ? selected : [key])}><X/></button></div>)}</div>
       {stop - first < tabs.length && <button className="more-tabs" title={t('All tabs')} aria-haspopup="menu" onClick={e => {
         const rect = e.currentTarget.getBoundingClientRect();
@@ -1583,9 +1591,10 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
             <strong className="truncate">{session?.title || titles[active] || t(state.status === 'Failed' ? 'Session' : 'Opening session…')}</strong>
             <small className="truncate">{[session && project(session), session?.tool].filter(Boolean).join(' / ')}</small>
           </button>
-          <small className={'control' + (prior?.length ? ' updating' : state.status === 'Online' ? '' : ' waiting')}>
-            {!updating && session && state.status === 'Online' && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/>
-              {session.status === 'working' && <Since start={state.run?.startedAt}/>} · </>}{updating && prior?.length ? t(offline || state.status === 'Offline' ? 'Offline' : 'Updating') : control}</small>
+          <small className={'control' + (known || prior?.length && state.status !== 'Failed' && state.status !== 'Ended' ? ' updating' : state.status === 'Online' ? '' : ' waiting')}>
+            {known ? <><StatusMark status={known} unread={finished.has(active)} words/> · </> :
+              !updating && session && state.status === 'Online' && <><StatusMark status={lineage.get(active)?.status ?? session.status} unread={finished.has(active)} words/>
+              {session.status === 'working' && <Since start={state.run?.startedAt}/>} · </>}{waiting ?? control}</small>
           {(state.status === 'Offline' || state.status === 'Ended') && <button className="reconnect" onClick={() => conversation.open()}>{t('Reconnect')}</button>}
           <button title={t('Find in session')} onClick={() => modal('Find')}><Search/></button>
           <button title={t('Review changes')} aria-pressed={side === 'Changes'} onClick={() => panel('Changes')}><GitCompare/></button>
@@ -1596,11 +1605,13 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
         {state.feedback && lasting && (state.status !== 'Failed' || !!prior?.length) && <div className="banner" role="status">{state.feedback}<span className="spacer"/>
           {state.status === 'Failed' && <button onClick={() => conversation.open()}>{t('Retry')}</button>}
           <button title={t('Dismiss')} onClick={() => conversation.dismiss()}><X/></button></div>}
+        {opening && state.slow && !!prior?.length && <div className="banner" role="status">{t('The server is slow to answer. These are the saved messages.')}<span className="spacer"/>
+          <button onClick={() => conversation.open()}>{t('Retry')}</button></div>}
         {focused && <Playback/>}
         {editor}
         </section>
-        {side && updating && <aside className="panel"><Busy shape="list"/></aside>}
-        {side && !updating && <>{beside ? <Splitter value={panelWidth} max={box.width - 325} set={width => set({ width })}/> :
+        {side && !settled && <aside className="panel"><Busy shape="list"/></aside>}
+        {side && settled && <>{beside ? <Splitter value={panelWidth} max={box.width - 325} set={width => set({ width })}/> :
           <Splitter below value={panelHeight} max={panelMost} set={height => set({ height })}/>}
           {side === 'Files' ? <Files key={active} account={id} pane={pane} set={set} target={conversation.ref} client={client}
             rows={state.rows} cwd={session?.cwd} location={location} anchor={anchor} expanded={expanded} expand={expand}
@@ -1614,7 +1625,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
                 jump={key => locate({ key })}/> :
               side === 'Terminal' ? <TerminalOutput rows={state.rows}/> :
               <StatusPanel key={active} client={client} conversation={conversation} session={session} state={state}
-                node={lineage.get(active)} server={name} open={open} fail={fail} mode={filters[active]}
+                waiting={updating ? { status: known, text: waiting ?? control } : undefined} node={lineage.get(active)} server={name} open={open} fail={fail} mode={filters[active]}
                 change={mode => {
                   const next = { ...filters };
                   if (mode) next[active] = mode;

@@ -35,7 +35,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - The desktop preview can bring over servers, sign-ins, settings and drafts
   from the previous app and pair automatically with a newly installed local server.
 - On desktop and in the browser, remembered servers now save whole conversations
-  in the background so you can scroll back and search earlier messages.
+  in the background so you can scroll back and search earlier messages. One that
+  has not changed is not fetched again when you restart the app.
+- In the desktop and browser previews, a conversation shows what its session is
+  doing while it is still opening, and says so when the server is slow or refuses.
 - In the desktop and browser previews, pin projects and sessions above the
   list and drag them into order; pins stay whatever the filters say. Filters
   open in a panel, with last active from one hour to 30 days or your own dates.

@@ -21,6 +21,7 @@ export function changeLanguage(value: string) {
 }
 const extra: Record<string, [string, string, string, string]> = {
   "Updating": ["正在更新", "更新中", "업데이트 중", "Actualizando"],
+  "The server is slow to answer. These are the saved messages.": ["服务器响应缓慢。这里显示的是已保存的消息。", "サーバーの応答に時間がかかっています。保存済みのメッセージを表示しています。", "서버 응답이 늦어지고 있습니다. 저장된 메시지를 표시합니다.", "El servidor tarda en responder. Estos son los mensajes guardados."],
   "Saving": ["正在保存", "保存中", "저장 중", "Guardando"],
   "Saved on this device": ["已保存在此设备上", "この端末に保存済み", "이 기기에 저장됨", "Guardado en este dispositivo"],
   "Ready": ["就绪", "準備完了", "준비됨", "Listo"],

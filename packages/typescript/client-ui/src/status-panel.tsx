@@ -126,37 +126,39 @@ function Setting({ label, value, copy }: { label: string; value?: string; copy?:
   </div>;
 }
 
-export function StatusPanel({ client, conversation, session, state, node, server, mode, change, open, opened, review, question, fail }: {
+export function StatusPanel({ client, conversation, session, state, waiting, node, server, mode, change, open, opened, review, question, fail }: {
   client: Client; conversation: Conversation; session?: SessionInfo; state: Snapshot; node?: RosterNode; server: string;
+  // Until the first answer of the server only the session list tells the state.
+  waiting?: { status?: SessionInfo['status']; text: string };
   mode?: Mode; change(mode?: Mode): void; open(key: string): void; opened(session: SessionInfo): void;
   review(path: string): void; question(key: string): void; fail(message: string): void;
 }) {
   const { allowed, why, driveButton, stop, context, used, currentModel } = sessionControls(state, conversation, fail, session);
   const files = useMemo(() => changedFiles(state.rows), [state.rows]);
   const parent = node?.parent;
-  const online = state.status === 'Online';
+  const online = !waiting && state.status === 'Online';
   const enabled = online && state.compatible && state.session?.authority?.canMutate;
   const settled = resolvedRequests(state.rows);
   const pending = state.rows.find(({ message: m }) => (m.type === 'question-request' || m.type === 'permission-request') &&
     m.blocking !== false && !settled.has(m.requestId));
   // A working subagent keeps its parent working, as in the session list.
-  const status = online ? pending ? 'needs-input' : node?.status ?? session?.status : undefined;
-  const reason = online ? !allowed && why : state.status === 'Ended' ? state.refusal : state.feedback || state.refusal;
+  const status = online ? pending ? 'needs-input' : node?.status ?? session?.status : waiting?.status;
+  const reason = status && waiting ? waiting.text : online ? !allowed && why : state.status === 'Ended' ? state.refusal : state.feedback || state.refusal;
   const drive = session?.control?.drive;
   const compact = allowed && !state.live.compact && state.commands.find(c => c.name.replace(/^\//, '') === 'compact');
   const act = (action: Outgoing) => conversation.act(action).catch(e => fail(errorText(e)));
   const model = session?.currentModel;
   const speed = session?.currentServiceTier;
   const last = status === 'idle' && state.lastCompletedAt;
-  return <div className={'status-panel' + (online ? '' : ' stale')}>
+  return <div className={'status-panel' + (online || waiting?.status ? '' : ' stale')}>
     {parent && <button className="parent" onClick={() => open(parent.key)}><ArrowUp/>{t('Parent')}
       <span className="truncate" title={parent.session.title}>{parent.session.title || parent.session.id}</span></button>}
     <section className="now">
       <StatusMark status={status}/>
-      <strong>{!online ? t(state.status) : status === 'needs-input' ? t('Waiting for you') :
+      <strong>{!online && !status ? waiting?.text ?? t(state.status) : status === 'needs-input' ? t('Waiting for you') :
         status === 'working' ? state.run?.startedAt ? <RunningTime start={state.run.startedAt} headline/> : t('Working') :
-        allowed ? t('Ready') : tr('sessionControlObserving')}</strong>
-      {!online ? state.status !== 'Connecting' && <button className="outline" onClick={() => conversation.open()}>{t('Reconnect')}</button> :
+        waiting ? tr('sessionRosterStatusIdle') : allowed ? t('Ready') : tr('sessionControlObserving')}</strong>
+      {!online ? state.status !== 'Connecting' && state.status !== 'Online' && <button className="outline" onClick={() => conversation.open()}>{t('Reconnect')}</button> :
         pending ? <button className="outline" onClick={() => question(pending.key)}>{tr('review')}</button> :
         driveButton ? driveButton :
         stop ? <button className="outline" onClick={stop}><Square/>{t('Stop')}</button> :
