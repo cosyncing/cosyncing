@@ -4,164 +4,59 @@ This file records notable product and contributor-facing changes. Internal
 implementation logs and physical evidence are maintained separately and are
 not copied here.
 
-The signed JavaScript broker and downloadable Flutter clients are separate release
+The signed JavaScript broker and downloadable clients are separate release
 channels. They can share a product version, but each channel retains its own
 publication and acceptance controls. Artifact-specific notes and downloads are
 available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases).
 
 ## Unreleased
 
+## 0.17.0 — 2026-12-30
+
 ### Added
 
-- In the desktop and browser previews, two arrows beside the conversation, or
-  Alt+Up and Alt+Down, go from one of your own messages to the previous or next.
-- In the desktop preview, the sidebar and the row of tabs are one surface, of
-  liquid glass on Windows 11 and macOS. Menus and drop-down lists are glass on
-  every system and in the browser. Choose liquid, frosted or solid in Settings.
-- In the desktop and browser previews, a session name that is too long moves to its
-  end while you point at it, in the session list, in tabs and above the conversation.
-- In the desktop and browser previews, the state of a session is a dot on its
-  agent's logo: blue while it works, orange when it is ready to review, red with
-  a question mark when it needs you. Choose the colors, or none, in Settings.
-- On desktop and in the browser, more scripts, settings files and Markdown code
-  blocks have code colours.
-- On Windows and Linux, the desktop preview adds new servers from the previous
-  app at startup. Servers you forget stay off the list unless you import them again.
-- In the desktop and browser previews, open Overview, Settings and other pages
-  in tabs beside your conversations. On desktop you can also move them to a new window.
-- The desktop preview has Windows and Mac installers, not signed yet. They can
-  set up a server on the same computer and connect to it, like the one-line
-  installer does.
-- The desktop preview can bring over servers, sign-ins, settings and drafts
-  from the previous app and pair automatically with a newly installed local server.
-- On desktop and in the browser, remembered servers now save whole conversations
-  in the background so you can scroll back and search earlier messages. One that
-  has not changed is not fetched again when you restart the app.
-- In the desktop and browser previews, a conversation shows what its session is
-  doing while it is still opening, and says so when the server is slow or refuses.
-- In the desktop and browser previews, pin projects and sessions above the
-  list and drag them into order; pins stay whatever the filters say. Filters
-  open in a panel, with last active from one hour to 30 days or your own dates.
-- In the desktop and browser previews, Settings has a search and calmer pages,
-  and every server has a page of its own for updates, addresses, workspace
-  access, agents, devices, storage and notifications.
-- In the desktop and browser previews, the usage page shows tokens, cost and
-  messages by agent, model and project, what was read from cache, and all
-  servers added together. Usage limits are rings again, also in Overview.
-- The desktop and browser previews keep their buttons in narrow panes, shrink
-  tabs instead of cutting them off, and open files and status below the
-  conversation when there is no room beside it. Changes scroll as one piece
-  and wrap long lines.
-- Overview and usage show all servers from the start in the desktop and browser
-  previews. They share one choice, also for limits, and count usage that two
-  servers read from the same place once.
-- In the desktop and browser previews, web addresses and file names in a conversation
-  are links. A file opens beside the conversation at its line, and a name with
-  several matches lets you choose. Hold Ctrl, or Cmd on a Mac, to open any address
-  or path in the text, also in your own messages and in command output.
-- Drop-down lists in the desktop and browser previews look like the app's menus.
-  New session lists the agents you can use first.
-- Desktop and browser previews now show recent conversations and usage figures
-  while they refresh. Clear saved content in Settings under Storage.
-- On desktop and in the browser, sort and search CSV and TSV tables, explore
-  JSON, read notebooks and PDFs, and see formulas in Markdown and messages.
-- In the desktop and browser previews, open files in tabs beside the conversation
-  or expand them to fill the pane. Search code, quote lines in a message, read
-  Markdown with local pictures and review changes side by side.
-- In the desktop and browser previews, open Status to see what the agent is
-  doing, check context and usage, and review changed files. Overview gives
-  requests and recent notifications more room beside your daily activity.
-- In the desktop and browser previews, explore daily usage and peak hours,
-  then save or copy a share card. Cost stays hidden unless you turn it on.
-- On desktop, review files before clearing server storage, reuse named proxies
-  across addresses, and keep drafts and tabs when duplicate servers are joined.
-  A window whose page stops unexpectedly loads again with its drafts.
-- The desktop and browser previews show when OpenCode is retrying and
-  how long `/compact` has been summarizing your conversation. Both lines
-  stay when you leave the session or reload the page.
-- Open up to four conversations side by side in the desktop and browser
-  previews. Drag a session or tab to the edge of a pane, or right-click it. On
-  desktop, move tabs between windows with their drafts and attachments, and
-  reopen your windows and splits when you restart.
-- In the desktop and browser previews, Overview shows hourly activity,
-  usage limits, sessions, notifications and scheduled messages across your
-  servers. Shared accounts appear once, and Antigravity shows two limits.
-- The desktop and browser previews show live subagent activity under each
-  parent session. Select the child count to see finished work. Switch servers
-  from the sidebar or with Ctrl+Shift+1–9 (⌘⇧1–9 on Mac).
-- In the desktop and browser previews, scroll back through long sessions
-  without losing your place. Use Ctrl+Home to go to the start and Ctrl+End
-  to return to the latest message. Conversations now use the full pane by
-  default. Choose a narrower width in **Settings › Display**.
-- The Electron and browser previews keep background agents, commands,
-  workflows, goals, plans and task lists on one line above the message box.
-  Click a kind to follow a command's output, stop or pause work, or clear what
-  has finished. These no longer appear as ordinary messages.
-- The Electron preview can stay open when you close its window on Windows and
-  macOS, so an agent that needs you can still notify you. Turn this off in
-  **Settings › Notifications**.
-- The previews color code in messages, tool results and files. Open a file from
-  the tool that read, searched or changed it, at the line it used. Dismiss a
-  question without answering, and press Esc to stop the current turn.
-- Files you attach show as files in your message. Files an agent delivers stay
-  with the step that made them and are listed under **Files**. Large edits load
-  their full diff in the conversation.
-- Notifications in the previews can be chosen for each type of event and muted
-  for each server. Servers can be renamed, and you can sign in to one again
-  without losing its drafts and layouts.
-- In Overview, **All servers** now shows usage limits across saved servers.
-  Shared accounts appear once with the latest reading and the server names.
-- Pin projects and sessions above the session list, arrange them in any
-  order, and see the same pins on every device connected to your server.
+- **A new desktop app for Windows, Mac and Linux.** It replaces the previous
+  desktop app in the downloads, in the one-line installers and with `cosy update`.
+  On Windows and Linux your servers, sign-ins, settings and drafts come over at the
+  first start. On a Mac choose **Continue from the previous app**, because macOS
+  asks before it hands over a sign-in. The phone and browser apps stay as they are.
+- Work in tabs and in up to four panes side by side. Drag a session or tab to the
+  edge of a pane, or move it to a window of its own on another monitor. Your
+  windows, panes and drafts are back after a restart.
+- Conversations are saved whole in the background, so opening one, scrolling back
+  and searching do not wait for the server. Use ↑ and ↓ beside a conversation, or
+  Alt+Up and Alt+Down, to go from one of your messages to the next.
+- Read files beside the conversation: a file tree, tabs, code colors, search,
+  Markdown with pictures and formulas, tables, JSON, notebooks and PDFs. File names
+  and web addresses in a conversation are links. Review changes side by side.
+- The state of a session is a dot on its agent's logo: blue while it works, orange
+  when it is ready to review, red with a question mark when it needs you. Choose the
+  colors, or none, in Settings.
+- Background agents, commands, goals and task lists stay on one line above the
+  message box. Click one to follow its output, or to stop or clear it.
+- Overview and usage show all your servers together: today by the hour, usage by
+  agent, model and project, limits and what needs you. Usage that two servers read
+  from the same place counts once.
+- Pin projects and sessions above the list. Pins are kept on the server, so the
+  desktop, phone and browser apps show the same ones.
+- Windows has a Setup program as well. It can also set up a server on the computer.
+- **Settings › Updates** shows whether this app is current and how to update it.
+  The app also tells you once when a new version is out.
+- In the phone and browser apps, Overview's **All servers** shows usage limits
+  across saved servers. Shared accounts appear once, with the latest reading.
 
 ### Changed
 
-- Flutter starts reading saved messages while connecting, reuses HTTP
-  connections across sessions on the same route, and batches saves during
-  streaming replies. Native apps compress large local transcript snapshots
-  in the background when this saves space.
-- Paged conversations lay out the newest rows first. Mouse wheel ticks
-  move farther in native apps. Fast scrolling loads
-  history earlier, and a slow page of collapsed steps can load the next
-  page when there is still no room to scroll.
-- Downloads and installers for Windows, Mac and Linux now include the new desktop app.
-- The desktop app says when a new version is out and how to get it: with `cosy
-  update` where it was installed together with a server, otherwise as a download.
-- On Windows, the desktop preview shows the cosyncing logo in the taskbar and
-  notification area, on white in light mode and on black in dark mode.
-- The desktop preview zooms the whole window with Ctrl or ⌘ and `+`, `-`, `0`
-  or the mouse wheel, and remembers the zoom. One text size now covers messages
-  and everything else.
-- The desktop preview draws shortcuts as keys and can search them.
-- Filters in the desktop preview are a menu with submenus, counts and several
-  choices for status and agent. **All servers** shows each server with its
-  state and latest sessions, and uses the same filters.
-- Notices in the desktop preview appear above the message box and close by
-  themselves, "Tab closed" after two seconds. A draft changed on another device shows that text with two buttons.
-  A server that cannot be reached is marked at its name instead of a banner.
-- In the desktop preview, a tab always shows its title. The mouse wheel moves
-  along tabs that do not fit. The side panel stays beside the conversation in
-  narrower panes and can be moved below it. Tabs are as wide as their titles,
-  and only the longest get shorter when space is tight.
-- The Electron and browser previews now pair each tool with its result.
-  Expand a group of completed steps to inspect commands, file previews
-  and structured results. Failed steps remain visible. Overview uses
-  agent icons and fewer dividers. Token counts use compact units with
-  exact values on hover.
-- The Electron and browser previews have a redesigned workspace. Filter
-  Overview by running work, requests for input or unread completions, next
-  to today’s activity and your usage limits. Filter the sidebar
-  by agent, status and activity today. Start a session in a project from
-  its folder row. Visiting Settings keeps your model, effort, speed and
-  permission choices for the open conversation.
-- Settings in the previews follow the mobile app: display, notifications,
-  servers, agents and quota, usage overview, and general. They cover message
-  size and spacing, which steps to show, session visibility, server health,
-  agent runtimes and usage by day, week, month or year.
-- The previews use less chrome: fewer borders, one row of session actions, and
-  the session's current model, effort and permission mode in the composer.
-- On Windows, the taskbar and notification area show a white logo tile when
-  Windows is light and a black one when it is dark.
+- Downloads and one-line installers for Windows, Mac and Linux contain the new
+  desktop app. File names stay the same, and the previous app's data stays on your
+  computer.
+- The phone and browser apps start reading saved messages while connecting, reuse
+  HTTP connections across sessions on the same route, and batch saves during
+  streaming replies. The phone app compresses large saved conversations in the
+  background when this saves space.
+- Paged conversations in the phone and browser apps lay out the newest rows first.
+  Fast scrolling loads history earlier, and a slow page of collapsed steps can load
+  the next page when there is still no room to scroll.
 
 ### Fixed
 
@@ -174,50 +69,15 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   now moves from **Queued** to the place where Claude read it, and is still
   there after a reload. Repeating the same message no longer mixes up which
   one is still waiting. This needs the updated server.
-- With All servers, one server in another time zone no longer hides the hourly
+- With **All servers**, a server in another time zone no longer hides the hourly
   chart of the others. Its total is listed below the chart.
-- In the desktop and browser previews, your own messages show their Markdown and
-  formulas, as in the mobile app.
-- In the desktop and browser previews, copying part of a reply or a Markdown
-  file keeps links and formatting. Copying code on its own gives you just the code.
-- Copy buttons work in the desktop preview. The app refused them, and copying a
-  message failed without saying so.
-- On desktop and in the browser, scrolling through long conversations keeps
-  messages in view and the scroll bar steady as earlier messages load. The
-  button back to the latest message floats over the conversation.
-- On desktop and in the browser, earlier messages now keep loading when you
-  open a conversation while it is being saved in the background.
-- In the desktop and browser previews, clicking a project in the sidebar folds
-  it with a filter on too, and also when the mouse slips a little. Folded
-  projects stay folded after a restart, and the pin and **+** buttons no longer
-  stay visible after a click.
-- Dialogs with a search or text field in the desktop preview start in that
-  field, so the command palette can be typed into at once.
-- Typing in the desktop and browser previews no longer replaces a draft from
-  another device before you chose one, and your own older draft is no longer
-  taken for a change on another device.
-- If the local server fails to start, the desktop preview shows why at the
-  setup step. **Retry** repeats setup without another download.
-- The desktop preview can download the server on Windows computers where
-  PowerShell still defaults to an older version of TLS.
-- The desktop preview opens from a folder with `~`, `[` or `%` in its name.
-- Sessions in the previews show why they could not be opened and offer
-  **Retry**, instead of reconnecting forever behind "No messages yet".
-  Routine confirmations no longer appear as errors, a refused action explains
-  itself once, and switching tabs or reconnecting keeps the messages
-  already loaded.
-- The previews no longer show a red "Some sessions are unavailable" while a
-  server is still listing its sessions. A quiet line says so and clears by
-  itself.
-- Usage in the Electron and browser previews now identifies agents even
-  when the report omits their display names and shows the correct quota
-  reset dates.
 - **All servers** follows the sidebar's background and IDE settings while
   still showing sessions that need input.
 - If you saved the same server under both its local address and its Tailscale
   Serve address, the app now joins them into one entry automatically.
 - Usage and quota now follow Tokdash when its port changes. Windows and WSL
-  can each show their own figures without a manual port setting.
+  can each show their own figures without a manual port setting. This needs the
+  updated server.
 
 ## 0.16.6 — 2026-12-29
 
