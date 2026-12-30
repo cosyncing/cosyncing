@@ -356,11 +356,16 @@ final class DriftSessionTranscriptRepository
   /// cap: each iteration deletes exactly one row via the
   /// `idx_session_transcript_profile_updated` index, and the loop can never
   /// exceed [maxRetainedTranscriptSessions] deletions.
+  ///
+  /// The total is asked for on every save, so it must not read the stored
+  /// transcripts to add them up: `octet_length` takes each row's size from its
+  /// record header. A total kept in memory instead would miss what another
+  /// browser tab saves to the same database.
   Future<void> _evictBeyondByteCap(SessionTranscriptSnapshot snapshot) async {
     for (var guard = 0; guard < maxRetainedTranscriptSessions; guard++) {
       final total = await database
           .customSelect(
-            'SELECT COALESCE(SUM(LENGTH(CAST(messages_json AS BLOB))), 0) '
+            'SELECT COALESCE(SUM(octet_length(messages_json)), 0) '
             'AS total_bytes FROM session_transcript_rows '
             'WHERE broker_profile_id = ?',
             variables: [Variable.withString(snapshot.brokerProfileId)],

@@ -1320,6 +1320,11 @@ extension RequestAgentMessage on AgentMessage {
   }
 }
 
+/// Decoded envelopes by message, for [ToolAgentMessage.toolSemantic].
+///
+/// Beside the message because its constructor is const.
+final Expando<ToolSemantic> _toolSemantics = Expando('toolSemantic');
+
 /// Typed accessors for canonical tool-message fields.
 extension ToolAgentMessage on AgentMessage {
   /// Adapter-owned display class, or `null` for non-tool messages and an
@@ -1451,12 +1456,18 @@ extension ToolAgentMessage on AgentMessage {
   /// Decoding is deliberately eager but bounded: every field is already clamped
   /// on the wire, so this allocates at most one bounded envelope per message
   /// and never retains the raw payload.
+  ///
+  /// A transcript asks for this several times per row on every live event, so
+  /// one message is decoded once. An envelope this client cannot use is turned
+  /// away before any of its lists is read and needs no memory of its own.
   ToolSemantic? get toolSemantic {
     if (type != AgentMessageType.toolCall &&
         type != AgentMessageType.toolResult) {
       return null;
     }
-    return ToolSemantic.fromJson(raw['semantic']);
+    final semantic = raw['semantic'];
+    if (semantic is! Map) return null;
+    return _toolSemantics[this] ??= ToolSemantic.fromJson(semantic);
   }
 
   /// Authoritative native tool duration in milliseconds.

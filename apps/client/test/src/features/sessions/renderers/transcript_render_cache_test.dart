@@ -291,6 +291,32 @@ void main() {
       expect(identical(span, after.text), isTrue, reason: 'nothing to lay out');
     });
 
+    testWidgets('a growing code block reads only its new lines', (
+      tester,
+    ) async {
+      final open =
+          'First paragraph.\n\n```dart\n${'final x = 1;\n' * 200}/* a note';
+      setText(open);
+      await tester.pumpWidget(_Host(source: source, theme: theme));
+      final work = debugTranscriptRenderWork!;
+      final before = work.codeHighlightedUnits;
+
+      setText('$open\ngoes on');
+      await tester.pump();
+      expect(
+        work.codeHighlightedUnits - before,
+        '/* a note\ngoes on'.length,
+      );
+      final runs = <InlineSpan>[];
+      _paragraph(tester, 'final x').text.visitChildren((span) {
+        if (span is TextSpan && span.text != null) runs.add(span);
+        return true;
+      });
+      expect((runs.last as TextSpan).text, '/* a note\ngoes on');
+      expect(runs.last.style!.fontStyle, FontStyle.italic);
+      expect(transcriptRenderCache.codeEntries, 0);
+    });
+
     testWidgets('growing keeps the blocks before the first that changed', (
       tester,
     ) async {

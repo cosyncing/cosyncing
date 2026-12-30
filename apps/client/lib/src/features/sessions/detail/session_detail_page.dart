@@ -309,6 +309,15 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   int _profileTransitionGeneration = 0;
   int _foregroundRestoreGeneration = 0;
   bool _onstage = true;
+
+  /// The page body as it was last built, and what a hidden page rebuilds for.
+  ///
+  /// A retained page off stage hands back this very widget, so a live event
+  /// in a session nobody is looking at builds and lays out no transcript.
+  /// `build` itself still runs for every state: it applies drafts, holds the
+  /// provider subscriptions and keeps this page's scheduled work going.
+  Widget? _builtBody;
+  Object? _builtBodyFor;
   bool _initialAttachDeferred = false;
   bool _foregroundTransportReleased = false;
 
@@ -745,8 +754,10 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     // Count every controller mutation, including remote/programmatic changes
     // and edits that return to the same empty value. A Stop completion may
     // restore an accepted prompt only while it still owns this exact revision.
+    //
+    // No setState: what shows the text listens to it itself, so a keystroke
+    // does not rebuild the page and its transcript.
     _promptRevision++;
-    setState(() {});
     _scheduleStagedCompositionDrain();
     final controller = ref.read(sessionDetailControllerProvider(_key).notifier);
     if (_applyingRemoteDraft) {
@@ -813,6 +824,8 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
         );
       }
     });
+    // The composer may not be on screen to ask for the frame itself.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _scheduleLocalDraftSync() {
@@ -2720,7 +2733,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
       sessionListControllerProvider.select(
         (roster) => (
           parent: info != null && roster.source == source
-              ? SessionRosterLineage.build(roster.sessions).parentFor(info)
+              ? SessionRosterLineage.of(roster.sessions).parentFor(info)
               : null,
           pendingTitleSource: info == null ? roster : null,
         ),
@@ -2796,7 +2809,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
             !_bootstrapBlocksChat(state)
         ? _openSessionSearch
         : null;
-    final page = AppCallbackShortcuts(
+    Widget buildBody() => AppCallbackShortcuts(
       bindings: {
         if (findInSession != null)
           ...appShortcutBindings(
@@ -3144,6 +3157,22 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
         ),
       ),
     );
+    // The changes the transcript and its panels act on one at a time, by
+    // comparing with the widget they had before: a hidden page still passes
+    // each of them on. Coming on stage always rebuilds, since the ticker mode
+    // is a dependency of this page, and brings in everything else at once.
+    final bodyFor = (
+      state.source,
+      state.connectionStatus,
+      state.bootstrapState,
+      state.transcriptResetGeneration,
+      state.historyPageLoading,
+      state.olderHistoryCursor,
+    );
+    final built = _onstage || _builtBodyFor != bodyFor ? null : _builtBody;
+    final page = built ?? buildBody();
+    _builtBody = page;
+    _builtBodyFor = bodyFor;
     if (widget.embedded) {
       final document = readingFile ? fileState?.activeFor(_key) : null;
       ref.watch(sessionNavigationProvider(_key))

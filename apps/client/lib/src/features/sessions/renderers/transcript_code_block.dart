@@ -13,6 +13,7 @@ class _MonospaceDetailSection extends StatelessWidget {
     this.keyPrefix = 'terminal-output-body',
     this.codeLanguage,
     this.cacheHighlight = true,
+    this.stream,
   });
 
   final String sourceId;
@@ -29,6 +30,10 @@ class _MonospaceDetailSection extends StatelessWidget {
   /// for a block still streaming in, whose every version would push out one
   /// that is done.
   final bool cacheHighlight;
+
+  /// Reads [text] on from the version shown before it, for a block still
+  /// streaming in. Such a block stays out of the cache.
+  final TranscriptCodeStreamHighlighter? stream;
 
   @override
   Widget build(BuildContext context) {
@@ -68,11 +73,14 @@ class _MonospaceDetailSection extends StatelessWidget {
     );
     final work = debugTranscriptRenderWork;
     final stopwatch = work == null ? null : (Stopwatch()..start());
-    final result = transcriptRenderCache.code(
-      text,
-      language: language,
-      keep: cacheHighlight,
-    );
+    final stream = this.stream;
+    final result = stream != null
+        ? (tokens: stream.highlight(text).tokens, hit: false)
+        : transcriptRenderCache.code(
+            text,
+            language: language,
+            keep: cacheHighlight,
+          );
     final highlighted = result.tokens;
     if (work != null) {
       if (result.hit) {
@@ -80,7 +88,7 @@ class _MonospaceDetailSection extends StatelessWidget {
       } else {
         work
           ..codeHighlights += 1
-          ..codeHighlightedUnits += text.length
+          ..codeHighlightedUnits += stream?.readUnits ?? text.length
           ..codeHighlightMicros += stopwatch!.elapsedMicroseconds;
       }
     }

@@ -58,6 +58,17 @@ class _MarkdownBodyState extends State<_MarkdownBody>
   List<Widget> _blockWidgets = const [];
   Widget? _built;
 
+  /// Reads the code block still streaming in. An unclosed fence runs to the
+  /// end of the text, so a body has one at most.
+  TranscriptCodeStreamHighlighter? _openCode;
+
+  TranscriptCodeStreamHighlighter _openCodeIn(String language) {
+    final open = _openCode;
+    return open != null && open.language == language
+        ? open
+        : _openCode = TranscriptCodeStreamHighlighter(language: language);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -123,7 +134,7 @@ class _MarkdownBodyState extends State<_MarkdownBody>
               text: block.code,
               codeLanguage: block.language,
               // An unclosed fence is a block still streaming in.
-              cacheHighlight: block.closed,
+              stream: block.closed ? null : _openCodeIn(block.language),
             ),
           ),
         );
@@ -152,6 +163,8 @@ class _MarkdownBodyState extends State<_MarkdownBody>
         children: children,
       );
     }
+    final last = blocks.lastOrNull;
+    if (last is! MarkdownCodeBlock || last.closed) _openCode = null;
     _fileScopePresent = fileScopePresent;
     _theme = theme;
     _source = source;

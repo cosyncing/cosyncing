@@ -202,6 +202,13 @@ final class SessionRosterRow {
 /// are cut so a malformed roster fails open as top-level rows, and traversal is
 /// iterative so a deep or hostile tree cannot exhaust the stack.
 final class SessionRosterLineage {
+  /// The forest of [sessions], built once for each roster list.
+  ///
+  /// For callers that ask on every rebuild. A published roster list is never
+  /// changed in place, so the list itself names the roster.
+  factory SessionRosterLineage.of(List<SessionInfo> sessions) =>
+      _byRoster[sessions] ??= SessionRosterLineage.build(sessions);
+
   /// Builds the forest from the full authoritative roster, before any origin or
   /// filter narrowing.
   factory SessionRosterLineage.build(List<SessionInfo> sessions) {
@@ -388,6 +395,10 @@ final class SessionRosterLineage {
     this._subtreePriority,
     this._keysByDepth,
     this._namesAParent,
+  );
+
+  static final Expando<SessionRosterLineage> _byRoster = Expando(
+    'roster lineage',
   );
 
   /// Every roster key in working-band order, deduplicated by identity.
