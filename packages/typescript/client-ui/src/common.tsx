@@ -51,7 +51,13 @@ export function download(data: Blob, name: string) {
 }
 export function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const dialog = ref.current!; dialog.showModal(); return () => dialog.close(); }, []);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    // The browser picks the first control, the close button. Start in the field.
+    dialog.querySelector<HTMLElement>('input:not([type=checkbox],[type=radio],[type=file]),textarea')?.focus();
+    return () => dialog.close();
+  }, []);
   return <dialog ref={ref} aria-label={title} onCancel={close} onClick={e => {
     if (e.target === e.currentTarget) close();
   }}><section><header><h2>{title}</h2><button aria-label={t('Close dialog')} onClick={close}><X /></button></header>{children}</section></dialog>;

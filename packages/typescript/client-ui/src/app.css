@@ -27,7 +27,6 @@
   --addition: light-dark(#e6f4ea,#13251b);
   --deletion: light-dark(#fbe9e9,#2a1618);
   --shadow: 0 12px 40px light-dark(#0002,#000a);
-  --message: 1rem;
   --gap: 12px;
   --gutter: clamp(20px, 2.4vw, 44px);
   --mono: 'Cascadia Mono','SFMono-Regular',Consolas,'Noto Sans Mono',monospace;
@@ -81,7 +80,14 @@ header,.bar,.workspace,.body,.strip,.tab,.search,.server {display:flex;align-ite
 main,.chat,nav,.panel,.files,.page {display:flex;flex-direction:column;min-width:0;min-height:0}
 .body {flex:1;min-height:0;position:relative}
 .hint {color:var(--muted);font-size:.9rem;line-height:1.5}
-kbd {font:.86rem var(--mono);color:var(--muted)}
+kbd {font:inherit;color:var(--muted)}
+/* Shortcuts. Plain in menus, drawn as keys on their own page. */
+.keys,.keys>span {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.keys kbd {display:inline-flex;align-items:center;gap:4px}
+.keys svg {width:1.05em;height:1.05em;flex:none}
+.keys.wide,.keys.wide>span {gap:5px}
+.keys.wide small {color:var(--faint);margin:0 5px 0 3px}
+.keys.wide kbd {justify-content:center;min-width:26px;height:25px;padding:0 7px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--bg);color:var(--ink);font-size:.82rem;line-height:1}
 
 /* State marks */
 i.needs-input,i.unread,i.ok,.phase i {display:inline-block;width:7px;height:7px;border-radius:50%;flex:none;background:var(--faint)}
@@ -216,7 +222,7 @@ nav>.search {position:relative}
 .server-menu button span {display:grid;min-width:0;line-height:1.3}
 .server-menu small {white-space:normal;font-variant-numeric:tabular-nums}
 .server-menu em {font-style:normal;color:var(--amber)}
-.server-menu kbd {margin-left:auto;font-size:.76rem;color:var(--faint)}
+.server-menu .keys {margin-left:auto;font-size:.76rem;color:var(--faint)}
 .server-menu i {flex:none;width:8px;height:8px;border-radius:50%}
 .server-menu i.off {box-shadow:inset 0 0 0 1.5px var(--faint)}
 .splitter {flex:none;position:relative;width:1px;background:var(--line);z-index:3;cursor:ew-resize;touch-action:none}
@@ -272,7 +278,7 @@ nav>.search {position:relative}
 :is([data-platform=win32],[data-platform=darwin]) :is(nav>header,.pane.top .tabs) {-webkit-app-region:drag}
 :is(nav>header,.tabs) :is(button,.tab),.tab-menu {-webkit-app-region:no-drag}
 [data-platform=win32] .pane.top.right .tabs {padding-right:clamp(6px, 6px + 100vw - env(titlebar-area-width, calc(100vw - 138px)) - env(titlebar-area-x, 0px), 180px)}
-[data-platform=darwin] nav>header,[data-platform=darwin] .pane.top.left .tabs {padding-left:max(78px, env(titlebar-area-x, 78px))}
+[data-platform=darwin] nav>header,[data-platform=darwin] .pane.top.left .tabs {padding-left:max(calc(78px / var(--zoom, 1)), env(titlebar-area-x, 0px))}
 [data-platform=darwin] .brand img {max-width:100%}
 .tab-menu {position:fixed;z-index:12;display:grid;max-height:calc(100dvh - 8px);overflow:auto;width:max-content;min-width:252px;
   max-width:calc(100vw - 8px);padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--shadow)}
@@ -281,7 +287,7 @@ nav>.search {position:relative}
 .tab-menu .divided {margin-top:9px}
 .tab-menu .divided:before {content:"";position:absolute;inset:-5px 9px auto;border-top:1px solid var(--line)}
 .tab-menu svg {width:16px;color:var(--muted)}
-.tab-menu kbd,.tab-menu small {margin-left:auto;font-size:.8rem;color:var(--faint)}
+.tab-menu .keys,.tab-menu small {margin-left:auto;font-size:.8rem;color:var(--faint)}
 .tab-menu small {white-space:normal;max-width:150px}
 .drop {position:absolute;z-index:6;pointer-events:none;inset:46px 6px 6px;border-radius:10px;display:grid;place-items:center;
   color:var(--working);background:color-mix(in srgb,var(--working) 12%,transparent);font-weight:600;
@@ -365,7 +371,7 @@ nav>.search {position:relative}
 [data-reading=narrow] :is(.paper,.composer,.observe-bar,.playback) {max-width:900px}
 .glance {position:sticky;top:0;height:0;z-index:2}
 .glance>div {overflow:hidden;background:var(--bg)}
-.row {position:absolute;top:0;left:0;width:100%;padding-bottom:var(--gap);overflow-wrap:anywhere;font-size:var(--message)}
+.row {position:absolute;top:0;left:0;width:100%;padding-bottom:var(--gap);overflow-wrap:anywhere}
 .row.target {background:var(--hover);border-radius:6px}
 summary {padding:4px 0;list-style:none}
 summary::-webkit-details-marker {display:none}
@@ -476,7 +482,7 @@ footer {flex:none;padding:6px var(--gutter) 16px;overflow:auto;scrollbar-gutter:
 .observe-bar span {flex:1}
 .composer {border:1px solid var(--border);border-radius:12px;padding:8px;background:var(--surface)}
 .composer:focus-within {border-color:var(--faint)}
-.composer textarea {display:block;width:100%;outline:none;resize:none;min-height:36px;max-height:30vh;field-sizing:content;padding:6px 8px;font-size:var(--message);line-height:1.5}
+.composer textarea {display:block;width:100%;outline:none;resize:none;min-height:36px;max-height:30vh;field-sizing:content;padding:6px 8px;font-size:1rem;line-height:1.5}
 .composer textarea::placeholder,.search input::placeholder {color:var(--faint);opacity:1}
 .composer .bar {gap:2px}
 .composer .bar>:is(button,select):not(.primary) {color:var(--muted);font-size:.88rem;padding:5px 7px}
@@ -857,7 +863,15 @@ dialog:has(.usage-share) {width:min(710px,94vw);max-height:94dvh}
 .metrics>* {display:grid;gap:0;align-content:start;padding:8px 10px;border-radius:8px;white-space:normal;color:var(--muted);font-size:.93rem;line-height:1.35}
 .metrics b {display:block;font-size:1.6rem;letter-spacing:-.02em;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .metrics button[aria-pressed=true] {background:var(--hover)}
-.binding {display:flex;justify-content:space-between;gap:16px;padding:8px 16px}
+.binding {display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:38px;padding:5px 14px 5px 16px}
+.binding+.binding {border-top:1px solid var(--line)}
+.shortcuts {columns:2 400px;column-gap:24px}
+.shortcuts .group {break-inside:avoid;margin-bottom:24px}
+.shortcut-search {max-width:420px;margin:0 0 20px}
+.stepper {display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px}
+.stepper button {padding:7px 9px}
+.stepper svg {width:14px;height:14px}
+.stepper output {min-width:48px;text-align:center;font-variant-numeric:tabular-nums}
 
 /* Settings */
 .settings-layout {display:grid;grid-template-columns:206px minmax(0,1fr);gap:48px;align-items:start}

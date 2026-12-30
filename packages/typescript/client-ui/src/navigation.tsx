@@ -5,6 +5,7 @@ import type { SessionInfo } from '@cosyncing/protocol';
 import { errorText, project, sessionKey, withHistory, rosterLineage, type Account, type Host } from '@cosyncing/client-core';
 import { formatMessage, t, tr } from './i18n';
 import { AgentMark, StatusMark, lastActive, ownSessions, sessionVisible, type Visibility } from './session-list';
+import { Keys } from './keys';
 import { Applied, FilterMenu, filtering, noFilters, reachesBack, span, type Criteria } from './filters';
 import { useAnswers } from './common';
 import { Group } from './fields';
@@ -126,39 +127,48 @@ export function AllServers({ accounts, active, recent, others, unread, otherUnre
   </section>;
 }
 export function ShortcutHelp({ desktop }: { desktop: boolean }) {
-  const groups = [
-    ['Navigation', [
-      ['Sessions, notifications, servers, settings, transfers', 'Ctrl 1…5'],
-      [tr('brokerGateSwitchServer'), serverShortcut(0) + '…9'],
-      ['Refresh sessions', 'F5 / Ctrl R'], ['Search session list', 'Ctrl Shift F / /'],
-      ['Find in session', desktop ? 'Ctrl F' : 'Ctrl Alt F'], ['Focus composer', 'Ctrl K'],
-      ['Switch session or file', 'Ctrl P'], ['Command palette', 'Ctrl Shift P'], ['Next pending decision', 'Alt N'],
-      ['Back or forward', 'Alt ← / →'], ['Keyboard shortcuts', 'F1'],
+  const [query, search] = useState('');
+  const groups: [string, [string, string][]][] = [
+    ['Go to', [
+      ['Sessions', 'Ctrl 1'], ['Notifications', 'Ctrl 2'], ['Servers', 'Ctrl 3'], ['Settings', 'Ctrl 4 | Ctrl ,'],
+      [tr('settingsTransfersTitle'), 'Ctrl 5'], ['Keyboard shortcuts', 'F1'], ['Back or forward', 'Alt ← | Alt →'],
+      [tr('brokerGateSwitchServer'), 'Ctrl Shift 1…9'], ['Next pending decision', 'Alt N'],
     ]],
-    ['Workspace', [
-      ['New session', desktop ? 'Ctrl T' : 'Ctrl Alt N'], ['Close selected tabs', desktop ? 'Ctrl W' : 'Ctrl Alt W'],
-      ['First eight tabs, last tab', '1…8, 9'], ['Previous or next tab', '[ / ]'],
-      ['Split right', 'Ctrl \\'], ['Split down', 'Ctrl Shift \\'], ['Next pane', 'F6'],
-      ...(desktop ? [['Move to new window', 'Ctrl Shift N'] as const] : []),
-      ['Toggle sidebar', 'Ctrl B'], ['Select tabs', 'Ctrl or Shift + click'],
-      ['Text size and reset', 'Ctrl + / − / 0'], ['Zoom', 'Ctrl + wheel'],
+    ['Find', [
+      ['Switch session or file', 'Ctrl P'], ['Command palette', 'Ctrl Shift P'], ['Find in session', desktop ? 'Ctrl F' : 'Ctrl Alt F'],
+      ['Search session list', '/ | Ctrl Shift F'], ['Refresh sessions', 'F5 | Ctrl R'],
     ]],
     ['Conversation', [
-      ['Send a prompt', desktop ? 'Ctrl Enter' : 'Enter'], ['New line', desktop ? 'Enter' : 'Shift Enter'],
-      ['Stop', 'Esc'], ['Choose an option', '1…9'], ['Send answers', 'Enter'],
+      ['New session', desktop ? 'Ctrl N | Ctrl T' : 'Ctrl Alt N'], ['Focus composer', 'Ctrl K'],
+      ['Send a prompt', desktop ? 'Ctrl Enter' : 'Enter'], ['New line', desktop ? 'Enter' : 'Shift Enter'], ['Stop', 'Esc'],
+      ['Choose an option', '1…9'], ['Send answers', 'Enter'],
     ]],
-    ['Transfers', [
+    ['Tabs and panes', [
+      ['Previous or next tab', '[ | ]'], ['First eight tabs', '1…8'], ['Last tab', '9'], ['Close selected tabs', desktop ? 'Ctrl W' : 'Ctrl Alt W'],
+      ['Select tabs', 'Ctrl Click | Shift Click'], ['Split right', 'Ctrl \\'], ['Split down', 'Ctrl Shift \\'], ['Next pane', 'F6'],
+      ...(desktop ? [['Move to new window', 'Ctrl Shift N'] as [string, string]] : []),
+    ]],
+    ['View', [
+      ['Toggle sidebar', 'Ctrl B'],
+      ...(desktop ? [['Zoom in or out', 'Ctrl + | Ctrl −'], ['Reset zoom', 'Ctrl 0'], ['Zoom', 'Ctrl Wheel']] as [string, string][] : []),
+    ]],
+    [tr('settingsTransfersTitle'), [
       ['Select all', 'Ctrl A'], ['Invert selection', 'Ctrl I'], ['Cancel selection', 'Delete'], ['Clear search or selection', 'Esc'],
     ]],
-  ] as const;
-  return <><p className="hint">{t('Use ⌘ on macOS. Single-key navigation pauses while typing.')}</p>
-    {groups.map(([group, entries]) => <Group key={group} title={t(group)}>
-      {entries.map(([label, keys]) => <div className="binding" key={label}><span>{t(label)}</span><kbd>{keys}</kbd></div>)}
-    </Group>)}</>;
+  ];
+  const needle = query.trim().toLowerCase().replace(/\+(?=.)/g, ' ');
+  const found = groups.map(([group, entries]) => [group, entries.filter(([label, keys]) =>
+    (t(label) + ' ' + keys + ' ' + label).toLowerCase().includes(needle))] as const).filter(([, entries]) => entries.length);
+  return <><div className="search shortcut-search"><Search/><input type="search" aria-label={t('Search shortcuts')} placeholder={t('Search by action or key')}
+      value={query} onChange={e => search(e.target.value)}/></div>
+    <div className="shortcuts">{found.map(([group, entries]) => <Group key={group} title={t(group)}>
+      {entries.map(([label, keys]) => <div className="binding" key={label}><span>{t(label)}</span><Keys of={keys} wide/></div>)}
+    </Group>)}</div>
+    {!found.length ? <p className="hint">{t('No matching shortcuts')}</p> : <p className="hint">{t('Keys without a modifier work while you are not typing.')}</p>}</>;
 }
 
 export function serverShortcut(index: number) {
-  return index < 9 ? (/Mac/.test(navigator.platform) ? '⌘ ⇧ ' : 'Ctrl ⇧ ') + (index + 1) : '';
+  return index < 9 ? 'Ctrl Shift ' + (index + 1) : '';
 }
 
 export function countSessions(rows: SessionInfo[], visibility: Visibility) {
@@ -230,7 +240,7 @@ export function ServerSwitcher({ accounts, account, names, sessions, others, cho
               {!!count.waiting && <>{!!count.running && ' · '}<em>{formatMessage('{count} waiting', { count: count.waiting })}</em></>}
             </>}
           </small></span>
-          {i < 9 && <kbd>{serverShortcut(i)}</kbd>}
+          {i < 9 && <Keys of={serverShortcut(i)}/>}
         </button>;
       })}
       <button role="menuitem" tabIndex={-1} onClick={all}><Layers/>{tr('serverScopeAll')}</button>

@@ -6,22 +6,26 @@ import { msg } from './i18n';
 export type Density = 'compact' | 'comfortable' | 'spacious';
 export type Display = {
   theme: string; scale: number; density: Density;
-  message: number; spacing: number; conversationWidth: 'full' | 'comfortable' | 'narrow'; hideTools: boolean; finalOnly: boolean;
+  spacing: number; conversationWidth: 'full' | 'comfortable' | 'narrow'; hideTools: boolean; finalOnly: boolean;
   background: boolean; ide: boolean; debug: boolean;
 };
 // Text sizes scale the 15 px root by the same steps as the Flutter client.
 export const textSizes = [[13, msg('textSizeSmall')], [15, msg('textSizeStandard')], [17, msg('textSizeLarge')], [20, msg('textSizeExtraLarge')]] as const;
 export const densities = [['compact', msg('densityCompact')], ['comfortable', msg('densityComfortable')], ['spacious', msg('densitySpacious')]] as const;
 export const spacings = [[8, msg('densityCompact')], [12, msg('densityComfortable')], [20, msg('densitySpacious')]] as const;
-export const displayDefaults: Display = { theme: 'system', scale: 15, density: 'comfortable', message: 15, spacing: 12,
+export const displayDefaults: Display = { theme: 'system', scale: 15, density: 'comfortable', spacing: 12,
   conversationWidth: 'full', hideTools: false, finalOnly: false, background: false, ide: true, debug: false };
 
 // Earlier previews kept these one per key. Read them once as the starting point.
 function savedDisplay(): Display {
   const transcript = load<string>('transcript', load('hideTools', false) ? 'concise' : 'full');
-  return { ...displayDefaults, theme: load('theme', displayDefaults.theme), scale: load('scale', displayDefaults.scale),
+  const saved = load<Partial<Display>>('display', {});
+  // Ctrl + and − used to change this size and could leave it between two steps.
+  const size = saved.scale ?? load('scale', displayDefaults.scale);
+  const scale = textSizes.map(([step]) => step).reduce((best, step) => Math.abs(step - size) < Math.abs(best - size) ? step : best);
+  return { ...displayDefaults, theme: load('theme', displayDefaults.theme),
     density: load('compact', false) ? 'compact' : 'comfortable', hideTools: transcript !== 'full', finalOnly: transcript === 'answers',
-    background: load('showBackground', false), ide: load('showIde', true), ...load<Partial<Display>>('display', {}) };
+    background: load('showBackground', false), ide: load('showIde', true), ...saved, scale };
 }
 
 export type AlertRule = { enabled: boolean; sound: boolean; title: boolean };

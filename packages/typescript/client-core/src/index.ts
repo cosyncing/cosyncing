@@ -57,6 +57,9 @@ export interface Host {
     id: string;
     platform: string;
     overlay(dark: boolean): void;
+    // Reports the zoom at once and after each change. `say` marks the window that asked.
+    zoom(receive: (change: { factor: number; say?: boolean }) => void): () => void;
+    setZoom(to: 'in' | 'out' | 1): void;
     listen(receive: (event: WindowEvent) => void): () => void;
     register(server: string, tabs: [string, string][]): Promise<string[]>;
     focus(server: string, key: string, row?: string, text?: string, path?: string, position?: number): Promise<boolean>;

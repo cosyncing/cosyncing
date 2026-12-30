@@ -86,6 +86,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- The desktop preview zooms the whole window with Ctrl or ⌘ and `+`, `-`, `0`
+  or the mouse wheel, and remembers the zoom. One text size now covers messages
+  and everything else.
+- The desktop preview draws shortcuts as keys and can search them.
 - Filters in the desktop preview are a menu with submenus, counts and several
   choices for status and agent. **All servers** shows each server with its
   state and latest sessions, and uses the same filters.
@@ -116,6 +120,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- Dialogs with a search or text field in the desktop preview start in that
+  field, so the command palette can be typed into at once.
 - The desktop preview opens from a folder with `~`, `[` or `%` in its name.
 - Sessions in the previews show why they could not be opened and offer
   **Retry**, instead of reconnecting forever behind "No messages yet".

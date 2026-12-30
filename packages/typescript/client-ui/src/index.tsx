@@ -1,4 +1,4 @@
-import { language, t, tr } from './i18n';
+import { formatMessage, language, t, tr } from './i18n';
 import { StatusPanel } from './status-panel';
 import { Component, useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore, type DragEvent, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -27,6 +27,7 @@ import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './nav
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
 import { fail, toast, Toasts } from './toasts';
+import { Keys } from './keys';
 import { Preferences, type Category } from './settings';
 import { AgentMark, SessionList, groupRoster, StatusMark, unreadCompletions } from './session-list';
 import { Applied, FilterMenu, filtering, noFilters, reachesBack } from './filters';
@@ -543,7 +544,6 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     root.dataset.density = density;
     root.dataset.reading = display.conversationWidth;
     root.style.fontSize = scale + 'px';
-    root.style.setProperty('--message', display.message / 15 + 'rem');
     root.style.setProperty('--gap', display.spacing + 'px');
     if (windows?.platform !== 'win32') return;
     const media = matchMedia('(prefers-color-scheme: dark)');
@@ -552,6 +552,12 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
   }, [display]);
+  // The main process zooms, so it works in dialogs and on the start page too.
+  useEffect(() => windows?.zoom(({ factor, say }) => {
+    document.documentElement.style.setProperty('--zoom', String(factor));
+    if (say) toast(formatMessage('Zoom {percent}%', { percent: Math.round(factor * 100) }), { kind: 'zoom', ms: 2000,
+      action: factor === 1 ? undefined : { label: t('Reset'), run: () => windows.setZoom(1) } });
+  }), []);
   useEffect(() => {
     if (!authorized) return;
     void client.request('health', null).then(health => {
@@ -890,30 +896,30 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     ...recent.map(f => ({ label: f.path, hint: t('Recent file'), icon: <FilesIcon/>, run: () => { go({ account, key: f.key, path: f.path }); } })),
   ];
   const commands: Action[] = pop !== 'Commands' ? [] : [
-    { label: 'New session', hint: host.desktop ? 'Ctrl T' : 'Ctrl Alt N', disabled: authorized ? undefined : 'Updating', run: () => launch() },
+    { label: 'New session', shortcut: host.desktop ? 'Ctrl T' : 'Ctrl Alt N', disabled: authorized ? undefined : 'Updating', run: () => launch() },
     ...(!ready ? [{ label: 'Find in session', disabled: 'Open a session first', run: () => {} }] : []),
-    { label: 'Next pending decision', hint: 'Alt N', run: next },
+    { label: 'Next pending decision', shortcut: 'Alt N', run: next },
     { label: 'Search conversations', run: () => modal('Search') },
     ...accounts.map((to, i) => ({ label: tr('serverSwitchTo', { name: serverName(to, names) }),
-      icon: <Monitor/>, hint: serverShortcut(i) || to.origin, run: () => switchServer(to) })),
+      icon: <Monitor/>, hint: to.origin, shortcut: serverShortcut(i), run: () => switchServer(to) })),
     { label: 'Manage servers', run: () => navigate('Settings', 'Servers') },
     ...(['right', 'bottom'] as const).map(edge => ({ label: edge === 'right' ? 'Split right' : 'Split down',
-      hint: edge === 'right' ? 'Ctrl \\' : 'Ctrl Shift \\', disabled: disabled(focused, edge), run: () => split(focused, edge) })),
+      shortcut: edge === 'right' ? 'Ctrl \\' : 'Ctrl Shift \\', disabled: disabled(focused, edge), run: () => split(focused, edge) })),
     { label: 'Save layout', run: () => modal('Save layout') },
     ...layouts.map(l => ({ label: t('Restore') + ' ' + l.name, icon: <LayoutPanelLeft/>, run: () => restoreLayout(l) })),
     ...(['Overview', 'All servers', 'Notifications', 'Scheduled sends', 'Transfers', 'Settings', 'Updates'] as Page[])
       .map(p => ({ label: p, run: () => navigate(p) })),
     { label: 'Usage', run: () => navigate('Settings', 'Usage') },
-    { label: 'Keyboard shortcuts', hint: 'F1', run: () => navigate('Settings', 'Shortcuts') },
+    { label: 'Keyboard shortcuts', shortcut: 'F1', run: () => navigate('Settings', 'Shortcuts') },
     ...(ready ? [
-      { label: 'Find in session', hint: 'Ctrl F', run: () => { visit(undefined); modal('Find'); } },
+      { label: 'Find in session', shortcut: 'Ctrl F', run: () => { visit(undefined); modal('Find'); } },
       { label: pinnedKeys.has(active) ? 'Unpin' : 'Pin', hint: session.title, icon: undefined, run: () => pin(pinnedKeys.has(active) ? without(active) : moveTo(sessionPin(active))) },
-      { label: 'Focus composer', hint: 'Ctrl K', run: () => { visit(undefined); requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus [data-prompt]')?.focus()); } },
+      { label: 'Focus composer', shortcut: 'Ctrl K', run: () => { visit(undefined); requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus [data-prompt]')?.focus()); } },
       { label: 'Hand back to terminal', disabled: actionsAllowed && session.control?.drive.state === 'driving' &&
         session.control.drive.handoffAvailable !== false ? undefined : 'Requires an active, supported Drive session',
         run: () => { if (confirm(t('Hand control back to the terminal?'))) void conversation.act({ kind: 'handoff' }).catch(e => fail(errorText(e))); } },
       { label: 'Rename session', run: () => { renameTab(active); modal('Rename'); } },
-      ...(windows ? [{ label: 'Move to new window', hint: 'Ctrl Shift N', run: () => move(focused, active, 'new') },
+      ...(windows ? [{ label: 'Move to new window', shortcut: 'Ctrl Shift N', run: () => move(focused, active, 'new') },
         ...(detached ? [{ label: 'Move to main window', run: () => move(focused, active, 'main') }] : [])] : []),
       { label: 'Schedule message', disabled: state.historyMs === undefined ? 'Updating' : undefined, run: () => modal('Schedule') },
       { label: session.appHidden ? 'Unhide session' : 'Hide session', run: () => {
@@ -953,9 +959,6 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane.focus')?.focus());
       }
       else if (k === 'f1') navigate('Settings', 'Shortcuts');
-      else if (mod && (k === '=' || k === '+' || k === '-' || k === '0') && host.desktop) {
-        change({ scale: k === '0' ? 15 : Math.max(13, Math.min(22, scale + (k === '-' ? -1 : 1))) });
-      }
       else if (k === 'f5' || mod && k === 'r') void refresh(true);
       else if (e.altKey && !mod && (k === 'arrowleft' || k === 'arrowright')) history.go(k === 'arrowleft' ? -1 : 1);
       else if (mod && k === '1') visit(undefined);
@@ -986,14 +989,8 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       } else return;
       e.preventDefault();
     }
-    function zoom(e: WheelEvent) {
-      if (!host.desktop || !e.ctrlKey || e.defaultPrevented) return;
-      e.preventDefault();
-      change({ scale: Math.max(13, Math.min(22, scale - Math.sign(e.deltaY))) });
-    }
     window.addEventListener('keydown', key);
-    window.addEventListener('wheel', zoom, { passive: false });
-    return () => { window.removeEventListener('keydown', key); window.removeEventListener('wheel', zoom); };
+    return () => window.removeEventListener('keydown', key);
   });
   const emptyList = !authorized ? '' : filter || filtered ? t('No matching sessions') : t('No sessions in the last seven days.');
   const preview = !authorized && !error.includes('rejected the credential') && !!rosters.get(id);
@@ -1066,11 +1063,11 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
     for (const edge of ['right', 'bottom'] as const) {
       // The shortcuts act on the session in view, not on the row that was clicked.
       actions.push({ label: edge === 'right' ? (roster ? 'Open to the side' : 'Split right') : roster ? 'Open below' : 'Split down',
-        icon: edge === 'right' ? <Columns2/> : <Rows2/>, hint: roster ? undefined : edge === 'right' ? 'Ctrl \\' : 'Ctrl ⇧ \\',
+        icon: edge === 'right' ? <Columns2/> : <Rows2/>, shortcut: roster ? undefined : edge === 'right' ? 'Ctrl \\' : 'Ctrl Shift \\',
         group: !roster && edge === 'right', disabled: disabled(menuPane, edge), run: () => split(menuPane, edge, key) });
     }
     if (key && windows) {
-      actions.push({ label: opened ? 'Move to new window' : 'Open in new window', icon: <PanelsTopLeft/>, hint: roster ? undefined : 'Ctrl ⇧ N', run: () => move(menuPane, key, 'new') });
+      actions.push({ label: opened ? 'Move to new window' : 'Open in new window', icon: <PanelsTopLeft/>, shortcut: roster ? undefined : 'Ctrl Shift N', run: () => move(menuPane, key, 'new') });
       if (detached) actions.push({ label: 'Move to main window', run: () => move(menuPane, key, 'main') });
     }
     if (key && authorized) pinActions(key, sessionPin(key));
@@ -1081,10 +1078,10 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         } });
     }
     const others = roster ? [] : menuPane.tabs.filter(t => t !== key);
-    if (opened || !key) actions.push({ label: 'Close', group: true, hint: roster ? undefined : 'Ctrl W', run: () => closeTabs([key], key ? undefined : menuPane.id) });
+    if (opened || !key) actions.push({ label: 'Close', group: true, shortcut: roster ? undefined : 'Ctrl W', run: () => closeTabs([key], key ? undefined : menuPane.id) });
     if (others.length) actions.push({ label: 'Close others', run: () => closeTabs(others) });
     if (others.length) actions.push({ label: 'Close all', run: () => closeTabs(menuPane.tabs) });
-    if (!roster) actions.push({ label: 'Command palette', group: true, icon: <Command/>, hint: 'Ctrl ⇧ P', run: () => modal('Commands') });
+    if (!roster) actions.push({ label: 'Command palette', group: true, icon: <Command/>, shortcut: 'Ctrl Shift P', run: () => modal('Commands') });
   }
   const back = page && page !== 'Overview' && page !== 'Settings' && page !== 'Notifications';
   return <>
@@ -1223,7 +1220,7 @@ function TabMenu({ menu, actions, close }: { menu: { x: number; y: number }; act
     e.stopPropagation();
   }}>{actions.map((action, i) => <button key={i} className={i && action.group ? 'divided' : undefined} role="menuitem" aria-label={t(action.label)} disabled={!!action.disabled}
     title={action.disabled && t(action.disabled)} onClick={() => { close(); action.run(); }}>
-    {action.icon}<span>{t(action.label)}</span>{action.disabled ? <small>{t(action.disabled)}</small> : action.hint && <kbd>{action.hint}</kbd>}
+    {action.icon}<span>{t(action.label)}</span>{action.disabled ? <small>{t(action.disabled)}</small> : action.shortcut && <Keys of={action.shortcut}/>}
   </button>)}</div>;
 }
 

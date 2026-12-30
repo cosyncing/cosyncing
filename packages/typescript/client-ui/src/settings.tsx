@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, Bell, CalendarClock, ChartNoAxesColumn, HardDrive, Info, Keyboard, LayoutPanelLeft,
-  MessageSquareText, Monitor, Palette, Plus, Search, Settings2, SquareArrowUp, Trash2 } from 'lucide-react';
+  MessageSquareText, Monitor, Palette, Minus, Plus, Search, Settings2, SquareArrowUp, Trash2 } from 'lucide-react';
 import type { Client } from '@cosyncing/broker-client';
 import type { Account, Host } from '@cosyncing/client-core';
 import { changeLanguage, languages, msg, t, tr } from './i18n';
@@ -30,7 +30,7 @@ const places: [Category, string, ServerTab?][] = [
   ['General', msg('languageLabel')], ['General', msg('desktopKeepRunningTitle')], ['General', 'Saved layouts'],
   ['General', msg('settingsScheduledSendsTitle')], ['General', msg('settingsTransfersTitle')], ['General', 'Continue from the previous app'],
   ['Appearance', msg('themeModeLabel')], ['Appearance', msg('textSizeLabel')], ['Appearance', msg('densityLabel')],
-  ['Appearance', msg('settingsEnhancementMessageText')], ['Appearance', msg('settingsEnhancementMessageSpacing')], ['Appearance', 'Conversation width'],
+  ['Appearance', 'Zoom'], ['Appearance', msg('settingsEnhancementMessageSpacing')], ['Appearance', 'Conversation width'],
   ['Conversation', msg('toolsHideDefault')], ['Conversation', msg('toolsAssistantMessages')],
   ['Conversation', msg('settingsShowBackgroundSessionsTitle')], ['Conversation', msg('settingsShowVscodeSessionsTitle')],
   ['Conversation', 'Include hidden sessions'], ['Conversation', msg('settingsReadAloudTitle')], ['Conversation', 'Dictate'],
@@ -68,33 +68,39 @@ function General(p: SettingsProps) {
   </>;
 }
 
+function Zoom({ windows }: { windows: NonNullable<Host['windows']> }) {
+  const [factor, show] = useState(1);
+  useEffect(() => windows.zoom(change => show(change.factor)), []);
+  return <div className="setting"><Copy title={t('Zoom')} hint={t('Makes everything in the window larger or smaller.')}/>
+    {factor !== 1 && <button className="quiet" onClick={() => windows.setZoom(1)}>{t('Reset')}</button>}
+    <span className="stepper"><button title={t('Zoom out')} disabled={factor <= .5} onClick={() => windows.setZoom('out')}><Minus/></button>
+      <output>{Math.round(factor * 100)}%</output>
+      <button title={t('Zoom in')} disabled={factor >= 2} onClick={() => windows.setZoom('in')}><Plus/></button></span></div>;
+}
+
 const themes = [['system', msg('themeModeSystem')], ['light', msg('themeModeLight')], ['dark', msg('themeModeDark')]] as const;
-function Appearance({ display, change }: SettingsProps) {
-  const sizes: [number, string][] = textSizes.map(([size, id]) => [size, tr(id)]);
-  // Zooming with the keyboard can land between two named sizes.
-  if (!sizes.some(([size]) => size === display.scale)) sizes.push([display.scale, display.scale + ' px']);
+function Appearance({ display, change, host }: SettingsProps) {
   return <>
     <Group>
       <fieldset className="setting themes"><legend>{tr('themeModeLabel')}</legend>{themes.map(([id, label]) => <label key={id}>
         <input type="radio" name="theme" checked={display.theme === id} onChange={() => change({ theme: id })}/>
         <span className={'mini ' + id} aria-hidden="true"><i/><b/><b/><b/></span>{tr(label)}</label>)}</fieldset>
       <Choice title={tr('textSizeLabel')} value={display.scale} change={scale => change({ scale })}
-        options={sizes.sort((a, b) => a[0] - b[0])}/>
+        options={textSizes.map(([size, id]) => [size, tr(id)] as const)}/>
+      {host.windows && <Zoom windows={host.windows}/>}
       <Choice title={tr('densityLabel')} value={display.density} change={density => change({ density })}
         options={densities.map(([id, label]) => [id, tr(label)] as const)}/>
     </Group>
     <Group title={tr('settingsEnhancementConversation')}>
-      <div className="sample" style={{ fontSize: display.message, gap: display.spacing }} aria-hidden="true">
+      <div className="sample" style={{ gap: display.spacing }} aria-hidden="true">
         <p>{t('Where is the date shown on the invoice?')}</p><p>{t('At the top right, next to the number. I can move it.')}</p></div>
-      <Choice title={tr('settingsEnhancementMessageText')} value={display.message} change={message => change({ message })}
-        options={[14, 15, 17, 19].map(size => [size, tr('settingsEnhancementFontSize', { size })] as const)}/>
       <Choice title={tr('settingsEnhancementMessageSpacing')} value={display.spacing} change={spacing => change({ spacing })}
         options={spacings.map(([size, label]) => [size, tr(label)] as const)}/>
       <Choice title={t('Conversation width')} value={display.conversationWidth} change={conversationWidth => change({ conversationWidth })}
         options={[['full', t('Full')], ['comfortable', t('Comfortable')], ['narrow', t('Narrow')]]}/>
     </Group>
     <div className="setting-actions"><button className="outline" onClick={() => change({ theme: displayDefaults.theme, scale: displayDefaults.scale,
-      density: displayDefaults.density, message: displayDefaults.message, spacing: displayDefaults.spacing,
+      density: displayDefaults.density, spacing: displayDefaults.spacing,
       conversationWidth: displayDefaults.conversationWidth })}>{t('Reset appearance')}</button></div>
   </>;
 }

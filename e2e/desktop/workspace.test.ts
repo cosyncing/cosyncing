@@ -1435,7 +1435,20 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.getByRole('combobox', { name: 'Assistant messages' }).selectOption('final');
       await page.getByLabel('Search settings').fill('');
       await pick('Appearance');
-      await page.getByRole('combobox', { name: 'Message text' }).selectOption('19');
+      await page.getByRole('combobox', { name: 'Text size' }).selectOption('17');
+      // Like an editor, Ctrl + and − zoom the window and leave the text size alone.
+      const width = await page.evaluate(() => innerWidth);
+      // Keys from the test protocol skip the main process, where the window zooms.
+      const zoom = (keyCode: string) => app.evaluate(({ BrowserWindow }, key) => {
+        BrowserWindow.getAllWindows()[0]!.webContents.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers: ['control'] });
+      }, keyCode);
+      await zoom('=');
+      await page.getByRole('status').getByText('Zoom 110%').waitFor();
+      expect(await page.evaluate(() => innerWidth)).toBeLessThan(width);
+      expect(await page.getByRole('combobox', { name: 'Text size' }).inputValue()).toBe('17');
+      await zoom('0');
+      await page.getByRole('status').getByText('Zoom 100%').waitFor();
+      expect(await page.evaluate(() => innerWidth)).toBe(width);
       for (const [label, name] of [
         ['Notifications', 'alerts'], ['Conversation', 'conversation'], ['Usage overview', 'agents'], ['General', 'general'],
       ] as const) {
@@ -1530,7 +1543,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await draft.inputValue()).toBe('Check the watcher next.');
       // Both display choices reach the open conversation.
       expect(await transcript.locator('.tool-group').count()).toBe(0);
-      expect(await transcript.locator('.row').first().evaluate(row => getComputedStyle(row).fontSize)).toBe('19px');
+      expect(await transcript.locator('.row').first().evaluate(row => getComputedStyle(row).fontSize)).toBe('17px');
       await capture('conversation-compact');
       await page.keyboard.press('Control+4');
       await heading('Settings');

@@ -2,7 +2,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { CircleAlert, X } from 'lucide-react';
 import { t } from './i18n';
 
-type Options = { failed?: boolean; about?: string; ms?: number; action?: { label: string; run(): void } };
+// `kind` names a notice that replaces the one before it, such as the zoom.
+type Options = { failed?: boolean; about?: string; kind?: string; ms?: number; action?: { label: string; run(): void } };
 type Toast = Options & { id: number; text: string };
 let list: Toast[] = [];
 let count = 0;
@@ -15,7 +16,7 @@ function publish(next: Toast[]) {
 // For what just happened. A state that lasts belongs where it applies.
 export function toast(text: string, options: Options = {}) {
   const id = ++count;
-  publish([...list.filter(item => item.text !== text || item.about !== options.about).slice(-2), { ...options, text, id }]);
+  publish([...list.filter(item => options.kind ? item.kind !== options.kind : item.text !== text || item.about !== options.about).slice(-2), { ...options, text, id }]);
   return () => publish(list.filter(item => item.id !== id));
 }
 export const fail = (text: string) => { toast(text, { failed: true }); };
