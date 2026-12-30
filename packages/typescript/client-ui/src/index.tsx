@@ -1359,9 +1359,13 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
   const session = state.session?.info ?? activeSession;
   // Without a message box, or after a failure, the reason stays in place.
   const lasting = state.occupied || state.status === 'Failed';
+  // The header shows a lost connection. Say its reason once, not at every retry.
+  const told = useRef('');
+  useEffect(() => { if (state.status === 'Online') told.current = ''; }, [state.status]);
   useEffect(() => {
     if (!state.feedback || lasting) return;
-    toast(state.feedback, { failed: true, about: session?.title });
+    if (state.status === 'Online' || told.current !== state.feedback) toast(state.feedback, { failed: true, about: session?.title });
+    told.current = state.feedback;
     conversation.dismiss();
   }, [state.feedback, lasting]);
   // Persist only the open tabs' labels. A restored inactive tab may be
