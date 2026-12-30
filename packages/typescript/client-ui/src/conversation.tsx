@@ -2,8 +2,8 @@ import { t, tr } from './i18n';
 import { clock, compactCount } from './counts';
 import { ToolAction, ToolGroup, toolRows, type DisplayRow } from './tool-activity';
 import { StructuredValue, Workspace } from './tool-output';
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { elementScroll, useVirtualizer } from '@tanstack/react-virtual';
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { elementScroll, observeElementOffset, useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, MonitorSmartphone, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
 import { CONTEXT_INJECTION_EVENT, PEER_MESSAGE_EVENT, STEERING_MESSAGE_EVENT, type AgentMessage, type ContextInjectionPayload,
   type ModelOption, type PeerMessagePayload, type SteeringMessagePayload } from '@cosyncing/protocol';
@@ -11,7 +11,8 @@ import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { measureInput, RichText, type Attachment } from './panels';
 import { Dictation, readText, stopReading } from './voice';
-import { useHistoryWindow, type PaperRow } from './history-window';
+import { HistoryBar, type Bar } from './history-bar';
+import { messageKeys, useHistoryWindow } from './history-window';
 import { Busy, Dialog, load, save } from './common';
 import { restoreFiles, retainFiles, attachFiles, stageFiles, type PendingFile } from './uploads';
 
@@ -225,15 +226,6 @@ function displayRows(rows: Row[], mode: Mode, target?: string) {
   });
   return toolRows(visible, mode === 'full', target);
 }
-function* messageKeys(row: PaperRow) {
-  if ('from' in row) return;
-  yield row.key;
-  if (row.action?.resultKey) yield row.action.resultKey;
-  for (const step of row.steps ?? []) {
-    yield step.key;
-    if ('resultKey' in step && step.resultKey) yield step.resultKey;
-  }
-}
 // Keep a message and its distance above the viewport. Its display row can
 // change when a call, its result and the rest of the group arrive separately.
 type Place = { key: string; top: number; position?: number; block?: number; offset?: number; previewY?: number };
@@ -250,38 +242,39 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   const lastTop = useRef(0);
   const nearby = useRef<Place[]>([]);
   const [space, reserve] = useState(0);
-  const held = useRef(false);
-  const [frozen, freeze] = useState<number>();
+  const id = useId();
+  const bar = useRef<Bar>(null);
+  const [destination, aim] = useState<{ position: number; fraction: number }>();
   const display = useCallback((rows: Row[]) => displayRows(rows, mode, jump?.key), [mode, jump?.key]);
   const lastJump = useRef<{ key: string }>(undefined);
-  // The row a jump is still moving to. Saved messages can arrive meanwhile and
-  // push it to another index.
-  const landing = useRef<{ index: number }>(undefined);
-  const place = places.get(conversation);
-  const { rows, near, glance, positions: savedPositions } = useHistoryWindow(conversation, state.disk, state.rows,
-    display, frozen !== undefined, jump && jump !== lastJump.current ? jump.position : place?.position);
-  const positions = useMemo(() => {
-    const indices = new Map<string, number>();
-    rows.forEach((row, i) => {
-      for (const key of messageKeys(row)) indices.set(key, i);
-    });
-    return indices;
-  }, [rows]);
-  // The browser measures a drag of the scroll bar from where it began. Moving
-  // the view or resizing the page meanwhile keeps it from reaching the top.
-  const tail = useRef(false);
-  if (frozen === undefined) tail.current = away || !!state.interrupted || !!state.newer;
-  const list = useVirtualizer({
+  const { rows, indices, positions, starts, start, stop: limit, from, to, atStart, atEnd, load, sizes, estimate } =
+    useHistoryWindow(conversation, state.disk, state.rows, display);
+  const reportOffset = useRef<(top: number, scrolling: boolean) => void>(undefined);
+  const list = useVirtualizer<HTMLDivElement, HTMLElement, string>({
     initialRect: { width: window.innerWidth, height: window.innerHeight },
-    count: rows.length, getScrollElement: () => container.current, estimateSize: i => {
-      const row = rows[i]!;
-      return 'from' in row ? row.count * 96 : row.steps ? 36 : 96;
+    count: rows.length, getScrollElement: () => container.current, estimateSize: i => estimate(rows[i]!),
+    getItemKey: useCallback((i: number) => rows[i]!.key, [rows]),
+    // Keep a fast wheel step painted on each side, even in a run of short rows.
+    rangeExtractor({ startIndex, endIndex }) {
+      let first = startIndex, last = endIndex;
+      for (let px = 0; first && px < 2000;) px += estimate(rows[--first]!);
+      for (let px = 0; last + 1 < rows.length && px < 2000;) px += estimate(rows[++last]!);
+      return Array.from({ length: last - first + 1 }, (_, i) => first + i);
     },
-    getItemKey: i => rows[i]!.key, overscan: 5, paddingStart: 36, paddingEnd: 14 + space,
+    paddingStart: 36, paddingEnd: 14 + space,
     anchorTo: 'end', scrollEndThreshold: follow.current ? 1 : -1,
-    scrollToFn(offset, options, view) {
-      if (held.current) return;
-      elementScroll(offset, options, view);
+    measureElement(node, entry, view) {
+      const key = view.options.getItemKey(view.indexFromElement(node));
+      const height = entry?.borderBoxSize[0]?.blockSize ?? node.getBoundingClientRect().height;
+      sizes.set(key, height);
+      return height;
+    },
+    observeElementOffset(view, report) {
+      reportOffset.current = report;
+      return observeElementOffset(view, report);
+    },
+    scrollToFn(top, options, view) {
+      elementScroll(top, options, view);
       // A measurement correction is not a request for another page.
       lastTop.current = view.scrollElement?.scrollTop ?? 0;
     },
@@ -290,37 +283,61 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   // above a message anchored a few pixels below the top of the viewport.
   list.shouldAdjustScrollPositionOnItemSizeChange = (item, _, view) => {
     const place = places.get(conversation);
-    const anchor = place && positions.get(place.key);
+    const anchor = place && indices.get(place.key);
     return anchor === undefined ? item.end <= (view.scrollOffset ?? 0) : item.index < anchor;
   };
   const total = list.getTotalSize();
+  const items = list.getVirtualItems();
+  // During touch and WebKit wheel input the virtualizer can move the drawn
+  // rows until the browser accepts a correction to scrollTop.
+  const shift = items.length ? list.measurementsCache[items[0]!.index]!.start - items[0]!.start : 0;
   const openCard = useRef((file: Attachment) => opener.current(file.name, file)).current;
   const opener = useRef(openFile);
   opener.current = openFile;
   const workspace = useMemo(() => ({ client, target: conversation.ref,
     open: (path: string, line?: number) => opener.current(path, undefined, line) }), [client, conversation]);
 
+  function position(y: number) {
+    y += shift;
+    const item = list.getVirtualItemForOffset(y);
+    if (!item) return from;
+    const a = starts[item.index]!, b = starts[item.index + 1]!;
+    return a + (b - a) * Math.max(0, Math.min(1, (y - item.start) / (item.size || 1)));
+  }
+  function nearbyPages(el: HTMLElement, motion?: 'older' | 'newer' | 'jump') {
+    const height = el.clientHeight;
+    if (!height) return;
+    const top = el.scrollTop, bottom = top + height;
+    const size = list.getTotalSize();
+    bar.current?.update({ start, stop: limit, top: position(top), bottom: position(bottom),
+      share: height / size * (to - from) / (limit - start || 1),
+      fits: atStart && atEnd && el.scrollHeight <= height }, motion);
+    const margin = Math.max(3000, 3 * height) + 1600;
+    const older = !atStart && top <= margin;
+    const newer = !atEnd && size - bottom <= margin;
+    if (!older && !newer) { void load(); return; }
+    const before = older && (!newer || direction.current !== 'newer');
+    // Keep an entire folded group, even if only its first pixel is near.
+    const first = list.getVirtualItemForOffset(top - margin + shift);
+    const last = list.getVirtualItemForOffset(bottom + margin + shift);
+    const low = first ? starts[first.index]! : from;
+    const high = last ? starts[last.index + 1]! : to;
+    void load({ position: before ? from - 1 : to, height, keep: { low, high } });
+  }
   function remember(el: HTMLElement, keep = false) {
     lastTop.current = el.scrollTop;
     conversation.reading.clear();
     if (follow.current) { places.delete(conversation); return; }
-    const first = list.getVirtualItemForOffset(el.scrollTop);
+    const first = list.getVirtualItemForOffset(el.scrollTop + shift);
     if (!first) return;
-    const last = list.getVirtualItemForOffset(el.scrollTop + el.clientHeight)!;
-    near(first.index, el.scrollTop - first.start, last.index);
+    const last = list.getVirtualItemForOffset(el.scrollTop + el.clientHeight + shift)!;
     for (let i = Math.max(0, first.index - 1); i <= Math.min(rows.length - 1, last.index + 1); i++) {
       for (const key of messageKeys(rows[i]!)) conversation.reading.add(key);
     }
     if (keep) return;
     const row = rows[first.index]!;
-    if ('from' in row) {
-      // Letting go of the thumb keeps the message it showed at the top.
-      if (glance?.rows[0]) places.set(conversation, { key: glance.rows[0].key, top: 0, position: glance.position });
-      else places.delete(conversation);
-      return;
-    }
     let key = row.key;
-    let top = el.scrollTop - first.start;
+    let top = el.scrollTop + shift - first.start;
     if (row.steps && top > 0) {
       const node = list.elementsCache.get(row.key);
       for (const step of node?.querySelectorAll<HTMLElement>('.tool-group[open] > [data-step]') ?? []) {
@@ -337,7 +354,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     const block = reply ? [...reply.children].findLastIndex(child => (child as HTMLElement).offsetTop <= top) : undefined;
     const offset = block !== undefined ? (reply?.children[block] as HTMLElement | undefined)?.offsetTop : undefined;
     const previewY = updating ? el.getBoundingClientRect().top : undefined;
-    places.set(conversation, { key, top, block, offset, previewY, position: savedPositions.get(row.key) });
+    places.set(conversation, { key, top, block, offset, previewY, position: positions.get(key) });
     // The first visible row may be an unkeyed notice or a tool group that
     // changes shape. Anchor to another visible message in that case.
     if (updating) nearby.current = list.getVirtualItems().filter(r => r.index > first.index && r.index <= last.index)
@@ -346,29 +363,28 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
   function stop() {
     direction.current = undefined;
     seek(false);
-    held.current = false;
-    freeze(undefined);
   }
-  function latest() {
+  function go(position: number, fraction: number) {
     stop();
     list.cancelScroll();
-    landing.current = undefined;
-    follow.current = true;
-    setAway(false);
+    lastJump.current = jump;
+    follow.current = fraction === 1 && !state.newer && !state.interrupted;
+    setAway(!follow.current);
     reserve(0);
+    aim({ position, fraction });
+  }
+  function latest() {
+    go(limit, 1);
     places.delete(conversation);
     conversation.reading.clear();
     if (state.newer || state.interrupted || state.paging) conversation.open();
-    else if (container.current) {
-      container.current.scrollTop = container.current.scrollHeight;
-      lastTop.current = container.current.scrollTop;
-    }
   }
   function loadMore() {
     const el = container.current;
     const way = direction.current;
-    if (!el || !way || held.current || document.hidden || !el.clientHeight || state.paging || state.status !== 'Online') return;
+    if (!el || !way || document.hidden || !el.clientHeight || state.paging || state.status !== 'Online') return;
     const newer = way === 'newer';
+    if (newer ? !atEnd : !atStart) return;
     if (state.pageError === (newer ? 'newer' : 'older')) { stop(); return; }
     const distance = newer ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop;
     if ((way !== 'start' && distance >= el.clientHeight) || !(newer ? state.newer : state.older)) {
@@ -382,90 +398,126 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
     direction.current = way;
     seek(way === 'start');
     list.cancelScroll();
-    landing.current = undefined;
-    follow.current = way === 'newer' && !state.newer && !state.interrupted && el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+    lastJump.current = jump;
+    aim(undefined);
+    follow.current = way === 'newer' && atEnd && !state.newer && !state.interrupted && el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
     setAway(!follow.current);
     // Folded pages can be shorter than a screen. Leave room below the
     // reader so the browser can still apply the entire prepend offset.
     if (way === 'older' && !space && state.older && total < el.clientHeight) reserve(el.clientHeight - total);
-    if (way === 'start') el.scrollTop = 0;
-    if (follow.current || way === 'start') reserve(0);
+    if (follow.current || way === 'start' || space && el.scrollTop + 2 * el.clientHeight < total - space) reserve(0);
+    if (way === 'start') {
+      aim({ position: start, fraction: 0 });
+      return;
+    }
     remember(el);
+    nearbyPages(el, way);
     loadMore();
   }
   useLayoutEffect(() => {
     const el = container.current!;
-    if (held.current) return;
-    if (jump && (lastJump.current !== jump || landing.current !== undefined)) {
-      let i = positions.get(jump.key) ?? -1;
-      if (i < 0 && jump.text) i = rows.findIndex(r => !('from' in r) && words(r.message) === jump.text);
-      if (i !== -1 && lastJump.current === jump && landing.current?.index === i) return;
+    const height = el.clientHeight;
+    if (!height) return;
+    const home = direction.current === 'start';
+    const target = home ? { position: start, fraction: 0 } : destination;
+    let place = places.get(conversation);
+    const find = jump && jump !== lastJump.current ? jump : undefined;
+    const wanted = target?.position ?? (find ? find.position ?? limit : follow.current ? limit :
+      place && !indices.has(place.key) ? place.position : undefined);
+    if (wanted !== undefined && wanted >= start && wanted <= limit &&
+        (wanted < from || !atEnd && wanted >= to) && !(find && indices.has(find.key))) {
+      void load({ position: Math.min(Math.floor(wanted), limit - 1), height });
+      return;
+    }
+    // Mount a distant destination in this layout pass, before the browser
+    // delivers the scroll event for the new, potentially much shorter run.
+    function scroll(y: number) {
+      if (Math.abs(el.scrollTop - y) > .5) el.scrollTop = y;
+      lastTop.current = el.scrollTop;
+      if (Math.abs(el.scrollTop + shift - (list.scrollOffset ?? 0)) > 1) reportOffset.current?.(el.scrollTop, false);
+    }
+    if (target) {
+      // The thumb divides the rows outside the view in this proportion.
+      // Invert it in pixels, including partial rows at both edges.
+      let low = 0, high = Math.max(0, el.scrollHeight - height);
+      const f = target.fraction;
+      const at = (y: number) => (1 - f) * position(y) + f * position(y + height);
+      const before = !atStart && at(0) > target.position;
+      if (before || !atEnd && at(high) < target.position) {
+        void load({ position: before ? from - 1 : to, height, keep: { low: from, high: to } });
+        return;
+      }
+      while (high - low > .5) {
+        const y = (low + high) / 2;
+        if (at(y) < target.position) low = y;
+        else high = y;
+      }
+      scroll(f === 0 ? 0 : f === 1 ? el.scrollHeight : high);
+      aim(undefined);
+    } else if (find) {
+      let i = indices.get(find.key) ?? -1;
+      if (i < 0 && find.text) i = rows.findIndex(r => words(r.message) === find.text);
       if (i !== -1) {
-        lastJump.current = jump;
-        const goal = landing.current = { index: i };
+        lastJump.current = find;
         stop();
         follow.current = false;
         setAway(true);
-        list.scrollToIndex(i, { align: 'center', onSettled: landed => {
-          if (landing.current !== goal) return;
-          landing.current = undefined;
-          if (landed && container.current) remember(container.current);
-        } });
+        list.getTotalSize();
+        const item = list.measurementsCache[i]!;
+        scroll(item.start - shift + (item.size - height) / 2);
+        remember(el);
+        // Keep the hit in view while the surrounding messages are measured.
+        const key = rows[i]!.key;
+        places.set(conversation, { key, top: el.scrollTop + shift - item.start, position: positions.get(key) });
+        nearbyPages(el, 'jump');
         requestAnimationFrame(() => {
           if (!container.current?.closest('.pane.focus')) return;
-          const decision = container.current.querySelector<HTMLElement>('[data-index="' + i + '"] [data-decision]');
+          const decision = list.elementsCache.get(find.key)?.querySelector<HTMLElement>('[data-decision]');
           (decision?.querySelector<HTMLInputElement>('input:enabled') ?? decision)?.focus({ preventScroll: true });
         });
-        remember(el);
         return;
       }
     }
-    let place = places.get(conversation);
-    if (place?.position !== undefined && state.disk && !positions.has(place.key) &&
-        place.position >= state.disk.start && place.position < state.disk.stop && !savedPositions.has(place.key)) return;
-    if (!updating && place?.previewY !== undefined && !positions.has(place.key)) {
-      place = nearby.current.find(item => positions.has(item.key));
-      if (place) places.set(conversation, place);
-    }
-    if (direction.current === 'start' || !follow.current && lastTop.current === 0 && !place) el.scrollTop = 0;
-    else if (!follow.current && place) {
-      const index = positions.get(place.key);
-      if (index !== undefined) {
+    if (!target && follow.current && rows.length) scroll(el.scrollHeight);
+    if (!target && !follow.current && place) {
+      if (!updating && place.previewY !== undefined && !indices.has(place.key)) {
+        place = nearby.current.find(item => indices.has(item.key));
+        if (place) places.set(conversation, place);
+      }
+      const index = place && indices.get(place.key);
+      if (place && index !== undefined) {
         const row = rows[index]!;
         const step = row.steps && place.key !== row.key ?
           list.elementsCache.get(row.key)?.querySelector<HTMLElement>('[data-step="' + CSS.escape(place.key) + '"]') : undefined;
-        // Refs mounted in this commit may already have corrected estimates.
-        list.getTotalSize();
         if (!updating && place.previewY !== undefined) {
           place.top += el.getBoundingClientRect().top - place.previewY;
           place.previewY = undefined;
         }
-        el.scrollTop = list.measurementsCache[index]!.start + (step?.offsetTop ?? 0) + place.top;
+        // A formula can change the height of a paragraph in this very row.
+        if (place.block !== undefined && place.offset !== undefined) {
+          const block = list.elementsCache.get(place.key)?.querySelector('.reply')?.children[place.block] as HTMLElement | undefined;
+          if (block) {
+            place.top += block.offsetTop - place.offset;
+            place.offset = block.offsetTop;
+          }
+        }
+        list.getTotalSize();
+        scroll(list.measurementsCache[index]!.start - shift + (step?.offsetTop ?? 0) + place.top);
+        place.position = positions.get(place.key);
         remember(el, true);
+        nearbyPages(el);
         return;
       }
     }
     remember(el);
-  }, [rows, jump, updating, frozen]);
-  useLayoutEffect(() => {
-    const el = container.current!;
-    if (follow.current && rows.length) el.scrollTop = el.scrollHeight;
-    const place = places.get(conversation);
-    if (!held.current && place?.block !== undefined && place.offset !== undefined) {
-      const block = list.elementsCache.get(place.key)?.querySelector('.reply')?.children[place.block] as HTMLElement | undefined;
-      if (block && block.offsetTop !== place.offset) {
-        const delta = block.offsetTop - place.offset;
-        place.offset = block.offsetTop;
-        place.top += delta;
-        el.scrollTop += delta;
-      }
-    }
-    lastTop.current = el.scrollTop;
-  }, [total, rows, list.scrollRect?.height, state.outbox, updating]);
+    // A drag already placed the thumb, even if its final read finished late.
+    const dragged = target && target.fraction > 0 && target.fraction < 1;
+    nearbyPages(el, !dragged && (target || follow.current) ? 'jump' : undefined);
+  }, [total, rows, jump, updating, destination, list.scrollRect?.height, state.outbox, start, limit]);
   useEffect(() => {
     if (state.status !== 'Online') stop();
     else loadMore();
-  }, [state.paging, state.older, state.newer, state.pageError, state.status, total]);
+  }, [state.paging, state.older, state.newer, state.pageError, state.status, total, atStart, atEnd, seeking]);
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
@@ -480,48 +532,29 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
       if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || document.querySelector('dialog[open]') ||
           (!sidebar && !(prompt && (paging || mod && !target.value)) && target.closest('input, textarea, select, [contenteditable], [data-decision]'))) return;
       const el = container.current!;
-      if (mod) {
-        if (e.key === 'Home') move('start');
-        else if (e.key === 'End') latest();
-        else return;
-      } else {
-        // Opening a session leaves the focus in the sidebar.
-        if (!el.contains(target) && target !== document.body && !paging) return;
-        const up = ['Home', 'PageUp', 'ArrowUp'].includes(e.key);
-        if (!up && !['End', 'PageDown', 'ArrowDown'].includes(e.key)) return;
-        if (e.key === 'Home') el.scrollTop = 0;
-        else if (e.key === 'End') el.scrollTop = el.scrollHeight;
-        else el.scrollTop += (up ? -1 : 1) * (paging ? el.clientHeight * .9 : 40);
+      // Opening a session leaves the focus in the sidebar.
+      if (!mod && !el.contains(target) && target !== document.body && !paging) return;
+      if (e.key === 'Home') move('start');
+      else if (e.key === 'End') latest();
+      else {
+        const up = ['PageUp', 'ArrowUp'].includes(e.key);
+        if (mod || !up && !['PageDown', 'ArrowDown'].includes(e.key)) return;
+        el.scrollTop += (up ? -1 : 1) * (paging ? el.clientHeight * .9 : 40);
         move(up ? 'older' : 'newer');
       }
       e.preventDefault();
     }
     window.addEventListener('keydown', key);
-    function release() {
-      if (!held.current) return;
-      held.current = false;
-      freeze(undefined);
-      const el = container.current!;
-      follow.current = !state.newer && !state.interrupted && el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
-      setAway(!follow.current);
-      remember(el);
-      if (el.scrollTop === 0 && state.disk && !state.older) move('start');
-      else loadMore();
-    }
     function interrupt(e: Event) {
       const pane = container.current?.closest('.pane');
       if (pane?.contains(e.target as Node) || pane?.classList.contains('focus') && !(e.target as Element).closest('.pane')) stop();
     }
     window.addEventListener('pointerdown', interrupt, true);
-    window.addEventListener('pointerup', release, true);
-    window.addEventListener('blur', release);
     window.addEventListener('wheel', interrupt, true);
     document.addEventListener('visibilitychange', stop);
     return () => {
       window.removeEventListener('keydown', key);
       window.removeEventListener('pointerdown', interrupt, true);
-      window.removeEventListener('pointerup', release, true);
-      window.removeEventListener('blur', release);
       window.removeEventListener('wheel', interrupt, true);
       document.removeEventListener('visibilitychange', stop);
     };
@@ -539,12 +572,7 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
         conversation.page(state.pageError === 'newer');
       }}>{t('Retry')}</button></> : seeking ? <><LoaderCircle className="spin"/>{t('Going to the start…')}</> : t('Loading…')}
     </div>}
-    <div className="transcript" ref={container} tabIndex={0} aria-label={t('Conversation')} onPointerDown={e => {
-      held.current = e.target === e.currentTarget && e.nativeEvent.offsetX >= e.currentTarget.clientWidth;
-      if (!held.current) return;
-      follow.current = false;
-      freeze(total);
-    }} onClickCapture={e => {
+    <div className="transcript" id={id} ref={container} tabIndex={0} aria-label={t('Conversation')} onClickCapture={e => {
       if ((e.target as Element).closest('summary, .tool-output button')) {
         follow.current = false;
         remember(e.currentTarget);
@@ -557,9 +585,9 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
       if (e.target !== e.currentTarget) return;
       const el = e.currentTarget;
       const delta = el.scrollTop - lastTop.current;
-      // Hiding the button below enlarges the view, and the browser moves it
-      // back to the end. That is not the reader scrolling up.
-      if (follow.current && el.scrollHeight - el.scrollTop - el.clientHeight <= 2) { lastTop.current = el.scrollTop; return; }
+      // When a line above the message box goes away, the view grows and the
+      // browser moves it back to the end. That is not the reader scrolling up.
+      if (follow.current && atEnd && el.scrollHeight - el.scrollTop - el.clientHeight <= 2) { lastTop.current = el.scrollTop; return; }
       if (delta) move(delta < 0 ? 'older' : 'newer');
     }}>
       {!rows.length && (state.status === 'Failed' ? <div className="empty problem"><strong>{tr('sessionDetailBootstrapFailureTitle')}</strong>
@@ -568,19 +596,18 @@ export function Transcript({ state, updating, conversation, client, jump, openFi
         state.slow ? <div className="empty problem"><strong>{tr('sessionDetailBootstrapTimeoutTitle')}</strong>
           <p>{tr('sessionDetailBootstrapTimeoutBody')}</p><button className="outline" onClick={() => conversation.open()}>{t('Retry')}</button></div> :
         <Busy shape="chat-lines"/>)}
-      <Workspace.Provider value={workspace}><div className="paper" style={{ height: rows.length ? frozen ?? total : 0 }}>
-        {!!rows.length && (!updating || !!state.disk) && !state.older && !state.gap && !('from' in rows[0]!) && <small className="start">{t('Start of session')}</small>}
-        {list.getVirtualItems().map(item => {
+      <Workspace.Provider value={workspace}><div className="paper" style={{ height: rows.length ? total : 0 }}>
+        {!!rows.length && (!updating || !!state.disk) && !state.older && !state.gap && atStart && <small className="start">{t('Start of session')}</small>}
+        {items.map(item => {
           const row = rows[item.index]!;
-          if ('from' in row) return null;
           return <div key={row.key} data-index={item.index} ref={list.measureElement}
             className={'row' + (jump?.key === row.key ? ' target' : '')} style={{ transform: `translateY(${item.start}px)` }}>{body(row)}</div>;
         })}
-        {glance && <div className="glance"><div style={{ height: container.current?.clientHeight }}>
-          {glance.rows.map(row => <div key={row.key} className="row">{body(row)}</div>)}</div></div>}</div></Workspace.Provider>
-      {state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div className="bubble">{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
+      </div></Workspace.Provider>
+      {atEnd && state.outbox && !state.newer && <div className="paper"><article className="mine queued"><div className="bubble">{state.outbox.text}<small>{t('Sending…')}</small></div></article></div>}
     </div>
-    {tail.current && <button className="tail" onClick={latest}>
+    <HistoryBar id={id} bar={bar} go={go}/>
+    {(away || state.interrupted || state.newer) && <button className="tail" onClick={latest}>
       <ArrowDown/>{t(state.interrupted ? 'Partial history · Return to latest' : 'Latest')}</button>}
   </div>;
 }

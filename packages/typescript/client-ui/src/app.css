@@ -363,17 +363,20 @@ nav>.search {position:relative}
 
 /* Conversation */
 .transcript-wrap {display:flex;flex-direction:column;position:relative}
-.transcript {flex:1;min-height:0;overflow:auto;overflow-anchor:none;padding:0 var(--gutter);scrollbar-gutter:stable}
+.transcript {flex:1;min-height:0;overflow:auto;overflow-anchor:none;padding:0 calc(var(--gutter) + 12px) 0 var(--gutter);scrollbar-width:none}
+.transcript::-webkit-scrollbar {display:none}
+/* This bar stands for the whole conversation, also the part not yet laid out. */
+.history-bar {position:absolute;inset:0 0 0 auto;z-index:2;width:12px;touch-action:none;user-select:none}
+.bar-thumb {display:block;margin-inline:3px;border-radius:6px;background:light-dark(#0000001f,#ffffff24)}
+.history-bar:hover .bar-thumb {background:light-dark(#0005,#fff6)}
+.history-bar:active .bar-thumb {background:light-dark(#0008,#fff9)}
 .paper,.composer,.observe-bar,.playback {width:100%;margin-inline:auto;position:relative}
 [data-reading=comfortable] :is(.paper,.composer,.observe-bar,.playback) {max-width:1200px}
 [data-reading=narrow] :is(.paper,.composer,.observe-bar,.playback) {max-width:900px}
-.glance {position:sticky;top:0;height:0;z-index:2}
-.glance>div {overflow:hidden;background:var(--bg)}
 .row {position:absolute;top:0;left:0;width:100%;padding-bottom:var(--gap);overflow-wrap:anywhere}
 .row.target {background:var(--hover);border-radius:6px}
 summary {padding:4px 0;list-style:none}
 summary::-webkit-details-marker {display:none}
-.glance .row {position:relative}
 .row details,.row small {font-size:.92em;color:var(--muted)}
 .row>details:not([class])>summary:before,.aside:not(.tool-action)>summary:before {content:"›";display:inline-block;width:14px;transition:transform .12s}
 .row>details[open]>summary:before {transform:rotate(90deg)}
@@ -458,8 +461,8 @@ article:hover .row-actions,.row-actions:focus-within {opacity:1}
 .start {display:block;text-align:center;padding-top:5px}
 .earlier {position:absolute;top:0;align-self:center;z-index:2;background:var(--bg);justify-content:center;font-size:.88rem;color:var(--muted)}
 .earlier button {color:var(--muted);font-size:.88rem}
-.tail {flex:none;align-self:center;color:var(--muted);border-radius:20px;padding:3px 14px;font-size:.88rem}
-.tail:hover:not(:disabled) {background:var(--hover)}
+.tail {position:absolute;z-index:2;bottom:10px;align-self:center;padding:6px 15px 6px 11px;font-size:.88rem;border:1px solid var(--line);border-radius:20px;background:var(--surface);box-shadow:var(--shadow)}
+.tail svg {width:15px;color:var(--muted)}
 .decision {border:1px solid var(--border);border-left:3px solid var(--amber);border-radius:8px;padding:14px 16px;margin:4px 0}
 .decision>small {color:var(--amber);font-weight:600}
 .decision h3 {margin:2px 0 6px}

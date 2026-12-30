@@ -198,11 +198,16 @@ async function desktop(broker: Broker, origin: string | undefined, run: (app: El
   } finally { await app.close(); }
 }
 
-async function reviewQueue(broker: Broker) {
+async function reviewQueue(broker: Broker, folded = false) {
   const pi = await PiBridgeSession.open(broker.client(), broker.paths.root, 'queue', { title: 'Review queue',
-    history: [...Array.from({ length: 1000 }, (_, i) => ({
-      t: 'user', key: 'previous-' + i, text: 'Review item ' + i + ' in the release queue. '.repeat(8),
-    })), { t: 'user', key: 'first', text: 'Inspect the queue' }] });
+    history: [...Array.from({ length: folded ? 200 : 1000 }, (_, i) => [
+      { t: 'user', key: 'previous-' + i, text: 'Review item ' + i + ' in the release queue. '.repeat(8) },
+      ...(!folded ? [] : ['a', 'b'].flatMap(label => {
+        const callId = label + i;
+        return [{ t: 'tool-call', callId, name: 'read', args: { path: callId } },
+          { t: 'tool-result', callId, name: 'read', result: 'Checked' }];
+      })),
+    ]).flat(), { t: 'user', key: 'first', text: 'Inspect the queue' }] });
   await pi.client.waitForSession(s => s.id === pi.id && s.title === pi.title);
   return pi;
 }
@@ -332,24 +337,25 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       await wheelToStart(/^Review item 0 /);
       await first.keyboard.press('Control+End');
       await transcript.getByText('Inspect the queue').waitFor();
-      // Rows are measured on the way up. The bar must still reach the top.
-      // macOS draws it over the page, where it takes no room to drag.
-      const bar = await transcript.evaluate(el => {
-        const { right, top, bottom, width } = el.getBoundingClientRect();
-        return { x: right - (width - el.clientWidth) / 2, top, bottom, width: width - el.clientWidth };
+      // The messages under the thumb change before the button is released.
+      const track = first.locator('.history-bar');
+      const bar = (await track.boundingBox())!;
+      const thumb = (await track.locator('.bar-thumb').boundingBox())!;
+      const x = bar.x + bar.width / 2;
+      await first.mouse.move(x, thumb.y + thumb.height / 2);
+      await first.mouse.down();
+      await first.mouse.move(x, bar.y, { steps: 20 });
+      await first.waitForFunction(() => document.querySelector('.transcript')?.scrollTop === 0);
+      await transcript.getByText(/^Review item 0 /).waitFor();
+      await first.mouse.move(x, bar.y + bar.height, { steps: 20 });
+      await first.waitForFunction(() => {
+        const el = document.querySelector('.transcript')!;
+        return el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
       });
-      if (bar.width) {
-        // Arrow buttons sit below the handle except on macOS, where it is
-        // shorter than this distance from the end.
-        await first.mouse.move(bar.x, bar.bottom - (process.platform === 'darwin' ? 9 : 22));
-        await first.mouse.down();
-        await first.mouse.move(bar.x, bar.top, { steps: 20 });
-        // Chromium follows one move per frame and can skip the last of a burst.
-        await first.evaluate(() => new Promise(requestAnimationFrame));
-        await first.mouse.move(bar.x, bar.top - 1);
-        await first.waitForFunction(() => document.querySelector('.transcript')?.scrollTop === 0);
-        await first.mouse.up();
-      } else await first.keyboard.press('Control+Home');
+      await transcript.getByText('Inspect the queue').waitFor();
+      await first.mouse.up();
+      await first.keyboard.press('Control+Home');
+      await transcript.getByText(/^Review item 0 /).waitFor();
       await sidebar.getByText(steps.title, { exact: true }).click();
       await transcript.getByText('Checked batch 24').waitFor();
       await wheelToStart(/^Review batch 0$/);
@@ -861,7 +867,7 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
   const alternate = await relay(broker.port).catch(async error => { await broker.stop(); throw error; });
   try {
     const api = broker.client();
-    const left = await reviewQueue(broker);
+    const left = await reviewQueue(broker, true);
     const right = await PiBridgeSession.open(api, broker.paths.root, 'queries', { title: 'Compare the queries' });
     const notes = await PiBridgeSession.open(api, broker.paths.root, 'notes', { title: 'Write the summary' });
     await api.sessions({ refresh: true, window: '7d' });
@@ -893,8 +899,48 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       // A pane this narrow shows the status without its words.
       await panes.first().locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       // Leave the conversation at the end while earlier messages arrive.
-      await panes.first().getByText('Start of session').waitFor({ state: 'attached' });
-      await panes.first().getByText('Inspect the queue', { exact: true }).waitFor();
+      await page.waitForFunction(() => Number(document.querySelector('.history-bar')?.getAttribute('aria-valuemax')) >= 1001);
+      const transcript = panes.first().locator('.transcript');
+      await transcript.getByText('Inspect the queue', { exact: true }).waitFor();
+      await transcript.locator('.tool-group').first().waitFor();
+      await transcript.hover();
+      const sample = await transcript.evaluateHandle(el => {
+        const thumb = el.parentElement!.querySelector('.bar-thumb')!;
+        let y = thumb.getBoundingClientRect().top;
+        let empty = 0, backwards = 0, frames = 0;
+        function frame() {
+          const view = el.getBoundingClientRect();
+          const middle = view.top + view.height / 2;
+          if (![...el.querySelectorAll('.row')].some(item => {
+            const rect = item.getBoundingClientRect();
+            return rect.top <= middle && rect.bottom >= middle;
+          })) empty++;
+          const next = thumb.getBoundingClientRect().top;
+          if (next > y) backwards++;
+          y = next;
+          frames++;
+          pending = requestAnimationFrame(frame);
+        }
+        let pending = requestAnimationFrame(frame);
+        return () => {
+          const done = !!el.querySelector('.start') && el.scrollTop === 0;
+          if (done) cancelAnimationFrame(pending);
+          return { done, frames, empty, backwards };
+        };
+      });
+      for (let i = 0; ; i++) {
+        expect(i).toBeLessThan(150);
+        await page.mouse.wheel(0, -480);
+        const result = await sample.evaluate(async read => { await new Promise(requestAnimationFrame); return read(); });
+        if (!result.done) continue;
+        expect(result.frames).toBeGreaterThan(10);
+        expect(result.empty).toBe(0);
+        expect(result.backwards).toBe(0);
+        break;
+      }
+      await transcript.getByText(/^Review item 0 /).waitFor();
+      await page.keyboard.press('Control+End');
+      await transcript.getByText('Inspect the queue', { exact: true }).waitFor();
       // Drop it on the right edge, as with a tab.
       const edge = (await panes.first().boundingBox())!;
       await roster.getByText(right.title).dragTo(panes.first(), { targetPosition: { x: edge.width - 40, y: edge.height / 2 } });

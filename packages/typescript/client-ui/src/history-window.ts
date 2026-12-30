@@ -1,129 +1,128 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import type { Conversation, DiskRange, Part, Row } from '@cosyncing/client-core';
 import type { DisplayRow } from './tool-activity';
 
-export type PaperRow = DisplayRow | { key: string; from: number; count: number; steps?: never };
-type Window = { replay: string; parts: Part[] };
-const end = (p: Part) => p.start + p.rows.length;
+export function* messageKeys(row: DisplayRow) {
+  yield row.key;
+  if (row.action?.resultKey) yield row.action.resultKey;
+  for (const step of row.steps ?? []) {
+    yield step.key;
+    if ('resultKey' in step && step.resultKey) yield step.resultKey;
+  }
+}
 
-// Keep both ends ready for a thumb drag. Only the neighbourhood of the
-// viewport moves through memory. Each unloaded interval costs one estimate.
-export function useHistoryWindow(conversation: Conversation, disk: DiskRange | undefined, tail: Row[],
-  display: (rows: Row[]) => DisplayRow[], held: boolean, target?: number) {
-  const [window, set] = useState<Window>();
-  const center = useRef<number>(undefined);
-  // What the thumb passes while it is held. The page keeps its size then, so
-  // these messages lie over it instead of taking their place in it.
-  const [glance, show] = useState<{ position: number; rows: DisplayRow[] }>();
-  const wanted = useRef<number>(undefined);
-  const looking = useRef(false);
-  const holding = useRef(held);
-  holding.current = held;
-  const replay = disk?.replay;
-  const pending = useMemo(() => new Set<number>(), [replay]);
-  const load = useCallback((position: number) => {
-    if (!disk || position < disk.start || position >= disk.stop || pending.has(position) ||
-        window?.replay === replay && window?.parts.some(p => p.start <= position && end(p) > position)) return;
-    pending.add(position);
-    void conversation.read(position, disk.replay).then(part => {
-      if (!part || conversation.snapshot().disk?.replay !== replay) return;
-      set(previous => {
-        const parts = previous?.replay === disk.replay ? previous.parts : [];
-        if (parts.some(p => p.start === part.start)) return previous;
-        const focus = target ?? center.current ?? disk.stop;
-        const distance = (p: Part) => p.start === disk.start || end(p) === disk.stop ? -1 :
-          Math.max(p.start - focus, focus - end(p), 0);
-        let bytes = 0, rows = 0;
-        const kept = [...parts, part].sort((a, b) => distance(a) - distance(b)).filter(p => {
-          if (distance(p) > 0 && (rows >= 900 || bytes >= 6 * 1024 * 1024)) return false;
-          rows += p.rows.length;
-          bytes += p.rows.reduce((n, r) => n + r.bytes, 0);
-          return true;
-        });
-        if (!kept.includes(part)) return previous;
-        return { replay: disk.replay, parts: kept.sort((a, b) => a.start - b.start) };
-      });
-    }).catch(() => {}).finally(() => {
-      pending.delete(position);
-      if (!holding.current) show(undefined);
+const end = (p: Part) => p.start + p.rows.length;
+const heights = new WeakMap<Conversation, Map<string, number>>();
+type Run = { replay: string; parts: Part[] };
+type Read = { position: number; height: number; keep?: { low: number; high: number } };
+
+function project(parts: Part[], base: number, tail: Row[], display: (rows: Row[]) => DisplayRow[]) {
+  const from = parts[0]?.start ?? base;
+  const last = parts.at(-1);
+  const atEnd = !last || end(last) === base;
+  const to = atEnd ? base + tail.length : end(last);
+  const positions = new Map<string, number>();
+  const input: Row[] = [];
+  if (atEnd) tail.forEach((row, i) => positions.set(row.key, base + i));
+  for (const part of parts) {
+    part.rows.forEach((row, i) => {
+      if (positions.has(row.key)) return;
+      positions.set(row.key, part.start + i);
+      input.push(row);
     });
-  }, [disk, conversation, pending, window, replay, target]);
-  useEffect(() => {
-    if (!disk) return;
-    load(disk.start);
-    load(disk.stop - 1);
-    if (target !== undefined) {
-      load(target);
+  }
+  const rows = display(atEnd ? input.concat(tail) : input);
+  const indices = new Map<string, number>();
+  // Each folded row spans the interval up to the next visible message.
+  // Concurrent results and attachments can appear out of storage order.
+  const starts = rows.map((row, i) => {
+    let first = positions.get(row.key)!;
+    for (const key of messageKeys(row)) {
+      indices.set(key, i);
+      first = Math.min(first, positions.get(key) ?? first);
     }
-  }, [disk, target, load]);
-  const paper = useMemo(() => {
-    const positions = new Map<string, number>();
-    const rows: PaperRow[] = [];
-    const known = new Set(tail.map(r => r.key));
-    let cursor = disk?.start ?? 0;
-    let block: Row[] = [];
-    function gap(stop: number) {
-      if (cursor >= stop) return;
-      rows.push(...display(block));
-      block = [];
-      rows.push({ key: 'gap:' + cursor, from: cursor, count: stop - cursor });
-      cursor = stop;
-    }
-    if (disk && window?.replay === disk.replay) {
-      for (const part of window.parts) {
-        if (part.start < cursor || end(part) > disk.stop) continue;
-        gap(part.start);
-        for (const item of part.rows) {
-          if (!known.has(item.key)) {
-            block.push(item);
-            positions.set(item.key, cursor);
-            known.add(item.key);
+    return first;
+  });
+  starts.push(to);
+  for (let i = starts.length - 2; i >= 0; i--) starts[i] = Math.min(starts[i]!, starts[i + 1]!);
+  if (rows.length) starts[0] = from;
+  return { rows, positions, indices, starts, from, to, atEnd };
+}
+
+export function useHistoryWindow(conversation: Conversation, disk: DiskRange | undefined, tail: Row[],
+  display: (rows: Row[]) => DisplayRow[]) {
+  const [run, set] = useState<Run>();
+  const replay = disk?.replay;
+  const start = disk?.start ?? 0;
+  const base = disk?.stop ?? 0;
+  const stop = base + tail.length;
+  const parts = useMemo(() => run && run.replay === replay ? run.parts : [], [run, replay]);
+  if (run && (run.replay !== replay || parts.some(p => p.start < start || end(p) > base))) {
+    set(replay ? { replay, parts: parts.filter(p => p.start >= start && end(p) <= base) } : undefined);
+  }
+  const paper = useMemo(() => project(parts, base, tail, display), [parts, base, tail, display]);
+  const sizes = useMemo(() => {
+    const saved = heights.get(conversation) ?? new Map<string, number>();
+    heights.set(conversation, saved);
+    return saved;
+  }, [conversation]);
+  const estimate = (row: DisplayRow) => sizes.get(row.key) ?? (row.steps ? 36 : 96);
+  const queue = useMemo<{ wanted?: Read; reading?: boolean }>(() => ({}), [conversation, replay, base]);
+  useLayoutEffect(() => () => { queue.wanted = undefined; }, [queue]);
+
+  // One read at a time. A drag can replace the destination while it is in flight.
+  async function load(request?: Read) {
+    queue.wanted = request;
+    if (queue.reading || !disk || !request) return;
+    queue.reading = true;
+    try {
+      while (queue.wanted) {
+        const { position, keep, height } = queue.wanted;
+        const next = keep ? parts.slice() : [];
+        let at = position;
+        for (;;) {
+          if (at < base) {
+            const part = await conversation.read(at, disk.replay);
+            if (queue.wanted?.position !== position || !!queue.wanted.keep !== !!keep) break;
+            if (!part || conversation.snapshot().disk?.replay !== replay) return;
+            if (at < (next[0]?.start ?? base)) next.unshift(part);
+            else next.push(part);
           }
-          cursor++;
+          if (queue.wanted.keep) {
+            trim(next, position < paper.from, queue.wanted.keep);
+          } else {
+            // A whole part can fold to a single line. Fill the new view
+            // before replacing the messages under the reader's hand.
+            const page = project(next, base, tail, display);
+            let above = 0, below = 0;
+            page.rows.forEach((row, i) => {
+              if (page.starts[i]! < position) above += estimate(row);
+              else below += estimate(row);
+            });
+            if (above < height && page.from > start) { at = page.from - 1; continue; }
+            if (below < height && !page.atEnd) { at = page.to; continue; }
+          }
+          set({ replay: disk.replay, parts: next });
+          return;
         }
       }
-    }
-    gap(disk?.stop ?? 0);
-    rows.push(...display(block.concat(tail)));
-    return { rows, positions };
-  }, [disk, tail, window, display]);
-  const shown = useRef(paper);
-  if (!held) shown.current = paper;
-  // One read at a time: a fast drag skips what it has already passed.
-  async function look(position?: number) {
-    wanted.current = position;
-    if (position === undefined) { show(undefined); return; }
-    if (looking.current || !disk) return;
-    looking.current = true;
-    try {
-      let last: number | undefined;
-      while (wanted.current !== undefined && wanted.current !== last) {
-        last = wanted.current;
-        const part = await conversation.read(last, disk.replay);
-        if (!part) break;
-        let found = part.rows.slice(last - part.start);
-        if (found.length < 40 && end(part) < disk.stop)
-          found = found.concat((await conversation.read(end(part), disk.replay))?.rows ?? []);
-        if (wanted.current !== undefined) show({ position: last, rows: display(found.slice(0, 60)).slice(0, 24) });
-      }
-    } catch { /* The page itself loads this part once the thumb is let go. */ }
-    finally { looking.current = false; }
+    } finally { queue.reading = false; }
   }
-  function near(index: number, offset: number, last: number) {
-    const item = shown.current.rows[index];
-    if (!item || !disk) return;
-    const pos = !holding.current && glance ? glance.position : 'from' in item ? item.from + Math.max(0, Math.min(item.count - 1, Math.floor(offset / 96))) :
-      shown.current.positions.get(item.key) ?? disk.stop;
-    if (holding.current) {
-      void look(shown.current.rows.slice(index, last + 1).some(row => 'from' in row) ? pos : undefined);
-      return;
-    }
-    wanted.current = undefined;
-    center.current = pos;
-    const part = window?.parts.find(p => p.start <= pos && end(p) > pos);
-    if (!part) load(pos);
-    load((part?.start ?? pos) - 1);
-    load(part ? end(part) : pos + 1);
+  return { ...paper, start, stop, atStart: paper.from === start, sizes, estimate, load };
+}
+
+function trim(parts: Part[], before: boolean, keep: { low: number; high: number }) {
+  let count = 0, bytes = 0;
+  for (const p of parts) {
+    count += p.rows.length;
+    for (const row of p.rows) bytes += row.bytes;
   }
-  return { ...shown.current, near, glance };
+  while (count > 900 || bytes > 6 * 1024 * 1024) {
+    const far = before ? parts.at(-1)! : parts[0]!;
+    if (before ? far.start < keep.high : end(far) > keep.low) break;
+    if (before) parts.pop();
+    else parts.shift();
+    count -= far.rows.length;
+    for (const row of far.rows) bytes -= row.bytes;
+  }
 }

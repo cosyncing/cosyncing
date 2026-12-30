@@ -126,6 +126,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- On desktop and in the browser, scrolling through long conversations keeps
+  messages in view and the scroll bar steady as earlier messages load. The
+  button back to the latest message floats over the conversation.
 - On desktop and in the browser, earlier messages now keep loading when you
   open a conversation while it is being saved in the background.
 - In the desktop and browser previews, clicking a project in the sidebar folds
