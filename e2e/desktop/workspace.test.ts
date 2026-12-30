@@ -1698,7 +1698,7 @@ test('continue a draft from an open previous app and pair with a newly installed
         await page.getByRole('menuitemradio').first().waitFor();
         expect(await page.getByRole('menuitemradio').locator('strong').allTextContents()).toEqual(['Away desk', 'Work desk']);
         await page.getByRole('menuitemradio', { name: /Away desk/ }).click();
-        await page.getByRole('button', { name: 'Sign in again' }).waitFor();
+        await page.locator('.server').getByRole('button', { name: 'Sign in again' }).waitFor();
         await current.click();
         await page.getByRole('menuitemradio', { name: /Work desk/ }).click();
         await page.getByRole('navigation').getByText(session.title, { exact: true }).click();
@@ -1706,7 +1706,7 @@ test('continue a draft from an open previous app and pair with a newly installed
         await page.locator('.composer button.primary:enabled').waitFor();
         expect(await message.inputValue()).toBe('Finish reviewing the queue');
         await message.fill('Keep this newer edit');
-        await page.getByTitle('Settings', { exact: true }).click();
+        await page.getByRole('navigation').getByTitle('Settings', { exact: true }).click();
         await page.getByRole('button', { name: 'General', exact: true }).click();
         if (process.platform === 'linux') await page.getByRole('button', { name: 'Review', exact: true }).click();
         else await chooseDatabase(app, page, path);
@@ -1835,7 +1835,7 @@ esac
         await page.getByRole('menuitemradio', { name: /Lab/ }).waitFor();
         expect(await page.getByRole('menuitemradio', { name: /Away desk/ }).count()).toBe(0);
         await page.keyboard.press('Escape');
-        await page.getByTitle('Settings', { exact: true }).click();
+        await page.getByRole('navigation').getByTitle('Settings', { exact: true }).click();
         await page.getByRole('button', { name: 'General', exact: true }).click();
         await page.getByRole('button', { name: 'Review', exact: true }).click();
         await page.getByRole('button', { name: 'Bring over', exact: true }).click();
