@@ -86,7 +86,9 @@ async function end(view: Awaited<ReturnType<typeof page>>) {
   const before = key();
   if (ending === 'hold') await Bun.sleep(20_000);
   if (ending === 'quit') {
-    await view.run("(async()=>{ await window.workspace.keepRunning?.(false); setTimeout(()=>window.close(), 200); })()");
+    // A Mac app stays open without a window, so ask it to quit as the menu does.
+    if (mac) await run('', ['osascript', '-e', 'quit app "Cosyncing"']);
+    else await view.run("(async()=>{ await window.workspace.keepRunning?.(false); setTimeout(()=>window.close(), 200); })()");
     await until('normal end of the app', async () => await running() === '0', 30);
   } else await stop();
   view.close();

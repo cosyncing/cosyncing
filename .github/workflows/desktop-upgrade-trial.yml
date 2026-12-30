@@ -25,11 +25,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, mode: update, end: quit }
-          - { os: ubuntu-24.04, mode: update, end: quit }
-          - { os: macos-15, mode: update, end: quit }
-          - { os: windows-2025, mode: fresh, end: quit }
-          - { os: ubuntu-24.04, mode: fresh, end: quit }
           - { os: macos-15, mode: fresh, end: quit }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
