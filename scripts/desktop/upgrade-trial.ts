@@ -78,6 +78,25 @@ async function stop() {
     : ['pkill', '-KILL', '-f', mac ? place + '/Contents/' : place]);
   await until('end of the app', async () => await running() === '0', 20);
 }
+// How the new app ends its first session: as a reader quits it, killed at once, or killed after a while.
+const ending = process.env.TRIAL_END || 'quit';
+async function end(view: Awaited<ReturnType<typeof page>>) {
+  const state = join(windows ? process.env.APPDATA! : join(homedir(), '.config'), 'cosyncing-desktop', 'Local State');
+  const key = () => existsSync(state) && readFileSync(state, 'utf8').includes('os_crypt');
+  const before = key();
+  if (ending === 'hold') await Bun.sleep(20_000);
+  if (ending === 'quit') {
+    await view.run("(async()=>{ await window.workspace.keepRunning?.(false); setTimeout(()=>window.close(), 200); })()");
+    await until('normal end of the app', async () => await running() === '0', 30);
+  } else await stop();
+  view.close();
+  note('app ended: ' + ending, true, { keyBefore: before, keyAfter: key() });
+}
+const connected = async (view: Awaited<ReturnType<typeof page>>) => {
+  await view.run("[...document.querySelectorAll('button')].find(b=>b.innerText==='Done')?.click()");
+  const text = await view.text();
+  return /Your day, in sync/.test(text) && !/Reconnect to this server|Offline/.test(text);
+};
 // The file the installer leaves for the app it is about to open.
 async function offer() {
   const { out } = await cosy('', 'pair', '--json', '--broker-url', 'http://127.0.0.1:7734');
@@ -135,13 +154,12 @@ try {
     await Bun.sleep(3000);
     await view.shot('1-first-start'); await picture('1-first-screen');
     note('new app is paired at the first start', ((await view.run('window.workspace.list().then(l=>l.length)')) as number) === 1, clean(await view.text()).slice(0, 200));
-    view.close();
-    await stop();
+    await end(view);
     open('--remote-debugging-port=9333');
     view = await page();
-    await until('session list', async () => /New session/.test(await view.text()), 60).catch(() => 0);
+    await until('connection', () => connected(view), 40).catch(() => 0);
     await view.shot('2-reopened');
-    note('new app opens again', /New session/.test(await view.text()));
+    note('new app opens again, connected', await connected(view));
     const about = await view.run(`(async()=>[window.workspace.release.version, await window.workspace.release.check().catch(String)])()`);
     note('new app knows its version', (about as unknown[])?.[0] === to, about);
     view.close();
@@ -196,20 +214,18 @@ try {
     }
     const about = await view.run(`(async()=>[window.workspace.release.version, await window.workspace.release.check().catch(String)])()`);
     note('new app knows its version', (about as unknown[])?.[0] === (process.env.TRIAL_PLACED || to), about);
-    view.close();
     if (!built) {
       const twice = await cosy('update-again', 'update', '--yes', '--manifest', manifest);
       note('nothing to update with the new app open', receipt().version === to, { exit: twice.code, running: await running() });
     }
-    await stop();
+    if (mac) { view.close(); await stop(); } else await end(view);
     open('--remote-debugging-port=9333');
     view = await page();
-    if (!mac) await view.run("[...document.querySelectorAll('button')].find(b=>b.innerText==='Done')?.click()");
     const again = Date.now();
-    await until('session list', async () => /New session/.test(await view.text()), 60).catch(() => 0);
+    if (!mac) await until('connection', () => connected(view), 40).catch(() => 0);
     const opened = Math.round((Date.now() - again) / 1000);
     await view.shot('3-reopened');
-    note('new app opens again', mac ? /previous app/i.test(await view.text()) : /New session/.test(await view.text()), { opened });
+    note('new app opens again', mac ? /previous app/i.test(await view.text()) : await connected(view), { opened });
     view.close();
     await stop();
   }

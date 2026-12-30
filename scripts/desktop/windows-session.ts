@@ -105,6 +105,7 @@ try {
 
 writeFileSync(join(stage, 'session.ps1'), `param([string] $results)
 $env:TRIAL_SESSION = '1'; $env:TRIAL_FROM = '${process.env.TRIAL_FROM}'; $env:TRIAL_TO = '${process.env.TRIAL_TO}'; $env:TRIAL_RESULTS = $results
+$env:TRIAL_END = '${process.env.TRIAL_END ?? ''}'
 $env:TRIAL_MODE = '${process.env.TRIAL_MODE}'
 $env:TRIAL_PLACED = '${process.env.TRIAL_PLACED ?? ''}'
 $env:TRIAL_BUILT = "$PSScriptRoot\\built"
