@@ -15,6 +15,7 @@ import 'package:cosyncing_client/src/features/sessions/detail/session_detail_sta
 import 'package:cosyncing_client/src/features/storage/data/local_storage_file_backend.dart';
 import 'package:cosyncing_client/src/features/storage/data/managed_file_access.dart';
 import 'package:cosyncing_client/src/features/transfers/view/cached_transfer_actions.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -986,11 +987,36 @@ void main() {
     );
   }
 
+  for (final platform in [
+    TargetPlatform.android,
+    ...TargetPlatform.values.where(isHarmonyPlatform),
+  ]) {
+    _workspaceDownload(platform, _Completion.foreground);
+    if (isHarmonyPlatform(platform)) {
+      _workspaceDownload(platform, _Completion.live);
+      _workspaceDownload(platform, _Completion.afterExit);
+    }
+  }
+}
+
+enum _Completion { foreground, live, afterExit }
+
+void _workspaceDownload(TargetPlatform platform, _Completion completion) {
+  final harmony = isHarmonyPlatform(platform);
+  final background = completion != _Completion.foreground;
   featureTest(
-    'Android foreground workspace download explains deferred saving',
+    switch (completion) {
+      _Completion.live => 'HarmonyOS saves a completed background download',
+      _Completion.afterExit =>
+        'HarmonyOS recovers a download after restart and waits for Save',
+      _Completion.foreground =>
+        harmony
+            ? 'HarmonyOS downloads and saves without the transfer agent'
+            : 'Android foreground workspace download explains deferred saving',
+    },
     (f) async {
       final directory = Directory.systemTemp.createTempSync(
-        'foreground-workspace-',
+        'download-workspace-',
       );
       final previousPaths = PathProviderPlatform.instance;
       PathProviderPlatform.instance = DownloadTemporaryPaths(directory.path);
@@ -998,9 +1024,42 @@ void main() {
         PathProviderPlatform.instance = previousPaths;
         directory.deleteSync(recursive: true);
       });
-      final save = FakeAndroidSaveAs()
-        ..error = PlatformException(code: 'no_activity')
-        ..install();
+      final save = FakeAndroidSaveAs()..install();
+      if (!background) {
+        save.error = PlatformException(code: harmony ? 'busy' : 'no_activity');
+      }
+      String? nativeTask;
+      final records = <Map<String, Object>>[];
+      final forgotten = <String>[];
+      const channel = MethodChannel('com.cosyncing.client/downloads');
+      final messenger = f.tester.binding.defaultBinaryMessenger;
+      if (harmony) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'isAvailable':
+              return background;
+            case 'list':
+              return records;
+            case 'enqueue':
+              final args = call.arguments as Map<Object?, Object?>;
+              nativeTask = args['id']! as String;
+              expect(args['name'], endsWith('.part'));
+              return true;
+            case 'forget':
+              final args = call.arguments as Map<Object?, Object?>;
+              forgotten.add(args['id']! as String);
+              records.removeWhere((record) => record['id'] == args['id']);
+              return null;
+            default:
+              throw MissingPluginException();
+          }
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        save.response = <String, dynamic>{
+          'uri': 'file://docs/Download/report.md',
+          'displayName': 'report.md',
+        };
+      }
       final broker = f.network.add('http://studio.test:7734')
         ..addSession('s1', 'File download');
       broker.files['/api/sessions/codex/s1/fs/download'] =
@@ -1010,10 +1069,9 @@ void main() {
             {'content-type': 'text/markdown', 'content-length': '15'},
           );
       await f.storage.seedServer(broker);
-      final app = await f.launch(
+      var app = await f.launch(
         viewport: FeatureViewport.phone,
         overrides: [
-          sessionFileBackgroundDownloaderProvider.overrideWithValue(null),
           sessionFileBrowserRepositoryProvider.overrideWith(
             (ref) async => _DownloadWorkspace(),
           ),
@@ -1024,6 +1082,64 @@ void main() {
       await app.tapKey('session-detail-view-menu');
       await app.tapKey('session-detail-view-item-files');
       await app.tapKey('session-detail-files-download-审阅意见.md');
+      if (background) {
+        await app.pumpUntil(
+          () => nativeTask != null,
+          reason: 'the device accepted the workspace download',
+        );
+        final id = nativeTask!;
+        final afterExit = completion == _Completion.afterExit;
+        if (afterExit) {
+          await app.container
+              .read(sessionArtifactTransferControllerProvider.notifier)
+              .persistTransfer(id);
+          await f.quit();
+        }
+        final record = <String, Object>{
+          'id': id,
+          'status': 'complete',
+          'file': stageNativeDownload(directory, id),
+          'mime': 'text/markdown',
+        };
+        if (afterExit) {
+          // On relaunch the only completion signal is the agent's snapshot.
+          records.add(record);
+          app = await f.launch(
+            viewport: FeatureViewport.phone,
+            initialLocation: transfersRoute,
+          );
+          await _nativeUntil(
+            app,
+            () =>
+                _row(app, id)?.status == SessionArtifactTransferStatus.cached &&
+                forgotten.contains(id),
+          );
+          expect(save.requests, isEmpty);
+          await app.tapKey('transfer-manager-save-$id');
+        } else {
+          await messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(MethodCall('update', record)),
+            null,
+          );
+        }
+        await _nativeUntil(
+          app,
+          () =>
+              _row(app, id)?.status == SessionArtifactTransferStatus.completed,
+        );
+        final transfer = _row(app, id)!;
+        expect(forgotten, [id]);
+        expect(save.requests.single['sourcePath'], transfer.cachedFilePath);
+        expect(transfer.exportedPath, 'file://docs/Download/report.md');
+        expect(transfer.localFilePath, transfer.cachedFilePath);
+        expect(transfer.savedFileName, 'report.md');
+        expect(
+          File(transfer.cachedFilePath!).readAsStringSync(),
+          'download fixture',
+        );
+        return;
+      }
       await _nativeUntil(
         app,
         () => app.container
@@ -1056,8 +1172,14 @@ void main() {
             _row(app, transfer.id)?.status ==
             SessionArtifactTransferStatus.completed,
       );
+      if (harmony) {
+        expect(
+          _row(app, transfer.id)?.exportedPath,
+          'file://docs/Download/report.md',
+        );
+      }
     },
-    platform: TargetPlatform.android,
+    platform: platform,
   );
 }
 

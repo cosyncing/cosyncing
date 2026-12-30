@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/features/settings/controller/locale_control
 import 'package:cosyncing_client/src/features/settings/data/session_notification_settings_store.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:cosyncing_client/src/platform/desktop/desktop_keep_running.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -313,7 +314,8 @@ class NotificationSystemSettingsLauncher {
   /// Whether this platform has a page to open.
   bool get isSupported =>
       !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
+      (isHarmonyDevice ||
+          defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.macOS ||
           defaultTargetPlatform == TargetPlatform.windows);
 
@@ -321,6 +323,10 @@ class NotificationSystemSettingsLauncher {
   Future<bool> open({String? channelId}) async {
     if (!isSupported) return false;
     try {
+      if (isHarmonyDevice) {
+        await harmonyServices.invokeMethod<void>('openNotificationSettings');
+        return true;
+      }
       switch (defaultTargetPlatform) {
         case TargetPlatform.android:
           return await _android.invokeMethod<bool>('openSettings', {

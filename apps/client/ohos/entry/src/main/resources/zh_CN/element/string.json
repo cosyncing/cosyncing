@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "paste_reason", "value": "仅在您粘贴时读取文字、文件或图片。" },
+    { "name": "microphone_reason", "value": "在您开始语音输入时将语音转换为文字。" }
+  ]
+}

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:broker_client_flutter/broker_client_flutter.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/credential_backend.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Dedicated secure-storage namespace for encrypted transport pairing.
@@ -162,5 +163,7 @@ final class SecureTransportPairingStore implements TransportPairingStore {
 
 /// Provider for transport pairing storage.
 final transportPairingStoreProvider = Provider<TransportPairingStore>(
-  (ref) => SecureTransportPairingStore(),
+  (ref) => SecureTransportPairingStore(
+    backend: ref.watch(deviceCredentialBackendProvider),
+  ),
 );

@@ -6,6 +6,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifac
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer_worker.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:flutter/foundation.dart';
 
 /// App-level lifecycle status of a native background download task.
@@ -118,9 +119,7 @@ class BackgroundDownloadRecord {
 /// logic is unit-testable with a fake; no test depends on real platform
 /// channels. Mirrors the `ResumableSessionArtifactFileService` seam style.
 abstract interface class SessionFileBackgroundDownloader {
-  /// Whether native background downloads actually background on this platform
-  /// (iOS URLSession background sessions / Android WorkManager). False
-  /// everywhere else so callers fall through to the foreground path unchanged.
+  /// Whether the engine can continue transfers when the app is backgrounded.
   bool get isSupported;
 
   /// Ensures the engine and its tracking database are initialized. Idempotent.
@@ -594,7 +593,7 @@ class SessionFileBackgroundDownloadCoordinator {
         !_isTerminal(transfer) &&
         ((isForeground?.call() ?? false) ||
             (allowQueueBehindPicker && (isSaveInProgress?.call() ?? false))) &&
-        defaultTargetPlatform == TargetPlatform.android;
+        usesDocumentExport;
   }
 
   bool _owns(SessionArtifactTransfer transfer) {

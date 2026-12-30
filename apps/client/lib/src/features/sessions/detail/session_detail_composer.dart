@@ -1433,6 +1433,7 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
   bool get _sendUsesControl {
     final platform = Theme.of(context).platform;
     return kIsWeb ||
+        isHarmonyPlatform(platform) ||
         platform == TargetPlatform.windows ||
         platform == TargetPlatform.linux;
   }
@@ -1516,10 +1517,7 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final platform = theme.platform;
-    final touch =
-        platform == TargetPlatform.android ||
-        platform == TargetPlatform.iOS ||
-        platform == TargetPlatform.fuchsia;
+    final touch = isHandheld(platform) || platform == TargetPlatform.fuchsia;
 
     final canAttach =
         widget.controlsEnabled &&
@@ -1549,8 +1547,14 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
           )
         : const Icon(Icons.arrow_upward, size: 16);
 
+    // Keep the compact touch label short. The hardware chord still works
+    // at any width, including split view on a tablet.
+    final showSendShortcut =
+        (_sendUsesMeta || _sendUsesControl) &&
+        (!isHarmonyPlatform(platform) ||
+            WindowSizeClass.of(context) != WindowSizeClass.compact);
     final sendButton = IconButton(
-      tooltip: _sendUsesMeta || _sendUsesControl
+      tooltip: showSendShortcut
           ? l10n.sessionComposerSendShortcut(
               _sendUsesMeta ? '⌘Enter' : 'Ctrl+Enter',
             )
@@ -1774,6 +1778,7 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
                         onKeyEvent: _onComposerKey,
                         child: TextField(
                           key: const Key('session-detail-prompt-input'),
+                          contextMenuBuilder: _composerMenu,
                           groupId: widget.focusNode,
                           controller: widget.controller,
                           focusNode: widget.focusNode,

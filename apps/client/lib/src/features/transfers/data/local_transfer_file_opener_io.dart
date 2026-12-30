@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:cosyncing_client/src/features/storage/data/managed_file_access.dart';
 import 'package:cosyncing_client/src/features/transfers/data/local_transfer_file_opener_types.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:open_filex/open_filex.dart';
 
 /// Creates an [LocalTransferFileOpener] for desktop/mobile environments.
@@ -16,7 +17,7 @@ final class _LocalTransferFileOpener implements LocalTransferFileOpener {
   @override
   Future<LocalTransferFileActionResult> openFile(String localPath) async {
     ManagedFileAccess.shared.retainForSession(localPath);
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (isHarmonyDevice || Platform.isAndroid || Platform.isIOS) {
       try {
         final result = await OpenFilex.open(localPath);
         return result.type == ResultType.done

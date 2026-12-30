@@ -245,11 +245,11 @@ ruby -r yaml -e '
   require_control = ->(ok, message) { abort("ERROR: #{message}") unless ok }
   require_control.call(jobs.fetch("verify").fetch("needs") == "source", "release verification must follow source validation")
   require_control.call(jobs.fetch("gate").fetch("needs").sort == %w[source verify], "client gate must require every verification job")
-  require_control.call(jobs.fetch("stage-verified").fetch("needs").sort == %w[android android-rehearsal gate linux macos windows], "verified retention must wait for verification and all builds")
+  require_control.call(jobs.fetch("stage-verified").fetch("needs").sort == %w[android android-rehearsal gate harmonyos harmonyos-rehearsal linux macos windows], "verified retention must wait for verification and all builds")
   require_control.call(jobs.fetch("stage-verified").fetch("permissions").fetch("contents") == "read", "verified handoff must not write releases")
   require_control.call(jobs.fetch("prepare-draft").fetch("needs") == "stage-verified", "client draft writes must follow verified staging")
   require_control.call(jobs.fetch("publish-candidate").fetch("needs") == "prepare-draft", "client publication must follow guarded draft creation")
-  %w[linux macos windows android].each do |target|
+  %w[linux macos windows android harmonyos].each do |target|
     build = jobs.fetch(target)
     require_control.call(build.fetch("permissions").fetch("contents") == "read", "build jobs must not write releases")
     require_control.call(build.fetch("needs") == "source", "builds must overlap verification after source validation")
@@ -257,6 +257,7 @@ ruby -r yaml -e '
     require_control.call(!commands.match?(/gh release (upload|create|edit|delete)/), "build jobs must only stage workflow artifacts")
   end
   require_control.call(jobs.fetch("android").fetch("environment") == "client-release-candidate", "Android signing must remain protected")
+  require_control.call(jobs.fetch("harmonyos").fetch("environment") == "client-release-candidate", "DevEco access must remain protected")
   require_control.call(jobs.fetch("verify").fetch("strategy").fetch("fail-fast") == false, "verification failures must preserve other suite diagnostics")
 ' "$client_workflow"
 

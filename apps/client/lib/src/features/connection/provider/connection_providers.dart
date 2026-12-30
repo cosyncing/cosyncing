@@ -22,6 +22,7 @@ import 'package:cosyncing_client/src/features/connection/model/same_origin_broke
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/credential_backend.dart';
 import 'package:flutter/foundation.dart' show immutable, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -160,7 +161,9 @@ Future<BrokerProfile?> selectSameOriginBrokerProfile(
 /// Override this provider with a test double in unit tests. See
 /// `docs/protocol/contract-sync.md`.
 final credentialStoreProvider = Provider<CredentialStore>(
-  (ref) => SecureCredentialStore(),
+  (ref) => SecureCredentialStore(
+    backend: ref.watch(deviceCredentialBackendProvider),
+  ),
 );
 
 /// Built `BrokerClient` bound to the active broker profile.

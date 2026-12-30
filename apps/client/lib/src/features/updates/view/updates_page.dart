@@ -8,6 +8,8 @@ import 'package:cosyncing_client/src/features/connection/provider/connection_pro
 import 'package:cosyncing_client/src/features/settings/view/native_client_update_settings_section.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
 import 'package:cosyncing_client/src/features/updates/controller/updates_controller.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/app_update.dart';
+import 'package:cosyncing_client/src/platform/harmonyos/harmonyos.dart';
 import 'package:cosyncing_client/src/platform/update/android_client_update.dart';
 import 'package:cosyncing_client/src/platform/update/android_update_operation.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
@@ -75,7 +77,9 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
   /// The page's one refresh: this app's release check and every server.
   Future<void> _checkAll() async {
     final platform = ref.read(clientTargetPlatformProvider);
-    if (supportsNativeClientUpdates(
+    if (!ref.read(clientIsWebProvider) && isHarmonyPlatform(platform)) {
+      ref.invalidate(harmonyUpdateAvailableProvider);
+    } else if (supportsNativeClientUpdates(
       platform,
       isWeb: ref.read(clientIsWebProvider),
     )) {
@@ -350,7 +354,11 @@ class _UpdatesPageState extends ConsumerState<UpdatesPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (data.appAvailable)
+                      if (isHarmonyPlatform(
+                        ref.watch(clientTargetPlatformProvider),
+                      ))
+                        const NativeClientUpdateSettingsSection()
+                      else if (data.appAvailable)
                         SettingsRow(
                           key: const Key('updates-app-available'),
                           stackTrailing: true,
