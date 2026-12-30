@@ -4,7 +4,7 @@ import { ToolAction, ToolGroup, toolRows, type DisplayRow } from './tool-activit
 import { StructuredValue, Workspace } from './tool-output';
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, MonitorSmartphone, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
 import { CONTEXT_INJECTION_EVENT, PEER_MESSAGE_EVENT, STEERING_MESSAGE_EVENT, type AgentMessage, type ContextInjectionPayload,
   type ModelOption, type PeerMessagePayload, type SteeringMessagePayload } from '@cosyncing/protocol';
 import type { Client, Outgoing } from '@cosyncing/broker-client';
@@ -720,6 +720,11 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     else edit(draft.text, false);
   }, [state.draft]);
   const [progress, update] = useState('');
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => fail(''), 8000);
+    return () => clearTimeout(timer);
+  }, [error]);
   async function submit() {
     if (busy || restoring || !allowed || conflict || !(text.trim() || files.length)) return;
     setBusy(true);
@@ -809,9 +814,10 @@ export function Composer({ account, conversation, client, state, quoted, dictate
           chooseDraft(false);
         }}>{draft}</button>)}
     </Dialog>}
-    {conflict && <div role="alert">{t('Draft changed on another device.')}
-      <button onClick={() => { setConflict(false); edit(text); }}>{t('Keep mine')}</button>
-      <button onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>{t('Use remote draft')}</button></div>}
+    {conflict && <div className="draft-conflict" role="alert"><MonitorSmartphone/>
+      <span><strong>{t('Changed on another device')}</strong><small className="truncate" title={state.draft!.text}>{state.draft!.text}</small></span>
+      <button className="outline" onClick={() => { setConflict(false); edit(text); }}>{t('Keep mine')}</button>
+      <button className="outline" onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>{t('Use the other')}</button></div>}
     {error && <div role="alert">{error}<button title={t('Dismiss')} onClick={() => fail('')}><X/></button></div>}
     {progress && <small>{progress}<button onClick={() => upload.current?.abort(Error(t('Upload paused. Send to resume.')))}>{t('Pause upload')}</button></small>}
     {!!files.length && <div className="chips" aria-busy={!!saving} title={saving && t('Saving')}>{files.map(({ file, uploadId }, i) => <button key={i} disabled={busy} onClick={() => {

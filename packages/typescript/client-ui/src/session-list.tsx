@@ -40,7 +40,7 @@ export function StatusMark({ status, unread, words, title }: { status?: Status; 
   </i>}{words && label}</>;
 }
 
-function lastActive(timestamp: number | undefined, now: number) {
+export function lastActive(timestamp: number | undefined, now: number) {
   if (!timestamp) return null;
   const date = new Date(timestamp);
   if (!Number.isFinite(date.getTime())) return null;
@@ -146,7 +146,7 @@ export function groupRoster(nodes: Map<string, RosterNode>, visibility: Visibili
     // Pins stay whatever the filters say. Only typing narrows them.
     if (!(pins.length && place(node))) {
       const at = s.updatedAt ?? s.createdAt ?? 0;
-      if (criteria.status && status !== criteria.status || criteria.agent && s.tool !== criteria.agent || timed && !(at >= start && at < end)) continue;
+      if (criteria.status.length && !criteria.status.includes(status) || criteria.agent.length && !criteria.agent.includes(s.tool) || timed && !(at >= start && at < end)) continue;
     }
     if (lower && !matches(s.title, s.id, s.cwd, project(s), s.tool, status)) continue;
     for (let n: RosterNode | undefined = node; n && !kept.has(n); n = pinned.has(n.key) ? undefined : n.parent) kept.add(n);

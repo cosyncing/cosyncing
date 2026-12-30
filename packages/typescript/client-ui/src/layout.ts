@@ -7,7 +7,7 @@ export const fileId = (tab: FileTab) => tab.artifact ? '\0' + tab.artifact : tab
 export type Leaf = {
   fileTabs?: Record<string, FileTab[]>;
   lastSession?: string;
-  id: string; tabs: string[]; active: string; titles?: Record<string, string>; side?: Side; width: number; height?: number; file?: string;
+  id: string; tabs: string[]; active: string; titles?: Record<string, string>; side?: Side; width: number; height?: number; below?: boolean; file?: string;
 };
 // Keep the pane's stream and file selection while a page is in front.
 export function sessionIn(pane: Leaf) {

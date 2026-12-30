@@ -88,6 +88,22 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- On Windows, the desktop preview shows the cosyncing logo in the taskbar and
+  notification area, on white in light mode and on black in dark mode.
+- The desktop preview zooms the whole window with Ctrl or ⌘ and `+`, `-`, `0`
+  or the mouse wheel, and remembers the zoom. One text size now covers messages
+  and everything else.
+- The desktop preview draws shortcuts as keys and can search them.
+- Filters in the desktop preview are a menu with submenus, counts and several
+  choices for status and agent. **All servers** shows each server with its
+  state and latest sessions, and uses the same filters.
+- Notices in the desktop preview close by themselves, "Tab closed" after two
+  seconds. A draft changed on another device shows that text with two buttons.
+  A server that cannot be reached is marked at its name instead of a banner.
+- In the desktop preview, a tab always shows its title. The mouse wheel moves
+  along tabs that do not fit. The side panel stays beside the conversation in
+  narrower panes and can be moved below it. Working sessions carry the logo's
+  two corners instead of a ring.
 - The Electron and browser previews now pair each tool with its result.
   Expand a group of completed steps to inspect commands, file previews
   and structured results. Failed steps remain visible. Overview uses
@@ -108,6 +124,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- Dialogs with a search or text field in the desktop preview start in that
+  field, so the command palette can be typed into at once.
 - The desktop preview opens from a folder with `~`, `[` or `%` in its name.
 - Sessions in the previews show why they could not be opened and offer
   **Retry**, instead of reconnecting forever behind "No messages yet".

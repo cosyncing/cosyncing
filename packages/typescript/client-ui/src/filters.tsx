@@ -1,15 +1,14 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { X } from 'lucide-react';
-import type { SessionInfo } from '@cosyncing/protocol';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Bot, Check, ChevronRight, CircleDashed, Clock, SlidersHorizontal, X } from 'lucide-react';
 import { t, tr } from './i18n';
 import { AgentMark, StatusMark } from './session-list';
 
 const day = 86400000;
 const spans = [['', 'Any time'], ['hour', 'Last hour'], ['today', 'Today'], ['yesterday', 'Yesterday'], ['3', 'Last 3 days'],
   ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['range', 'Choose dates']] as const;
-export type Criteria = { status: string; agent: string; since: typeof spans[number][0]; from: string; to: string };
-export const noFilters: Criteria = { status: '', agent: '', since: '', from: '', to: '' };
-export const filtering = ({ status, agent, since, from, to }: Criteria) => !!(status || agent || (since === 'range' ? from || to : since));
+export type Criteria = { status: string[]; agent: string[]; since: typeof spans[number][0]; from: string; to: string };
+export const noFilters: Criteria = { status: [], agent: [], since: '', from: '', to: '' };
+export const filtering = ({ status, agent, since, from, to }: Criteria) => !!(status.length || agent.length || (since === 'range' ? from || to : since));
 
 // Both ends in milliseconds. Days start at midnight here.
 export function span({ since, from, to }: Criteria, now = Date.now()): [number, number] {
@@ -27,50 +26,129 @@ export function span({ since, from, to }: Criteria, now = Date.now()): [number, 
 // The list normally holds a week. Anything earlier needs all of it.
 export const reachesBack = (criteria: Criteria) => filtering(criteria) && !!criteria.since && span(criteria)[0] < Date.now() - 7 * day - 60000;
 
-const states = [['', 'All'], ['working', 'Working'], ['needs-input', 'Waiting for you'], ['idle', 'Idle']] as const;
+const states = [['working', 'Working'], ['needs-input', 'Waiting for you'], ['idle', 'Idle']] as const;
 const date = (text: string) => new Date(text + 'T00:00').toLocaleDateString(document.documentElement.lang, { month: 'short', day: 'numeric' });
-function spanLabel({ since, from, to }: Criteria) {
-  if (since !== 'range') return t(spans.find(([id]) => id === since)![1]);
-  return from && to ? date(from) + ' – ' + date(to) : from ? t('From') + ' ' + date(from) : t('Until') + ' ' + date(to);
+function chosen({ status, agent, since, from, to }: Criteria) {
+  return {
+    status: states.filter(([id]) => status.includes(id)).map(([, label]) => t(label)).join(', '),
+    agent: agent.join(', '),
+    since: since !== 'range' ? since && t(spans.find(([id]) => id === since)![1]) :
+      from && to ? date(from) + ' – ' + date(to) : from ? t('From') + ' ' + date(from) : to && t('Until') + ' ' + date(to),
+  };
 }
+type Row = { tool: string; status: string };
+const sections = [['status', 'Status', CircleDashed], ['agent', 'Agent', Bot], ['since', 'Last active', Clock]] as const;
+type Section = typeof sections[number][0];
 
-export function Filters({ sessions, value, change, close }: {
-  sessions: SessionInfo[]; value: Criteria; change(value: Criteria): void; close(): void;
+// A menu, as desktop programs have it. Every choice applies at once.
+export function FilterMenu({ rows, value, change, hidden, label }: {
+  rows: Row[]; value: Criteria; change(value: Criteria): void;
+  hidden?: { value: boolean; change(value: boolean): void }; label?: string;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
-  const agents = useMemo(() => [...new Set([...sessions.map(s => s.tool), ...value.agent ? [value.agent] : []])].sort(), [sessions, value.agent]);
+  const [open, show] = useState(false);
+  const [section, enter] = useState<Section>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const part = useRef<HTMLDivElement>(null);
+  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const byKeyboard = useRef(false);
+  const count = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { status, tool } of rows) for (const id of ['status:' + status, 'agent:' + tool]) counts.set(id, (counts.get(id) ?? 0) + 1);
+    return counts;
+  }, [rows]);
+  const agents = useMemo(() => [...new Set([...rows.map(row => row.tool), ...value.agent])].sort(), [rows, value.agent]);
+  const names = chosen(value);
+  function close(back = true) {
+    clearTimeout(waiting.current);
+    show(false);
+    enter(undefined);
+    if (back) trigger.current?.focus();
+  }
   useEffect(() => {
-    panel.current!.querySelector<HTMLElement>('input:checked')?.focus();
-    const outside = (e: PointerEvent) => {
-      const target = e.target as Element;
-      if (!panel.current?.contains(target) && !target.closest('[aria-controls=roster-filters]')) close();
-    };
+    if (!open) return;
+    const outside = (e: PointerEvent) => { if (!root.current!.contains(e.target as Node)) close(false); };
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
-  }, []);
-  const chip = (name: 'status' | 'agent' | 'since', id: string, label: React.ReactNode) => <label key={id} className="chip">
-    <input type="radio" name={name} checked={value[name] === id} onChange={() => change({ ...value, [name]: id })}/>{label}</label>;
-  return <div className="filter-panel" id="roster-filters" role="dialog" aria-label={t('Filters')} ref={panel} onKeyDown={e => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-  }}>
-    <fieldset><legend>{t('Status')}</legend>{states.map(([id, label]) => chip('status', id, <>{id && id !== 'idle' && <StatusMark status={id}/>}{t(label)}</>))}</fieldset>
-    <fieldset><legend>{tr('newSessionAgentLabel')}</legend>{chip('agent', '', t('All'))}{agents.map(agent => chip('agent', agent, <><AgentMark tool={agent}/>{agent}</>))}</fieldset>
-    <fieldset><legend>{t('Last active')}</legend>{spans.map(([id, label]) => chip('since', id, t(label)))}
-      {value.since === 'range' && <div className="dates">
-        <label>{t('From')}<input type="date" value={value.from} max={value.to || undefined} onChange={e => change({ ...value, from: e.target.value })}/></label>
-        <label>{t('Until')}<input type="date" value={value.to} min={value.from || undefined} onChange={e => change({ ...value, to: e.target.value })}/></label></div>}
-    </fieldset>
-    <footer><button disabled={!filtering(value)} onClick={() => change(noFilters)}>{t('Clear filters')}</button>
-      <button className="primary" onClick={close}>{t('Done')}</button></footer>
+  }, [open]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const from = trigger.current!.getBoundingClientRect(), el = menu.current!;
+    el.style.left = Math.max(4, Math.min(from.left, innerWidth - el.offsetWidth - 4)) + 'px';
+    el.style.top = Math.max(4, Math.min(from.bottom + 5, innerHeight - el.offsetHeight - 4)) + 'px';
+    el.querySelector<HTMLElement>('button')!.focus();
+  }, [open]);
+  useLayoutEffect(() => {
+    const el = part.current;
+    if (!section || !el) return;
+    const row = menu.current!.querySelector('[aria-expanded=true]')!.getBoundingClientRect();
+    const right = row.right + 7;
+    el.style.left = (right + el.offsetWidth < innerWidth - 4 ? right : Math.max(4, row.left - el.offsetWidth - 7)) + 'px';
+    el.style.top = Math.max(4, Math.min(row.top - 6, innerHeight - el.offsetHeight - 4)) + 'px';
+    if (byKeyboard.current) (el.querySelector<HTMLElement>('[aria-checked=true]') ?? el.querySelector<HTMLElement>('button'))?.focus();
+    byKeyboard.current = false;
+  }, [section, value.since === 'range']);
+  // The way to an open part leads across other rows.
+  function point(next?: Section) {
+    clearTimeout(waiting.current);
+    if (section) waiting.current = setTimeout(() => enter(next), 160);
+    else enter(next);
+  }
+  function keys(e: KeyboardEvent<HTMLDivElement>) {
+    const target = e.target as HTMLElement;
+    if (target instanceof HTMLInputElement && e.key !== 'Escape') return;
+    const inside = !!part.current?.contains(target);
+    const rows = [...(inside ? part.current! : menu.current!).querySelectorAll<HTMLElement>('button:enabled')];
+    const back = () => { menu.current!.querySelector<HTMLElement>('[aria-expanded=true]')?.focus(); enter(undefined); };
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') rows[(rows.indexOf(target) + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus();
+    else if (e.key === 'Home' || e.key === 'End') rows.at(e.key === 'Home' ? 0 : -1)?.focus();
+    else if (e.key === 'ArrowRight' && !inside && target.dataset.section) { byKeyboard.current = true; enter(target.dataset.section as Section); }
+    else if (e.key === 'ArrowLeft' && inside) back();
+    else if (e.key === 'Escape') inside ? back() : close();
+    else if (e.key === 'Tab') close();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  const option = (id: string, on: boolean, text: string, pick: () => void, mark?: ReactNode, number?: number, single?: boolean) =>
+    <button key={id} role={single ? 'menuitemradio' : 'menuitemcheckbox'} aria-checked={on} onClick={pick}>
+      <Check/>{mark}<span>{text}</span>{number !== undefined && <small>{number}</small>}</button>;
+  const several = (field: 'status' | 'agent', id: string) => () =>
+    change({ ...value, [field]: value[field].includes(id) ? value[field].filter(item => item !== id) : [...value[field], id] });
+  return <div className="filter" ref={root} onKeyDown={open ? keys : undefined}>
+    <button ref={trigger} title={label ? undefined : t('Filters')} aria-haspopup="menu" aria-expanded={open}
+      className={(label ? 'outline' : '') + (filtering(value) ? ' applied' : '')} onClick={() => open ? close() : show(true)}><SlidersHorizontal/>{label}</button>
+    {open && <div className="tab-menu filter-menu" role="menu" aria-label={t('Filters')} ref={menu}>
+      {sections.map(([id, title, Icon]) => <button key={id} role="menuitem" data-section={id} aria-haspopup="menu" aria-expanded={section === id}
+        onPointerEnter={e => { if (e.pointerType === 'mouse') point(id); }}
+        onClick={e => { clearTimeout(waiting.current); byKeyboard.current = !e.detail; enter(id); }}>
+        <Icon/><span>{id === 'agent' ? tr('newSessionAgentLabel') : t(title)}</span><small className="truncate">{names[id]}</small><ChevronRight/></button>)}
+      {hidden && <button className="divided" role="menuitemcheckbox" aria-checked={hidden.value} onPointerEnter={() => point()}
+        onClick={() => hidden.change(!hidden.value)}><Check/><span>{t('Include hidden sessions')}</span></button>}
+      <button className={hidden ? undefined : 'divided'} role="menuitem" disabled={!filtering(value)} onPointerEnter={() => point()}
+        onClick={() => { change(noFilters); close(); }}><X/><span>{t('Clear filters')}</span></button>
+    </div>}
+    {open && section && <div className="tab-menu filter-menu part" role="menu" ref={part} aria-label={t(sections.find(([id]) => id === section)![1])}
+      onPointerEnter={() => clearTimeout(waiting.current)}>
+      {section === 'status' && states.map(([id, text]) => option(id, value.status.includes(id), t(text), several('status', id),
+        id === 'idle' ? <i className="status-mark"/> : <StatusMark status={id}/>, count.get('status:' + id) ?? 0))}
+      {section === 'agent' && agents.map(id => option(id, value.agent.includes(id), id, several('agent', id), <AgentMark tool={id}/>, count.get('agent:' + id) ?? 0))}
+      {section === 'since' && <>{spans.map(([id, text]) => option(id, value.since === id, t(text), () => {
+        change({ ...value, since: id });
+        if (id !== 'range') close();
+      }, undefined, undefined, true))}
+        {value.since === 'range' && <div className="dates">
+          <label>{t('From')}<input type="date" value={value.from} max={value.to || undefined} onChange={e => change({ ...value, from: e.target.value })}/></label>
+          <label>{t('Until')}<input type="date" value={value.to} min={value.from || undefined} onChange={e => change({ ...value, to: e.target.value })}/></label></div>}</>}
+    </div>}
   </div>;
 }
 
 export function Applied({ value, change }: { value: Criteria; change(value: Criteria): void }) {
-  const chips = [
-    value.status && [t(states.find(([id]) => id === value.status)![1]), { status: '' }],
-    value.agent && [value.agent, { agent: '' }],
-    value.since && (value.since !== 'range' || value.from || value.to) && [spanLabel(value), { since: '', from: '', to: '' }],
-  ].filter(item => !!item) as [string, Partial<Criteria>][];
-  return <div className="applied-filters">{chips.map(([label, without]) => <button key={label} title={t('Clear filters') + ' · ' + label}
-    onClick={() => change({ ...value, ...without })}><span className="truncate">{label}</span><X/></button>)}</div>;
+  const names = chosen(value);
+  const none = { status: { status: [] }, agent: { agent: [] }, since: { since: '', from: '', to: '' } } as const;
+  if (!filtering(value)) return null;
+  return <div className="applied-filters">{sections.map(([id]) => names[id] && <button key={id} title={t('Clear filters') + ' · ' + names[id]}
+    onClick={() => change({ ...value, ...none[id] } as Criteria)}><span className="truncate">{names[id]}</span><X/></button>)}</div>;
 }

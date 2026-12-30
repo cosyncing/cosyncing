@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Download, Maximize2, Minimize2, PanelLeft, X } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import { errorText, type Row } from '@cosyncing/client-core';
@@ -14,11 +14,11 @@ export type FileLocation = { path?: string; line?: number; hash?: string };
 const positions = new Map<string, Position>();
 
 export function Files({ pane, set, account, client, target, rows, cwd, location, anchor, expanded, expand,
-  openHtml, transfers, quote, remember }: {
+  openHtml, transfers, quote, remember, dock }: {
   pane: Leaf; set(values: Partial<Leaf>): void; account: string; client: Client; target: Ref; rows: Row[]; cwd?: string;
   location?: FileLocation; anchor(to?: FileLocation): void; expanded: boolean; expand(value: boolean): void;
   openHtml?: (text: string) => Promise<void>; transfers: ReturnType<typeof import('./transfers').useTransfers>;
-  quote(text: string): void; remember(path: string): void;
+  quote(text: string): void; remember(path: string): void; dock?: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const uid = useId();
@@ -28,6 +28,7 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
   const tab = tabs[index];
   const selected = tab && fileId(tab);
   const [tree, toggle] = useState(!tab);
+  const [head, place] = useState<HTMLElement | null>(null);
   const [reveal, show] = useState<{ path: string }>();
   const [find, search] = useState(0);
   const cache = useAnswers();
@@ -155,9 +156,9 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
         }
       }}>
       <header className="file-head">
-        <button title={t('File tree')} aria-pressed={visible} disabled={!tab} onClick={() => {
+        {!tab ? <div className="slot" ref={place}/> : <><button title={t('File tree')} aria-pressed={visible} onClick={() => {
           toggle(!tree);
-          if (!tree) show({ path: tab?.artifact ? '' : tab!.path.split('/').slice(0, -1).join('/') });
+          if (!tree) show({ path: tab.artifact ? '' : tab.path.split('/').slice(0, -1).join('/') });
         }}><PanelLeft/></button>
         <div role="tablist" aria-label={t('Open files')} onKeyDown={e => {
           let to = index;
@@ -183,14 +184,15 @@ export function Files({ pane, set, account, client, target, rows, cwd, location,
             {i === index && <button tabIndex={-1} title={t('Close file')} onClick={() => remove(i)}><X/></button>}
           </div>)}
         </div>
-        <button title={t('Download')} disabled={!canSave} onClick={save}><Download/></button>
+        {canSave && <button title={t('Download')} onClick={save}><Download/></button>}</>}
+        {!expanded && dock}
         <button title={t(expanded ? 'Return to conversation' : 'Expand reader')} data-dock={expanded || undefined}
           onClick={() => expand(!expanded)}>{expanded ? <Minimize2/> : <Maximize2/>}</button>
         <button aria-label={t('Close panel')} onClick={() => set({ side: undefined })}><X/></button>
       </header>
       <div className={'file-split' + (visible ? ' with-tree' : '')}>
         <FileTree client={client} target={target} selected={selected} changes={changes}
-          reveal={reveal} delivered={delivered} open={open}/>
+          reveal={reveal} delivered={delivered} open={open} head={tab ? null : head}/>
         {tab && <div className="reader" role="tabpanel" id={uid} aria-labelledby={uid + '-' + index} tabIndex={0}>
           {(pending || error) && <div role="alert" className="refresh-error">{error || t('This file has changed.')}
             <button onClick={() => { window.getSelection()?.removeAllRanges(); reload(n => n + 1); }}>{t(pending ? 'Reload' : 'Retry')}</button></div>}

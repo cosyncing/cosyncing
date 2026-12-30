@@ -37,7 +37,6 @@ function preferences(rows: Map<string, string>, servers: Server[]) {
     if (value === 'true' || value === 'false') display(target, value === 'true');
   }
   const conversation = JSON.parse(rows.get('conversation_display') ?? '{}');
-  if ([14, 15, 17, 19].includes(conversation.fontSize)) display('message', conversation.fontSize);
   if ([8, 12, 20].includes(conversation.messageSpacing)) display('spacing', conversation.messageSpacing);
   if (typeof conversation.readingWidth === 'boolean') display('conversationWidth', conversation.readingWidth ? 'narrow' : 'full');
   if (rows.has('tool_visibility_v1') || rows.has('tool_display_mode')) {

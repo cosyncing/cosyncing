@@ -2,6 +2,7 @@ import { useHistorySearch, type SearchSource } from './history-search';
 import { formatMessage, t, tr } from './i18n';
 import { Welcome } from './previous';
 import { Copy, Group } from './fields';
+import { Keys } from './keys';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { Bell, Command, Search, X, CalendarClock, RefreshCw } from 'lucide-react';
 import type { AttentionEventView, SessionInfo, ScheduleCreate, ScheduleRecord, ScheduleRetryPolicy, ModelOption } from '@cosyncing/protocol';
@@ -44,7 +45,7 @@ export function Servers({ host, renew, choose, close }: {
   if (!close) return <Welcome host={host}>{form}</Welcome>;
   return <Dialog title={renew ? t('Sign in again') : tr('serversAddTitle')} close={close}>{form}</Dialog>;
 }
-export type Action = { label: string; group?: boolean; hint?: string; disabled?: string; run: () => void; icon?: ReactNode };
+export type Action = { label: string; group?: boolean; hint?: string; shortcut?: string; disabled?: string; run: () => void; icon?: ReactNode };
 export function Devices({ client, origin }: { client: Client; origin: string }) {
   const [error, fail] = useState('');
   const [offer, show] = useState<{ qr: string; expiresAt: string }>();
@@ -80,7 +81,7 @@ export function Palette({ actions, close, title, find, changed, pending }: {
   const [query, set] = useState('');
   const [index, select] = useState(0);
   const current = useRef<HTMLButtonElement>(null);
-  const filtered = actions.filter(a => ((a.icon ? a.label : t(a.label)) + ' ' + (a.hint ?? '')).toLowerCase().includes(query.trim().toLowerCase())).slice(0, 100);
+  const filtered = actions.filter(a => ((a.icon ? a.label : t(a.label)) + ' ' + (a.hint ?? '') + ' ' + (a.shortcut ?? '')).toLowerCase().includes(query.trim().toLowerCase())).slice(0, 100);
   const active = Math.min(index, filtered.length - 1);
   function run(action?: Action) { if (action && !action.disabled) { close(); action.run(); } }
   // Some engines return a promise from scrollIntoView. React must not
@@ -100,7 +101,7 @@ export function Palette({ actions, close, title, find, changed, pending }: {
         }}/></div>
     <div className="choices">{filtered.map((a, i) => <button key={i} ref={i === active ? current : undefined}
       disabled={!!a.disabled} className={i === active ? 'selected' : ''} onClick={() => run(a)}>{a.icon}<span>{a.icon ? a.label : t(a.label)}</span>
-      <small>{a.disabled ? t(a.disabled) : a.hint}</small></button>)}
+      <small>{a.disabled ? t(a.disabled) : a.shortcut ? <Keys of={a.shortcut}/> : a.hint}</small></button>)}
       {pending ? <p>{t('Loading…')}</p> : !filtered.length && <p>{t('No matches in the available results.')}</p>}</div>
   </Dialog>;
 }

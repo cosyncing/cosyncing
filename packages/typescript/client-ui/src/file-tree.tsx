@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Paperclip, Search, X } from 'lucide-react';
 import type { Client, Ref } from '@cosyncing/broker-client';
 import { errorText } from '@cosyncing/client-core';
@@ -10,9 +11,11 @@ type Entry = FileTab & { folder?: boolean; parent?: string; level: number };
 const deliveries = '\0';
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 
-export function FileTree({ client, target, delivered, selected, changes, reveal, open }: {
+export function FileTree({ client, target, delivered, selected, changes, reveal, open, head }: {
   client: Client; target: Ref; delivered: FileTab[]; selected?: string; changes: Map<string, { added?: boolean }>;
   reveal?: { path: string }; open(tab: FileTab): void;
+  // The panel's head, while no file is open there.
+  head?: HTMLElement | null;
 }) {
   const [query, search] = useState('');
   const [matches, found] = useState<{ query: string; paths: string[]; whole: boolean }>();
@@ -120,8 +123,7 @@ export function FileTree({ client, target, delivered, selected, changes, reveal,
     }
     expand(next);
   }
-  return <div className="file-tree">
-    <div className="search"><Search/><input aria-label={t('Find a file')} placeholder={t('Find a file')} value={query}
+  const field = <div className="search"><Search/><input aria-label={t('Find a file')} placeholder={t('Find a file')} value={query}
       onChange={e => search(e.target.value)} onKeyDown={e => {
         if (e.key === 'ArrowDown' || e.key === 'Enter') {
           e.preventDefault();
@@ -129,7 +131,9 @@ export function FileTree({ client, target, delivered, selected, changes, reveal,
         } else if (e.key === 'Escape' && query) { search(''); e.preventDefault(); }
       }}/>
       {query && <button title={t('Close results')} onClick={() => search('')}><X/></button>}
-    </div>
+    </div>;
+  return <div className="file-tree">
+    {head ? createPortal(field, head) : field}
     {error && <small role="alert">{error}
       {!query && retry !== undefined && <button onClick={() => load(retry)}>{t('Retry')}</button>}</small>}
     {!query && !error && !items.length && !folders.has('') && <Busy shape="list"/>}

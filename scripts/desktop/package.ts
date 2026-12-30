@@ -32,7 +32,7 @@ await writeFile(resolve(project, 'package.json'), JSON.stringify({
     // Speech.exe is launched with spawn, which needs an ordinary file.
     asar: false,
     win: {
-      target: 'nsis', icon: resolve(desktop, 'dist/tray.ico'),
+      target: 'nsis', icon: resolve(desktop, 'dist/app.ico'),
       artifactName: 'cosyncing-${version}-windows-x64-unsigned-Setup.exe',
     },
     nsis: {

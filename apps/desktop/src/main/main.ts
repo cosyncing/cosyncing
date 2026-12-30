@@ -323,6 +323,9 @@ async function groupServers(added?: string) {
 const canStay = process.platform === 'win32' || process.platform === 'darwin';
 const optionsFile = join(home, 'desktop.json');
 let staying = canStay;
+// The steps of a browser. Every window uses the same zoom, as in an editor.
+const zooms = [.5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+let zoom = 1;
 let quitting = false;
 let tray: Tray | undefined;
 declare const WORKSPACE_TRAY: Record<string, [open: string, quit: string]>;
@@ -336,11 +339,20 @@ function reveal() {
   if (!window) return void createWindow();
   focusWindow(window);
 }
+const saveOptions = (options: { staying: boolean; zoom: number }) => writeFile(optionsFile, JSON.stringify(options), { mode: 0o600 });
+// A white tile on a light taskbar, a black one on a dark taskbar.
+const themeIcon = () => nativeImage.createFromPath(join(resources,
+  nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'dark.ico' : 'light.ico'));
+if (process.platform === 'win32') nativeTheme.on('updated', () => {
+  const icon = themeIcon();
+  tray?.setImage(icon);
+  for (const window of windows) if (!window.isDestroyed()) window.setIcon(icon);
+});
 function showTray() {
   if (process.platform !== 'win32' || !staying) { tray?.destroy(); tray = undefined; return; }
   if (tray) return;
   const [open, quit] = WORKSPACE_TRAY[app.getLocale().split('-')[0]!] ?? WORKSPACE_TRAY.en!;
-  tray = new Tray(nativeImage.createFromPath(join(resources, 'tray.ico')));
+  tray = new Tray(themeIcon());
   tray.setToolTip('cosyncing');
   tray.setContextMenu(Menu.buildFromTemplate([{ label: open, click: reveal }, { type: 'separator' },
     { label: quit, click: () => app.quit() }]));
@@ -349,7 +361,7 @@ function showTray() {
 ipcMain.handle('keep-running', async (event, value?: boolean) => {
   verify(event);
   if (typeof value === 'boolean' && canStay) {
-    await writeFile(optionsFile, JSON.stringify({ staying: value }), { mode: 0o600 });
+    await saveOptions({ staying: value, zoom });
     staying = value;
     showTray();
   }
@@ -844,21 +856,46 @@ ipcMain.handle('placement', (event, rect?: Rectangle) => {
   }
   return window.getNormalBounds();
 });
-function overlay(dark: boolean) {
-  return { height: 40, color: dark ? '#101010' : '#f7f7f7', symbolColor: dark ? '#ededed' : '#222222' };
+const dark = new WeakMap<BrowserWindow, boolean>();
+// The window's own buttons don't zoom. Keep them level with the tab strip.
+function fitButtons(window: BrowserWindow) {
+  if (process.platform === 'win32') window.setTitleBarOverlay(overlay(dark.get(window) ?? nativeTheme.shouldUseDarkColors));
+  if (process.platform === 'darwin') window.setWindowButtonPosition(zoom === 1 ? null : { x: 12, y: Math.max(4, Math.round(20 * zoom - 7)) });
 }
-ipcMain.handle('overlay', (event, dark: boolean) => {
+function setZoom(to: unknown, from?: Electron.WebContents) {
+  const next = to === 1 ? 1 : to === 'in' ? zooms.find(step => step > zoom) : to === 'out' ? zooms.findLast(step => step < zoom) : undefined;
+  if (!next) return;
+  zoom = next;
+  for (const window of windows) {
+    if (window.isDestroyed()) continue;
+    window.webContents.setZoomFactor(zoom);
+    fitButtons(window);
+    window.webContents.send('zoom', { factor: zoom, say: window.webContents === from });
+  }
+  void saveOptions({ staying, zoom }).catch(() => { console.warn('Could not save the zoom.'); });
+}
+ipcMain.handle('zoom', (event, to?: unknown) => {
   verify(event);
-  if (process.platform === 'win32') BrowserWindow.fromWebContents(event.sender)!.setTitleBarOverlay(overlay(dark === true));
+  setZoom(to);
+  return zoom;
+});
+function overlay(dark: boolean) {
+  return { height: Math.round(40 * zoom), color: dark ? '#101010' : '#f7f7f7', symbolColor: dark ? '#ededed' : '#222222' };
+}
+ipcMain.handle('overlay', (event, value: boolean) => {
+  verify(event);
+  const window = BrowserWindow.fromWebContents(event.sender)!;
+  dark.set(window, value === true);
+  fitButtons(window);
 });
 function createWindow(placement = 'primary', bounds = positions.get(placement)) {
   const window = new BrowserWindow({
     title: 'cosyncing', ...fit(bounds),
-    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: overlay(nativeTheme.shouldUseDarkColors) } :
+    ...(process.platform === 'win32' ? { icon: themeIcon(), titleBarStyle: 'hidden', titleBarOverlay: overlay(nativeTheme.shouldUseDarkColors) } :
       process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),
     minWidth: 480, minHeight: 420, backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#fcfcfc', autoHideMenuBar: true,
     webPreferences: { additionalArguments: ['--workspace-id=' + placement], preload: join(resources, 'preload.cjs'), sandbox: true,
-      contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false },
+      contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false, zoomFactor: zoom },
   });
   windows.add(window);
   byId.set(placement, window);
@@ -887,6 +924,18 @@ function createWindow(placement = 'primary', bounds = positions.get(placement)) 
     if (items.length) Menu.buildFromTemplate(items).popup({ window });
   });
   window.webContents.on('will-attach-webview', event => event.preventDefault());
+  window.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.alt || !(input.control || input.meta)) return;
+    const to = ['+', '='].includes(input.key) ? 'in' : input.key === '-' ? 'out' : input.key === '0' ? 1 : undefined;
+    if (to) { event.preventDefault(); setZoom(to, page); }
+  });
+  let turned = 0;
+  window.webContents.on('zoom-changed', (_event, direction) => {
+    // Electron can report one step of the wheel twice.
+    if (Date.now() - turned < 30) return;
+    turned = Date.now();
+    setZoom(direction, page);
+  });
   const cancelWait = () => waits.get(id)?.cancel();
   function release() {
     // The window no longer has its page once it is closed.
@@ -1100,7 +1149,7 @@ else {
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.whenReady().then(async () => {
-    // Let the workspace handle tab close, refresh and text size.
+    // Let the workspace handle tab close and refresh.
     const menu: Electron.MenuItemConstructorOptions[] = [
       { role: 'editMenu' },
       { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'togglefullscreen' },
@@ -1114,11 +1163,12 @@ else {
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
       (_details, answer) => answer({ cancel: true }));
     await restore();
-    if (canStay) {
-      try { staying = JSON.parse(await readFile(optionsFile, 'utf8')).staying !== false; }
-      catch { /* Not chosen yet. */ }
-      showTray();
-    }
+    try {
+      const options = JSON.parse(await readFile(optionsFile, 'utf8'));
+      staying = canStay && options.staying !== false;
+      if (zooms.includes(options.zoom)) zoom = options.zoom;
+    } catch { /* Not chosen yet. */ }
+    if (canStay) showTray();
     screen.on('display-removed', () => {
       for (const window of windows) if (!window.isMaximized()) window.setBounds(fit(window.getNormalBounds()));
     });
