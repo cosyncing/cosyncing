@@ -11,6 +11,7 @@ import 'package:cosyncing_client/src/features/connection/data/active_broker_prof
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/attachments/session_staged_attachment_drafts.dart';
+import 'package:cosyncing_client/src/features/sessions/detail/session_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_store.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/roster_snapshot_store.dart';
@@ -435,7 +436,8 @@ class BrokerProfileManagerController {
     try {
       credentialKey = existing.credentialKey;
 
-      await ref.read(appDatabaseProvider).transaction(() async {
+      final database = ref.read(appDatabaseProvider);
+      Future<void> deleteRows() => database.transaction(() async {
         // The transaction is also the ABA admission boundary. A delete that
         // captured incarnation A before A was removed must retire here instead
         // of clearing or purging replacement B.
@@ -508,6 +510,13 @@ class BrokerProfileManagerController {
         );
         if (!deleted) throw BrokerProfileRetiredException(profileId);
       });
+
+      await ref
+          .read(sessionCacheWriteFenceProvider)
+          .deleteProfile(
+            profileId: profileId,
+            operation: deleteRows,
+          );
 
       // Profile observers see the deletion only after every row commit.
       ref.invalidate(brokerProfileListProvider);

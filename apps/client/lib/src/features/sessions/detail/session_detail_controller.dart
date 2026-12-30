@@ -278,8 +278,8 @@ class SessionDetailController
   SessionDetailAttachIntent? _establishedAttachIntent;
   final Set<_TransportAttachCancellation> _transportAttachCancellations = {};
   late SessionCacheWriteFence _cacheWriteFence;
-  SessionTranscriptSnapshot? _pendingTranscriptSnapshot;
-  SessionCacheWriteAdmission? _pendingTranscriptAdmission;
+  _PendingTranscript? _pendingTranscript;
+  Timer? _transcriptSaveTimer;
   final List<_PendingAttachTicket> _pendingTranscriptTickets =
       <_PendingAttachTicket>[];
   var _transcriptCommitInFlight = false;
@@ -309,13 +309,22 @@ class SessionDetailController
   /// Accepted deletes whose null Drift emission has not been consumed yet.
   var _ownedDraftDeletesAwaitingObservation = 0;
 
-  /// Current composer value staged synchronously by the mounted page.
-  ///
-  /// This closes the 300 ms debounce window: an accepted write from another
-  /// window can be compared with text already typed here before this window's
-  /// durable write starts. Competing values become an explicit conflict rather
-  /// than one replacing the other.
+  /// What the composer shows, kept current by the mounted page: typing arrives
+  /// through [stageLocalDraft], content the page puts there itself through
+  /// [noteComposerText]. Null until a composer has reported anything.
   String? _stagedLocalDraftText;
+
+  /// Whether [_stagedLocalDraftText] is typing that no durable write holds yet.
+  ///
+  /// Only such text may compete with another writer's value or be written by a
+  /// caller that has no composer. Everything else the composer shows is a copy
+  /// of a value stored earlier: writing that copy back would put an old draft,
+  /// or a prompt that was already sent, in place of a newer one.
+  var _stagedEditPending = false;
+
+  /// Text surfaced without a durable row behind it, until a composer confirms
+  /// it. A composer built later is offered it again.
+  ({String text, int token})? _unbackedSurface;
 
   /// The versioned draft publish awaiting its broker acknowledgement, if any.
   /// Convergence is driven by that answer, never by the socket write.
@@ -444,8 +453,7 @@ class SessionDetailController
       _releaseStagedAttachments();
       _releaseRouteInterest?.call();
       _releaseRouteInterest = null;
-      _cacheWriteFence.release(_pendingTranscriptAdmission);
-      _pendingTranscriptAdmission = null;
+      _flushTranscriptPersistence(retiring: true);
       final transportCancellations = _requestTransportAttachCancellation();
       _abortBootstrapActionRefresh();
       _commandProgressTimer?.cancel();
@@ -647,7 +655,9 @@ class SessionDetailController
         }
         if (_disposed || !identical(_attachInFlight, operation)) return;
       }
-      await _resetConnectionForProfileSwitch();
+      // Replacing a transport leaves the broker identity attached to its
+      // in-flight mutations and rename results until the next source wins.
+      await _resetConnectionForProfileSwitch(keepSource: true);
       if (_disposed ||
           !identical(_attachInFlight, operation) ||
           RosterSource.of(ref.read(activeBrokerProfileProvider)) != source) {
@@ -708,6 +718,7 @@ class SessionDetailController
   }
 
   Future<void> _suspendTransportBody() async {
+    _flushTranscriptPersistence();
     final cancellations = _requestTransportAttachCancellation();
     _cancelInitialHistoryTimeout();
     _abortBootstrapActionRefresh();
@@ -1130,7 +1141,11 @@ class SessionDetailController
     }
   }
 
-  Future<void> _resetConnectionForProfileSwitch() async {
+  Future<void> _resetConnectionForProfileSwitch({
+    bool keepSource = false,
+  }) async {
+    _flushTranscriptPersistence(retiring: true);
+    if (!keepSource) _connectionSource = null;
     // Fields are taken and cleared BEFORE any await for the same reason as in
     // `_listen`: a superseding attach may interleave with a superseded body,
     // and this teardown must only ever touch what it captured.
@@ -1272,6 +1287,7 @@ class SessionDetailController
   /// session's Drive provenance (unlike route disposal or a dropped socket,
   /// which preserve it).
   Future<void> disconnect() async {
+    _flushTranscriptPersistence();
     _stopBootstrapForManualDisconnect();
     _requestedDriveReason = null;
     _liveAttachArmed = false;
@@ -1674,8 +1690,15 @@ class SessionDetailController
     if (event is! HistoryWireEvent && event is! MessageWireEvent) {
       return;
     }
-    final brokerProfileId = _brokerScopeKey;
-    if (brokerProfileId == null) return;
+    final source = _connectionSource;
+    final active = ref.read(activeBrokerProfileProvider);
+    if (source == null ||
+        active == null ||
+        active.id != source.profileId ||
+        active.incarnationId != source.incarnationId) {
+      return;
+    }
+    final brokerProfileId = source.storageKey;
 
     // Coalesce persistence: a later snapshot fully supersedes earlier ones for
     // the same session, so keep only the latest pending snapshot rather than a
@@ -1684,10 +1707,11 @@ class SessionDetailController
     // tail with that tail's real boundary, so hydration never claims a
     // contiguous range that has a hole in it.
     final run = state.activeTranscriptWindow.persistableTail();
-    _pendingTranscriptSnapshot = SessionTranscriptSnapshot(
+    final snapshot = SessionTranscriptSnapshot(
       brokerProfileId: brokerProfileId,
       sessionKey: arg,
       messages: run.messages,
+      estimatedBytes: run.estimatedBytes,
       cursor: state.historyCursor,
       olderCursor: run.olderCursor,
       hasEarlier: run.olderCursor != null,
@@ -1696,7 +1720,21 @@ class SessionDetailController
       truncation: state.latestHistoryTruncation,
       updatedAt: DateTime.now(),
     );
-    _pendingTranscriptAdmission = _replaceTranscriptAdmission(brokerProfileId);
+    final previous = _pendingTranscript;
+    if (previous != null && !_cacheWriteFence.claim(previous.admission)) {
+      // A clear between two coalesced events also abandons the older tickets.
+      _pendingTranscriptTickets.clear();
+    }
+    _pendingTranscript = (
+      snapshot: snapshot,
+      admission: _cacheWriteFence.admitTranscript(
+        brokerSourceKey: brokerProfileId,
+        tool: arg.tool,
+        sessionId: arg.sessionId,
+      ),
+      repository:
+          previous?.repository ?? ref.read(sessionTranscriptRepositoryProvider),
+    );
 
     final attachTicket = event is HistoryWireEvent
         ? event.attachTicket?.trim()
@@ -1717,14 +1755,29 @@ class SessionDetailController
       }
     }
 
-    _drainTranscriptPersistence();
+    if (event is MessageWireEvent &&
+        (event.message.type == AgentMessageType.modelOutput ||
+            event.message.type == AgentMessageType.thinking) &&
+        event.message.raw['delta'] is String &&
+        event.message.raw['final'] != true) {
+      // One fixed deadline per batch. A continuous stream must still reach
+      // disk, and a delta must never delay an already due write or receipt.
+      if (previous == null) {
+        _transcriptSaveTimer = Timer(
+          const Duration(milliseconds: 500),
+          _flushTranscriptPersistence,
+        );
+      }
+      return;
+    }
+    _flushTranscriptPersistence();
   }
 
   Future<void> _commitTranscriptSnapshot(
-    SessionTranscriptSnapshot snapshot, {
-    required SessionCacheWriteAdmission admission,
+    _PendingTranscript pending, {
     required List<_PendingAttachTicket> tickets,
   }) async {
+    final (:snapshot, :admission, :repository) = pending;
     // Snapshots are profile-scoped. If the active profile already changed away
     // from this snapshot's profile, never write it or touch its tickets; the
     // original broker reissues any unacknowledged ticket on reattach.
@@ -1737,9 +1790,10 @@ class SessionDetailController
       return;
     }
     try {
-      await ref.read(sessionTranscriptRepositoryProvider).upsert(snapshot);
+      await repository.upsert(snapshot);
     } on Object catch (error) {
       for (final ticket in tickets) {
+        if (_disposed) return;
         if (_brokerScopeKey == ticket.brokerScopeKey &&
             identical(_connection, ticket.connection)) {
           try {
@@ -1749,7 +1803,7 @@ class SessionDetailController
           }
         }
       }
-      if (_brokerScopeKey == snapshot.brokerProfileId) {
+      if (!_disposed && _brokerScopeKey == snapshot.brokerProfileId) {
         state = state.copyWith(
           error: LocalizedFailure.from(error, lead: FailureLead.saveTranscript),
         );
@@ -1761,6 +1815,7 @@ class SessionDetailController
     // later snapshot supersedes earlier ones for the same session, acking every
     // accumulated ticket after this one commit is sound.
     for (final ticket in tickets) {
+      if (_disposed) return;
       if (_brokerScopeKey != ticket.brokerScopeKey ||
           !identical(_connection, ticket.connection)) {
         // Never forward an old profile/connection's ticket to a newly selected
@@ -1771,7 +1826,7 @@ class SessionDetailController
       try {
         await ticket.connection.sendAck(ticket.ticket);
       } on Object catch (error) {
-        if (_brokerScopeKey == ticket.brokerScopeKey) {
+        if (!_disposed && _brokerScopeKey == ticket.brokerScopeKey) {
           state = state.copyWith(
             error: LocalizedFailure.from(
               error,
@@ -1810,6 +1865,7 @@ class SessionDetailController
         return;
       }
       if (status != SessionDetailConnectionStatus.connected) {
+        _flushTranscriptPersistence();
         _interruptTurnGeneration++;
         _interruptClientMessageId = null;
         _clearHistoryPageTracking();
@@ -1950,11 +2006,8 @@ class SessionDetailController
         _onDraftContractNegotiated();
         unawaited(_persistBrokerHello(brokerProfileId, event));
       }
-      final optimisticAfterEvent = _optimisticPromptsAfterEvent(
-        state.optimisticPrompts,
-        state.transcriptClientKeys,
-        event,
-      );
+      var authoritativeDelta = false;
+      var rowsReleased = false;
       final retryMutation = _transientRetryMutation(
         event,
         bootstrapAttempt: bootstrapAttempt,
@@ -2088,7 +2141,10 @@ class SessionDetailController
           transcriptWindow = transcriptWindow.applyHistory(
             event,
             preserveMessageKey: _historyViewportAnchorKey,
+            inView: liveHistoryViewportRowKeys,
             catchUp: catchUp,
+            optimisticPrompts: state.optimisticPrompts,
+            onCurrentDelta: () => authoritativeDelta = true,
           );
           _afterHistoryFrame(
             transcriptWindow.historyCursor,
@@ -2137,12 +2193,15 @@ class SessionDetailController
           transcriptWindow = transcriptWindow.applyLiveMessage(
             message,
             protectedKey: _historyViewportAnchorKey,
+            inView: liveHistoryViewportRowKeys,
+            onRowsReleased: () => rowsReleased = true,
           );
         case _:
           break;
       }
       // With tool calls shown, no row stays a shell beyond the page asked for
       // to replace the reader's (see [setHistoryReportView]).
+      final beforeNavigation = transcriptWindow;
       if (_promptNavigation != null &&
           !identical(transcriptWindow, state.transcriptWindow)) {
         transcriptWindow = transcriptWindow.reservePromptNavigation(
@@ -2154,6 +2213,10 @@ class SessionDetailController
           _hiddenRowRefresh == null &&
           transcriptWindow.holdsHiddenRowShells) {
         transcriptWindow = transcriptWindow.releaseHiddenRowShells().window;
+      }
+      if (!identical(beforeNavigation, transcriptWindow) &&
+          transcriptWindow.messageCount < beforeNavigation.messageCount) {
+        rowsReleased = true;
       }
       final acceptedHistoryPage =
           pageRejection == TranscriptHistoryPageRejection.none;
@@ -2289,6 +2352,30 @@ class SessionDetailController
           wireHistoryStartReached &&
           transcriptWindow.olderHistoryCursor == null &&
           !transcriptWindow.leadingEdgeReleased;
+      final optimisticAfterEvent = _optimisticPromptsAfterEvent(
+        state.optimisticPrompts,
+        state.transcriptClientKeys,
+        event,
+        transcriptWindow,
+        authoritativeDelta: authoritativeDelta,
+      );
+      // Streaming an existing row or appending to the tail cannot change
+      // the relative order of a prompt and its anchor. A budget release
+      // can remove either, even on a size-only update of an existing row.
+      var prompts = optimisticAfterEvent.prompts;
+      if ((rowsReleased ||
+              event is HistoryWireEvent ||
+              event is HistoryPageWireEvent ||
+              !identical(prompts, state.optimisticPrompts)) &&
+          prompts.any((p) => p.isDelivered || !p.isLocal)) {
+        prompts = retireSettledOptimisticHolders(
+          prompts,
+          transcriptWindow.transcriptMessages,
+          authoritativeDelta: authoritativeDelta && event is HistoryWireEvent
+              ? event.messages
+              : null,
+        );
+      }
       state = state.copyWith(
         events: appendSessionDetailEventLog(state.events, event),
         transcriptWindow: transcriptWindow,
@@ -2308,8 +2395,16 @@ class SessionDetailController
         restoreDrive: restoreDrive,
         clearRestoreDrive: event is SessionWireEvent && restoreDrive == null,
         interruptPhase: effectiveInterruptPhase,
-        optimisticPrompts: optimisticAfterEvent.prompts,
-        transcriptClientKeys: optimisticAfterEvent.clientKeys,
+        optimisticPrompts: identical(prompts, state.optimisticPrompts)
+            ? null
+            : prompts,
+        transcriptClientKeys:
+            identical(
+              optimisticAfterEvent.clientKeys,
+              state.transcriptClientKeys,
+            )
+            ? null
+            : optimisticAfterEvent.clientKeys,
         clearCommandProgress: clearCommandProgress,
         historyPageLoading: historyPageLoading,
         historyPageError: historyPageError,
@@ -2329,20 +2424,6 @@ class SessionDetailController
         clearTransientRetryStatus:
             retryMutation.replace && retryMutation.status == null,
       );
-      // Bounded-state pass: a delivered holder whose echo already sits at its
-      // anchored boundary changes nothing by existing — release it (and never
-      // keep more than the cap of out-of-order ones). Needs the post-event
-      // canonical projection, hence after the state fold; reading the getter
-      // here warms the same cache the UI reads.
-      if (state.optimisticPrompts.any((p) => p.isDelivered)) {
-        final retired = retireSettledOptimisticHolders(
-          state.optimisticPrompts,
-          state.canonicalTranscriptMessages,
-        );
-        if (!identical(retired, state.optimisticPrompts)) {
-          state = state.copyWith(optimisticPrompts: retired);
-        }
-      }
       if (event is SessionWireEvent) {
         if (_liveAttachArmed && !nextControl.canMutate) {
           // A live owner can be demoted after the socket opens (for example,
@@ -2416,6 +2497,9 @@ class SessionDetailController
         _completeHandoff(false);
       }
       _enqueueTranscriptPersistence(event);
+      if (turnEnded || event is EndedWireEvent) {
+        _flushTranscriptPersistence();
+      }
       if (event is HistoryWireEvent || event is MessageWireEvent) {
         // State is committed by here, so the transcript this reads is the one
         // the frame just produced.
@@ -2885,10 +2969,13 @@ class SessionDetailController
     _historyViewportAnchorKey = stableMessageKey;
   }
 
-  /// The canonical rows on screen: a page taken in never releases one of them
-  /// (see [TranscriptHistoryPageRejection.noRoom]). This is local memory
-  /// policy only.
+  /// The visible rows protected by an outstanding page request.
   Set<String> historyViewportRowKeys = const {};
+
+  /// The most recent reading viewport, including changes between page
+  /// requests. Going back to the tail ends this protection for live events
+  /// without changing the snapshot a page in flight still needs.
+  Set<String> liveHistoryViewportRowKeys = const {};
 
   /// Whether the transcript shows only what was said (tool calls hidden): a
   /// page taken in then keeps no page it draws nothing of for the reader to

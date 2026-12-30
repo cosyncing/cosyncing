@@ -1041,6 +1041,69 @@ void main() {
     expect(banner.sharedText, 'typed in tab B');
   });
 
+  test('a window with nothing unsaved follows the other one', () async {
+    final shared = AppDatabase(NativeDatabase.memory());
+    addTearDown(shared.close);
+    final otherWindow = DriftSessionDraftRepository(shared);
+    final socket = FakeSessionDetailConnection();
+    final window = buildControllerContainer(
+      key,
+      socket,
+      FakeControllerAttachmentPicker(),
+      draftRepository: DriftSessionDraftRepository(shared),
+      appDatabase: shared,
+      enableCrossWindowDraftObservation: true,
+    );
+    addTearDown(window.dispose);
+    keepSessionDetailAlive(window, key);
+    final live = window.read(sessionDetailControllerProvider(key).notifier);
+    SessionDetailState shown() =>
+        window.read(sessionDetailControllerProvider(key));
+    Future<SessionLocalDraft?> stored() => otherWindow.load(
+      brokerProfileId: fakeControllerBrokerScope(),
+      sessionKey: key,
+    );
+    Future<void> settle() async {
+      for (var i = 0; i < 12; i++) {
+        await drainSessionDetailMicrotasks();
+      }
+    }
+
+    await live.attach();
+    socket.emitEvent(defaultControllerHello);
+    await settle();
+    live.stageLocalDraft('typed here');
+    await live.recordLocalDraft('typed here');
+    await settle();
+
+    // The user goes on in the other window.
+    await otherWindow.save(
+      (await stored())!.copyWith(
+        text: 'typed here, continued there',
+        updatedAt: DateTime.now(),
+      ),
+    );
+    await settle();
+    expect((await stored())!.text, 'typed here, continued there');
+    expect(shown().draftConflict, isNull);
+    expect(shown().draftSurface?.text, 'typed here, continued there');
+    expect(shown().draftSurface?.supersedes, 'typed here');
+
+    // … and sends it. This window must not store its older copy again.
+    await otherWindow.delete(
+      brokerProfileId: fakeControllerBrokerScope(),
+      sessionKey: key,
+      expectedMutationVersion: (await stored())!.mutationVersion,
+    );
+    await settle();
+    expect(await stored(), isNull);
+    expect(shown().draftSurface?.text, isEmpty);
+    // Closing this window writes nothing back either.
+    await live.flushStagedLocalDraft();
+    await settle();
+    expect(await stored(), isNull);
+  });
+
   group('two mounted windows retain conflict perspective', () {
     for (final firstWindow in [true, false]) {
       for (final keepLocal in [true, false]) {
@@ -1854,6 +1917,24 @@ void main() {
         expect(row, isNull);
       },
     );
+
+    test('leaving while a send is under way does not unsend it', () async {
+      await attachConnected();
+      await emitDrivingControl();
+      controller().stageLocalDraft('prompt to send ');
+      expect(await controller().sendPrompt('prompt to send'), isTrue);
+
+      // The app goes to the background, or the page goes away, before the
+      // composer was cleared: the flush carries the text that was just sent.
+      await controller().flushLocalDraft('prompt to send ');
+      await drainSessionDetailMicrotasks();
+      final row = await drafts.load(
+        brokerProfileId: fakeControllerBrokerScope(),
+        sessionKey: key,
+      );
+      expect(row?.submittedClientMessageId, isNotNull);
+      expect(row?.text, 'prompt to send');
+    });
 
     test('terminal delivery failure restores the unsent text', () async {
       await attachConnected();

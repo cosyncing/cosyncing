@@ -1,10 +1,10 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Invisible hit strip around the 1dp separator, so the sash is grabbable
-/// without thickening the resting divider (4dp each side of the line).
-const double workspaceSashHitWidth = 9;
+/// Resize target, present even while the split has no visible line.
+const double workspaceSashHitWidth = 12;
 
 /// Width of the icon rail shown in place of a collapsed roster.
 ///
@@ -21,10 +21,8 @@ const double workspaceSashCoarseKeyStep = 64;
 
 /// The draggable split between the roster and detail panes.
 ///
-/// Replaces the fixed `VerticalDivider`: same 1dp resting weight, but with a
-/// [workspaceSashHitWidth] hit strip, a `resizeColumn` cursor, a 2dp neutral
-/// line while hovered/dragged/focused, double-click reset, and arrow-key
-/// resizing.
+/// The cursor and neutral line appear on hover, drag or keyboard focus.
+/// Double-click or Home resets the split, and arrow keys resize it.
 ///
 /// Geometry decisions (clamping, snap-to-collapse, persistence) stay with the
 /// workspace; this widget only reports intent.
@@ -40,7 +38,7 @@ class WorkspaceSplitSash extends StatefulWidget {
     super.key,
   });
 
-  /// Resting 1dp line colour.
+  /// Colour of the active resize indicator.
   final Color separatorColor;
 
   /// Called when a horizontal drag begins.
@@ -134,14 +132,17 @@ class WorkspaceSplitSashState extends State<WorkspaceSplitSash> {
             label: l10n.workspaceResizeSessionsListLabel,
             child: SizedBox(
               width: workspaceSashHitWidth,
-              child: Center(
-                child: Container(
-                  key: const Key('workspace-split-sash-line'),
-                  width: active ? 2 : 1,
-                  height: double.infinity,
-                  color: widget.separatorColor,
-                ),
-              ),
+              height: double.infinity,
+              child: active
+                  ? Center(
+                      child: Container(
+                        key: const Key('workspace-split-sash-line'),
+                        width: 2,
+                        height: double.infinity,
+                        color: widget.separatorColor,
+                      ),
+                    )
+                  : null,
             ),
           ),
         ),
@@ -167,7 +168,6 @@ class WorkspaceSplitSashState extends State<WorkspaceSplitSash> {
 class WorkspaceCollapsedRosterRail extends StatelessWidget {
   /// Creates the collapsed-roster icon rail.
   const WorkspaceCollapsedRosterRail({
-    required this.separatorColor,
     required this.unreadCount,
     required this.unreadLabel,
     required this.settingsAttention,
@@ -177,9 +177,6 @@ class WorkspaceCollapsedRosterRail extends StatelessWidget {
     required this.onSettings,
     super.key,
   });
-
-  /// Colour of the 1dp edge separating the rail from the detail pane.
-  final Color separatorColor;
 
   /// Unread attention count; drives the badge on the Attention icon.
   final int unreadCount;
@@ -208,16 +205,14 @@ class WorkspaceCollapsedRosterRail extends StatelessWidget {
     return SizedBox(
       width: workspaceCollapsedRailWidth,
       height: double.infinity,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(right: BorderSide(color: separatorColor)),
-        ),
+      child: ColoredBox(
+        color: context.tokens.sidebar,
         // Scrollable so a short window shortens the rail instead of
         // overflowing it.
         child: SingleChildScrollView(
           child: Column(
             children: [
-              const SizedBox(height: 7),
+              const SizedBox(height: 8),
               IconButton(
                 key: const Key('workspace-roster-expand-tab'),
                 tooltip: l10n.workspaceShowSessionsTooltip,

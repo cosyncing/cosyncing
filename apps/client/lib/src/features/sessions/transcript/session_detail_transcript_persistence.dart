@@ -1,37 +1,45 @@
 part of '../detail/session_detail_controller.dart';
 
+// Capture the repository on enqueue: a final flush during provider disposal
+// must not look up a provider through an already disposed ref.
+typedef _PendingTranscript = ({
+  SessionTranscriptSnapshot snapshot,
+  SessionCacheWriteAdmission admission,
+  SessionTranscriptRepository repository,
+});
+
 extension _SessionDetailTranscriptPersistence on SessionDetailController {
-  SessionCacheWriteAdmission _replaceTranscriptAdmission(
-    String brokerProfileId,
-  ) {
-    final writeFence = _cacheWriteFence;
-    return (writeFence..release(_pendingTranscriptAdmission)).admitTranscript(
-      brokerSourceKey: brokerProfileId,
-      tool: arg.tool,
-      sessionId: arg.sessionId,
-    );
+  void _flushTranscriptPersistence({bool retiring = false}) {
+    _transcriptSaveTimer?.cancel();
+    _transcriptSaveTimer = null;
+    _drainTranscriptPersistence(retiring: retiring);
   }
 
-  void _drainTranscriptPersistence() {
-    if (_transcriptCommitInFlight) return;
-    final snapshot = _pendingTranscriptSnapshot;
-    final admission = _pendingTranscriptAdmission;
-    if (snapshot == null || admission == null) return;
-    _pendingTranscriptSnapshot = null;
-    _pendingTranscriptAdmission = null;
+  void _drainTranscriptPersistence({bool retiring = false}) {
+    if (_transcriptSaveTimer != null ||
+        (_transcriptCommitInFlight && !retiring)) {
+      return;
+    }
+    final pending = _pendingTranscript;
+    if (pending == null) return;
+    _pendingTranscript = null;
     final tickets = List<_PendingAttachTicket>.of(_pendingTranscriptTickets);
     _pendingTranscriptTickets.clear();
+    if (retiring) {
+      // Enter the repository FIFO while the old scope still owns this last
+      // snapshot. An earlier save may be in flight, but the controller can
+      // no longer retain this slot across disposal or a source switch.
+      unawaited(_commitTranscriptSnapshot(pending, tickets: const []));
+      return;
+    }
     _transcriptCommitInFlight = true;
     unawaited(
       _commitTranscriptSnapshot(
-        snapshot,
-        admission: admission,
+        pending,
         tickets: tickets,
       ).whenComplete(() {
         _transcriptCommitInFlight = false;
-        // Persist whatever accumulated while this commit was in flight; the
-        // single follow-up commit covers every event coalesced behind it.
-        _drainTranscriptPersistence();
+        if (!_disposed) _drainTranscriptPersistence();
       }),
     );
   }

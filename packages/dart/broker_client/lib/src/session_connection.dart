@@ -85,7 +85,14 @@ class SessionConnection {
   final Duration _authRequestTimeout;
   final bool _ownsDio;
   bool _legacyCredentialQueryRequired = false;
-  bool _wsTicketCapabilityChecked = false;
+  Future<int>? _checkedTicketRevision;
+
+  // Restored tabs share a client. Only share the capability probe, never the
+  // one-use ticket. Resolver identity scopes it to this client, credential
+  // and route, even when two profiles have the same base URL.
+  static final _ticketProbes =
+      Expando<({Future<int> revision, Stopwatch age})>();
+  static const _probeLifetime = Duration(seconds: 30);
   Object? _lastConnectionError;
 
   /// Control mode for the attach (`resume` to Drive, `live` to join an
@@ -696,8 +703,7 @@ class SessionConnection {
       artifactMode: _artifactMode,
     );
     String? wsAuthTicket;
-    if (_resolver.hasCredential &&
-        (!_wsTicketCapabilityChecked || _legacyCredentialQueryRequired)) {
+    if (_resolver.hasCredential && _checkedTicketRevision == null) {
       await _probeWebSocketAuthCapability();
     }
     if (_resolver.hasCredential && !_legacyCredentialQueryRequired) {
@@ -731,12 +737,34 @@ class SessionConnection {
   }
 
   Future<void> _probeWebSocketAuthCapability() async {
-    final health = await _dio
-        .get<Map<String, dynamic>>(
-          _resolver.healthEndpoint,
-          options: Options(headers: _resolver.authHeaders),
-        )
-        .timeout(_authRequestTimeout);
+    var probe = _ticketProbes[_resolver];
+    if (probe == null || probe.age.elapsed >= _probeLifetime) {
+      probe = (
+        revision: _readWebSocketAuthRevision(),
+        age: Stopwatch()..start(),
+      );
+      _ticketProbes[_resolver] = probe;
+    }
+    final revisionFuture = probe.revision;
+    try {
+      final revision = await revisionFuture.timeout(_authRequestTimeout);
+      _legacyCredentialQueryRequired = revision == 15;
+      if (!_legacyCredentialQueryRequired) {
+        _checkedTicketRevision = revisionFuture;
+      }
+    } finally {
+      if (_checkedTicketRevision == null &&
+          identical(_ticketProbes[_resolver]?.revision, revisionFuture)) {
+        _ticketProbes[_resolver] = null;
+      }
+    }
+  }
+
+  Future<int> _readWebSocketAuthRevision() async {
+    final health = await _dio.get<Map<String, dynamic>>(
+      _resolver.healthEndpoint,
+      options: Options(headers: _resolver.authHeaders),
+    );
     final contract = health.data?['contract'];
     final revision = contract is Map<String, dynamic>
         ? contract['revision']
@@ -761,13 +789,16 @@ class SessionConnection {
         '$cosyncingClientMinimumBrokerRevision.',
       );
     }
-    _legacyCredentialQueryRequired = revision == 15;
-    _wsTicketCapabilityChecked = true;
+    return revision;
   }
 
   void _invalidateWebSocketAuthCapabilityAfterConnectFailure() {
     if (!_resolver.hasCredential) return;
-    _wsTicketCapabilityChecked = false;
+    // A late failure from one tab cannot invalidate a newer probe.
+    if (identical(_ticketProbes[_resolver]?.revision, _checkedTicketRevision)) {
+      _ticketProbes[_resolver] = null;
+    }
+    _checkedTicketRevision = null;
   }
 
   void _setState(SessionConnectionState s) {

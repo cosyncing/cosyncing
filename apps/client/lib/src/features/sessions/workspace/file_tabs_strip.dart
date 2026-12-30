@@ -19,13 +19,14 @@ const double workspaceDocumentRailWidth = 44;
 /// The right panel's tabs: files, delivered artifacts, and session views.
 /// Session tabs remain in the main strip. File previews carry a read-only
 /// marker; Status and Files keep their own available actions.
-class FileTabsStrip extends ConsumerWidget {
+class FileTabsStrip extends ConsumerStatefulWidget {
   /// Creates the strip for one session's open files.
   const FileTabsStrip({
     required this.panes,
     required this.activeKey,
     required this.onSelect,
     required this.onClose,
+    required this.onCloseAll,
     required this.onReorder,
     super.key,
   });
@@ -42,6 +43,9 @@ class FileTabsStrip extends ConsumerWidget {
   /// Closes one file.
   final ValueChanged<SidePaneKey> onClose;
 
+  /// Closes all tabs in this session's side pane as one undoable action.
+  final VoidCallback onCloseAll;
+
   /// Moves a tab within this session's strip.
   ///
   /// `onReorderItem` semantics: `newIndex` is already adjusted for the removal
@@ -49,7 +53,22 @@ class FileTabsStrip extends ConsumerWidget {
   final void Function(int oldIndex, int newIndex) onReorder;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FileTabsStrip> createState() => _FileTabsStripState();
+}
+
+class _FileTabsStripState extends ConsumerState<FileTabsStrip> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final panes = widget.panes;
+    final activeKey = widget.activeKey;
     final sessionKey = panes.isEmpty
         ? ''
         : workspacePaneSessionKey(panes.first.key);
@@ -60,22 +79,21 @@ class FileTabsStrip extends ConsumerWidget {
     return WorkspaceTabSelectionRegion(
       region: region,
       activeKey: activeKey,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: tokens.surface,
-          border: Border(bottom: BorderSide(color: tokens.separator)),
-        ),
-        child: SizedBox(
+      child: Listener(
+        onPointerSignal: (event) => scrollWorkspaceTabs(_controller, event),
+        child: Container(
           height: fileTabStripHeight,
+          color: tokens.surface,
           child: Row(
             children: [
               Expanded(
                 child: ReorderableListView.builder(
                   key: const Key('file-tabs-strip'),
+                  scrollController: _controller,
                   scrollDirection: Axis.horizontal,
                   buildDefaultDragHandles: false,
                   itemCount: panes.length,
-                  onReorderItem: onReorder,
+                  onReorderItem: widget.onReorder,
                   proxyDecorator: (child, index, animation) => child,
                   itemBuilder: (context, index) {
                     final pane = panes[index];
@@ -99,9 +117,9 @@ class FileTabsStrip extends ConsumerWidget {
                               );
                           ref.read(focusedPaneProvider.notifier).state =
                               activate ? pane.key : activeKey ?? pane.key;
-                          if (activate) onSelect(pane);
+                          if (activate) widget.onSelect(pane);
                         },
-                        onClose: () => onClose(pane),
+                        onClose: () => widget.onClose(pane),
                       ),
                     );
                   },
@@ -121,19 +139,32 @@ class FileTabsStrip extends ConsumerWidget {
                     icon: const StrokeIcon(StrokeGlyph.close, size: 16),
                   ),
                 ),
-              if (!panes.any(
-                (pane) => pane.key == activeKey && pane is SessionPanelKey,
-              ))
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Text(
+              if (panes.isNotEmpty &&
+                  !panes.any(
+                    (pane) => pane.key == activeKey && pane is SessionPanelKey,
+                  ))
+                Container(
+                  constraints: const BoxConstraints(maxWidth: 112),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: MarqueeText(
                     l10n.fileViewerReadOnly,
                     key: const Key('file-tabs-read-only'),
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: tokens.textTertiary,
-                      letterSpacing: 0.6,
                     ),
                   ),
+                ),
+              if (panes.isNotEmpty)
+                IconButton(
+                  key: const Key('file-close-all-tabs'),
+                  tooltip: l10n.workspaceCloseAllSideTabs,
+                  onPressed: () {
+                    ref
+                        .read(workspaceTabSelectionProvider(region).notifier)
+                        .reset();
+                    widget.onCloseAll();
+                  },
+                  icon: const StrokeIcon(StrokeGlyph.closeAll, size: 16),
                 ),
             ],
           ),
@@ -190,7 +221,7 @@ class _FileTab extends StatelessWidget {
             ),
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.only(left: 8, right: 4),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -210,7 +241,7 @@ class _FileTab extends StatelessWidget {
                     foldColor: selected ? tokens.surface2 : tokens.surface,
                     height: 11,
                   ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 160),
                   child: Text(
@@ -228,16 +259,15 @@ class _FileTab extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 4),
-                InkWell(
-                  key: Key('file-tab-close-${pane.key}'),
-                  onTap: onClose,
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.close,
-                      size: 12,
-                      color: tokens.textTertiary,
-                    ),
+                SizedBox.square(
+                  dimension: 28,
+                  child: IconButton(
+                    key: Key('file-tab-close-${pane.key}'),
+                    tooltip: l10n.close,
+                    onPressed: onClose,
+                    padding: EdgeInsets.zero,
+                    color: tokens.textTertiary,
+                    icon: const StrokeIcon(StrokeGlyph.close, size: 14),
                   ),
                 ),
               ],
@@ -258,7 +288,6 @@ class WorkspaceDocumentRail extends StatelessWidget {
   /// Creates the rail for [panes].
   const WorkspaceDocumentRail({
     required this.panes,
-    required this.separatorColor,
     required this.tokens,
     required this.onExpand,
     super.key,
@@ -266,9 +295,6 @@ class WorkspaceDocumentRail extends StatelessWidget {
 
   /// The active session's open files.
   final List<SidePaneKey> panes;
-
-  /// Resting 1dp line colour.
-  final Color separatorColor;
 
   /// Resolved design tokens.
   final AppTokens tokens;
@@ -281,10 +307,8 @@ class WorkspaceDocumentRail extends StatelessWidget {
     return SizedBox(
       width: workspaceDocumentRailWidth,
       key: const Key('workspace-document-rail'),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: separatorColor)),
-        ),
+      child: ColoredBox(
+        color: tokens.surface2,
         child: Column(
           children: [
             const SizedBox(height: 4),
@@ -304,7 +328,7 @@ class WorkspaceDocumentRail extends StatelessWidget {
                   child: Center(
                     child: FileMarkGlyph(
                       color: tokens.textTertiary,
-                      foldColor: tokens.canvas,
+                      foldColor: tokens.surface2,
                     ),
                   ),
                 ),

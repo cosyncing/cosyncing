@@ -234,7 +234,7 @@ class _AttentionPageState extends ConsumerState<AttentionPage> {
                 sliver: sliver,
               );
           final wide = constraints.maxWidth >= kMediumWindowMinWidth;
-          // One surface per group, its rows parted by hairlines.
+          // Padded rows share a single background per group.
           Widget rows(
             List<AttentionInboxEntry> entries,
             Color accent, {
@@ -243,12 +243,9 @@ class _AttentionPageState extends ConsumerState<AttentionPage> {
             decoration: BoxDecoration(
               color: t.surface,
               borderRadius: BorderRadius.circular(t.radiusMd),
-              border: Border.all(color: t.separator),
             ),
-            sliver: SliverList.separated(
+            sliver: SliverList.builder(
               itemCount: entries.length,
-              separatorBuilder: (_, _) =>
-                  Divider(height: 1, indent: 44, color: t.separator),
               itemBuilder: (_, index) => _AttentionEventCard(
                 key: _cardKey(entries[index]),
                 entry: entries[index],

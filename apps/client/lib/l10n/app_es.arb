@@ -1227,10 +1227,10 @@
   "sessionHistoryUnavailable": "No se pudieron leer los mensajes anteriores ({code}); lo que sigue es el historial más reciente disponible.",
   "sessionHistoryTruncation": "Mostrando los {shown} mensajes más recientes de {total}.",
   "sessionHistoryCapped": "El servidor devolvió una ventana de historial limitada.",
-  "sessionHistoryDecodedGap": "Se liberaron algunos mensajes ya descifrados para no superar el límite de historial activo.",
+  "sessionHistoryDecodedGap": "Vuelve a conectarte para cargar estos mensajes.",
   "sessionHistoryDecodedGapReconnect": "Se liberaron algunos mensajes recientes. Vuelve a conectarte para recuperarlos.",
   "sessionHistoryUnsavedReleased": "Se liberaron algunos mensajes que nunca se guardaron en el historial de esta sesión para ahorrar memoria. No se pueden recuperar.",
-  "sessionHistoryLoadGap": "Cargar el hueco",
+  "sessionHistoryLoadGap": "Cargar mensajes",
   "sessionHistoryResourceLimit": "Esta página es demasiado grande para cargarla de forma segura en este dispositivo.",
   "sessionHistoryServerResourceLimit": "El servidor no puede cargar este historial dentro de sus límites de recursos.",
   "sessionHistorySourceUnversioned": "El historial nativo de esta sesión no se puede paginar con seguridad.",
@@ -1678,6 +1678,15 @@
   "workspacePartialUsage": "Uso parcial: no hay lecturas de {sources}.",
   "workspaceCoverageUnknown": "La cobertura de fuentes no está disponible.",
   "workspaceCloseAllTabs": "Cerrar todas las pestañas",
+  "workspaceCloseAllSideTabs": "Cerrar todas las pestañas de este panel",
+  "workspaceSideTabsClosed": "Se cerraron {count} pestañas",
+  "@workspaceSideTabsClosed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceTabsClosed": "Pestañas cerradas. Las sesiones siguen ejecutándose.",
   "workspaceUndoCloseTabs": "Deshacer",
   "workspaceChildAttention": "{count} sesiones vinculadas · {waiting} necesitan respuesta · {ready} finalizadas recientemente",

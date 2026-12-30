@@ -317,9 +317,19 @@ extension _SessionDetailRequestActions on SessionDetailController {
     if (_brokerScopeKey != brokerProfileId) {
       throw StateError('The active server changed before the action was sent.');
     }
+    bool awaitingPromptReplay() =>
+        kind == SessionOutboxMessageKind.prompt &&
+        _brokerScopeKey == brokerProfileId &&
+        _connection == null &&
+        _attachInFlight != null;
+
     onPersisted?.call(clientMessageId);
     try {
       await beforeDispatch?.call(clientMessageId);
+      // A route or credential handoff may have retired the old socket while
+      // this prompt became durable. The replacement's session frame owns
+      // replay. Leave it queued with its original id and spend no attempt.
+      if (awaitingPromptReplay()) return;
       // Persist the attempt before the frame can produce a fast broker ack.
       // Otherwise a loopback ack can mark the row delivered and a later
       // markSending write can regress it back to in-flight.
@@ -329,6 +339,7 @@ extension _SessionDetailRequestActions on SessionDetailController {
           'The active server changed before the action was sent.',
         );
       }
+      if (awaitingPromptReplay()) return;
       await send(clientMessageId);
     } on Object catch (e) {
       await repository.markRetryable(clientMessageId, e.toString());

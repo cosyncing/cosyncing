@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/feature/cosyncing_app.dart';
 import '../support/feature/fake_broker.dart';
+import '../support/feature/history_frames.dart';
 import '../support/feature/transcript_reader.dart';
 import '../support/feature/transcript_wire.dart';
 
@@ -16,6 +17,39 @@ List<Map<String, Object?>> prompts(int count, {int from = 1}) => [
 
 void main() {
   group('opening a session settles on the newest row', () {
+    featureTest('a paged phone session lays out the newest rows first', (
+      f,
+    ) async {
+      final (app, _) = await launchWithTranscript(
+        f,
+        const [],
+        viewport: FeatureViewport.phone,
+        setup: (studio) => scriptAttaches(studio, 's1', [
+          (_) => [
+            historyFrame(
+              prompts(100),
+              reset: true,
+              cursor: 'latest',
+              olderCursor: 'earlier',
+              hasEarlier: true,
+            ),
+          ],
+        ]),
+      );
+      await expectTailReveal(
+        app,
+        anyRow: find.textContaining('Message '),
+        newestRow: find.text('Message 100'),
+        atFrame: (_) async {
+          expect(
+            find.text('Message 1', skipOffstage: false),
+            findsNothing,
+            reason: 'opening should not build the other end even offstage',
+          );
+        },
+      );
+    });
+
     for (final (name, viewport) in [
       ('on a desktop', FeatureViewport.desktop),
       ('on a phone', FeatureViewport.phone),

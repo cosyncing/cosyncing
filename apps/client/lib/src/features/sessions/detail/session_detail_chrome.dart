@@ -198,11 +198,6 @@ class _PageTabContent extends StatelessWidget {
   final bool fullBleed;
 
   /// Gap between the chrome strips and the content they head.
-  ///
-  /// The strips already carry their own internal insets and a hairline, so a
-  /// second 12dp of air below them read as a seam rather than as separation.
-  /// 4dp is the smallest grid step that still keeps the first transcript row
-  /// off the hairline.
   static const double topGap = 4;
 
   @override

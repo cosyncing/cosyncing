@@ -589,7 +589,6 @@ class _WorkspaceFrameState extends ConsumerState<WorkspaceFrame>
                             right: false,
                             child: _collapsed
                                 ? WorkspaceCollapsedRosterRail(
-                                    separatorColor: tokens.separator,
                                     unreadCount: unreadCount,
                                     unreadLabel: navBadgeLabel(unreadCount),
                                     settingsAttention: settingsAttention,
@@ -609,7 +608,7 @@ class _WorkspaceFrameState extends ConsumerState<WorkspaceFrame>
                                       ),
                                       WorkspaceSplitSash(
                                         key: const Key('workspace-split-sash'),
-                                        separatorColor: tokens.separator,
+                                        separatorColor: tokens.textTertiary,
                                         onDragStart: _onDragStart,
                                         onDragDelta: (dx) =>
                                             _onDragDelta(dx, available),

@@ -633,7 +633,7 @@ class _AttentionDeliverySection extends StatelessWidget {
                   ],
                 ),
             if (remoteWakeAvailable) ...[
-              const Divider(height: 24),
+              const SizedBox(height: 24),
               SwitchListTile(
                 key: const Key('settings-remote-opaque-wake'),
                 contentPadding: EdgeInsets.zero,

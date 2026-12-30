@@ -53,7 +53,7 @@ class _ArtifactTransferSurface extends StatelessWidget {
             ],
             const SizedBox(height: 8),
             for (var index = 0; index < visibleTransfers.length; index++) ...[
-              if (index > 0) const Divider(height: 1),
+              if (index > 0) const SizedBox(height: 4),
               _ArtifactTransferRow(
                 transfer: visibleTransfers[index],
                 onRetryTransfer: onRetryTransfer,
@@ -633,7 +633,7 @@ class _ArtifactSurface extends StatelessWidget {
               const SizedBox(height: 8),
             ],
             for (var index = 0; index < visibleDescriptors.length; index++) ...[
-              if (index > 0) const Divider(height: 1),
+              if (index > 0) const SizedBox(height: 4),
               _ArtifactSurfaceMessage(
                 descriptor: visibleDescriptors[index],
                 transfers: transfers,

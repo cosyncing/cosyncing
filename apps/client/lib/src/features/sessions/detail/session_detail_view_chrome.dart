@@ -29,12 +29,9 @@ class _OpenCodeRetryStatusBand extends StatelessWidget {
       liveRegion: true,
       label: '$primary\n$secondary',
       excludeSemantics: true,
-      child: DecoratedBox(
+      child: ColoredBox(
         key: const Key('session-opencode-retry-status'),
-        decoration: BoxDecoration(
-          color: tokens.surface2,
-          border: Border(bottom: BorderSide(color: tokens.separator)),
-        ),
+        color: tokens.surface2,
         child: SelectionArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

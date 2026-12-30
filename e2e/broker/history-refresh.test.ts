@@ -16,10 +16,11 @@
  * requests answered from the native compact index.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { statSync } from 'node:fs';
 import { type Broker, type SessionStream, startBroker } from '../harness/index.ts';
 import { ask, attachFrame, historyReadLedgerEnv, sessionReads } from '../harness/history.ts';
 import { openPiBridgeSession, piUserRows, type PiBridgeSession } from '../harness/fakes/pi-bridge.ts';
-import { codexUser, writeRollout } from '../harness/fakes/codex-rollout.ts';
+import { codexUser, MiB, writeRollout } from '../harness/fakes/codex-rollout.ts';
 
 const PAGE = 100;
 const keys = (messages: any[]): string[] => messages.map((message) => String(message.key));
@@ -210,6 +211,70 @@ describe('refresh and newer pages over a live session', () => {
 });
 
 describe('refresh and newer pages from a native compact index', () => {
+  test('a command-heavy Codex rollout pages past the former byte and row limits and stays live', async () => {
+    // Each pair of records maps to a call, result, token count and context
+    // reading. Keeping two copies each of the title and semantic command
+    // alone would exhaust the 32 MiB index. The harness writes in batches.
+    const pairs = 12_501;
+    const command = (i: number) => `show ${i} ${'x'.repeat(800)}`;
+    const output = 'o'.repeat(20 * 1024);
+    const rollout = writeRollout(broker.paths.home, {
+      generate: {
+        count: pairs * 2,
+        row: (index) => {
+          const i = Math.floor(index / 2);
+          const payload = index % 2 === 0 ? {
+            type: 'item_completed',
+            item: {
+              type: 'CommandExecution', id: `exec-${i}`, command: command(i),
+              status: 'completed', exit_code: 0, aggregated_output: `${i} ${output}`,
+            },
+          } : {
+            type: 'token_count',
+            info: {
+              model_context_window: 100_000,
+              total_token_usage: { input_tokens: i, output_tokens: 1 },
+              last_token_usage: { input_tokens: i, output_tokens: 1 },
+            },
+          };
+          return { type: 'event_msg', payload };
+        },
+      },
+    });
+    rollout.append([codexUser('last saved prompt')]);
+    expect(statSync(rollout.path).size).toBeGreaterThan(256 * MiB);
+    const stream = await broker.client().attach('codex', rollout.id, { artifactMode: 'reference', initialHistory: 5 });
+    try {
+      const frame = await attachFrame(stream, { timeoutMs: 45_000 });
+      expect(frame.gap).toBeUndefined();
+      expect(frame.truncated).toEqual({ shown: 5, total: pairs * 4 + 1 });
+      expect(frame.messages.at(-1).text).toBe('last saved prompt');
+      expect(frame.messages[3]).toMatchObject({ type: 'metadata-update', key: 'contextUsage', value: { used: pairs } });
+      const older = await ask(stream, { kind: 'history-page', cursor: frame.olderCursor, limit: 3 });
+      expect(older.kind).toBe('history-page');
+      const i = pairs - 2;
+      expect(older.messages[0]).toMatchObject({
+        type: 'tool-call', callId: `exec-${i}`, title: command(i), args: { cmd: command(i) },
+        semantic: { kind: 'command', command: command(i), state: 'running' },
+      });
+      expect(older.messages[1]).toMatchObject({
+        type: 'tool-result', callId: `exec-${i}`, title: command(i), result: `${i} ${output}`,
+        semantic: { kind: 'command', command: command(i), state: 'completed' },
+      });
+      expect(older.messages[2]).toMatchObject({ type: 'token-count', input: i });
+      expect(sessionReads(broker, 'codex', rollout.id, 'bounded-tail-fallback')).toBe(0);
+
+      rollout.append([codexUser('new live prompt')]);
+      const live = await stream.waitForMessage((row) => row.text === 'new live prompt');
+      const refresh = await ask(stream, { kind: 'history-refresh', cursor: frame.cursor }, { timeoutMs: 45_000 });
+      expect(refresh.kind).toBe('history');
+      expect(refresh.reset).toBe(false);
+      expect(keys(refresh.messages)).toEqual([live.key]);
+    } finally {
+      stream.close();
+    }
+  });
+
   test('a Codex rollout refreshes and pages forward from its index, never from a full history read', async () => {
     const rollout = writeRollout(broker.paths.home, {
       generate: { count: 300, row: (index) => codexUser(`codex row ${index}`) },

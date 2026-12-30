@@ -182,7 +182,6 @@ class _ServerEditDialogState extends ConsumerState<ServerEditDialog> {
                   key: const Key('broker-profile-edit-base-uri-field'),
                   decoration: InputDecoration(
                     labelText: l10n.brokerProfileBaseUrl,
-                    border: const OutlineInputBorder(),
                   ),
                   keyboardType: TextInputType.url,
                   autocorrect: false,
@@ -201,7 +200,6 @@ class _ServerEditDialogState extends ConsumerState<ServerEditDialog> {
                       onPressed: () => showServerIcons(context, widget.profile),
                       icon: ServerIcon(widget.profile),
                     ),
-                    border: const OutlineInputBorder(),
                   ),
                   textInputAction: TextInputAction.done,
                   onFieldSubmitted: (_) => unawaited(_save()),

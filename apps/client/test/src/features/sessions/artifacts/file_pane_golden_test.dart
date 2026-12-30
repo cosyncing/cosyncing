@@ -8,11 +8,14 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/file_viewer_pan
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_store.dart';
+import 'package:cosyncing_client/src/features/sessions/list/open_sessions_tab_strip.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_surface.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_store.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_tabs_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_pane_key.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -244,12 +247,16 @@ void main() {
   testWidgets('the in-pane strip overflows without growing', (tester) async {
     addTearDown(tester.view.reset);
     tester.view
-      ..physicalSize = const Size(420, 120)
+      ..physicalSize = const Size(1040, OpenSessionsTabStrip.height)
       ..devicePixelRatio = 1;
+    final font = FontLoader('Lato')
+      ..addFont(rootBundle.load('assets/fonts/Lato-Regular.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Lato-Semibold.ttf'));
+    await font.load();
     const paths = [
+      'docs/coverage.md',
       'lib/authentication_credential_store.dart',
       'lib/session_detail_controller.dart',
-      'docs/coverage.md',
       'work/auth.diff',
       'logs/report.log',
     ];
@@ -257,24 +264,65 @@ void main() {
       host(
         locale: const Locale('en'),
         brightness: Brightness.light,
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: FileTabsStrip(
-            panes: [
-              for (final path in paths)
-                FilePaneKey(session: _session, path: path),
-            ],
-            activeKey: const FilePaneKey(
-              session: _session,
-              path: 'docs/coverage.md',
-            ).key,
-            onSelect: (_) {},
-            onClose: (_) {},
-            onReorder: (_, _) {},
-          ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: OpenSessionsTabStrip(
+                refs: const [
+                  SessionRef.cachedIdentity(
+                    tool: 'codex',
+                    id: 'a',
+                    title: 'Review test coverage',
+                  ),
+                  SessionRef.cachedIdentity(
+                    tool: 'claude',
+                    id: 'b',
+                    title: 'Refactor sign-in',
+                  ),
+                ],
+                activeKey: 'codex/a',
+                onSelect: (_) {},
+                onClose: (_) {},
+                onOverview: () {},
+                onCloseAll: () {},
+              ),
+            ),
+            SizedBox(
+              width: 420,
+              child: FileTabsStrip(
+                panes: [
+                  const SessionPanelKey(
+                    session: _session,
+                    kind: SessionPanelKind.files,
+                  ),
+                  const SessionPanelKey(
+                    session: _session,
+                    kind: SessionPanelKind.status,
+                  ),
+                  for (final path in paths)
+                    FilePaneKey(session: _session, path: path),
+                ],
+                activeKey: const FilePaneKey(
+                  session: _session,
+                  path: 'docs/coverage.md',
+                ).key,
+                onSelect: (_) {},
+                onClose: (_) {},
+                onCloseAll: () {},
+                onReorder: (_, _) {},
+              ),
+            ),
+          ],
         ),
       ),
     );
+    // Decode the two marks before capturing the session strip.
+    for (final image in tester.widgetList<Image>(find.byType(Image))) {
+      await tester.runAsync(
+        () => precacheImage(image.image, tester.element(find.byType(Scaffold))),
+      );
+    }
     await tester.pumpAndSettle();
 
     await expectLater(

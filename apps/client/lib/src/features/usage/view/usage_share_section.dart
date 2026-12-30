@@ -363,7 +363,6 @@ class _Thumbnail extends StatelessWidget {
         Container(
           width: width,
           decoration: BoxDecoration(
-            border: Border.all(color: tokens.separator),
             borderRadius: BorderRadius.circular(tokens.radiusMd),
           ),
           clipBehavior: Clip.antiAlias,

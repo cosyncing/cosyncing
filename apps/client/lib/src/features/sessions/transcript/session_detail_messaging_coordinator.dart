@@ -149,7 +149,7 @@ extension _SessionDetailMessaging on SessionDetailController {
     // and come back as CLIENT_MESSAGE_ID_CONFLICT instead of the cached
     // acknowledgement, turning an already-executed prompt into a terminal
     // failure. That is exactly the crash path the pending clear must survive.
-    final handoff = _beginDraftHandoff();
+    final handoff = _beginDraftHandoff(sentText: trimmedPrompt);
     final draftRevision = handoff.revision;
     final draftUpdateId = handoff.updateId;
 
@@ -216,6 +216,7 @@ extension _SessionDetailMessaging on SessionDetailController {
           // it marked every send on an idle session queued — and the flag is
           // immutable after capture, so that badge never cleared.
           final queued = state.sessionInfo?.status == SessionStatus.working;
+          final run = queued ? state.runningTranscriptKey : null;
           state = state.copyWith(
             optimisticPrompts: [
               ...state.optimisticPrompts,
@@ -224,9 +225,7 @@ extension _SessionDetailMessaging on SessionDetailController {
                 text: trimmedPrompt,
                 sentAt: DateTime.now().millisecondsSinceEpoch,
                 queued: queued,
-                // Captured once at acceptance: the row keeps this logical
-                // boundary while output/status/summary frames stream in after
-                // it, instead of trailing the whole transcript.
+                priorRun: run == null ? null : SessionPromptRun(run),
                 anchorMessageKey: state.transcriptAnchorKey,
               ),
             ],

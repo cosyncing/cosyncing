@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/session_transcript_store.dart';
@@ -539,31 +542,103 @@ void main() {
       expect(restored.cursor, 'tail-cursor');
     });
 
-    test('the stored snapshot never exceeds the advertised budget', () async {
-      await repository.upsert(
-        SessionTranscriptSnapshot(
+    test(
+      'large snapshots shrink without changing the original byte cap',
+      () async {
+        await repository.upsert(
+          SessionTranscriptSnapshot(
+            brokerProfileId: 'profile-a',
+            sessionKey: key,
+            messages: [
+              for (var i = 0; i < 6; i++)
+                AgentMessage.fromJson({
+                  'type': 'model-output',
+                  'key': 'chunk-$i',
+                  'text': 'C' * (maxPersistedTranscriptSnapshotBytes ~/ 4),
+                }),
+            ],
+            cursor: 'tail',
+            hasEarlier: false,
+            updatedAt: DateTime.utc(2026, 7, 17, 12),
+          ),
+        );
+
+        final stored = await database
+            .select(database.sessionTranscriptRows)
+            .getSingle();
+        expect(
+          utf8Length(stored.messagesJson),
+          lessThan(maxPersistedTranscriptSnapshotBytes ~/ 4),
+        );
+        final restored = await repository.load(
           brokerProfileId: 'profile-a',
           sessionKey: key,
-          messages: [
-            for (var i = 0; i < 6; i++)
-              AgentMessage.fromJson({
-                'type': 'model-output',
-                'key': 'chunk-$i',
-                'text': 'C' * (maxPersistedTranscriptSnapshotBytes ~/ 4),
-              }),
-          ],
-          cursor: 'tail',
-          hasEarlier: false,
-          updatedAt: DateTime.utc(2026, 7, 17, 12),
-        ),
-      );
+        );
+        expect(restored!.messages.map((row) => row.raw['key']), [
+          'chunk-3',
+          'chunk-4',
+          'chunk-5',
+        ]);
+        expect(
+          restored.messages.first.raw['text'],
+          'C' * (maxPersistedTranscriptSnapshotBytes ~/ 4),
+        );
+        expect(restored.headReleased, isTrue);
+        expect(restored.cursor, isNull);
+        expect(restored.truncation?.total, 6);
+      },
+    );
 
-      final stored = await database
-          .select(database.sessionTranscriptRows)
-          .getSingle();
-      expect(
-        utf8Length(stored.messagesJson),
-        lessThanOrEqualTo(maxPersistedTranscriptSnapshotBytes),
+    test(
+      'a short decoded tail that is large in UTF-8 also compresses',
+      () async {
+        final text = '中文记录' * 7500;
+        await repository.upsert(
+          SessionTranscriptSnapshot(
+            brokerProfileId: 'profile-a',
+            sessionKey: key,
+            messages: [
+              AgentMessage.fromJson({'type': 'model-output', 'text': text}),
+            ],
+            cursor: 'resume-here',
+            hasEarlier: false,
+            updatedAt: DateTime.utc(2026, 12, 30),
+          ),
+        );
+        final row = await database
+            .select(database.sessionTranscriptRows)
+            .getSingle();
+        expect(row.messagesJson, startsWith('z1:'));
+        final restored = await repository.load(
+          brokerProfileId: 'profile-a',
+          sessionKey: key,
+        );
+        expect(restored!.messages.single.raw['text'], text);
+        expect(restored.cursor, 'resume-here');
+      },
+    );
+
+    test('a cache row cannot inflate beyond the snapshot budget', () async {
+      final text = 'x' * maxPersistedTranscriptSnapshotBytes;
+      final body = utf8.encode(
+        jsonEncode([
+          {'type': 'future-message', 'text': text},
+        ]),
+      );
+      await database
+          .into(database.sessionTranscriptRows)
+          .insert(
+            SessionTranscriptRowsCompanion.insert(
+              brokerProfileId: 'profile-a',
+              tool: key.tool,
+              sessionId: key.sessionId,
+              messagesJson: 'z1:${base64Encode(zlib.encode(body))}',
+              updatedAt: DateTime.utc(2026, 12, 30),
+            ),
+          );
+      await expectLater(
+        repository.load(brokerProfileId: 'profile-a', sessionKey: key),
+        throwsFormatException,
       );
     });
 
@@ -581,6 +656,8 @@ void main() {
           sessionKey: key,
         );
         expect(first!.truncation, isNull);
+        expect(first.messages.first.raw['text'], 'L' * big);
+        expect(first.cursor, 'tail');
 
         await repository.upsert(
           sizedSnapshot(smallCount: 4, largeBytes: big * 2),
@@ -602,18 +679,37 @@ void main() {
     test(
       'the per-profile byte budget evicts least-recently updated rows',
       () async {
-        // 22 sessions × ~3 MiB ≈ 66 MiB crosses the 64 MiB profile budget.
-        const sessions = 22;
+        // Fill the profile exactly with legacy JSON. Adding a compressed
+        // session must evict the oldest row, without rewriting the others.
+        const sessions =
+            maxRetainedTranscriptBytesPerProfile ~/
+            maxPersistedTranscriptSnapshotBytes;
+        const start = '[{"type":"model-output","text":"';
+        const end = '"}]';
+        final padding =
+            'L' *
+            (maxPersistedTranscriptSnapshotBytes - start.length - end.length);
+        final legacy = '$start$padding$end';
         for (var i = 0; i < sessions; i++) {
-          await repository.upsert(
-            sizedSnapshot(
-              smallCount: 0,
-              largeBytes: 3 * 1024 * 1024,
-              sessionKey: SessionDetailKey(tool: 'codex', sessionId: 'bulk-$i'),
-              updatedAt: DateTime.utc(2026, 7, 17).add(Duration(minutes: i)),
-            ),
-          );
+          await database
+              .into(database.sessionTranscriptRows)
+              .insert(
+                SessionTranscriptRowsCompanion.insert(
+                  brokerProfileId: 'profile-a',
+                  tool: 'codex',
+                  sessionId: 'bulk-$i',
+                  messagesJson: legacy,
+                  updatedAt: DateTime.utc(
+                    2026,
+                    7,
+                    17,
+                  ).add(Duration(minutes: i)),
+                ),
+              );
         }
+        await repository.upsert(
+          sizedSnapshot(smallCount: 1, largeBytes: 3 * 1024 * 1024),
+        );
 
         final total = await database
             .customSelect(
@@ -625,6 +721,10 @@ void main() {
         expect(
           total.read<int>('total_bytes'),
           lessThanOrEqualTo(maxRetainedTranscriptBytesPerProfile),
+        );
+        expect(
+          await repository.load(brokerProfileId: 'profile-a', sessionKey: key),
+          isNotNull,
         );
         // The oldest row was evicted; the just-written newest row survives.
         expect(

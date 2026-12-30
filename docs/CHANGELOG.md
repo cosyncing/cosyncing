@@ -63,7 +63,6 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   New session lists the agents you can use first.
 - Desktop and browser previews now show recent conversations and usage figures
   while they refresh. Clear saved content in Settings under Storage.
-
 - On desktop and in the browser, sort and search CSV and TSV tables, explore
   JSON, read notebooks and PDFs, and see formulas in Markdown and messages.
 - In the desktop and browser previews, open files in tabs beside the conversation
@@ -113,6 +112,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- Flutter starts reading saved messages while connecting, reuses HTTP
+  connections across sessions on the same route, and batches saves during
+  streaming replies. Native apps compress large local transcript snapshots
+  in the background when this saves space.
+- Paged conversations lay out the newest rows first. Mouse wheel ticks
+  move farther in native apps. Fast scrolling loads
+  history earlier, and a slow page of collapsed steps can load the next
+  page when there is still no room to scroll.
 - On Windows, the desktop preview shows the cosyncing logo in the taskbar and
   notification area, on white in light mode and on black in dark mode.
 - The desktop preview zooms the whole window with Ctrl or ⌘ and `+`, `-`, `0`
@@ -149,6 +156,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- The message box no longer goes back to an older draft, or to a prompt
+  that was already sent, after returning to a session, closing its tab,
+  updating the app or switching between browser tabs. A draft from another
+  device no longer replaces words typed after it, and **Keep what I typed**
+  keeps the text as it is when you choose it.
 - With All servers, one server in another time zone no longer hides the hourly
   chart of the others. Its total is listed below the chart.
 - In the desktop and browser previews, your own messages show their Markdown and
@@ -189,6 +201,42 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   reset dates.
 - **All servers** follows the sidebar's background and IDE settings while
   still showing sessions that need input.
+
+## 0.16.6 — 2026-12-29
+
+### Changed
+
+- Long Codex sessions can page through up to 1 GiB of combined history
+  and 200,000 indexed rows when the index fits in memory. Repeated command
+  details now load from disk as you scroll.
+- Reopening an unchanged Codex session skips a transcript scan. Long
+  conversations with queued messages do less work to identify senders.
+  The first page can appear while current goal information is still loading.
+- Live updates keep visible transcript pages within the existing memory
+  allowance. Use **Load messages** to fill a gap without scrolling again.
+- The desktop session bar and Overview button now match the 32 dp file
+  tab bar, giving conversations 20 dp more vertical space.
+- **This server** and **All servers** use bold text for the active scope.
+  Inputs, chips, menus and panels use fewer outlines.
+
+### Fixed
+
+- Retrying a Claude Code prompt keeps the previous error above its finish
+  time. A queued prompt that starts the next turn follows the previous
+  turn’s work, even when its delivery and the failure arrive out of order.
+
+## 0.16.5 — 2026-12-28
+
+### Changed
+
+- The workspace uses fewer dividers and removes the line above session tabs.
+  Overview keeps its icon and tooltip, leaving more room for session names.
+- The right panel now has a **Close all** button with **Undo**. It closes
+  only the current session’s side tabs, including Files and Status.
+
+### Fixed
+
+- A mouse wheel now scrolls overflowing right-panel tabs in both directions.
 
 ## 0.16.4 — 2026-12-28
 

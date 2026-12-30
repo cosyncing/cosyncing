@@ -1,4 +1,28 @@
-# Claude history paging
+# History paging
+
+## Codex history paging
+
+The broker joins the retained prefixes of earlier rollout files to the
+current file. Native paging streams up to 1 GiB across those files. The
+limit applies to the joined history after edits. Eager Observe scans and
+readers that may retain full messages keep their 256 MiB ceiling.
+
+The index holds offsets into those files. One numeric slot identifies
+the original record and row type for command execution, ordinary tool
+calls and results, and small usage events. Reading a page reconstructs
+these rows using the call records in the same snapshot. Rows that depend
+on earlier turns keep their captured identity or state. Large indexed
+captures also supply the record count, pending calls and turn state that
+Observe needs to continue with consistent message keys.
+
+The broker accepts up to 200,000 durable Codex rows within a 32 MiB
+budget for cursor data and native reader metadata together. The source
+scan also limits native records to 250,000, individual records to 32 MiB,
+distinct tool call IDs to 50,000 and the two passes to 30 seconds total.
+Hitting a limit can still leave only the newest window available.
+Clearing the client cache does not change these server limits.
+
+## Claude history paging
 
 Claude history uses a disposable disk index rather than retaining the complete
 normalized transcript in the broker's paging cache. The client opens a bounded
@@ -57,7 +81,7 @@ part of eviction. A full disk still prevents indexing and is reported as a
 server resource limit. Client copy distinguishes that condition from a page
 that exceeds the device's own decoding budget.
 
-## Standalone verification
+### Standalone verification
 
 These checks are intentionally not registered with the CI runner. Run from the
 repository root:

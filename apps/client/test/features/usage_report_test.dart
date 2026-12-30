@@ -177,7 +177,6 @@ void main() {
         ..['sourceErrors'] = [if (partial) 'codex']
         ..['day'] = labDay;
       final app = await f.launch(
-        viewport: FeatureViewport.desktopTall,
         overrides: [
           usageNowProvider.overrideWithValue(() => now),
           deviceTimeZoneResolverProvider.overrideWithValue(
@@ -199,6 +198,12 @@ void main() {
       }
       expect(find.text('309'), findsOneWidget);
       expect(find.textContaining('09:00 · 309'), findsOneWidget);
+      // The sidebar and Overview start with opposite selections.
+      await app.settle();
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('goldens/overview_server_scopes.png'),
+      );
       Finder inDetails(String value) => find.descendant(
         of: find.byType(AlertDialog),
         matching: find.text(value),

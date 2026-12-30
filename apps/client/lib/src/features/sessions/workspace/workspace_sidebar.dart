@@ -10,6 +10,7 @@ import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/list/open_sessions_tab_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_freshness.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_pane.dart';
@@ -70,9 +71,6 @@ class WorkspaceSidebar extends ConsumerStatefulWidget {
     required this.onRefresh,
     super.key,
   });
-
-  /// Header row height; equal to the tab strip's so the bands line up.
-  static const double headerHeight = 52;
 
   /// Primary destination row height.
   static const double navRowHeight = 40;
@@ -190,7 +188,9 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
-            height: WorkspaceSidebar.headerHeight,
+            height: widget.drawer
+                ? OpenSessionsTabStrip.compactHeight
+                : OpenSessionsTabStrip.height,
             child: Row(
               children: [
                 const SizedBox(width: 4),

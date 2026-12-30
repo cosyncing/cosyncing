@@ -359,6 +359,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     if (!_awaitingRetirementHandoff) {
       _terminalTabVisible = _sessionState.terminalOutputMessages.isNotEmpty;
       _terminalFresh = _terminalTabVisible;
+      _skipEarlierDraftSurfaces();
     }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_loadLiveStateArchive());
@@ -380,6 +381,20 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
         unawaited(_attachInitialSession());
       }
     });
+  }
+
+  /// Leaves every draft surface the controller decided before now to the
+  /// composer it was decided for.
+  ///
+  /// The controller stays resident while pages come and go, and its state
+  /// keeps the last surface it ever sent. A page that applied it again would
+  /// open with whatever the draft was back then, and the next flush would
+  /// store and publish that old text over the current draft. The offer made
+  /// after mount names the current one.
+  void _skipEarlierDraftSurfaces() {
+    _lastAppliedDraftSurfaceToken =
+        ref.read(sessionDetailControllerProvider(_key)).draftSurface?.token ??
+        0;
   }
 
   /// Runs the mount-time attach once this session's key is free to own.
@@ -733,12 +748,12 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     _promptRevision++;
     setState(() {});
     _scheduleStagedCompositionDrain();
+    final controller = ref.read(sessionDetailControllerProvider(_key).notifier);
     if (_applyingRemoteDraft) {
+      controller.noteComposerText(_promptController.text);
       return;
     }
-    ref
-        .read(sessionDetailControllerProvider(_key).notifier)
-        .stageLocalDraft(_promptController.text);
+    controller.stageLocalDraft(_promptController.text);
     _lastLocalDraftEditAt = _nowMs();
     _scheduleLocalDraftSync();
   }
@@ -926,9 +941,15 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
       case SessionDraftSurfaceKind.restoreIfEmpty:
         if (current.isNotEmpty) return;
       case SessionDraftSurfaceKind.replace:
-        if (current.isNotEmpty &&
+        final typing =
             _promptFocusNode.hasFocus &&
-            _nowMs() - _lastLocalDraftEditAt < 1500) {
+            _nowMs() - _lastLocalDraftEditAt < 1500;
+        if (current.isNotEmpty && (typing || current != surface.supersedes)) {
+          // The composer keeps its words, so the durable row, which already
+          // took the other text, has to follow them. Left apart, the next
+          // blur would settle it at some arbitrary later moment. A send in
+          // progress settles the row itself.
+          if (_pendingPromptClear == null) _scheduleLocalDraftSync();
           return;
         }
       case SessionDraftSurfaceKind.forceReplace:
@@ -3183,7 +3204,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     _lastAppliedRemoteDraftText = null;
     _scheduledRemoteDraftAt = -1;
     _scheduledRemoteDraftText = null;
-    _lastAppliedDraftSurfaceToken = 0;
+    _skipEarlierDraftSurfaces();
     _stagedComposingDraftSurface = null;
     _stagedComposingRemoteDraft = null;
     _stagedCompositionDrainGeneration = null;

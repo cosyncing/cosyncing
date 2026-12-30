@@ -3201,6 +3201,9 @@ export interface SessionConnection {
   /** History reserves mutable tool result positions. Clients before revision 28 cannot
    *  reload missed completions in those positions and need a fresh attach snapshot. */
   readonly historyUsesToolSlots?: boolean;
+  /** Native offsets back the paging index without retaining a copy of each message.
+   * The broker can admit more positions within the same total byte budget. */
+  readonly historyUsesNativeOffsets?: boolean;
   /** Attached product clients, independent of the broker's persistent message subscription.
    * Optional adapter lifecycle hook; zero suspends client-only observation work. */
   setClientCount?(count: number): void;

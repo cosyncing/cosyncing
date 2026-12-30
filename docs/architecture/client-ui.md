@@ -90,7 +90,14 @@ URLs resolve into that shell. A 40 dp strip keeps Chat, open/pinned documents an
 reachable without duplicating reader tabs. Pins and explicit reader modes are
 stored per broker source and session; source/rendered scroll positions remain
 local to the running app. Supported documents default to Rendered; source-line
-links select Source. The wide split layout is unchanged.
+links select Source.
+
+On wide screens, the session and file tab strips are 32 dp high. The fixed
+Overview icon has a 32 dp square target. Compact session tabs retain 40 dp
+touch targets. Both strips scroll sideways with a mouse wheel. The right
+panel’s **Close all** applies to the current session’s files, artifacts,
+Files and Status tabs. A single **Undo** restores the tabs, their order,
+pins and reader modes.
 
 ### Rows between messages
 
@@ -396,7 +403,7 @@ is in `renderers/transcript_markdown_copy.dart` and the selection delegates in
 The shared adaptive picker anchors its popup to the triggering control on all
 screen sizes. Settings use a quiet label/value row on phones, and a value
 button on desktop. Popup width follows the trigger; a bounded list scrolls,
-flipping above when needed. Dark popups have no decorative perimeter border.
+flipping above when needed. Popups have no decorative perimeter border.
 The popup follows its control when the page moves, and the on-screen keyboard
 never closes it: the keyboard only ends the visible area, so search raises the
 keyboard and the popup sits above it. A window resize or text scale change

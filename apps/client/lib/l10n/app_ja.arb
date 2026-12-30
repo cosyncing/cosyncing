@@ -1227,10 +1227,10 @@
   "sessionHistoryUnavailable": "過去のメッセージを読み取れませんでした（{code}）。以下が利用できる最新の履歴です。",
   "sessionHistoryTruncation": "全 {total} 件のうち新しい {shown} 件を表示しています。",
   "sessionHistoryCapped": "サーバーが上限までの履歴を返しました。",
-  "sessionHistoryDecodedGap": "有効な履歴の上限を守るため、一部の復元済みメッセージを解放しました。",
+  "sessionHistoryDecodedGap": "これらのメッセージを読み込むには再接続してください。",
   "sessionHistoryDecodedGapReconnect": "最近のメッセージの一部を解放しました。再接続すると復元されます。",
   "sessionHistoryUnsavedReleased": "このセッションの履歴に保存されなかったメッセージの一部を、メモリ節約のため解放しました。復元できません。",
-  "sessionHistoryLoadGap": "欠落分を読み込む",
+  "sessionHistoryLoadGap": "メッセージを読み込む",
   "sessionHistoryResourceLimit": "このページは大きすぎるため、この端末では安全に読み込めません。",
   "sessionHistoryServerResourceLimit": "サーバーのリソース上限により、この履歴を読み込めません。",
   "sessionHistorySourceUnversioned": "このセッションのネイティブ履歴は安全にページ送りできません。",
@@ -1678,6 +1678,15 @@
   "workspacePartialUsage": "使用量は一部のみ：{sources} のデータを取得できません。",
   "workspaceCoverageUnknown": "データソースの網羅状況を取得できません。",
   "workspaceCloseAllTabs": "すべてのタブを閉じる",
+  "workspaceCloseAllSideTabs": "このパネルのすべてのタブを閉じる",
+  "workspaceSideTabsClosed": "{count} 個のタブを閉じました",
+  "@workspaceSideTabsClosed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceTabsClosed": "タブを閉じました。セッションは実行を続けます。",
   "workspaceUndoCloseTabs": "元に戻す",
   "workspaceChildAttention": "関連セッション {count} 件 · 入力待ち {waiting} 件 · 最近の完了 {ready} 件",

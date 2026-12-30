@@ -674,6 +674,68 @@ void main() {
     );
 
     test(
+      'route handoff keeps a rename and replays a queued prompt once',
+      () async {
+        const driving = {
+          'drive': {'state': 'driving', 'supported': true},
+          'terminalSync': {
+            'supported': false,
+            'syncAvailable': false,
+            'active': false,
+          },
+        };
+        keepSessionDetailAlive(container, key);
+        final controller = container.read(
+          sessionDetailControllerProvider(key).notifier,
+        );
+        await controller.attach();
+        fakeConnection.emitSessionControl(driving);
+        await drainSessionDetailMicrotasks();
+
+        final renamed = Completer<RenameSessionResponse>();
+        fakeBrokerClient.renameResponseCompleter = renamed;
+        final rename = controller.renameSession('Project');
+        await drainSessionDetailMicrotasks();
+        expect(fakeBrokerClient.renameSessionCount, 1);
+        final old = fakeConnection;
+        final replacement = Completer<BrokerClient?>();
+        late final Future<void> rebind;
+        fakeOutboxRepository.onUpsert = () async {
+          brokerClientResolution = replacement;
+          container.invalidate(brokerClientProvider);
+          fakeConnection = FakeSessionDetailConnection();
+          rebind = controller.rebindBrokerClient(routeHandoff: true);
+          await drainSessionDetailMicrotasks();
+          expect(old.disposeCount, 1);
+          expect(fakeConnection.connectCount, 0);
+        };
+        expect(await controller.sendPrompt('Run once'), isTrue);
+        expect(old.sendPromptCount, 0);
+        final pending = container.read(sessionDetailControllerProvider(key));
+        expect(pending.optimisticPrompts.single.text, 'Run once');
+        expect(fakeOutboxRepository.messages.single.attemptCount, 0);
+        final id = fakeOutboxRepository.messages.single.clientMessageId;
+
+        renamed.complete(
+          const RenameSessionResponse(ok: true, title: 'Project'),
+        );
+        expect(await rename, isTrue);
+        final state = container.read(sessionDetailControllerProvider(key));
+        expect(state.renameSessionActionState.isBusy, isFalse);
+        expect(state.sessionInfo?.title, 'Project');
+
+        replacement.complete(fakeBrokerClient);
+        await rebind;
+        expect(fakeConnection.sendPromptCount, 0);
+        fakeConnection.emitSessionControl(driving);
+        await drainSessionDetailMicrotasks();
+        expect(fakeConnection.sendPromptCount, 1);
+        expect(fakeConnection.lastPromptClientMessageId, id);
+        expect(fakeOutboxRepository.messages.single.attemptCount, 1);
+      },
+    );
+
+    test(
       'hidden live-only credential rebind cannot regain foreground authority',
       () async {
         fakeBrokerClient.agents = [

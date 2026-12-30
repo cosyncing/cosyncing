@@ -1064,15 +1064,26 @@ final class TranscriptHistoryWindow {
   /// newest frame plus live rows). A tail whose leading rows were released
   /// carries no older cursor, because paging from the old boundary would skip
   /// the released rows.
-  ({List<AgentMessage> messages, String? olderCursor, bool headReleased})
+  ({
+    List<AgentMessage> messages,
+    String? olderCursor,
+    bool headReleased,
+    int estimatedBytes,
+  })
   persistableTail() {
     final tailIndex = pages.lastIndexWhere((page) => page.isTail);
     if (tailIndex < 0) {
-      return (messages: const [], olderCursor: null, headReleased: false);
+      return (
+        messages: const [],
+        olderCursor: null,
+        headReleased: false,
+        estimatedBytes: 0,
+      );
     }
     final tail = pages[tailIndex];
     return (
       messages: tail.messages,
+      estimatedBytes: tail.estimatedBytes,
       olderCursor: tail.headReleased ? null : tail.olderCursor,
       headReleased: tail.headReleased,
     );
@@ -1134,52 +1145,27 @@ final class TranscriptHistoryWindow {
     final derivedRuns = [
       for (final run in pageRuns) _runDerived(run, work: work),
     ];
-    final promptBuckets = List<List<SessionOptimisticPrompt>?>.filled(
-      pageRuns.length,
-      null,
-    );
-    var runFloor = 0;
-    for (final prompt in optimisticPrompts) {
-      final deliveredKey = prompt.deliveredMessageKey;
-      final anchorKey = prompt.anchorMessageKey;
-      final int target;
-      if (deliveredKey != null) {
-        final runIndex = derivedRuns.indexWhere(
-          (run) => run.stableKeys.contains(deliveredKey),
-        );
-        // A delivered holder whose echo no run carries renders nothing (the
-        // run projection skips it). Bucketing it to the last run would only
-        // drag every later prompt down through the monotonic floor.
-        if (runIndex < 0) continue;
-        target = runIndex;
-      } else if (anchorKey != null) {
-        final runIndex = derivedRuns.indexWhere(
-          (run) => run.stableKeys.contains(anchorKey),
-        );
-        // A pending prompt has no canonical row; when its anchor is gone the
-        // last run is the reserved fallback.
-        target = runIndex < 0 ? pageRuns.length - 1 : runIndex;
-      } else {
-        target = 0;
-      }
-      final resolved = target < runFloor ? runFloor : target;
-      runFloor = resolved;
-      (promptBuckets[resolved] ??= <SessionOptimisticPrompt>[]).add(prompt);
-    }
-
+    final contiguousBefore = [
+      for (var index = 0; index < pageRuns.length; index++)
+        index > 0 && gapsBeforeRuns[index] == null,
+    ];
+    final placements = !optimisticPrompts.any((p) => p._needsPlacement)
+        ? null
+        : _placePrompts(
+            optimisticPrompts,
+            [for (final run in derivedRuns) run.positions],
+            contiguousBefore: contiguousBefore,
+          );
     final presentedRuns = positionTranscriptArtifacts(
       [
         for (var index = 0; index < pageRuns.length; index++)
           derivedRuns[index].present(
-            optimisticPrompts: promptBuckets[index] ?? const [],
+            placements: placements?[index] ?? const [],
             clientKeys: clientKeys,
             work: work,
           ),
       ],
-      contiguousBefore: [
-        for (var index = 0; index < pageRuns.length; index++)
-          index > 0 && gapsBeforeRuns[index] == null,
-      ],
+      contiguousBefore: contiguousBefore,
     );
     final result = <TranscriptConversationSegment>[];
     for (var index = 0; index < pageRuns.length; index++) {
@@ -1226,25 +1212,21 @@ final class TranscriptHistoryWindow {
         identical(cached.clientKeys, clientKeys)) {
       return cached;
     }
-    final projected = projectOptimisticTranscriptMessages(
-      transcriptMessages,
-      optimisticPrompts,
-      clientKeys,
-    );
-    final boundaryKeys = _derived.segmentStartKeys.skip(1).toSet();
-    final result = <List<AgentMessage>>[];
-    var current = <AgentMessage>[];
-    for (final message in projected) {
-      final key = stableTranscriptMessageKey(message);
-      if (current.isNotEmpty && key != null && boundaryKeys.contains(key)) {
-        result.add(List.unmodifiable(current));
-        current = <AgentMessage>[];
-      }
-      current.add(message);
-    }
-    if (current.isNotEmpty || result.isEmpty) {
-      result.add(List.unmodifiable(current));
-    }
+    final groups = _derived.transcriptGroups;
+    final placements = !optimisticPrompts.any((p) => p._needsPlacement)
+        ? null
+        : _placePrompts(
+            optimisticPrompts,
+            [for (final group in groups) _PromptPositions(group)],
+            contiguousBefore: List.filled(groups.length, false),
+          );
+    final result = [
+      for (var i = 0; i < groups.length; i++)
+        _projectPrompts(groups[i], placements?[i] ?? const [], clientKeys),
+    ];
+    final projected = result.length == 1
+        ? result.single
+        : List<AgentMessage>.unmodifiable(result.expand((group) => group));
     final presentation = _TranscriptHistoryPresentation(
       optimisticPrompts: optimisticPrompts,
       clientKeys: clientKeys,
@@ -1288,12 +1270,14 @@ final class TranscriptHistoryWindow {
 
   TranscriptHistoryWindow _fitted({
     String? protectedKey,
+    Set<String> inView = const {},
     TranscriptHistoryWorkCounter? work,
   }) {
     final fitted = _fitTranscriptBudget(
       pages,
       releasedRanges,
       protectedKey: protectedKey,
+      inView: inView,
       notWaiting: questionState.withdrawnRequestIds,
       work: work,
     );
@@ -1318,12 +1302,20 @@ final class TranscriptHistoryWindow {
   /// with no gap: the broker confirmed that cursor, so the frame was only
   /// capped, and every retained page is still a range of the same history
   /// (see [_caughtUpWindow]).
+  ///
+  /// [optimisticPrompts] identify provisional queue positions and any
+  /// pending send that still needs a keyless boundary across a replay.
+  /// [onCurrentDelta] fires only for a delta with current state readings.
   TranscriptHistoryWindow applyHistory(
     HistoryWireEvent event, {
     String? preserveMessageKey,
+    Set<String> inView = const {},
     bool catchUp = false,
+    List<SessionOptimisticPrompt> optimisticPrompts = const [],
+    void Function()? onCurrentDelta,
   }) {
     if (!initialized) {
+      if (!event.reset) onCurrentDelta?.call();
       return TranscriptHistoryWindow.fromHistory(event);
     }
     // Every frame but a refresh answer ends an attach. After it the broker
@@ -1335,7 +1327,34 @@ final class TranscriptHistoryWindow {
     final base = identical(attached, questionState)
         ? this
         : _with(questionState: attached);
+    final provisionalKeys = <String>{
+      for (final prompt in optimisticPrompts)
+        if (prompt.queued) ?prompt.echoKey,
+    };
     if (event.reset) {
+      // Replays re-anchor surviving prompts. Only correlation of a pending
+      // unstamped echo can still consult the old boundary during the reset.
+      if (event.messages.isNotEmpty &&
+          optimisticPrompts.any(
+            (prompt) => prompt.echoKey == null && prompt._hasOccurrenceAnchor,
+          )) {
+        final retained = base.transcriptMessages;
+        final matches = _matchRestatedKeylessRows(
+          retained: retained,
+          frame: event.messages,
+          isFixedRow: (i) => !provisionalKeys.contains(
+            stableTranscriptMessageKey(retained[i]),
+          ),
+          anchorIndexByKey: {
+            for (var i = 0; i < event.messages.length; i++)
+              if (_isReconcilePositionAnchor(event.messages[i]))
+                if (stableTranscriptMessageKey(event.messages[i])
+                    case final String key)
+                  key: i,
+          },
+        );
+        _carryPromptOccurrences(retained, event.messages, matches);
+      }
       final replaced = base._applyReset(
         event,
         preserveMessageKey: preserveMessageKey,
@@ -1351,7 +1370,7 @@ final class TranscriptHistoryWindow {
     }
     var next = base;
     if (event.messages.isNotEmpty || event.endCursor != null) {
-      next = next._applyHistoryDelta(event);
+      next = next._applyHistoryDelta(event, provisionalKeys, onCurrentDelta);
     }
     var nextPages = next.pages;
     final preservesUnavailablePaging =
@@ -1385,7 +1404,7 @@ final class TranscriptHistoryWindow {
               event.truncated ?? next.latestHistoryTruncation,
         )
         ._retireSteeredQueues(event.messages)
-        ._fitted(protectedKey: preserveMessageKey);
+        ._fitted(protectedKey: preserveMessageKey, inView: inView);
   }
 
   TranscriptHistoryWindow _applyReset(
@@ -1590,10 +1609,13 @@ final class TranscriptHistoryWindow {
   /// goes (see [_withoutLiveTailRowsHeld]).
   ///
   /// [protectedKey] names the reader's row, which no release discards.
+  /// [onRowsReleased] reports a loss of rows while fitting the budget.
   TranscriptHistoryWindow applyLiveMessage(
     AgentMessage incomingMessage, {
     TranscriptHistoryWorkCounter? work,
     String? protectedKey,
+    Set<String> inView = const {},
+    void Function()? onRowsReleased,
   }) {
     final base = _tailWritableBase;
     final nextQuestionState = base.questionState
@@ -1662,7 +1684,7 @@ final class TranscriptHistoryWindow {
       messages: nextMessages,
       estimatedBytes: nextBytes,
     );
-    return base
+    final updated = base
         ._with(
           pages: identical(nextQuestionState, base.questionState)
               ? nextPages
@@ -1672,8 +1694,18 @@ final class TranscriptHistoryWindow {
           telemetry: base.telemetry.applyMessage(message),
           questionState: nextQuestionState,
         )
-        ._retireSteeredQueues([message])
-        ._fitted(protectedKey: protectedKey, work: work);
+        ._retireSteeredQueues([message]);
+    final fitted = updated._fitted(
+      protectedKey: protectedKey,
+      inView: inView,
+      work: work,
+    );
+    if (onRowsReleased != null &&
+        !identical(fitted, updated) &&
+        fitted.messageCount < updated.messageCount) {
+      onRowsReleased();
+    }
+    return fitted;
   }
 
   /// Applies one authoritative incremental history frame to the recent tail.
@@ -1696,7 +1728,11 @@ final class TranscriptHistoryWindow {
   /// whole tail at once. When the tail's leading live rows were released with
   /// no boundary, a frame that begins exactly there delivers them again and
   /// the release is healed.
-  TranscriptHistoryWindow _applyHistoryDelta(HistoryWireEvent event) {
+  TranscriptHistoryWindow _applyHistoryDelta(
+    HistoryWireEvent event,
+    Set<String> provisionalKeys,
+    void Function()? onCurrentDelta,
+  ) {
     final messages = event.messages;
     final base = _tailWritableBase;
     final tailIndex = base.pages.lastIndexWhere((page) => page.isTail);
@@ -1710,13 +1746,19 @@ final class TranscriptHistoryWindow {
       isLiveRow: tailBlockRows == null
           ? null
           : (index) => index >= tailBlockRows,
-      // The block's own rows: a frame placed each of them.
-      isFixedRow: tailBlockRows == null
-          ? null
-          : (index) => index < tailBlockRows && !tailLiveOnly.contains(index),
+      // Even without cursor metadata, a queue that is still being
+      // repositioned cannot bound a restated error on either side.
+      isFixedRow: (index) =>
+          (tailBlockRows == null ||
+              (index < tailBlockRows && !tailLiveOnly.contains(index))) &&
+          (provisionalKeys.isEmpty ||
+              !provisionalKeys.contains(
+                stableTranscriptMessageKey(tail.messages[index]),
+              )),
     );
     var nextQuestionState = base.questionState;
     if (!reconciled.frameSuperseded) {
+      onCurrentDelta?.call();
       for (final message in messages) {
         nextQuestionState = nextQuestionState.applyMessage(message);
       }
@@ -2350,9 +2392,9 @@ TranscriptHistoryPageRejection _unfitPageRejection(
 /// Steps 1 and 2 still release the pages and blocks such a card was saved in,
 /// since a reload returns it.
 ///
-/// The reader's page is the one exception to the budget, and while [pinned] is
-/// taken in, so is every page holding a row of [inView]: what is on screen
-/// stays, since the reader may have nowhere left to move, up to
+/// The reader's page is the first exception to the budget. For a page
+/// load or a live update, pages holding a row of [inView] can also stay.
+/// Content on screen can occupy up to
 /// [kMaxInViewTranscriptDecodedBytes] with the reader's page. Phase 1 still
 /// counts them, so other older pages give way first (they reload exactly),
 /// but phases 2 and 3 and the refusal below measure everything EXCEPT a
@@ -2494,8 +2536,13 @@ _fitTranscriptBudget(
 
   measureExempt();
 
-  // While [pinned] is taken in, the pages the reader can see.
-  final screening = keepReaderRows && pinned != null && inView.isNotEmpty;
+  // The first live row after a page lands must not open a gap in that
+  // page again. Use the same on-screen allowance during live updates, but
+  // always make room for the live tail when it reaches its own limit.
+  var screening =
+      keepReaderRows &&
+      inView.isNotEmpty &&
+      (pinned != null || (protectedKey != null && !tailOver(input)));
   bool onScreen(TranscriptHistoryPage page) =>
       screening && page.messages.any(visibleRow);
 
@@ -2553,9 +2600,6 @@ _fitTranscriptBudget(
         ? tailAt
         : pages.length - 1;
     final keeps = keepReaderRows && pinnedAt >= 0;
-    // The pages the reader can see.
-    bool inSight(int index) =>
-        keeps && inView.isNotEmpty && pages[index].messages.any(visibleRow);
     // The pages the reader reaches before [pinned]. One the report view
     // draws nothing of is never reached: its range draws nothing there either.
     bool ahead(int index) =>
@@ -2579,7 +2623,7 @@ _fitTranscriptBudget(
           candidate.isReleasedResidueMarker) {
         continue;
       }
-      if (inSight(index)) continue;
+      if (onScreen(candidate)) continue;
       if (ahead(index)) {
         keptAhead = true;
         continue;
@@ -2590,7 +2634,16 @@ _fitTranscriptBudget(
         victimDistance = distance;
       }
     }
-    if (victim < 0) break;
+    if (victim < 0) {
+      // A page request can wait for room. A live event cannot. If even
+      // the bounded screen allowance is full, release ordinary pages
+      // before shedding anything that only exists in the live tail.
+      if (screening && pinned == null && overBeyond(readerPage())) {
+        screening = false;
+        continue;
+      }
+      break;
+    }
     final freed = _releaseTranscriptPage(
       pages,
       victim,

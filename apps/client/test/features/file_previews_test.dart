@@ -13,6 +13,7 @@ import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_body.
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_pane_key.dart';
 import 'package:cosyncing_client/src/features/transfers/data/local_transfer_file_opener.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -205,6 +206,20 @@ void main() {
       app.tester.view.physicalSize = const Size(1440, 900);
       await app.settle();
       final tabs = find.byKey(const Key('file-tabs-strip'));
+      final right = app.tester.getRect(tabs);
+      final overview = app.tester.getRect(
+        find.byKey(const Key('workspace-overview-tab')),
+      );
+      expect(right.height, 32);
+      expect(overview.size, const Size.square(32));
+      expect(overview.top, right.top);
+      expect(overview.bottom, right.bottom);
+      expect(
+        app.tester
+            .getCenter(find.byKey(const Key('workspace-close-all-tabs')))
+            .dy,
+        right.center.dy,
+      );
       Finder fileTab(String name) =>
           find.descendant(of: tabs, matching: find.text(name));
       await app.tap(fileTab('plan.md'));
@@ -240,6 +255,67 @@ void main() {
       );
       expect(restored.pinned, panes.pinned);
       expect(restored.modes, panes.modes);
+
+      // Mix session views with documents and overflow the split's tab row.
+      await app.tapKey('session-detail-view-menu');
+      await app.tapKey('session-detail-view-item-status');
+      await app.tester.drag(
+        find.byKey(const Key('workspace-file-split-sash')),
+        const Offset(160, 0),
+      );
+      await app.settle();
+      final beforeClose = app.container
+          .read(filePanesControllerProvider)
+          .requireValue;
+      final closeAll = find.byKey(const Key('file-close-all-tabs'));
+      final closePosition = app.tester.getCenter(closeAll);
+      final position = app.tester
+          .widget<ReorderableListView>(tabs)
+          .scrollController!
+          .position;
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      app.tester.binding.handlePointerEvent(
+        pointer.hover(app.tester.getCenter(tabs)),
+      );
+      Future<void> wheel(Offset delta) async {
+        app.tester.binding.handlePointerEvent(pointer.scroll(delta));
+        await app.settle();
+      }
+
+      await wheel(const Offset(0, -1000));
+      expect(position.maxScrollExtent, greaterThan(40));
+      await wheel(const Offset(0, 40));
+      expect(position.pixels, 40);
+      await wheel(const Offset(-16, 0));
+      expect(position.pixels, 24);
+      await wheel(const Offset(0, -40));
+      expect(position.pixels, 0);
+      await wheel(const Offset(0, 1000));
+      expect(position.pixels, position.maxScrollExtent);
+      expect(app.tester.getCenter(closeAll), closePosition);
+      app.tester.binding.handlePointerEvent(pointer.removePointer());
+
+      await app.tap(closeAll);
+      expect(find.byKey(const Key('workspace-file-pane')), findsNothing);
+      expect(app.openTabKeys, ['codex/s1']);
+      expect(find.text('Keep my draft'), findsOneWidget);
+      await app.tap(find.text('Undo'));
+      final reopened = app.container
+          .read(filePanesControllerProvider)
+          .requireValue;
+      expect(reopened.panes, beforeClose.panes);
+      expect(reopened.activeBySession, beforeClose.activeBySession);
+      expect(reopened.pinned, beforeClose.pinned);
+      expect(reopened.modes, beforeClose.modes);
+      expect(find.byKey(const Key('file-close-selected-tabs')), findsNothing);
+      await app.tap(fileTab('plan.md'));
+      // The toolbar must still fit beside a filename in the narrowed split.
+      expect(find.byTooltip('Rendered'), findsOneWidget);
+      await app.tapKey('file-viewer-mode-rendered');
+      expect(rendered, findsOneWidget);
+      await app.tapKey('file-viewer-mode-source');
+      expect(source, findsOneWidget);
+      expect(app.tester.takeException(), isNull);
       app.tester.view.physicalSize = FeatureViewport.phone.size;
       await app.settle();
       app = await f.restart();

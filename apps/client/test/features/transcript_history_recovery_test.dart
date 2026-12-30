@@ -4,6 +4,10 @@
 // copy saved on the device) the reader sees the same turns in the same order,
 // each row once. A card still waiting for an answer is still waiting after a
 // reconnect only if the broker says so.
+import 'dart:async';
+
+import 'package:cosyncing_client/src/features/sessions/sessions.dart'
+    show SessionDetailKey, sessionTranscriptRepositoryProvider;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -652,8 +656,43 @@ void main() {
         for (var i = 0; i < 10; i++) answerRow('Live $i', key: 'l$i'),
       ], id: 'short');
       await app.go('/sessions/codex/quiet');
-      await app.elapse(const Duration(seconds: 5));
-      await f.quit();
+      // The larger tail can be encoded in a real isolate. Advancing fake
+      // time alone cannot guarantee that even the initial row was written.
+      final database = f.storage.database;
+      final repository = app.container.read(
+        sessionTranscriptRepositoryProvider,
+      );
+      final committed = database
+          .select(database.sessionTranscriptRows)
+          .watch()
+          .asyncMap((rows) async {
+            final byId = {for (final row in rows) row.sessionId: row};
+            if (byId['quiet']?.cursor != 'r100') return false;
+            for (final (id, text) in [
+              ('short', 'Live 9'),
+              ('long', 'Live 999'),
+            ]) {
+              final row = byId[id];
+              if (row == null) return false;
+              final savedTail = await repository.load(
+                brokerProfileId: row.brokerProfileId,
+                sessionKey: SessionDetailKey(tool: row.tool, sessionId: id),
+              );
+              if (savedTail?.messages.lastOrNull?.raw['text'] != text) {
+                return false;
+              }
+            }
+            return true;
+          })
+          .firstWhere((ready) => ready, orElse: () => false);
+      // firstWhere also finishes cancelling the Drift subscription. Keep
+      // servicing both clocks until then, before unmounting the app.
+      var saved = false;
+      unawaited(committed.then((ready) => saved = ready));
+      await app.pumpNativeIoUntil(
+        () => saved,
+        reason: 'wait for the final long, short and quiet tails to commit',
+      );
 
       final restarted = await f.restart();
       await restarted.go('/sessions/codex/long');

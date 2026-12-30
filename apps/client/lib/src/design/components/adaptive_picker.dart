@@ -313,9 +313,6 @@ class _PickerPopupState<T> extends State<_PickerPopup<T>> {
         shadowColor: t.textPrimary.withValues(alpha: .24),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(t.radiusMd),
-          side: Theme.of(context).brightness == Brightness.dark
-              ? BorderSide.none
-              : BorderSide(color: t.separator),
         ),
         clipBehavior: Clip.antiAlias,
         child: Padding(

@@ -5,35 +5,27 @@ then use `cosy pair` to authorize the client.
 
 ## Update your client with this release
 
-Update the app on each device and run `cosy update` on the Server. The web
-client ships with the Server. If you used the all-in-one installer,
-`cosy update` also updates the desktop app. Update both sides: the Codex
-fixes are in the Server and the connection fix is in the app.
-
-On Windows, close the desktop app before you run `cosy update`. The update to
-0.16.4 still uses the installed version's check for a running app. If the app
-stays on the old version, run `cosy update` again.
+Update the app for the Claude Code transcript fixes. Update the broker as
+well to open larger Codex sessions. If you installed the desktop app and
+server together, run `cosy update`. For the web app, update the server and
+reload the page.
 
 The broker contract stays at revision 35, the minimum client revision stays
 at 17, and the bundled Bun runtime stays at 1.4.3.
 
-## What's changed since 0.16.3
+## What's changed since 0.16.5
 
-- **Sessions keep updating after sleep or a network change.** A connection
-  could die without closing, for example after sleep or a VPN restart. The
-  transcript then stopped until you restarted the app. The desktop and mobile
-  apps now check when you return and about every 20 seconds, and reconnect.
-- **Messages between Codex sessions name their sender.** A message sent with
-  `codex queue` looked like your own. It now shows as "Message from" and the
-  name of the session that sent it.
-- **Rewound Codex conversations stay connected.** An app that still held the
-  address of one of the conversation's later files lost its connection within
-  seconds.
-- **Updates for the installer's desktop app.** `cosy update` on Windows waits
-  for a force-quit app to finish closing. **Settings › Updates** names
-  `cosy update` for that app and no longer offers a separate download.
+- **Claude Code keeps turns in order.** When you retry, the previous error
+  stays above that turn’s finish time. A queued prompt that starts the next
+  turn appears after the previous turn ends, even if updates arrive out of order.
+- **Open longer Codex sessions.** The broker can page through up to 1 GiB
+  of history and 200,000 rows when the index fits in memory. Reopening an
+  unchanged session skips a scan. The first page can appear while the
+  current goal loads. Use **Load messages** to fill a gap in the transcript.
+- **More room for messages.** The desktop session bar is shorter, and bold
+  text marks the active server scope.
 
-See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.4/docs/CHANGELOG.md#0164--2026-12-28).
+See the [full changelog](https://github.com/cosyncing/cosyncing/blob/client-v0.16.6/docs/CHANGELOG.md#0166--2026-12-29).
 
 ## Downloads
 

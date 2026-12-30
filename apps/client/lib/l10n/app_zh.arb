@@ -1270,10 +1270,10 @@
   "sessionHistoryUnavailable": "无法读取更早的消息（{code}）；下方内容已是可用的最新历史。",
   "sessionHistoryTruncation": "正在显示最新的 {shown}/{total} 条消息。",
   "sessionHistoryCapped": "服务器返回了受限的历史窗口。",
-  "sessionHistoryDecodedGap": "为保持活动历史记录在限制内，部分已解码消息已释放。",
+  "sessionHistoryDecodedGap": "重新连接以加载这些消息。",
   "sessionHistoryDecodedGapReconnect": "部分最近消息已释放。重新连接可恢复这些消息。",
   "sessionHistoryUnsavedReleased": "部分从未保存到此会话历史的消息已为节省内存而释放，无法恢复。",
-  "sessionHistoryLoadGap": "加载缺失部分",
+  "sessionHistoryLoadGap": "加载消息",
   "sessionHistoryResourceLimit": "此页内容过大，无法在此设备上安全加载。",
   "sessionHistoryServerResourceLimit": "服务器无法在其资源限制内加载此历史记录。",
   "sessionHistorySourceUnversioned": "此会话的原生历史记录无法安全分页。",
@@ -2658,6 +2658,15 @@
     }
   },
   "workspaceCloseAllTabs": "关闭所有标签页",
+  "workspaceCloseAllSideTabs": "关闭此面板中的所有标签页",
+  "workspaceSideTabsClosed": "已关闭 {count} 个标签页",
+  "@workspaceSideTabsClosed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceTabsClosed": "标签页已关闭，会话继续运行。",
   "workspaceUndoCloseTabs": "撤销",
   "workspaceChildAttention": "{count} 个关联会话 · {waiting} 个等待回复 · {ready} 个最近完成",

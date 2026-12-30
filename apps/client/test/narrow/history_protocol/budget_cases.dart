@@ -790,11 +790,45 @@ void defineBudgetCases() {
         window = mutation.window;
       }
       expect(refused, TranscriptHistoryPageRejection.noRoom);
+      final visible = keys(window);
+      final reader = stableTranscriptMessageKey(
+        window.pages.first.messages.first,
+      );
+      window = window.applyLiveMessage(
+        row('streamed'),
+        protectedKey: reader,
+        inView: visible,
+      );
+      expect(
+        visible.difference(keys(window)),
+        isEmpty,
+        reason: 'a live row must not immediately release the visible pages',
+      );
+      window = window.applyHistory(
+        delta([row('streamed')], cursor: 'reconnect-1', endCursor: 'end-1'),
+        preserveMessageKey: reader,
+        inView: visible,
+      );
+      expect(
+        visible.difference(keys(window)),
+        isEmpty,
+        reason: 'a refresh keeps the same reading window',
+      );
+      expect(
+        window.estimatedBytes,
+        lessThanOrEqualTo(
+          kMaxActiveTranscriptDecodedBytes + kMaxInViewTranscriptDecodedBytes,
+        ),
+      );
       expect(
         window.estimatedBytes,
         greaterThan(2 * kMaxActiveTranscriptDecodedBytes),
         reason: 'more than one budget stayed on screen',
       );
+      // The allowance ends once those pages leave the viewport.
+      window = window.applyLiveMessage(row('next'), protectedKey: reader);
+      expect(keys(window).containsAll(visible), isFalse);
+      expect(retains(window, 'next'), isTrue);
     });
   });
 

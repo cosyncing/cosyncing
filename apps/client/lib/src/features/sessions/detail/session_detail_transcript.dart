@@ -168,6 +168,36 @@ final class _TranscriptScrollPosition extends ScrollPositionWithSingleContext {
   /// out: it changes only when the reader scrolls.
   double get travelled => pixels - rebased - held;
 
+  // The pointer resolver still decides which scrollable consumes the event.
+  // Only extend a vertical mouse tick if it actually reaches this position.
+  // Leave fine motion, diagonal trackpad gestures and touch physics alone.
+  ({double input, double travel})? _wheel;
+
+  double prepareWheel(PointerScrollEvent event) {
+    final delta = event.scrollDelta.dy;
+    _wheel = null;
+    // Web engines can label a trackpad wheel gesture as a mouse wheel.
+    if (kIsWeb ||
+        event.kind != PointerDeviceKind.mouse ||
+        event.scrollDelta.dx != 0 ||
+        delta.abs() <= 16) {
+      return delta;
+    }
+    final extra = math.min<double>(40, delta.abs() - 16);
+    final travel = delta + delta.sign * extra;
+    _wheel = (input: delta, travel: travel);
+    return travel;
+  }
+
+  @override
+  void pointerScroll(double delta) {
+    final wheel = _wheel;
+    _wheel = null;
+    super.pointerScroll(
+      wheel != null && wheel.input == delta ? wheel.travel : delta,
+    );
+  }
+
   /// The velocity of a fling under way, in pixels per second (positive
   /// toward the newest rows); zero when nothing is flinging.
   double get flingVelocity {
@@ -819,7 +849,6 @@ class _CompatibilityNotice extends StatelessWidget {
       decoration: BoxDecoration(
         color: colors.tertiaryContainer.withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(tokens.radiusMd),
-        border: Border.all(color: colors.tertiary),
       ),
       child: SelectionArea(
         child: Row(
@@ -1051,6 +1080,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   /// Fires when a failed page may be asked for again.
   Timer? _prefetchRetryTimer;
   bool _prefetchEvaluationScheduled = false;
+  ScrollMetrics? _pendingRetryMetrics;
 
   /// The boundary of the last page the window refused for want of room, and
   /// the row the reader was reading when it was answered (see
@@ -1583,6 +1613,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _initializeSemanticViewport();
     } else if (oldWidget.state.transcriptResetGeneration !=
             widget.state.transcriptResetGeneration &&
+        !_semanticViewportRestorePending &&
         !_followTail) {
       // Capture against the still-mounted old row geometry, then hide the
       // replacement transcript until that semantic row is exact again.
@@ -1794,7 +1825,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _scheduleProgressRefresh();
       if (notification is ScrollEndNotification) {
         _userDrivenScroll = false;
-        _movementSamples.clear();
+        // Flutter ends each wheel tick separately. Keep the recent samples
+        // until the gesture settles so the next tick sees the reader's speed.
         _scheduleSemanticViewportCapture();
       }
     }
@@ -1816,14 +1848,27 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     double delta = 0,
     bool confirmed = true,
   }) {
-    if (confirmed) _cancelPromptNavigation(restoreFollow: false);
+    if (confirmed) {
+      _forgetMissingViewportTarget();
+      _cancelPromptNavigation(restoreFollow: false);
+    }
     final direction = upward
         ? TranscriptPrefetchDirection.older
         : TranscriptPrefetchDirection.newer;
     if (_movingToward != direction) _movementSamples.clear();
     _movingToward = direction;
     if (time != null && delta != 0) {
-      _movementSamples.addLast((time: time, delta: delta));
+      if (_movementSamples.isNotEmpty && time < _movementSamples.last.time) {
+        _movementSamples.clear();
+      }
+      // Some platforms timestamp several wheel ticks together. Keep the
+      // distance of all of them without growing a queue of identical times.
+      final sameTick =
+          _movementSamples.isNotEmpty && time == _movementSamples.last.time;
+      final distance = sameTick
+          ? _movementSamples.removeLast().delta + delta
+          : delta;
+      _movementSamples.addLast((time: time, delta: distance));
       while (_movementSamples.length > 1 &&
           time - _movementSamples.first.time > _velocityWindow) {
         _movementSamples.removeFirst();
@@ -1840,6 +1885,18 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
 
   /// The span the reader's pointer speed is averaged over.
   static const Duration _velocityWindow = Duration(milliseconds: 100);
+
+  // Unlike natural settling, an explicit cancellation must not resume when
+  // the outstanding request finally lands on another folded page.
+  void _cancelPrefetchMovement() {
+    // Keep the direction for a failed boundary the reader may return to.
+    // Cancel only the right to chain a successful page into another one.
+    _userDrivenScroll = false;
+    _prefetchSettleTimer?.cancel();
+    _prefetchRetryTimer?.cancel();
+    _movementSamples.clear();
+    _prefetch.settle(cancelContinuation: true);
+  }
 
   void _onPrefetchSettleTimer() {
     if (!mounted) return;
@@ -1963,12 +2020,31 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
 
   /// Evaluates after this frame lays out, when a page landed or the list
   /// changed under a reader who may still be moving.
-  void _schedulePrefetchEvaluation() {
-    if (_prefetchEvaluationScheduled) return;
+  void _schedulePrefetchEvaluation({ScrollMetrics? retryMetrics}) {
+    if (_prefetchEvaluationScheduled) {
+      // Input and page completions take precedence over a passive retry.
+      if (_pendingRetryMetrics != null) _pendingRetryMetrics = retryMetrics;
+      return;
+    }
+    _pendingRetryMetrics = retryMetrics;
     _prefetchEvaluationScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _prefetchEvaluationScheduled = false;
-      if (mounted) _evaluatePrefetch();
+      final metrics = _pendingRetryMetrics;
+      _pendingRetryMetrics = null;
+      if (!mounted) return;
+      if (metrics != null) {
+        // A long jump through variable-height rows can revise the estimated
+        // start several times. A changed extent gets its own notification.
+        final position = _positionOrNull();
+        if (position == null ||
+            !position.hasContentDimensions ||
+            position.extentBefore != metrics.extentBefore ||
+            position.extentAfter != metrics.extentAfter) {
+          return;
+        }
+      }
+      _evaluatePrefetch();
     });
     WidgetsBinding.instance.scheduleFrame();
   }
@@ -2027,6 +2103,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             _requestHistoryCursor(cursor, leadingEdge: true, prefetchKey: key),
       );
     }
+    // The usual case is a contiguous window. Its leading edge is already
+    // known from the scroll metrics, so neither wheel nor fling needs to
+    // walk the row registry looking for geometry.
+    if (_reloadableGapByItemKey.isEmpty) return nearest;
     final estimate = _mountedRowSpan();
     for (final entry in _reloadableGapByItemKey.entries) {
       final gap = entry.value;
@@ -2294,9 +2374,6 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     if (!upward && !downward) return KeyEventResult.ignored;
 
     if (key == LogicalKeyboardKey.end) {
-      // A jump to the latest rows reads no released range on the way.
-      _prefetchSettleTimer?.cancel();
-      _prefetch.settle();
       // End is explicit tail intent even when its offset is already the end.
       _jumpToLatest();
       if (!_historyShortcutFocusNode.hasFocus) {
@@ -2307,6 +2384,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     // Before the jump, from what the reader was looking at when they
     // pressed it: a released range on screen is filled even when the jump
     // carries them past it.
+    _movementSamples.clear();
     _recordRealScrollMovement(upward: upward);
     final position = _positionOrNull();
     if (position == null || !position.hasContentDimensions) {
@@ -2424,7 +2502,11 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   /// the rows below. The page then lands on the far side of the reader's row
   /// instead of pushing it away.
   ({GlobalKey<State<StatefulWidget>> key, String identity, _RowGeometry row})?
-  _readerRow(ScrollPosition position, {Set<String>? survivors}) {
+  _readerRow(
+    ScrollPosition position, {
+    Set<String>? survivors,
+    Set<String>? visibleKeys,
+  }) {
     if (!position.hasPixels || position.viewportDimension <= 0) return null;
     final viewportTop = position.pixels;
     final viewportBottom = viewportTop + position.viewportDimension;
@@ -2455,6 +2537,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       if (row.top + row.height <= viewportTop || row.top >= viewportBottom) {
         continue;
       }
+      if (visibleKeys != null) _collectRowKeys(entry.key, visibleKeys);
       final isMessage = _messageItemKeys.contains(entry.key);
       final onReaderSide =
           onScreenRange != null &&
@@ -2489,7 +2572,16 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   void _refreshReaderAnchor() {
     final position = _transcriptPosition();
     if (position == null || !position.hasContentDimensions) return;
-    final reader = _readerRow(position);
+    // Collect membership in the same layout walk as the anchor. A live
+    // event can arrive between requests, including just after a gap fills.
+    final reading =
+        _viewportKey != null &&
+        _viewportMembershipGeneration != null &&
+        !_followTail &&
+        !_semanticViewportRestorePending;
+    final visibleKeys = reading ? <String>{} : null;
+    final reader = _readerRow(position, visibleKeys: visibleKeys);
+    widget.controller.liveHistoryViewportRowKeys = visibleKeys ?? const {};
     if (reader == null) return;
     _anchorKey = reader.key;
     _anchorTop = reader.row.top;
@@ -2500,19 +2592,17 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     _anchorStart = position.pixels <= position.minScrollExtent + 0.5
         ? position.pixels
         : null;
-    if (_viewportKey != null &&
-        _viewportMembershipGeneration != null &&
-        !_followTail &&
-        !_semanticViewportRestorePending) {
+    if (visibleKeys != null) {
       final stableKey = _messageStableKeyByItemKey[reader.key];
       if (stableKey != null) {
         widget.controller.protectHistoryViewportAnchor(stableKey);
       }
-      // What the page on its way must not release is what is on screen when
-      // it lands, not when it was asked for.
+      // A request protects the rows present when it started until its
+      // loading state reaches the view. A layout in between must not clear
+      // that snapshot, even when the transcript still fits on screen.
       if (widget.state.historyPageLoading) {
         widget.controller
-          ..historyViewportRowKeys = _visibleMessageKeys()
+          ..historyViewportRowKeys = visibleKeys
           ..historyReportView = widget.reportView;
       }
     }
@@ -2602,6 +2692,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }
 
   void _jumpToLatest() {
+    _cancelPrefetchMovement();
+    // End wins even if a target was found and is still settling offstage.
+    _finishSemanticViewportRestore();
     _cancelPromptNavigation(restoreFollow: false);
     _readingLatched = false;
     final position = _positionOrNull();
@@ -2753,15 +2846,17 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     },
     onPointerCancel: (_) {
       _pointerSelectedFile = null;
-      _prefetchSettleTimer?.cancel();
-      _prefetch.settle();
+      _cancelPrefetchMovement();
     },
     onPointerSignal: (event) {
-      if (event is PointerScrollEvent && event.scrollDelta.dy.abs() > 0.01) {
+      if (event is PointerScrollEvent) {
+        final delta =
+            _transcriptPosition()?.prepareWheel(event) ?? event.scrollDelta.dy;
+        if (delta.abs() <= 0.01) return;
         _recordRealScrollMovement(
-          upward: event.scrollDelta.dy < 0,
+          upward: delta < 0,
           time: event.timeStamp,
-          delta: event.scrollDelta.dy,
+          delta: delta,
           confirmed: false,
         );
         // The wheel moves the list after this event; the
@@ -3122,11 +3217,17 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       if (row == null) continue;
       final top = row.top - position.pixels;
       if (top + row.height <= 0 || top >= position.viewportDimension) continue;
-      keys
-        ..add(stableKey)
-        ..addAll(_closedSteps[entry.key]?.foldedMessageKeys ?? const {});
+      _collectRowKeys(entry.key, keys);
     }
     return keys;
+  }
+
+  void _collectRowKeys(GlobalKey<State<StatefulWidget>> key, Set<String> keys) {
+    final stableKey = _messageStableKeyByItemKey[key];
+    if (stableKey == null) return;
+    keys
+      ..add(stableKey)
+      ..addAll(_closedSteps[key]?.foldedMessageKeys ?? const {});
   }
 
   void _initializeSemanticViewport() {
@@ -3193,6 +3294,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }
 
   _SemanticViewportCapture? _semanticViewportCapture() {
+    if (_semanticViewportRestorePending) return null;
     _ensureViewportAdmission();
     final key = _viewportKey;
     final generation = _viewportMembershipGeneration;
@@ -3292,6 +3394,19 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     widget.controller.protectHistoryViewportAnchor(record.anchorMessageKey);
   }
 
+  // When the saved anchor is outside the cached tail, show what is available
+  // while waiting for history. Actual reading in that preview takes priority.
+  void _forgetMissingViewportTarget() {
+    if (!_semanticViewportRestorePending || _semanticRestoreItemKey != null) {
+      return;
+    }
+    _semanticViewportRestorePending = false;
+    _semanticRestoreRecord = null;
+    _semanticViewportRestoreAttempts = 0;
+    _semanticViewportStableChecks = 0;
+    _scheduleSemanticViewportCapture();
+  }
+
   void _prepareSemanticViewportRestore() {
     if (!_semanticViewportRestorePending) return;
     final record = _semanticRestoreRecord;
@@ -3307,12 +3422,13 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _scheduleSemanticViewportRestore();
       return;
     }
-    if (_orderedItemKeys.isEmpty) {
-      _scheduleSemanticViewportRestore();
-      return;
-    }
-    if (!_bootstrapHasSettledTranscript(widget.state)) {
-      _scheduleSemanticViewportRestore();
+    if (_orderedItemKeys.isEmpty ||
+        !_bootstrapHasSettledTranscript(widget.state)) {
+      // Wait for a state change. Layout retries are only for a row that
+      // actually exists, never a timer for a pending network response.
+      _semanticRestoreItemKey = null;
+      _semanticViewportRestoreAttempts = 0;
+      _semanticViewportStableChecks = 0;
       return;
     }
 
@@ -3362,14 +3478,13 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }
 
   void _restoreSemanticViewport() {
-    if (!_semanticViewportRestorePending) return;
+    final targetKey = _semanticRestoreItemKey;
+    if (!_semanticViewportRestorePending || targetKey == null) return;
     _semanticViewportRestoreAttempts++;
     final position = _positionOrNull();
-    final targetKey = _semanticRestoreItemKey;
     final record = _semanticRestoreRecord;
     if (position == null ||
         !position.hasContentDimensions ||
-        targetKey == null ||
         record?.anchorViewportTop == null) {
       _retrySemanticViewportRestore();
       return;
@@ -3580,7 +3695,9 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
           // list and the layout-time anchor placed it already.
           if (_historyPageWasLoading && !historyLoading) {
             _forgetFillingRangeAfterFrame();
-            if (!_followTail) _schedulePrefetchEvaluation();
+            // A whole page of finished steps can fold into the existing row.
+            // A list that still fits on screen is at both ends at once.
+            _schedulePrefetchEvaluation();
           }
           _historyPageWasLoading = historyLoading;
           // Which way the page in flight extends the list, and which range it
@@ -3724,7 +3841,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
                       widget.state.historyPageErrorCode,
                     ) ||
                     widget.state.historyGapRefused(gap),
-                onRetry: gap.reloadCursor == null
+                onLoad:
+                    gap.reloadCursor == null || widget.state.historyPageLoading
                     ? null
                     : () {
                         // Asking explicitly is its own retry: whatever the
@@ -3732,11 +3850,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
                         // applies.
                         final key = 'gap:${gap.id}';
                         _prefetch.forgetFailure(key);
-                        _requestHistoryCursor(
-                          gap.reloadCursor!,
-                          leadingEdge: false,
+                        _roomAwaited = null;
+                        _requestGapFill(
+                          gap,
                           upward: !_gapBelowReader(gap),
-                          range: gap.id,
                           prefetchKey: key,
                         );
                       },
@@ -3813,7 +3930,18 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
           }
           final centerIndex = _resolveCenter(
             itemIdentities,
-            preferredIndex: messageCount > 0 ? messageOffset : 0,
+            // A paged history opens at the latest message. Measure that
+            // end first instead of building the oldest rows offstage and
+            // jumping across an estimated extent to discover the last row.
+            // Existing centers and restored reading positions win above.
+            preferredIndex:
+                _followTail &&
+                    (widget.state.hasEarlierHistory ||
+                        widget.state.activeTranscriptWindow.leadingEdgeReleased)
+                ? totalItems - 1
+                : messageCount > 0
+                ? messageOffset
+                : 0,
           );
           final centerGeneration = _centerGeneration;
           _syncItemRegistry(
@@ -4066,11 +4194,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             onNotification: (notification) {
               if (notification.depth == 0) {
                 _scheduleProgressRefresh();
-                // A failed boundary whose backoff passed while the reader was
-                // away is asked for again once a change like this one (a
-                // jump, a row changing height) brings it back into reach.
                 if (_prefetch.retryDue(_prefetchNow())) {
-                  _schedulePrefetchEvaluation();
+                  _schedulePrefetchEvaluation(
+                    retryMetrics: notification.metrics,
+                  );
                 }
               }
               return false;
@@ -4195,14 +4322,18 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
           // is ready — never a blank region. The [Offstage] and [Stack]
           // shapes are constant, so toggling never remounts the scroll
           // subtree or its rows.
+          final hideUntilPositioned =
+              _tailRevealPending ||
+              (_semanticViewportRestorePending &&
+                  _semanticRestoreItemKey != null);
           return Stack(
             children: [
               Offstage(
                 key: const Key('session-transcript-tail-reveal-gate'),
-                offstage: _tailRevealPending || _semanticViewportRestorePending,
+                offstage: hideUntilPositioned,
                 child: scrollSurface,
               ),
-              if (_tailRevealPending || _semanticViewportRestorePending)
+              if (hideUntilPositioned)
                 Positioned.fill(
                   child: _SessionDetailBootstrapSurface(
                     bootstrap: widget.state.bootstrapState,
@@ -4301,7 +4432,7 @@ _RowSignature? _rowSignature(
   _ChatHistoryGapItem() => null,
 };
 
-/// The line down the left of an open run of steps, under its header's icon.
+/// Indent an open run of steps under its header.
 class _OpenStepIndent extends StatelessWidget {
   const _OpenStepIndent({required this.child});
 
@@ -4309,13 +4440,8 @@ class _OpenStepIndent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(left: 12),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(left: BorderSide(color: context.tokens.separator)),
-      ),
-      child: Padding(padding: const EdgeInsets.only(left: 8), child: child),
-    ),
+    padding: const EdgeInsets.only(left: 20),
+    child: child,
   );
 }
 
@@ -4608,7 +4734,7 @@ class _HistoryDecodedGapRow extends StatelessWidget {
     required this.loadingNewer,
     required this.failed,
     required this.terminalFailure,
-    required this.onRetry,
+    required this.onLoad,
     this.errorCode,
   });
 
@@ -4622,7 +4748,7 @@ class _HistoryDecodedGapRow extends StatelessWidget {
   final bool failed;
   final bool terminalFailure;
   final String? errorCode;
-  final VoidCallback? onRetry;
+  final VoidCallback? onLoad;
 
   @override
   Widget build(BuildContext context) {
@@ -4630,18 +4756,34 @@ class _HistoryDecodedGapRow extends StatelessWidget {
     final tokens = context.tokens;
     final reloadable = gap.kind == TranscriptHistoryGapKind.reloadable;
     final label = switch (gap.kind) {
+      TranscriptHistoryGapKind.reloadable when failed =>
+        _historyPagingFailureMessage(l10n, errorCode),
+      TranscriptHistoryGapKind.reloadable when loading =>
+        loadingNewer
+            ? l10n.sessionHistoryLoadingNewer
+            : l10n.sessionHistoryLoadingEarlier,
       TranscriptHistoryGapKind.reloadable => l10n.sessionHistoryDecodedGap,
       TranscriptHistoryGapKind.reconnectRequired =>
         l10n.sessionHistoryDecodedGapReconnect,
       TranscriptHistoryGapKind.unsavedReleased =>
         l10n.sessionHistoryUnsavedReleased,
     };
+    if (reloadable && connected && !failed && !loading) {
+      return Center(
+        key: Key(gap.id),
+        child: TextButton.icon(
+          onPressed: onLoad,
+          icon: const Icon(Icons.more_horiz, size: 16),
+          label: Text(l10n.sessionHistoryLoadGap),
+        ),
+      );
+    }
     return Semantics(
       container: true,
       label: label,
       child: ConstrainedBox(
         key: Key(gap.id),
-        constraints: const BoxConstraints(minHeight: 36),
+        constraints: const BoxConstraints(minHeight: 40),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           child: Row(
@@ -4663,15 +4805,7 @@ class _HistoryDecodedGapRow extends StatelessWidget {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  !reloadable
-                      ? label
-                      : failed
-                      ? _historyPagingFailureMessage(l10n, errorCode)
-                      : loading
-                      ? (loadingNewer
-                            ? l10n.sessionHistoryLoadingNewer
-                            : l10n.sessionHistoryLoadingEarlier)
-                      : label,
+                  label,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: failed && reloadable
                         ? tokens.statusError
@@ -4684,7 +4818,7 @@ class _HistoryDecodedGapRow extends StatelessWidget {
                 const SizedBox(width: 8),
                 TextButton(
                   key: Key('${gap.id}-reload'),
-                  onPressed: connected && !loading ? onRetry : null,
+                  onPressed: connected && !loading ? onLoad : null,
                   child: Text(l10n.sessionHistoryRetry),
                 ),
               ],
