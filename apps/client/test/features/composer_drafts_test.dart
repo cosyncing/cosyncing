@@ -48,15 +48,22 @@ Future<void> reconnect(
   await app.settle();
 }
 
-/// Leaves the session for the list and opens it again. On a phone that builds
-/// a new page over the session, which stayed open.
+/// Opens five more sessions and comes back. The app keeps the pages of the
+/// five it showed last, so this builds a new page over a session that stayed
+/// open.
 Future<void> leaveAndReturn(AppDriver app) async {
-  await app.go('/sessions');
-  expect(promptField, findsNothing);
-  if (find.byKey(const Key('workspace-open-drawer')).evaluate().isNotEmpty) {
-    await app.tapKey('workspace-open-drawer');
+  final page = app.tester.state(promptField);
+  for (var other = 1; other <= 5; other++) {
+    await app.go('/sessions/codex/other-$other');
   }
-  await app.openFromRoster('s1', cwd: '/work/studio');
+  await app.go('/sessions/codex/s1');
+  expect(app.tester.state(promptField), isNot(same(page)));
+}
+
+void addOtherSessions(FakeBroker studio, ComposerDesk _) {
+  for (var other = 1; other <= 5; other++) {
+    studio.addSession('other-$other', 'Other $other');
+  }
 }
 
 void main() {
@@ -428,7 +435,7 @@ void main() {
       (f) async {
         final (app, _, desk) = await openComposer(
           f,
-          viewport: FeatureViewport.phone,
+          setup: addOtherSessions,
         );
         await app.type('first version');
         await app.tick(debounce);
@@ -449,7 +456,7 @@ void main() {
     featureTest('does not bring back a draft that was sent since', (f) async {
       final (app, _, desk) = await openComposer(
         f,
-        viewport: FeatureViewport.phone,
+        setup: addOtherSessions,
       );
       await app.type('ship it');
       await app.tick(debounce);
