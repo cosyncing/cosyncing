@@ -106,6 +106,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- If the local server fails to start, the desktop preview shows why at the
+  setup step. **Retry** repeats setup without another download.
 - The desktop preview can download the server on Windows computers where
   PowerShell still defaults to an older version of TLS.
 - The desktop preview opens from a folder with `~`, `[` or `%` in its name.

@@ -561,10 +561,10 @@ function publishProgress(value?: InstallProgress) {
   }
 }
 function startInstall() {
-  return installer.install(publishProgress, (signal, line) => change(async () => {
+  return installer.install(publishProgress, (server, signal) => change(async () => {
     signal.throwIfAborted();
     await preparePairing();
-    await pairLocal(savePairing, signal, line);
+    await pairLocal(savePairing, server, signal);
   }));
 }
 ipcMain.handle('local-install', event => {
