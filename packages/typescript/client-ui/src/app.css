@@ -304,7 +304,7 @@ nav>.search {position:relative}
 .tabs {flex:none;height:40px;padding:0 6px;background:var(--nav);gap:0}
 .tabs>button {color:var(--faint);flex:none;padding:6px}
 .strip {overflow:hidden;gap:2px;align-self:stretch;padding-inline:1px}
-.tab {flex:none;position:relative;gap:0;height:30px;color:var(--muted);border-radius:7px;padding:0 4px 0 10px}
+.tab {flex:none;max-width:240px;position:relative;gap:0;height:30px;color:var(--muted);border-radius:7px;padding:0 4px 0 10px}
 .tab:hover {background:var(--hover)}
 .tab.selected {background:var(--bg);color:var(--ink);box-shadow:0 1px 2px #0001}
 .tab button,.tab button:hover:not(:disabled) {background:none}
