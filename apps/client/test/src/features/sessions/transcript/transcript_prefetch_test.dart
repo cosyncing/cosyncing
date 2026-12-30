@@ -254,7 +254,12 @@ void main() {
       // the fling carries on at speed.
       for (var page = 0; page < 10; page++) {
         controller.recordMovement(direction: _older, physical: page == 0);
-        if (_decide(controller, key: 'older:$page', velocity: 9000) !=
+        if (_decide(
+              controller,
+              key: 'older:$page',
+              distance: _viewport * 1.5,
+              velocity: 40000,
+            ) !=
             TranscriptPrefetchDecision.request) {
           break;
         }
@@ -269,12 +274,22 @@ void main() {
       // The first page under the finger, then two more for the fling.
       expect(asked, 3);
       expect(
-        _decide(controller, key: 'older:x', velocity: 9000),
+        _decide(
+          controller,
+          key: 'older:x',
+          distance: _viewport * 1.5,
+          velocity: 40000,
+        ),
         TranscriptPrefetchDecision.flingLimit,
       );
       controller.recordMovement(direction: _older, physical: true);
       expect(
-        _decide(controller, key: 'older:x', velocity: 9000),
+        _decide(
+          controller,
+          key: 'older:x',
+          distance: _viewport * 1.5,
+          velocity: 40000,
+        ),
         TranscriptPrefetchDecision.request,
         reason: 'touching the transcript again renews it',
       );
@@ -287,7 +302,12 @@ void main() {
       var asked = 0;
       for (var page = 0; page < 10; page++) {
         controller.recordMovement(direction: _older, physical: false);
-        if (_decide(controller, key: 'older:$page', velocity: 9000) !=
+        if (_decide(
+              controller,
+              key: 'older:$page',
+              distance: _viewport * 1.5,
+              velocity: 40000,
+            ) !=
             TranscriptPrefetchDecision.request) {
           break;
         }
@@ -302,13 +322,12 @@ void main() {
       expect(asked, 2);
     });
 
-    test('pages landing under a reader holding still chain a bounded '
-        'number', () {
-      // One wheel tick: the page it asked for lands inside the prefetch
-      // distance, and so do the next.
+    test('pages too short to read chain a bounded number', () {
+      // One wheel tick: the page it asked for folds into a line, and so do
+      // the next, so the reader still has nothing to scroll to.
       final controller = _moving(_older);
       var asked = 0;
-      for (var page = 0; page < 10; page++) {
+      for (var page = 0; page < 20; page++) {
         if (_decide(controller, key: 'older:$page') !=
             TranscriptPrefetchDecision.request) {
           break;
@@ -321,7 +340,49 @@ void main() {
           latency: _ms(8),
         );
       }
-      expect(asked, 3, reason: "the tick's own page, then two chained");
+      expect(
+        asked,
+        1 + controller.policy.shortPages,
+        reason: "the tick's own page, then the most that may follow it",
+      );
+      expect(
+        _decide(controller, key: 'older:x'),
+        TranscriptPrefetchDecision.flingLimit,
+      );
+    });
+
+    test('a page that lands after the reader stopped is followed by another '
+        'only while there is less than a viewport to read', () {
+      TranscriptPrefetchController landed({bool cancel = false}) =>
+          _moving(_older)
+            ..begin(key: 'older:a', direction: _older)
+            ..markSent(Duration.zero)
+            ..settle(cancelContinuation: cancel)
+            ..finish(_ms(600), applied: true);
+
+      expect(
+        _decide(landed(), key: 'older:b', distance: _viewport * 0.4),
+        TranscriptPrefetchDecision.request,
+      );
+      expect(
+        _decide(landed(), key: 'older:b', distance: _viewport * 1.1),
+        TranscriptPrefetchDecision.settled,
+      );
+      expect(
+        _decide(landed(cancel: true), key: 'older:b'),
+        TranscriptPrefetchDecision.settled,
+        reason: 'End and Jump to latest take the request back',
+      );
+      final once = landed();
+      expect(
+        _decide(once, key: 'older:b', distance: _viewport * 1.1),
+        TranscriptPrefetchDecision.settled,
+      );
+      expect(
+        _decide(once, key: 'older:b'),
+        TranscriptPrefetchDecision.settled,
+        reason: 'only the first look after the page lands may follow it',
+      );
     });
 
     test('hand movement is never limited', () {
@@ -357,7 +418,13 @@ void main() {
         ..fail(_ms(100), transient: true);
       _roundTrip(controller, key: 'older:x', start: _ms(200), latency: _ms(50));
       expect(
-        _decide(controller, key: 'older:y', velocity: 9000, now: _ms(300)),
+        _decide(
+          controller,
+          key: 'older:y',
+          distance: _viewport * 1.5,
+          velocity: 9000,
+          now: _ms(300),
+        ),
         TranscriptPrefetchDecision.flingLimit,
       );
       final retryAt = controller.nextRetryAt!;
@@ -370,7 +437,13 @@ void main() {
         ..finish(retryAt + _ms(50), applied: true)
         ..recordMovement(direction: _older, physical: false);
       expect(
-        _decide(controller, key: 'older:y', velocity: 9000, now: retryAt),
+        _decide(
+          controller,
+          key: 'older:y',
+          distance: _viewport * 1.5,
+          velocity: 9000,
+          now: retryAt,
+        ),
         TranscriptPrefetchDecision.flingLimit,
         reason: 'the retry spent none of the fling',
       );

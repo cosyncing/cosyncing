@@ -73,6 +73,14 @@ int gapsOfKind(TranscriptHistoryWindow window, TranscriptHistoryGapKind kind) =>
 int reconnectGaps(TranscriptHistoryWindow window) =>
     gapsOfKind(window, TranscriptHistoryGapKind.reconnectRequired);
 
+/// The range reloading from [reloadCursor] is open: how many rows it holds is
+/// not known.
+void expectOpenRange(TranscriptHistoryWindow window, String reloadCursor) {
+  final range = window.releasedRanges[reloadCursor];
+  expect(range, isNotNull);
+  expect(range!.pageableRows, isNull);
+}
+
 int unsavedGaps(TranscriptHistoryWindow window) =>
     gapsOfKind(window, TranscriptHistoryGapKind.unsavedReleased);
 
@@ -849,7 +857,7 @@ void defineRecoveryCases() {
       expect(window.canonicalMessages, hasLength(held));
       expect(window.releasedRanges, released);
       expect(window.gaps.single.forwardCursor, 'b100');
-      expect(window.reloadsOnlyForward('b250'), isTrue);
+      expectOpenRange(window, 'b250');
       // The page it should have been still fills it.
       final filled = window.insertNewerPage(
         native.pageAfter('b100', 'b250', 150),
@@ -878,7 +886,7 @@ void defineRecoveryCases() {
       expect(gap.kind, TranscriptHistoryGapKind.reloadable);
       expect(gap.forwardCursor, 'b100');
       expect(gap.reloadCursor, 'b205');
-      expect(caughtUp.reloadsOnlyForward('b205'), isTrue);
+      expectOpenRange(caughtUp, 'b205');
       expect(caughtUp.forwardReloadLimitFor('b100'), isNull);
       expect(caughtUp.latestHistoryTruncation, isNull);
       expect(caughtUp.historyCursor, 'r305');
@@ -1034,7 +1042,7 @@ void defineRecoveryCases() {
       expect(held(caughtUp, 'c0'), 1);
       expect(held(caughtUp, 'c1'), 1);
       expect(caughtUp.gaps.single.forwardCursor, 'b102');
-      expect(caughtUp.reloadsOnlyForward('b205'), isTrue);
+      expectOpenRange(caughtUp, 'b205');
       expect(caughtUp.forwardReloadLimitFor('b102'), isNull);
       expectHeldOnceInNativeOrder(caughtUp, native);
 
@@ -1072,7 +1080,7 @@ void defineRecoveryCases() {
         ...rows('d', 200),
       ]);
       window = window.applyHistory(durable.attach(203, 303), catchUp: true);
-      expect(window.reloadsOnlyForward('b203'), isTrue);
+      expectOpenRange(window, 'b203');
       // A partial older page leaves the rest open from where it began.
       final partial = window.prependPage(
         durable.pageBefore('b203', 50),
@@ -1080,7 +1088,7 @@ void defineRecoveryCases() {
       );
       expect(partial.accepted, isTrue);
       window = partial.window;
-      expect(window.reloadsOnlyForward('b153'), isTrue);
+      expectOpenRange(window, 'b153');
       expect(window.gaps.single.reloadCursor, 'b153');
       expect(retainsRequest(window, 'lead'), isTrue);
       // The next one runs past where the gap began and joins the run before
@@ -1097,6 +1105,69 @@ void defineRecoveryCases() {
       expect(ordered.indexOf('lead'), ordered.indexOf('a99') + 1);
       expect(ordered.indexOf('c0'), ordered.indexOf('lead') + 2);
       expectHeldOnceInNativeOrder(window, durable);
+    });
+
+    test('an older page that runs past the gap over several short pages, or '
+        'to the start of history, holds every row once', () {
+      for (final (loaded, from) in [
+        (const [80, 88, 90, 100], 150),
+        (const [30, 35], 80),
+      ]) {
+        final native = Native(rows('a', 300));
+        var window = TranscriptHistoryWindow.fromHistory(
+          native.attach(0, loaded.first),
+        );
+        for (var index = 1; index < loaded.length; index++) {
+          window = window.applyHistory(
+            native.delta(loaded[index - 1], loaded[index]),
+          );
+        }
+        window = window.applyHistory(
+          native.attach(from, from + 100),
+          catchUp: true,
+        );
+        expect(window.gaps.single.forwardCursor, 'b${loaded.last}');
+        expectOpenRange(window, 'b$from');
+        expect(window.reloadsOnlyForward('b$from'), isFalse);
+        final mutation = window.prependPage(
+          native.pageBefore('b$from', 100),
+          requestedCursor: 'b$from',
+        );
+        expect(mutation.accepted, isTrue);
+        window = mutation.window;
+        expect(gapsOf(window), isEmpty);
+        expect(window.releasedRanges, isEmpty);
+        expect(order(window), [for (var i = 0; i < from + 100; i++) 'a$i']);
+        expectExactRanges(window, native);
+        expectHeldOnceInNativeOrder(window, native);
+      }
+    });
+
+    test('fills only forward once the run before the gap is released with an '
+        'approval kept beside it', () {
+      final native = Native([
+        ...rows('a', 100),
+        ...rows('c', 3),
+        ...rows('d', 200),
+      ]);
+      var window = TranscriptHistoryWindow.fromHistory(native.attach(0, 100));
+      window = live(window, [
+        ...native.rows.sublist(100, 102),
+        ...approval('req1'),
+        native.rows[102],
+      ]);
+      window = window.applyHistory(native.delta(100, 103));
+      window = window.applyHistory(native.attach(203, 303), catchUp: true);
+      expectOpenRange(window, 'b203');
+      expect(window.reloadsOnlyForward('b203'), isFalse);
+      // Live growth releases both pages read before the gap.
+      window = live(window, rows('live-', 397), reading: keyOf('d150'));
+      expect(retainsKey(window, 'c2'), isFalse);
+      expect(retainsRequest(window, 'req1'), isTrue);
+      final gap = window.gaps.single;
+      expect(gap.forwardCursor, 'b103');
+      expect(gap.reloadCursor, 'b203');
+      expect(window.reloadsOnlyForward('b203'), isTrue);
     });
 
     test('is not used for a tail whose leading live rows were released, or '
@@ -1382,7 +1453,7 @@ void defineRecoveryCases() {
         native.attach(150, 250),
         catchUp: true,
       );
-      expect(caughtUp.reloadsOnlyForward('b150'), isTrue);
+      expectOpenRange(caughtUp, 'b150');
       final overshoot = caughtUp.prependPage(
         native.pageBefore('b150', 110),
         requestedCursor: 'b150',

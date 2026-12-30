@@ -33,6 +33,17 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   now moves from **Queued** to the place where Claude read it, and is still
   there after a reload. Repeating the same message no longer mixes up which
   one is still waiting. This needs the updated server.
+- Scrolling up shows one loading indicator, in the place where messages are
+  loading. Before the server has sent its history, scrolling waits for it
+  instead of asking for a page that never arrives.
+- A gap in a conversation fills next to you in the direction you scroll.
+  Scrolling away from a gap no longer loads it.
+- Pages of collapsed steps keep loading until there is a screen of messages
+  to read, so scrolling up no longer stops after each page.
+- Earlier messages stay on screen when a new message arrives at the end of a
+  conversation with collapsed steps.
+- When the server sends the same history again, the conversation stays where
+  you are reading and your scroll gesture continues.
 
 ## 0.16.6 — 2026-12-29
 

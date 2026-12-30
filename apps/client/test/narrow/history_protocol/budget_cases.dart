@@ -825,6 +825,14 @@ void defineBudgetCases() {
         greaterThan(2 * kMaxActiveTranscriptDecodedBytes),
         reason: 'more than one budget stayed on screen',
       );
+      // At the end nothing is protected, and with steps folded the same pages
+      // can still all be on screen there.
+      window = window.applyLiveMessage(row('at-end'), inView: visible);
+      expect(
+        visible.difference(keys(window)),
+        isEmpty,
+        reason: 'following the newest row keeps what is on screen',
+      );
       // The allowance ends once those pages leave the viewport.
       window = window.applyLiveMessage(row('next'), protectedKey: reader);
       expect(keys(window).containsAll(visible), isFalse);

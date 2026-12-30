@@ -32,16 +32,27 @@ bool _bootstrapShowsInlineStatus(SessionDetailBootstrapState bootstrap) {
   };
 }
 
+/// Whether the attach has yet to bring its first history. The broker answers
+/// no history page until then: a request would only wait out its timeout.
+bool _bootstrapAwaitsHistory(SessionDetailBootstrapState bootstrap) {
+  return _bootstrapShowsInlineStatus(bootstrap) && !bootstrap.hasFailed;
+}
+
 class _SessionDetailBootstrapSurface extends StatelessWidget {
   const _SessionDetailBootstrapSurface({
     required this.bootstrap,
     required this.retrying,
     required this.onRetry,
+    this.showProgress = true,
   });
 
   final SessionDetailBootstrapState bootstrap;
   final bool retrying;
   final Future<void> Function() onRetry;
+
+  /// Whether to draw the progress indicator, false where another one already
+  /// stands for the same wait.
+  final bool showProgress;
 
   @override
   Widget build(BuildContext context) {
@@ -74,10 +85,12 @@ class _SessionDetailBootstrapSurface extends StatelessWidget {
               else
                 SizedBox.square(
                   dimension: 32,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: tokens.accent,
-                  ),
+                  child: showProgress
+                      ? CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: tokens.accent,
+                        )
+                      : null,
                 ),
               const SizedBox(height: 16),
               SelectionArea(

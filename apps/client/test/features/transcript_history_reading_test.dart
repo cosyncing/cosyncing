@@ -1095,6 +1095,39 @@ void main() {
       expect(app.topOf(899), isNotNull, reason: 'the newest row is shown');
     });
 
+    featureTest('the same rows sent again while the reader is among them stay '
+        'on screen, and the finger keeps moving them', (f) async {
+      final (app, broker) = await openPaging(f, total: 300);
+      await app.placeBelowStart(2);
+      final gate = find.byKey(
+        const Key('session-transcript-tail-reveal-gate'),
+      );
+      final gesture = await f.tester.startGesture(
+        f.tester.getCenter(transcriptList),
+      );
+      await gesture.moveBy(const Offset(0, 40));
+      await gesture.moveBy(const Offset(0, 40));
+      await f.tester.pump();
+      final before = app.reading;
+
+      broker.resync();
+      for (var frame = 0; frame < 8; frame++) {
+        await app.frames(1);
+        expect(
+          f.tester.widget<Offstage>(gate).offstage,
+          isFalse,
+          reason: 'the transcript is not hidden on frame $frame',
+        );
+      }
+      app.expectHeld(before, when: 'as the history was sent again');
+
+      final pixels = app.position.pixels;
+      await gesture.moveBy(const Offset(0, 40));
+      await f.tester.pump();
+      expect(app.position.pixels, closeTo(pixels - 40, 1));
+      await gesture.up();
+    });
+
     featureTest('a selection survives an older page landing and rows '
         'streaming in', (f) async {
       final (app, broker) = await openPaging(f, total: 200);

@@ -25,11 +25,13 @@
 /// - One page is in flight at a time, and the same boundary is never asked for
 ///   twice while it is.
 /// - Once the reader's movement settles, the next page waits for movement
-///   unless the page just received left the reader right at the same edge
-///   (for example, more calls folded into one line). During a fling or while
-///   the reader holds still, at most
+///   unless the page just received left less than
+///   [TranscriptPrefetchPolicy.minimumViewports] to read beyond them: a page
+///   whose calls fold into one line has not answered the movement that asked
+///   for it. During a fling or while the reader holds still, at most
 ///   [TranscriptPrefetchPolicy.flingPages] new pages are asked for before the
-///   reader moves the transcript again, whatever the speed.
+///   reader moves the transcript again, whatever the speed, and at most
+///   [TranscriptPrefetchPolicy.shortPages] while they add up to less than that.
 /// - After a page in one direction, a page in the other waits until the
 ///   reader has moved [TranscriptPrefetchPolicy.reversalViewports] back, so
 ///   turning around at a boundary cannot ping-pong between loading one side
@@ -73,6 +75,7 @@ final class TranscriptPrefetchPolicy {
     this.settleDelay = const Duration(milliseconds: 250),
     this.reversalViewports = 0.5,
     this.flingPages = 2,
+    this.shortPages = 8,
     this.retryBase = const Duration(milliseconds: 500),
     this.retryCap = const Duration(seconds: 8),
     this.retryLimit = 4,
@@ -111,6 +114,11 @@ final class TranscriptPrefetchPolicy {
   /// a fling leaves the finger, or after a page lands under a reader holding
   /// still.
   final int flingPages;
+
+  /// The same limit while the pages that landed still leave the reader less
+  /// than [minimumViewports] from the boundary. Pages of folded calls draw a
+  /// line each, so [flingPages] of them can leave nothing to scroll to.
+  final int shortPages;
 
   /// The first retry backoff; each further failure doubles it.
   final Duration retryBase;
@@ -341,21 +349,21 @@ final class TranscriptPrefetchController {
     // failed, and is still within the shortest distance of it.
     final demanded = distance <= policy.minimumViewports * viewport;
     // Give a page that took longer than the settle delay the same bounded
-    // continuation as a fast page if it left no room to scroll. Only the
-    // first evaluation after it lands can continue, at a new boundary.
-    final stillAtEdge =
+    // continuation as a fast page if it left too little to scroll to. Only
+    // the first evaluation after it lands can continue, at a new boundary.
+    final stillShort =
         landed != null &&
         landed != key &&
         _lastRequestDirection == direction &&
-        atEnd &&
-        distance <= 0.5;
-    if (!_active && !(retrying && demanded) && !stillAtEdge) {
+        demanded;
+    if (!_active && !(retrying && demanded) && !stillShort) {
       return TranscriptPrefetchDecision.settled;
     }
     if (!atEnd && _reversing(direction, viewport)) {
       return TranscriptPrefetchDecision.reversing;
     }
-    if (!retrying && !_earned && _flingRequests >= policy.flingPages) {
+    final unearned = demanded ? policy.shortPages : policy.flingPages;
+    if (!retrying && !_earned && _flingRequests >= unearned) {
       return TranscriptPrefetchDecision.flingLimit;
     }
     if (distance > prefetchDistance(velocity: velocity, viewport: viewport)) {

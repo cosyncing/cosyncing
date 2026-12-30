@@ -538,6 +538,7 @@ extension _SessionDetailMessaging on SessionDetailController {
       expired = true;
       _wakePromptNavigation();
     });
+    _historySlotWaiters += 1;
     try {
       while (!_disposed &&
           !expired &&
@@ -551,6 +552,7 @@ extension _SessionDetailMessaging on SessionDetailController {
       }
       return false;
     } finally {
+      _historySlotWaiters -= 1;
       timer.cancel();
     }
   }

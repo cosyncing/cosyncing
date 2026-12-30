@@ -1011,7 +1011,8 @@ void defineNavigationCases() {
       expect(gap.forwardCursor, 'b100');
       expect(gap.reloadCursor, 'b250');
       expect(session.controller.canLoadNewerHistory, isTrue);
-      expect(session.window.reloadsOnlyForward('b250'), isTrue);
+      final range = session.window.releasedRanges['b250']!;
+      expect(range.pageableRows, isNull, reason: 'its row count is unknown');
     });
 
     test('replaces the window when the reconnect frame does not offer newer '
