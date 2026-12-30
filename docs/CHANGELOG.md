@@ -72,12 +72,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   now moves from **Queued** to the place where Claude read it, and is still
   there after a reload. Repeating the same message no longer mixes up which
   one is still waiting. This needs the updated server.
-- With **All servers**, a server in another time zone no longer hides the hourly
-  chart of the others. Its total is listed below the chart.
-- **All servers** follows the sidebar's background and IDE settings while
-  still showing sessions that need input.
 - If you saved the same server under both its local address and its Tailscale
-  Serve address, the app now joins them into one entry automatically.
+  Serve address, the app now joins them into one entry automatically. This needs
+  the updated server.
 - Usage and quota now follow Tokdash when its port changes. Windows and WSL
   can each show their own figures without a manual port setting. This needs the
   updated server.
