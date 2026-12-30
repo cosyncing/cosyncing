@@ -149,7 +149,7 @@ extension _SessionDetailMessaging on SessionDetailController {
     // and come back as CLIENT_MESSAGE_ID_CONFLICT instead of the cached
     // acknowledgement, turning an already-executed prompt into a terminal
     // failure. That is exactly the crash path the pending clear must survive.
-    final handoff = _beginDraftHandoff();
+    final handoff = _beginDraftHandoff(sentText: trimmedPrompt);
     final draftRevision = handoff.revision;
     final draftUpdateId = handoff.updateId;
 

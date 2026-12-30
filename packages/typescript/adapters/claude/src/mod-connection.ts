@@ -46,7 +46,7 @@ import type {
   Unsubscribe,
 } from '@cosyncing/adapter-api';
 import { STEERING_MESSAGE_EVENT } from '@cosyncing/adapter-api';
-import { ClaudeObserveConnection } from './implementation.ts';
+import { CLAUDE_HELD_NOTE_KEY_PREFIX, ClaudeObserveConnection } from './implementation.ts';
 import {
   claudeModCommandRefusal,
   type ClaudeModCardNote,
@@ -58,9 +58,21 @@ import {
 /** A steering or prompt write, without the queue's own stamp. */
 type OutgoingText = { op: 'prompt' | 'steer'; text: string };
 
-function rememberSteer<T>(entries: Map<string, T>, key: string, value: T): void {
+/** How many sends keep their link to the app's own id. Older ones are drawn without it. */
+const REMEMBERED_SENDS = 64;
+
+function remember<T>(entries: Map<string, T>, key: string, value: T): void {
   entries.set(key, value);
-  if (entries.size > 64) entries.delete(entries.keys().next().value!);
+  if (entries.size > REMEMBERED_SENDS) entries.delete(entries.keys().next().value!);
+}
+
+/** The native row id of a message the mod appended, or undefined for every other message. */
+function appendedRowId(message: AgentMessage): string | undefined {
+  if (message.type === 'event') {
+    return message.name === STEERING_MESSAGE_EVENT ? (message.payload as { key?: string } | undefined)?.key : undefined;
+  }
+  return message.type === 'user-message' && message.key?.startsWith(CLAUDE_HELD_NOTE_KEY_PREFIX)
+    ? message.key.slice(CLAUDE_HELD_NOTE_KEY_PREFIX.length) : undefined;
 }
 
 /** A permission or question the broker relayed from the engine, as it arrives for drawing. */
@@ -290,35 +302,65 @@ export class ClaudeModConnection implements SessionConnection {
     // the broker's own, which did say, and it replaces that one in every seat.
     const outgoing = this.withMeter(this.withCardNote(message), true);
     if (outgoing.type === 'question-resolved') this.rememberTranscriptResolution(outgoing);
-    this.fan(this.withSteerReceipt(outgoing, true));
+    this.fan(this.withClientKey(outgoing, true));
   }
 
-  private readonly steerRequests = new Map<string, string>();
+  /** Sends not yet matched to the row they became, by command id, oldest first. */
+  private readonly sends = new Map<string, { clientKey: string; text: string; sentAt: number }>();
+  /** The app's id of each prompt row this seat sent, by the row's key. */
+  private readonly promptRows = new Map<string, string>();
   private readonly steerReceipts = new Map<string, string>();
   private readonly earlySteers = new Map<string, AgentMessage>();
 
   // Both streams are asynchronous. If the transcript won, restate its exact
-  // keyed event with the receipt. An acknowledgement alone creates no row.
+  // keyed row with the receipt. An acknowledgement alone creates no row.
   noteSteerAppend(requestId: string, uuid: string): void {
-    const clientKey = this.steerRequests.get(requestId);
-    if (!clientKey) return;
-    this.steerRequests.delete(requestId);
-    rememberSteer(this.steerReceipts, uuid, clientKey);
+    const send = this.sends.get(requestId);
+    if (!send) return;
+    this.sends.delete(requestId);
+    remember(this.steerReceipts, uuid, send.clientKey);
     const early = this.earlySteers.get(uuid);
     if (early) {
       this.earlySteers.delete(uuid);
-      this.fan(this.withSteerReceipt(early));
+      this.fan(this.withClientKey(early));
     }
   }
 
-  private withSteerReceipt(message: AgentMessage, live = false): AgentMessage {
-    if (message.type !== 'event' || message.name !== STEERING_MESSAGE_EVENT) return message;
-    const payload = message.payload as { key?: string } | undefined;
-    if (!payload?.key) return message;
-    const clientKey = this.steerReceipts.get(payload.key);
-    if (clientKey) return { ...message, payload: { ...payload, clientKey } };
-    if (live && this.steerRequests.size) rememberSteer(this.earlySteers, payload.key, message);
-    return message;
+  /**
+   * A row this seat's app sent, with the app's own id for that send. Without it the app can only
+   * pair its waiting copy with the row by comparing words, which goes wrong for a repeated message
+   * and leaves the copy behind when the words changed on the way.
+   *
+   * A message appended into a turn is matched by the receipt that names its row. Any other send is
+   * a prompt row: the oldest unmatched send with the same words, and only a row written at or after
+   * it. That includes a send meant for the running turn which the terminal submitted as a prompt
+   * instead. Only the live tail matches (`live`); a history read repeats what it matched.
+   */
+  private withClientKey(message: AgentMessage, live = false): AgentMessage {
+    const rowId = appendedRowId(message);
+    if (rowId) {
+      const clientKey = this.steerReceipts.get(rowId);
+      if (!clientKey) {
+        if (live && this.sends.size) remember(this.earlySteers, rowId, message);
+        return message;
+      }
+      return message.type === 'event'
+        ? { ...message, payload: { ...(message.payload as object), clientKey } }
+        : { ...message, clientKey } as AgentMessage;
+    }
+    if (message.type !== 'user-message' || !message.key || message.clientKey) return message;
+    let clientKey = this.promptRows.get(message.key);
+    if (!clientKey && live && message.sentAt !== undefined) {
+      const words = message.text.trim();
+      for (const [requestId, send] of this.sends) {
+        if (send.text !== words || message.sentAt < send.sentAt) continue;
+        this.sends.delete(requestId);
+        clientKey = send.clientKey;
+        remember(this.promptRows, message.key, clientKey);
+        break;
+      }
+    }
+    return clientKey ? { ...message, clientKey } : message;
   }
 
   /** The model the session runs now, as its transcript last said: the one a meter reading is for. */
@@ -399,7 +441,7 @@ export class ClaudeModConnection implements SessionConnection {
   }
 
   async getHistory(): Promise<AgentMessage[]> {
-    const history = this.withCardNotes(await this.content.getHistory()).map((message) => this.withSteerReceipt(this.withMeter(message, true)));
+    const history = this.withCardNotes(await this.content.getHistory()).map((message) => this.withClientKey(this.withMeter(message, true)));
     // A turn stopped from the app writes no interruption row, so the file alone replays it as still
     // running: a reload, a resync or a fresh attach drew a spinner for a turn that had ended. The
     // mod is what knows: when it says no turn is running, and it said the turn ended after the newest
@@ -430,7 +472,7 @@ export class ClaudeModConnection implements SessionConnection {
       read: async (locations, query) => {
         const result = await snapshot.reader.read(locations, query);
         return result && !('refusal' in result)
-          ? { ...result, messages: this.withCardNotes(result.messages).map((message) => this.withSteerReceipt(this.withMeter(message, false))) }
+          ? { ...result, messages: this.withCardNotes(result.messages).map((message) => this.withClientKey(this.withMeter(message, false))) }
           : result;
       },
     } };
@@ -504,11 +546,12 @@ export class ClaudeModConnection implements SessionConnection {
       ? { op: 'steer', text }
       : { op: 'prompt', text };
     const requestId = this.nextRequestId();
-    if (outgoing.op === 'steer' && input.clientMessageId) {
-      rememberSteer(this.steerRequests, requestId, input.clientMessageId);
+    const queuedAt = Date.now();
+    if (input.clientMessageId) {
+      remember(this.sends, requestId, { clientKey: input.clientMessageId, text: text.trim(), sentAt: queuedAt });
     }
-    const result = this.deliver({ requestId, ...outgoing, queuedAt: Date.now() });
-    if (!result.ok) this.steerRequests.delete(requestId);
+    const result = this.deliver({ requestId, ...outgoing, queuedAt });
+    if (!result.ok) this.sends.delete(requestId);
   }
 
   /**

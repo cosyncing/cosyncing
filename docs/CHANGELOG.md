@@ -24,6 +24,15 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- The message box no longer goes back to an older draft, or to a prompt
+  that was already sent, after returning to a session, closing its tab,
+  updating the app or switching between browser tabs. A draft from another
+  device no longer replaces words typed after it, and **Keep what I typed**
+  keeps the text as it is when you choose it.
+- In a synced Claude Code session, a message sent while Claude is working
+  now moves from **Queued** to the place where Claude read it, and is still
+  there after a reload. Repeating the same message no longer mixes up which
+  one is still waiting. This needs the updated server.
 - Scrolling up shows one loading indicator, in the place where messages are
   loading. Before the server has sent its history, scrolling waits for it
   instead of asking for a page that never arrives.
