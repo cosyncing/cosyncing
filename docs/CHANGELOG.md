@@ -72,9 +72,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   default. Choose a narrower width in **Settings › Display**.
 - The Electron and browser previews keep background agents, commands,
   workflows, goals, plans and task lists on one line above the message box.
-  The strip counts what is running, paused or failed. Open it to follow a
-  command's output, stop or pause work, and clear what has finished. These no
-  longer appear as ordinary messages.
+  Click a kind to follow a command's output, stop or pause work, or clear what
+  has finished. These no longer appear as ordinary messages.
 - The Electron preview can stay open when you close its window on Windows and
   macOS, so an agent that needs you can still notify you. Turn this off in
   **Settings › Notifications**.

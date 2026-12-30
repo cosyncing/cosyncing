@@ -257,7 +257,7 @@ export function LiveBand({ account, state, conversation, visit }: {
     {!!asking.length && <div className="live-ask">{asking.map(card)}</div>}
     <div className="live-line"><TurnNotices {...state.live}/>
       {parts.map(part => <button key={part.id} data-part={part.id} aria-haspopup="dialog" aria-expanded={open === part.id}
-        title={part.items.length > 1 ? undefined : cleanText(part.items[0]!.title)}
+        title={part.items.length > 1 ? undefined : cleanText(part.items[0]!.title ?? '')}
         onClick={() => show(open === part.id ? undefined : part.id)}><PartLabel part={part}/></button>)}</div>
     {shown && <div className="live-panel" ref={panel} key={shown.id}>{shown.items.map(card)}
       {shown.id === 'ended' && <div className="live-ended"><button onClick={() => { dismiss(shown.items); show(undefined); }}>{t('Clear finished')}</button></div>}</div>}
