@@ -1173,7 +1173,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       i === 40 ? 'init(); // startup' : 'const entry' + (i + 1) + ' = ' + i + ';').join('\n'));
     const running = await PiBridgeSession.open(api, broker.paths.root, 'web', { title: 'Check accessible navigation' });
     await running.emit({ t: 'status', running: true });
-    await PiBridgeSession.open(api, broker.paths.root, 'design', { title: 'Refresh the color palette' });
+    await PiBridgeSession.open(api, broker.paths.root, 'design', { title: 'Refresh the color palette on every page' });
     await api.waitForSession(s => s.id === running.id && s.status === 'working');
     await desktop(broker, broker.url, async (app, page) => {
       const rail = page.getByRole('navigation');
@@ -1278,6 +1278,10 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await rail.locator('.folder-line').filter({ hasText: 'web' }).hover();
       await rail.locator('.folder-line').filter({ hasText: 'web' }).getByTitle('Unpin').click();
       await rail.getByText('Pinned', { exact: true }).waitFor({ state: 'hidden' });
+      // A name that does not fit moves to its end while it is pointed at.
+      const long = rail.locator('.session-line').filter({ hasText: 'Refresh the color palette' });
+      await long.hover();
+      await long.locator('[data-moving=end]').waitFor();
       await rail.locator('.folder-line').filter({ hasText: 'atlas' }).hover();
       await title('New session in atlas').click();
       await dialog.locator('select[name=tool]').waitFor();

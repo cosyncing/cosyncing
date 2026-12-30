@@ -13,6 +13,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- In the desktop and browser previews, a session name that is too long moves to its
+  end while you point at it, in the session list, in tabs and above the conversation.
 - In the desktop and browser previews, the state of a session is a dot on its
   agent's logo: blue while it works, orange when it is ready to review, red with
   a question mark when it needs you. Choose the colors, or none, in Settings.

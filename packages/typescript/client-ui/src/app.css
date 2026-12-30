@@ -84,6 +84,9 @@ header,.bar,.workspace,.body,.strip,.tab,.search,.server {display:flex;align-ite
 .bar {flex-wrap:wrap}
 .spacer,.strip,.chat,main,.roster,.transcript-wrap,.panel-content {flex:1;min-width:0;min-height:0}
 .truncate,.folder strong,.choices span,.choices small {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+/* While a title moves, it fades where it goes on. */
+[data-moving] {--from:14px;--to:14px;text-overflow:clip;mask:linear-gradient(90deg,#0000,#000 var(--from),#000 calc(100% - var(--to)),#0000)}
+[data-moving=end] {--to:0px}
 .workspace,.body {align-items:stretch;gap:0;isolation:isolate}
 .workspace {height:100dvh;overflow:hidden}
 main,.chat,nav,.panel,.files,.page {display:flex;flex-direction:column;min-width:0;min-height:0}

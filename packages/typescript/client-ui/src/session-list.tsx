@@ -11,6 +11,7 @@ import { t, tr } from './i18n';
 import { span, type Criteria } from './filters';
 import { moveTo, pinKey, projectPin, sessionPin, without } from './pins';
 
+import { fullTitle } from './moving';
 declare const WORKSPACE_MARKS: string[];
 const marks = new Set(WORKSPACE_MARKS);
 export function AgentMark({ tool }: { tool: string }) {
@@ -316,7 +317,7 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
       draggable onDragStart={e => { carried.current = sessionPin(key); grip.current = { x: e.clientX, y: e.clientY }; lift(e, key); }}
       onDragEnd={e => { carried.current = undefined; land(undefined); settle(e); if (slipped(e)) open(key, e.ctrlKey || e.metaKey); }}
       style={depth ? { paddingLeft: 38 + Math.min(depth - 1, 4) * 12 } : undefined}>
-      <button className="session" title={session.title} aria-current={selected === key || undefined}
+      <button className="session" title={fullTitle(session.title)} aria-current={selected === key || undefined}
         onClick={e => open(key, e.ctrlKey || e.metaKey)}>{depth ? <StatusMark status={status} unread={unread.has(key)}/> : <SessionMark tool={session.tool} status={status} unread={unread.has(key)}/>}<span className="truncate">{session.title || session.id}</span></button>
       {!!count && <button className="kids" title={label} aria-label={label} aria-expanded={shown} onClick={() => {
         const next = new Set(expanded);

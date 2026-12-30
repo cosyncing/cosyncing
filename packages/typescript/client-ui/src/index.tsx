@@ -28,6 +28,7 @@ import { AllServers, ServerSwitcher, countSessions, serverShortcut } from './nav
 import { useReports, type Reading } from './reports';
 import { Overview } from './overview';
 import { fail, toast, Toasts } from './toasts';
+import { fullTitle, moveTitles } from './moving';
 import { findFile, type FileMatch, type FileReference } from './links';
 import { Keys } from './keys';
 import { Preferences, type Category } from './settings';
@@ -555,6 +556,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
       clearInterval(timer);
     };
   }, []);
+  useEffect(moveTitles, []);
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = display.theme;
@@ -1527,7 +1529,7 @@ function Pane({ pane, box, disabled, focused, right, sidebar, content, toggle, h
         onContextMenu={e => { e.preventDefault(); context({ key, pane: pane.id, x: e.clientX, y: e.clientY }); }}
         onDragStart={e => lift(e, pane, key)} onDragEnd={e => { highlight(undefined); settle(e); }} className={'tab' + (key === pane.active ? ' selected' : '') + (selected.includes(key) ? ' marked' : '')}
         onAuxClick={e => { if (e.button === 1) close([key]); }}>
-        <button aria-pressed={selected.includes(key)} title={label(key)} onClick={e => {
+        <button aria-pressed={selected.includes(key)} title={fullTitle(label(key))} onClick={e => {
           if (e.ctrlKey || e.metaKey) select(selected.includes(key) ? selected.filter(t => t !== key) : [...selected, key]);
           else if (e.shiftKey && pane.active) {
             const from = tabs.indexOf(pane.active), to = tabs.indexOf(key);
