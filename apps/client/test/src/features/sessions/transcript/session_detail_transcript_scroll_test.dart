@@ -526,6 +526,9 @@ void main() {
           reason: 'Retry must target the internal gap after native start',
         );
 
+        // The reader holds still before the page ends (this one changes
+        // nothing), so it calls for no other.
+        await tester.pump(const Duration(milliseconds: 400));
         controller.completeHistoryRequest();
         await tester.pump();
         position.jumpTo(position.minScrollExtent);

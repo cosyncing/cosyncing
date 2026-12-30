@@ -2277,10 +2277,10 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   ///
   /// The rows always arrive next to the reader. Moving down, the gap fills
   /// from its older edge with a newer page where the broker pages forward
-  /// (contract revision 28). Moving up, it fills from its newer edge, whether
-  /// or not the range's row count is known: a page that runs past where such a
-  /// range began joins the rows before it. Without forward paging, both
-  /// directions page back from the newer edge.
+  /// (contract revision 28). Moving up, it fills from its newer edge, unless
+  /// nothing loaded shows where the range began (see
+  /// [TranscriptHistoryNavigation.reloadsOnlyForward]). Without forward
+  /// paging, both directions page back from the newer edge.
   void _requestGapFill(
     TranscriptHistoryGapSegment gap, {
     required bool upward,
@@ -2288,7 +2288,12 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   }) {
     final reload = gap.reloadCursor!;
     final forward = gap.forwardCursor;
-    if (!upward && forward != null && widget.controller.canLoadNewerHistory) {
+    final fromOlderEdge =
+        !upward ||
+        widget.state.activeTranscriptWindow.reloadsOnlyForward(reload);
+    if (fromOlderEdge &&
+        forward != null &&
+        widget.controller.canLoadNewerHistory) {
       _requestNewerHistoryCursor(
         forward,
         until: reload,

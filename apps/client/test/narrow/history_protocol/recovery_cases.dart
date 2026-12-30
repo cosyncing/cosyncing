@@ -1107,6 +1107,69 @@ void defineRecoveryCases() {
       expectHeldOnceInNativeOrder(window, durable);
     });
 
+    test('an older page that runs past the gap over several short pages, or '
+        'to the start of history, holds every row once', () {
+      for (final (loaded, from) in [
+        (const [80, 88, 90, 100], 150),
+        (const [30, 35], 80),
+      ]) {
+        final native = Native(rows('a', 300));
+        var window = TranscriptHistoryWindow.fromHistory(
+          native.attach(0, loaded.first),
+        );
+        for (var index = 1; index < loaded.length; index++) {
+          window = window.applyHistory(
+            native.delta(loaded[index - 1], loaded[index]),
+          );
+        }
+        window = window.applyHistory(
+          native.attach(from, from + 100),
+          catchUp: true,
+        );
+        expect(window.gaps.single.forwardCursor, 'b${loaded.last}');
+        expectOpenRange(window, 'b$from');
+        expect(window.reloadsOnlyForward('b$from'), isFalse);
+        final mutation = window.prependPage(
+          native.pageBefore('b$from', 100),
+          requestedCursor: 'b$from',
+        );
+        expect(mutation.accepted, isTrue);
+        window = mutation.window;
+        expect(gapsOf(window), isEmpty);
+        expect(window.releasedRanges, isEmpty);
+        expect(order(window), [for (var i = 0; i < from + 100; i++) 'a$i']);
+        expectExactRanges(window, native);
+        expectHeldOnceInNativeOrder(window, native);
+      }
+    });
+
+    test('fills only forward once the run before the gap is released with an '
+        'approval kept beside it', () {
+      final native = Native([
+        ...rows('a', 100),
+        ...rows('c', 3),
+        ...rows('d', 200),
+      ]);
+      var window = TranscriptHistoryWindow.fromHistory(native.attach(0, 100));
+      window = live(window, [
+        ...native.rows.sublist(100, 102),
+        ...approval('req1'),
+        native.rows[102],
+      ]);
+      window = window.applyHistory(native.delta(100, 103));
+      window = window.applyHistory(native.attach(203, 303), catchUp: true);
+      expectOpenRange(window, 'b203');
+      expect(window.reloadsOnlyForward('b203'), isFalse);
+      // Live growth releases both pages read before the gap.
+      window = live(window, rows('live-', 397), reading: keyOf('d150'));
+      expect(retainsKey(window, 'c2'), isFalse);
+      expect(retainsRequest(window, 'req1'), isTrue);
+      final gap = window.gaps.single;
+      expect(gap.forwardCursor, 'b103');
+      expect(gap.reloadCursor, 'b203');
+      expect(window.reloadsOnlyForward('b203'), isTrue);
+    });
+
     test('is not used for a tail whose leading live rows were released, or '
         'for a replacement that starts at the start of history', () {
       final native = Native([...rows('a', 20), ...rows('l', 420)]);

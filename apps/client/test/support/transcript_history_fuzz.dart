@@ -637,7 +637,9 @@ final class _Run {
       final g = gaps[rng.nextInt(gaps.length)];
       final reload = g.reloadCursor!;
       final forward = g.forwardCursor;
-      final goForward = forward != null && (preferForward || rng.nextBool());
+      final onlyForward = w.reloadsOnlyForward(reload);
+      final goForward =
+          forward != null && (onlyForward || preferForward || rng.nextBool());
       if (goForward) {
         var limit = w.forwardReloadLimitFor(forward) ?? 100;
         for (var attempt = 0; attempt < 8; attempt++) {
