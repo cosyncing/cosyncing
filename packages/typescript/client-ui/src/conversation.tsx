@@ -13,6 +13,7 @@ import { measureInput, RichText, type Attachment } from './panels';
 import { Dictation, readText, stopReading } from './voice';
 import { useHistoryWindow, type PaperRow } from './history-window';
 import { Busy, Dialog, load, save } from './common';
+import { Chosen } from './fields';
 import { restoreFiles, retainFiles, attachFiles, stageFiles, type PendingFile } from './uploads';
 
 type Request = Extract<AgentMessage, { type: 'permission-request' | 'question-request' }>;
@@ -593,7 +594,8 @@ function Pick({ label, name, value, chosen, options, change, disabled }: {
   if (!options.length && !chosen) return null;
   const listed = options.some(([id]) => id === value);
   return <select aria-label={label} title={label} disabled={disabled} value={listed ? value : ''} onChange={e => change(e.target.value)}>
-    {!listed && <option value="" disabled>{chosen || name}</option>}
+    <Chosen text={options.find(([id]) => id === value)?.[1] ?? (chosen || name)}/>
+    {!listed && <option value="" disabled hidden={!chosen}>{chosen || name}</option>}
     {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>;
 }
 

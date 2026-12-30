@@ -22,6 +22,8 @@ export function Choice<T extends string | number>({ title, hint, value, options,
       onChange={e => { const next = options.find(([id]) => String(id) === e.target.value); if (next) change(next[0]); }}>
       {options.map(([id, label]) => <option key={id} value={String(id)}>{label}</option>)}</select></label>;
 }
+// The closed field of a list whose titles can be too long for their place.
+export const Chosen = ({ text }: { text: string }) => <button type="button">{text}</button>;
 export function Go({ icon, title, hint, open }: { icon: ReactNode; title: string; hint?: string; open(): void }) {
   return <button className="setting go" aria-label={title} onClick={open}>{icon}<Copy title={title} hint={hint}/><ChevronRight/></button>;
 }

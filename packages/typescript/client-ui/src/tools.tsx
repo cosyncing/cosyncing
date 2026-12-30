@@ -250,7 +250,7 @@ export function Launch({ client, session, schedule, directory, created, close }:
           <label>{t('Agent')}<select required name="tool" value={selected?.id ?? ''} onChange={e => {
             choose(undefined); select(data.agents.find(a => a.id === e.target.value));
           }}>
-            <option value="">{t('Select an agent')}</option>{data.agents.map(a =>
+            <option value="">{t('Select an agent')}</option>{[...data.agents].sort((a, b) => +!!b.canCreateSession - +!!a.canCreateSession).map(a =>
               <option key={a.id} value={a.id} disabled={!a.canCreateSession}>{a.displayName || a.id}{a.canCreateSession ? '' : ' · ' + t('Unavailable')}</option>)}
           </select></label>}</Resource>
         {selected?.canSelectModelAtCreation && <Resource name={'models:' + selected.id} key={'models' + selected.id} query={() => client.request('models', selected.id)}>
