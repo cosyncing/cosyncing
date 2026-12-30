@@ -3,7 +3,7 @@ import { StatusPanel } from './status-panel';
 import { Component, useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore, type DragEvent, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowLeft, Bell, CalendarClock, ChevronDown, Command, Columns2, Rows2, Files as FilesIcon, Folder, GitCompare, LayoutPanelLeft, Pin as PinIcon, PinOff, MessageSquare, Monitor, MoreHorizontal,
-  PanelBottom, PanelLeft, PanelRight, PanelsTopLeft, RefreshCw, Search, Settings, SlidersHorizontal, SquarePen, Terminal, X } from 'lucide-react';
+  PanelBottom, PanelLeft, PanelRight, PanelsTopLeft, RefreshCw, Search, Settings, SquarePen, Terminal, X } from 'lucide-react';
 import type { AttentionEventView, SessionInfo } from '@cosyncing/protocol';
 import type { Pin, Attach, Roster } from '@cosyncing/broker-client';
 import { type Account, type ContentResult, type Host, type WindowEvent, type Tab, type Drop, type Bounds, type Row, Archive, previewRows, Conversation, sessionKey, project, errorText, newId, withHistory, rosterLineage, rosterChanges, applyRosterChanges } from '@cosyncing/client-core';
@@ -29,7 +29,7 @@ import { Overview } from './overview';
 import { fail, toast, Toasts } from './toasts';
 import { Preferences, type Category } from './settings';
 import { AgentMark, SessionList, groupRoster, StatusMark, unreadCompletions } from './session-list';
-import { Applied, Filters, filtering, noFilters, reachesBack } from './filters';
+import { Applied, FilterMenu, filtering, noFilters, reachesBack } from './filters';
 import { moveTo, pinKey, projectPin, sessionPin, shift, usePins, without } from './pins';
 import { Servers, Palette, Launch, SearchHistory, Schedules, Inbox, type Notice, type Action } from './tools';
 import { arrange, leaves, patch, place, showFile, readLayout, remove, replace, splitReason, type Layout, type Leaf, type Edge, type Side, type SavedLayout } from './layout';
@@ -278,7 +278,6 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   // The server whose own page is open in Settings.
   const [inspected, inspect] = useState<string>();
   const [filter, search] = useState('');
-  const [refining, refine] = useState(false);
   const [criteria, apply] = useState(noFilters);
   const filtered = filtering(criteria);
   const [showHidden, hidden] = useSaved(id + ':hidden', false);
@@ -872,6 +871,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const recentLineage = useMemo(() => rosterLineage(sessions, showHidden), [sessions, showHidden]);
   const lineage = useMemo(() => listed === sessions ? recentLineage : rosterLineage(listed, showHidden),
     [listed, sessions, recentLineage, showHidden]);
+  const rosterRows = useMemo(() => [...lineage.values()].map(({ session: { tool }, status }) => ({ tool, status })), [lineage]);
   const finished = useMemo(() => unreadCompletions(events), [events]);
   const { groups, kept, pinned: places } = useMemo(() => groupRoster(lineage, { hidden: showHidden, background, ide }, filter, criteria, pins),
     [filter, showHidden, lineage, background, ide, criteria, pins]);
@@ -1099,11 +1099,9 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
         <Bell/><span>{t('Notifications')}</span>{!!unread && <small>{unread}</small>}</button>
       <div className="search"><Search/><input placeholder={tr('sessionRosterSearchHint')} aria-label={t('Filter sessions')} ref={searchBox}
         value={filter} onChange={e => search(e.target.value)}/>{filter && <button aria-label={t('Reset')} onClick={() => search('')}><X/></button>}
-        <button title={t('Filters')} aria-expanded={refining} aria-controls="roster-filters" className={filtered ? 'applied' : ''}
-          onClick={() => refine(!refining)}><SlidersHorizontal/></button>
-        {refining && <Filters sessions={listed} value={criteria} change={apply} close={() => refine(false)}/>}
+        <FilterMenu rows={rosterRows} value={criteria} change={apply} hidden={{ value: showHidden, change: hidden }}/>
       </div>
-      {filtered && <Applied value={criteria} change={apply}/>}
+      <Applied value={criteria} change={apply}/>
       {roster}
       {!complete && !expanded && <small className="hint" role="status" title={tr('sessionsIncompleteRosterBody')}>{tr('sessionsIncompleteRosterTitle')}</small>}
       {expanded && (fullError || full?.complete === false) && <small className="hint">{fullError || t('Incomplete list')}
@@ -1151,10 +1149,9 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
           drop={name => setLayouts(layouts.filter(l => l.name !== name))} clearHistory={clearHistory} historyEmpty={!cache.current.size && !recent.length}/> :
         page === 'Transfers' ? <Transfers manager={transfers}/> :
         page === 'Updates' ? <Updates accounts={accounts} host={host} names={names}/> :
-        page === 'All servers' ? <section className="overview"><header className="page-title"><h2>{t(page)}</h2></header>
-          <AllServers accounts={accounts} host={host} active={id} recent={reachable === false ? null : { sessions, complete }} others={others}
+        page === 'All servers' ? <AllServers accounts={accounts} names={names} host={host} active={id} choose={switchServer} manage={to => navigate('Settings', 'Servers', to)} recent={reachable === false ? null : { sessions, complete }} others={others}
             reload={to => to.id === id ? refresh(true) : readOther(to, true)}
-            unread={finished} otherUnread={otherUnread} open={go} background={background} ide={ide} scale={scale}/></section> :
+            unread={finished} otherUnread={otherUnread} open={go} background={background} ide={ide}/> :
         !authorized && !(home && preview) && !((home || page === 'Notifications') && (aggregate || loading)) ? refused :
         page === 'Notifications' ? <Inbox notices={notices} loading={loadingNotices} scope={scope}
           refresh={() => refresh(true)} act={markEvent}

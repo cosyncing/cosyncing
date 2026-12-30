@@ -266,7 +266,7 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
         await search.fill(pi.title);
         await eventually(() => discovery.refreshes > 0, { what: 'all servers history scan' });
         await recent.waitFor();
-        expect(await results.locator('.overview-row').count()).toBe(1);
+        expect(await results.locator('.session-entry').count()).toBe(1);
         await search.fill('');
         await results.getByText(large.title, { exact: true }).waitFor();
         await search.fill(archive);
@@ -275,19 +275,12 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       } finally { primary.releaseResponses(); }
       await old.waitFor();
       await search.fill('Backlog');
-      await results.getByText(/^3000 \/ 3004/).waitFor();
-      const matches = results.locator('.overview-row');
+      await results.getByText('3,000 found').waitFor();
+      const matches = results.locator('.session-entry');
       await matches.first().getByText('Backlog 0', { exact: true }).waitFor();
-      const mountedResults = await matches.count();
-      expect(mountedResults).toBeLessThan(60);
-      await matches.first().press('End');
-      const focused = results.locator('.overview-row:focus');
-      await focused.getByText('Backlog 2999', { exact: true }).waitFor();
-      expect(await matches.count()).toBeLessThan(60);
-      await focused.press('ArrowUp');
-      await focused.getByText('Backlog 2998', { exact: true }).waitFor();
-      await focused.press('Home');
-      await focused.getByText('Backlog 0', { exact: true }).waitFor();
+      expect(await matches.count()).toBe(6);
+      await results.getByRole('button', { name: 'Show 44 more' }).click();
+      await matches.getByText('Backlog 49', { exact: true }).waitFor();
       await search.fill('');
       await recent.waitFor();
       await search.fill(archive);
@@ -409,7 +402,7 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       expect(paced.delivered).toBeGreaterThan(1800000);
       // More than four seconds of paced bytes followed the ping.
       expect(paced.delivered - paced.atPing!).toBeGreaterThan(4000 / tickMs * bytesPerTick);
-      console.log('Desktop large workspace', process.platform, { mounted, mountedResults, ...paced });
+      console.log('Desktop large workspace', process.platform, { mounted, ...paced });
       await first.getByTitle('Close session', { exact: true }).click();
       await first.getByRole('heading', { name: 'Your day, in sync.' }).waitFor();
     });
@@ -448,7 +441,7 @@ test('All servers and the sidebar respect background and IDE settings without hi
       expect(ide).toBeDefined();
       await desktop(broker, broker.url, async (_, first) => {
         const sidebar = first.locator('.roster .session span');
-        const results = first.locator('.server-results .overview-row span');
+        const results = first.locator('.session-entry strong');
         async function check(background: boolean, showIde: boolean) {
           const expected = ['Review parent', 'Review decision'];
           if (background) expected.push(exec.title || exec.id);
@@ -460,7 +453,7 @@ test('All servers and the sidebar respect background and IDE settings without hi
           await first.getByLabel('Show VS Code sessions').setChecked(showIde);
           await palette(first, 'All servers');
           const flat = background ? [...expected, 'Review child'].sort() : expected;
-          await first.locator('.page').getByText(flat.length + ' / 5', { exact: true }).waitFor();
+          await eventually(async () => await results.count() === flat.length, { what: 'sessions on the All servers page' });
           await results.filter({ hasText: 'Review decision' }).waitFor();
           expect((await sidebar.allTextContents()).sort()).toEqual(expected);
           expect((await results.allTextContents()).sort()).toEqual(flat);
@@ -1143,14 +1136,18 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect((await listed.allTextContents()).filter(name => name === pi.title)).toHaveLength(1);
       // A pin stays in view whatever the filters say.
       await title('Filters').click();
-      await rail.locator('.chip').filter({ hasText: 'Working' }).click();
-      await rail.locator('.chip').filter({ hasText: /^pi$/ }).click();
-      await rail.locator('.chip').filter({ hasText: 'Last hour' }).click();
+      await page.getByRole('menuitem', { name: /^Status/ }).click();
+      await page.getByRole('menuitemcheckbox', { name: /^Working/ }).click();
+      await page.getByRole('menuitem', { name: /^Agent/ }).click();
+      await page.getByRole('menuitemcheckbox', { name: /^pi/ }).click();
+      await capture('filters');
+      await page.getByRole('menuitem', { name: /^Last active/ }).click();
+      await page.getByRole('menuitemradio', { name: 'Last hour' }).click();
       await rail.getByText(running.title, { exact: true }).waitFor();
       expect(await listed.allTextContents()).toEqual([pi.title, running.title]);
-      await capture('filters-activity');
-      await rail.locator('.chip').filter({ hasText: 'Yesterday' }).click();
-      await rail.getByRole('button', { name: 'Done' }).click();
+      await title('Filters').click();
+      await page.getByRole('menuitem', { name: /^Last active/ }).click();
+      await page.getByRole('menuitemradio', { name: 'Yesterday' }).click();
       await rail.getByText('No matching sessions').waitFor();
       expect(await listed.allTextContents()).toEqual([pi.title]);
       for (const name of ['Working', 'pi', 'Yesterday']) await rail.locator('.applied-filters').getByRole('button', { name }).click();
@@ -1245,9 +1242,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await transcript.getByText('summary of the earlier conversation').waitFor();
       expect(await band.isVisible()).toBe(false);
       await palette(page, 'All servers');
-      await page.locator('.server-results').getByText(pi.title).waitFor();
+      await page.locator('.server-sessions').getByText(pi.title).waitFor();
       await capture('all-servers');
-      await page.locator('.server-results').getByText(pi.title).click();
+      await page.locator('.server-sessions').getByText(pi.title).click();
       await transcript.getByText(/Where does the search/).waitFor();
       await draft.fill('Check the watcher next.');
       const group = transcript.locator('.tool-group');

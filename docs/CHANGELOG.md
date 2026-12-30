@@ -86,6 +86,9 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- Filters in the desktop preview are a menu with submenus, counts and several
+  choices for status and agent. **All servers** shows each server with its
+  state and latest sessions, and uses the same filters.
 - Notices in the desktop preview close by themselves, "Tab closed" after two
   seconds. A draft changed on another device shows that text with two buttons.
   A server that cannot be reached is marked at its name instead of a banner.
