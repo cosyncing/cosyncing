@@ -7,6 +7,8 @@ import { desktopClientHost } from '../../packages/typescript/broker/src/updates/
 import { windowsSystemTar } from '../../packages/typescript/broker/src/updates/desktop-client-archive.ts';
 import { desktopClientAssetName } from '../../packages/typescript/broker/src/updates/desktop-client-types.ts';
 
+// Windows PowerShell cannot load its modules from the path PowerShell 7 passes on.
+delete process.env.PSModulePath;
 const host = desktopClientHost({ home: '' });
 if (!host) throw Error('Build on Linux x64, Windows x64 or Apple Silicon macOS.');
 const windows = host === 'windows-x64';

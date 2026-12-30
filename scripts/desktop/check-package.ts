@@ -11,6 +11,8 @@ import { desktopClientExecutable, desktopClientHost, desktopClientIsRunning, exp
 import { extractDesktopArchive } from '../../packages/typescript/broker/src/updates/desktop-client-archive.ts';
 import { desktopClientAssetName } from '../../packages/typescript/broker/src/updates/desktop-client-types.ts';
 
+// Windows PowerShell cannot load its modules from the path PowerShell 7 passes on.
+delete process.env.PSModulePath;
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'desktop-check-')));
 const folder = join(root, 'cosyncing');
 const env = { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'),
