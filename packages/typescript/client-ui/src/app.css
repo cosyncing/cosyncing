@@ -580,7 +580,7 @@ iframe {width:100%;border:0;flex:1;background:white}
 .panel img:not(.agent-mark),.panel audio,.panel video {max-width:100%;display:block;margin:10px auto}
 
 /* Pages */
-.page {flex:1;width:100%;overflow:auto;padding:20px var(--gutter) 60px;container-type:inline-size}
+.page {flex:1;width:100%;overflow:auto;padding:20px var(--gutter) 60px;container:page / inline-size}
 .page>* {flex-shrink:0;min-width:0}
 .page>.back {align-self:flex-start;margin:-14px 0 14px -8px;color:var(--muted)}
 .page-title {margin-bottom:22px;gap:10px;flex-wrap:wrap}
@@ -723,6 +723,7 @@ iframe {width:100%;border:0;flex:1;background:white}
 .finder .applied {border-color:var(--faint)}
 .finder .applied-filters {padding:0}
 .server-sessions {margin-bottom:26px}
+.server-sessions:not(:has(.session-entry)) {margin-bottom:12px}
 .server-sessions>header {gap:10px;min-height:36px;padding:0 0 6px 10px;border-bottom:1px solid var(--line);margin-bottom:4px}
 .server-sessions h3 {margin:0;font-size:1.03rem}
 .server-sessions header>i {width:8px;height:8px;border-radius:50%;flex:none}
