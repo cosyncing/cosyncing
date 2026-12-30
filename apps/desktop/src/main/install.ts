@@ -62,7 +62,10 @@ export async function install(progress: (value?: InstallProgress) => void,
       const download = limit(60000);
       const input = fixture ? await readFile(join(fixture, script), { encoding: 'utf8', signal: download }) :
         windows ? await run(windowsShell(), [...shell,
-          "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; irm https://cosyncing.com/install-server.ps1"],
+          // The bootstrapper sets TLS 1.2 for its downloads. Windows PowerShell may need it to fetch the script itself.
+          "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+          "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; " +
+          "Invoke-RestMethod -UseBasicParsing https://cosyncing.com/install-server.ps1"],
           download, { capture: true, line }) :
         await run('curl', ['--proto', '=https', '--tlsv1.2', '-fsSL', 'https://cosyncing.com/install-server.sh'],
           download, { capture: true, line });
