@@ -106,6 +106,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- The desktop preview can download the server on Windows computers where
+  PowerShell still defaults to an older version of TLS.
 - The desktop preview opens from a folder with `~`, `[` or `%` in its name.
 - Sessions in the previews show why they could not be opened and offer
   **Retry**, instead of reconnecting forever behind "No messages yet".
