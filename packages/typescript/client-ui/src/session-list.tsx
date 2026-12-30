@@ -57,6 +57,7 @@ type Item = { key: string; section: 'pinned' | 'projects' } | { key: string; not
   // Depth counts from the row that heads this tree. A pin heads its own.
   { key: string; node: RosterNode; depth: number; pin?: Pin };
 const itemKey = (item: Item) => item.key;
+const none: string[] = [];
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 export type Visibility = { hidden: boolean; background: boolean; ide: boolean };
@@ -188,6 +189,17 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
     const timer = setInterval(() => tick(Date.now()), 60000);
     return () => clearInterval(timer);
   }, []);
+  // A filter starts with every project open. What is folded then lasts as long as the filter.
+  const [narrowed, narrow] = useState({ filter, paths: [] as string[] });
+  const shut = !filter ? folded : narrowed.filter === filter ? narrowed.paths : none;
+  function turn(path: string) {
+    const paths = shut.includes(path) ? shut.filter(p => p !== path) : [...shut, path];
+    if (filter) narrow({ filter, paths }); else fold(paths);
+  }
+  // A press that slips a few pixels becomes a drag, but was meant as a click.
+  const grip = useRef({ x: 0, y: 0 });
+  const slipped = (e: DragEvent) => e.dataTransfer.dropEffect === 'none' &&
+    Math.hypot(e.clientX - grip.current.x, e.clientY - grip.current.y) < 12;
   const revealed = useRef<string>(undefined);
   useLayoutEffect(() => {
     if (!selected) { revealed.current = undefined; return; }
@@ -198,7 +210,7 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
       revealed.current = selected;
       if (!node.parent) break;
       const path = folder.replace(/^folder:/, '');
-      if (folded.includes(path)) fold(folded.filter(f => f !== path));
+      if (shut.includes(path)) turn(path);
       const next = new Set(expanded);
       for (let n: RosterNode | undefined = node.parent; n; n = n.parent) next.add(n.key);
       expand(next);
@@ -207,7 +219,7 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
   }, [selected, groups, pinned]);
   const rows = useMemo(() => {
     const items: Item[] = [];
-    const collapsed = new Set(folded);
+    const collapsed = new Set(shut);
     function tree(group: RosterNode[], pin?: Pin) {
       let depth = 0;
       const base = pin ? group[0]!.depth : 0;
@@ -222,7 +234,7 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
     }
     function folder(path: string, group: RosterNode[], pin?: Pin) {
       const first = group[0]?.session;
-      const show = !!filter || !collapsed.has(path);
+      const show = !collapsed.has(path);
       items.push({ key: 'folder:' + path, folder: path, directory: pin ? path : first!.cwd, label: first ? project(first) : folderName(path), expanded: show, count: group.length, pin,
         status: group.some(n => n.status === 'needs-input') ? 'needs-input' : group.some(n => n.status === 'working') ? 'working' : undefined });
       if (!show) return;
@@ -241,7 +253,7 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
     for (const [path, group] of groups) folder(path, group);
     if (!groups.size && !loading && !(pinned.size && !filter)) items.push({ key: 'empty', note: empty });
     return items;
-  }, [groups, kept, pinned, pins, settled, folded, filter, expanded, loading, empty]);
+  }, [groups, kept, pinned, pins, settled, shut, filter, expanded, loading, empty]);
   const estimate = useCallback((row: Item) => {
     if ('section' in row) return 34;
     const child = 'depth' in row && row.depth > 0;
@@ -277,12 +289,13 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
       const item = row.directory ? projectPin(row.directory) : undefined;
       return <div className={'folder-line' + edge(row)} {...target(row)} draggable={!!pin && !!item} onDragStart={e => {
         carried.current = item;
+        grip.current = { x: e.clientX, y: e.clientY };
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', row.folder);
-      }} onDragEnd={() => { carried.current = undefined; land(undefined); }}
+      }} onDragEnd={e => { carried.current = undefined; land(undefined); if (slipped(e)) turn(row.folder); }}
         onContextMenu={e => { if (!item) return; e.preventDefault(); menu({ key: '', folder: row.directory }, e.clientX, e.clientY); }}>
         <button className="folder" title={row.folder} aria-expanded={row.expanded}
-          onClick={() => fold(folded.includes(row.folder) ? folded.filter(n => n !== row.folder) : [...folded, row.folder])}>
+          onClick={() => turn(row.folder)}>
           {row.expanded ? <FolderOpen/> : <Folder/>}<strong>{row.label}</strong>
           {!row.expanded && <><StatusMark status={row.status}/><small>{row.count}</small></>}</button>
         <span className="row-tools">{item && toggle(item, !!row.pin)}
@@ -295,7 +308,8 @@ export function SessionList({ groups, kept, pinned, pins, pin, settled, heading,
     const label = !count ? undefined : shown ? tr('sessionRosterHideChildren', { count }) : tr('sessionRosterShowChildren', { count });
     return <div className={'session-line' + (depth ? ' child' : row.pin ? ' top' : '') + (status === 'idle' ? ' idle' : '') + (selected === key ? ' selected' : visible.includes(key) ? ' visible' : '') + edge(row)}
       onContextMenu={e => { e.preventDefault(); menu({ key }, e.clientX, e.clientY); }} {...target(row)}
-      draggable onDragStart={e => { carried.current = sessionPin(key); lift(e, key); }} onDragEnd={e => { carried.current = undefined; land(undefined); settle(e); }}
+      draggable onDragStart={e => { carried.current = sessionPin(key); grip.current = { x: e.clientX, y: e.clientY }; lift(e, key); }}
+      onDragEnd={e => { carried.current = undefined; land(undefined); settle(e); if (slipped(e)) open(key, e.ctrlKey || e.metaKey); }}
       style={depth ? { paddingLeft: 38 + Math.min(depth - 1, 4) * 12 } : undefined}>
       <button className="session" title={session.title} aria-current={selected === key || undefined}
         onClick={e => open(key, e.ctrlKey || e.metaKey)}>{!depth && <AgentMark tool={session.tool}/>}<span className="truncate">{session.title || session.id}</span></button>

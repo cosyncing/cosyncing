@@ -1177,6 +1177,12 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.getByRole('menuitemradio', { name: 'Last hour' }).click();
       await rail.getByText(running.title, { exact: true }).waitFor();
       expect(await listed.allTextContents()).toEqual([pi.title, running.title]);
+      // A project folds with a filter on as well.
+      const web = rail.locator('.folder-line').filter({ hasText: 'web' }).locator('.folder');
+      await web.click();
+      await rail.getByText(running.title, { exact: true }).waitFor({ state: 'hidden' });
+      await web.click();
+      await rail.getByText(running.title, { exact: true }).waitFor();
       await title('Filters').click();
       await page.getByRole('menuitem', { name: /^Last active/ }).click();
       await page.getByRole('menuitemradio', { name: 'Yesterday' }).click();

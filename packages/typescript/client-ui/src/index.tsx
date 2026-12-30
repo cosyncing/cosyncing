@@ -298,7 +298,7 @@ function Workspace({ host, reports, rosters, account, servers, accounts, choose,
   const [criteria, apply] = useState(noFilters);
   const filtered = filtering(criteria);
   const [showHidden, hidden] = useSaved(id + ':hidden', false);
-  const [folded, fold] = useState<string[]>([]);
+  const [folded, fold] = useSaved<string[]>(id + ':folded', []);
   const forgetClosed = useRef<() => void>(undefined);
   const [selected, select] = useState<string[]>([]);
   const [narrow, resize] = useState(window.innerWidth < 810);

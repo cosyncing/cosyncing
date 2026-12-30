@@ -180,7 +180,7 @@ nav>.search {position:relative}
 .roster .row-tools button,.roster .note .pin {width:26px;min-height:26px;padding:0;justify-content:center;color:var(--muted)}
 .roster .row-tools button:hover,.roster .note .pin:hover {color:var(--ink);background:var(--active)}
 .row-tools svg,.note .pin svg {width:14px;height:14px}
-:is(.folder-line,.session-line):is(:hover,:focus-within) .row-tools {opacity:1;pointer-events:auto}
+:is(.folder-line,.session-line):is(:hover,:has(:focus-visible)) .row-tools {opacity:1;pointer-events:auto}
 .session-line.selected .row-tools {background:var(--active);box-shadow:-10px 0 8px -2px var(--active)}
 @media (hover:none) {.folder-line .row-tools {opacity:1;pointer-events:auto;background:none;box-shadow:none}}
 .session-line.top {padding-left:8px}

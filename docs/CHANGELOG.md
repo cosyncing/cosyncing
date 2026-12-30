@@ -126,6 +126,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- In the desktop and browser previews, clicking a project in the sidebar folds
+  it with a filter on too, and also when the mouse slips a little. Folded
+  projects stay folded after a restart, and the pin and **+** buttons no longer
+  stay visible after a click.
 - Dialogs with a search or text field in the desktop preview start in that
   field, so the command palette can be typed into at once.
 - Typing in the desktop and browser previews no longer replaces a draft from
