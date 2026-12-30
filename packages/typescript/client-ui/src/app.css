@@ -712,7 +712,7 @@ iframe {width:100%;border:0;flex:1;background:white}
 .notice:hover>button:last-child,.notice>button:focus-visible {opacity:1}
 /* All servers */
 .finder {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:22px}
-.finder .search {flex:0 1 420px;margin:0}
+.finder .search {flex:1 1 240px;max-width:420px;margin:0}
 .finder .outline {min-height:34px}
 .finder .applied {border-color:var(--faint)}
 .finder .applied-filters {padding:0}
