@@ -78,13 +78,13 @@ export function SessionActions({ client, session, conversation, opened, disabled
 }
 const numberOfMiB = (bytes: number) => (bytes / 1048576).toFixed(1);
 
-type Rich = { source: string; pictures?: Record<string, string> };
+type Rich = { source: string; typed?: boolean; pictures?: Record<string, string> };
 export function RichText(props: Rich) {
   // Show the formula's source until its renderer has loaded.
   return <Suspense fallback={<Rendered {...props} plain/>}><Rendered {...props}/></Suspense>;
 }
-function Rendered({ source, pictures, plain }: Rich & { plain?: boolean }) {
-  return <Markdown {...useMarkdown(source, plain)} urlTransform={(url, key) => key === 'href' || pictures ? url : defaultUrlTransform(url)} components={{
+function Rendered({ source, typed, pictures, plain }: Rich & { plain?: boolean }) {
+  return <Markdown {...useMarkdown(source, plain, typed)} urlTransform={(url, key) => key === 'href' || pictures ? url : defaultUrlTransform(url)} components={{
     code: ({ className, children }) => {
       const language = /language-(\S+)/.exec(className ?? '')?.[1];
       if (typeof children !== 'string') return <code>{children}</code>;

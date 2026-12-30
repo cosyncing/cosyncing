@@ -135,6 +135,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- In the desktop and browser previews, your own messages show their Markdown and
+  formulas, as in the mobile app.
 - In the desktop and browser previews, copying part of a reply or a Markdown
   file keeps links and formatting. Copying code on its own gives you just the code.
 - Copy buttons work in the desktop preview. The app refused them, and copying a

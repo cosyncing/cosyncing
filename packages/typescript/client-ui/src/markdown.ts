@@ -30,7 +30,32 @@ function positions(escapes: number[] = []) {
   };
 }
 
-export function useMarkdown(text: string, plain = false) {
+type Mark = { type: string; value?: string; children?: Mark[]; position?: { start: { offset?: number }; end: { offset?: number } } };
+// What a person types is not always meant as Markdown. Tags keep their lines,
+// and the asterisks of src/*.ts stay asterisks.
+function asTyped() {
+  return (tree: Mark, file: { toString(): string }) => {
+    const source = file.toString();
+    function visit(parent: Mark) {
+      if (!parent.children) return;
+      const flow = /^(?:root|blockquote|listItem)$/.test(parent.type);
+      parent.children = parent.children.flatMap(node => {
+        visit(node);
+        const { start, end } = node.position ?? {};
+        if (node.type === 'html' && flow) return { type: 'paragraph', children: [{ ...node, type: 'text' }], position: node.position };
+        if (/^(?:emphasis|strong)$/.test(node.type) && start?.offset && /[\w/\\]/.test(source[start.offset - 1]!) && source[start.offset] === '*') {
+          const mark = { type: 'text', value: node.type === 'strong' ? '**' : '*' };
+          return [{ ...mark, position: { start, end: start } }, ...node.children!, { ...mark, position: { start: end!, end: end! } }];
+        }
+        return node;
+      });
+    }
+    visit(tree);
+  };
+}
+
+export function useMarkdown(text: string, plain = false, typed = false) {
+  const base = typed ? [gfm, asTyped] : [gfm];
   let math = false;
   const escapes: number[] = [];
   // Leave code alone. Escape unmatched dollars so prices cannot pair with a later formula.
@@ -46,7 +71,7 @@ export function useMarkdown(text: string, plain = false) {
     // Wait for the fonts as well, so a formula has its final height at once.
     formulas ??= import('./math').then(async module => { await module.ready; return module; }).catch(() => null);
     const module = use(formulas);
-    if (module) return { children, remarkPlugins: [gfm, module.remarkMath], rehypePlugins: [positions(escapes), module.formulas] };
+    if (module) return { children, remarkPlugins: [...base, module.remarkMath], rehypePlugins: [positions(escapes), module.formulas] };
   }
-  return { children: text, remarkPlugins: [gfm], rehypePlugins: [positions()] };
+  return { children: text, remarkPlugins: base, rehypePlugins: [positions()] };
 }

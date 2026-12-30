@@ -2,7 +2,7 @@ import { t, tr } from './i18n';
 import { clock, compactCount } from './counts';
 import { ToolAction, ToolGroup, toolRows, type DisplayRow } from './tool-activity';
 import { StructuredValue } from './tool-output';
-import { useHeldLinks, WithLinks, Workspace, type FileReference } from './links';
+import { useHeldLinks, Workspace, type FileReference } from './links';
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { elementScroll, observeElementOffset, useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, CalendarClock, Check, ChevronRight, Copy, CornerDownRight, FileText, LoaderCircle, MessagesSquare, MonitorSmartphone, Paperclip, Quote, Square, Volume2, X } from 'lucide-react';
@@ -100,12 +100,12 @@ const TextMessage = memo(function TextMessage({ message, files, open, quote }: {
     const article = button.closest('article')!;
     return selectionText(article, markdown) || (markdown ? text : article.innerText);
   };
-  return <article ref={message.type === 'user-message' ? undefined : markdownSource(text)}
+  return <article ref={markdownSource(text)}
     className={message.type === 'user-message' ? 'mine' + (message.queued ? ' queued' : '') : 'reply'}>
     {files && <div className="sent-files">{files.map(file => <FileCard key={file.artifactKey ?? file.path} file={file} open={open}/>)}</div>}
     {!files && paths.length > 0 && <div className="sent-files">{paths.map(file => <button className="attachment" key={file.path} title={file.path}
       onClick={() => workspace?.open(file.path)}><Paperclip/><span className="truncate">{file.name}</span></button>)}</div>}
-    {message.type === 'user-message' ? (body || message.queued) && <div className="bubble"><WithLinks text={body}/>{message.queued && <small>{t('Queued')}</small>}</div> : <RichText source={text}/>}
+    {message.type === 'user-message' ? (body || message.queued) && <div className="bubble"><RichText source={body} typed/>{message.queued && <small>{t('Queued')}</small>}</div> : <RichText source={text}/>}
     {'bodyTruncated' in message && message.bodyTruncated && <small>{t('Message shortened by server')}</small>}
     <div className="row-actions" onMouseDown={e => e.preventDefault()} onPointerLeave={() => mark(false)} onBlur={() => mark(false)}>
       <button title={t('Copy Markdown')} onClick={e => {

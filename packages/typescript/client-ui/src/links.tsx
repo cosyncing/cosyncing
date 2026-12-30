@@ -107,16 +107,6 @@ export function CodeName({ text }: { text: string }) {
   const file = fileReference(text);
   return file ? <FileName file={file}>{code}</FileName> : code;
 }
-export function WithLinks({ text }: { text: string }) {
-  const parts: ReactNode[] = [];
-  let last = 0;
-  for (const { 0: url, index } of text.matchAll(address)) {
-    parts.push(text.slice(last, index), <WebLink key={index} href={url}>{url}</WebLink>);
-    last = index + url.length;
-  }
-  return <>{parts}{text.slice(last)}</>;
-}
-
 type Found = { range: Range; url?: string; file?: FileReference };
 const edge = /[\s"'`<>|*?()[\]{},;=，。；：、（）「」]/;
 // The address or path under the pointer, in any text of a conversation. One

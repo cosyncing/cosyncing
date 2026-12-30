@@ -1140,7 +1140,7 @@ test('walk the desktop workspace from overview to settings with a draft open', a
     const pi = await PiBridgeSession.open(api, broker.paths.root, 'atlas', {
       title: 'Review the search index',
       history: [
-        { t: 'user', key: 'start', text: 'Where does the search index get rebuilt?' },
+        { t: 'user', key: 'start', text: 'Where does the search index get rebuilt?\nOnly src/*.ts and lib/*.ts, for $n > 10^4$.' },
         { t: 'tool-call', callId: 'scan', name: 'bash', args: scan },
         { t: 'tool-call', callId: 'read', name: 'read', args: read },
         { t: 'tool-result', callId: 'read', name: 'read', args: read, result: 'init();\nrebuildIndex();\nwatch(rebuildIndex);' },
@@ -1367,6 +1367,10 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       expect(await transcript.locator('.tool-output').count()).toBe(0);
       expect(await transcript.locator('.run-summary data').textContent()).toBe('12.8k');
       await transcript.locator('.katex-html').getByText('2', { exact: true }).waitFor();
+      // A person's message shows its formulas, and keeps its lines and asterisks.
+      const asked = transcript.locator('.mine p');
+      await asked.locator('.katex').waitFor();
+      expect(await asked.innerText()).toContain('rebuilt?\nOnly src/*.ts and lib/*.ts, for');
       await capture('conversation');
       const reply = transcript.locator('article.reply').filter({ hasText: 'two places' });
       const copyButton = reply.getByTitle('Copy Markdown');
