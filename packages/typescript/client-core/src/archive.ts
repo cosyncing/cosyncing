@@ -1,4 +1,5 @@
 import { newId, type Frame } from '@cosyncing/broker-client';
+import type { SessionInfo } from '@cosyncing/protocol';
 import type { Row, Host } from './index';
 import { previewRows } from './content';
 import { partLimit, type TranscriptEdit, type TranscriptIndex, type TranscriptResult, type Part } from './transcripts';
@@ -25,6 +26,8 @@ export class Archive {
   private pending?: Write;
   constructor(private host: Host, readonly server: string, readonly key: string, readonly background = false) {}
   get failed() { return this.cleared || !this.tailSaved; }
+  // The change up to which the whole conversation is saved.
+  get complete() { return this.index?.older || this.index?.staging ? undefined : this.index?.changed; }
   get range(): DiskRange | undefined {
     if (this.replay && !this.cleared && (!this.background || this.tailSaved))
       return { replay: this.replay, start: this.start, stop: this.base };
@@ -146,10 +149,11 @@ export class Archive {
     this.pending = { transcript: this.key, write: 'live', at: Date.now(), rows: previewRows(rows.slice(first)) };
     this.timer = setTimeout(() => this.flush(), 500);
   }
-  history(event: History, rows: Row[], title?: string) {
+  history(event: History, rows: Row[], info?: SessionInfo) {
     this.pending = undefined;
     return this.write({ transcript: this.key, at: Date.now(), write: event.reset === false ? 'after' : 'reset',
-      opened: !this.background, rows: previewRows(rows), title, older: event.olderCursor,
+      opened: !this.background, rows: previewRows(rows), title: info?.title,
+      changed: info?.updatedAt ?? info?.createdAt, older: event.olderCursor,
       gap: !event.olderCursor && !!(event.truncated || event.hasEarlier || event.gap && !event.endCursor), end: event.endCursor,
       since: event.endCursor && event.newerHistory && !event.messages.some(m => m.type === 'tool-result' && m.pending)
         ? event.cursor ?? event.attachTicket : undefined });

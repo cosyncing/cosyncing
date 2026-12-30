@@ -7,13 +7,15 @@ export type TranscriptIndex = {
   format: 1; key: string; title: string; revision: string; replay: string; opened: number; at: number;
   start: number; stop: number; older?: string; end?: string; since?: string; gap?: boolean;
   bytes: number; liveBytes: number; staging?: { start: number; bytes: number };
+  // When the session last changed on the server, as of these messages.
+  changed?: number;
 };
 export type Part = { start: number; rows: Row[] };
 export type TranscriptEdit =
   | { transcript: string; readAt?: number; open?: boolean }
   | { transcript: string; remove: true }
   | { transcript: string; write: 'reset' | 'before' | 'after' | 'live'; rows: Row[]; at: number;
-      revision?: string; first?: boolean; more?: boolean; older?: string; end?: string; since?: string; gap?: boolean; title?: string; opened?: boolean };
+      revision?: string; first?: boolean; more?: boolean; older?: string; end?: string; since?: string; gap?: boolean; title?: string; opened?: boolean; changed?: number };
 // An empty file also has a revision. A late first save must not undo a removal.
 export type TranscriptResult = { revision?: string; index?: TranscriptIndex; part?: Part; live?: Row[]; catalog?: TranscriptIndex[] };
 export const catalogLimit = 64;
@@ -25,7 +27,8 @@ export function validIndex(index: TranscriptIndex, key: string) {
   return index.format === 1 && index.key === key && typeof index.title === 'string' && typeof index.replay === 'string' &&
     typeof index.revision === 'string' && [index.start, index.stop, index.at, index.opened, index.bytes, index.liveBytes]
       .every(Number.isSafeInteger) && index.start <= 0 && index.stop >= 0 && index.bytes >= 0 &&
-    [index.older, index.since, index.end].every(c => c === undefined || typeof c === 'string');
+    [index.older, index.since, index.end].every(c => c === undefined || typeof c === 'string') &&
+    (index.changed === undefined || Number.isFinite(index.changed));
 }
 export function decodePart(start: number, text: string, position: number): Part {
   const rows: Row[] = JSON.parse(text);
@@ -53,6 +56,7 @@ export function transcriptWrite(previous: TranscriptIndex | undefined, edit: Ext
   if (write === 'reset' || write === 'after') {
     index.since = edit.since;
     index.end = edit.end;
+    index.changed = edit.changed;
   }
   if (write !== 'before') {
     index.bytes -= index.liveBytes;

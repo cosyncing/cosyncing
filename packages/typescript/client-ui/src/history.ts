@@ -14,6 +14,8 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
   const completed = useRef(new Map<string, number>());
   const visited = useRef(new Map<string, number>());
   const wake = useRef<() => void>(undefined);
+  // A busy server gets a longer rest, also when other conversations are opened.
+  const rest = useRef(0);
   useEffect(() => { wake.current?.(); }, [panes, pinned, sessions]);
   useEffect(() => {
     if (!server || !connected) return;
@@ -23,7 +25,7 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
     let unsubscribe: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false, running = false;
-    let nextAttach = Date.now() + 500;
+    rest.current = Math.max(rest.current, Date.now() + 500);
     const seen = completed.current;
     const visible = () => current.current.panes.map(p => p.active).filter(Boolean);
     function close() {
@@ -54,6 +56,7 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
         return;
       }
       running = true;
+      const started = performance.now();
       try {
         const next = readers.find(c => c?.snapshot().status === 'Online' && c.snapshot().older &&
           c.snapshot().disk && !c.snapshot().pageError);
@@ -70,6 +73,7 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
             return;
           }
           if (state.status === 'Offline') { close(); running = false; return; }
+          rest.current = Date.now() + (state.slow ? 60000 : Math.max(1000, 4 * (state.historyMs ?? 0)));
           if (state.disk && !state.older) {
             const { updatedAt, createdAt } = state.session?.info ?? {};
             seen.set(sessionKey(idle.ref), updatedAt ?? createdAt ?? 0);
@@ -77,9 +81,10 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
           close();
         }
         if (!navigator.locks) { running = false; return; }
-        if (Date.now() < nextAttach) {
+        if (Date.now() < rest.current) {
           running = false;
-          timer = setTimeout(run, nextAttach - Date.now());
+          // An open conversation may need its older messages meanwhile.
+          timer = setTimeout(run, Math.min(1000, rest.current - Date.now()));
           return;
         }
         const { sessions, pinned, panes } = current.current;
@@ -98,11 +103,13 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
           if (!ref) continue;
           seen.set(key, at);
           visited.current.set(key, Date.now());
-          nextAttach = Date.now() + 1000;
           const reader = idle = new Conversation(host.client(account.id, 'history'), ref, undefined,
             new Archive(host, server!, key, true));
           await reader.prepare();
-          if (stopped || reader !== idle || visible().includes(key) || reader.archive?.failed) { close(); return; }
+          if (stopped || reader !== idle || visible().includes(key) || reader.archive?.failed ||
+              // Saved by an earlier run of the app.
+              reader.archive?.complete === at) { close(); return; }
+          rest.current = Date.now() + 1000;
           unsubscribe = reader.subscribe(schedule);
           reader.open({ mode: 'observe', historyOnly: true });
           return;
@@ -111,8 +118,9 @@ export function useHistory(host: Host, account: Account, pool: Map<string, Conve
       } finally {
         if (running) {
           running = false;
-          // Leave the broker time for interactive work between 100-row pages.
-          if (!stopped) timer = setTimeout(run, 50);
+          // Leave the broker time for interactive work between 100-row pages,
+          // at least as much as the last one took.
+          if (!stopped) timer = setTimeout(run, Math.max(50, performance.now() - started));
         }
       }
     }

@@ -509,7 +509,7 @@ export class Conversation {
           if (!prefix.length || !prefix.every((item, i) => item.key === live[i]?.key ||
               JSON.stringify(item.message) === JSON.stringify(live[i]?.message))) break;
           this.boundaries.push({ index: start + prefix.length, cursor: event.endCursor });
-          void this.archive?.history(event, prefix, this.value.session?.info.title);
+          void this.archive?.history(event, prefix, this.value.session?.info);
           this.refreshCursor = event.cursor;
           break;
         }
@@ -539,7 +539,7 @@ export class Conversation {
         if (this.archive && !unavailable) {
           const rows = event.reset === false ? this.value.rows.slice(resume?.rows.length ?? 0) : this.value.rows;
           const generation = this.generation;
-          void this.archive.history(event, rows, this.value.session?.info.title).then(() => {
+          void this.archive.history(event, rows, this.value.session?.info).then(() => {
             if (generation === this.generation) this.publish({ disk: this.archive?.range });
           });
         }
