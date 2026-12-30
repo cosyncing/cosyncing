@@ -32,7 +32,7 @@ if ($LASTEXITCODE) { throw 'Could not share the installer.' }
 icacls.exe $env:RESULTS /grant ("*" + $user.SID + ':(OI)(CI)M') | Out-Null
 if ($LASTEXITCODE) { throw 'Could not share the results folder.' }
 $argsForUser = '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "' + $env:STAGE + '\trial.ps1" "' + $env:RESULTS + '"'
-$trial = Start-Process "$PSHOME\powershell.exe" -Credential $credential -LoadUserProfile -UseNewEnvironment -WorkingDirectory $env:STAGE -ArgumentList $argsForUser -PassThru
+$trial = Start-Process "$PSHOME\powershell.exe" -Credential $credential -LoadUserProfile -WorkingDirectory $env:STAGE -ArgumentList $argsForUser -PassThru
 if (!$trial.WaitForExit(1320000)) { throw 'Setup trial timed out.' }
 exit $trial.ExitCode
 `;
@@ -145,6 +145,10 @@ try {
       [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Expected an ordinary user.'
   }
+  # A fresh environment block lacks SystemRoot, and PowerShell cannot start
+  # without it. Start from the job's and keep only what Windows itself sets.
+  Get-ChildItem env: | Where-Object Name -notmatch '^(SystemRoot|SystemDrive|windir|ComSpec|PATHEXT|OS|PUBLIC|COMPUTERNAME|ProgramData|ALLUSERSPROFILE|(Common)?Program(Files|W6432).*|(NUMBER_OF_)?PROCESSOR.*|PSModulePath|DriverData)$' |
+    ForEach-Object { Remove-Item -LiteralPath "env:$($_.Name)" }
   $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
   $env:APPDATA = [Environment]::GetFolderPath('ApplicationData', 'Create')
   $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData', 'Create')
