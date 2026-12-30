@@ -1247,7 +1247,11 @@ else {
     if (process.platform === 'darwin') menu.unshift({ role: 'appMenu' });
     Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
     powerMonitor.on('resume', recheckStreams);
-    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    // Copy buttons may write text. Reading the clipboard and all else stays closed,
+    // and so does everything for documents shown inside the page.
+    session.defaultSession.setPermissionRequestHandler((contents, permission, callback, { isMainFrame, requestingUrl }) =>
+      callback(permission === 'clipboard-sanitized-write' && isMainFrame && trusted(requestingUrl) &&
+        [...windows].some(w => w.webContents === contents)));
     session.defaultSession.setPermissionCheckHandler(() => false);
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
       (_details, answer) => answer({ cancel: true }));

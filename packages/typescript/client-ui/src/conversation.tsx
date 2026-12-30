@@ -12,6 +12,7 @@ import type { Client, Outgoing } from '@cosyncing/broker-client';
 import { Conversation, errorText, newId, sessionKey, type Snapshot, type Row, words } from '@cosyncing/client-core';
 import { measureInput, RichText, type Attachment } from './panels';
 import { copyMarkdown, markdownSource, selectionText } from './copy-markdown';
+import { fail as report } from './toasts';
 import { Dictation, readText, stopReading } from './voice';
 import { HistoryBar, type Bar } from './history-bar';
 import { messageKeys, useHistoryWindow } from './history-window';
@@ -94,6 +95,7 @@ const TextMessage = memo(function TextMessage({ message, files, open, quote }: {
   const text = words(message);
   const { body, paths } = message.type === 'user-message' ? splitFiles(text) : { body: text, paths: [] };
   const workspace = useContext(Workspace);
+  const [copied, mark] = useState(false);
   const getText = (button: HTMLElement, markdown = true) => {
     const article = button.closest('article')!;
     return selectionText(article, markdown) || (markdown ? text : article.innerText);
@@ -105,8 +107,10 @@ const TextMessage = memo(function TextMessage({ message, files, open, quote }: {
       onClick={() => workspace?.open(file.path)}><Paperclip/><span className="truncate">{file.name}</span></button>)}</div>}
     {message.type === 'user-message' ? (body || message.queued) && <div className="bubble"><WithLinks text={body}/>{message.queued && <small>{t('Queued')}</small>}</div> : <RichText source={text}/>}
     {'bodyTruncated' in message && message.bodyTruncated && <small>{t('Message shortened by server')}</small>}
-    <div className="row-actions" onMouseDown={e => e.preventDefault()}>
-      <button title={t('Copy Markdown')} onClick={e => navigator.clipboard.writeText(getText(e.currentTarget))}><Copy/></button>
+    <div className="row-actions" onMouseDown={e => e.preventDefault()} onPointerLeave={() => mark(false)} onBlur={() => mark(false)}>
+      <button title={t('Copy Markdown')} onClick={e => {
+        navigator.clipboard.writeText(getText(e.currentTarget)).then(() => mark(true), e => report(errorText(e)));
+      }}>{copied ? <Check/> : <Copy/>}</button>
       <button title={t('Quote')} onClick={e => quote(getText(e.currentTarget))}><Quote/></button>
       {'speechSynthesis' in window && <button title={t('Read aloud or stop')} onClick={e => {
         if (speechSynthesis.speaking) stopReading();

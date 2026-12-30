@@ -137,6 +137,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 - In the desktop and browser previews, copying part of a reply or a Markdown
   file keeps links and formatting. Copying code on its own gives you just the code.
+- Copy buttons work in the desktop preview. The app refused them, and copying a
+  message failed without saying so.
 - On desktop and in the browser, scrolling through long conversations keeps
   messages in view and the scroll bar steady as earlier messages load. The
   button back to the latest message floats over the conversation.
