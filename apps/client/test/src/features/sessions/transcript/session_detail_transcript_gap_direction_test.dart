@@ -1,7 +1,8 @@
 // Which way a released range fills when the reader moves toward it (contract
 // revision 28): moving down, from its older edge with a newer page where the
-// broker pages forward; moving up, from its newer edge — unless the range is
-// open, which only a newer page can fill. A notice for rows no reload returns
+// broker pages forward; moving up, from its newer edge, so the rows always
+// arrive next to the reader. A range they move away from loads nothing, and a
+// page on its way says so in one place. A notice for rows no reload returns
 // offers nothing to load.
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
@@ -18,11 +19,17 @@ final class _DirectionalGapController extends SeededSessionDetailController {
   _DirectionalGapController(super.initialState, {required this.pagesForward});
 
   final bool pagesForward;
+
+  /// The position of a page this view did not ask for itself.
+  String? cursorInFlight;
   final List<String> older = [];
   final List<({String cursor, String until})> newer = [];
 
   @override
   bool get canLoadNewerHistory => pagesForward;
+
+  @override
+  String? get historyPageCursorInFlight => cursorInFlight;
 
   @override
   Future<bool> loadEarlierHistory({
@@ -238,8 +245,8 @@ void main() {
       expect(controller.older, isEmpty);
     });
 
-    testWidgets('after a page up, turning down waits for half a viewport '
-        'before it fills the range the other way', (tester) async {
+    testWidgets('a range below the reader loads nothing as they move up, and '
+        'fills once they turn down', (tester) async {
       final window = _readBackWindow();
       final gap = window.gaps.first;
       final controller = await _pump(tester, window, pagesForward: true);
@@ -248,54 +255,113 @@ void main() {
       final rect = tester.getRect(
         find.byKey(const Key('session-detail-chat-scroll')),
       );
-      // The range's row near the bottom of the screen.
-      final top = tester.getTopLeft(find.byKey(Key(gap.id))).dy;
-      position.jumpTo(
-        position.pixels + top - (rect.top + position.viewportDimension * 0.8),
+      void place(double share) => position.jumpTo(
+        position.pixels +
+            tester.getTopLeft(find.byKey(Key(gap.id))).dy -
+            (rect.top + position.viewportDimension * share),
       );
+      place(0.7);
       await tester.pump();
 
-      await _wheel(tester, dy: -40);
-      expect(controller.older, [gap.reloadCursor]);
-      // The reader holds still before the page ends (this one changes
-      // nothing), so it calls for no other.
-      await tester.pump(const Duration(milliseconds: 400));
-      controller.settlePage();
-      await tester.pump();
-      expect(controller.older, hasLength(1));
-
-      final half = position.viewportDimension / 2;
-      // Measure the actual reversal from its extremum. A native mouse tick
-      // can move the viewport farther than the input delta.
-      final turnedAt = position.pixels;
-      final limit = (half / 40).ceil() + 1;
-      for (var tick = 0; tick < limit && controller.newer.isEmpty; tick++) {
-        await _wheel(tester, dy: 40);
-        await tester.pump();
+      for (var tick = 0; tick < 3; tick++) {
+        await _wheel(tester, dy: -20);
       }
-      expect(
-        position.pixels - turnedAt,
-        greaterThanOrEqualTo(half),
-        reason: 'the first reverse request needs half a viewport of travel',
-      );
+      expect(controller.older, isEmpty);
+      expect(controller.newer, isEmpty);
+
+      await _wheel(tester, dy: 20);
       expect(controller.newer, [
         (cursor: gap.forwardCursor!, until: gap.reloadCursor!),
       ]);
+      expect(controller.older, isEmpty);
+      await tester.pump(const Duration(milliseconds: 400));
+      controller.settlePage();
+      await tester.pump();
+
+      // Past it, the same range is above them: it loads nothing as they move
+      // on down.
+      place(0.3);
+      await tester.pump();
+      final asked = controller.newer.length;
+      await _wheel(tester, dy: 20);
+      expect(controller.newer, hasLength(asked));
+      expect(controller.older, isEmpty);
     });
 
-    testWidgets('up, an open range fills only with a newer page', (
-      tester,
-    ) async {
+    testWidgets('up, an open range fills from its newer edge, next to the '
+        'reader', (tester) async {
       final window = _caughtUpWindow();
       final gap = window.gaps.single;
-      expect(window.reloadsOnlyForward(gap.reloadCursor!), isTrue);
+      expect(window.releasedRanges['b250']!.pageableRows, isNull);
       final controller = await _pump(tester, window, pagesForward: true);
       await _bringIntoReach(tester, gap, fromStart: false);
 
       await _wheel(tester, dy: -40);
-      expect(controller.newer, [(cursor: 'b100', until: 'b250')]);
-      expect(controller.older, isEmpty);
+      expect(controller.older, ['b250']);
+      expect(controller.newer, isEmpty);
     });
+  });
+
+  testWidgets('a page the view did not ask for itself shows in the one place '
+      'it loads into', (tester) async {
+    final window = _readBackWindow();
+    final gap = window.gaps.first;
+    final start = window.olderHistoryCursor!;
+    useRoomyTestViewport(tester);
+    final controller = _DirectionalGapController(
+      _stateFor(window).copyWith(
+        historyStartReached: false,
+        historyPageLoading: true,
+      ),
+      pagesForward: true,
+    )..cursorInFlight = start;
+    await tester.pumpWidget(
+      buildSessionDetailTestPage(
+        events: const [],
+        seededController: controller,
+      ),
+    );
+    // A spinner never settles.
+    for (var frame = 0; frame < 5; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    Finder spinnerIn(Key key) => find.descendant(
+      of: find.byKey(key),
+      matching: find.byType(CircularProgressIndicator),
+    );
+    const notice = Key('session-history-recovery-notice');
+    Future<void> toStart() async {
+      final position = _position(tester);
+      for (var attempt = 0; attempt < 20; attempt++) {
+        final top = position.minScrollExtent;
+        position.jumpTo(top);
+        await tester.pump();
+        if (position.minScrollExtent == top) return;
+      }
+    }
+
+    await toStart();
+    expect(spinnerIn(notice), findsOneWidget);
+    await _bringIntoReach(tester, gap, fromStart: true);
+    expect(spinnerIn(Key(gap.id)), findsNothing);
+
+    controller
+      ..cursorInFlight = gap.reloadCursor
+      // A new state, so the view reads the position again.
+      ..emittedState = controller.emittedState.copyWith();
+    await tester.pump();
+    expect(spinnerIn(Key(gap.id)), findsOneWidget);
+    await toStart();
+    expect(spinnerIn(notice), findsNothing);
+
+    // A search for a message shows its own progress.
+    controller
+      ..cursorInFlight = null
+      ..emittedState = controller.emittedState.copyWith();
+    await tester.pump();
+    expect(spinnerIn(notice), findsNothing);
+    await _bringIntoReach(tester, gap, fromStart: true);
+    expect(spinnerIn(Key(gap.id)), findsNothing);
   });
 
   testWidgets('while another page loads, a range whose position the broker '

@@ -2798,6 +2798,7 @@ export class ClaudeObserveConnection implements SessionConnection {
     this.queuedSends.pending.length = 0;
     this.queuedSends.byUuid.clear();
     this.queuedSends.seenSteers?.clear();
+    this.queuedSends.heldNotes?.clear();
     this.blockOrdinals.next.clear();
     this.blockOrdinals.byUuid.clear();
     this.resolvedToolUseIds.clear();
@@ -3825,7 +3826,12 @@ export class ClaudeResumeConnection implements SessionConnection {
           this.steerParent = undefined;
           this.retirePendingDriven(delivered);
           this.emit(delivered);
-        } else this.emitPeerDelivery(ln);
+        } else {
+          // A message the app sent through the mod of a terminal on this same session.
+          const note = mapModNote(ln, this.queuedSends);
+          if (note) this.emit(note);
+          else this.emitPeerDelivery(ln);
+        }
       } else if (ln.type === 'queue-operation') {
         // The CLI's queue sidecar on the live tail, through the SAME mapper the replay uses: a
         // terminal-typed enqueue registers (and shows) its queued bubble, and a `remove` retires the
@@ -5311,6 +5317,7 @@ export class ClaudeResumeConnection implements SessionConnection {
     this.queuedSends.pending.length = 0;
     this.queuedSends.byUuid.clear();
     this.queuedSends.seenSteers?.clear();
+    this.queuedSends.heldNotes?.clear();
   }
 
   private killProc(): void {
@@ -5577,6 +5584,8 @@ export type ClaudeQueuedSends = {
   byUuid: Map<string, string>;
   // One set per reader. Live and replay share bindings, never emission state.
   seenSteers?: Set<string>;
+  /** Mod messages Claude is still holding back, by the row id their delivery repeats. */
+  heldNotes?: Set<string>;
   onDropped?: (key: string) => void;
 };
 export function newClaudeQueuedSends(): ClaudeQueuedSends {
@@ -5608,7 +5617,8 @@ export function feedQueuedSends(state: ClaudeQueuedSends, ln: any): void {
     return;
   }
   if (ln.type === 'attachment') {
-    mapAbsorbedDelivery(ln, state); // delivered into the running turn: the link is spent
+    // Delivered into the running turn: the link is spent.
+    if (!mapModNote(ln, state)) mapAbsorbedDelivery(ln, state);
     return;
   }
   if (ln.type === 'user' && state.pending.length) {
@@ -5661,6 +5671,44 @@ function mapAbsorbedDelivery(ln: any, queuedSends?: ClaudeQueuedSends): ClaudeWa
   }
   if (uuid) queuedSends?.byUuid.set(uuid, key);
   return { type: 'user-message', text, key, steeringId, ...(sentAt !== undefined ? { sentAt } : {}) };
+}
+
+/** The key of the waiting row a held mod message gets. {@link ClaudeModConnection} reads the row id back. */
+export const CLAUDE_HELD_NOTE_KEY_PREFIX = 'note:';
+
+/**
+ * A message the mod appended to the session, as Claude Code records it (measured on 2.1.330 to
+ * 2.1.358): not a user row but a `plugin_note` attachment naming the plugin, with the words in
+ * `content` and the id `$.session.append` returned in `rowUuid`.
+ *
+ * Usually the note is written where Claude took the words in, inside the running turn. It is then a
+ * steering event, the same as the `isMeta` user row older builds wrote ({@link claudeModSteeringText}).
+ *
+ * When the turn ended before Claude could take them in, the note is written with an empty `content`
+ * and the words in `heldContent`, and Claude keeps them for the next turn. That message is still
+ * waiting, so it is a queued row. A later note with the same `rowUuid` delivers it, minutes or a day
+ * later, and takes over that row at the place it was delivered.
+ */
+function mapModNote(ln: any, queuedSends?: ClaudeQueuedSends): AgentMessage | undefined {
+  const att = ln?.type === 'attachment' && ln.isSidechain !== true ? ln.attachment : undefined;
+  if (att?.type !== 'plugin_note' || att.plugin !== CLAUDE_MOD_PLUGIN_NAME) return undefined;
+  const rowId = typeof att.rowUuid === 'string' && att.rowUuid ? att.rowUuid : typeof ln.uuid === 'string' ? ln.uuid : '';
+  if (!rowId || queuedSends?.seenSteers?.has(rowId)) return undefined;
+  const words = (content: unknown): string =>
+    (Array.isArray(content) ? content : [content]).filter((part): part is string => typeof part === 'string').join('\n').trim();
+  const sentAt = timestampToMs(ln.timestamp);
+  const time = sentAt !== undefined ? { sentAt } : {};
+  const key = `${CLAUDE_HELD_NOTE_KEY_PREFIX}${rowId}`;
+  const text = words(att.content);
+  if (!text) {
+    const held = words(att.heldContent);
+    if (!held) return undefined;
+    if (queuedSends) (queuedSends.heldNotes ??= new Set()).add(rowId);
+    return { type: 'user-message', text: held, key, queued: true, ...time };
+  }
+  if (queuedSends) (queuedSends.seenSteers ??= new Set()).add(rowId);
+  if (queuedSends?.heldNotes?.delete(rowId)) return { type: 'user-message', text, key, steeringId: rowId, ...time };
+  return { type: 'event', name: STEERING_MESSAGE_EVENT, payload: { text, source: CLAUDE_MOD_PLUGIN_NAME, key: rowId } };
 }
 
 /** Apply a `queue-operation: remove` to the pending links. WHICH entry the CLI dropped is read from the
@@ -6046,7 +6094,7 @@ export function mapLine(
     case 'attachment': {
       const peer = claudePeerMessage(ln, peerNames);
       if (peer) return [peer];
-      const delivered = mapAbsorbedDelivery(ln, queuedSends);
+      const delivered = mapModNote(ln, queuedSends) ?? mapAbsorbedDelivery(ln, queuedSends);
       return delivered ? [delivered] : [];
     }
     case 'system':
@@ -6389,6 +6437,9 @@ function mapAssistant(
  * whole test — `isMeta` on its own means "the human did not type this", which is true of tool
  * output, compaction summaries and injected reminders alike, and rendering those as steering
  * would be a lie of the worst kind.
+ *
+ * From 2.1.330 at the latest Claude records the same append as an attachment instead, which names
+ * the plugin itself: {@link mapModNote}. Older transcripts keep the user row.
  */
 export const CLAUDE_MOD_PLUGIN_NAME = 'cosyncing-claude';
 
@@ -7520,7 +7571,7 @@ class StoredClaudeReplay {
     this.tasks = new ClaudeTaskLedger(store);
     this.blocks = { next: store.map('blockNext'), byUuid: store.map('blockUuid') };
     const saved = store.get<{ pending: ClaudeQueuedSendEntry[]; context: Omit<ClaudeContextWindowState, 'oneMillionModels'> }>('mapper');
-    this.queued = { pending: saved?.pending ?? [], byUuid: store.map('queuedUuid'), seenSteers: store.setOf('seenSteers'), onDropped };
+    this.queued = { pending: saved?.pending ?? [], byUuid: store.map('queuedUuid'), seenSteers: store.setOf('seenSteers'), heldNotes: store.setOf('heldNotes'), onDropped };
     if (driven) this.queued.pending = [...this.queued.pending.filter((entry) => !entry.driven), ...driven];
     this.context = { ...saved?.context, oneMillionModels: store.setOf('millionModels') };
   }

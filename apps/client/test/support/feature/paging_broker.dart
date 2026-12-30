@@ -114,6 +114,9 @@ class FixturePagingBroker {
   /// Hold every page until [release].
   bool holding = false;
 
+  /// Open every stream without its history until [releaseHistory].
+  bool holdingHistory = false;
+
   /// Refuse this many next requests.
   int failNext = 0;
 
@@ -147,6 +150,7 @@ class FixturePagingBroker {
   final List<Map<String, Object?>> _appended = [];
   final List<(FakeBrokerSocket, Map<String, Object?>, PagingRequest?)> _held =
       [];
+  final List<(FakeBrokerSocket, Map<String, Object?>)> _heldHistory = [];
 
   /// Older-direction requests.
   List<PagingRequest> get older => [
@@ -203,6 +207,16 @@ class FixturePagingBroker {
     }
   }
 
+  /// Sends every attach the history it opened without.
+  void releaseHistory() {
+    holdingHistory = false;
+    final frames = List.of(_heldHistory);
+    _heldHistory.clear();
+    for (final (target, frame) in frames) {
+      target.emit(frame);
+    }
+  }
+
   /// A fresh attach frame: the newest page as a reset.
   Map<String, Object?> tailFrame({int? clientMessageId}) {
     final count = durableCount;
@@ -248,13 +262,14 @@ class FixturePagingBroker {
             durableCount - since <= reconnectCap
         ? suffixFrame(since, durableCount)
         : tailFrame();
+    if (holdingHistory) _heldHistory.add((target, history));
     return [
       (hello ?? broker.helloFrame)(),
       {
         'kind': 'session',
         'info': {...session, 'control': FakeBroker.drivingControl},
       },
-      history,
+      if (!holdingHistory) history,
     ];
   }
 

@@ -2061,9 +2061,11 @@ final class TranscriptHistoryWindow {
   /// rest released, exactly reloadable from where the page begins, and the
   /// rows kept beside the range that belong to that rest move with it. A page
   /// that overlaps an older neighbour it cannot join by cursor is joined by
-  /// the rows they share (see [_joinOverlappingOlderPage]). Rows kept beside
-  /// any range that the page returns, or that followed rows it returns, come
-  /// back into place (see [_settleResidues]).
+  /// the rows they share (see [_joinOverlappingOlderPage]), and one that ran
+  /// past an open range takes only what the run before it does not hold (see
+  /// [_withoutRunBefore]). Rows kept beside any range that the page returns, or
+  /// that followed rows it returns, come back into place (see
+  /// [_settleResidues]).
   ///
   /// In the [reportView], the rows it does not draw are held as shells on
   /// every page a reload returns whole, before the budget is fitted (see
@@ -2141,7 +2143,7 @@ final class TranscriptHistoryWindow {
         residue.newerCursor == requestedCursor;
     final weaves = exactReload && residueHere;
     final woven = weaves ? _weaveResidue(pageMessages, residue) : null;
-    final inserted = TranscriptHistoryPage(
+    final reloaded = TranscriptHistoryPage(
       messages: woven?.messages ?? pageMessages,
       olderCursor: exactReload ? released!.olderCursor : pageStart,
       newerCursor: requestedCursor,
@@ -2150,6 +2152,18 @@ final class TranscriptHistoryWindow {
       reloadLimit: pagePageable,
       liveOnlyRows: woven?.liveOnly ?? const [],
     );
+    final runBefore = openRange
+        ? _savedRunBefore(pages, insertionIndex)
+        : const <AgentMessage>[];
+    final runLoaded = runBefore.any(_isOverlapEvidence);
+    final inserted = runLoaded
+        ? _withoutRunBefore(
+                reloaded,
+                runBefore,
+                boundary: pages[insertionIndex - 1].newerCursor!,
+              ) ??
+              reloaded
+        : reloaded;
     final candidate = <TranscriptHistoryPage>[
       ...pages.take(insertionIndex),
       inserted,
@@ -2168,11 +2182,15 @@ final class TranscriptHistoryWindow {
           previous.newerCursor == released.olderCursor;
       if (previous.newerCursor == null ||
           previous.newerCursor != inserted.olderCursor) {
-        final joined = _joinOverlappingOlderPage(
-          previous,
-          inserted,
-          protectedKey: preserveMessageKey,
-        );
+        // A page that holds none of the run before its open range ended
+        // inside the range.
+        final joined = runLoaded
+            ? null
+            : _joinOverlappingOlderPage(
+                previous,
+                inserted,
+                protectedKey: preserveMessageKey,
+              );
         if (joined != null) {
           if (meetsOpenRange) {
             closesOpenRange = true;
@@ -2254,7 +2272,7 @@ final class TranscriptHistoryWindow {
       remainderStart = _consumeBackwardOpenRange(
         nextReleased,
         behind: released.olderCursor,
-        reached: pageStart,
+        reached: inserted.olderCursor,
         stop: insertionIndex > 0 ? pages[insertionIndex - 1].newerCursor : null,
       );
     }
@@ -2538,11 +2556,18 @@ _fitTranscriptBudget(
 
   // The first live row after a page lands must not open a gap in that
   // page again. Use the same on-screen allowance during live updates, but
-  // always make room for the live tail when it reaches its own limit.
+  // always make room for the live tail when it reaches its own limit. A
+  // reader at the end protects no row, yet with steps folded the earlier pages
+  // they loaded can still be on screen there.
   var screening =
       keepReaderRows &&
       inView.isNotEmpty &&
-      (pinned != null || (protectedKey != null && !tailOver(input)));
+      (pinned != null ||
+          (!tailOver(input) &&
+              (protectedKey != null ||
+                  input.any(
+                    (page) => !page.isTail && page.messages.any(visibleRow),
+                  ))));
   bool onScreen(TranscriptHistoryPage page) =>
       screening && page.messages.any(visibleRow);
 
@@ -3552,6 +3577,90 @@ _joinOverlappingOlderPage(
       reloadLimit: null,
     ),
     newer: joinedNewer,
+  );
+}
+
+/// The rows a reload returns in the loaded run that ends where the gap before
+/// the page at [index] begins, oldest first: the pages before it that meet by
+/// cursor, back to the next gap. Empty when that run was released, even where
+/// rows no reload returns were kept beside it.
+List<AgentMessage> _savedRunBefore(
+  List<TranscriptHistoryPage> pages,
+  int index,
+) {
+  if (index <= 0) return const [];
+  final run = <List<AgentMessage>>[];
+  var boundary = pages[index - 1].newerCursor;
+  for (var at = index - 1; at >= 0 && boundary != null; at--) {
+    final page = pages[at];
+    if (page.isTail || page.newerCursor != boundary) break;
+    final liveOnly = page.liveOnlyRows.toSet();
+    run.add([
+      for (var row = 0; row < page.messages.length; row++)
+        if (!liveOnly.contains(row)) page.messages[row],
+    ]);
+    if (page.headReleased) break;
+    boundary = page.olderCursor;
+  }
+  return [for (final rows in run.reversed) ...rows];
+}
+
+/// [page], paged back from the newer end of an open range, without the rows
+/// [run] holds (see [_savedRunBefore]): the page ran past where the range
+/// began, so it starts at [boundary], where the run ends. The run keeps its
+/// own rows, with those no reload returns in their places, however many short
+/// pages it is made of. Null when the page holds none of them: it ended inside
+/// the range.
+TranscriptHistoryPage? _withoutRunBefore(
+  TranscriptHistoryPage page,
+  List<AgentMessage> run, {
+  required String boundary,
+}) {
+  final rows = page.messages;
+  final evidence = <String>{
+    for (final message in run)
+      if (_isOverlapEvidence(message)) ?stableTranscriptMessageKey(message),
+  };
+  final last = rows.lastIndexWhere(
+    (message) => evidence.contains(stableTranscriptMessageKey(message)),
+  );
+  if (last < 0) return null;
+  // The rows after that one in the run that prove no position alone (an error
+  // card, a state row) follow it in the page too.
+  final lastKey = stableTranscriptMessageKey(rows[last]);
+  final tail = run.sublist(
+    run.lastIndexWhere(
+          (message) => stableTranscriptMessageKey(message) == lastKey,
+        ) +
+        1,
+  );
+  final keys = <String>{
+    for (final message in tail) ?stableTranscriptMessageKey(message),
+  };
+  final keyless = [
+    for (final message in tail)
+      if (stableTranscriptMessageKey(message) == null)
+        _keylessRowSignature(message),
+  ];
+  var start = last + 1;
+  for (var index = start; index < rows.length; index++) {
+    final key = stableTranscriptMessageKey(rows[index]);
+    final held = key == null
+        ? keyless.remove(_keylessRowSignature(rows[index]))
+        : keys.contains(key);
+    if (held) {
+      start = index + 1;
+    } else if (isBackwardPageableTranscriptMessage(rows[index])) {
+      break;
+    }
+  }
+  final rest = rows.sublist(start);
+  return TranscriptHistoryPage(
+    messages: rest,
+    olderCursor: boundary,
+    newerCursor: page.newerCursor,
+    isTail: false,
+    reloadLimit: _pageableRowCount(rest),
   );
 }
 

@@ -224,6 +224,7 @@ class SessionDetailController
   bool _newerHistoryOffered = false;
   bool _newerPagingRefused = false;
   bool _lastHistoryPageAwaitsReader = false;
+  int _historySlotWaiters = 0;
   // Every refresh still answerable on this socket, with the cursor it was
   // asked from: never more than one per cursor, and settled once a frame
   // moves the window off that cursor.
@@ -2944,6 +2945,19 @@ class SessionDetailController
   /// Whether this attach can page NEWER history (contract revision 28): its
   /// broker offered it on the last history frame and has not refused it.
   bool get canLoadNewerHistory => _canLoadNewerHistory;
+
+  /// The position the reader's page in flight was asked from, or null when no
+  /// page is, or when it belongs to a search (which shows its own progress).
+  ///
+  /// The view shows one page loading in one place: the start of what is
+  /// loaded, or the released range this position is an edge of.
+  String? get historyPageCursorInFlight =>
+      _promptPageReply == null ? _historyPageCursorInFlight : null;
+
+  /// Whether a page request waits for a background read to free the wire. It
+  /// has not been sent, so a transcript that is not loading says nothing about
+  /// it.
+  bool get historyPageRequestWaiting => _historySlotWaiters > 0;
 
   /// Whether the answer to the latest history page request refused the page
   /// for want of room (see [TranscriptHistoryPageRejection.noRoom]): asking

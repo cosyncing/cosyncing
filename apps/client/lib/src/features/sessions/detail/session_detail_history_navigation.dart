@@ -242,13 +242,16 @@ extension TranscriptHistoryNavigation on TranscriptHistoryWindow {
     return null;
   }
 
-  /// Whether the gap reloading from [reloadCursor] is an open range: one
-  /// whose row count is unknown (the gap a capped reconnect left). A backward
-  /// page cannot know where such a range began, so it fills from its older
-  /// edge with newer pages, which stop exactly where it ends.
+  /// Whether only newer pages can fill the gap reloading from [reloadCursor]:
+  /// it is an open range (its row count is unknown: the gap a capped reconnect
+  /// left), and the run before it is not loaded. A page back from its newer
+  /// end could then run past where it began with nothing to show it; the rows
+  /// of a loaded run do show it (see [prependPage]).
   bool reloadsOnlyForward(String reloadCursor) {
     final range = releasedRanges[reloadCursor];
-    return range != null && range.pageableRows == null;
+    if (range == null || range.pageableRows != null) return false;
+    final at = pages.indexWhere((page) => page.olderCursor == reloadCursor);
+    return at > 0 && !_savedRunBefore(pages, at).any(_isOverlapEvidence);
   }
 
   /// Rows the open tail received live past its broker boundary — the rows a
@@ -520,10 +523,11 @@ final Expando<int> _liveRowBytes = Expando<int>('liveRowBytes');
 /// now ends at, or null when nothing is left.
 ///
 /// Only the ranges behind it say where the page stopped: when [reached] is
-/// one of their boundaries the page covered everything down to it; otherwise
-/// it ended inside the open range or a range behind it, which no count says,
-/// so the rest of the gap becomes one open range ending at [reached]. Either
-/// way no range is left ending before the boundary it starts at.
+/// [stop], or one of their boundaries, the page covered everything down to it;
+/// otherwise it ended inside the open range or a range behind it, which no
+/// count says, so the rest of the gap becomes one open range ending at
+/// [reached]. Either way no range is left ending before the boundary it starts
+/// at.
 String? _consumeBackwardOpenRange(
   Map<String, TranscriptReleasedRange> ranges, {
   required String? behind,
@@ -540,7 +544,7 @@ String? _consumeBackwardOpenRange(
     if (range == null || boundaries.contains(range.olderCursor)) break;
     boundaries.add(range.olderCursor);
   }
-  final reachedAt = reached == null
+  final reachedAt = reached == null || reached == stop
       ? boundaries.length - 1
       : boundaries.indexOf(reached);
   final covered = reachedAt < 0 ? boundaries.length - 1 : reachedAt;
@@ -549,7 +553,7 @@ String? _consumeBackwardOpenRange(
   }
   if (reachedAt >= 0 || reached == null) return null;
   ranges[reached] = TranscriptReleasedRange(
-    olderCursor: boundaries.last,
+    olderCursor: stop ?? boundaries.last,
     pageableRows: null,
   );
   return reached;
