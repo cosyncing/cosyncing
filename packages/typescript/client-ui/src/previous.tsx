@@ -4,6 +4,7 @@ import type { Host, LocalStatus, PreviousChoices, PreviousResult, PreviousSummar
 import { InstallServer } from './install-server';
 import { Copy, Group } from './fields';
 import { formatMessage, t, tr } from './i18n';
+import { mac } from './keys';
 
 const issues = {
   busy: 'The previous app was saving changes. Try again.',
@@ -80,7 +81,8 @@ export function PreviousApp({ previous, first, finished, imported }: {
     <input type="checkbox" checked={choices[key]} disabled={busy} onChange={e => select({ ...choices, [key]: e.target.checked })}/>
     <Copy title={title} hint={hint}/><small>{counts[key]}</small></label>;
   const nothing = !(Object.keys(counts) as (keyof PreviousChoices)[]).some(key => counts[key] && choices[key]);
-  return <Group title={t('Continue from the previous app')} hint={some && reviewing && !result ? t('The previous app keeps everything, and nothing already here is replaced.') : undefined}>
+  return <Group title={t('Continue from the previous app')} hint={some && reviewing && !result ? [t('The previous app keeps everything, and nothing already here is replaced.'),
+    mac && counts.servers && t('macOS asks for your login password for each sign-in. Its dialog names “security”, a part of macOS.')].filter(Boolean).join(' ') : undefined}>
     {result ? <><Outcome result={result}/>
       <div className="setting-actions"><button className="primary" onClick={() => location.reload()}>{tr('done')}</button></div></> : <>
       {problem && <div className="setting outcome" role="alert"><CircleAlert className="act"/><Copy title={problem}/>

@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { output } from './system';
 
 app.setName('cosyncing');
+// Chromium asks a second password service first and waits half a minute where
+// that one does not answer. The desktop's own password store is enough.
+if (process.platform === 'linux') app.commandLine.appendSwitch('disable-features', 'DbusSecretPortal');
 const folder = join(app.getPath('appData'), 'cosyncing-desktop');
 const trial = folder + '-preview';
 // Copies from before the first release kept their profile under another name. While

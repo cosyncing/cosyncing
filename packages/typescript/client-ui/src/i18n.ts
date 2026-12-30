@@ -277,6 +277,7 @@ const extra: Record<string, [string, string, string, string]> = {
   "Looking for the previous app…": ["正在查找旧版应用…", "以前のアプリを探しています…", "이전 앱을 찾는 중…", "Buscando la aplicación anterior…"],
   "Its data is in the file cosyncing_client.sqlite.": ["其数据保存在文件 cosyncing_client.sqlite 中。", "データは cosyncing_client.sqlite というファイルにあります。", "데이터는 cosyncing_client.sqlite 파일에 있습니다.", "Sus datos están en el archivo cosyncing_client.sqlite."],
   "The previous app keeps everything, and nothing already here is replaced.": ["旧版应用的数据会保留，这里已有的内容也不会被替换。", "以前のアプリのデータは残り、ここにある内容も置き換えられません。", "이전 앱의 데이터는 그대로 남고 여기 있는 내용도 바뀌지 않습니다.", "La aplicación anterior lo conserva todo y nada de lo que hay aquí se sustituye."],
+  "macOS asks for your login password for each sign-in. Its dialog names “security”, a part of macOS.": ["macOS 会为每个登录信息询问你的登录密码。对话框中显示的 “security” 是 macOS 的一部分。", "macOS はサインイン情報ごとにログインパスワードを尋ねます。ダイアログに表示される “security” は macOS の一部です。", "macOS가 로그인 정보마다 로그인 암호를 묻습니다. 대화 상자에 표시되는 “security”는 macOS의 일부입니다.", "macOS pide la contraseña de inicio de sesión para cada acceso guardado. Su cuadro de diálogo menciona “security”, que forma parte de macOS."],
   "Servers and sign-ins": ["服务器和登录信息", "サーバーとサインイン", "서버 및 로그인", "Servidores y accesos"],
   "Appearance, language, notifications and how conversations look": ["外观、语言、通知和对话显示方式", "外観、言語、通知、会話の表示", "모양, 언어, 알림 및 대화 표시", "Apariencia, idioma, notificaciones y aspecto de las conversaciones"],
   "Messages you wrote but did not send": ["已写但未发送的消息", "書いたまま送っていないメッセージ", "작성했지만 보내지 않은 메시지", "Mensajes escritos y no enviados"],
