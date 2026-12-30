@@ -1755,13 +1755,12 @@ class SessionDetailController
       }
     }
 
-    if (event is MessageWireEvent &&
-        (event.message.type == AgentMessageType.modelOutput ||
-            event.message.type == AgentMessageType.thinking) &&
-        event.message.raw['delta'] is String &&
-        event.message.raw['final'] != true) {
-      // One fixed deadline per batch. A continuous stream must still reach
-      // disk, and a delta must never delay an already due write or receipt.
+    if (event is MessageWireEvent) {
+      // One fixed deadline per batch, whatever kind of row comes: a turn of
+      // tool calls would otherwise encode the whole tail for each of them. A
+      // continuous stream must still reach disk, and a live row must never
+      // delay an already due write or receipt. The end of a turn or of the
+      // session flushes the batch at once, as every way out of it does.
       if (previous == null) {
         _transcriptSaveTimer = Timer(
           const Duration(milliseconds: 500),

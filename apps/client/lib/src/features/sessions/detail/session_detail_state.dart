@@ -1684,16 +1684,15 @@ final Expando<_SessionDetailProjection> _sessionDetailProjectionCache =
 /// while allowing the old state/list to be garbage-collected normally.
 final class _SessionDetailProjection {
   _SessionDetailProjection({
-    required this.eventSummaries,
+    required List<WireEvent> events,
     required this.commands,
     required this.models,
     required this.agents,
     required this.modes,
     required this.latestDraft,
-  });
+  }) : _events = events;
 
   factory _SessionDetailProjection.fromEvents(List<WireEvent> events) {
-    final eventSummaries = <String>[];
     var latestCommands = const <SlashCommand>[];
     var latestModels = const <ModelOption>[];
     var latestAgents = const <AgentOption>[];
@@ -1701,7 +1700,6 @@ final class _SessionDetailProjection {
     DraftWireEvent? latestDraft;
 
     for (final event in events) {
-      eventSummaries.add(describeWireEvent(event));
       switch (event) {
         case CommandsWireEvent(commands: final nextCommands):
           latestCommands = List.unmodifiable(nextCommands);
@@ -1723,7 +1721,7 @@ final class _SessionDetailProjection {
     }
 
     return _SessionDetailProjection(
-      eventSummaries: List<String>.unmodifiable(eventSummaries),
+      events: events,
       commands: latestCommands,
       models: latestModels,
       agents: latestAgents,
@@ -1732,7 +1730,12 @@ final class _SessionDetailProjection {
     );
   }
 
-  final List<String> eventSummaries;
+  final List<WireEvent> _events;
+
+  /// Written out when the Debug view first asks for them.
+  late final List<String> eventSummaries = List<String>.unmodifiable(
+    _events.map(describeWireEvent),
+  );
   final List<SlashCommand> commands;
   final List<ModelOption> models;
   final List<AgentOption> agents;

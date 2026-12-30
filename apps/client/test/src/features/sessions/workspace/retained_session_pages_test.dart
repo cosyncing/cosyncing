@@ -8,6 +8,8 @@ import 'package:cosyncing_client/src/features/connection/provider/connection_pro
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
+import 'package:cosyncing_client/src/features/sessions/sessions.dart'
+    show TranscriptRowWorkCounter, debugTranscriptRowWork;
 import 'package:cosyncing_client/src/features/sessions/workspace/retained_session_pages.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_focus.dart';
 import 'package:cosyncing_client/src/features/voice/controller/read_aloud_controller.dart';
@@ -25,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../../../support/in_memory_read_aloud_preferences_store.dart';
+import '../../../../support/session_detail_page_test_harness.dart';
 
 void main() {
   testWidgets(
@@ -366,6 +369,127 @@ void main() {
       await tester.pump();
     }
   });
+  testWidgets('a hidden page takes live rows only once it is shown again', (
+    tester,
+  ) async {
+    useRoomyTestViewport(tester);
+    const live = SessionRef(
+      tool: 'claude',
+      id: 'session-1',
+      title: 'Live',
+      status: SessionStatus.working,
+    );
+    AgentMessage message(int number) => AgentMessage(
+      type: AgentMessageType.userMessage,
+      id: 'message-$number',
+      raw: {'type': 'user-message', 'text': 'Message $number'},
+    );
+    final connection = ScriptedSessionDetailConnection(
+      events: [
+        HistoryWireEvent(
+          messages: [for (var i = 1; i <= 60; i++) message(i)],
+          reset: true,
+          cursor: 'tail',
+        ),
+      ],
+    );
+    final open = ValueNotifier(_open([live, _b], active: live.key));
+    addTearDown(open.dispose);
+    await tester.pumpWidget(
+      buildSessionDetailTestPage(
+        events: const [],
+        connection: connection,
+        embedded: true,
+        homeBuilder: (page) {
+          Widget pageFor(BuildContext context, SessionRef session) =>
+              session.key == live.key ? page : const SizedBox.shrink();
+          return Scaffold(
+            body: ValueListenableBuilder(
+              valueListenable: open,
+              builder: (context, value, _) => RetainedSessionPages(
+                source: _sourceA,
+                open: value,
+                builder: pageFor,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Message 60'), findsOneWidget);
+
+    var newest = 60;
+    final counter = TranscriptRowWorkCounter();
+    addTearDown(() => debugTranscriptRowWork = null);
+    Future<void> streamWhileHidden() async {
+      open.value = _open([live, _b], active: _b.key);
+      await tester.pumpAndSettle();
+      expect(_offstage(tester, live.key), isTrue);
+      debugTranscriptRowWork = counter;
+      for (var i = 0; i < 20; i++) {
+        newest++;
+        connection.emitEvent(
+          MessageWireEvent(seq: newest, message: message(newest)),
+        );
+        await tester.pump();
+      }
+    }
+
+    await streamWhileHidden();
+    // Another device's draft still lands in the composer nobody is looking at.
+    connection.emitEvent(const DraftWireEvent(text: 'Shared draft', at: 20));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<EditableText>(
+            find.descendant(
+              of: find.byKey(
+                const Key('session-detail-prompt-input'),
+                skipOffstage: false,
+              ),
+              matching: find.byType(EditableText, skipOffstage: false),
+              skipOffstage: false,
+            ),
+          )
+          .controller
+          .text,
+      'Shared draft',
+    );
+    expect(counter.reconciledRows, 0);
+
+    open.value = _open([live, _b], active: live.key);
+    await tester.pumpAndSettle();
+    expect(counter.reconciledRows, isPositive);
+    debugTranscriptRowWork = null;
+    expect(find.text('Message $newest'), findsOneWidget);
+    expect(find.text('Shared draft'), findsOneWidget);
+
+    // Away from the tail, what is being read stays where it was.
+    final transcript = find.byKey(const Key('session-detail-chat-scroll'));
+    await tester.drag(transcript, const Offset(0, 600));
+    await tester.pumpAndSettle();
+    final viewport = tester.getRect(transcript);
+    final reading =
+        [
+          for (var i = 1; i <= newest; i++) find.text('Message $i'),
+        ].firstWhere(
+          (row) =>
+              row.evaluate().isNotEmpty &&
+              tester.getTopLeft(row).dy > viewport.top + 40,
+        );
+    final top = tester.getTopLeft(reading).dy;
+    expect(top, lessThan(viewport.bottom));
+
+    counter.reconciledRows = 0;
+    await streamWhileHidden();
+    expect(counter.reconciledRows, 0);
+    open.value = _open([live, _b], active: live.key);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(reading).dy, closeTo(top, 1));
+    expect(find.text('Message $newest'), findsNothing);
+  });
+
   group('focused pane versus visible set', () {
     testWidgets('a visible pane keeps ticking while another holds focus', (
       tester,

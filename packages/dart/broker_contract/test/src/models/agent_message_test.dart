@@ -956,6 +956,25 @@ void main() {
       }
     });
 
+    test('a tool envelope is decoded once for each message', () {
+      AgentMessage result(Map<String, Object?> semantic) =>
+          AgentMessage.fromJson({'type': 'tool-result', 'semantic': semantic});
+
+      final message = result({
+        'kind': 'command',
+        'command': 'make test',
+        'state': 'completed',
+      });
+      final decoded = message.toolSemantic;
+      expect(decoded?.command?.command, 'make test');
+      expect(message.toolSemantic, same(decoded));
+
+      // Each message has its own, and one without a usable envelope has none.
+      final other = result({'kind': 'command', 'command': 'make'});
+      expect(other.toolSemantic?.command?.command, 'make');
+      expect(result({'kind': 'future'}).toolSemantic, isNull);
+    });
+
     test('missing and future tool classes keep conservative fallbacks', () {
       final missing = AgentMessage.fromJson({
         'type': 'tool-call',
