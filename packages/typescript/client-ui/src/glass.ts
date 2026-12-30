@@ -5,8 +5,7 @@ import { useLayoutEffect, type RefObject } from 'react';
 const bends = /Chrome\//.test(navigator.userAgent);
 // As in the styles of a menu.
 const radius = 18, bezel = 17, strength = 56;
-const lenses = new Map<string, SVGFilterElement>();
-let store: SVGSVGElement | undefined;
+const lenses = new Map<string, string>();
 
 // Red and green say how far each point moves, sideways and down.
 function map(width: number, height: number) {
@@ -29,30 +28,31 @@ function map(width: number, height: number) {
   pen.putImageData(image, 0, 0);
   return canvas.toDataURL();
 }
-const svg = <K extends keyof SVGElementTagNameMap>(name: K, attributes: Record<string, string | number>, ...children: SVGElement[]) => {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', name);
-  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
-  node.append(...children);
-  return node;
-};
+// The lens travels inside the style. The list of a drop-down belongs to the
+// browser, and a filter that lies in the page does not reach it.
 function lens(width: number, height: number) {
-  const id = 'lens-' + width + '-' + height;
-  const known = lenses.get(id);
-  if (known) lenses.delete(id);
-  const box = { x: 0, y: 0, width, height };
-  const filter = known ?? svg('filter', { id, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB', ...box },
-    svg('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: 5, result: 'soft' }),
-    svg('feImage', { href: map(width, height), result: 'map', preserveAspectRatio: 'none', ...box }),
-    svg('feDisplacementMap', { in: 'soft', in2: 'map', scale: strength, xChannelSelector: 'R', yChannelSelector: 'G' }));
-  lenses.set(id, filter);
-  if (!store) document.body.append(store = svg('svg', { 'aria-hidden': 'true', style: 'position:fixed;top:0;width:0;height:0' }));
-  if (!known) store.append(filter);
+  const key = width + ' ' + height;
+  let url = lenses.get(key);
+  if (!url) {
+    const box = `x="0" y="0" width="${width}" height="${height}"`;
+    url = 'url("data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg"><filter id="lens" ${box}
+      filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feImage href="${map(width, height)}" ${box} preserveAspectRatio="none" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="${strength}" xChannelSelector="R" yChannelSelector="G"/>
+    </filter></svg>`) + '#lens")';
+  }
   // Menus have few sizes. The last ones are kept.
-  for (const [old, node] of lenses) if (lenses.size > 12) { node.remove(); lenses.delete(old); }
-  return 'url(#' + id + ')';
+  lenses.delete(key);
+  lenses.set(key, url);
+  if (lenses.size > 12) lenses.delete(lenses.keys().next().value!);
+  return url;
 }
 function fit(el: HTMLElement, width: number, height: number) {
-  if (bends && width && height && document.documentElement.dataset.glass === 'liquid') el.style.setProperty('--lens', lens(Math.round(width), Math.round(height)));
+  if (bends && width && height && document.documentElement.dataset.glass === 'liquid') {
+    el.style.setProperty('--lens', lens(Math.round(width), Math.round(height)));
+    // Bent glass is clearer than frosted glass.
+    el.style.setProperty('--soft', '5px');
+  }
 }
 export function useLens(ref: RefObject<HTMLElement | null>, open: unknown = true) {
   useLayoutEffect(() => {

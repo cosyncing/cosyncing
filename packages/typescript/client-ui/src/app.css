@@ -338,7 +338,7 @@ nav>.search {position:relative}
     box-shadow:inset 0 0 0 1px light-dark(#ffffff80,#ffffff08),var(--shadow)}
 }
 [data-glass=liquid] {
-  & :is(.tab-menu,.server-menu),& ::picker(select) {background:light-dark(#ffffff99,#1c1c1ea6);backdrop-filter:var(--lens,blur(9px)) saturate(1.7);border-color:transparent;border-radius:18px;
+  & :is(.tab-menu,.server-menu),& ::picker(select) {background:light-dark(#ffffff99,#1c1c1ea6);backdrop-filter:blur(var(--soft,9px)) var(--lens,) saturate(1.7);border-color:transparent;border-radius:18px;
     box-shadow:inset 0 0 0 1px light-dark(#ffffffb0,#ffffff1f),inset 1.5px 2px 1.5px -1px light-dark(#fff,#ffffff80),inset -1.5px -2px 1.5px -1px light-dark(#ffffffd9,#ffffff40),0 0 0 .5px light-dark(#0000002b,#000),0 14px 44px light-dark(#0000002e,#000b)}
   & :is(.tab-menu,.server-menu) button,& option {border-radius:12px}
 }

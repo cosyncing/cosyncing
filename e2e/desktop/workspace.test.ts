@@ -1250,9 +1250,9 @@ test('walk the desktop workspace from overview to settings with a draft open', a
       await page.getByRole('menuitemcheckbox', { name: /^Working/ }).click();
       await page.getByRole('menuitem', { name: /^Agent/ }).click();
       await page.getByRole('menuitemcheckbox', { name: /^pi/ }).click();
-      // The edge of a glass menu bends what is behind it, in the menu's own size.
+      // The edge of a glass menu bends what is behind it.
       expect(await page.locator('.filter-menu').first().evaluate(menu => document.documentElement.dataset.glass === 'solid' ||
-        getComputedStyle(menu).backdropFilter.includes('#lens-' + (menu as HTMLElement).offsetWidth + '-'))).toBe(true);
+        getComputedStyle(menu).backdropFilter.includes('#lens'))).toBe(true);
       await capture('filters');
       await page.getByRole('menuitem', { name: /^Last active/ }).click();
       await page.getByRole('menuitemradio', { name: 'Last hour' }).click();
