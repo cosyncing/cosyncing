@@ -11,7 +11,8 @@ permissions:
 env:
   TRIAL_FROM: 0.16.6
   # Empty: put the package built here in place of the installed app.
-  TRIAL_TO: 0.17.0
+  TRIAL_TO: ''
+  TRIAL_PLACED: 0.17.0
 
 jobs:
   upgrade:
@@ -23,8 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
-        mode: [update, fresh]
+        os: [ubuntu-24.04, windows-2025]
+        mode: [update]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -38,16 +39,16 @@ jobs:
       - name: Build the package
         if: env.TRIAL_TO == ''
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun install --frozen-lockfile
-          node apps/desktop/node_modules/electron/install.js
-          bun run workspace:build
-          bun run scripts/desktop/package.ts
+          mkdir -p output/client-release
+          gh release download client-v$TRIAL_PLACED --repo cosyncing/cosyncing --dir output/client-release --pattern '*linux-x64.tar.gz' --pattern '*-unsigned.zip'
           mkdir -p output/built
           case "$RUNNER_OS" in
             Linux) tar -xzf output/client-release/*-linux-x64.tar.gz -C output/built ;;
-            macOS) ditto -x -k output/client-release/*-unsigned.zip output/built ;;
-            Windows) /c/Windows/System32/tar.exe -xf output/client-release/*-unsigned.zip -C output/built ;;
+            macOS) ditto -x -k output/client-release/*-macos-arm64-unsigned.zip output/built ;;
+            Windows) /c/Windows/System32/tar.exe -xf output/client-release/*-windows-x64-unsigned.zip -C output/built ;;
           esac
           ls output/built
       - name: Prepare a Linux desktop

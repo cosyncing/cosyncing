@@ -195,7 +195,7 @@ try {
       note('servers brought over on the Mac', ((await view.run('window.workspace.list().then(l=>l.length)')) as number) === 1, { pressed, text: clean(await view.text()).slice(0, 300) });
     }
     const about = await view.run(`(async()=>[window.workspace.release.version, await window.workspace.release.check().catch(String)])()`);
-    note('new app knows its version', (about as unknown[])?.[0] === to, about);
+    note('new app knows its version', (about as unknown[])?.[0] === (process.env.TRIAL_PLACED || to), about);
     view.close();
     if (!built) {
       const twice = await cosy('update-again', 'update', '--yes', '--manifest', manifest);
