@@ -116,6 +116,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - Typing in the desktop and browser previews no longer replaces a draft from
   another device before you chose one, and your own older draft is no longer
   taken for a change on another device.
+- If the local server fails to start, the desktop preview shows why at the
+  setup step. **Retry** repeats setup without another download.
+- The desktop preview can download the server on Windows computers where
+  PowerShell still defaults to an older version of TLS.
 - The desktop preview opens from a folder with `~`, `[` or `%` in its name.
 - Sessions in the previews show why they could not be opened and offer
   **Retry**, instead of reconnecting forever behind "No messages yet".
