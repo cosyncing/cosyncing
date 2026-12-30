@@ -73,7 +73,7 @@ import {
   spawnResolvedInvocation,
   type SetupDiagnosisContext,
 } from '@cosyncing/adapter-api';
-import type { TokdashEndpoint } from './tokdash-quota.ts';
+import { findRunningTokdash, type TokdashEndpoint } from './tokdash-quota.ts';
 import {
   parseTokdashRuntimeVersion,
   tokdashReportRuntime,
@@ -249,22 +249,6 @@ export const runTokdashCommand: TokdashCommandRunner = (executable, args, timeou
   });
 
 /**
- * Is a Tokdash answering at `baseUrl`?
- *
- * `/health` rather than `/api/quota`: the health route carries `service: "tokdash"`, which distinguishes it
- * from any other process that happens to hold the port. A generic `{"status":"ok"}` would not.
- */
-export async function probeTokdash(
-  context: SetupDiagnosisContext,
-  baseUrl: string,
-): Promise<boolean> {
-  const probe = await context.fetchJson(`${baseUrl}/health`, undefined, HEALTH_TIMEOUT_MS);
-  if (probe.status !== 'ok') return false;
-  const body = probe.json as { service?: unknown } | undefined;
-  return !!body && typeof body === 'object' && body.service === 'tokdash';
-}
-
-/**
  * What the Tokdash at `baseUrl` says it is, read through the diagnosis seam so a fixture answers it.
  *
  * Never throws and never blocks: an unreachable or silent `/api/version` is reported as no version at all,
@@ -348,8 +332,9 @@ export async function provisionTokdash(
   // question to ask because it is the record with fatal-and-compensating writes behind it: a mutation whose
   // ownership would not persist is reversed, so "no ownership" really does mean "cosyncing changed nothing".
   const ownsSomething = options.owned?.installedByBroker === true || options.owned?.serviceStartedByBroker === true;
-  if (!ownsSomething && await probeTokdash(options.context, baseUrl)) {
-    return { baseUrl, status: 'reused', runtime: await readTokdashRuntime(options.context, baseUrl) };
+  if (!ownsSomething) {
+    const running = await findRunningTokdash(options.context, options.endpoint);
+    if (running) return { baseUrl: running, status: 'reused', runtime: await readTokdashRuntime(options.context, running) };
   }
 
   // Checked before any mutation, and after the probe: something already answering there is still reusable,
@@ -499,7 +484,7 @@ export async function provisionTokdash(
     return { baseUrl, status: 'unavailable', reason: 'consent-failed', detail: failureDetail('tokdash quota consent', consent), ownership };
   }
 
-  if (!(await probeTokdash(options.context, baseUrl))) {
+  if (await findRunningTokdash(options.context, options.endpoint) !== baseUrl) {
     return {
       baseUrl,
       status: 'unavailable',

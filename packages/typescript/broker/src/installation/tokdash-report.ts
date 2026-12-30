@@ -411,6 +411,7 @@ async function getJson(
       method: 'GET',
       headers: { accept: 'application/json' },
       cache: 'no-store',
+      redirect: 'error',
       signal: controller.signal,
     });
   } catch (error) {

@@ -4,13 +4,17 @@ Usage reports summarize the local history read by Tokdash. They include tools
 that are not managed by cosyncing; project attribution may cover fewer sources
 than the period totals. Project names are available only to the broker owner.
 
+The broker follows [Tokdash's local API port](installation/prerequisites.md#optional-tokdash-quota-tracking)
+for both reports and quota. Set `COSYNCING_TOKDASH_URL` to override that
+address. The dashboard link below is configured separately.
+
 ## Open your Tokdash recap
 
 Set `COSYNCING_TOKDASH_WEB_URL` in the broker environment to the browser
 address of that machine's Tokdash dashboard, for example
 `https://workstation.example/tokdash/`. Restart the broker and open
 **Settings → Usage overview → Tokdash · 2026 Recap** as the owner. For
-desktop testing on the same host you can use `http://127.0.0.1:55424/`.
+desktop testing on the same host, use the port your dashboard listens on.
 On a phone use an HTTPS address reachable from the phone.
 
 The button opens the serving machine’s 2026 recap over its dashboard in
@@ -78,10 +82,10 @@ costs included in exported images. Cost is excluded from exports by default.
 
 Reports stay in memory for up to five minutes. Complete windows ending before
 the broker's local today can also stay on disk for up to 24 hours, across broker
-restarts. Their runtime and baseline pricing identities must still match;
-successful identity checks are memoized for up to five minutes. A verified disk
-hit warms memory without changing the original report timestamp or extending
-the disk entry's 24-hour deadline.
+restarts. The API address, runtime version and baseline pricing table must
+still match. The broker remembers a successful check for up to five minutes.
+Loading a report from disk preserves its original timestamp and 24-hour
+deadline.
 
 The next read after that deadline rebuilds the report and asks Tokdash to
 refresh its usage, activity, and insights response caches. This allows imported,

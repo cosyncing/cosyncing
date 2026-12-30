@@ -1174,19 +1174,46 @@ try {
     // read-only behaviour and it has to survive the reversal.
     {
       const machine = join(root, 'tokdash-reuse');
+      const dir = join(machine, '.tokdash');
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, 'install.json');
+      const record = { schema: 1, bind: '0.0.0.0', port: 45544 };
+      writeFileSync(path, JSON.stringify(record), { mode: 0o600 });
       const runner = recordingRunner();
+      const running = provisionContext(machine, { healthy: true, tokdashOnPath: false });
       const reuse = await runSetup(setupOptions(machine, new ScriptedPresenter({ quota: true }), {
-        context: provisionContext(machine, { healthy: true }),
+        context: {
+          ...running,
+          fetchJson: async (url: string) => url.startsWith('http://127.0.0.1:45544/')
+            ? running.fetchJson(url) : { status: 'unreachable' as const },
+        },
         tokdashRunner: runner.run,
       }));
       check('a reachable Tokdash is reused, never installed over, and leaves nothing to uninstall',
         reuse.status === 'complete' && reuse.tokdash?.status === 'reused'
-          && runner.calls.length === 0
+          && reuse.tokdash.baseUrl === 'http://127.0.0.1:45544' && runner.calls.length === 0
           && readSetupState(join(machine, '.cosyncing')).tokdash === undefined
           // Not even a completion marker: reuse issued no consent and provisioned nothing, so it has
           // nothing to mark. A later rerun re-probes and reuses again, which is the read-only behaviour.
           && readTokdashCompletion(join(machine, '.cosyncing')) === undefined,
         `${JSON.stringify(reuse.tokdash)} calls=${runner.calls.join(' | ')}`);
+
+      for (const bind of ['::', '[::1]']) {
+        writeFileSync(path, JSON.stringify({ ...record, bind }));
+        check('IPv6 installations use IPv6 loopback', resolveTokdashEndpoint(running).baseUrl === 'http://[::1]:45544', bind);
+      }
+      for (const invalid of [
+        '{', JSON.stringify(record).padEnd(65537),
+        ...[{ schema: 2 }, { bind: '192.0.2.1' }, { bind: 'localhost@192.0.2.1' }, { bind: '::2' },
+          { port: 0 }, { port: 65536 }, { port: 1.5 }, { port: '45544' },
+        ].map((fields) => JSON.stringify({ ...record, ...fields })),
+      ]) {
+        writeFileSync(path, invalid);
+        check('invalid Tokdash hints leave setup at the default', resolveTokdashEndpoint(running).isDefault);
+      }
+      unlinkSync(path);
+      mkdirSync(path);
+      check('a directory cannot supply a Tokdash endpoint', resolveTokdashEndpoint(running).isDefault);
     }
 
     // 2) Nothing answering and nothing installed: install, run Tokdash's own onboarding, then turn quota
@@ -1402,8 +1429,10 @@ try {
 
       // The default endpoint keeps the bare invocation: Tokdash's own defaults already are that address, and
       // restating them is a second place for the two to drift apart.
-      const unset = tokdashSetupArgs(resolveTokdashEndpoint(undefined))?.join(' ');
-      const explicit = tokdashSetupArgs(resolveTokdashEndpoint(TOKDASH_DEFAULT_BASE_URL))?.join(' ');
+      const unset = tokdashSetupArgs(resolveTokdashEndpoint(contextFor(machine)))?.join(' ');
+      const explicit = tokdashSetupArgs(resolveTokdashEndpoint(contextFor(machine, {
+        COSYNCING_TOKDASH_URL: TOKDASH_DEFAULT_BASE_URL,
+      })))?.join(' ');
       check('the default endpoint is still provisioned with Tokdash\'s own defaults, unstated',
         unset === 'setup --auto --yes' && explicit === 'setup --auto --yes',
         `unset=${unset} explicit=${explicit}`);
@@ -1415,7 +1444,7 @@ try {
       const machine = join(root, 'tokdash-bad-url');
       const bad = 'http://evil.example:55423';
       const runner = recordingRunner();
-      const rejected = resolveTokdashEndpoint(bad);
+      const rejected = resolveTokdashEndpoint(contextFor(machine, { COSYNCING_TOKDASH_URL: bad }));
       const invalid = await runSetup(setupOptions(machine, new ScriptedPresenter({ quota: true }), {
         context: provisionContext(machine, { healthy: false, env: { COSYNCING_TOKDASH_URL: bad } }),
         tokdashRunner: runner.run,
@@ -1432,7 +1461,7 @@ try {
       // `setup --yes` — which put the password in all three. Nothing retains it now, so nothing can print it.
       {
         const secret = 'http://leaked-user:leaked-secret@127.0.0.1:55423';
-        const endpoint = resolveTokdashEndpoint(secret);
+        const endpoint = resolveTokdashEndpoint(contextFor(machine, { COSYNCING_TOKDASH_URL: secret }));
         // Every rendering of the refusal, on every surface, from the one resolution.
         const surfaces = [
           JSON.stringify(endpoint),
@@ -1442,15 +1471,8 @@ try {
         ];
         // The non-interactive path prints its own line, at the same point the wizard prints its warning.
         let scripted = '';
-        const priorUrl = process.env.COSYNCING_TOKDASH_URL;
-        process.env.COSYNCING_TOKDASH_URL = secret;
-        try {
-          await createNonInteractiveSetupPresenter({ write: (value) => { scripted += value; } })
-            .confirmQuotaWarnings({ setupState: {} } as unknown as SetupInspection);
-        } finally {
-          if (priorUrl === undefined) delete process.env.COSYNCING_TOKDASH_URL;
-          else process.env.COSYNCING_TOKDASH_URL = priorUrl;
-        }
+        await createNonInteractiveSetupPresenter({ write: (value) => { scripted += value; } })
+          .confirmQuotaWarnings({ setupState: {} } as unknown as SetupInspection, endpoint);
         surfaces.push(scripted);
         // And the broker's own startup warning, which is built from the same reason phrase.
         surfaces.push(`ignoring COSYNCING_TOKDASH_URL (value withheld): `

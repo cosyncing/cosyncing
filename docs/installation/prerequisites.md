@@ -49,6 +49,17 @@ bun --version
 data. It is strongly recommended for quota tracking and warnings, but it is not
 required for the broker, sessions, pairing, or Drive.
 
+Setup and the broker use the local address in `COSYNCING_TOKDASH_URL` if
+it is a valid loopback HTTP or HTTPS URL without credentials. Otherwise
+they read the port from `install.json` in `TOKDASH_DATA_DIR` or, by default,
+`~/.tokdash`. Only local connections are allowed. The default address is
+`http://127.0.0.1:55423`.
+
+The broker checks for a port change on the next read after a minute or as
+soon as Tokdash stops answering. If the recorded port is down, the broker
+can use the default port unless Tokdash reports a different instance ID
+from the one in the local `instance.json`.
+
 When you enable Tokdash during `cosyncing setup`, setup behaves as follows:
 
 1. Reuse a healthy Tokdash already running at the configured local endpoint.

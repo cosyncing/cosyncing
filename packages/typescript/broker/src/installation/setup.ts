@@ -63,7 +63,7 @@ import {
 } from './installation-lock.ts';
 import { PRODUCT_IDENTITY } from '@cosyncing/protocol';
 import { inspectRuntimeAssets, resolveFlutterWebRoot, serviceFlutterWebRoot } from '../runtime/runtime-assets.ts';
-import { resolveTokdashEndpoint } from './tokdash-quota.ts';
+import { resolveTokdashEndpoint, type TokdashEndpoint } from './tokdash-quota.ts';
 import {
   provisionTokdash,
   TOKDASH_PACKAGE,
@@ -494,7 +494,7 @@ export interface SetupPresenter {
    */
   claudeModAnsweredThisRun?(): boolean;
   chooseService(inspection: Readonly<SetupInspection>): Promise<SetupPromptResult<SetupServiceChoice>>;
-  confirmQuotaWarnings(inspection: Readonly<SetupInspection>): Promise<SetupPromptResult<boolean>>;
+  confirmQuotaWarnings(inspection: Readonly<SetupInspection>, endpoint: TokdashEndpoint): Promise<SetupPromptResult<boolean>>;
   showPlan(plan: Readonly<SetupPlan>, inspection: Readonly<SetupInspection>): Promise<void> | void;
   confirmApply(plan: Readonly<SetupPlan>): Promise<SetupPromptResult<boolean>>;
   /**
@@ -2465,7 +2465,7 @@ export function tokdashProvisionCapability(
  * which the marker is written and the ordinary rerun evaluates nothing again.
  */
 function tokdashProvisioningUnfinished(home: string, context: SetupDiagnosisContext): boolean {
-  const endpoint = resolveTokdashEndpoint(context.env.COSYNCING_TOKDASH_URL);
+  const endpoint = resolveTokdashEndpoint(context);
   return readTokdashCompletion(home)?.baseUrl !== endpoint.baseUrl;
 }
 
@@ -2481,7 +2481,7 @@ async function runTokdashProvisioning(options: {
   runner?: TokdashCommandRunner;
   now?: () => Date;
 }): Promise<TokdashProvisionOutcome> {
-  const endpoint = resolveTokdashEndpoint(options.context.env.COSYNCING_TOKDASH_URL);
+  const endpoint = resolveTokdashEndpoint(options.context);
   const owned = readTokdashOwnership(options.home);
   return provisionTokdash({
     context: options.context,
@@ -2914,7 +2914,7 @@ export async function runSetup(dependencies: SetupDependencies): Promise<SetupCo
   // one prompt later. It remains separately RECEIPTED, so uninstall still only reverses what setup enabled.
   // launchd has no equivalent and keeps its documented divergence: the agent runs GUI login to logout.
   const lingering = service === 'systemd';
-  const quota = await dependencies.presenter.confirmQuotaWarnings(inspection);
+  const quota = await dependencies.presenter.confirmQuotaWarnings(inspection, resolveTokdashEndpoint(context));
   if (quota === SETUP_PROMPT_CANCELLED) return cancelled(dependencies, inspection, recovered, 'quota-warning choice');
   const choices: SetupChoices = {
     language,

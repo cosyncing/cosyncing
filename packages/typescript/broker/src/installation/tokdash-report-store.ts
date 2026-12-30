@@ -140,6 +140,7 @@ export async function fetchTokdashPricingIdentity(
       method: 'GET',
       headers: { accept: 'application/json' },
       cache: 'no-store',
+      redirect: 'error',
       signal: controller.signal,
     });
     if (!response.ok) return null;
@@ -165,9 +166,10 @@ export async function fetchTokdashPricingIdentity(
 export function tokdashReportStoreFingerprint(
   runtimeVersion: string | null,
   pricingIdentity: string | null,
+  baseUrl: string,
 ): string | null {
   if (runtimeVersion === null || pricingIdentity === null) return null;
-  return `r${TOKDASH_REPORT_STORE_REVISION}|tokdash:${runtimeVersion}|pricing:${pricingIdentity}`;
+  return `r${TOKDASH_REPORT_STORE_REVISION}|tokdash:${runtimeVersion}|pricing:${pricingIdentity}|endpoint:${baseUrl}`;
 }
 
 /** One stored window. */

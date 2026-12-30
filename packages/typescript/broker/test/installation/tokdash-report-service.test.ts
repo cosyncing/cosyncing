@@ -8,9 +8,11 @@
  * stored entry from the future is never trusted.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createSetupDiagnosisContext } from '../../src/installation/diagnosis-context.ts';
+import { TOKDASH_DEFAULT_BASE_URL, TokdashReader } from '../../src/installation/tokdash-quota.ts';
 import { fetchTokdashReport, TokdashReportCache, tokdashRecapUrl } from '../../src/installation/tokdash-report.ts';
 import { TokdashReportService } from '../../src/installation/tokdash-report-service.ts';
 import {
@@ -100,8 +102,8 @@ function fixture(options: { identityTtlMs?: number } = {}) {
   }) as typeof fetch;
   const store = () => new TokdashReportStore({ path: file, now: () => now });
   /** A broker process: fresh memory over the same store file. */
-  const broker = () => new TokdashReportService({
-    baseUrl: 'http://127.0.0.1:9876',
+  const broker = (baseUrl = 'http://127.0.0.1:9876') => new TokdashReportService({
+    baseUrl,
     store: store(),
     cache: new TokdashReportCache({ now: () => now }),
     now: () => now,
@@ -112,6 +114,46 @@ function fixture(options: { identityTtlMs?: number } = {}) {
 }
 
 describe('tokdash report time budgets', () => {
+  test('a live listener moves, then a different Tokdash answers on the default port', async () => {
+    const f = fixture();
+    const dir = mkdtempSync(join(root, 'data-'));
+    const path = join(dir, 'install.json');
+    const localId = crypto.randomUUID();
+    let otherId: string | undefined = crypto.randomUUID();
+    writeFileSync(join(dir, 'instance.json'), JSON.stringify({ schema_version: 1, instance_id: localId }), { mode: 0o600 });
+    const reader = new TokdashReader({
+      ...createSetupDiagnosisContext({ homeDir: root, env: { TOKDASH_DATA_DIR: dir } }),
+      fetchJson: async (url) => url === `${TOKDASH_DEFAULT_BASE_URL}/health`
+        ? { status: 'ok', json: { service: 'tokdash', instance_id: otherId } }
+        : { status: 'unreachable' },
+    }, f.now);
+    const tokens = async (url: string) => (await f.broker(url).read(AUGUST)).entry.report.totals.tokens;
+    expect(await reader.read(tokens)).toBe(100);
+    for (const port of [45544, 45545]) {
+      writeFileSync(path, JSON.stringify({ schema: 1, bind: '127.0.0.1', port }), { mode: 0o600 });
+      utimesSync(path, new Date(f.now()), new Date(f.now()));
+      f.tokdash.tokens += 10;
+      f.advance(60_000);
+      expect(await reader.read(tokens)).toBe(f.tokdash.tokens);
+      expect(f.tokdash.calls.at(-1)?.port).toBe(String(port));
+    }
+
+    const reads: string[] = [];
+    const onlyDefault = async (url: string) => {
+      reads.push(url);
+      if (url !== TOKDASH_DEFAULT_BASE_URL) throw new Error('offline');
+      return tokens(url);
+    };
+    await expect(reader.read(onlyDefault)).rejects.toThrow('offline');
+    expect(reads).toEqual(['http://127.0.0.1:45545']);
+    rmSync(path);
+    await expect(reader.read(onlyDefault)).rejects.toThrow('offline');
+    otherId = localId;
+    expect(await reader.read(onlyDefault)).toBe(120);
+    otherId = undefined;
+    expect(await reader.read(onlyDefault)).toBe(120);
+  });
+
   test('a failed identity read is not remembered: the next window is kept', async () => {
     const f = fixture();
     const service = f.broker();

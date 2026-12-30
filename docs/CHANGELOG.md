@@ -209,6 +209,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   still showing sessions that need input.
 - If you saved the same server under both its local address and its Tailscale
   Serve address, the app now joins them into one entry automatically.
+- Usage and quota now follow Tokdash when its port changes. Windows and WSL
+  can each show their own figures without a manual port setting.
 
 ## 0.16.6 — 2026-12-29
 
