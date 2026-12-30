@@ -656,7 +656,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     choices.set(conversation, value);
     select(value);
   }
-  const [conflict, setConflict] = useState(false);
+  const [conflict, setConflict] = useState<{ text: string }>();
   const prompt = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -664,6 +664,15 @@ export function Composer({ account, conversation, client, state, quoted, dictate
   const editing = useRef(!!text);
   const { allowed, why, driveButton, stop, context, used, currentModel } = sessionControls(state, conversation, fail);
   const rev = useRef(0);
+  // What this device last agreed on with the server, and what it sent since.
+  // While the server has one of these, newer text here is simply ahead and
+  // nobody else has written.
+  const sharedKey = account + ':shared-draft:' + sessionKey(conversation.ref);
+  const shared = useRef(load<string[]>(sharedKey, []));
+  function share(...texts: string[]) {
+    shared.current = texts;
+    save(sharedKey, texts);
+  }
   const lastQuote = useRef(quoted);
   const current = useRef(text);
   useEffect(() => {
@@ -678,15 +687,23 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     save(key, value);
     editing.current = local;
     clearTimeout(timer.current);
-    if (!allowed || !local) return;
+    // Until the choice is made, the other text is the only copy of it.
+    if (!allowed || !local || conflict) return;
+    push();
+  }
+  function push() {
+    clearTimeout(timer.current);
     const attachment = conversation.attachment;
     timer.current = setTimeout(() => {
       if (attachment !== conversation.attachment || !conversation.snapshot().session?.authority?.canMutate) return;
       const updateId = newId();
       if (pending.current.size >= 32) pending.current.delete(pending.current.values().next().value!);
       pending.current.add(updateId);
-      try { conversation.send({ kind: 'draft', text: value, baseRevision: rev.current, updateId }); }
-      catch (e) { fail(errorText(e)); }
+      const value = current.current;
+      try {
+        conversation.send({ kind: 'draft', text: value, baseRevision: rev.current, updateId });
+        share(...shared.current.slice(-3), value);
+      } catch (e) { fail(errorText(e)); }
     }, 350);
   }
   useEffect(() => {
@@ -709,16 +726,31 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     if (!draft || draft.revision < rev.current) return;
     rev.current = draft.revision;
     if (draft.updateId && pending.current.delete(draft.updateId)) {
+      share(draft.text);
       if (draft.text === current.current) editing.current = false;
       return;
     }
-    if (draft.text === current.current) { editing.current = false; setConflict(false); return; }
+    if (draft.text === current.current) { editing.current = false; share(draft.text); setConflict(undefined); return; }
     // An empty shared draft has nothing to lose. It is what remains after a
     // send, and the text here may never have reached the server.
-    if (!draft.text) { setConflict(false); if (!editing.current) edit('', false); return; }
-    if (editing.current) { clearTimeout(timer.current); setConflict(true); }
-    else edit(draft.text, false);
+    if (!draft.text) {
+      if (!editing.current) take('');
+      else if (conflict) keepMine();
+      return;
+    }
+    if (!editing.current) take(draft.text);
+    else if (shared.current.includes(draft.text)) push();
+    else { clearTimeout(timer.current); setConflict({ text: draft.text }); }
   }, [state.draft]);
+  function take(value: string) {
+    setConflict(undefined);
+    share(value);
+    edit(value, false);
+  }
+  function keepMine() {
+    setConflict(undefined);
+    push();
+  }
   const [progress, update] = useState('');
   useEffect(() => {
     if (!error) return;
@@ -747,8 +779,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
         { kind: 'prompt', text, files: staged.length ? staged : undefined,
           ...overrides, draftRevision: rev.current });
       if (current.current === text) {
-        edit('', false);
-        setConflict(false);
+        take('');
         if (reply.draftCleared === false || command && !files.length) {
           const baseRevision = reply.draftCleared === false ? reply.draftRevision :
             state.draft?.text === text ? state.draft.revision : undefined;
@@ -809,15 +840,15 @@ export function Composer({ account, conversation, client, state, quoted, dictate
           keep(versions);
           if (draft !== text) edit(draft, false);
           editing.current = true;
-          setConflict(false);
+          setConflict(undefined);
           save(recovery + ':seen', true);
           chooseDraft(false);
         }}>{draft}</button>)}
     </Dialog>}
     {conflict && <div className="draft-conflict" role="alert"><MonitorSmartphone/>
-      <span><strong>{t('Changed on another device')}</strong><small className="truncate" title={state.draft!.text}>{state.draft!.text}</small></span>
-      <button className="outline" onClick={() => { setConflict(false); edit(text); }}>{t('Keep mine')}</button>
-      <button className="outline" onClick={() => { setConflict(false); edit(state.draft!.text, false); }}>{t('Use the other')}</button></div>}
+      <span><strong>{t('Changed on another device')}</strong><small className="truncate" title={conflict.text}>{conflict.text}</small></span>
+      <button className="outline" onClick={keepMine}>{t('Keep mine')}</button>
+      <button className="outline" onClick={() => take(conflict.text)}>{t('Use the other')}</button></div>}
     {error && <div role="alert">{error}<button title={t('Dismiss')} onClick={() => fail('')}><X/></button></div>}
     {progress && <small>{progress}<button onClick={() => upload.current?.abort(Error(t('Upload paused. Send to resume.')))}>{t('Pause upload')}</button></small>}
     {!!files.length && <div className="chips" aria-busy={!!saving} title={saving && t('Saving')}>{files.map(({ file, uploadId }, i) => <button key={i} disabled={busy} onClick={() => {
@@ -836,7 +867,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     <div className="bar"><input hidden multiple type="file" ref={picker} onChange={e => { attach(e.target.files); e.target.value = ''; }}/>
       <button title={t('Attach files')} disabled={busy || restoring} onClick={() => picker.current?.click()}><Paperclip/></button>
       {allowed && <button title={t('Schedule message')} onClick={schedule}><CalendarClock/></button>}
-      <Dictation native={dictate} disabled={busy || conflict} fail={fail} append={value => {
+      <Dictation native={dictate} disabled={busy || !!conflict} fail={fail} append={value => {
         edit(current.current + (current.current && !/\s$/.test(current.current) ? ' ' : '') + value);
       }}/>
       {allowed && <>
@@ -859,7 +890,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
         {used !== undefined && <meter aria-hidden min={0} max={100} value={used} data-low={used >= 80 ? 'low' : undefined}/>}
         {compactCount(context.used, true)}{context.max && ' / ' + compactCount(context.max, true)}</small>}
       {stop && <button title={t('Stop')} data-stop onClick={stop}><Square/></button>}
-      <button className="primary" disabled={!allowed || restoring || busy || conflict || !(files.length || text.trim())}
+      <button className="primary" disabled={!allowed || restoring || busy || !!conflict || !(files.length || text.trim())}
         onClick={submit} title={t('Send prompt')} aria-label={t('Send prompt')}><ArrowUp/></button>
     </div></section></footer>;
 }
