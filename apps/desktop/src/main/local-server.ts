@@ -110,7 +110,8 @@ export function watchInstaller(receiveOffer: () => void) {
 }
 
 type Command = (args: string[]) => Promise<string>;
-async function ready(command: Command) {
+export type LocalServer = { origin: string; command: Command };
+export async function ready(command: Command): Promise<LocalServer> {
   const report = JSON.parse(await command(['status', '--json', '--readiness']));
   if (report.product !== 'cosyncing' || report.listener?.ready !== true) throw Error();
   return { origin: listener(report.listener.url), command };
@@ -165,8 +166,8 @@ async function installed() {
   }
 }
 
-export async function pairLocal(save: Save, signal?: AbortSignal, line?: (text: string) => void) {
-  const server = signal ? await ready(await command(signal, line)) : await installed();
+export async function pairLocal(save: Save, local?: LocalServer, signal?: AbortSignal) {
+  const server = local ?? await installed();
   if (!server) throw Error();
   const raw = await server.command(['pair', '--json', '--broker-url', server.origin]);
   const { origin, qr } = offer(raw, server.origin);
