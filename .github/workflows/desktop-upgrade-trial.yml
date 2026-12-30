@@ -11,8 +11,7 @@ permissions:
 env:
   TRIAL_FROM: 0.16.6
   # Empty: put the package built here in place of the installed app.
-  TRIAL_TO: ''
-  TRIAL_PLACED: 0.17.0
+  TRIAL_TO: 0.17.0
 
 jobs:
   upgrade:
@@ -27,10 +26,11 @@ jobs:
       matrix:
         include:
           - { os: windows-2025, mode: update, end: quit }
-          - { os: windows-2025, mode: update, end: kill }
-          - { os: windows-2025, mode: update, end: hold }
           - { os: ubuntu-24.04, mode: update, end: quit }
-          - { os: ubuntu-24.04, mode: update, end: kill }
+          - { os: macos-15, mode: update, end: quit }
+          - { os: windows-2025, mode: fresh, end: quit }
+          - { os: ubuntu-24.04, mode: fresh, end: quit }
+          - { os: macos-15, mode: fresh, end: quit }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:

@@ -113,7 +113,7 @@ function previousServers() {
     const file = join(folder, 'cosyncing_client.sqlite');
     if (!existsSync(file)) continue;
     const db = new Database(file, { readonly: true });
-    try { return (db.query('SELECT count(*) AS n FROM broker_profile_rows').get() as { n: number }).n; } finally { db.close(); }
+    try { return (db.query('SELECT count(*) AS n FROM broker_profile_rows').get() as { n: number }).n; } catch { return 0; } finally { db.close(); }
   }
   return 0;
 }
@@ -169,8 +169,8 @@ try {
   const taken = await offer();
   open();
   await until('pairing of the previous app', taken, 60).catch(error => note('previous app took the offer', false, String(error)));
-  await until('server in the previous app', () => previousServers() > 0, 30).catch(() => 0);
-  note('previous app has a server', previousServers() > 0, previousServers());
+  const servers = await until('server in the previous app', previousServers, 30).catch(() => 0);
+  note('previous app has a server', servers > 0, servers);
   await picture('1-previous-app');
 
   if (built) {
