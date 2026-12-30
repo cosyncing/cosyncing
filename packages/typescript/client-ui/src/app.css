@@ -223,6 +223,7 @@ nav>.search {position:relative}
 .server-menu small {white-space:normal;font-variant-numeric:tabular-nums}
 .server-menu em {font-style:normal;color:var(--amber)}
 .server-menu .keys {margin-left:auto;font-size:.76rem;color:var(--faint)}
+.server-menu .keys,.server-menu .keys>span {display:inline-flex;gap:4px}
 .server-menu i {flex:none;width:8px;height:8px;border-radius:50%}
 .server-menu i.off {box-shadow:inset 0 0 0 1.5px var(--faint)}
 .splitter {flex:none;position:relative;width:1px;background:var(--line);z-index:3;cursor:ew-resize;touch-action:none}
