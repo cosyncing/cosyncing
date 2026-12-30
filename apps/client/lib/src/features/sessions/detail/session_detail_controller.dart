@@ -309,13 +309,22 @@ class SessionDetailController
   /// Accepted deletes whose null Drift emission has not been consumed yet.
   var _ownedDraftDeletesAwaitingObservation = 0;
 
-  /// Current composer value staged synchronously by the mounted page.
-  ///
-  /// This closes the 300 ms debounce window: an accepted write from another
-  /// window can be compared with text already typed here before this window's
-  /// durable write starts. Competing values become an explicit conflict rather
-  /// than one replacing the other.
+  /// What the composer shows, kept current by the mounted page: typing arrives
+  /// through [stageLocalDraft], content the page puts there itself through
+  /// [noteComposerText]. Null until a composer has reported anything.
   String? _stagedLocalDraftText;
+
+  /// Whether [_stagedLocalDraftText] is typing that no durable write holds yet.
+  ///
+  /// Only such text may compete with another writer's value or be written by a
+  /// caller that has no composer. Everything else the composer shows is a copy
+  /// of a value stored earlier: writing that copy back would put an old draft,
+  /// or a prompt that was already sent, in place of a newer one.
+  var _stagedEditPending = false;
+
+  /// Text surfaced without a durable row behind it, until a composer confirms
+  /// it. A composer built later is offered it again.
+  ({String text, int token})? _unbackedSurface;
 
   /// The versioned draft publish awaiting its broker acknowledgement, if any.
   /// Convergence is driven by that answer, never by the socket write.
