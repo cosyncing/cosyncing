@@ -139,6 +139,9 @@ void main() {
       expect(repository.upserts, hasLength(2));
     } finally {
       container.dispose();
+      // The list of open sessions, read for the session's state, closes its
+      // database query on a timer.
+      await tester.pump(Duration.zero);
     }
   });
 
