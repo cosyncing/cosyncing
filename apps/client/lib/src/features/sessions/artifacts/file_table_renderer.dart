@@ -304,6 +304,10 @@ class _TableBodyState extends State<_TableBody> {
     _measure(scale);
     final extent = 32 * scale;
     final rule = BorderSide(color: tokens.separator);
+    final size = [
+      l10n.fileTableRows(_table.rows.length),
+      l10n.fileTableColumns(_table.columns),
+    ].join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -452,8 +456,7 @@ class _TableBodyState extends State<_TableBody> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Text(
-            '${l10n.fileTableRows(_table.rows.length)} · '
-            '${l10n.fileTableColumns(_table.columns)}',
+            size,
             key: const Key('file-table-size'),
             style: theme.textTheme.labelSmall?.copyWith(
               color: tokens.textSecondary,

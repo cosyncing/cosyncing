@@ -26,13 +26,14 @@ SessionFilePreview _preview({
   anchorLine: anchorLine,
 );
 
+/// The first part of a JSON file, which is no whole document to show as a tree.
 SessionFilePreview _json(String text) => SessionFilePreview(
   path: 'out/result.json',
   displayName: 'result.json',
   mimeType: 'application/json',
-  size: text.length,
+  size: 4 * 1024 * 1024,
   limit: 1024 * 1024,
-  truncated: false,
+  truncated: true,
   text: text,
 );
 
@@ -736,9 +737,8 @@ void main() {
       expect(rich, isEmpty);
     });
 
-    testWidgets('JSON on one line opens laid out, with the file under Source', (
-      tester,
-    ) async {
+    testWidgets('the first part of JSON on one line opens laid out, with the '
+        'file under Source', (tester) async {
       final clipboard = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
