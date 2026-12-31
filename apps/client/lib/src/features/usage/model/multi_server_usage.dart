@@ -2,6 +2,7 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/server_reads.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profile.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
+import 'package:cosyncing_client/src/features/usage/model/combined_usage.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_period.dart';
 
 String? _canonicalZone(String? zone) => switch (zone) {
@@ -135,10 +136,16 @@ final class MultiServerUsage {
         status = UsageParticipation.partial;
       } else if (report.coverage?.isEmpty ?? true) {
         status = UsageParticipation.unavailable;
-      } else if (!counted.add(machine)) {
+      } else if (counted.contains(machine) ||
+          rows.any(
+            (row) =>
+                row.status == UsageParticipation.included &&
+                isSameUsageSource(row.report!, report, oneDay: true),
+          )) {
         status = UsageParticipation.duplicate;
       } else {
         status = UsageParticipation.included;
+        counted.add(machine);
         tokens += report.totals.tokens;
         cost += report.totals.cost;
         requests += report.totals.requests;

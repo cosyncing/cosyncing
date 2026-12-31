@@ -279,7 +279,11 @@ and supplement the roster's existing local completion marker.
 Daily tokens and estimated activity come from the source-bound usage service,
 with unavailable and partial disclosures; the usage report, not the overview,
 explains how activity is estimated. They never use session lifetime tokens or
-context-window occupancy as today's usage.
+context-window occupancy as today's usage. For all servers the client adds up
+their reports (`combined_usage.dart`). Each server counts its own hours and days.
+Readings that agree in every ended hour or day come from one Tokdash and count
+once. What cannot be added, such as streaks and the cache rate, is left out, and
+the page names the servers without a report.
 
 Roster rows, session tabs and the overview's queue use original harness artwork
 with the session's own status in its corner: a dot while it works, a question

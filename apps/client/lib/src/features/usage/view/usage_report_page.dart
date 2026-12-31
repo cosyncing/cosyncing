@@ -2,6 +2,9 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
+import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/server_scope_selector.dart';
+import 'package:cosyncing_client/src/features/usage/data/server_usage_provider.dart';
 import 'package:cosyncing_client/src/features/usage/data/usage_report_api.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_format.dart';
 import 'package:cosyncing_client/src/features/usage/model/usage_period.dart';
@@ -17,13 +20,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// Settings → Usage overview: what this machine actually did.
+/// Settings → Usage overview: what this machine, or all of them, actually did.
 ///
 /// Scope is the machine, never "your cosyncing sessions": the broker host's
 /// tokdash sees every agent on it, and cosyncing adapts a subset.
 class UsageReportPage extends ConsumerStatefulWidget {
   /// Creates the usage report page.
-  const UsageReportPage({this.initialPeriod, super.key});
+  const UsageReportPage({
+    this.initialPeriod,
+    this.initialAll = false,
+    super.key,
+  });
 
   /// The period to open on. Defaults to the current day.
   ///
@@ -31,6 +38,9 @@ class UsageReportPage extends ConsumerStatefulWidget {
   /// a month-end notification opening on the month it is about, rather than on
   /// whatever the page's default happens to be.
   final UsagePeriod? initialPeriod;
+
+  /// Whether to open on all saved servers together.
+  final bool initialAll;
 
   @override
   ConsumerState<UsageReportPage> createState() => _UsageReportPageState();
@@ -43,12 +53,27 @@ class _UsageReportPageState extends ConsumerState<UsageReportPage> {
   /// segment always lands back on the period in progress.
   int _offset = 0;
 
+  late bool _all = widget.initialAll;
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final report = ref.watch(
-      usageReportProvider((period: _period, offset: _offset)),
-    );
+    final query = (period: _period, offset: _offset);
+    final several = ref.watch(savedServersProvider).length > 1;
+    final all = several && _all;
+    final combined = all ? ref.watch(combinedUsageProvider(query)) : null;
+    final report = combined == null
+        ? ref.watch(usageReportProvider(query))
+        : combined.whenData(
+            (usage) => usage.report == null
+                ? null
+                : UsageReportResponse(data: usage.report),
+          );
+    // No server has answered yet, or none of those that did has a report.
+    final waiting =
+        combined?.valueOrNull != null &&
+        combined!.requireValue.report == null &&
+        combined.requireValue.waiting.isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.usageHubTileTitle)),
@@ -62,6 +87,17 @@ class _UsageReportPageState extends ConsumerState<UsageReportPage> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (several) ...[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ServerScopeSelector(
+                      all: all,
+                      compact: true,
+                      onChanged: (value) => setState(() => _all = value),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 _PeriodSwitcher(
                   period: _period,
                   offset: _offset,
@@ -72,25 +108,61 @@ class _UsageReportPageState extends ConsumerState<UsageReportPage> {
                   onOffsetChanged: (value) => setState(() => _offset = value),
                 ),
                 const SizedBox(height: 16),
-                report.when(
-                  loading: () => InlineNotice(
-                    text: l10n.usageLoading,
-                    showSpinner: true,
-                  ),
-                  error: (error, _) => InlineNotice(
-                    icon: Icons.cloud_off_outlined,
-                    text: l10n.usageUnavailable,
-                  ),
-                  data: (response) => _UsageReportBody(
-                    period: _period,
-                    offset: _offset,
-                    response: response,
-                    now: ref.watch(usageNowProvider)(),
-                  ),
-                ),
+                if (combined?.valueOrNull case final usage?)
+                  _ServerNotes(usage: usage),
+                (waiting
+                        ? const AsyncValue<UsageReportResponse?>.loading()
+                        : report)
+                    .when(
+                      loading: () => InlineNotice(
+                        text: l10n.usageLoading,
+                        showSpinner: true,
+                      ),
+                      error: (error, _) => InlineNotice(
+                        icon: Icons.cloud_off_outlined,
+                        text: l10n.usageUnavailable,
+                      ),
+                      data: (response) => _UsageReportBody(
+                        period: _period,
+                        offset: _offset,
+                        response: response,
+                        now: ref.watch(usageNowProvider)(),
+                      ),
+                    ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Which servers the figures of all servers leave out, or count once.
+class _ServerNotes extends StatelessWidget {
+  const _ServerNotes({required this.usage});
+
+  final CombinedUsage usage;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final notes = [
+      if (usage.waiting.isNotEmpty)
+        l10n.usageServersWaiting(usage.waiting.join(', ')),
+      if (usage.missing.isNotEmpty)
+        l10n.usageServersMissing(usage.missing.join(', ')),
+      for (final names in usage.shared)
+        l10n.usageServersShared(names.join(', ')),
+    ];
+    if (notes.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Text(
+        notes.join('\n'),
+        key: const Key('usage-server-notes'),
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: context.tokens.textSecondary,
         ),
       ),
     );

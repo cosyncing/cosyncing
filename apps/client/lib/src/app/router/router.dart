@@ -361,6 +361,8 @@ GoRouter createGoRouter({String initialLocation = sessionsRoute}) {
                           initialPeriod: UsagePeriodLink.parse(
                             state.uri.queryParameters['period'],
                           ),
+                          initialAll:
+                              state.uri.queryParameters['servers'] == 'all',
                         ),
                       ),
                       // Leaf pages. These predate the hierarchy and keep their

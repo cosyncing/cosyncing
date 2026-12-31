@@ -44,6 +44,10 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   server's own folder with its keys stays closed. Devices with file access can then
   read what the server's account can read; `features.httpFilesOutsideWorkspace: false`
   in `~/.cosyncing/config.json` turns this off.
+- Usage overview in the phone and browser apps can add up all your servers, with
+  agents, models, projects, days and share cards for every period. It names servers
+  that gave no report. Two that read the same usage, such as Windows and its WSL,
+  count once, also in Overview.
 
 ### Changed
 
@@ -65,6 +69,7 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 - In the phone and browser apps, the hourly chart on Overview no longer disappears
   when one server is in another time zone. That server is named below the chart
   with its total.
+- The hours below the chart "When you work" in Usage overview stand under their bars.
 
 ## 0.17.0 — 2026-12-31
 
