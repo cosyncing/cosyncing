@@ -1401,6 +1401,42 @@
   "@sessionDetailBootstrapCachedWaiting": {
     "description": "Quiet status shown above cached transcript messages while authoritative history is pending."
   },
+  "sessionDetailBootstrapConnecting": "Connecting to {server}.",
+  "@sessionDetailBootstrapConnecting": {
+    "description": "Body while the app is reaching the named server to open a session.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionDetailBootstrapConnected": "Connected to {server}. Waiting for the messages.",
+  "@sessionDetailBootstrapConnected": {
+    "description": "Body once the named server is reached and the messages are still to come.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionDetailBootstrapSlow": "{server} is slow to answer.",
+  "@sessionDetailBootstrapSlow": {
+    "description": "Extra line when the first messages take more than a few seconds.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionDetailBootstrapSlowSaved": "{server} is slow to answer. These are the saved messages.",
+  "@sessionDetailBootstrapSlowSaved": {
+    "description": "Status above saved messages when the server takes more than a few seconds to answer.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
   "sessionDetailBootstrapFailureTitle": "Couldn't load this session",
   "@sessionDetailBootstrapFailureTitle": {
     "description": "Title for a recoverable Session Detail bootstrap failure."
@@ -5243,7 +5279,7 @@
   },
   "fileViewerWrap": "Wrap lines",
   "@fileViewerWrap": {
-    "description": "Header toggle, offered on source views only — never on a rendered view, which reflows on its own."
+    "description": "Toggle that continues long lines below instead of sideways: in the file viewer, and on a file change in a conversation."
   },
   "fileViewerReadOnly": "Read-only",
   "@fileViewerReadOnly": {
@@ -7502,6 +7538,15 @@
   "serverUsageHours": "Hourly tokens",
   "@serverUsageHours": {
     "description": "Multi-server workspace. Hourly tokens"
+  },
+  "serverUsageHoursOthers": "Not by the hour: {servers}",
+  "@serverUsageHoursOthers": {
+    "description": "Below the hourly chart: servers counted in the total but not in the chart, because their day differs or their hours are missing. {servers} lists name, tokens and time zone.",
+    "placeholders": {
+      "servers": {
+        "type": "String"
+      }
+    }
   },
   "serverPreviousHour": "Previous hour",
   "@serverPreviousHour": {

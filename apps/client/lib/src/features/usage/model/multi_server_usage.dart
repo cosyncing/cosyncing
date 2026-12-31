@@ -58,6 +58,15 @@ typedef ServerUsageRow = ({
   bool sameDay,
 });
 
+/// Hours that can be stacked, and the servers left out of them.
+///
+/// `zone` names the hours when they are not the device's own.
+typedef ServerUsageHours = ({
+  List<({ServerUsageRow row, List<double> hours})> series,
+  List<ServerUsageRow> others,
+  String? zone,
+});
+
 /// Sum over one common reporting set. A null result means no participants.
 typedef ServerUsageTotals = ({
   double tokens,
@@ -187,21 +196,52 @@ final class MultiServerUsage {
   /// Whether one time zone describes every contributor's day.
   bool get aligned => included.every((row) => row.sameDay);
 
-  /// Only stack aligned, complete hourly series. Missing hours are unknown.
-  List<List<double>>? get hourly {
-    if (!aligned) return null;
-    final series = <List<double>>[];
-    for (final row in included) {
-      final buckets = row.report?.hourly?.buckets;
-      if (buckets == null || buckets.length != 24) return null;
-      final hours = {for (final bucket in buckets) bucket.hour: bucket.tokens};
-      if (hours.length != 24 ||
-          hours.keys.any((h) => h < 0 || h >= 24) ||
-          hours.values.any((value) => value < 0 || !value.isFinite)) {
-        return null;
+  /// The hours of the servers that share one day.
+  ///
+  /// Only the same hours can be stacked, so a server in another time zone
+  /// stays out of them and is named instead. When no server shares the
+  /// device's day but they all share another one, that day is drawn.
+  ServerUsageHours get hourly {
+    final rows = included.toList();
+    var day = rows.where((row) => row.sameDay).toList();
+    String? zone;
+    if (day.isEmpty && rows.isNotEmpty) {
+      final zones = {
+        for (final row in rows) _canonicalZone(row.report?.timezone),
+      };
+      if (zones.length == 1 && zones.single != null) {
+        day = rows;
+        zone = rows.first.report?.timezone;
       }
-      series.add(List.generate(24, (i) => hours[i]!));
     }
-    return series.isEmpty ? null : series;
+    final series = <({ServerUsageRow row, List<double> hours})>[];
+    for (final row in day) {
+      if (_hoursOf(row.report) case final hours?) {
+        series.add((row: row, hours: hours));
+      }
+    }
+    return (
+      series: series,
+      others: [
+        for (final row in rows)
+          if (row.report!.totals.tokens > 0 &&
+              !series.any((entry) => identical(entry.row, row)))
+            row,
+      ],
+      zone: zone,
+    );
+  }
+
+  /// All 24 hours, or null: a missing hour is unknown, never zero.
+  static List<double>? _hoursOf(UsageReport? report) {
+    final buckets = report?.hourly?.buckets;
+    if (buckets == null || buckets.length != 24) return null;
+    final hours = {for (final bucket in buckets) bucket.hour: bucket.tokens};
+    if (hours.length != 24 ||
+        hours.keys.any((h) => h < 0 || h >= 24) ||
+        hours.values.any((value) => value < 0 || !value.isFinite)) {
+      return null;
+    }
+    return List.generate(24, (i) => hours[i]!);
   }
 }

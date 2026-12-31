@@ -582,7 +582,8 @@ class _TokenChartState extends State<_TokenChart> {
     final l = AppLocalizations.of(context);
     final locale = Localizations.localeOf(context).toLanguageTag();
     final usage = widget.usage;
-    final series = usage.hourly;
+    final hourly = usage.hourly;
+    final series = hourly.series;
     final rows = usage.included.toList();
     final theme = Theme.of(context).textTheme;
     final tokens = context.tokens;
@@ -591,13 +592,11 @@ class _TokenChartState extends State<_TokenChart> {
       builder: (context, constraints) {
         final expanded = _expanded ?? constraints.maxWidth >= 600;
         final range = List.generate(24, (i) => i);
-        final sums = series == null
-            ? <double>[]
-            : [
-                for (final hour in range)
-                  series.fold<double>(0, (total, hours) => total + hours[hour]),
-              ];
-        final peak = sums.isEmpty ? 0.0 : sums.reduce(math.max);
+        final sums = [
+          for (final hour in range)
+            series.fold<double>(0, (total, s) => total + s.hours[hour]),
+        ];
+        final peak = sums.reduce(math.max);
         final selected = _hour ?? sums.indexOf(peak);
         String time(int hour) => '${hour.toString().padLeft(2, '0')}:00';
         String count(double value) => formatCompactCount(value, locale: locale);
@@ -632,7 +631,7 @@ class _TokenChartState extends State<_TokenChart> {
                 ),
               ),
             ),
-            if (series != null && peak > 0) ...[
+            if (peak > 0) ...[
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
@@ -642,7 +641,9 @@ class _TokenChartState extends State<_TokenChart> {
                     size: 16,
                     quarterTurns: expanded ? 2 : 0,
                   ),
-                  label: Text(l.serverUsageHours),
+                  label: Text(
+                    [l.serverUsageHours, ?hourly.zone].join(' · '),
+                  ),
                 ),
               ),
               if (expanded) ...[
@@ -669,10 +670,10 @@ class _TokenChartState extends State<_TokenChart> {
                                 child: Column(
                                   mainAxisAlignment: MainAxisAlignment.end,
                                   children: [
-                                    for (var i = 0; i < rows.length; i++)
+                                    for (final s in series)
                                       Container(
-                                        height: 108 * series[i][hour] / peak,
-                                        color: widget.colorFor(rows[i].profile),
+                                        height: 108 * s.hours[hour] / peak,
+                                        color: widget.colorFor(s.row.profile),
                                       ),
                                   ],
                                 ),
@@ -727,16 +728,34 @@ class _TokenChartState extends State<_TokenChart> {
                   runSpacing: 4,
                   alignment: WrapAlignment.center,
                   children: [
-                    for (var i = 0; i < rows.length; i++)
+                    for (final s in series)
                       Text(
                         [
-                          rows[i].profile.displayName,
-                          count(series[i][selected]),
+                          s.row.profile.displayName,
+                          count(s.hours[selected]),
                         ].join(' · '),
                         style: style,
                       ),
                   ],
                 ),
+                if (hourly.others.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    l.serverUsageHoursOthers(
+                      [
+                        for (final row in hourly.others)
+                          [
+                            row.profile.displayName,
+                            count(row.report!.totals.tokens),
+                            if (!row.sameDay) ?row.report!.timezone,
+                          ].join(' · '),
+                      ].join(', '),
+                    ),
+                    key: const Key('server-usage-hours-others'),
+                    textAlign: TextAlign.center,
+                    style: style,
+                  ),
+                ],
                 const SizedBox(height: 12),
               ],
             ],

@@ -95,7 +95,15 @@ void main() {
           find.text(en.sessionDetailBootstrapLoadingTitle),
           findsOneWidget,
         );
-        expect(find.text(en.sessionDetailBootstrapLoadingBody), findsOneWidget);
+        final server = app.activeServer!.displayName;
+        expect(
+          find.text(en.sessionDetailBootstrapConnected(server)),
+          findsOneWidget,
+        );
+        final delay = find.text(en.sessionDetailBootstrapSlow(server));
+        expect(delay, findsNothing);
+        await app.elapse(const Duration(seconds: 6));
+        expect(delay, findsOneWidget, reason: 'long before it is given up');
         expect(
           find.text(en.sessionDetailTranscriptEmpty),
           findsNothing,
