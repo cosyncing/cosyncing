@@ -78,8 +78,8 @@ class SessionContextMeter extends StatelessWidget {
       child: TextButton(
         key: const Key('session-context-meter-details'),
         style: TextButton.styleFrom(
-          minimumSize: const Size(40, 40),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          minimumSize: const Size(28, 40),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
         onPressed: () => showDialog<void>(

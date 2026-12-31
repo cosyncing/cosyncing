@@ -80,7 +80,7 @@ void main() {
         // The view switched, and the viewer opened on the anchored line with a
         // numbered gutter rather than one undifferentiated blob of text.
         expect(
-          find.byKey(const Key('compact-manage-files')),
+          find.byKey(const Key('session-detail-files')),
           findsOneWidget,
         );
         // A pane, not a popup. The dialog is gone and must not come back.
@@ -108,9 +108,11 @@ void main() {
         await tester.pumpAndSettle();
         final sourceOffset = tester.widget<ListView>(source).controller!.offset;
         expect(sourceOffset, greaterThan(anchoredOffset));
-        await tester.tap(find.byKey(const Key('compact-chat')));
+        await tester.tap(find.byKey(const Key('session-detail-view-back')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('a.md').first);
+        await tester.tap(find.byKey(const Key('session-detail-files')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('a.md').last);
         await tester.pumpAndSettle();
         expect(
           tester.widget<ListView>(source).controller!.offset,
@@ -125,9 +127,11 @@ void main() {
             .widget<ListView>(rendered)
             .controller!
             .offset;
-        await tester.tap(find.byKey(const Key('compact-chat')));
+        await tester.tap(find.byKey(const Key('session-detail-view-back')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('a.md').first);
+        await tester.tap(find.byKey(const Key('session-detail-files')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('a.md').last);
         await tester.pumpAndSettle();
         expect(
           tester.widget<ListView>(rendered).controller!.offset,
@@ -135,7 +139,7 @@ void main() {
         );
 
         // A new click on the same line is a fresh navigation request.
-        await tester.tap(find.byKey(const Key('compact-chat')));
+        await tester.tap(find.byKey(const Key('session-detail-view-back')));
         await tester.pumpAndSettle();
         if (find.byKey(const Key('tool-read-path')).evaluate().isEmpty) {
           await tester.tap(find.byKey(const Key('tool-r1-details')));
@@ -196,7 +200,7 @@ void main() {
         find.byKey(const Key('file-viewer-anchor-number')),
         findsOneWidget,
       );
-      expect(find.byKey(const Key('compact-manage-files')), findsOneWidget);
+      expect(find.byKey(const Key('session-detail-files')), findsOneWidget);
       expect(brokerClient.fsReadPaths, ['lib/a.md']);
       // And the Files slot is not left holding a second copy of the same file
       // for the reader to find on Back.

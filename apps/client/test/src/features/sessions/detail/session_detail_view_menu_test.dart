@@ -317,8 +317,7 @@ void main() {
             tester
                 .getSize(find.byKey(const Key('session-detail-top-strip')))
                 .height,
-            width < 600 ? 40 : 32,
-            reason: '40dp touch context, 32dp desktop context',
+            width < 600 ? 44 : 48,
           );
           expect(
             tester
@@ -343,7 +342,7 @@ void main() {
           );
           expect(
             stripRect.right - menuRect.right,
-            4,
+            width < 600 ? 4 : 12,
             reason:
                 'the drive control and overflow menu stay at the rightmost '
                 'strip edge, not at a readable-column boundary in $brightness',
@@ -398,21 +397,21 @@ void main() {
         );
         expect(
           stripRect.right - menuRect.right,
-          4,
+          12,
           reason:
               'the status cluster and overflow menu must hold the trailing '
               'edge of a wide pane even when telemetry renders beside the '
               'title',
         );
-        // The cluster reads right-to-left from the edge: menu, then the chip
-        // immediately before it — never a mid-pane float.
+        // The cluster reads right-to-left from the edge: menu, the three
+        // buttons, then the state before them — never a mid-pane float.
         final chipRect = tester.getRect(
           find.byKey(const Key('session-detail-bottom-status-button')),
         );
         expect(
           menuRect.left - chipRect.right,
-          lessThanOrEqualTo(8),
-          reason: 'the status chip sits immediately before the overflow menu',
+          lessThanOrEqualTo(3 * 32 + 8),
+          reason: 'the state sits immediately before the buttons',
         );
       },
     );

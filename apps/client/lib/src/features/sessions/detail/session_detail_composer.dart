@@ -8,6 +8,11 @@ part of 'session_detail_page.dart';
 /// context meter drops from `verbose` to `ring`.
 const double kComposerCollapseWidth = 420;
 
+/// Control-row width below which sending later is in the paper clip's menu too,
+/// and the used context only in the session's status, so that the model's name
+/// can still be read.
+const double kComposerNarrowestWidth = 300;
+
 /// Observe ownership-choice bar threshold, intentionally independent from the
 /// general composer control collapse policy above.
 const double kObserveComposerActionCollapseWidth = 420;
@@ -281,6 +286,7 @@ class _ComposerBottomBar extends StatelessWidget {
                       badge: fastTierLabel == null ? null : Icons.speed,
                       touch: touch,
                       showIcon: !collapsed,
+                      tight: constraints.maxWidth < 96,
                       onPressed: enabled && models.isNotEmpty
                           ? () => unawaited(_pickModelAndEffort(context))
                           : null,
@@ -304,12 +310,10 @@ class _ComposerBottomBar extends StatelessWidget {
   }
 }
 
-/// Quiet control-row icon button: 16px glyph, 28dp box on desktop and a 40dp
+/// Quiet control-row icon button: 18px glyph, 28dp box on desktop and a 40dp
 /// minimum hit target on touch.
 ///
-/// The glyph is 16px rather than 18px so it sits level with the adjacent
-/// `labelMedium`/`bodyMedium` text instead of out-weighing it; the box and hit
-/// target are unchanged, so tap affordance is untouched. The [buttonKey] is
+/// The [buttonKey] is
 /// applied to the inner [IconButton] so callers can still
 /// `find.byKey(...).widget<IconButton>`.
 class _ComposerIconButton extends StatelessWidget {
@@ -340,8 +344,8 @@ class _ComposerIconButton extends StatelessWidget {
       tooltip: tooltip,
       onPressed: onPressed,
       isSelected: isSelected,
-      color: isSelected ? selectedColor : null,
-      iconSize: 16,
+      color: isSelected ? selectedColor : context.tokens.textSecondary,
+      iconSize: 18,
       visualDensity: touch ? VisualDensity.standard : VisualDensity.compact,
       padding: EdgeInsets.zero,
       constraints: BoxConstraints.tightFor(width: dim, height: dim),
@@ -368,6 +372,7 @@ class _ComposerPickerButton extends StatelessWidget {
     this.compact = false,
     this.touch = false,
     this.showIcon = true,
+    this.tight = false,
     this.secondaryLabel,
     this.badge,
     super.key,
@@ -393,6 +398,9 @@ class _ComposerPickerButton extends StatelessWidget {
   final bool compact;
   final bool touch;
   final bool showIcon;
+
+  /// Leaves the room of the chevron to the label.
+  final bool tight;
   final String? secondaryLabel;
 
   /// Marks a state the tooltip names, after the labels.
@@ -457,7 +465,7 @@ class _ComposerPickerButton extends StatelessWidget {
               ],
               // No chevron without a menu behind it. The arrow is the whole
               // promise this control was failing to keep.
-              if (interactive) ...[
+              if (interactive && !tight) ...[
                 const SizedBox(width: 4),
                 Icon(
                   Icons.keyboard_arrow_down,
@@ -483,7 +491,7 @@ class _ComposerPickerButton extends StatelessWidget {
                 ? VisualDensity.standard
                 : VisualDensity.compact,
             padding: EdgeInsets.symmetric(
-              horizontal: compact ? 4 : 8,
+              horizontal: compact || tight ? 4 : 8,
               vertical: 4,
             ),
             minimumSize: Size(touch ? 40 : 28, touch ? 40 : 28),
@@ -958,7 +966,6 @@ class _PromptComposer extends ConsumerStatefulWidget {
     required this.onPermissionModeSelected,
     required this.onReattach,
     required this.onOpenCommandPicker,
-    required this.onSessionDetails,
     required this.onScheduleDraft,
     this.commands = const <SlashCommand>[],
   });
@@ -1021,7 +1028,6 @@ class _PromptComposer extends ConsumerStatefulWidget {
   final ValueChanged<ModeOption> onPermissionModeSelected;
   final VoidCallback onReattach;
   final VoidCallback? onOpenCommandPicker;
-  final VoidCallback onSessionDetails;
   final VoidCallback? onScheduleDraft;
   @override
   ConsumerState<_PromptComposer> createState() => _PromptComposerState();
@@ -1401,6 +1407,84 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
     super.dispose();
   }
 
+  String _attachLabel(AppLocalizations l10n) => widget.attachmentEnabled
+      ? l10n.sessionAttachmentAddTooltip
+      : l10n.sessionAttachmentUnsupportedTooltip;
+
+  /// Attaching, commands and modes behind one button, where each cannot have
+  /// its own.
+  Widget _moreMenu(
+    AppLocalizations l10n, {
+    required bool touch,
+    required bool canAttach,
+    required bool withLater,
+  }) {
+    final extent = Size.square(touch ? 40 : 28);
+    return PopupMenuButton<String>(
+      key: const Key('session-detail-composer-menu'),
+      tooltip: l10n.conversationEnhancementMore,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 200),
+      icon: const StrokeIcon(StrokeGlyph.clip),
+      iconColor: context.tokens.textSecondary,
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        minimumSize: extent,
+        fixedSize: extent,
+        padding: EdgeInsets.zero,
+      ),
+      onSelected: (action) async {
+        switch (action) {
+          case 'attach':
+            widget.onAttachFiles();
+          case 'later':
+            widget.onScheduleDraft?.call();
+          case 'commands':
+            widget.onOpenCommandPicker?.call();
+          case 'agent':
+            final selected = await showModalBottomSheet<AgentOption>(
+              context: context,
+              showDragHandle: true,
+              builder: (context) => _AgentPickerSheet(
+                agents: widget.agents,
+                selected: widget.currentAgent,
+              ),
+            );
+            if (mounted && selected != null) widget.onAgentSelected(selected);
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          key: const Key('session-detail-attach-button'),
+          value: 'attach',
+          enabled: canAttach,
+          child: Text(_attachLabel(l10n)),
+        ),
+        if (withLater)
+          PopupMenuItem(
+            key: const Key('session-detail-schedule-button'),
+            value: 'later',
+            enabled: widget.onScheduleDraft != null,
+            child: Text(l10n.sessionScheduleComposerDraft),
+          ),
+        if (widget.onOpenCommandPicker != null)
+          PopupMenuItem(
+            key: const Key('session-detail-command-picker-button'),
+            value: 'commands',
+            child: Text(l10n.sessionComposerMenuSlashCommands),
+          ),
+        if (widget.agents.isNotEmpty)
+          PopupMenuItem(
+            key: const Key('session-detail-agent-selector'),
+            value: 'agent',
+            enabled: widget.controlsEnabled,
+            child: Text(l10n.sessionComposerAgentModeSheetTitle),
+          ),
+      ],
+    );
+  }
+
   Future<void> _onMicTap() async {
     final voiceState = ref.read(voiceInputControllerProvider);
     if (!voiceState.capabilities.recognition) return;
@@ -1514,7 +1598,6 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
         : null;
 
     final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
     final platform = theme.platform;
     final touch =
         platform == TargetPlatform.android ||
@@ -1615,6 +1698,8 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
     final controlRow = LayoutBuilder(
       builder: (context, constraints) {
         final collapsed = constraints.maxWidth < kComposerCollapseWidth;
+        final narrowest = constraints.maxWidth < kComposerNarrowestWidth;
+        final hasCommands = widget.onOpenCommandPicker != null;
         return _ComposerBottomBar(
           enabled: widget.controlsEnabled,
           connectionStatus: widget.connectionStatus,
@@ -1634,81 +1719,52 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
           onOpenCommandPicker: widget.onOpenCommandPicker,
           collapsed: collapsed,
           touch: touch,
-          leading: PopupMenuButton<String>(
-            key: const Key('session-detail-composer-menu'),
-            tooltip: l10n.conversationEnhancementMore,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 200),
-            icon: const Icon(Icons.add, size: 20),
-            style: IconButton.styleFrom(
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: touch
-                  ? VisualDensity.standard
-                  : VisualDensity.compact,
-              minimumSize: Size(touch ? 40 : 32, touch ? 40 : 32),
-              fixedSize: Size(touch ? 40 : 32, touch ? 40 : 32),
-              padding: EdgeInsets.zero,
-            ),
-            onSelected: (action) async {
-              switch (action) {
-                case 'attach':
-                  widget.onAttachFiles();
-                case 'commands':
-                  widget.onOpenCommandPicker?.call();
-                case 'schedule':
-                  widget.onScheduleDraft?.call();
-                case 'details':
-                  widget.onSessionDetails();
-                case 'agent':
-                  final selected = await showModalBottomSheet<AgentOption>(
-                    context: context,
-                    showDragHandle: true,
-                    builder: (context) => _AgentPickerSheet(
-                      agents: widget.agents,
-                      selected: widget.currentAgent,
-                    ),
-                  );
-                  if (mounted && selected != null) {
-                    widget.onAgentSelected(selected);
-                  }
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                key: const Key('session-detail-attach-button'),
-                value: 'attach',
-                enabled: effectiveCanAttach,
-                child: Text(
-                  widget.attachmentEnabled
-                      ? l10n.sessionAttachmentAddTooltip
-                      : l10n.sessionAttachmentUnsupportedTooltip,
+          leading: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (narrowest ||
+                  collapsed && (hasCommands || widget.agents.isNotEmpty))
+                _moreMenu(
+                  l10n,
+                  touch: touch,
+                  canAttach: effectiveCanAttach,
+                  withLater: narrowest,
+                )
+              else
+                _ComposerIconButton(
+                  buttonKey: const Key('session-detail-attach-button'),
+                  tooltip: _attachLabel(l10n),
+                  touch: touch,
+                  onPressed: effectiveCanAttach ? widget.onAttachFiles : null,
+                  icon: const StrokeIcon(StrokeGlyph.clip),
                 ),
-              ),
-              PopupMenuItem(
-                key: const Key('session-detail-command-picker-button'),
-                value: 'commands',
-                enabled: widget.onOpenCommandPicker != null,
-                child: Text(l10n.sessionComposerMenuSlashCommands),
-              ),
-              if (collapsed && widget.agents.isNotEmpty)
-                PopupMenuItem(
-                  key: const Key('session-detail-agent-selector'),
-                  value: 'agent',
-                  enabled: widget.controlsEnabled,
-                  child: Text(l10n.sessionComposerAgentModeSheetTitle),
+              if (!narrowest)
+                _ComposerIconButton(
+                  buttonKey: const Key('session-detail-schedule-button'),
+                  tooltip: l10n.sessionScheduleComposerDraft,
+                  touch: touch,
+                  onPressed: widget.onScheduleDraft,
+                  icon: const StrokeIcon(StrokeGlyph.later),
                 ),
-              PopupMenuItem(
-                value: 'schedule',
-                enabled: widget.onScheduleDraft != null,
-                child: Text(l10n.sessionScheduleComposerDraft),
-              ),
-              PopupMenuItem(
-                value: 'details',
-                child: Text(l10n.conversationEnhancementDetails),
-              ),
+              if (!collapsed && hasCommands)
+                _ComposerIconButton(
+                  buttonKey: const Key('session-detail-command-picker-button'),
+                  tooltip: l10n.sessionComposerMenuSlashCommands,
+                  touch: touch,
+                  onPressed: widget.onOpenCommandPicker,
+                  icon: const Icon(kSlashCommandIcon, size: 18),
+                ),
             ],
           ),
           actions: [
+            if (!narrowest)
+              SessionContextMeter(
+                telemetry: widget.telemetry,
+                lastKnown: widget.telemetryLastKnown,
+                style: collapsed
+                    ? SessionContextMeterStyle.ring
+                    : SessionContextMeterStyle.verbose,
+              ),
             _ComposerIconButton(
               buttonKey: const Key('session-detail-voice-input-button'),
               tooltip: l10n.sessionVoiceInputTooltip,
@@ -1718,10 +1774,14 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
               onPressed: canMic ? _onMicTap : null,
               icon: Icon(
                 voiceState.isListening ? Icons.mic : Icons.mic_none,
-                size: 16,
+                size: 18,
               ),
             ),
-            if (widget.canInterrupt) interruptButton,
+            const SizedBox(width: 4),
+            if (widget.canInterrupt) ...[
+              interruptButton,
+              const SizedBox(width: 4),
+            ],
             sendButton,
           ],
         );
@@ -1739,11 +1799,20 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
         ? widget.sessionLabel
         : null;
 
-    final composer = Container(
-      key: const Key('session-detail-composer'),
-      decoration: BoxDecoration(
-        color: isDark ? scheme.surfaceContainerHigh : scheme.surface,
-        borderRadius: BorderRadius.circular(tokens.radiusLg),
+    final composer = ListenableBuilder(
+      listenable: widget.focusNode,
+      builder: (context, child) => Container(
+        key: const Key('session-detail-composer'),
+        decoration: BoxDecoration(
+          color: tokens.surface,
+          border: Border.all(
+            color: widget.focusNode.hasFocus
+                ? tokens.textTertiary
+                : tokens.outline,
+          ),
+          borderRadius: BorderRadius.circular(tokens.radiusLg),
+        ),
+        child: child,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1813,13 +1882,6 @@ class _PromptComposerState extends ConsumerState<_PromptComposer>
                           ),
                         ),
                       ),
-                    ),
-                    SessionContextMeter(
-                      telemetry: widget.telemetry,
-                      lastKnown: widget.telemetryLastKnown,
-                      style: constraints.maxWidth < kComposerCollapseWidth
-                          ? SessionContextMeterStyle.ring
-                          : SessionContextMeterStyle.verbose,
                     ),
                   ],
                 ),

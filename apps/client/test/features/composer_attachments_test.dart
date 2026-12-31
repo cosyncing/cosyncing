@@ -223,18 +223,18 @@ void main() {
       f,
     ) async {
       final (app, _, _, _) = await openWithFiles(f, agentTakesFiles: false);
-      expect(await app.attachEnabled(), isFalse);
+      expect(app.attachEnabled, isFalse);
     });
 
     featureTest('while the stream is down Attach is disabled', (f) async {
       final (app, studio, _, _) = await openWithFiles(f);
-      expect(await app.attachEnabled(), isTrue);
+      expect(app.attachEnabled, isTrue);
       studio.socketsAccepted = false;
       for (final socket in studio.socketsFor('s1')) {
         socket.drop();
       }
       await app.elapse(const Duration(seconds: 2));
-      expect(await app.attachEnabled(), isFalse);
+      expect(app.attachEnabled, isFalse);
     });
   });
 
@@ -402,6 +402,8 @@ void main() {
         picker.next = [textFile('notes.txt', 'hello')];
         await app.pressAttach();
         await app.type('keep this draft');
+        // Saving the draft clears an older notice.
+        await f.tester.pump(const Duration(milliseconds: 400));
 
         await app.drop([
           DropItemDirectory.fromData(

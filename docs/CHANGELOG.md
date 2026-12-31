@@ -63,6 +63,14 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Changed
 
+- A new look for the phone and browser apps, close to the desktop app's. The chat,
+  files and pages lie as sheets with round corners on a grey plane that holds the
+  sessions and tabs. Sessions show when they were last active at the right. Steps of
+  an agent are small grey lines, and only a failure is red. The header of a session
+  says its state in words and has buttons for search, changes and files. The message
+  box has an edge and buttons of its own for attaching, sending later and commands.
+- On a phone, open files no longer take a line of their own. The files button counts
+  them and opens their list.
 - In the phone and browser apps, the state of a session is a small mark on the
   agent's logo, so titles get the whole row: a dot while it works, a dot of another
   color for a finished answer you have not read, and a question mark when it needs

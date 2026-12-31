@@ -107,7 +107,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final header = find.byKey(const ValueKey('project-header-$alphaCwd'));
-      expect(tester.getSize(header).height, 40);
+      expect(tester.getSize(header).height, 42);
       await tester.longPress(header);
       await tester.pumpAndSettle();
       expect(

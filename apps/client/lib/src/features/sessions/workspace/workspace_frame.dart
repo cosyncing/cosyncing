@@ -22,6 +22,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_prefs_store.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/workspace_sheet.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_sidebar.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_split_sash.dart';
 import 'package:cosyncing_client/src/platform/update/native_client_update.dart';
@@ -569,12 +570,11 @@ class _WorkspaceFrameState extends ConsumerState<WorkspaceFrame>
                 // Opened over Sessions, a destination is left through Close or
                 // Back, not by swiping the drawer out over it.
                 drawerEnableOpenDragGesture: widget.onClose == null,
-                backgroundColor: tokens.canvas,
+                backgroundColor: tokens.sidebar,
                 drawer: drawerLayout
                     ? Drawer(
                         width: sidebarWidth,
                         backgroundColor: tokens.sidebar,
-                        shape: const RoundedRectangleBorder(),
                         child: SafeArea(child: sidebar(sidebarWidth)),
                       )
                     : null,
@@ -637,7 +637,12 @@ class _WorkspaceFrameState extends ConsumerState<WorkspaceFrame>
                                     context: bodyContext,
                                     // The sidebar consumed the leading inset.
                                     removeLeft: !drawerLayout,
-                                    child: widget.child,
+                                    child: _onSheet(
+                                      widget.child,
+                                      lying:
+                                          !drawerLayout &&
+                                          widget.onClose != null,
+                                    ),
                                   ),
                             ),
                           ),
@@ -671,6 +676,13 @@ class _WorkspaceFrameState extends ConsumerState<WorkspaceFrame>
     );
   }
 }
+
+/// A page opened over Sessions lies on the plane beside the sidebar. Sessions
+/// lays its own sheets, one for each thing it shows.
+Widget _onSheet(Widget page, {required bool lying}) => Padding(
+  padding: EdgeInsets.only(top: lying ? 8 : 0),
+  child: WorkspaceSheet(leading: true, flat: !lying, child: page),
+);
 
 /// What a page inside the [WorkspaceFrame] can ask of it.
 class WorkspaceFrameScope extends InheritedWidget {

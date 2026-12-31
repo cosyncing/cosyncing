@@ -22,7 +22,6 @@ Iterable<Widget> serverPinEntries(
       yield _ProjectHeader(
         key: ValueKey(pin),
         group: group,
-        topGap: 0,
         pins: null,
         signals: _projectSignals(group, projection.lineage, const {}),
         collapsed: !expanded(pin),

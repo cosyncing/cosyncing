@@ -309,16 +309,14 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
   ) {
     final headerStyle = baseStyle.copyWith(fontWeight: FontWeight.w700);
     final columns = header.length;
+    final line = BorderSide(color: theme.colorScheme.outlineVariant);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Table(
         defaultColumnWidth: const IntrinsicColumnWidth(),
-        border: TableBorder.all(color: theme.colorScheme.outlineVariant),
+        border: TableBorder(horizontalInside: line, bottom: line),
         children: [
           TableRow(
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
-            ),
             children: [
               for (var c = 0; c < columns; c++)
                 _tableCell(theme, headerStyle, header[c], alignments[c]),
@@ -343,7 +341,7 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
     MarkdownTableAlignment alignment,
   ) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsetsDirectional.only(end: 20, top: 6, bottom: 6),
       child: Align(
         alignment: switch (alignment) {
           MarkdownTableAlignment.center => Alignment.center,

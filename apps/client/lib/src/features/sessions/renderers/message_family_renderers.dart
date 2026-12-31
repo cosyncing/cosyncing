@@ -39,7 +39,6 @@ Widget _statusMessageRenderer(BuildContext context, AgentMessage message) {
   return _TranscriptRow(
     key: const Key('transcript-status-line'),
     icon: Icons.info_outline,
-    tone: _TranscriptRowTone.quiet,
     title:
         _firstPayloadValue(
           message: message,
@@ -474,7 +473,6 @@ Widget _tokenCountMessageRenderer(BuildContext context, AgentMessage message) {
   return _TranscriptRow(
     key: const Key('transcript-token-count-line'),
     icon: Icons.numbers_outlined,
-    tone: _TranscriptRowTone.quiet,
     title: _formatTokenSummary(l10n, message.raw) ?? l10n.tokenUsageUpdated,
   );
 }
@@ -643,7 +641,6 @@ Widget _historyResetMessageRenderer(
         ? l10n.sessionTranscriptCompactionComplete
         : raw ?? l10n.sessionTranscriptHistoryReloaded,
     titleLines: null,
-    tone: _TranscriptRowTone.quiet,
   );
 }
 

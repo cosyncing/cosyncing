@@ -1,6 +1,6 @@
 part of 'message_renderer_registry.dart';
 
-/// Several finished calls as one line: "Ran 2 commands, read 3 files".
+/// Several finished calls as one line: "5 steps · Commands · Files".
 ///
 /// The line is only a header. The rows it stands for are rows of the list, so
 /// opening a run of hundreds of calls builds the ones on screen and no more.
@@ -22,9 +22,12 @@ class _StepsRow extends StatelessWidget {
     // it leaves it out.
     return SelectionContainer.disabled(
       child: _TranscriptRow(
-        icon: Icons.checklist,
-        title: _stepsTitle(AppLocalizations.of(context), summary),
-        tone: _TranscriptRowTone.plain,
+        icon: Icons.layers_outlined,
+        title: _stepsTitle(
+          AppLocalizations.of(context),
+          steps.tools.length,
+          summary,
+        ),
         trailing: _rowDuration(summary.durationMs),
         tapKey: const Key('transcript-steps-toggle'),
         expanded: open,
@@ -34,24 +37,19 @@ class _StepsRow extends StatelessWidget {
   }
 }
 
-String _stepsTitle(AppLocalizations l10n, TranscriptStepsSummary summary) {
-  final parts = [
-    if (summary.commands > 0) l10n.stepsCommands(summary.commands),
-    if (summary.filesRead > 0) l10n.stepsFilesRead(summary.filesRead),
-    if (summary.filesEdited > 0) l10n.stepsFilesEdited(summary.filesEdited),
-    if (summary.searches > 0) l10n.stepsSearches(summary.searches),
-    if (summary.pages > 0) l10n.stepsPages(summary.pages),
-  ];
-  if (summary.otherTools > 0) {
-    parts.add(
-      parts.isEmpty
-          ? l10n.stepsTools(summary.otherTools)
-          : l10n.stepsOtherTools(summary.otherTools),
-    );
-  }
-  final title = parts.reduce(l10n.stepsJoin);
-  return title.substring(0, 1).toUpperCase() + title.substring(1);
-}
+String _stepsTitle(
+  AppLocalizations l10n,
+  int count,
+  TranscriptStepsSummary summary,
+) => [
+  l10n.stepsCount(count),
+  if (summary.commands > 0) l10n.stepsKindCommands,
+  if (summary.filesRead > 0) l10n.stepsKindFiles,
+  if (summary.filesEdited > 0) l10n.stepsKindEdits,
+  if (summary.searches > 0) l10n.stepsKindSearch,
+  if (summary.pages > 0) l10n.stepsKindWeb,
+  if (summary.otherTools > 0) l10n.stepsKindTools,
+].reduce(l10n.toolSummarySeparator);
 
 /// One call, with what it was in the row and the exact call one tap away.
 class _ToolMessageCard extends StatefulWidget {
@@ -104,10 +102,9 @@ class _ToolMessageCardState extends State<_ToolMessageCard> {
               : l10n.toolReturnedOutput),
       // The open row shows the whole command right below.
       detail: _expanded && row.detailIsCode ? null : _toolRowDetail(l10n, row),
+      titleIsCode: row.detailIsCode && row.detail == null,
       detailIsCode: row.detailIsCode,
-      tone: row.outcome == ToolRowOutcome.failed
-          ? _TranscriptRowTone.error
-          : _TranscriptRowTone.strong,
+      failed: row.outcome == ToolRowOutcome.failed,
       trailing: _toolRowFact(l10n, row, widget.result?.toolDurationMs),
       trailingKey: const Key('tool-row-fact'),
       tapKey: callId != null

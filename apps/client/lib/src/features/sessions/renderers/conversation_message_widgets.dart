@@ -318,7 +318,6 @@ class _ConversationThinkingRow extends StatelessWidget {
     return _DisclosureRow(
       icon: Icons.psychology_outlined,
       title: AppLocalizations.of(context).sessionTurnThinkingLabel,
-      tone: _TranscriptRowTone.quiet,
       tapKey: const Key('conversation-thinking-toggle'),
       body: content.trim().isEmpty
           ? null
@@ -472,7 +471,6 @@ class _ContextInjectionRow extends StatelessWidget {
     return _DisclosureRow(
       icon: Icons.article_outlined,
       title: AppLocalizations.of(context).transcriptContextLabel,
-      tone: _TranscriptRowTone.quiet,
       tapKey: const Key('transcript-context-toggle'),
       body: (context) => _QuietBody(
         children: [

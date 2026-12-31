@@ -26,6 +26,7 @@ import 'package:cosyncing_client/src/features/sessions/workspace/workspace_frame
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_overview.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_pane_key.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_prefs_store.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/workspace_sheet.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_split_sash.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_actions.dart';
 import 'package:flutter/material.dart';
@@ -423,7 +424,7 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
           available: sideAvailable,
           expand: _expandFilePane,
           child: Material(
-            color: tokens.canvas,
+            color: tokens.sidebar,
             child: SafeArea(
               child: Row(
                 children: [
@@ -461,31 +462,37 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
                             promptTargetKey: promptTargetKey,
                           ),
                           Expanded(
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                RetainedSessionPages(
-                                  source: activeSource,
-                                  open: open,
-                                  visibleKeys: active == null
-                                      ? const {}
-                                      : {active.key},
-                                  builder: buildDetail,
-                                ),
-                                if (active == null)
-                                  hasActiveBrokerClient ||
-                                          ref
-                                                  .watch(savedServersProvider)
-                                                  .length >
-                                              1
-                                      ? WorkspaceOverview(onOpen: _openSession)
-                                      : const SessionsEmptyState(
-                                          hasActiveBrokerClient: false,
-                                          creationAvailability:
-                                              SessionCreationAvailability
-                                                  .checking,
-                                        ),
-                              ],
+                            child: WorkspaceSheet(
+                              leading: true,
+                              trailing: drawerLayout,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  RetainedSessionPages(
+                                    source: activeSource,
+                                    open: open,
+                                    visibleKeys: active == null
+                                        ? const {}
+                                        : {active.key},
+                                    builder: buildDetail,
+                                  ),
+                                  if (active == null)
+                                    hasActiveBrokerClient ||
+                                            ref
+                                                    .watch(savedServersProvider)
+                                                    .length >
+                                                1
+                                        ? WorkspaceOverview(
+                                            onOpen: _openSession,
+                                          )
+                                        : const SessionsEmptyState(
+                                            hasActiveBrokerClient: false,
+                                            creationAvailability:
+                                                SessionCreationAvailability
+                                                    .checking,
+                                          ),
+                                ],
+                              ),
                             ),
                           ),
                         ],

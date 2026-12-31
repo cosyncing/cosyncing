@@ -8,12 +8,13 @@ import 'package:cosyncing_client/src/features/sessions/detail/session_detail_sta
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
-import 'package:cosyncing_client/src/features/sessions/workspace/compact_file_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_actions.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_body.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_tabs_strip.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/session_files_button.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_pane_key.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/workspace_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -70,6 +71,11 @@ class FilePaneSurface extends ConsumerWidget {
   /// since a route showing nothing is a dead end.
   final VoidCallback? onLastClosed;
 
+  /// Under their own tabs the files are a sheet; inside a session's page they
+  /// are part of its sheet.
+  Widget _onSheet(Widget child) =>
+      showTabs ? WorkspaceSheet(leading: true, child: child) : child;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
@@ -99,7 +105,9 @@ class FilePaneSurface extends ConsumerWidget {
       onPointerDown: (_) =>
           ref.read(compactFileSelectedProvider(session).notifier).state = true,
       child: DecoratedBox(
-        decoration: BoxDecoration(color: tokens.surface2),
+        decoration: BoxDecoration(
+          color: showTabs ? tokens.sidebar : tokens.canvas,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -117,29 +125,31 @@ class FilePaneSurface extends ConsumerWidget {
                     unawaited(controller.reorder(session, oldIndex, newIndex)),
               ),
             Expanded(
-              child: activeFile == null
-                  ? const _NoFilesOpen()
-                  : switch (activeFile) {
-                      FilePaneKey() => WorkspaceFilePaneBody(
-                        key: ValueKey(activeFile.key),
-                        pane: activeFile,
-                        sessionLabel: workspaceSessionLabel(
-                          session: session,
-                          open: ref
-                              .watch(openSessionsControllerProvider)
-                              .valueOrNull,
-                          l10n: l10n,
+              child: _onSheet(
+                activeFile == null
+                    ? const _NoFilesOpen()
+                    : switch (activeFile) {
+                        FilePaneKey() => WorkspaceFilePaneBody(
+                          key: ValueKey(activeFile.key),
+                          pane: activeFile,
+                          sessionLabel: workspaceSessionLabel(
+                            session: session,
+                            open: ref
+                                .watch(openSessionsControllerProvider)
+                                .valueOrNull,
+                            l10n: l10n,
+                          ),
                         ),
-                      ),
-                      ArtifactPaneKey() => ArtifactPaneBody(
-                        key: ValueKey(activeFile.key),
-                        pane: activeFile,
-                      ),
-                      SessionPanelKey() => SessionSidePanel(
-                        key: ValueKey(activeFile.key),
-                        pane: activeFile,
-                      ),
-                    },
+                        ArtifactPaneKey() => ArtifactPaneBody(
+                          key: ValueKey(activeFile.key),
+                          pane: activeFile,
+                        ),
+                        SessionPanelKey() => SessionSidePanel(
+                          key: ValueKey(activeFile.key),
+                          pane: activeFile,
+                        ),
+                      },
+              ),
             ),
           ],
         ),

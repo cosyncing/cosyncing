@@ -371,7 +371,7 @@ void main() {
       // The scrollbar lives inside the strip: no extra height.
       expect(
         tester.getSize(find.byType(OpenSessionsTabStrip)).height,
-        40,
+        OpenSessionsTabStrip.compactHeight,
       );
 
       final scrollbar = find.byKey(const Key('open-sessions-tab-scrollbar'));

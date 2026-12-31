@@ -751,7 +751,6 @@ void main() {
     const argsInput = Key('session-detail-command-args-input');
 
     Future<void> openSheet(AppDriver app, String command) async {
-      await app.tapKey('session-detail-composer-menu');
       await app.tapKey('session-detail-command-picker-button');
       await app.tapKey('session-detail-command-picker');
       await app.tap(find.text(command).last);
@@ -824,7 +823,6 @@ void main() {
       (f) async {
         final (app, studio, desk) = await openComposer(f);
         Future<void> expectInert() async {
-          await app.tapKey('session-detail-composer-menu');
           await app.tapKey('session-detail-command-picker-button');
           final dropdown = app.tester.widget<AdaptivePickerFormField<String>>(
             find.byKey(picker),
@@ -881,7 +879,6 @@ void main() {
         await app.send('with a mode');
         expect(desk.prompts.last['permissionMode'], 'accept-edits');
 
-        await app.tapKey('session-detail-composer-menu');
         await app.tapKey('session-detail-command-picker-button');
         await app.tapKey('session-detail-command-picker');
         await app.tap(find.text('/files').last);
@@ -1010,7 +1007,6 @@ void main() {
           () => coordinator.status(saved)?.observations['tunnel'] != null,
           reason: 'The alternate is independently ready before the failure',
         );
-        await app.tapKey('session-detail-composer-menu');
         await app.tapKey('session-detail-command-picker-button');
         await app.tapKey('session-detail-command-picker');
         await app.tap(find.text('/review').last);

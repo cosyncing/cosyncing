@@ -212,7 +212,7 @@ void main() {
       expect(client.queries, isEmpty);
       expect(client.fsReadPaths, ['transfer/PLAN.md']);
       expect(find.byKey(const Key('file-viewer-pane')), findsOneWidget);
-      expect(find.byKey(const Key('compact-manage-files')), findsOneWidget);
+      expect(find.byKey(const Key('session-detail-files')), findsOneWidget);
     },
   );
 

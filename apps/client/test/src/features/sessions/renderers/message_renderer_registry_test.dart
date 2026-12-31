@@ -613,7 +613,7 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.text('Read 2 files'), findsOneWidget);
+        expect(find.text('2 steps · Files'), findsOneWidget);
         expect(find.text('Read a.md'), findsOneWidget);
         expect(find.text('10:15'), findsOneWidget);
         expect(find.text('10:16'), findsOneWidget);

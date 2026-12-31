@@ -395,6 +395,13 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
     return label;
   }
 
+  String _shortTimeFor(int epochMs) => shortTimeLabel(
+    context,
+    AppLocalizations.of(context),
+    epochMs,
+    now: _relativeTimeNow ?? _now,
+  );
+
   @override
   Widget build(BuildContext context) {
     if (_appVisible && _tickerEnabled) _relativeTimeNow = _now;
@@ -534,9 +541,8 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
     // 78-session project costs what is visible rather than its whole length.
     Iterable<_RosterEntry> projectEntries(
       SessionProjectGroup group,
-      double gap,
     ) sync* {
-      yield _ProjectEntry(group, topGap: gap);
+      yield _ProjectEntry(group);
       if (_projectCollapsed(group.key)) return;
       if (group.rows.isEmpty) yield _EmptyProjectEntry(group.key);
       for (var row = 0; row < group.rows.length; row++) {
@@ -550,7 +556,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         if (entry.value == null)
           _MissingEntry(entry.key)
         else if (entry.key.tool == null)
-          ...projectEntries(entry.value!, 0)
+          ...projectEntries(entry.value!)
         else
           for (var row = 0; row < entry.value!.rows.length; row++)
             _RowEntry(entry.value!, row, standalone: row == 0),
@@ -559,10 +565,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       if (projection.groups.isEmpty && projection.pinned.isEmpty)
         const _EmptyEntry(),
       for (var index = 0; index < projection.groups.length; index++)
-        ...projectEntries(
-          projection.groups[index],
-          _projectTopGap(projection.groups, index),
-        ),
+        ...projectEntries(projection.groups[index]),
       if (_filters.query.trim().isNotEmpty) const _SavedMatchesEntry(),
     ];
     // What hiding or showing a project changes: its top-level sessions, also
@@ -620,7 +623,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       ),
       _EmptyProjectEntry() => Padding(
         key: entryKey(entry),
-        padding: const EdgeInsets.only(left: 28, bottom: 8),
+        padding: const EdgeInsets.fromLTRB(48, 4, 8, 8),
         child: Text(
           l10n.sessionsEmptyWindowTitle,
           style: Theme.of(context).textTheme.bodySmall,
@@ -643,11 +646,10 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         key: entryKey(entry),
         child: _savedMatches() ?? const SizedBox.shrink(),
       ),
-      _ProjectEntry(:final group, :final topGap) => _ProjectHeader(
+      _ProjectEntry(:final group) => _ProjectHeader(
         key: entryKey(entry),
         group: group,
         pins: pins,
-        topGap: topGap,
         signals: liveStatus
             ? _projectSignals(group, projection.lineage, _readyToReviewKeys)
             : _kNoProjectSignals,
@@ -694,6 +696,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
           onTap: () => widget.onOpen(group.rows[index].session),
           onToggleChildren: _toggleChildren,
           relativeTimeFor: _relativeTimeFor,
+          shortTimeFor: _shortTimeFor,
           leftSwipeHides: widget.leftSwipeHides,
         ),
       ),
@@ -899,14 +902,6 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       .where((row) => row.isRoot)
       .every((row) => row.session.appHidden ?? false);
 
-  double _projectTopGap(List<SessionProjectGroup> groups, int index) {
-    if (index == 0) return 0;
-    final previous = groups[index - 1];
-    final previousOpen =
-        !_projectCollapsed(previous.key) && previous.rows.isNotEmpty;
-    return previousOpen ? 16 : 4;
-  }
-
   /// Whether [key]'s rows are hidden right now.
   ///
   /// Unknown keys are collapsed, so both initial and newly discovered projects
@@ -1054,12 +1049,19 @@ class RosterSearchBar extends StatelessWidget {
     final tokens = context.tokens;
     final l10n = AppLocalizations.of(context);
     final textTheme = Theme.of(context).textTheme;
-    return Row(
-      children: [
-        Expanded(
-          child: ValueListenableBuilder<TextEditingValue>(
-            valueListenable: searchController,
-            builder: (context, value, _) => TextField(
+    return Container(
+      constraints: BoxConstraints(minHeight: sidebarRowExtent(context)),
+      decoration: BoxDecoration(
+        color: tokens.sidebarFill,
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
+      ),
+      padding: const EdgeInsetsDirectional.only(start: 8),
+      child: Row(
+        children: [
+          StrokeIcon(StrokeGlyph.search, color: tokens.textSecondary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
               key: fieldKey,
               controller: searchController,
               focusNode: searchFocusNode,
@@ -1074,43 +1076,39 @@ class RosterSearchBar extends StatelessWidget {
                   color: tokens.textSecondary,
                 ),
                 isDense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 12,
-                ),
-                suffixIconConstraints: const BoxConstraints(
-                  minWidth: 32,
-                  minHeight: 32,
-                ),
-                suffixIcon: value.text.isNotEmpty
-                    ? _RosterBarButton(
-                        key: const Key('session-roster-search-clear'),
-                        tooltip: l10n.sessionRosterClearFilters,
-                        onPressed: () {
-                          searchController.clear();
-                          onChanged(filters.copyWith(query: ''));
-                        },
-                        child: StrokeIcon(
-                          StrokeGlyph.close,
-                          size: 14,
-                          color: tokens.textTertiary,
-                        ),
-                      )
-                    : null,
+                filled: false,
+                border: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
               ),
             ),
           ),
-        ),
-        if (counts case final counts?) ...[
-          const SizedBox(width: 4),
-          _RosterFilterMenu(
-            filters: filters,
-            counts: counts,
-            active: _hasMenuFilters,
-            onChanged: onChanged,
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: searchController,
+            builder: (context, value, _) => value.text.isEmpty
+                ? const SizedBox.shrink()
+                : _RosterBarButton(
+                    key: const Key('session-roster-search-clear'),
+                    tooltip: l10n.sessionRosterClearFilters,
+                    onPressed: () {
+                      searchController.clear();
+                      onChanged(filters.copyWith(query: ''));
+                    },
+                    child: StrokeIcon(
+                      StrokeGlyph.close,
+                      size: 14,
+                      color: tokens.textTertiary,
+                    ),
+                  ),
           ),
+          if (counts case final counts?)
+            _RosterFilterMenu(
+              filters: filters,
+              counts: counts,
+              active: _hasMenuFilters,
+              onChanged: onChanged,
+            ),
         ],
-      ],
+      ),
     );
   }
 }
@@ -1143,7 +1141,7 @@ class _RosterBarButton extends StatelessWidget {
       icon: child,
       style: IconButton.styleFrom(
         padding: EdgeInsets.zero,
-        backgroundColor: on ? context.tokens.accentSurface : null,
+        backgroundColor: on ? context.tokens.surfaceHover : null,
         visualDensity: VisualDensity.standard,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         minimumSize: size,
@@ -1336,7 +1334,7 @@ class _RosterSectionLabel extends StatelessWidget {
         children: [
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 20, 12, 8),
+              padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
               child: Text(l10n.filePinned, style: style),
             ),
           ),
@@ -1347,7 +1345,7 @@ class _RosterSectionLabel extends StatelessWidget {
     // A wrap, not a row: at a large text size the window moves under the
     // caption instead of overflowing the pane.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 20, 12, 8),
+      padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -1391,10 +1389,9 @@ final class _EmptyProjectEntry extends _RosterEntry {
 }
 
 final class _ProjectEntry extends _RosterEntry {
-  const _ProjectEntry(this.group, {required this.topGap});
+  const _ProjectEntry(this.group);
 
   final SessionProjectGroup group;
-  final double topGap;
 }
 
 final class _RowEntry extends _RosterEntry {
@@ -1456,7 +1453,6 @@ _ProjectSignals _projectSignals(
 class _ProjectHeader extends StatefulWidget {
   const _ProjectHeader({
     required this.group,
-    required this.topGap,
     required this.pins,
     required this.signals,
     required this.collapsed,
@@ -1471,10 +1467,6 @@ class _ProjectHeader extends StatefulWidget {
   });
 
   final SessionProjectGroup group;
-
-  /// Space above the header: a group break after an expanded project's rows,
-  /// a small step between collapsed headers, none for the first.
-  final double topGap;
 
   /// What the live sessions here add up to.
   final _ProjectSignals signals;
@@ -1670,7 +1662,6 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
       _ => false,
     };
     final showNew = widget.onNew != null && !touch && (_hovered || _focused);
-    final compact = WindowSizeClass.of(context) == WindowSizeClass.compact;
     final radius = BorderRadius.circular(tokens.radiusMd);
     // The most urgent state of what is inside. Open, the rows below say which
     // session is working.
@@ -1703,7 +1694,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
             group.label,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: tokens.textPrimary,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
@@ -1753,9 +1744,8 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
         child: row,
       );
     }
-    return Padding(
+    return KeyedSubtree(
       key: ValueKey('session-project-${group.key}'),
-      padding: EdgeInsets.only(top: widget.topGap),
       child: Semantics(
         expanded: !widget.collapsed,
         hint: cwd,
@@ -1793,7 +1783,7 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                 child: InkWell(
                   key: ValueKey('project-header-${group.key}'),
                   borderRadius: radius,
-                  hoverColor: tokens.surfaceHover,
+                  hoverColor: tokens.sidebarFill,
                   onTap: widget.onToggleCollapsed,
                   onLongPress: () =>
                       touch ? unawaited(_showSheet()) : _openActions(),
@@ -1801,11 +1791,9 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
                   onFocusChange: (focused) =>
                       setState(() => _focused = focused),
                   child: SizedBox(
-                    // 40dp is the touch minimum; a pointer layout matches the
-                    // 36dp session rows.
-                    height: compact ? 40 : 36,
+                    height: sidebarRowExtent(context),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: row,
                     ),
                   ),
@@ -1841,6 +1829,7 @@ class _SessionRow extends StatelessWidget {
     required this.onTap,
     required this.onToggleChildren,
     required this.relativeTimeFor,
+    required this.shortTimeFor,
     required this.leftSwipeHides,
     super.key,
   });
@@ -1857,6 +1846,7 @@ class _SessionRow extends StatelessWidget {
   final void Function(SessionInfo parent, {required bool revealed})
   onToggleChildren;
   final String Function(int epochMs) relativeTimeFor;
+  final String Function(int epochMs) shortTimeFor;
   final bool leftSwipeHides;
 
   SessionInfo get session => row.session;
@@ -1868,7 +1858,6 @@ class _SessionRow extends StatelessWidget {
     final tokens = context.tokens;
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final compact = WindowSizeClass.of(context) == WindowSizeClass.compact;
     final title =
         knownSessionTitle([session.title], sessionId: session.id) ??
         l10n.sessionDetailTitleUntitled;
@@ -1889,14 +1878,8 @@ class _SessionRow extends StatelessWidget {
       // reviewed roster density.
       style: theme.textTheme.bodySmall?.copyWith(
         fontSize: 13,
-        color: selected || needsInput
-            ? tokens.textPrimary
-            : tokens.textSecondary,
-        fontWeight: selected
-            ? FontWeight.w700
-            : needsInput
-            ? FontWeight.w600
-            : FontWeight.w400,
+        color: tokens.textPrimary,
+        fontWeight: selected || needsInput ? FontWeight.w600 : FontWeight.w400,
       ),
     );
     return Semantics(
@@ -1923,13 +1906,15 @@ class _SessionRow extends StatelessWidget {
             child: InkWell(
               onTap: onTap,
               borderRadius: radius,
-              hoverColor: tokens.surfaceHover,
+              hoverColor: tokens.sidebarFill,
               child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: compact ? 40 : 36),
+                constraints: BoxConstraints(
+                  minHeight: sidebarRowExtent(context),
+                ),
                 child: Padding(
                   padding: EdgeInsets.only(
-                    left: 28 + _kSessionRowIndentStep * indentDepth,
-                    right: 4,
+                    left: 22 + _kSessionRowIndentStep * indentDepth,
+                    right: 8,
                   ),
                   child: Row(
                     children: [
@@ -1984,13 +1969,17 @@ class _SessionRow extends StatelessWidget {
                         ),
                       ),
                       if (childCount > 0) _childDisclosure(context),
-                      if (!liveStatus)
+                      if (!liveStatus || session.updatedAt != null) ...[
+                        const SizedBox(width: 8),
                         Text(
-                          l10n.sessionRosterCachedRowLabel,
+                          liveStatus
+                              ? shortTimeFor(session.updatedAt!)
+                              : l10n.sessionRosterCachedRowLabel,
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: tokens.textTertiary,
                           ),
                         ),
+                      ],
                     ],
                   ),
                 ),
@@ -2040,7 +2029,7 @@ class _SessionRow extends StatelessWidget {
       excludeFromSemantics: true,
       child: SizedBox(
         width: compact ? 40 : 28,
-        height: compact ? 40 : 36,
+        height: sidebarRowExtent(context),
         child: TextButton(
           key: ValueKey('session-children-${sessionRosterKey(session)}'),
           style: TextButton.styleFrom(

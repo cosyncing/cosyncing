@@ -49,7 +49,8 @@ class ServerScopeSelector extends StatelessWidget {
                 child: InkWell(
                   key: Key('$scope-scope-${value ? 'all' : 'current'}'),
                   onTap: () => onChanged(value),
-                  hoverColor: tokens.surfaceHover,
+                  borderRadius: BorderRadius.circular(tokens.radiusMd),
+                  hoverColor: tokens.sidebarFill,
                   child: Container(
                     constraints: BoxConstraints(
                       minHeight: compact && !touch ? 32 : 40,

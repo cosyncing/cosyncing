@@ -112,9 +112,16 @@ draws each glyph, color, size and pixel ratio from a cached raster: the web
 renderer has no raster cache and would otherwise re-stroke every icon on every
 frame. Draw new line icons through it rather than a bare `CustomPaint`.
 
-The sidebar paints the `sidebar` token (the theme's `surface`, unless that
-equals `canvas`), and its hover and selected fills use `surfaceHover`, one step
-darker.
+The sidebar, the tab strips and the window behind them are one plane, painted in
+`sidebar`. On it, `sidebarFill` is a field or a hovered row, `surfaceHover` a
+chosen row and `raised` the open tab. What a person reads lies on the plane as a
+`WorkspaceSheet` in `canvas`, with `radiusLg` at its free upper corners.
+
+Everything has round corners: `radiusXs` for marks and inline code, `radiusSm` for
+rows, buttons and fields, `radiusMd` for cards, menus and code, `radiusLg` for
+sheets, dialogs and the message box, whose edge is `outline`. Text in `textTertiary`
+keeps 4.5:1 on `canvas`, `sidebar` and `surface2`; on a darker fill use
+`textSecondary`.
 
 ## Adding a token
 
@@ -127,7 +134,7 @@ darker.
 The Dart modules are the source of truth shipped to contributors. This keeps
 the build reproducible without depending on internal design notes.
 
-The Flat White Minimalist palette uses near-white and neutral dark surfaces.
+The palette uses near-white and near-black sheets on a neutral grey plane.
 Lato is bundled for
 consistent typography on native and web clients; its license ships in
 `assets/fonts/OFL.txt`.

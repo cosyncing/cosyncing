@@ -34,7 +34,6 @@ class _ChatPanel extends ConsumerWidget {
     required this.toolExpansionRevision,
     required this.onSendCommand,
     required this.onCommandSelected,
-    required this.onSessionDetails,
     required this.onAttachFiles,
     required this.onBeginAttachmentIntake,
     required this.onReplaceAttachment,
@@ -89,7 +88,6 @@ class _ChatPanel extends ConsumerWidget {
   final int toolExpansionRevision;
   final Future<bool> Function() onSendCommand;
   final ValueChanged<String?> onCommandSelected;
-  final VoidCallback onSessionDetails;
   final VoidCallback onAttachFiles;
   final _SessionAttachmentIntakeLease? Function() onBeginAttachmentIntake;
   final ValueChanged<String> onReplaceAttachment;
@@ -316,7 +314,6 @@ class _ChatPanel extends ConsumerWidget {
                   (state.agentActions?.canAttachFiles ?? false) &&
                   !isSendingPrompt,
               stagedAttachments: stagedAttachments,
-              onSessionDetails: onSessionDetails,
               onScheduleDraft: mutationEnabled && hasText
                   ? () => unawaited(_scheduleDraft(context, ref))
                   : null,

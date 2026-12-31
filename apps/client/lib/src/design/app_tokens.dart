@@ -19,7 +19,10 @@ class AppTokens extends ThemeExtension<AppTokens> {
     required this.surface2,
     required this.surfaceHover,
     required this.sidebar,
+    required this.sidebarFill,
+    required this.raised,
     required this.separator,
+    required this.outline,
     required this.textPrimary,
     required this.textSecondary,
     required this.textTertiary,
@@ -66,17 +69,25 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// Secondary fill (chips, inputs, rail).
   final Color surface2;
 
-  /// Hover and selected-row fill on the [sidebar]: its destinations,
-  /// projects and sessions.
+  /// Selected-row fill on the [sidebar]: its destinations and sessions.
   final Color surfaceHover;
 
-  /// The workspace sidebar and its drawer. Kept separate from [surface]
-  /// so the sidebar can still read as its own plane when that matches
-  /// [canvas].
+  /// The plane behind everything else: the workspace sidebar, its drawer and
+  /// the tabs. A session lies on it as a sheet of [canvas].
   final Color sidebar;
+
+  /// A search field and a hovered row on the [sidebar].
+  final Color sidebarFill;
+
+  /// What lies on the [sidebar] above its rows: the open tab.
+  final Color raised;
 
   /// List/section division — may be a tonal shift rather than a hard border.
   final Color separator;
+
+  /// The edge of a control that shares its fill with what is behind it, such
+  /// as the message box.
+  final Color outline;
 
   /// Primary text.
   final Color textPrimary;
@@ -204,7 +215,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// contrast-verified per theme.
   final Color syntaxType;
 
-  /// Corner radius — badges / status indicators.
+  /// Corner radius — inline code, badges / status indicators.
   final double radiusXs;
 
   /// Corner radius — chips / tiny inputs.
@@ -213,7 +224,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// Corner radius — default controls / buttons / rows.
   final double radiusMd;
 
-  /// Corner radius — panels / dialogs.
+  /// Corner radius — messages, the message box, cards, sheets / dialogs.
   final double radiusLg;
 
   /// Resolves a tool's identity color from its wire id (`opencode`, `codex`,
@@ -242,7 +253,10 @@ class AppTokens extends ThemeExtension<AppTokens> {
     Color? surface2,
     Color? surfaceHover,
     Color? sidebar,
+    Color? sidebarFill,
+    Color? raised,
     Color? separator,
+    Color? outline,
     Color? textPrimary,
     Color? textSecondary,
     Color? textTertiary,
@@ -285,7 +299,10 @@ class AppTokens extends ThemeExtension<AppTokens> {
       surface2: surface2 ?? this.surface2,
       surfaceHover: surfaceHover ?? this.surfaceHover,
       sidebar: sidebar ?? this.sidebar,
+      sidebarFill: sidebarFill ?? this.sidebarFill,
+      raised: raised ?? this.raised,
       separator: separator ?? this.separator,
+      outline: outline ?? this.outline,
       textPrimary: textPrimary ?? this.textPrimary,
       textSecondary: textSecondary ?? this.textSecondary,
       textTertiary: textTertiary ?? this.textTertiary,
@@ -335,7 +352,10 @@ class AppTokens extends ThemeExtension<AppTokens> {
       surface2: Color.lerp(surface2, other.surface2, t)!,
       surfaceHover: Color.lerp(surfaceHover, other.surfaceHover, t)!,
       sidebar: Color.lerp(sidebar, other.sidebar, t)!,
+      sidebarFill: Color.lerp(sidebarFill, other.sidebarFill, t)!,
+      raised: Color.lerp(raised, other.raised, t)!,
       separator: Color.lerp(separator, other.separator, t)!,
+      outline: Color.lerp(outline, other.outline, t)!,
       textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
       textTertiary: Color.lerp(textTertiary, other.textTertiary, t)!,

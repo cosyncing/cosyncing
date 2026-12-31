@@ -573,17 +573,14 @@ void main() {
           find.byKey(const Key('session-detail-send-button')),
           findsOneWidget,
         );
-        await openComposerMenu(tester);
         expect(
           tester
-              .widget<PopupMenuItem<String>>(
+              .widget<IconButton>(
                 find.byKey(const Key('session-detail-attach-button')),
               )
-              .enabled,
-          isFalse,
+              .onPressed,
+          isNull,
         );
-        await tester.tapAt(const Offset(4, 4));
-        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('session-detail-bootstrap-blocking')),
           findsNothing,

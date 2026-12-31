@@ -23,6 +23,13 @@ ThemeData buildAppTheme(
   StateMarkColors marks = const StateMarkColors(),
 }) {
   final isDark = brightness == Brightness.dark;
+  final control = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(t.radiusMd),
+  );
+  final raised = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(t.radiusLg),
+  );
+  final buttonShape = WidgetStatePropertyAll<OutlinedBorder>(control);
 
   final colorScheme = ColorScheme(
     brightness: brightness,
@@ -77,27 +84,77 @@ ThemeData buildAppTheme(
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
       fillColor: t.surface2,
-      border: InputBorder.none,
+      // No line, only the shape its fill is cut to.
+      border: UnderlineInputBorder(
+        borderSide: BorderSide.none,
+        borderRadius: BorderRadius.circular(t.radiusMd),
+      ),
     ),
-    outlinedButtonTheme: const OutlinedButtonThemeData(
-      style: ButtonStyle(side: WidgetStatePropertyAll(BorderSide.none)),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: ButtonStyle(
+        side: const WidgetStatePropertyAll(BorderSide.none),
+        shape: buttonShape,
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: ButtonStyle(shape: buttonShape),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ButtonStyle(shape: buttonShape),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: ButtonStyle(shape: buttonShape),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: ButtonStyle(shape: buttonShape),
+    ),
+    cardTheme: CardThemeData(shape: raised),
+    dialogTheme: DialogThemeData(shape: raised, backgroundColor: t.surface),
+    bottomSheetTheme: BottomSheetThemeData(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(t.radiusLg)),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: t.surface,
+      shape: control.copyWith(side: BorderSide(color: t.separator)),
+    ),
+    menuTheme: MenuThemeData(
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(t.surface),
+        shape: WidgetStatePropertyAll(
+          control.copyWith(side: BorderSide(color: t.separator)),
+        ),
+      ),
+    ),
+    // Maps, like the scrollbar's below.
+    switchTheme: SwitchThemeData(
+      trackColor: WidgetStateProperty<Color?>.fromMap({
+        WidgetState.selected & WidgetState.disabled: t.textTertiary,
+        WidgetState.selected: t.accent,
+        WidgetState.any: t.outline,
+      }),
+      thumbColor: WidgetStateProperty<Color?>.fromMap({
+        WidgetState.selected: t.accentInk,
+        WidgetState.disabled: t.surface2,
+        WidgetState.any: isDark ? t.textSecondary : t.surface,
+      }),
+      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
         side: const WidgetStatePropertyAll(BorderSide.none),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(t.radiusSm),
-          ),
-        ),
+        shape: buttonShape,
+        backgroundColor: WidgetStateProperty<Color?>.fromMap({
+          WidgetState.selected: t.surfaceHover,
+          WidgetState.any: t.surface2,
+        }),
       ),
     ),
     chipTheme: ChipThemeData(
       side: BorderSide.none,
       backgroundColor: t.surface2,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(t.radiusSm),
-      ),
+      shape: control,
     ),
     // A determinate track needs its own color, distinct from the filled bar.
     progressIndicatorTheme: ProgressIndicatorThemeData(
@@ -133,6 +190,7 @@ ThemeData buildAppTheme(
           .copyWith(color: t.textPrimary),
       actionTextColor: t.accent,
       closeIconColor: t.textSecondary,
+      shape: control,
     ),
   );
 }

@@ -65,7 +65,7 @@ void main() {
       info: SessionInfo.fromJson(const {
         'id': 'session-1',
         'tool': 'claude',
-        'title': 'Quote',
+        'title': 'Reply to quote',
         'status': 'idle',
         'attachMode': 'observe',
       }),

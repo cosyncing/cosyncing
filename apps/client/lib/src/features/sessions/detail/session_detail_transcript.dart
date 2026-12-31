@@ -4761,7 +4761,7 @@ class _ReadableColumn extends StatelessWidget {
 
   static double measureFor(double available) => available;
 
-  static double gutterFor(double available) => available < 600 ? 12.0 : 24.0;
+  static double gutterFor(double available) => available < 600 ? 16.0 : 24.0;
 
   final Widget child;
 

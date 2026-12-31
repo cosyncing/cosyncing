@@ -1,5 +1,6 @@
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 /// Formats one roster or attention timestamp against an explicit clock.
 ///
@@ -24,4 +25,29 @@ String relativeTimeLabel(
     return l10n.sessionRosterDaysAgo(difference.inDays);
   }
   return MaterialLocalizations.of(context).formatCompactDate(timestamp);
+}
+
+/// [relativeTimeLabel] at the end of a row, where one glance has to do:
+/// `6m`, `2h`, `Dec 20`.
+String shortTimeLabel(
+  BuildContext context,
+  AppLocalizations l10n,
+  int epochMs, {
+  required DateTime now,
+}) {
+  final timestamp = DateTime.fromMillisecondsSinceEpoch(epochMs);
+  final difference = now.difference(timestamp);
+  if (difference.inMinutes < 1) return l10n.sessionRosterTimeNow;
+  if (difference.inMinutes < 60) {
+    return l10n.sessionRosterTimeMinutes(difference.inMinutes);
+  }
+  if (difference.inHours < 24) {
+    return l10n.sessionRosterTimeHours(difference.inHours);
+  }
+  if (difference.inDays < 7) {
+    return l10n.sessionRosterTimeDays(difference.inDays);
+  }
+  return DateFormat.MMMd(
+    Localizations.localeOf(context).toLanguageTag(),
+  ).format(timestamp);
 }

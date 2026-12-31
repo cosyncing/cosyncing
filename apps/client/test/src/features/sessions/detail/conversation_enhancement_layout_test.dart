@@ -137,8 +137,16 @@ void main() {
       final composer = tester.getRect(
         find.byKey(const Key('session-detail-composer')),
       );
+      // A narrow box keeps attaching and commands behind the paper clip.
+      final narrow = variant.width < 420;
       for (final key in [
-        'session-detail-composer-menu',
+        if (narrow)
+          'session-detail-composer-menu'
+        else ...[
+          'session-detail-attach-button',
+          'session-detail-command-picker-button',
+        ],
+        if (variant.width > 320) 'session-detail-schedule-button',
         'session-detail-permission-selector',
         'session-detail-model-selector',
         'session-detail-voice-input-button',
@@ -154,16 +162,29 @@ void main() {
       final input = tester.getRect(
         find.byKey(const Key('session-detail-prompt-input')),
       );
-      final meter = tester.getRect(
-        find.byKey(
-          Key(
-            variant.width < 420
-                ? 'session-context-meter-ring'
-                : 'session-context-meter-verbose',
+      if (variant.width > 320) {
+        final meter = tester.getRect(
+          find.byKey(
+            Key(
+              narrow
+                  ? 'session-context-meter-ring'
+                  : 'session-context-meter-verbose',
+            ),
           ),
-        ),
-      );
-      expect(meter.left, greaterThanOrEqualTo(input.right));
+        );
+        // The row under the input holds the meter, before the microphone.
+        expect(meter.top, greaterThanOrEqualTo(input.bottom));
+        expect(
+          meter.right,
+          lessThanOrEqualTo(
+            tester
+                .getRect(
+                  find.byKey(const Key('session-detail-voice-input-button')),
+                )
+                .left,
+          ),
+        );
+      }
       await expectLater(
         find.byKey(const Key('conversation-enhancement-preview')),
         matchesGoldenFile(
@@ -172,6 +193,7 @@ void main() {
           '${variant.dark ? "dark" : "light"}.png',
         ),
       );
+      if (!narrow) return;
       await openComposerMenu(tester);
       expect(
         find.byKey(const Key('session-detail-command-picker-button')),

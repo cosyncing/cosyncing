@@ -111,6 +111,21 @@ enum StrokeGlyph {
 
   /// Go to (row trailing arrow).
   arrowRight,
+
+  /// What a session changed: two versions beside each other.
+  changes,
+
+  /// A session's files.
+  files,
+
+  /// Attach a file.
+  clip,
+
+  /// Send at a later time.
+  later,
+
+  /// Two sessions beside each other.
+  split,
 }
 
 /// Paints a [StrokeGlyph] at [size] logical pixels.
@@ -251,6 +266,23 @@ const Map<StrokeGlyph, List<String>> _outlines = {
   StrokeGlyph.menu: ['M4 7h16M4 12h16M4 17h16'],
   StrokeGlyph.more: ['C5 12 1', 'C12 12 1', 'C19 12 1'],
   StrokeGlyph.arrowRight: ['M5 12h14m-6-6 6 6-6 6'],
+  StrokeGlyph.changes: [
+    'C18 18 3',
+    'C6 6 3',
+    'M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9',
+  ],
+  StrokeGlyph.files: [
+    'M15 2v3a2 2 0 0 0 2 2h3',
+    'M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2zM3 7.6v12.8a1.6 1.6 0 0 0 1.6 1.6h9.8',
+  ],
+  StrokeGlyph.clip: [
+    'm21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.5a4 4 0 0 1 5.7 5.6l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5',
+  ],
+  StrokeGlyph.later: [
+    'C16 16 6',
+    'M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5M17.5 17.5 16 16.3V14',
+  ],
+  StrokeGlyph.split: ['R3 4 18 16 3', 'M12 4v16'],
 };
 
 /// Parsed once per glyph; the outlines are constant.

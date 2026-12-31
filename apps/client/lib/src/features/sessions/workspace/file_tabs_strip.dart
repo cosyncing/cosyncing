@@ -11,7 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Height of the file pane's own tab strip.
-const double fileTabStripHeight = 32;
+const double fileTabStripHeight = 40;
 
 /// Width of the rail shown in place of a collapsed file pane.
 const double workspaceDocumentRailWidth = 44;
@@ -83,7 +83,8 @@ class _FileTabsStripState extends ConsumerState<FileTabsStrip> {
         onPointerSignal: (event) => scrollWorkspaceTabs(_controller, event),
         child: Container(
           height: fileTabStripHeight,
-          color: tokens.surface,
+          color: tokens.sidebar,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(
             children: [
               Expanded(
@@ -203,88 +204,86 @@ class _FileTab extends StatelessWidget {
     return Semantics(
       selected: grouped,
       value: selected ? l10n.workspaceActiveTab : null,
-      child: InkWell(
-        onTap: () {
-          focusWorkspaceTabSelection(context);
-          onSelect();
-        },
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: selected
-                ? tokens.surface2
-                : grouped
-                ? tokens.surfaceHover
-                : null,
-            border: Border(
-              bottom: BorderSide(
-                color: selected
-                    ? tokens.accent
-                    : tokens.surface.withValues(alpha: 0),
-                width: 2,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+        child: Material(
+          color: selected
+              ? tokens.raised
+              : grouped
+              ? tokens.surfaceHover
+              : tokens.sidebar,
+          elevation: selected ? 1 : 0,
+          shadowColor: Colors.black26,
+          borderRadius: BorderRadius.circular(tokens.radiusMd),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(tokens.radiusMd),
+            hoverColor: selected ? tokens.raised : tokens.sidebarFill,
+            onTap: () {
+              focusWorkspaceTabSelection(context);
+              onSelect();
+            },
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8, right: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Neutral ink, never the tool colour: the owning session is
+                  // named once in the pane header, not colour-coded per tab.
+                  if (pane case SessionPanelKey(:final kind))
+                    switch (kind) {
+                      SessionPanelKind.changes => Icon(
+                        Icons.difference_outlined,
+                        size: 16,
+                        color: tokens.textSecondary,
+                      ),
+                      SessionPanelKind.files ||
+                      SessionPanelKind.status => StrokeIcon(
+                        kind == SessionPanelKind.files
+                            ? StrokeGlyph.folder
+                            : StrokeGlyph.overview,
+                        size: 16,
+                        color: tokens.textSecondary,
+                      ),
+                    }
+                  else
+                    FileMarkGlyph(
+                      color: tokens.textSecondary,
+                      foldColor: selected ? tokens.raised : tokens.sidebar,
+                      height: 11,
+                    ),
+                  const SizedBox(width: 4),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 160),
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: selected
+                            ? tokens.textPrimary
+                            : tokens.textSecondary,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.normal,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  SizedBox.square(
+                    dimension: 28,
+                    child: WorkspaceTabButton(
+                      child: IconButton(
+                        key: Key('file-tab-close-${pane.key}'),
+                        tooltip: l10n.close,
+                        onPressed: onClose,
+                        padding: EdgeInsets.zero,
+                        color: tokens.textTertiary,
+                        icon: const StrokeIcon(StrokeGlyph.close, size: 14),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.only(left: 8, right: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Neutral ink, never the tool colour: the owning session is
-                // named once in the pane header, not colour-coded per tab.
-                if (pane case SessionPanelKey(:final kind))
-                  switch (kind) {
-                    SessionPanelKind.changes => Icon(
-                      Icons.difference_outlined,
-                      size: 16,
-                      color: tokens.textSecondary,
-                    ),
-                    SessionPanelKind.files ||
-                    SessionPanelKind.status => StrokeIcon(
-                      kind == SessionPanelKind.files
-                          ? StrokeGlyph.folder
-                          : StrokeGlyph.overview,
-                      size: 16,
-                      color: tokens.textSecondary,
-                    ),
-                  }
-                else
-                  FileMarkGlyph(
-                    color: tokens.textSecondary,
-                    foldColor: selected ? tokens.surface2 : tokens.surface,
-                    height: 11,
-                  ),
-                const SizedBox(width: 4),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 160),
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: selected
-                          ? tokens.textPrimary
-                          : tokens.textSecondary,
-                      fontWeight: selected
-                          ? FontWeight.w600
-                          : FontWeight.normal,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                SizedBox.square(
-                  dimension: 28,
-                  child: WorkspaceTabButton(
-                    child: IconButton(
-                      key: Key('file-tab-close-${pane.key}'),
-                      tooltip: l10n.close,
-                      onPressed: onClose,
-                      padding: EdgeInsets.zero,
-                      color: tokens.textTertiary,
-                      icon: const StrokeIcon(StrokeGlyph.close, size: 14),
-                    ),
-                  ),
-                ),
-              ],
             ),
           ),
         ),
@@ -322,7 +321,7 @@ class WorkspaceDocumentRail extends StatelessWidget {
       width: workspaceDocumentRailWidth,
       key: const Key('workspace-document-rail'),
       child: ColoredBox(
-        color: tokens.surface2,
+        color: tokens.sidebar,
         child: Column(
           children: [
             const SizedBox(height: 4),
@@ -342,7 +341,7 @@ class WorkspaceDocumentRail extends StatelessWidget {
                   child: Center(
                     child: FileMarkGlyph(
                       color: tokens.textTertiary,
-                      foldColor: tokens.surface2,
+                      foldColor: tokens.sidebar,
                     ),
                   ),
                 ),
