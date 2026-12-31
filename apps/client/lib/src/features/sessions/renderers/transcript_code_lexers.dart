@@ -995,8 +995,8 @@ final _visualBasic = _CodeLexer(
       'exit finally for friend function get gosub goto handles if implements '
       'imports in inherits interface is isnot let loop me mod module '
       'mustinherit mustoverride mybase namespace new next not of on operator '
-      'option optional or orelse overridable overrides paramarray partial preserve '
-      'private property protected public raiseevent readonly redim return '
+      'option optional or orelse overridable overrides paramarray partial '
+      'preserve private property protected public raiseevent readonly redim return '
       'select set shadows shared static step stop structure sub then throw to '
       'try until using wend when while with xor',
   types:
