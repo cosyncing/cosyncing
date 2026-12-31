@@ -996,9 +996,9 @@ final _visualBasic = _CodeLexer(
       'imports in inherits interface is isnot let loop me mod module '
       'mustinherit mustoverride mybase namespace new next not of on operator '
       'option optional or orelse overridable overrides paramarray partial '
-      'preserve private property protected public raiseevent readonly redim return '
-      'select set shadows shared static step stop structure sub then throw to '
-      'try until using wend when while with xor',
+      'preserve private property protected public raiseevent readonly redim '
+      'return select set shadows shared static step stop structure sub then '
+      'throw to try until using wend when while with xor',
   types:
       'boolean byte char date decimal double integer long object sbyte short '
       'single string variant',
