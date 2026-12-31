@@ -25,6 +25,13 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   all together, for the whole conversation or one of your messages, and go from a
   change to its place in the chat. With enough room, old and new lines stand side
   by side, also in patch files.
+- The file viewer of the phone and browser apps shows CSV and TSV files as a table
+  you can sort by a tap on a column, JSON as a tree that opens and closes, and
+  Jupyter notebooks with their text, code and outputs. **Source** still shows the
+  file as it is.
+- The file viewer of the phone and browser apps has a search. Lines you select there
+  can be quoted in your message together with the file's name and their numbers, and
+  copied lines keep their line breaks.
 - Settings in the phone and browser apps has a search. It finds a setting by its
   name or explanation and opens its page at that place.
 

@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/file_viewer_pan
 import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/session_quote.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_actions.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_view_memory.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
@@ -191,77 +192,85 @@ class WorkspaceFilePaneBody extends ConsumerWidget {
       ref.watch(activeBrokerProfileProvider),
     )?.storageKey;
     final memoryKey = '$source\u0000${pane.key}';
-    return FileViewerPane(
-      key: ValueKey((memoryKey, memory.openGeneration(memoryKey))),
-      content: content,
-      documentStorage: ref
-          .watch(htmlDocumentStorageStoreProvider)
-          .forDocument(scope: source, document: pane.key),
-      onOpenWith: kIsWeb
-          ? null
-          : () =>
-                openWorkspaceFileWithApp(context, ref, pane.session, pane.path),
-      onDownload: switch (content) {
-        FileViewerSource(preview: SessionFilePreview(:final size)) ||
-        FileViewerUnsupported(:final size) => () => downloadWorkspaceFile(
-          context,
-          ref,
-          pane.session,
-          path: pane.path,
-          // A media tab opens before its size is known; 0 is not "empty".
-          size: size > 0 ? size : null,
-        ),
-        _ => null,
-      },
-      initialView:
-          memory.read(memoryKey) ??
-          (switch (ref
-              .watch(filePanesControllerProvider)
-              .valueOrNull
-              ?.modes[pane.key]) {
-            'source' => (mode: FileViewMode.source, offset: 0.0),
-            'rendered' => (mode: FileViewMode.rendered, offset: 0.0),
-            _ => null,
-          }),
-      offsetForMode: (mode) => memory.offset(memoryKey, mode),
-      onAnchorHandled: anchor == null
-          ? null
-          : () {
-              if (RosterSource.of(
-                    ref.read(activeBrokerProfileProvider),
-                  )?.storageKey !=
-                  source) {
-                return;
-              }
-              final anchors = ref.read(filePaneAnchorProvider.notifier);
-              if (anchors.state[pane.key] == anchor) {
-                anchors.update((value) => {...value}..remove(pane.key));
-              }
-            },
-      onModeChanged: (mode) => ref
-          .read(filePanesControllerProvider.notifier)
-          .setMode(pane, mode.name)
-          .ignore(),
-      onViewChanged: (view) => memory.write(memoryKey, view),
-      onOpenExternally: switch (content) {
-        FileViewerSource(:final preview) => () => openWorkspaceHtmlInBrowser(
-          sessionKey: '${pane.session.tool}/${pane.session.sessionId}',
-          path: pane.path,
-          html: preview.text,
-          size: preview.size,
-          truncated: preview.truncated,
-        ),
-        _ => null,
-      },
-      sessionLabel: sessionLabel,
-      toolColor: tokens.toolColor(pane.session.tool),
-      onRetry: () => ref.invalidate(filePaneReadProvider(pane)),
-      onClose: () {
-        // Closing a file forgets where you were in it: reopening it later is
-        // a new read, not a resumed one.
-        memory.forget(memoryKey);
-        closeWorkspacePane(context, ref, pane).ignore();
-      },
+    return SessionQuoteScope(
+      onQuote: (text) =>
+          ref.read(sessionQuoteTargetsProvider)[pane.session]?.call(text),
+      child: FileViewerPane(
+        key: ValueKey((memoryKey, memory.openGeneration(memoryKey))),
+        content: content,
+        documentStorage: ref
+            .watch(htmlDocumentStorageStoreProvider)
+            .forDocument(scope: source, document: pane.key),
+        onOpenWith: kIsWeb
+            ? null
+            : () => openWorkspaceFileWithApp(
+                context,
+                ref,
+                pane.session,
+                pane.path,
+              ),
+        onDownload: switch (content) {
+          FileViewerSource(preview: SessionFilePreview(:final size)) ||
+          FileViewerUnsupported(:final size) => () => downloadWorkspaceFile(
+            context,
+            ref,
+            pane.session,
+            path: pane.path,
+            // A media tab opens before its size is known; 0 is not "empty".
+            size: size > 0 ? size : null,
+          ),
+          _ => null,
+        },
+        initialView:
+            memory.read(memoryKey) ??
+            (switch (ref
+                .watch(filePanesControllerProvider)
+                .valueOrNull
+                ?.modes[pane.key]) {
+              'source' => (mode: FileViewMode.source, offset: 0.0),
+              'rendered' => (mode: FileViewMode.rendered, offset: 0.0),
+              _ => null,
+            }),
+        offsetForMode: (mode) => memory.offset(memoryKey, mode),
+        onAnchorHandled: anchor == null
+            ? null
+            : () {
+                if (RosterSource.of(
+                      ref.read(activeBrokerProfileProvider),
+                    )?.storageKey !=
+                    source) {
+                  return;
+                }
+                final anchors = ref.read(filePaneAnchorProvider.notifier);
+                if (anchors.state[pane.key] == anchor) {
+                  anchors.update((value) => {...value}..remove(pane.key));
+                }
+              },
+        onModeChanged: (mode) => ref
+            .read(filePanesControllerProvider.notifier)
+            .setMode(pane, mode.name)
+            .ignore(),
+        onViewChanged: (view) => memory.write(memoryKey, view),
+        onOpenExternally: switch (content) {
+          FileViewerSource(:final preview) => () => openWorkspaceHtmlInBrowser(
+            sessionKey: '${pane.session.tool}/${pane.session.sessionId}',
+            path: pane.path,
+            html: preview.text,
+            size: preview.size,
+            truncated: preview.truncated,
+          ),
+          _ => null,
+        },
+        sessionLabel: sessionLabel,
+        toolColor: tokens.toolColor(pane.session.tool),
+        onRetry: () => ref.invalidate(filePaneReadProvider(pane)),
+        onClose: () {
+          // Closing a file forgets where you were in it: reopening it later is
+          // a new read, not a resumed one.
+          memory.forget(memoryKey);
+          closeWorkspacePane(context, ref, pane).ignore();
+        },
+      ),
     );
   }
 }

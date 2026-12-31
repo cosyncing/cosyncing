@@ -240,6 +240,12 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   // oldest dismissals were evicted to make room and their cards came back.
   static const int _maxArchivedLiveStateEntries = 256;
   late final SessionDetailKey _key;
+
+  /// Where files of this session put their quotes; see [_quoteFromFile].
+  late final Map<SessionDetailKey, ValueChanged<String>> _quoteTargets;
+
+  /// Whether a file or another view is over the chat.
+  bool _chatCovered = false;
   late final TextEditingController _promptController;
   late final TextEditingController _commandArgsController;
   late final FocusNode _promptFocusNode;
@@ -384,6 +390,8 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
       _skipEarlierDraftSurfaces();
     }
     WidgetsBinding.instance.addObserver(this);
+    _quoteTargets = ref.read(sessionQuoteTargetsProvider);
+    _quoteTargets[_key] = _quoteFromFile;
     unawaited(_loadLiveStateArchive());
     // N3b: this composer is the app's durable device-local state on the web, so
     // it is what decides whether the tab may be moved through a web-update
@@ -687,6 +695,8 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
     // FocusNode or TextEditingController.
     _releaseHandoffParticipation?.call();
     _releaseHandoffParticipation = null;
+    // The next page of this session can be there before this one goes.
+    if (_quoteTargets[_key] == _quoteFromFile) _quoteTargets.remove(_key);
     _cancelAttachmentIntakeForDispose();
     _draftSyncTimer?.cancel();
     // DR1: flush the durable local draft one last time before the composer
@@ -1356,7 +1366,17 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
   void _quoteInComposer(String text) {
     if (_handoffLockedText != null) return;
     _promptController.value = quoteInDraft(_promptController.value, text);
-    _promptFocusNode.requestFocus();
+    // Under a file, the message keeps the quote and the keyboard stays away.
+    if (!_chatCovered) _promptFocusNode.requestFocus();
+  }
+
+  /// Quotes from a file, and says so where the message is not on screen.
+  void _quoteFromFile(String text) {
+    _quoteInComposer(text);
+    if (!_chatCovered || _handoffLockedText != null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(AppLocalizations.of(context).sessionQuoteAdded)),
+    );
   }
 
   /// Sends the picked slash command. Resolves true when the broker accepted
@@ -2826,6 +2846,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
         (fileState?.activeFor(_key) is FilePaneKey ||
             fileState?.activeFor(_key) is ArtifactPaneKey);
     final isSubView = readingFile || _view != _SessionDetailView.chat;
+    _chatCovered = isSubView;
     final fromFiles = readingFile && effectiveView == _SessionDetailView.files;
     // A document opened from Files returns to the list first; every other
     // tool or document returns to chat.

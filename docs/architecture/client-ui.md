@@ -92,6 +92,15 @@ stored per broker source and session; source/rendered scroll positions remain
 local to the running app. Supported documents default to Rendered; source-line
 links select Source.
 
+Markdown, HTML, CSV/TSV, JSON, JSON lines and notebooks have a Rendered face. The
+last three come from `_structured` in `file_viewer_pane.dart`, because the file's
+content decides: JSON that is cut off or not valid stays text. The faces show what
+the file holds and run nothing. Cell and JSON values are shown as they are written,
+never through a decoded number. Search always works on Source, unwrapped, where a
+line has a known place. A quote from a file goes through
+`sessionQuoteTargetsProvider`, since the viewer is outside the part of the page
+that holds the message.
+
 On wide screens, the session and file tab strips are 32 dp high. The fixed
 Overview icon has a 32 dp square target. Compact session tabs retain 40 dp
 touch targets. Both strips scroll sideways with a mouse wheel. The right
