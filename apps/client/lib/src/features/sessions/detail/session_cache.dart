@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_archive.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
@@ -229,11 +230,15 @@ final class SessionCacheManagement {
   /// Creates cache management over the app database.
   SessionCacheManagement(
     this.database, {
+    this.archive,
     SessionCacheWriteFence? writeFence,
   }) : writeFence = writeFence ?? SessionCacheWriteFence();
 
   /// Local app database.
   final AppDatabase database;
+
+  /// Whole conversations, which are cleared with the rest.
+  final ConversationArchive? archive;
 
   /// Shared cache-write admission boundary.
   final SessionCacheWriteFence writeFence;
@@ -247,10 +252,11 @@ final class SessionCacheManagement {
           FROM session_transcript_rows
         UNION ALL SELECT length(cast(rows_json AS BLOB))
           FROM roster_snapshot_rows)''').getSingle();
+    final saved = await archive?.measure() ?? (count: 0, bytes: 0);
     return SessionCacheClearPlan(
       generation,
-      row.read<int>('n'),
-      row.read<int>('bytes'),
+      row.read<int>('n') + saved.count,
+      row.read<int>('bytes') + saved.bytes,
       DateTime.now().add(const Duration(minutes: 5)),
     );
   });
@@ -272,19 +278,22 @@ final class SessionCacheManagement {
     brokerSourceKey: brokerSourceKey,
     tool: sessionKey.tool,
     sessionId: sessionKey.sessionId,
-    operation: () =>
-        (database.delete(database.sessionTranscriptRows)..where(
-              (row) =>
-                  row.brokerProfileId.equals(brokerSourceKey) &
-                  row.tool.equals(sessionKey.tool) &
-                  row.sessionId.equals(sessionKey.sessionId),
-            ))
-            .go(),
+    operation: () async {
+      await archive?.remove(brokerSourceKey, sessionKey);
+      return (database.delete(database.sessionTranscriptRows)..where(
+            (row) =>
+                row.brokerProfileId.equals(brokerSourceKey) &
+                row.tool.equals(sessionKey.tool) &
+                row.sessionId.equals(sessionKey.sessionId),
+          ))
+          .go();
+    },
   );
 
   /// Removes every rebuildable transcript and roster snapshot atomically.
-  Future<SessionCacheClearReport> clearAll() => writeFence.clearAll(
-    () => database.transaction(() async {
+  Future<SessionCacheClearReport> clearAll() => writeFence.clearAll(() async {
+    await archive?.clear();
+    return database.transaction(() async {
       final transcripts = await database
           .delete(database.sessionTranscriptRows)
           .go();
@@ -293,14 +302,15 @@ final class SessionCacheManagement {
         transcripts: transcripts,
         rosters: rosters,
       );
-    }),
-  );
+    });
+  });
 }
 
 /// App-wide rebuildable session-cache manager.
 final sessionCacheManagementProvider = Provider<SessionCacheManagement>((ref) {
   return SessionCacheManagement(
     ref.watch(appDatabaseProvider),
+    archive: ref.watch(conversationArchiveProvider),
     writeFence: ref.watch(sessionCacheWriteFenceProvider),
   );
 });

@@ -9,6 +9,7 @@ import 'package:cosyncing_client/src/errors/user_facing_error.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_identity_store.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_archive.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_descriptor.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_file_service.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_transfer.dart';
@@ -224,6 +225,8 @@ class SessionDetailController
   bool _newerHistoryOffered = false;
   bool _newerPagingRefused = false;
   bool _lastHistoryPageAwaitsReader = false;
+  bool _savedHistoryLoading = false;
+  bool _savedHistoryMissing = false;
   int _historySlotWaiters = 0;
   // Every refresh still answerable on this socket, with the cursor it was
   // asked from: never more than one per cursor, and settled once a frame
@@ -2903,6 +2906,14 @@ class SessionDetailController
     int limit = kTranscriptHistoryPageMessages,
     String? cursor,
   }) => _loadEarlierHistoryCoordinated(limit: limit, cursor: cursor);
+
+  /// Whether older messages may be on this device while the server does not
+  /// answer. False once a look found none.
+  bool get offersSavedHistory =>
+      !_savedHistoryMissing &&
+      _transcriptScopeKey != null &&
+      state.connectionStatus != SessionDetailConnectionStatus.connected &&
+      ref.read(conversationArchiveProvider) != null;
 
   /// Whether explicit prompt navigation owns or is waiting for the page slot.
   bool get promptNavigationActive => _promptNavigation != null;

@@ -33,6 +33,8 @@ import 'package:cosyncing_client/src/features/broker_profiles/model/broker_profi
 import 'package:cosyncing_client/src/features/connection/data/active_broker_profile_store.dart';
 import 'package:cosyncing_client/src/features/connection/data/broker_http_transport.dart';
 import 'package:cosyncing_client/src/features/pairing/controller/installer_pairing_handoff_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_archive.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_saving_settings.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/background_downloader_engine.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_connection.dart';
 import 'package:cosyncing_client/src/features/settings/data/ui_preferences_store.dart';
@@ -99,6 +101,12 @@ class FeatureStorage {
 
   /// The app's Drift database.
   final AppDatabase database;
+
+  /// Conversations saved whole. Nothing is saved unless a scenario overrides
+  /// `initialConversationSavingProvider`: it opens connections of its own.
+  final ConversationArchive conversations = ConversationArchive(
+    ConversationDatabase(NativeDatabase.memory()),
+  );
 
   /// The installer's first-run pairing inbox.
   final FakeInstallerInbox installerInbox = FakeInstallerInbox();
@@ -244,6 +252,13 @@ class FeatureContext {
     final container = _container = ProviderContainer(
       overrides: [
         appDatabaseProvider.overrideWithValue(storage.database),
+        conversationArchiveProvider.overrideWithValue(storage.conversations),
+        initialConversationSavingProvider.overrideWithValue(
+          const ConversationSavingSettings(
+            when: ConversationSaving.nothing,
+            limit: 1 << 30,
+          ),
+        ),
         brokerHttpTransportProvider.overrideWithValue(network.transport),
         sessionSocketAdapterFactoryProvider.overrideWithValue(
           network.socketFactory,
@@ -318,6 +333,7 @@ class FeatureContext {
     // fails flutter_test's leak check instead of being drained away.
     await tester.pump(const Duration(minutes: 1));
     await storage.database.close();
+    await storage.conversations.database.close();
     tester.view.reset();
     final realCamera = _realCamera;
     if (realCamera != null) MobileScannerPlatform.instance = realCamera;

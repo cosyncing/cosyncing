@@ -1921,6 +1921,18 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     _connectionEpoch,
   );
 
+  /// The server answers, or the conversation is saved whole on this device.
+  bool get _canLoadEarlier =>
+      widget.isConnected || widget.controller.offersSavedHistory;
+
+  /// Whether older messages have to wait for the server's first answer. Once
+  /// it could not be reached, those saved on this device are shown meanwhile.
+  bool get _awaitsFirstHistory =>
+      _bootstrapAwaitsHistory(widget.state.bootstrapState) &&
+      !(widget.controller.offersSavedHistory &&
+          widget.state.connectionStatus ==
+              SessionDetailConnectionStatus.reconnecting);
+
   void _startPrefetchGeneration() {
     final generation = _prefetchGeneration;
     if (_prefetch.generation == generation) return;
@@ -1943,11 +1955,11 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       return;
     }
     final state = widget.state;
-    if (_bootstrapAwaitsHistory(state.bootstrapState)) {
+    if (_awaitsFirstHistory) {
       _movedWhileAttaching = direction;
       return;
     }
-    if (!widget.isConnected ||
+    if (!_canLoadEarlier ||
         state.historyPageLoading ||
         _automaticHistoryCursorInFlight != null) {
       return;
@@ -2341,7 +2353,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     final state = widget.state;
     final cursor = state.olderHistoryCursor;
     final terminalFailure = state.historyPagingBlockedAt(cursor);
-    if (!widget.isConnected ||
+    if (!_canLoadEarlier ||
         state.historyStartReached ||
         state.historyPageLoading ||
         terminalFailure ||
@@ -2433,8 +2445,8 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     String? range,
   }) {
     final state = widget.state;
-    if (!widget.isConnected ||
-        _bootstrapAwaitsHistory(state.bootstrapState) ||
+    if (!_canLoadEarlier ||
+        _awaitsFirstHistory ||
         (leadingEdge && state.historyStartReached) ||
         state.historyPageLoading ||
         cursor.isEmpty ||

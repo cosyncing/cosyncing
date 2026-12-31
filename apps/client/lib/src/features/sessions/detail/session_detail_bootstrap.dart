@@ -509,9 +509,23 @@ extension _SessionDetailBootstrap on SessionDetailController {
       final clear = _cacheWriteFence.lastClear;
       if (clear != null) await clear;
       if (_disposed) return null;
-      return await ref
+      final snapshot = await ref
           .read(sessionTranscriptRepositoryProvider)
           .load(brokerProfileId: brokerProfileId, sessionKey: arg);
+      if (snapshot != null || _disposed) return snapshot;
+      // Never opened on this device, but it may have been saved meanwhile.
+      final part = await ref
+          .read(conversationArchiveProvider)
+          ?.newest(brokerProfileId, arg);
+      if (part == null) return null;
+      return SessionTranscriptSnapshot(
+        brokerProfileId: brokerProfileId,
+        sessionKey: arg,
+        messages: part.rows,
+        olderCursor: part.older,
+        hasEarlier: part.older != null,
+        updatedAt: ref.read(appClockProvider)(),
+      );
     } on Object {
       // The client can fail before the attach ever awaits this read.
       return null;

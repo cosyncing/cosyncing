@@ -3244,5 +3244,18 @@
   "serverRosterSearch": "搜索服务器、项目或会话",
   "serverShowMore": "再显示 {count} 个",
   "serverShowLess": "收起",
-  "serverIconLabel": "{icon, select, laptop{笔记本} monitor{台式机} server{服务器} cloud{云} home{家} office{办公室} globe{地球} raspberry{树莓} terminal{终端} chip{芯片} rocket{火箭} star{星标} tower{塔式机} gpu{显卡} router{路由器} board{树莓派板} other{台式机}}"
+  "serverIconLabel": "{icon, select, laptop{笔记本} monitor{台式机} server{服务器} cloud{云} home{家} office{办公室} globe{地球} raspberry{树莓} terminal{终端} chip{芯片} rocket{火箭} star{星标} tower{塔式机} gpu{显卡} router{路由器} board{树莓派板} other{台式机}}",
+  "savedConversationsTitle": "已保存的对话",
+  "savedConversationsHelp": "整段对话保存在本设备上，没有连接也能阅读。文件和图片不会保存。",
+  "savedConversationsUsage": "{bytes} · {count} 个对话",
+  "savedConversationsWhen": "保存",
+  "savedConversationsCharging": "充电时",
+  "savedConversationsWifi": "连接 Wi-Fi 时",
+  "savedConversationsOpened": "仅我打开的对话",
+  "savedConversationsWhenHelp": "已打开的标签页、已置顶的会话和最近 7 天的对话，仅在 Wi-Fi 下保存，不使用移动数据。",
+  "savedConversationsNothing": "不保存",
+  "savedConversationsRoom": "空间上限",
+  "savedConversationsRoomHelp": "空间用满后，会移除最久未打开的对话。",
+  "savedConversationsClear": "清除已保存的对话",
+  "savedConversationsCleared": "已清除已保存的对话"
 }

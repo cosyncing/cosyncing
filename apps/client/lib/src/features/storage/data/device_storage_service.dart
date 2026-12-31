@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:cosyncing_client/src/features/broker_profiles/data/drift_broker_profile_repository.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_archive.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/storage/data/device_file_registry.dart';
@@ -268,6 +269,27 @@ SELECT 1 FROM session_outbox_rows
     }
   }
 
+  Future<DeviceStorageCategory> _conversations(
+    ConversationArchive archive,
+  ) async {
+    try {
+      final (:count, :bytes) = await archive.measure();
+      return DeviceStorageCategory(
+        'conversations',
+        bytes,
+        count,
+        eligibleBytes: bytes,
+      );
+    } on Object {
+      return const DeviceStorageCategory(
+        'conversations',
+        null,
+        0,
+        partial: true,
+      );
+    }
+  }
+
   Future<DeviceStorageSnapshot> _scanOnce() async {
     await _recoverInterrupted();
     final id = newStorageId();
@@ -287,6 +309,7 @@ SELECT 1 FROM session_outbox_rows
         ],
         'roster_snapshot_rows': ['rows_json'],
       }),
+      if (cache.archive case final archive?) await _conversations(archive),
       await _logical('app-data', {
         'session_draft_rows': ['draft_text', 'conflict_text'],
         'session_outbox_rows': ['payload_json', 'last_error'],

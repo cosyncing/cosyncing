@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer';
 
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_archive.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/message_renderer_registry.dart';
 import 'package:cosyncing_client/src/platform/startup/browser_context_menu_startup.dart';
 import 'package:cosyncing_client/src/platform/startup/executing_client_build_identity.dart';
@@ -46,6 +47,9 @@ Future<void> bootstrap(Widget Function() builder) async {
       publishExecutingClientBuildIdentity();
       runApp(
         ProviderScope(
+          overrides: [
+            conversationArchiveProvider.overrideWith(openConversationArchive),
+          ],
           child: builder(),
         ),
       );

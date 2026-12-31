@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/broker_profile_local_data_purge.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/data/broker_profile_mutation_gate.dart';
@@ -10,6 +12,7 @@ import 'package:cosyncing_client/src/features/broker_profiles/provider/broker_pr
 import 'package:cosyncing_client/src/features/connection/data/active_broker_profile_store.dart';
 import 'package:cosyncing_client/src/features/connection/provider/broker_route_providers.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_archive.dart';
 import 'package:cosyncing_client/src/features/sessions/attachments/session_staged_attachment_drafts.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_cache.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_store.dart';
@@ -517,6 +520,15 @@ class BrokerProfileManagerController {
             profileId: profileId,
             operation: deleteRows,
           );
+
+      // Best effort: what is left belongs to no server and goes when the next
+      // conversation is saved.
+      unawaited(
+        ref
+            .read(conversationArchiveProvider)
+            ?.removeProfile(profileId)
+            .catchError((Object _) {}),
+      );
 
       // Profile observers see the deletion only after every row commit.
       ref.invalidate(brokerProfileListProvider);

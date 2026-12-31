@@ -2,6 +2,7 @@ import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/platform/android/android_background_connection.dart';
 import 'package:cosyncing_client/src/platform/desktop/desktop_keep_running.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// The categories of the Settings hub, in its order.
@@ -205,6 +206,13 @@ List<SettingsPlace> _places(AppLocalizations l10n) {
     ),
     at(general, l10n.updatesTitle, l10n.updatesSubtitle, updatesRoute),
     at(general, l10n.storageTitle, l10n.storageSubtitle, storageSettingsRoute),
+    if (!kIsWeb)
+      at(
+        general,
+        l10n.savedConversationsTitle,
+        l10n.savedConversationsHelp,
+        storageSettingsRoute,
+      ),
     at(
       general,
       l10n.sessionClearAllCache,

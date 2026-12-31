@@ -2265,5 +2265,18 @@
   "serverRosterSearch": "サーバー、プロジェクト、セッション",
   "serverShowMore": "さらに {count} 件表示",
   "serverShowLess": "表示を減らす",
-  "serverIconLabel": "{icon, select, laptop{ノートPC} monitor{デスクトップ} server{サーバー} cloud{クラウド} home{自宅} office{オフィス} globe{地球} raspberry{ラズベリー} terminal{端末} chip{チップ} rocket{ロケット} star{星} tower{タワー} gpu{GPU} router{ルーター} board{Pi ボード} other{デスクトップ}}"
+  "serverIconLabel": "{icon, select, laptop{ノートPC} monitor{デスクトップ} server{サーバー} cloud{クラウド} home{自宅} office{オフィス} globe{地球} raspberry{ラズベリー} terminal{端末} chip{チップ} rocket{ロケット} star{星} tower{タワー} gpu{GPU} router{ルーター} board{Pi ボード} other{デスクトップ}}",
+  "savedConversationsTitle": "保存した会話",
+  "savedConversationsHelp": "会話全体をこのデバイスに保存し、接続がなくても読めます。ファイルと画像は保存しません。",
+  "savedConversationsUsage": "{bytes} · 会話 {count} 件",
+  "savedConversationsWhen": "保存する会話",
+  "savedConversationsCharging": "充電中",
+  "savedConversationsWifi": "Wi-Fi 接続時",
+  "savedConversationsOpened": "開いた会話のみ",
+  "savedConversationsWhenHelp": "開いているタブ、ピン留めしたセッション、過去 7 日間の会話を Wi-Fi 接続時にのみ保存します。モバイルデータは使いません。",
+  "savedConversationsNothing": "保存しない",
+  "savedConversationsRoom": "使用できる容量",
+  "savedConversationsRoomHelp": "いっぱいになると、最後に開いてから最も時間がたった会話から削除します。",
+  "savedConversationsClear": "保存した会話を消去",
+  "savedConversationsCleared": "保存した会話を消去しました"
 }

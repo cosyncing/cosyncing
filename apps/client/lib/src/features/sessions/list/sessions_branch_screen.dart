@@ -1,4 +1,5 @@
 import 'package:cosyncing_client/src/app/router/session_routes.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_saving_host.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
@@ -64,7 +65,9 @@ class _SessionsBranchScreenState extends ConsumerState<SessionsBranchScreen> {
           }
         }
       }
-      return const OpenSessionSyncSupervisor(child: SessionsWorkspace());
+      return const OpenSessionSyncSupervisor(
+        child: ConversationSavingHost(child: SessionsWorkspace()),
+      );
     },
   );
 }

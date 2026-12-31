@@ -475,6 +475,7 @@ extension _SessionDetailMessaging on SessionDetailController {
     };
     if (historyConnection == null ||
         state.connectionStatus != SessionDetailConnectionStatus.connected) {
+      if (offersSavedHistory) return _loadSavedHistory(requestedCursor);
       state = state.copyWith(
         historyPageErrorCode: 'HISTORY_PAGE_OFFLINE',
         historyPageError: const LocalizedFailure.notice(
@@ -525,6 +526,74 @@ extension _SessionDetailMessaging on SessionDetailController {
       }
       return false;
     }
+  }
+
+  /// Without a connection, takes the messages before [cursor] from the
+  /// conversations saved whole on this device.
+  Future<bool> _loadSavedHistory(String cursor) async {
+    final scope = _transcriptScopeKey;
+    if (scope == null || _savedHistoryLoading) return false;
+    _savedHistoryLoading = true;
+    final generation = state.transcriptResetGeneration;
+    SavedPart? part;
+    try {
+      // The message list need not begin where a saved page ends. Its first
+      // message then says where to continue in the page that holds it.
+      final rows = state.transcriptWindow.pages
+          .where((page) => page.olderCursor == cursor)
+          .firstOrNull
+          ?.messages;
+      final keys = rows?.map(stableTranscriptMessageKey).toList() ?? const [];
+      final first = keys.indexWhere((key) => key != null);
+      part = await ref
+          .read(conversationArchiveProvider)
+          ?.before(
+            scope,
+            arg,
+            cursor,
+            first: first < 0 ? null : keys[first],
+            ahead: first < 0 ? 0 : first,
+          );
+    } on Object {
+      part = null;
+    } finally {
+      _savedHistoryLoading = false;
+    }
+    if (_disposed ||
+        generation != state.transcriptResetGeneration ||
+        scope != _transcriptScopeKey ||
+        state.historyPageLoading ||
+        state.connectionStatus == SessionDetailConnectionStatus.connected) {
+      return false;
+    }
+    if (part == null) {
+      _savedHistoryMissing = true;
+      return false;
+    }
+    final mutation = state.transcriptWindow.prependPage(
+      HistoryPageWireEvent(
+        messages: part.rows,
+        cursor: part.older,
+        hasMore: part.older != null,
+        endOfHistory: part.older == null,
+      ),
+      requestedCursor: cursor,
+      preserveMessageKey: _historyViewportAnchorKey,
+      inView: historyViewportRowKeys,
+      reportView: historyReportView,
+    );
+    _lastHistoryPageAwaitsReader =
+        mutation.rejection == TranscriptHistoryPageRejection.noRoom;
+    if (mutation.rejection != TranscriptHistoryPageRejection.none) return false;
+    state = state.copyWith(
+      transcriptWindow: mutation.window,
+      clearHistoryPageError: true,
+      historyStartReached:
+          part.older == null &&
+          mutation.window.olderHistoryCursor == null &&
+          !mutation.window.leadingEdgeReleased,
+    );
+    return true;
   }
 
   /// Background reads occupy the wire slot, not a permanently refused edge.
