@@ -57,6 +57,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Fixed
 
+- In the phone and browser apps, the bar beside a conversation moves evenly while you
+  scroll and keeps its length. Long answers made it crawl, short steps made it leap.
 - In the phone and browser apps, the hourly chart on Overview no longer disappears
   when one server is in another time zone. That server is named below the chart
   with its total.
