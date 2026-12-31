@@ -186,15 +186,16 @@ class OverviewServerUsage extends ConsumerWidget {
               included.any((row) => row.profile.sourceIdentity == null))
             Text(l.serverUsageOverlap, style: caption),
         ],
-        if (!all)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              key: const Key('workspace-overview-usage-details'),
-              onPressed: () => context.go('$usageReportRoute?period=today'),
-              child: Text(l.workspaceUsageDetails),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            key: const Key('workspace-overview-usage-details'),
+            onPressed: () => context.go(
+              '$usageReportRoute?period=today${all ? '&servers=all' : ''}',
             ),
+            child: Text(l.workspaceUsageDetails),
           ),
+        ),
       ],
     );
   }

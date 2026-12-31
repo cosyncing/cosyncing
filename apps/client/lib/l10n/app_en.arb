@@ -5422,6 +5422,12 @@
   "@workspacePromptTargetTooltip": {
     "description": "Tooltip on the session tab carrying the prompt-target tick."
   },
+  "usageServersWaiting": "Waiting for {servers}.",
+  "@usageServersWaiting": {"placeholders": {"servers": {"type": "String"}}},
+  "usageServersMissing": "Without {servers}, which gave no report for this period.",
+  "@usageServersMissing": {"placeholders": {"servers": {"type": "String"}}},
+  "usageServersShared": "Counted once, because it is the same usage: {servers}",
+  "@usageServersShared": {"placeholders": {"servers": {"type": "String"}}},
   "usageHubTileTitle": "Usage overview",
   "@usageHubTileTitle": {
     "description": "Settings hub row leading to the usage report."
