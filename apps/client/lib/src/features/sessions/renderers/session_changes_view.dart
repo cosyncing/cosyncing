@@ -250,9 +250,13 @@ class _SessionChangesViewState extends ConsumerState<SessionChangesView> {
                 PickerOption(
                   value: turn.key,
                   label: switch (turn.prompt) {
-                    final prompt? => _firstLine(
+                    final prompt? => switch (_firstLine(
                       conversationMessageText(prompt) ?? '',
-                    ),
+                    )) {
+                      // Attachments alone.
+                      '' => '…',
+                      final words => words,
+                    },
                     null => l10n.sessionChangesEarlierTurn,
                   },
                 ),
