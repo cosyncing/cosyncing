@@ -943,7 +943,7 @@ test('work in two panes, carry a draft between windows and reopen the workspace'
       // A pane this narrow shows the status without its words.
       await panes.first().locator('.control').filter({ hasText: drives }).waitFor({ state: 'attached' });
       // Leave the conversation at the end while earlier messages arrive.
-      await page.waitForFunction(() => Number(document.querySelector('.history-bar')?.getAttribute('aria-valuemax')) >= 1001);
+      await page.waitForFunction(() => Number(document.querySelector('.history-bar')?.getAttribute('aria-valuemax')) >= 2161);
       const transcript = panes.first().locator('.transcript');
       await transcript.getByText('Inspect the queue', { exact: true }).waitFor();
       await transcript.locator('.tool-group').first().waitFor();
