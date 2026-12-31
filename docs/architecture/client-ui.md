@@ -258,15 +258,19 @@ A session or project name that does not fit scrolls to its end while the mouse
 is over it, or when it is touched and held. The choices of a question wrap
 instead, because touching one selects it.
 
-Projects start collapsed. A project header shows a question mark while any
-session in it needs input, otherwise a red dot when one has finished work to
-review, so the signal survives collapsing it. While collapsed it also shows the
-working dots. A project's path is
+Projects start collapsed. A project's folder shows a question mark while any
+session in it needs input, the working dot while it is collapsed and one works,
+and otherwise the dot for finished work to review, so the signal survives
+collapsing it. A project's path is
 its hover tooltip rather than a line of its own. Long-press or right-click (or
 the context-menu key) opens its menu to rename it or start a session in it; on
 a pointer device the `+` also appears on hover. Search opens every matching
 project. Status, agent, and activity-time filters live in one menu beside the
-search field. Ctrl/Cmd+Shift+F opens and focuses roster search. The `/` key
+search field, with several states and agents at once and the number of
+conversations each would keep. They last until cleared, also when the drawer
+that holds the roster closes. Only the rolling windows are saved: the last hour,
+yesterday and own dates are a look at the roster, which asks the server for more
+only while they need it. Ctrl/Cmd+Shift+F opens and focuses roster search. The `/` key
 also works outside text fields. Ctrl/Cmd+K focuses the open session's composer.
 
 ## View scale

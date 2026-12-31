@@ -508,6 +508,22 @@ void main() {
         expect(find.byKey(Key(moved)), findsNothing, reason: moved);
       }
 
+      // The search finds a setting by any of its words and opens its page
+      // where the setting is, far down or not.
+      final search = find.byKey(const Key('settings-search'));
+      await app.enterText(search, 'purple giraffe');
+      expect(find.text(en.settingsSearchEmpty), findsOneWidget);
+      await app.enterText(search, 'logo mark');
+      expect(find.byKey(const Key('settings-category-display')), findsNothing);
+      await app.tapKey('settings-found-${en.settingsEnhancementIndicators}');
+      expect(
+        find.byKey(const Key('state-mark-working')).hitTestable(),
+        findsOneWidget,
+      );
+      await app.tester.pageBack();
+      await app.settle();
+      await app.tap(find.byTooltip(en.clearSearch));
+
       // Out of the box: light, the OS text size, default
       // density.
       await app.openCategory('display');

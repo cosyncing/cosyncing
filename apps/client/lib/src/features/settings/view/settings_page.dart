@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/router/app_routes.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
@@ -10,6 +12,7 @@ import 'package:cosyncing_client/src/features/settings/view/display_settings_pag
 import 'package:cosyncing_client/src/features/settings/view/general_settings_page.dart';
 import 'package:cosyncing_client/src/features/settings/view/notification_settings_page.dart';
 import 'package:cosyncing_client/src/features/settings/view/settings_common.dart';
+import 'package:cosyncing_client/src/features/settings/view/settings_search.dart';
 import 'package:cosyncing_client/src/features/usage/view/usage_report_page.dart';
 import 'package:cosyncing_client/src/platform/update/desktop_client_update_provider.dart';
 import 'package:cosyncing_client/src/platform/update/native_client_update.dart';
@@ -33,7 +36,14 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
-  int _selected = 0;
+  SettingsCategory _selected = SettingsCategory.display;
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,11 +58,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
 
     final wide = WindowSizeClass.of(context) == WindowSizeClass.expanded;
-    void openCategory(int index, String route) {
+    const routes = {
+      SettingsCategory.display: displaySettingsRoute,
+      SettingsCategory.notifications: notificationSettingsRoute,
+      SettingsCategory.broker: brokerDevicesSettingsRoute,
+      SettingsCategory.agents: agentsSettingsRoute,
+      SettingsCategory.usage: usageReportRoute,
+      SettingsCategory.general: generalSettingsRoute,
+    };
+    void openCategory(SettingsCategory category) {
       if (wide) {
-        setState(() => _selected = index);
+        setState(() => _selected = category);
       } else {
-        context.push(route);
+        unawaited(context.push(routes[category]!));
       }
     }
 
@@ -62,35 +80,35 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         icon: Icons.palette_outlined,
         title: l10n.settingsCategoryDisplayTitle,
         subtitle: l10n.settingsCategoryDisplaySubtitle,
-        onTap: () => openCategory(0, displaySettingsRoute),
+        onTap: () => openCategory(SettingsCategory.display),
       ),
       SettingsLinkTile(
         tileKey: const Key('settings-category-notifications'),
         icon: Icons.notifications_outlined,
         title: l10n.settingsCategoryNotificationsTitle,
         subtitle: l10n.settingsCategoryNotificationsSubtitle,
-        onTap: () => openCategory(1, notificationSettingsRoute),
+        onTap: () => openCategory(SettingsCategory.notifications),
       ),
       SettingsLinkTile(
         tileKey: const Key('settings-category-broker'),
         icon: Icons.storage_outlined,
         title: l10n.settingsCategoryBrokerTitle,
         subtitle: l10n.settingsCategoryBrokerSubtitle,
-        onTap: () => openCategory(2, brokerDevicesSettingsRoute),
+        onTap: () => openCategory(SettingsCategory.broker),
       ),
       SettingsLinkTile(
         tileKey: const Key('settings-category-agents'),
         icon: Icons.smart_toy_outlined,
         title: l10n.settingsEnhancementAgentsQuota,
         subtitle: l10n.settingsEnhancementAgentsQuotaHint,
-        onTap: () => openCategory(3, agentsSettingsRoute),
+        onTap: () => openCategory(SettingsCategory.agents),
       ),
       SettingsLinkTile(
         tileKey: const Key('settings-category-usage'),
         icon: Icons.query_stats_outlined,
         title: l10n.usageHubTileTitle,
         subtitle: l10n.usageHubTileSubtitle,
-        onTap: () => openCategory(4, usageReportRoute),
+        onTap: () => openCategory(SettingsCategory.usage),
       ),
       SettingsLinkTile(
         tileKey: const Key('settings-category-general'),
@@ -100,8 +118,89 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ? l10n.settingsCategoryGeneralNativeSubtitle
             : l10n.settingsCategoryGeneralSubtitle,
         showAttentionDot: clientUpdateAvailable,
-        onTap: () => openCategory(5, generalSettingsRoute),
+        onTap: () => openCategory(SettingsCategory.general),
       ),
+    ];
+    final query = _search.text;
+    final searching = query.trim().isNotEmpty;
+    final found = findSettings(
+      l10n,
+      query,
+      names: {
+        for (final category in SettingsCategory.values)
+          category: categories[category.index].title,
+      },
+    );
+    void openPlace(SettingsPlace place) {
+      if (place.route case final route?) {
+        unawaited(context.push(route));
+        return;
+      }
+      // The report is no list of settings to scroll through.
+      if (place.category != SettingsCategory.usage) {
+        ref.read(settingsSearchTargetProvider.notifier).state = place.title;
+      }
+      openCategory(place.category);
+    }
+
+    final field = TextField(
+      key: const Key('settings-search'),
+      controller: _search,
+      onChanged: (_) => setState(() {}),
+      textInputAction: TextInputAction.search,
+      style: Theme.of(context).textTheme.bodySmall,
+      decoration: InputDecoration(
+        hintText: l10n.settingsSearch,
+        isDense: true,
+        prefixIcon: const Icon(Icons.search, size: 16),
+        prefixIconConstraints: const BoxConstraints(minWidth: 36),
+        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        suffixIcon: searching
+            ? IconButton(
+                tooltip: l10n.clearSearch,
+                onPressed: () => setState(_search.clear),
+                icon: const StrokeIcon(StrokeGlyph.close, size: 14),
+                style: IconButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.standard,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  minimumSize: const Size.square(32),
+                ),
+              )
+            : null,
+        suffixIconConstraints: const BoxConstraints(minWidth: 32),
+      ),
+    );
+    final results = [
+      if (found.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+          child: Text(
+            l10n.settingsSearchEmpty,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: context.tokens.textSecondary,
+            ),
+          ),
+        ),
+      for (final place in found)
+        ListTile(
+          key: ValueKey('settings-found-${place.title}'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          title: Text(
+            place.title,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          subtitle: Text(
+            categories[place.category.index].title,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: context.tokens.textTertiary,
+            ),
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(context.tokens.radiusMd),
+          ),
+          onTap: () => openPlace(place),
+        ),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -125,56 +224,72 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     child: ListView(
                       padding: const EdgeInsets.all(16),
                       children: [
-                        for (var index = 0; index < categories.length; index++)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: ListTile(
-                              key: categories[index].tileKey,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              minLeadingWidth: 16,
-                              horizontalTitleGap: 8,
-                              leading: Icon(categories[index].icon, size: 16),
-                              title: Text(
-                                categories[index].title,
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                              trailing: categories[index].showAttentionDot
-                                  ? Semantics(
-                                      label: updateSemantics,
-                                      child: StatusDot(
-                                        color: context.tokens.statusNeedsInput,
-                                      ),
-                                    )
-                                  : null,
-                              selected: _selected == index,
-                              selectedTileColor: context.tokens.surface2,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(
-                                  context.tokens.radiusMd,
+                        field,
+                        const SizedBox(height: 12),
+                        if (searching)
+                          ...results
+                        else
+                          for (final (index, category) in categories.indexed)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: ListTile(
+                                key: category.tileKey,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
                                 ),
+                                minLeadingWidth: 16,
+                                horizontalTitleGap: 8,
+                                leading: Icon(category.icon, size: 16),
+                                title: Text(
+                                  category.title,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                trailing: category.showAttentionDot
+                                    ? Semantics(
+                                        label: updateSemantics,
+                                        child: StatusDot(
+                                          color:
+                                              context.tokens.statusNeedsInput,
+                                        ),
+                                      )
+                                    : null,
+                                selected: _selected.index == index,
+                                selectedTileColor: context.tokens.surface2,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(
+                                    context.tokens.radiusMd,
+                                  ),
+                                ),
+                                onTap: category.onTap,
                               ),
-                              onTap: categories[index].onTap,
                             ),
-                          ),
                       ],
                     ),
                   ),
                   Expanded(
                     child: switch (_selected) {
-                      0 => const DisplaySettingsPage(),
-                      1 => const NotificationSettingsPage(),
-                      2 => const BrokerDevicesSettingsPage(),
-                      3 => const AgentsSettingsPage(),
-                      4 => const UsageReportPage(),
-                      _ => const GeneralSettingsPage(),
+                      SettingsCategory.display => const DisplaySettingsPage(),
+                      SettingsCategory.notifications =>
+                        const NotificationSettingsPage(),
+                      SettingsCategory.broker =>
+                        const BrokerDevicesSettingsPage(),
+                      SettingsCategory.agents => const AgentsSettingsPage(),
+                      SettingsCategory.usage => const UsageReportPage(),
+                      SettingsCategory.general => const GeneralSettingsPage(),
                     },
                   ),
                 ],
               )
             : SettingsPageBody(
-                children: [SettingsLinkGroup(tiles: categories)],
+                seeks: false,
+                children: [
+                  field,
+                  const SizedBox(height: 12),
+                  if (searching)
+                    ...results
+                  else
+                    SettingsLinkGroup(tiles: categories),
+                ],
               ),
       ),
     );

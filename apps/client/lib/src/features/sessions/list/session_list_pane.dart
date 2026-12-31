@@ -4,6 +4,7 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
+import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
 import 'package:cosyncing_client/src/design/state_mark_colors.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/errors/localized_user_facing_error.dart';
@@ -33,6 +34,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 part 'server_pin_entries.dart';
 part 'session_roster_filter_panel.dart';
@@ -300,7 +302,9 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
   final Map<String, SessionChildExpansion> _revealChildExpansion = {};
 
   final TextEditingController _searchController = TextEditingController();
-  SessionRosterFilters _filters = kDefaultRosterFilters;
+  late SessionRosterFilters _filters = ref
+      .read(rosterFiltersProvider)
+      .copyWith(query: '');
   Set<String> _readyToReviewKeys = const {};
 
   /// Project keys the user has explicitly expanded. Projects default to
@@ -588,8 +592,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         menu: pinned && projection.pinned.length >= 2
             ? PinOrderButton(pins: pins!, visible: projection.pinned)
             : null,
-        activity: _filters.activity,
-        customDays: _filters.customDays,
+        window: rosterTimeLabel(context, _filters),
       ),
       _EmptyProjectEntry() => Padding(
         key: entryKey(entry),
@@ -676,14 +679,19 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         RosterSearchBar(
           hintText: l10n.sessionRosterSearchHint,
           filters: _filters,
-          tools: widget.sessions.map((session) => session.tool).toSet().toList()
-            ..sort(),
+          counts: (filters) => countRosterSessions(
+            widget.sessions,
+            preferences: preferences,
+            filters: filters,
+            now: _now,
+          ),
           searchController: _searchController,
           searchFocusNode: widget.searchFocusNode,
           onChanged: (filters) {
-            final activityChanged =
+            final timeChanged =
                 filters.activity != _filters.activity ||
-                filters.customDays != _filters.customDays;
+                filters.customDays != _filters.customDays ||
+                filters.span != _filters.span;
             setState(() {
               _filters = filters;
               _navigationRevealKeys.clear();
@@ -695,7 +703,13 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
                 _revealChildExpansion.clear();
               }
             });
-            if (activityChanged) {
+            ref.read(rosterFiltersProvider.notifier).state = filters.copyWith(
+              query: '',
+            );
+            if (!timeChanged) return;
+            if (filters.span case final span?) {
+              ref.read(sessionRosterWindowProvider.notifier).reach(span, _now);
+            } else {
               widget.onQueryWindowChanged?.call(
                 rosterQueryWindow(filters.activity, filters.customDays),
               );
@@ -944,11 +958,6 @@ class _RosterError extends StatelessWidget {
   }
 }
 
-/// The roster's standing activity window, the default [SessionRosterFilters].
-const SessionRosterFilters kDefaultRosterFilters = SessionRosterFilters(
-  activity: SessionActivityWindow.last7Days,
-);
-
 /// The roster search field with its filter button, for one server or all.
 ///
 /// Status, agent, activity and hidden-session choices live in one panel; the
@@ -957,7 +966,7 @@ class RosterSearchBar extends StatelessWidget {
   /// Creates the search row.
   const RosterSearchBar({
     required this.filters,
-    required this.tools,
+    required this.counts,
     required this.searchController,
     required this.searchFocusNode,
     required this.onChanged,
@@ -969,8 +978,8 @@ class RosterSearchBar extends StatelessWidget {
   /// The filters in force, including the query.
   final SessionRosterFilters filters;
 
-  /// Agents offered by the panel.
-  final List<String> tools;
+  /// How many conversations each choice of the panel would keep.
+  final SessionRosterCounts Function(SessionRosterFilters filters) counts;
 
   /// Text of the query, owned by the roster.
   final TextEditingController searchController;
@@ -988,8 +997,9 @@ class RosterSearchBar extends StatelessWidget {
   final Key fieldKey;
 
   bool get _hasMenuFilters =>
-      filters.status != null ||
-      filters.tool != null ||
+      filters.statuses.isNotEmpty ||
+      filters.tools.isNotEmpty ||
+      filters.span != null ||
       filters.activity != kDefaultRosterFilters.activity ||
       filters.showHidden;
 
@@ -1048,7 +1058,7 @@ class RosterSearchBar extends StatelessWidget {
         const SizedBox(width: 4),
         _RosterFilterMenu(
           filters: filters,
-          tools: tools,
+          counts: counts,
           active: _hasMenuFilters,
           onChanged: onChanged,
         ),
@@ -1063,11 +1073,15 @@ class _RosterBarButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     required this.child,
+    this.on = false,
     super.key,
   });
 
   final String tooltip;
   final VoidCallback? onPressed;
+
+  /// Fills the target, for a button whose setting is in force.
+  final bool on;
   final Widget child;
 
   @override
@@ -1081,6 +1095,7 @@ class _RosterBarButton extends StatelessWidget {
       icon: child,
       style: IconButton.styleFrom(
         padding: EdgeInsets.zero,
+        backgroundColor: on ? context.tokens.accentSurface : null,
         visualDensity: VisualDensity.standard,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         minimumSize: size,
@@ -1094,44 +1109,84 @@ class _RosterBarButton extends StatelessWidget {
 }
 
 /// Status, agent and activity choices in one menu.
-class _RosterFilterMenu extends StatelessWidget {
+class _RosterFilterMenu extends StatefulWidget {
   const _RosterFilterMenu({
     required this.filters,
-    required this.tools,
+    required this.counts,
     required this.active,
     required this.onChanged,
   });
   final SessionRosterFilters filters;
-  final List<String> tools;
+  final SessionRosterCounts Function(SessionRosterFilters filters) counts;
   final bool active;
   final ValueChanged<SessionRosterFilters> onChanged;
+
+  @override
+  State<_RosterFilterMenu> createState() => _RosterFilterMenuState();
+}
+
+class _RosterFilterMenuState extends State<_RosterFilterMenu> {
+  /// Tells the open panel, which is a route of its own, that the sessions
+  /// behind [_RosterFilterMenu.counts] may have changed.
+  final _sessions = _Pulse();
+  bool _open = false;
+
+  @override
+  void didUpdateWidget(_RosterFilterMenu oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_open) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _open) _sessions.pulse();
+    });
+  }
+
+  @override
+  void dispose() {
+    _sessions.dispose();
+    super.dispose();
+  }
+
+  Widget _panel(VoidCallback close) => ListenableBuilder(
+    listenable: _sessions,
+    builder: (context, _) => _RosterFilterPanel(
+      filters: widget.filters,
+      counts: (filters) => widget.counts(filters),
+      onChanged: (filters) => widget.onChanged(filters),
+      onClose: close,
+    ),
+  );
+
+  Future<void> _show(Future<void> panel) async {
+    _open = true;
+    await panel;
+    _open = false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return _RosterBarButton(
       key: const Key('session-roster-filter-button'),
       tooltip: l10n.sessionRosterFilters,
+      on: widget.active,
       onPressed: () {
         if (WindowSizeClass.of(context) == WindowSizeClass.compact) {
           unawaited(
-            showModalBottomSheet<void>(
-              context: context,
-              isScrollControlled: true,
-              builder: (sheetContext) => SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-                  ),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(sheetContext).height * .85,
+            _show(
+              showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                builder: (sheetContext) => SafeArea(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
                     ),
-                    child: SingleChildScrollView(
-                      child: _RosterFilterPanel(
-                        filters: filters,
-                        tools: tools,
-                        onChanged: onChanged,
-                        onClose: () => Navigator.of(sheetContext).pop(),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(sheetContext).height * .85,
+                      ),
+                      child: SingleChildScrollView(
+                        child: _panel(() => Navigator.of(sheetContext).pop()),
                       ),
                     ),
                   ),
@@ -1153,40 +1208,39 @@ class _RosterFilterMenu extends StatelessWidget {
             (size.height - 240).clamp(16.0, double.infinity),
           );
           unawaited(
-            showDialog<void>(
-              context: context,
-              barrierColor: context.tokens.surface.withValues(alpha: 0),
-              builder: (dialogContext) => Stack(
-                children: [
-                  Positioned(
-                    left: left,
-                    top: top,
-                    width: width,
-                    child: Material(
-                      color: context.tokens.surface,
-                      elevation: 4,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(
-                          context.tokens.radiusLg,
+            _show(
+              showDialog<void>(
+                context: context,
+                barrierColor: context.tokens.surface.withValues(alpha: 0),
+                builder: (dialogContext) => Stack(
+                  children: [
+                    Positioned(
+                      left: left,
+                      top: top,
+                      width: width,
+                      child: Material(
+                        color: context.tokens.surface,
+                        elevation: 4,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            context.tokens.radiusLg,
+                          ),
                         ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: size.height - top - 16,
-                        ),
-                        child: SingleChildScrollView(
-                          child: _RosterFilterPanel(
-                            filters: filters,
-                            tools: tools,
-                            onChanged: onChanged,
-                            onClose: () => Navigator.of(dialogContext).pop(),
+                        clipBehavior: Clip.antiAlias,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: size.height - top - 16,
+                          ),
+                          child: SingleChildScrollView(
+                            child: _panel(
+                              () => Navigator.of(dialogContext).pop(),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );
@@ -1194,17 +1248,23 @@ class _RosterFilterMenu extends StatelessWidget {
       },
       child: StrokeIcon(
         StrokeGlyph.filter,
-        color: active ? context.tokens.accent : context.tokens.textSecondary,
+        color: widget.active
+            ? context.tokens.accent
+            : context.tokens.textSecondary,
       ),
     );
   }
 }
 
-/// The "Projects" caption, with the standing activity window beside it.
+/// A listenable that says only that something changed.
+class _Pulse extends ChangeNotifier {
+  void pulse() => notifyListeners();
+}
+
+/// The "Projects" caption, with the time filter in force beside it.
 class _RosterSectionLabel extends StatelessWidget {
   const _RosterSectionLabel({
-    required this.activity,
-    this.customDays = 3,
+    this.window = '',
     this.pinned = false,
     this.menu,
     super.key,
@@ -1212,9 +1272,9 @@ class _RosterSectionLabel extends StatelessWidget {
 
   final bool pinned;
   final Widget? menu;
-  final int customDays;
 
-  final SessionActivityWindow activity;
+  /// Names the time filter.
+  final String window;
 
   @override
   Widget build(BuildContext context) {
@@ -1252,10 +1312,7 @@ class _RosterSectionLabel extends StatelessWidget {
           ),
           if (!pinned)
             Text(
-              rosterWindowLabel(
-                l10n,
-                rosterQueryWindow(activity, customDays),
-              ),
+              window,
               key: const Key('session-roster-window-label'),
               style: style,
             ),
@@ -2051,15 +2108,47 @@ String rosterWindowLabel(
   _ => l10n.sessionRosterActivityAny,
 };
 
+/// How a roster names the time filter in force.
+String rosterTimeLabel(BuildContext context, SessionRosterFilters filters) {
+  final l10n = AppLocalizations.of(context);
+  final span = filters.span;
+  if (span == null || span.isOpen) {
+    return rosterWindowLabel(
+      l10n,
+      rosterQueryWindow(filters.activity, filters.customDays),
+    );
+  }
+  return switch ((span.kind, span.from, span.to)) {
+    (RosterSpanKind.lastHour, _, _) => l10n.sessionRosterLastHour,
+    (RosterSpanKind.yesterday, _, _) => l10n.sessionRosterYesterday,
+    (_, final from?, final to?) =>
+      '${rosterDayLabel(context, from)} – ${rosterDayLabel(context, to)}',
+    (_, final from?, _) => l10n.sessionRosterFromDate(
+      rosterDayLabel(context, from),
+    ),
+    (_, _, final to?) => l10n.sessionRosterUntilDate(
+      rosterDayLabel(context, to),
+    ),
+    _ => l10n.sessionRosterActivityAny,
+  };
+}
+
+/// A day, with its year only when that is not this one.
+String rosterDayLabel(BuildContext context, DateTime day) {
+  final locale = Localizations.localeOf(context).toLanguageTag();
+  return (day.year == DateTime.now().year
+          ? DateFormat.MMMd(locale)
+          : DateFormat.yMMMd(locale))
+      .format(day);
+}
+
 /// The broker query and saved preference behind an activity choice.
 SessionRosterQueryWindow rosterQueryWindow(
   SessionActivityWindow window,
   int customDays,
 ) => switch (window) {
   SessionActivityWindow.custom => SessionRosterQueryWindow.custom(customDays),
-  SessionActivityWindow.any ||
-  SessionActivityWindow.older7Days ||
-  SessionActivityWindow.older30Days => SessionRosterQueryWindow.any,
+  SessionActivityWindow.any => SessionRosterQueryWindow.any,
   SessionActivityWindow.today => SessionRosterQueryWindow.today,
   SessionActivityWindow.last7Days => SessionRosterQueryWindow.last7Days,
   SessionActivityWindow.last30Days => SessionRosterQueryWindow.last30Days,

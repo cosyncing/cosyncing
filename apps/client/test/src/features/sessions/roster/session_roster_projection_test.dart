@@ -250,7 +250,9 @@ void main() {
       title: 'Implement roster',
       projectName: 'Cosyncing',
       status: SessionStatus.working,
-      updatedAt: now.subtract(const Duration(hours: 2)).millisecondsSinceEpoch,
+      updatedAt: now
+          .subtract(const Duration(minutes: 30))
+          .millisecondsSinceEpoch,
     );
     final old = _session(
       id: 'old',
@@ -274,26 +276,51 @@ void main() {
     expect(
       project(
         const SessionRosterFilters(
-          status: SessionStatus.working,
-          tool: 'codex',
+          statuses: {SessionStatus.working, SessionStatus.needsInput},
+          tools: {'codex', 'opencode'},
         ),
       ).visibleSessions,
       [recent],
     );
-    expect(
-      project(
-        const SessionRosterFilters(
-          activity: SessionActivityWindow.older30Days,
+    // A span replaces the rolling window, and its days start at midnight.
+    final day = now.subtract(const Duration(days: 45));
+    for (final (span, sessions) in [
+      (const RosterSpan.lastHour(), [recent]),
+      (const RosterSpan.yesterday(), <SessionInfo>[]),
+      (const RosterSpan.dates(), [recent]),
+      (
+        RosterSpan.dates(
+          from: DateTime(day.year, day.month, day.day),
+          to: DateTime(day.year, day.month, day.day),
         ),
-      ).visibleSessions,
-      [old],
+        [old],
+      ),
+      (RosterSpan.dates(to: DateTime(day.year, day.month, day.day)), [old]),
+      (
+        RosterSpan.dates(to: DateTime(day.year, day.month, day.day - 1)),
+        <SessionInfo>[],
+      ),
+    ]) {
+      expect(
+        project(
+          SessionRosterFilters(
+            activity: SessionActivityWindow.last7Days,
+            span: span,
+          ),
+        ).visibleSessions,
+        sessions,
+        reason: '${span.kind.name} ${span.from} ${span.to}',
+      );
+    }
+    // Each choice counts what it would keep beside the others.
+    final counts = countRosterSessions(
+      [recent, old],
+      preferences: const SessionVisibilityPreferences(),
+      filters: const SessionRosterFilters(tools: {'claude'}),
+      now: now,
     );
-    expect(
-      project(
-        const SessionRosterFilters(olderThanDays: 30),
-      ).visibleSessions,
-      [old],
-    );
+    expect(counts.statuses, {SessionStatus.working: 1, SessionStatus.idle: 1});
+    expect(counts.tools, {'codex': 1, 'claude': 1});
   });
 
   test('project summary prioritizes needs-input and reports exact counts', () {
@@ -638,7 +665,7 @@ void main() {
       ];
       final working = project(
         sessions,
-        filters: const SessionRosterFilters(status: SessionStatus.working),
+        filters: const SessionRosterFilters(statuses: {SessionStatus.working}),
       );
 
       // p1 is canonically idle but displays Working, so it survives the filter;

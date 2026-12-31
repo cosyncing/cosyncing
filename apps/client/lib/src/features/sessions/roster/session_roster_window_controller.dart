@@ -1,3 +1,4 @@
+import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/settings/data/session_display_preferences_store.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,6 +61,20 @@ final class SessionRosterQueryWindow {
   int get hashCode => days.hashCode;
 }
 
+/// The roster's filters, for one server and for all of them.
+///
+/// Held outside the roster, which a phone's drawer disposes of whenever a
+/// session opens. The activity window in them is only a copy: the one in force
+/// is [sessionRosterWindowProvider]'s. Not saved.
+final rosterFiltersProvider = StateProvider<SessionRosterFilters>(
+  (_) => kDefaultRosterFilters,
+);
+
+/// The roster's standing activity window, the default [SessionRosterFilters].
+const SessionRosterFilters kDefaultRosterFilters = SessionRosterFilters(
+  activity: SessionActivityWindow.last7Days,
+);
+
 /// Persists the user's roster time choice; fresh installs use seven days.
 final sessionRosterWindowProvider =
     AsyncNotifierProvider<
@@ -70,6 +85,9 @@ final sessionRosterWindowProvider =
 /// Controller for the durable query-window preference.
 class SessionRosterWindowController
     extends AsyncNotifier<SessionRosterQueryWindow> {
+  /// The saved choice, when [reach] has published a longer one.
+  SessionRosterQueryWindow? _saved;
+
   @override
   Future<SessionRosterQueryWindow> build() async {
     final value = await ref
@@ -78,10 +96,31 @@ class SessionRosterWindowController
     return SessionRosterQueryWindow.parse(value);
   }
 
+  /// Asks for sessions back to the start of [span], without saving that: the
+  /// saved window returns with the next choice or start of the app.
+  void reach(RosterSpan span, DateTime now) {
+    final saved = _saved ?? state.valueOrNull;
+    if (saved == null) return;
+    final from = span.isOpen ? now : span.bounds(now).$1;
+    final days = from == null ? null : now.difference(from).inDays + 1;
+    final wanted = saved.days == null || (days != null && days <= saved.days!)
+        ? saved
+        : days == null || days > 36500
+        ? SessionRosterQueryWindow.any
+        : SessionRosterQueryWindow.custom(days);
+    _saved = saved;
+    if (state.valueOrNull != wanted) state = AsyncData(wanted);
+  }
+
   /// Saves [window] before publishing it to request owners.
   Future<void> setWindow(SessionRosterQueryWindow window) async {
     final previous = state.valueOrNull ?? SessionRosterQueryWindow.last7Days;
-    if (previous == window) return;
+    final saved = _saved ?? previous;
+    _saved = null;
+    if (saved == window) {
+      if (previous != window) state = AsyncData(window);
+      return;
+    }
     state = const AsyncLoading();
     try {
       await ref
@@ -90,6 +129,7 @@ class SessionRosterWindowController
       state = AsyncData(window);
     } on Object catch (error, stackTrace) {
       state = AsyncData(previous);
+      if (saved != previous) _saved = saved;
       Error.throwWithStackTrace(error, stackTrace);
     }
   }

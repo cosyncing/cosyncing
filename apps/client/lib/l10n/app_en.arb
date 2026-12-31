@@ -3641,12 +3641,10 @@
   "sessionRosterUpdateFailed": "Update failed. Showing the last session list.",
   "sessionRosterSearchHint": "Search sessions",
   "sessionRosterFilterStatus": "Status",
-  "sessionRosterAllStatuses": "All statuses",
   "sessionRosterStatusNeedsInput": "Needs input",
   "sessionRosterStatusWorking": "Working",
   "sessionRosterStatusIdle": "Idle",
   "sessionRosterFilterAgent": "Agent",
-  "sessionRosterAllAgents": "All agents",
   "sessionRosterFilterActivity": "Activity time",
   "sessionRosterAgentClaude": "Claude",
   "sessionRosterAgentCodex": "Codex",
@@ -6498,6 +6496,8 @@
   "settingsEnhancementFontSize": "{size} px",
   "settingsEnhancementReadingWidth": "Reading width",
   "settingsEnhancementReadingWidthHint": "Limit conversations to 900 px. Off uses the available width.",
+  "settingsSearch": "Search settings",
+  "settingsSearchEmpty": "No setting has these words.",
   "settingsEnhancementIndicators": "Session indicators",
   "settingsEnhancementWorking": "Working",
   "settingsEnhancementNeedsInput": "Needs input",
@@ -6778,6 +6778,28 @@
   "sessionRosterShowHidden": "Show hidden sessions",
   "sessionRosterShowHiddenHelp": "Include sessions you’ve hidden",
   "sessionRosterResetFilters": "Reset filters",
+  "sessionRosterLastHour": "Last hour",
+  "sessionRosterYesterday": "Yesterday",
+  "sessionRosterOwnDates": "Choose dates…",
+  "sessionRosterDateFrom": "From",
+  "sessionRosterDateUntil": "Until",
+  "sessionRosterDateAny": "Any day",
+  "sessionRosterFromDate": "Since {date}",
+  "@sessionRosterFromDate": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionRosterUntilDate": "Until {date}",
+  "@sessionRosterUntilDate": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
   "sessionRosterLast24Hours": "Last 24 hours",
   "sessionRosterCustom": "Custom…",
   "sessionRosterLastPrefix": "Last",

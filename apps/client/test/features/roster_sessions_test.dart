@@ -113,10 +113,35 @@ void main() {
         expect(find.text('Fresh work'), findsOneWidget);
         expect(find.text('Last week'), findsNothing);
         expect(find.text('Pinned work'), findsOneWidget);
-        final label = app.tester.widget<Text>(
-          find.byKey(const Key('session-roster-window-label')),
+        String? label() => app.tester
+            .widget<Text>(find.byKey(const Key('session-roster-window-label')))
+            .data;
+        expect(label(), en.sessionRosterLast24Hours);
+
+        await app.choose(
+          find.byKey(const Key('session-roster-filter-activity')),
+          en.sessionRosterLastHour,
         );
-        expect(label.data, en.sessionRosterLast24Hours);
+        expect(label(), en.sessionRosterLastHour);
+        expect(find.text('Fresh work'), findsOneWidget);
+        expect(find.text('Last week'), findsNothing);
+        await app.tapKey('session-roster-filter-status-working');
+        expect(find.text('Fresh work'), findsNothing);
+        await app.tapKey('session-roster-filter-status-idle');
+        expect(find.text('Fresh work'), findsOneWidget);
+        await app.tapKey('session-roster-filter-status-working');
+        await app.tapKey('session-roster-filter-status-idle');
+
+        // Own dates reach further back than the saved choice.
+        expect(app.rosterReads(studio).map(windowOf), isNot(contains('all')));
+        await app.choose(
+          find.byKey(const Key('session-roster-filter-activity')),
+          en.sessionRosterOwnDates,
+        );
+        await app.tapKey('session-roster-date-until');
+        await app.tap(find.text('OK'));
+        expect(app.rosterReads(studio).map(windowOf), contains('all'));
+        expect(find.text('Last month'), findsOneWidget);
 
         // The menu stays open between choices.
         await app.choose(
