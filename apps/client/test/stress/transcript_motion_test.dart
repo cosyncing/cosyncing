@@ -1000,8 +1000,12 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       addTearDown(gesture.removePointer);
-      await gesture.moveBy(const Offset(0, -40));
-      await tester.pump();
+      // In steps, as a mouse moves. Flutter leaves the start row out when the
+      // first of them already lands in another row.
+      for (var step = 0; step < 4; step++) {
+        await gesture.moveBy(const Offset(0, -10));
+        await tester.pump();
+      }
       await gesture.moveTo(Offset(rect.center.dx, rect.top - 60));
       await _pumpFrames(tester, 10);
       final position = _position(tester);

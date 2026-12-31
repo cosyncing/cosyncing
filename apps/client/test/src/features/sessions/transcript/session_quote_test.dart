@@ -109,6 +109,19 @@ void main() {
     );
   }
 
+  /// Copies what is selected in the conversation.
+  void copySelection(WidgetTester tester) => tester
+      .state<SelectionAreaState>(
+        find.ancestor(
+          of: find.byKey(const Key('session-detail-chat-scroll')),
+          matching: find.byType(SelectionArea),
+        ),
+      )
+      .selectableRegion
+      // No public test hook exposes the selected content.
+      // ignore: deprecated_member_use
+      .copySelection(SelectionChangedCause.toolbar);
+
   /// Shows [text] as a reply, selects from [start] to [end] and copies it.
   Future<String?> copyFromReply(
     WidgetTester tester,
@@ -143,17 +156,7 @@ void main() {
     await gesture.moveTo(caret(tester, end.$1, end.$2));
     await gesture.up();
     await tester.pumpAndSettle();
-    tester
-        .state<SelectionAreaState>(
-          find.ancestor(
-            of: find.byKey(const Key('session-detail-chat-scroll')),
-            matching: find.byType(SelectionArea),
-          ),
-        )
-        .selectableRegion
-        // No public test hook exposes the selected content.
-        // ignore: deprecated_member_use
-        .copySelection(SelectionChangedCause.toolbar);
+    copySelection(tester);
     await tester.pumpAndSettle();
     return copied();
   }
@@ -216,6 +219,42 @@ void main() {
           .focusNode
           ?.hasFocus,
       isTrue,
+    );
+  });
+
+  testWidgets('a fast drag up into a reply copies the paragraphs it jumped', (
+    tester,
+  ) async {
+    useRoomyTestViewport(tester);
+    final copied = captureCopies(tester);
+    AgentMessage said(String key, String text) => AgentMessage(
+      id: key,
+      type: AgentMessageType.modelOutput,
+      raw: {'type': 'model-output', 'key': key, 'text': text},
+    );
+    await tester.pumpWidget(
+      buildSessionDetailTestPage(
+        events: events([
+          said('a', 'First part.\n\nSecond part.\n\n- third\n- fourth'),
+          said('b', 'The next reply.'),
+        ]),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final gesture = await tester.startGesture(
+      caret(tester, 'The next reply.', 15),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveBy(const Offset(-8, 0));
+    await tester.pump();
+    await gesture.moveTo(caret(tester, 'First part.', 6));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    copySelection(tester);
+    await tester.pumpAndSettle();
+    expect(
+      copied(),
+      'part.\n\nSecond part.\n\n- third\n- fourth\n\nThe next reply.',
     );
   });
 

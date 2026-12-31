@@ -104,6 +104,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   scroll and keeps its length. Long answers made it crawl, short steps made it leap.
 - In the phone and browser apps, a new text size or width of a conversation keeps the
   message you are reading in place. Far up in a long one it could jump to another.
+- In the phone and browser apps, a fast drag with the mouse up into a message also
+  selects and copies the paragraphs and lists it jumped over.
 - In the phone and browser apps, the hourly chart on Overview no longer disappears
   when one server is in another time zone. That server is named below the chart
   with its total.
