@@ -1,5 +1,6 @@
 import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/state_mark_colors.dart';
 import 'package:flutter/material.dart';
 
 /// Builds a Material [ThemeData] from a semantic [AppTokens] set.
@@ -13,12 +14,13 @@ import 'package:flutter/material.dart';
 /// [density] tunes Material component spacing (see the user-facing Density
 /// control in Settings → Appearance); it defaults to the platform-adaptive
 /// value. [fontFallback] names the families that draw what Lato lacks (see
-/// [textFontFallback]).
+/// [textFontFallback]). [marks] are the person's colors for session states.
 ThemeData buildAppTheme(
   AppTokens t,
   Brightness brightness, {
   VisualDensity? density,
   List<String>? fontFallback,
+  StateMarkColors marks = const StateMarkColors(),
 }) {
   final isDark = brightness == Brightness.dark;
 
@@ -63,7 +65,7 @@ ThemeData buildAppTheme(
     colorScheme: colorScheme,
     scaffoldBackgroundColor: t.canvas,
     visualDensity: density ?? VisualDensity.adaptivePlatformDensity,
-    extensions: <ThemeExtension<dynamic>>[t],
+    extensions: <ThemeExtension<dynamic>>[t, marks],
     appBarTheme: AppBarTheme(
       backgroundColor: t.canvas,
       foregroundColor: t.textPrimary,

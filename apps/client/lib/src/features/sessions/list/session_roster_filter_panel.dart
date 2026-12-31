@@ -4,12 +4,12 @@ part of 'session_list_pane.dart';
 class _RosterFilterPanel extends StatefulWidget {
   const _RosterFilterPanel({
     required this.filters,
-    required this.tools,
+    required this.counts,
     required this.onChanged,
     required this.onClose,
   });
   final SessionRosterFilters filters;
-  final List<String> tools;
+  final SessionRosterCounts Function(SessionRosterFilters filters) counts;
   final ValueChanged<SessionRosterFilters> onChanged;
   final VoidCallback onClose;
   @override
@@ -18,7 +18,9 @@ class _RosterFilterPanel extends StatefulWidget {
 
 class _RosterFilterPanelState extends State<_RosterFilterPanel> {
   late SessionRosterFilters _filters = widget.filters;
-  late final _days = TextEditingController(text: '${_filters.customDays}');
+  late final _days = TextEditingController(
+    text: '${_filters.span == null ? _filters.customDays : 3}',
+  );
   final _daysFocus = FocusNode();
   bool _invalid = false;
 
@@ -46,8 +48,179 @@ class _RosterFilterPanelState extends State<_RosterFilterPanel> {
     widget.onChanged(filters);
   }
 
+  /// The time choice in force, by the name of its window or span.
+  String get _time => _filters.span?.kind.name ?? _filters.activity.name;
+
+  void _chooseTime(String name) {
+    _invalid = false;
+    final span = switch (RosterSpanKind.values.asNameMap()[name]) {
+      RosterSpanKind.lastHour => const RosterSpan.lastHour(),
+      RosterSpanKind.yesterday => const RosterSpan.yesterday(),
+      RosterSpanKind.dates => const RosterSpan.dates(),
+      null => null,
+    };
+    _change(
+      span == null
+          ? _filters.copyWith(
+              activity: SessionActivityWindow.values.byName(name),
+              customDays: int.tryParse(_days.text.trim())?.clamp(1, 36500),
+              clearSpan: true,
+            )
+          : _filters.copyWith(span: span),
+    );
+    if (name == SessionActivityWindow.custom.name) _daysFocus.requestFocus();
+  }
+
+  /// One end of the own dates: pick a day, or open the end again.
+  Widget _day(String key, String label, {required bool from}) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = context.tokens;
+    final span = _filters.span!;
+    final day = from ? span.from : span.to;
+    void set(DateTime? day) => _change(
+      _filters.copyWith(
+        span: RosterSpan.dates(
+          from: from ? day : span.from,
+          to: from ? span.to : day,
+        ),
+      ),
+    );
+    return Row(
+      children: [
+        Expanded(
+          child: TextButton(
+            key: Key(key),
+            style: TextButton.styleFrom(
+              backgroundColor: tokens.surface2,
+              foregroundColor: tokens.textPrimary,
+              alignment: AlignmentDirectional.centerStart,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(tokens.radiusSm),
+              ),
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            onPressed: () async {
+              final now = DateTime.now();
+              final today = DateTime(now.year, now.month, now.day);
+              final first = from ? DateTime(2020) : span.from ?? DateTime(2020);
+              final last = from ? span.to ?? today : today;
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: day ?? last,
+                firstDate: first,
+                lastDate: last,
+              );
+              if (picked != null && mounted) set(picked);
+            },
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '$label  ',
+                    style: TextStyle(color: tokens.textTertiary),
+                  ),
+                  TextSpan(
+                    text: day == null
+                        ? l10n.sessionRosterDateAny
+                        : rosterDayLabel(context, day),
+                  ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ),
+        if (day != null)
+          _RosterBarButton(
+            tooltip: l10n.clear,
+            onPressed: () => set(null),
+            child: StrokeIcon(
+              StrokeGlyph.close,
+              size: 14,
+              color: tokens.textTertiary,
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Choices of which several may be on, each with its number of sessions.
+  Widget _several<T>(
+    String label,
+    List<T> values, {
+    required Set<T> chosen,
+    required String Function(T) keyOf,
+    required String Function(T) nameOf,
+    required Widget Function(T) markOf,
+    required int Function(T) countOf,
+    required ValueChanged<Set<T>> onChanged,
+  }) {
+    final tokens = context.tokens;
+    final style = Theme.of(context).textTheme.bodySmall!;
+    final compact = WindowSizeClass.of(context) == WindowSizeClass.compact;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(label, style: style.copyWith(color: tokens.textSecondary)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final value in values)
+              FilterChip(
+                key: Key('session-roster-filter-${keyOf(value)}'),
+                selected: chosen.contains(value),
+                showCheckmark: false,
+                visualDensity: VisualDensity.standard,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: EdgeInsets.symmetric(
+                  horizontal: 4,
+                  vertical: compact ? 8 : 4,
+                ),
+                selectedColor: tokens.accentSurface,
+                side: BorderSide(
+                  color: chosen.contains(value)
+                      ? tokens.textSecondary
+                      : tokens.surface2,
+                ),
+                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ExcludeSemantics(child: markOf(value)),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        nameOf(value),
+                        overflow: TextOverflow.ellipsis,
+                        style: style.copyWith(color: tokens.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      countOf(value).toString(),
+                      style: style.copyWith(color: tokens.textTertiary),
+                    ),
+                  ],
+                ),
+                onSelected: (on) => onChanged({
+                  for (final item in chosen)
+                    if (item != value) item,
+                  if (on) value,
+                }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   void _commitDays() {
-    if (_filters.activity != SessionActivityWindow.custom) return;
+    if (_time != SessionActivityWindow.custom.name) return;
     final days = int.tryParse(_days.text.trim());
     if (days == null || days < 1 || days > 36500) {
       setState(() => _invalid = true);
@@ -90,43 +263,10 @@ class _RosterFilterPanelState extends State<_RosterFilterPanel> {
     _commitDays();
   }
 
-  Widget _select(
-    String key,
-    String value,
-    List<(String, String)> choices,
-    ValueChanged<String> change,
-  ) => DropdownButtonHideUnderline(
-    child: DropdownButton<String>(
-      key: Key(key),
-      value: choices.any((choice) => choice.$1 == value)
-          ? value
-          : choices.first.$1,
-      isExpanded: true,
-      itemHeight: null,
-      style: Theme.of(context).textTheme.bodySmall,
-      dropdownColor: context.tokens.surface,
-      items: [
-        for (final (id, label) in choices)
-          DropdownMenuItem(
-            value: id,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 40),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(label, overflow: TextOverflow.ellipsis),
-              ),
-            ),
-          ),
-      ],
-      onChanged: (value) {
-        if (value != null) change(value);
-      },
-    ),
-  );
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final counts = widget.counts(_filters);
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -149,71 +289,76 @@ class _RosterFilterPanelState extends State<_RosterFilterPanel> {
             ],
           ),
           const SizedBox(height: 12),
-          _field(
+          _several<SessionStatus>(
             l10n.sessionRosterFilterStatus,
-            _select(
-              'session-roster-filter-status',
-              _filters.status?.name ?? 'all',
-              [
-                ('all', l10n.sessionRosterAllStatuses),
-                ('needsInput', l10n.sessionRosterStatusNeedsInput),
-                ('working', l10n.sessionRosterStatusWorking),
-                ('idle', l10n.sessionRosterStatusIdle),
-              ],
-              (value) => _change(
-                _filters.copyWith(
-                  status: value == 'all'
-                      ? null
-                      : SessionStatus.values.byName(value),
-                  clearStatus: value == 'all',
-                ),
-              ),
-            ),
+            const [
+              SessionStatus.needsInput,
+              SessionStatus.working,
+              SessionStatus.idle,
+            ],
+            chosen: _filters.statuses,
+            keyOf: (status) => 'status-${status.name}',
+            nameOf: (status) => sessionMark(context, status).label,
+            markOf: SessionStatusMark.new,
+            countOf: (status) => counts.statuses[status] ?? 0,
+            onChanged: (statuses) =>
+                _change(_filters.copyWith(statuses: statuses)),
           ),
-          const SizedBox(height: 12),
-          _field(
+          const SizedBox(height: 16),
+          _several<String>(
             l10n.sessionRosterFilterAgent,
-            _select(
-              'session-roster-filter-agent',
-              _filters.tool ?? 'all',
-              [
-                ('all', l10n.sessionRosterAllAgents),
-                for (final tool in widget.tools)
-                  (tool, sessionToolLabel(l10n, tool)),
-              ],
-              (value) => _change(
-                _filters.copyWith(
-                  tool: value == 'all' ? null : value,
-                  clearTool: value == 'all',
-                ),
+            {...counts.tools.keys, ..._filters.tools}.toList()..sort(
+              (a, b) => sessionToolLabel(l10n, a).toLowerCase().compareTo(
+                sessionToolLabel(l10n, b).toLowerCase(),
               ),
             ),
+            chosen: _filters.tools,
+            keyOf: (tool) => 'agent-$tool',
+            nameOf: (tool) => sessionToolLabel(l10n, tool),
+            markOf: (tool) =>
+                SessionHarnessLogo(tool: tool, size: 16, tooltip: false),
+            countOf: (tool) => counts.tools[tool] ?? 0,
+            onChanged: (tools) => _change(_filters.copyWith(tools: tools)),
           ),
           const SizedBox(height: 12),
           _field(
             l10n.sessionRosterFilterActivity,
-            _select(
-              'session-roster-filter-activity',
-              _filters.activity.name,
-              [
-                ('today', l10n.sessionRosterLast24Hours),
-                ('last7Days', l10n.sessionRosterActivityLast7Days),
-                ('last30Days', l10n.sessionRosterActivityLast30Days),
-                ('any', l10n.sessionRosterActivityAny),
-                ('custom', l10n.sessionRosterCustom),
+            AdaptivePicker<String>(
+              key: const Key('session-roster-filter-activity'),
+              title: l10n.sessionRosterFilterActivity,
+              value: _time,
+              searchable: false,
+              options: [
+                for (final (value, label) in [
+                  ('lastHour', l10n.sessionRosterLastHour),
+                  ('today', l10n.sessionRosterLast24Hours),
+                  ('yesterday', l10n.sessionRosterYesterday),
+                  ('last7Days', l10n.sessionRosterActivityLast7Days),
+                  ('last30Days', l10n.sessionRosterActivityLast30Days),
+                  ('any', l10n.sessionRosterActivityAny),
+                  ('custom', l10n.sessionRosterCustom),
+                  ('dates', l10n.sessionRosterOwnDates),
+                ])
+                  PickerOption(value: value, label: label),
               ],
-              (value) {
-                _invalid = false;
-                _change(
-                  _filters.copyWith(
-                    activity: SessionActivityWindow.values.byName(value),
-                  ),
-                );
-                if (value == 'custom') _daysFocus.requestFocus();
-              },
+              onChanged: _chooseTime,
             ),
           ),
-          if (_filters.activity == SessionActivityWindow.custom) ...[
+          if (_time == RosterSpanKind.dates.name) ...[
+            const SizedBox(height: 8),
+            _day(
+              'session-roster-date-from',
+              l10n.sessionRosterDateFrom,
+              from: true,
+            ),
+            const SizedBox(height: 8),
+            _day(
+              'session-roster-date-until',
+              l10n.sessionRosterDateUntil,
+              from: false,
+            ),
+          ],
+          if (_time == SessionActivityWindow.custom.name) ...[
             const SizedBox(height: 8),
             _field(
               '',

@@ -508,6 +508,22 @@ void main() {
         expect(find.byKey(Key(moved)), findsNothing, reason: moved);
       }
 
+      // The search finds a setting by any of its words and opens its page
+      // where the setting is, far down or not.
+      final search = find.byKey(const Key('settings-search'));
+      await app.enterText(search, 'purple giraffe');
+      expect(find.text(en.settingsSearchEmpty), findsOneWidget);
+      await app.enterText(search, 'logo mark');
+      expect(find.byKey(const Key('settings-category-display')), findsNothing);
+      await app.tapKey('settings-found-${en.settingsEnhancementIndicators}');
+      expect(
+        find.byKey(const Key('state-mark-working')).hitTestable(),
+        findsOneWidget,
+      );
+      await app.tester.pageBack();
+      await app.settle();
+      await app.tap(find.byTooltip(en.clearSearch));
+
       // Out of the box: light, the OS text size, default
       // density.
       await app.openCategory('display');
@@ -743,7 +759,11 @@ void main() {
       );
       expect(app.selected('conversation-spacing'), en.densityComfortable);
       expect(app.isOn('conversation-reading-width'), isFalse);
+      await app.reveal(find.byKey(const Key('state-mark-ready')));
+      expect(app.selected('state-mark-working'), en.settingsStateColor('blue'));
+      expect(app.selected('state-mark-ready'), en.settingsStateColor('orange'));
 
+      await app.pick('state-mark-needs-input', en.settingsStateColor('none'));
       await app.toggle('settings-show-background-sessions');
       await app.toggle('settings-show-vscode-sessions');
       await app.pick('tool-display-mode', en.toolDisplayCollapsedTitle);
@@ -772,6 +792,11 @@ void main() {
         en.settingsEnhancementFontSize(19),
       );
       expect(app.isOn('conversation-reading-width'), isTrue);
+      await app.reveal(find.byKey(const Key('state-mark-needs-input')));
+      expect(
+        app.selected('state-mark-needs-input'),
+        en.settingsStateColor('none'),
+      );
       await app.go(generalSettingsRoute);
       expect(app.selected('settings-read-aloud-rate-menu'), '1.5×');
       expect(app.isOn('settings-show-debug-views'), isTrue);
@@ -784,7 +809,8 @@ void main() {
       await app.writeRawSetting('ui_show_debug_views', 'maybe');
       await app.writeRawSetting(
         'conversation_display',
-        '{"fontSize": 99, "messageSpacing": 20, "readingWidth": true}',
+        '{"fontSize": 99, "messageSpacing": 20, "readingWidth": true, '
+            '"marks": {"working": "mauve", "ready": "green"}}',
       );
       app = await f.restart(initialLocation: displaySettingsRoute);
       expect(app.isOn('settings-show-background-sessions'), isFalse);
@@ -796,6 +822,9 @@ void main() {
       );
       expect(app.selected('conversation-spacing'), en.densitySpacious);
       expect(app.isOn('conversation-reading-width'), isTrue);
+      await app.reveal(find.byKey(const Key('state-mark-ready')));
+      expect(app.selected('state-mark-working'), en.settingsStateColor('blue'));
+      expect(app.selected('state-mark-ready'), en.settingsStateColor('green'));
       await app.go(generalSettingsRoute);
       expect(app.isOn('settings-show-debug-views'), isFalse);
 

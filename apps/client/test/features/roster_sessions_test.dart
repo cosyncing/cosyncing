@@ -6,10 +6,10 @@
 // broker and time are fake. Waits are bounded pumps of fake time.
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_page.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_rename_region.dart';
-import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/gestures.dart';
@@ -113,10 +113,35 @@ void main() {
         expect(find.text('Fresh work'), findsOneWidget);
         expect(find.text('Last week'), findsNothing);
         expect(find.text('Pinned work'), findsOneWidget);
-        final label = app.tester.widget<Text>(
-          find.byKey(const Key('session-roster-window-label')),
+        String? label() => app.tester
+            .widget<Text>(find.byKey(const Key('session-roster-window-label')))
+            .data;
+        expect(label(), en.sessionRosterLast24Hours);
+
+        await app.choose(
+          find.byKey(const Key('session-roster-filter-activity')),
+          en.sessionRosterLastHour,
         );
-        expect(label.data, en.sessionRosterLast24Hours);
+        expect(label(), en.sessionRosterLastHour);
+        expect(find.text('Fresh work'), findsOneWidget);
+        expect(find.text('Last week'), findsNothing);
+        await app.tapKey('session-roster-filter-status-working');
+        expect(find.text('Fresh work'), findsNothing);
+        await app.tapKey('session-roster-filter-status-idle');
+        expect(find.text('Fresh work'), findsOneWidget);
+        await app.tapKey('session-roster-filter-status-working');
+        await app.tapKey('session-roster-filter-status-idle');
+
+        // Own dates reach further back than the saved choice.
+        expect(app.rosterReads(studio).map(windowOf), isNot(contains('all')));
+        await app.choose(
+          find.byKey(const Key('session-roster-filter-activity')),
+          en.sessionRosterOwnDates,
+        );
+        await app.tapKey('session-roster-date-until');
+        await app.tap(find.text('OK'));
+        expect(app.rosterReads(studio).map(windowOf), contains('all'));
+        expect(find.text('Last month'), findsOneWidget);
 
         // The menu stays open between choices.
         await app.choose(
@@ -1127,7 +1152,13 @@ void main() {
           find.byKey(const Key('session-ready-/codex/calm')),
           findsNothing,
         );
-        expect(find.byTooltip(en.sessionRosterReadyToReview), findsOneWidget);
+        expect(
+          find.descendant(
+            of: app.row('busy'),
+            matching: find.byTooltip(en.sessionRosterReadyToReview),
+          ),
+          findsOneWidget,
+        );
 
         await app.openFromRoster('busy');
         await app.pumpUntil(
@@ -1547,7 +1578,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('cached-roster-pane')),
-            matching: find.byType(SessionStatusMark),
+            matching: find.byType(StatusMark),
           ),
           findsNothing,
         );

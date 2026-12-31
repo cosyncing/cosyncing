@@ -11,6 +11,7 @@ import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_palette.dart';
 import 'package:cosyncing_client/src/design/app_theme.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/state_mark_colors.dart';
 import 'package:cosyncing_client/src/design/ui_scale.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_auto_read_runtime.dart';
 import 'package:cosyncing_client/src/features/attention/controller/attention_feed_runtime.dart';
@@ -34,6 +35,7 @@ import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifac
 import 'package:cosyncing_client/src/features/sessions/detail/session_notification_hooks.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
+import 'package:cosyncing_client/src/features/settings/controller/conversation_display_controller.dart';
 import 'package:cosyncing_client/src/features/settings/controller/locale_controller.dart';
 import 'package:cosyncing_client/src/features/settings/controller/theme_controller.dart';
 import 'package:cosyncing_client/src/features/settings/controller/ui_scale_controller.dart';
@@ -195,6 +197,13 @@ class _AppState extends ConsumerState<App> {
         ref.watch(uiScaleControllerProvider).valueOrNull ??
         kDefaultUiScaleSettings;
     final density = uiScale.density.visualDensity;
+    final marks =
+        ref.watch(
+          conversationDisplayControllerProvider.select(
+            (display) => display.valueOrNull?.marks,
+          ),
+        ) ??
+        const StateMarkColors();
     // Only whether any tab is open: this widget rebuilds MaterialApp, so it
     // must not rebuild on every tab switch.
     final anySessionOpen = ref.watch(
@@ -214,12 +223,14 @@ class _AppState extends ConsumerState<App> {
         Brightness.light,
         density: density,
         fontFallback: fontFallback,
+        marks: marks,
       ),
       darkTheme: buildAppTheme(
         kAppPalette.dark,
         Brightness.dark,
         density: density,
         fontFallback: fontFallback,
+        marks: marks,
       ),
       themeMode: themeMode,
       // A theme change applies in one frame. The default 200 ms cross-fade

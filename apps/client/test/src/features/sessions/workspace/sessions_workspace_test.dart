@@ -50,6 +50,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../../../support/in_memory_session_display_preferences_store.dart';
+import '../../../../support/picker_popup.dart';
 import '../../../../support/roster_expansion.dart';
 
 SessionInfo _session(String tool, String id, {String title = 'title'}) =>
@@ -308,7 +309,7 @@ void main() {
             find.byKey(const Key('session-roster-filter-activity')),
           );
           await tester.pumpAndSettle();
-          await tester.tap(find.text(l10n.sessionRosterCustom).last);
+          await tapPickerOption(tester, l10n.sessionRosterCustom);
           await tester.pumpAndSettle();
           await tester.enterText(
             find.byKey(const Key('session-roster-custom-days')),
@@ -323,7 +324,7 @@ void main() {
             find.byKey(const Key('session-roster-filter-activity')),
           );
           await tester.pumpAndSettle();
-          await tester.tap(find.text(l10n.sessionRosterActivityAny).last);
+          await tapPickerOption(tester, l10n.sessionRosterActivityAny);
           await tester.pumpAndSettle();
           await tester.tap(find.text(l10n.done));
           await tester.pumpAndSettle();

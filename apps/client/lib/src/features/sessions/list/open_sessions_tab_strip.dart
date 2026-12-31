@@ -9,7 +9,6 @@ import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo
 import 'package:cosyncing_client/src/features/sessions/list/session_list_presentation.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_rename_region.dart';
-import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_focus.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_actions.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_selection.dart';
@@ -613,10 +612,14 @@ class _Tab extends StatelessWidget {
                       // Hover names the harness; the tab's accessible name
                       // stays its title, as the logo's label and tooltip
                       // would otherwise read the harness twice before it.
-                      ExcludeSemantics(
-                        child: SessionHarnessLogo(tool: ref.tool, size: 12),
+                      SessionHarnessLogo(
+                        tool: ref.tool,
+                        named: false,
+                        status: status ?? SessionStatus.idle,
+                        ready: unreadCompletion,
+                        readyKey: Key('open-session-tab-unread-${ref.key}'),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Flexible(
                         child: MarqueeText(
                           label,
@@ -631,22 +634,6 @@ class _Tab extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (status == SessionStatus.working ||
-                          status == SessionStatus.needsInput) ...[
-                        const SizedBox(width: 8),
-                        SessionStatusMark(status!, size: 14),
-                      ],
-                      if (unreadCompletion) ...[
-                        const SizedBox(width: 4),
-                        Tooltip(
-                          message: l10n.workspaceUnreadCompletions,
-                          child: StatusDot(
-                            key: Key('open-session-tab-unread-${ref.key}'),
-                            color: tokens.statusError,
-                            size: 4,
-                          ),
-                        ),
-                      ],
                       const SizedBox(width: 4),
                       SizedBox.square(
                         dimension: closeExtent,

@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../picker_popup.dart';
 import 'app_driver.dart';
 import 'fake_broker.dart';
 
@@ -113,8 +114,7 @@ extension RosterDriver on AppDriver {
   /// Opens [picker] and chooses the entry labelled [label].
   Future<void> choose(Finder picker, String label) async {
     await tap(picker);
-    await tester.ensureVisible(find.text(label).last);
-    await tester.tap(find.text(label).last);
+    await tapPickerOption(tester, label);
     await settle();
   }
 

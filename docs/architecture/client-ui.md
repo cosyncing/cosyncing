@@ -243,28 +243,34 @@ with unavailable and partial disclosures; the usage report, not the overview,
 explains how activity is estimated. They never use session lifetime tokens or
 context-window occupancy as today's usage.
 
-Roster rows and session tabs use original harness artwork and the session's own
-status: three dots while it works, a filled question mark when it needs input,
-and a red dot for finished work to review. Idle rows carry no marker. A child
-request changes its parent's disclosure treatment, not its execution status.
-Cached identity never claims live activity. The working dots step a few times a
-second on native clients. They are the only status that moves, and they hold
-still on the web, where every frame of a perpetual animation repaints on the
-main thread, and with reduced motion.
+Roster rows, session tabs and the overview's queue use original harness artwork
+with the session's own status in its corner: a dot while it works, a question
+mark when it needs input, and a dot of another color for finished work to
+review. A running or waiting session shows that state even when an earlier answer
+is unread. Idle rows carry no marker. A project shows the most urgent state of
+its sessions on its folder. People choose the three colors, or none, under
+Settings → Display. A child request changes its parent's disclosure treatment,
+not its execution status. Cached identity never claims live activity. No status
+moves: on the web every frame of a perpetual animation repaints on the main
+thread.
 
 A session or project name that does not fit scrolls to its end while the mouse
 is over it, or when it is touched and held. The choices of a question wrap
 instead, because touching one selects it.
 
-Projects start collapsed. A project header shows a question mark while any
-session in it needs input, otherwise a red dot when one has finished work to
-review, so the signal survives collapsing it. While collapsed it also shows the
-working dots. A project's path is
+Projects start collapsed. A project's folder shows a question mark while any
+session in it needs input, the working dot while it is collapsed and one works,
+and otherwise the dot for finished work to review, so the signal survives
+collapsing it. A project's path is
 its hover tooltip rather than a line of its own. Long-press or right-click (or
 the context-menu key) opens its menu to rename it or start a session in it; on
 a pointer device the `+` also appears on hover. Search opens every matching
 project. Status, agent, and activity-time filters live in one menu beside the
-search field. Ctrl/Cmd+Shift+F opens and focuses roster search. The `/` key
+search field, with several states and agents at once and the number of
+conversations each would keep. They last until cleared, also when the drawer
+that holds the roster closes. Only the rolling windows are saved: the last hour,
+yesterday and own dates are a look at the roster, which asks the server for more
+only while they need it. Ctrl/Cmd+Shift+F opens and focuses roster search. The `/` key
 also works outside text fields. Ctrl/Cmd+K focuses the open session's composer.
 
 ## View scale

@@ -1,3 +1,4 @@
+import 'package:cosyncing_client/src/design/state_mark_colors.dart';
 import 'package:cosyncing_client/src/features/settings/data/conversation_display_store.dart';
 import 'package:cosyncing_client/src/features/settings/model/conversation_display_preferences.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +30,7 @@ class ConversationDisplayController
     double? messageSpacing,
     bool? readingWidth,
     bool? wrapChanges,
+    StateMarkColors? marks,
   }) async {
     if (state.valueOrNull == null) await future;
     final current = state.requireValue;
@@ -37,6 +39,7 @@ class ConversationDisplayController
       messageSpacing: messageSpacing,
       readingWidth: readingWidth,
       wrapChanges: wrapChanges,
+      marks: marks,
     );
     state = AsyncData(next);
     final store = ref.read(conversationDisplayStoreProvider);

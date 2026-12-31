@@ -6498,11 +6498,22 @@
   "settingsEnhancementFontSize": "{size} px",
   "settingsEnhancementReadingWidth": "Reading width",
   "settingsEnhancementReadingWidthHint": "Limit conversations to 900 px. Off uses the available width.",
+  "settingsSearch": "Search settings",
+  "settingsSearchEmpty": "No setting has these words.",
   "settingsEnhancementIndicators": "Session indicators",
   "settingsEnhancementWorking": "Working",
   "settingsEnhancementNeedsInput": "Needs input",
   "settingsEnhancementReadyReview": "Ready to review",
-  "settingsEnhancementIndicatorsHint": "Logos identify the agent. Working means a turn is executing; Needs input asks for a reply. A red dot marks an unread completion. Loading and reconnecting are separate connection states.",
+  "settingsEnhancementIndicatorsHint": "A mark on the agent's logo, and on the folder of a closed project. Without a color, the logo stays as it is.",
+  "settingsStateColor": "{color, select, blue{Blue} green{Green} violet{Violet} pink{Pink} red{Red} orange{Orange} yellow{Yellow} grey{Grey} other{None}}",
+  "@settingsStateColor": {
+    "description": "Color of the mark for a session state; the last choice shows no mark.",
+    "placeholders": {
+      "color": {
+        "type": "String"
+      }
+    }
+  },
   "settingsEnhancementAgentsQuota": "Agents & Quota",
   "settingsEnhancementAgentsQuotaHint": "Managed runtimes, quota windows and warnings",
   "usageEnhancementDay": "Day",
@@ -6769,6 +6780,28 @@
   "sessionRosterShowHidden": "Show hidden sessions",
   "sessionRosterShowHiddenHelp": "Include sessions you’ve hidden",
   "sessionRosterResetFilters": "Reset filters",
+  "sessionRosterLastHour": "Last hour",
+  "sessionRosterYesterday": "Yesterday",
+  "sessionRosterOwnDates": "Choose dates…",
+  "sessionRosterDateFrom": "From",
+  "sessionRosterDateUntil": "Until",
+  "sessionRosterDateAny": "Any day",
+  "sessionRosterFromDate": "Since {date}",
+  "@sessionRosterFromDate": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionRosterUntilDate": "Until {date}",
+  "@sessionRosterUntilDate": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
   "sessionRosterLast24Hours": "Last 24 hours",
   "sessionRosterCustom": "Custom…",
   "sessionRosterLastPrefix": "Last",

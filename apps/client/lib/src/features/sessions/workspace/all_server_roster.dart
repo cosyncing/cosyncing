@@ -19,7 +19,6 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_state.d
 import 'package:cosyncing_client/src/features/sessions/list/session_pin_store.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_pins_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
-import 'package:cosyncing_client/src/features/sessions/list/session_status_mark.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_projection.dart';
 import 'package:cosyncing_client/src/features/sessions/roster/session_roster_window_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
@@ -31,12 +30,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Deliberately independent of Overview. Retained across drawer dismissals.
 final allServerRosterSelectedProvider = StateProvider<bool>((_) => false);
-
-/// Query, status, agent and hidden choices. The activity window is the saved
-/// one, shared with the single-server roster.
-final _filters = StateProvider<SessionRosterFilters>(
-  (_) => kDefaultRosterFilters,
-);
 
 typedef _Reading = ({
   ListSessionsResponse roster,
@@ -119,7 +112,9 @@ class AllServerRoster extends ConsumerStatefulWidget {
 }
 
 class _AllServerRosterState extends ConsumerState<AllServerRoster> {
-  late final _search = TextEditingController(text: ref.read(_filters).query);
+  late final _search = TextEditingController(
+    text: ref.read(rosterFiltersProvider).query,
+  );
   final _collapsed = <RosterSource>{};
   final _expanded = <(RosterSource, RosterPin)>{};
   final _collapsedSearch = <(RosterSource, RosterPin)>{};
@@ -217,7 +212,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
         ref.watch(sessionRosterWindowProvider).valueOrNull ??
         SessionRosterQueryWindow.last7Days;
     final filters = ref
-        .watch(_filters)
+        .watch(rosterFiltersProvider)
         .copyWith(
           activity: rosterActivityWindow(window),
           customDays: window.days,
@@ -239,7 +234,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
         ref.watch(sessionVisibilityControllerProvider).valueOrNull ??
         const SessionVisibilityPreferences();
     final groups = <Widget>[];
-    final tools = <String>{};
+    final counted = <(List<SessionInfo>, String)>[];
     var loading = false;
     var unreadable = 0;
 
@@ -268,12 +263,12 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
       final sessions = current
           ? ref.watch(rosterSessionsProvider)
           : reading!.value!.roster.sessions;
-      tools.addAll(sessions.map((session) => session.tool));
       final name = profile.displayName.toLowerCase();
       final term = query
           .split(RegExp(r'\s+'))
           .where((word) => !name.contains(word))
           .join(' ');
+      counted.add((sessions, term));
       final wireWindow = reading?.value?.window ?? window.queryValue;
       final pins = current
           ? ref.watch(sessionPinsProvider)?.items
@@ -445,20 +440,37 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
           fieldKey: const Key('server-roster-search'),
           hintText: l.serverRosterSearch,
           filters: filters,
-          tools: tools.toList()..sort(),
+          counts: (filters) {
+            final statuses = <SessionStatus, int>{};
+            final tools = <String, int>{};
+            for (final (sessions, term) in counted) {
+              final part = countRosterSessions(
+                sessions,
+                preferences: preferences,
+                filters: filters.copyWith(query: term),
+                now: now,
+              );
+              for (final MapEntry(:key, :value) in part.statuses.entries) {
+                statuses[key] = (statuses[key] ?? 0) + value;
+              }
+              for (final MapEntry(:key, :value) in part.tools.entries) {
+                tools[key] = (tools[key] ?? 0) + value;
+              }
+            }
+            return (statuses: statuses, tools: tools);
+          },
           searchController: _search,
           searchFocusNode: widget.searchFocusNode,
           onChanged: (next) {
             _limits.clear();
             _collapsedSearch.clear();
-            ref.read(_filters.notifier).state = next;
+            ref.read(rosterFiltersProvider.notifier).state = next;
+            final windows = ref.read(sessionRosterWindowProvider.notifier);
             final wanted = rosterQueryWindow(next.activity, next.customDays);
-            if (wanted != window) {
-              unawaited(
-                ref
-                    .read(sessionRosterWindowProvider.notifier)
-                    .setWindow(wanted),
-              );
+            if (next.span case final span?) {
+              if (span != filters.span) windows.reach(span, now);
+            } else if (wanted != window || filters.span != null) {
+              unawaited(windows.setWindow(wanted));
             }
           },
         ),
@@ -467,7 +479,7 @@ class _AllServerRosterState extends ConsumerState<AllServerRoster> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                rosterWindowLabel(l, window),
+                rosterTimeLabel(context, filters),
                 key: const Key('server-roster-window'),
                 style: theme.labelSmall,
               ),
@@ -580,8 +592,12 @@ class _SessionRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
         child: Row(
           children: [
-            SessionHarnessLogo(tool: session.tool),
-            const SizedBox(width: 8),
+            SessionHarnessLogo(
+              tool: session.tool,
+              size: 16,
+              status: row.effectiveStatus,
+            ),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -599,11 +615,6 @@ class _SessionRow extends StatelessWidget {
                 ],
               ),
             ),
-            if (row.effectiveStatus != SessionStatus.idle) ...[
-              const SizedBox(width: 8),
-              SessionStatusMark(row.effectiveStatus),
-              const SizedBox(width: 4),
-            ],
           ],
         ),
       ),

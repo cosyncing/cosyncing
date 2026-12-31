@@ -5,12 +5,17 @@
 /// surface, so they live here rather than being re-declared per page.
 library;
 
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
+import 'package:cosyncing_client/src/features/settings/view/settings_search.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// One navigation row inside a [SettingsLinkGroup].
 class SettingsLinkTile {
@@ -158,27 +163,103 @@ class SettingsSection extends StatelessWidget {
 
 /// The scrolling body every Settings category page shares: one column, a
 /// comfortable reading width, and the same gutters at every size.
-class SettingsPageBody extends StatelessWidget {
+///
+/// It scrolls to the setting a search led to.
+class SettingsPageBody extends ConsumerStatefulWidget {
   /// Creates a category page body.
-  const SettingsPageBody({required this.children, super.key});
+  const SettingsPageBody({
+    required this.children,
+    this.seeks = true,
+    super.key,
+  });
 
   /// Sections and rows, top to bottom.
   final List<Widget> children;
+
+  /// Whether it scrolls to the setting a search led to. The hub does not: it
+  /// lists the same labels.
+  final bool seeks;
 
   /// Widest the settings column grows; long rows stay readable on desktop.
   static const double maxContentWidth = 760;
 
   @override
+  ConsumerState<SettingsPageBody> createState() => _SettingsPageBodyState();
+}
+
+class _SettingsPageBodyState extends ConsumerState<SettingsPageBody> {
+  final _controller = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _seekAfterLayout();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _seekAfterLayout() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => _seek());
+
+  /// Brings the wanted setting into view. The list builds only what is near
+  /// the screen, so it goes down page by page until the label turns up.
+  void _seek() {
+    if (!mounted || !widget.seeks || !_controller.hasClients) return;
+    final wanted = ref.read(settingsSearchTargetProvider);
+    if (wanted == null) return;
+    BuildContext? found;
+    void visit(Element element) {
+      if (found != null) return;
+      final widget = element.widget;
+      if (widget is Text && widget.data == wanted) {
+        found = element;
+      } else {
+        element.visitChildren(visit);
+      }
+    }
+
+    context.visitChildElements(visit);
+    final position = _controller.position;
+    if (found == null && position.extentAfter > 0) {
+      _controller.jumpTo(
+        math.min(
+          position.pixels + position.viewportDimension,
+          position.maxScrollExtent,
+        ),
+      );
+      _seekAfterLayout();
+      return;
+    }
+    ref.read(settingsSearchTargetProvider.notifier).state = null;
+    if (found case final found?) {
+      unawaited(Scrollable.ensureVisible(found, alignment: .1));
+    } else {
+      _controller.jumpTo(0);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    ref.listen(settingsSearchTargetProvider, (_, wanted) {
+      if (wanted != null) _seekAfterLayout();
+    });
     return SafeArea(
       child: LayoutBuilder(
         builder: (context, constraints) {
           final gutter = constraints.maxWidth < 600 ? 16.0 : 24.0;
-          final spare = constraints.maxWidth - maxContentWidth - 2 * gutter;
+          final spare =
+              constraints.maxWidth -
+              SettingsPageBody.maxContentWidth -
+              2 * gutter;
           final side = spare > 0 ? gutter + spare / 2 : gutter;
           return ListView(
+            controller: _controller,
             padding: EdgeInsets.fromLTRB(side, 8, side, 32),
-            children: children,
+            children: widget.children,
           );
         },
       ),

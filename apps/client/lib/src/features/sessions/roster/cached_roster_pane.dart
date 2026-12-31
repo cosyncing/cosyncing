@@ -338,8 +338,8 @@ class _CachedSessionRow extends StatelessWidget {
             ),
             child: Row(
               children: [
-                SessionHarnessLogo(tool: identity.tool),
-                const SizedBox(width: 8),
+                SessionHarnessLogo(tool: identity.tool, size: 16),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Tooltip(
                     message: '$title\n${_subtitle(context, identity)}',

@@ -1,16 +1,10 @@
-import 'dart:async';
-
 import 'package:cosyncing_client/src/design/app_tokens.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 
 /// The shape of a [StatusMark].
-///
-/// Each state has its own outline, so it can be told apart without color.
 enum StatusMarkShape {
-  /// Three dots, lit in turn: something is running.
-  activity,
+  /// A plain dot: its color says what it stands for.
+  dot,
 
   /// A filled disc with a question mark: something waits for the person.
   question,
@@ -21,13 +15,9 @@ enum StatusMarkShape {
 
 /// The app's status glyph, with an optional label beside it.
 ///
-/// Callers map their own state to a [shape] and a semantic [color]. Without
-/// [showLabel] the label becomes the tooltip and the accessible name.
-///
-/// The activity dots step a few times a second from one shared timer and
-/// repaint nothing but themselves. They hold still on the web, where every
-/// frame repaints on the main thread, and whenever the platform asks for less
-/// motion or the surface is not on screen.
+/// Callers map their own state to a [shape] and a [color]. Without
+/// [showLabel] the label becomes the tooltip and the accessible name. A null
+/// [color] draws nothing and keeps the accessible name.
 class StatusMark extends StatelessWidget {
   /// Creates a status mark.
   const StatusMark({
@@ -35,7 +25,6 @@ class StatusMark extends StatelessWidget {
     required this.color,
     required this.label,
     this.showLabel = false,
-    this.animate = true,
     this.size = 16,
     super.key,
   });
@@ -43,8 +32,8 @@ class StatusMark extends StatelessWidget {
   /// Which glyph to draw.
   final StatusMarkShape shape;
 
-  /// Semantic color of the glyph and its label.
-  final Color color;
+  /// Color of the glyph, or null for none.
+  final Color? color;
 
   /// What the glyph means, already localized.
   final String label;
@@ -52,55 +41,42 @@ class StatusMark extends StatelessWidget {
   /// Whether [label] is drawn beside the glyph.
   final bool showLabel;
 
-  /// Whether the activity dots may move. Off where the glyph is a legend
-  /// rather than something running now.
-  final bool animate;
-
   /// Edge length of the glyph.
   final double size;
 
-  /// Forces moving (true) or still (false) dots in a test; null follows the
-  /// platform.
-  @visibleForTesting
-  static bool? debugAnimateOverride;
-
   @override
   Widget build(BuildContext context) {
-    final moving =
-        shape == StatusMarkShape.activity &&
-        animate &&
-        (debugAnimateOverride ?? !kIsWeb) &&
-        !(MediaQuery.maybeDisableAnimationsOf(context) ?? false) &&
-        TickerMode.valuesOf(context).enabled;
-    Widget glyph = CustomPaint(
-      size: Size.square(size),
-      painter: _StatusMarkPainter(
-        shape: shape,
-        color: color,
-        inkColor: context.tokens.canvas,
-        clock: moving ? _ActivityClock.instance : null,
-      ),
-    );
-    if (moving) glyph = RepaintBoundary(child: glyph);
+    final color = this.color;
+    final glyph = color == null
+        ? null
+        : CustomPaint(
+            size: Size.square(size),
+            painter: _StatusMarkPainter(
+              shape: shape,
+              color: color,
+              inkColor: context.tokens.canvas,
+            ),
+          );
     if (!showLabel) {
-      return Tooltip(
-        message: label,
-        excludeFromSemantics: true,
-        child: Semantics(label: label, child: glyph),
+      final named = Semantics(
+        label: label,
+        child: glyph ?? const SizedBox.shrink(),
       );
+      return glyph == null
+          ? named
+          : Tooltip(message: label, excludeFromSemantics: true, child: named);
     }
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        glyph,
-        const SizedBox(width: 4),
+        if (glyph != null) ...[glyph, const SizedBox(width: 4)],
         Flexible(
           child: Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: color,
+              color: context.tokens.textSecondary,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -110,61 +86,107 @@ class StatusMark extends StatelessWidget {
   }
 }
 
-/// One timer for every moving mark, running only while one is on screen.
-class _ActivityClock extends ChangeNotifier {
-  _ActivityClock._();
+/// A square picture with a [StatusMark] in its lower right corner.
+///
+/// The corner is cut out of the picture around the mark, so the two stay
+/// apart on any background. The mark reaches past the picture by a few pixels.
+class MarkedPicture extends StatelessWidget {
+  /// Creates a picture of [size] with a mark of [shape] in [color].
+  const MarkedPicture({
+    required this.size,
+    required this.child,
+    required this.shape,
+    required this.color,
+    required this.label,
+    this.markKey,
+    super.key,
+  });
 
-  static final instance = _ActivityClock._();
+  /// Edge length of the picture.
+  final double size;
 
-  static const _stepTime = Duration(milliseconds: 400);
+  /// The picture itself.
+  final Widget child;
 
-  Timer? _timer;
+  /// What to draw in the corner, or null for the picture alone.
+  final StatusMarkShape? shape;
 
-  /// Which of the three dots is lit.
-  int step = 0;
+  /// Color of the mark, or null to draw none and keep its accessible name.
+  final Color? color;
+
+  /// What the mark means, already localized.
+  final String label;
+
+  /// Key of the mark.
+  final Key? markKey;
 
   @override
-  void addListener(VoidCallback listener) {
-    super.addListener(listener);
-    _timer ??= Timer.periodic(_stepTime, (_) {
-      // Nothing is drawn while the app is in the background.
-      if (!SchedulerBinding.instance.framesEnabled) return;
-      step = (step + 1) % 3;
-      notifyListeners();
-    });
-  }
-
-  @override
-  void removeListener(VoidCallback listener) {
-    super.removeListener(listener);
-    // A rebuild swaps one painter for the next, dropping the listener for a
-    // moment. Wait for that to pass, or frequent rebuilds would keep
-    // restarting the clock and the dots would never move.
-    scheduleMicrotask(() {
-      if (hasListeners) return;
-      _timer?.cancel();
-      _timer = null;
-      step = 0;
-    });
+  Widget build(BuildContext context) {
+    final shape = this.shape;
+    final picture = SizedBox.square(dimension: size, child: child);
+    if (shape == null) return picture;
+    final question = shape == StatusMarkShape.question;
+    final radius = question
+        ? (size * .36).clamp(5.0, double.infinity)
+        : (size * .24).clamp(3.0, double.infinity);
+    // The box of a mark is larger than what it draws.
+    final box = question ? radius * 16 / 7 : radius * 4;
+    final center = size - 1;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        if (color == null)
+          picture
+        else
+          ClipPath(
+            clipper: _CornerCut(Offset(center, center), radius + 1.5),
+            child: picture,
+          ),
+        Positioned(
+          left: center - box / 2,
+          top: center - box / 2,
+          child: StatusMark(
+            key: markKey,
+            shape: shape,
+            color: color,
+            label: label,
+            size: box,
+          ),
+        ),
+      ],
+    );
   }
 }
 
+class _CornerCut extends CustomClipper<Path> {
+  const _CornerCut(this.center, this.radius);
+
+  final Offset center;
+  final double radius;
+
+  @override
+  Path getClip(Size size) => Path()
+    ..fillType = PathFillType.evenOdd
+    ..addRect(Offset.zero & size * 2)
+    ..addOval(Rect.fromCircle(center: center, radius: radius));
+
+  @override
+  bool shouldReclip(_CornerCut oldClipper) =>
+      center != oldClipper.center || radius != oldClipper.radius;
+}
+
 class _StatusMarkPainter extends CustomPainter {
-  _StatusMarkPainter({
+  const _StatusMarkPainter({
     required this.shape,
     required this.color,
     required this.inkColor,
-    required this.clock,
-  }) : super(repaint: clock);
+  });
 
   final StatusMarkShape shape;
   final Color color;
 
   /// Drawn on top of [color] by the question mark.
   final Color inkColor;
-
-  /// Null while the dots hold still.
-  final _ActivityClock? clock;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -173,17 +195,8 @@ class _StatusMarkPainter extends CustomPainter {
       ..scale(size.width / 16, size.height / 16);
     final fill = Paint()..color = color;
     switch (shape) {
-      case StatusMarkShape.activity:
-        final lit = clock?.step;
-        for (var dot = 0; dot < 3; dot++) {
-          canvas.drawCircle(
-            Offset(3 + 5.0 * dot, 8),
-            dot == lit ? 2.4 : 1.9,
-            lit == null || dot == lit
-                ? fill
-                : (Paint()..color = color.withValues(alpha: .45)),
-          );
-        }
+      case StatusMarkShape.dot:
+        canvas.drawCircle(const Offset(8, 8), 4, fill);
       case StatusMarkShape.question:
         final ink = Paint()
           ..color = inkColor
@@ -218,6 +231,5 @@ class _StatusMarkPainter extends CustomPainter {
   bool shouldRepaint(_StatusMarkPainter oldDelegate) =>
       shape != oldDelegate.shape ||
       color != oldDelegate.color ||
-      inkColor != oldDelegate.inkColor ||
-      clock != oldDelegate.clock;
+      inkColor != oldDelegate.inkColor;
 }

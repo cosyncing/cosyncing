@@ -3474,23 +3474,28 @@ void main() {
         await app.waitForAbsent(finding);
         expect(find.text('Lab notes'), findsOneWidget);
 
-        Future<void> filter(String field, String label) async {
+        Future<void> filter(Future<void> Function() change) async {
           await app.tapKey('session-roster-filter-button');
-          await app.choose(
-            find.byKey(Key('session-roster-filter-$field')),
-            label,
-          );
+          await change();
           await app.tap(find.widgetWithText(FilledButton, en.done));
         }
 
-        await filter('agent', en.sessionRosterAgentClaude);
+        Future<void> toggleClaude() =>
+            filter(() => app.tapKey('session-roster-filter-agent-claude'));
+
+        await toggleClaude();
         expect(find.text('Lab notes'), findsOneWidget);
         expect(find.text('Studio notes'), findsNothing);
-        await filter('agent', en.sessionRosterAllAgents);
+        await toggleClaude();
         expect(find.text('Studio notes'), findsOneWidget);
 
         // The window is asked of every server, and an older session opens.
-        await filter('activity', en.sessionRosterActivityLast30Days);
+        await filter(
+          () => app.choose(
+            find.byKey(const Key('session-roster-filter-activity')),
+            en.sessionRosterActivityLast30Days,
+          ),
+        );
         await app.waitFor(find.text('Lab archive'));
         await app.tap(find.text('Lab archive'));
         await app.pumpUntil(

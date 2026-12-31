@@ -1,4 +1,5 @@
 import 'package:broker_contract/broker_contract.dart';
+import 'package:flutter/foundation.dart';
 
 /// Device-global origin filters for the broker roster.
 final class SessionVisibilityPreferences {
@@ -41,12 +42,78 @@ enum SessionActivityWindow {
 
   /// Updated in the last thirty days.
   last30Days,
+}
 
-  /// Older than seven days.
-  older7Days,
+/// A stretch of time that is no rolling number of days.
+///
+/// It is chosen for a look at the roster and never saved, unlike
+/// [SessionActivityWindow]. Days start at midnight on this device.
+@immutable
+final class RosterSpan {
+  /// The last sixty minutes.
+  const RosterSpan.lastHour()
+    : kind = RosterSpanKind.lastHour,
+      from = null,
+      to = null;
 
-  /// Older than thirty days.
-  older30Days,
+  /// The day before today.
+  const RosterSpan.yesterday()
+    : kind = RosterSpanKind.yesterday,
+      from = null,
+      to = null;
+
+  /// From the start of [from] to the end of [to]; either may stay open.
+  const RosterSpan.dates({this.from, this.to}) : kind = RosterSpanKind.dates;
+
+  /// Which choice this is.
+  final RosterSpanKind kind;
+
+  /// First day of [RosterSpanKind.dates], or null when it is open.
+  final DateTime? from;
+
+  /// Last day of [RosterSpanKind.dates], or null when it is open.
+  final DateTime? to;
+
+  /// Whether it leaves out nothing: dates with neither end chosen yet.
+  bool get isOpen => kind == RosterSpanKind.dates && from == null && to == null;
+
+  /// The first moment inside and the first one after it.
+  (DateTime?, DateTime?) bounds(DateTime now) => switch (kind) {
+    RosterSpanKind.lastHour => (now.subtract(const Duration(hours: 1)), null),
+    RosterSpanKind.yesterday => (
+      DateTime(now.year, now.month, now.day - 1),
+      DateTime(now.year, now.month, now.day),
+    ),
+    RosterSpanKind.dates => (
+      from,
+      switch (to) {
+        final to? => DateTime(to.year, to.month, to.day + 1),
+        null => null,
+      },
+    ),
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is RosterSpan &&
+      other.kind == kind &&
+      other.from == from &&
+      other.to == to;
+
+  @override
+  int get hashCode => Object.hash(kind, from, to);
+}
+
+/// The kinds of [RosterSpan].
+enum RosterSpanKind {
+  /// See [RosterSpan.lastHour].
+  lastHour,
+
+  /// See [RosterSpan.yesterday].
+  yesterday,
+
+  /// See [RosterSpan.dates].
+  dates,
 }
 
 /// Ephemeral, device-local filters applied to the authoritative roster.
@@ -54,31 +121,31 @@ final class SessionRosterFilters {
   /// Creates ephemeral roster filters.
   const SessionRosterFilters({
     this.query = '',
-    this.status,
-    this.tool,
+    this.statuses = const {},
+    this.tools = const {},
     this.activity = SessionActivityWindow.any,
-    this.olderThanDays,
     this.customDays = 3,
+    this.span,
     this.showHidden = false,
   });
 
   /// Case-insensitive query across session/project metadata.
   final String query;
 
-  /// Optional exact activity status.
-  final SessionStatus? status;
+  /// The states to keep; empty keeps all of them.
+  final Set<SessionStatus> statuses;
 
-  /// Optional exact agent/tool id.
-  final String? tool;
+  /// The agents to keep, by tool id; empty keeps all of them.
+  final Set<String> tools;
 
   /// Relative activity-time preset.
   final SessionActivityWindow activity;
 
-  /// Optional custom minimum age in days.
-  final int? olderThanDays;
-
   /// Rolling custom activity window.
   final int customDays;
+
+  /// A stretch of time that replaces [activity] while it is set.
+  final RosterSpan? span;
 
   /// Includes sessions hidden by the user or by a subagent ancestor.
   final bool showHidden;
@@ -89,8 +156,8 @@ final class SessionRosterFilters {
   /// without writing to the user's saved project-expansion set.
   bool get isNarrowing => isSearching || activity != SessionActivityWindow.any;
 
-  /// Whether the user is actively seeking sessions — query text, a status or
-  /// tool chip, or the age filter. Only these gestures reveal match paths and
+  /// Whether the user is actively seeking sessions — query text, a state, an
+  /// agent, or a stretch of time. Only these gestures reveal match paths and
   /// route expansion toggles to the transient reveal maps.
   ///
   /// The activity window is deliberately not counted: the pane mirrors it
@@ -100,33 +167,61 @@ final class SessionRosterFilters {
   /// closed default and any saved collapse.
   bool get isSearching =>
       query.trim().isNotEmpty ||
-      status != null ||
-      tool != null ||
-      olderThanDays != null;
+      statuses.isNotEmpty ||
+      tools.isNotEmpty ||
+      (span != null && !span!.isOpen);
 
   /// Returns a copy with selected values replaced or cleared.
   SessionRosterFilters copyWith({
     String? query,
-    SessionStatus? status,
-    bool clearStatus = false,
-    String? tool,
-    bool clearTool = false,
+    Set<SessionStatus>? statuses,
+    Set<String>? tools,
     SessionActivityWindow? activity,
-    int? olderThanDays,
-    bool clearOlderThanDays = false,
     int? customDays,
+    RosterSpan? span,
+    bool clearSpan = false,
     bool? showHidden,
   }) => SessionRosterFilters(
-    customDays: customDays ?? this.customDays,
-    showHidden: showHidden ?? this.showHidden,
     query: query ?? this.query,
-    status: clearStatus ? null : status ?? this.status,
-    tool: clearTool ? null : tool ?? this.tool,
+    statuses: statuses ?? this.statuses,
+    tools: tools ?? this.tools,
     activity: activity ?? this.activity,
-    olderThanDays: clearOlderThanDays
-        ? null
-        : olderThanDays ?? this.olderThanDays,
+    customDays: customDays ?? this.customDays,
+    span: clearSpan ? null : span ?? this.span,
+    showHidden: showHidden ?? this.showHidden,
   );
+}
+
+/// How many conversations each state and each agent has.
+typedef SessionRosterCounts = ({
+  Map<SessionStatus, int> statuses,
+  Map<String, int> tools,
+});
+
+/// Counts the conversations each state and agent choice would keep, given the
+/// rest of [filters]. A conversation counts once, with the state its row shows,
+/// whatever its subagents add.
+SessionRosterCounts countRosterSessions(
+  List<SessionInfo> sessions, {
+  required SessionVisibilityPreferences preferences,
+  required SessionRosterFilters filters,
+  required DateTime now,
+}) {
+  final tree = SessionRosterLineage.build(sessions);
+  final rest = filters.copyWith(statuses: const {}, tools: const {});
+  final statuses = <SessionStatus, int>{};
+  final tools = <String, int>{};
+  for (final key in tree.orderedKeys) {
+    if (tree.parentKeyOf(key) != null) continue;
+    final session = tree.sessionForKey(key)!;
+    final status = tree.effectiveStatusOfKey(key);
+    if (!filters.showHidden && (session.appHidden ?? false)) continue;
+    if (!_originVisible(session.origin, preferences)) continue;
+    if (!_matchesFilters(session, rest, now, status)) continue;
+    statuses[status] = (statuses[status] ?? 0) + 1;
+    tools[session.tool] = (tools[session.tool] ?? 0) + 1;
+  }
+  return (statuses: statuses, tools: tools);
 }
 
 /// Per-parent control over whether that parent's child subtree is displayed.
@@ -1090,24 +1185,34 @@ bool _matchesFilters(
   }
   // The status filter reads the display status, so a filter for Working keeps
   // an idle root whose descendant is working.
-  if (filters.status != null && effectiveStatus != filters.status) return false;
-  if (filters.tool != null && session.tool != filters.tool) return false;
+  if (filters.statuses.isNotEmpty &&
+      !filters.statuses.contains(effectiveStatus)) {
+    return false;
+  }
+  if (filters.tools.isNotEmpty && !filters.tools.contains(session.tool)) {
+    return false;
+  }
   final timestamp = session.updatedAt ?? session.createdAt;
-  final age = timestamp == null
+  final time = timestamp == null
+      ? null
+      : DateTime.fromMillisecondsSinceEpoch(timestamp);
+  final span = filters.span;
+  if (span != null && !span.isOpen) {
+    if (time == null) return false;
+    final (from, until) = span.bounds(now);
+    return (from == null || !time.isBefore(from)) &&
+        (until == null || time.isBefore(until));
+  }
+  final age = time == null
       ? const Duration(days: 365000)
-      : now.difference(DateTime.fromMillisecondsSinceEpoch(timestamp));
-  final activityMatches = switch (filters.activity) {
+      : now.difference(time);
+  return switch (filters.activity) {
     SessionActivityWindow.custom => age <= Duration(days: filters.customDays),
     SessionActivityWindow.any => true,
     SessionActivityWindow.today => age <= const Duration(days: 1),
     SessionActivityWindow.last7Days => age <= const Duration(days: 7),
     SessionActivityWindow.last30Days => age <= const Duration(days: 30),
-    SessionActivityWindow.older7Days => age > const Duration(days: 7),
-    SessionActivityWindow.older30Days => age > const Duration(days: 30),
   };
-  if (!activityMatches) return false;
-  final olderThanDays = filters.olderThanDays;
-  return olderThanDays == null || age > Duration(days: olderThanDays);
 }
 
 String _pathBasename(String path) {

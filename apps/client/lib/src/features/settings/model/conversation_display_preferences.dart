@@ -1,3 +1,5 @@
+import 'package:cosyncing_client/src/design/state_mark_colors.dart';
+
 /// Independent transcript choices; interface density never changes these.
 class ConversationDisplayPreferences {
   /// Creates the approved conversation defaults.
@@ -6,6 +8,7 @@ class ConversationDisplayPreferences {
     this.messageSpacing = 12,
     this.readingWidth = false,
     this.wrapChanges = true,
+    this.marks = const StateMarkColors(),
   });
 
   /// Decodes persisted choices, validating each field independently.
@@ -23,6 +26,7 @@ class ConversationDisplayPreferences {
       messageSpacing: const [8.0, 12.0, 20.0].contains(spacing) ? spacing! : 12,
       readingWidth: json['readingWidth'] == true,
       wrapChanges: json['wrapChanges'] != false,
+      marks: StateMarkColors.fromJson(json['marks']),
     );
   }
 
@@ -38,17 +42,22 @@ class ConversationDisplayPreferences {
   /// Whether long lines of a file change continue below instead of sideways.
   final bool wrapChanges;
 
+  /// Colors of the state marks in the roster and on tabs.
+  final StateMarkColors marks;
+
   /// Returns an updated set of choices.
   ConversationDisplayPreferences copyWith({
     double? fontSize,
     double? messageSpacing,
     bool? readingWidth,
     bool? wrapChanges,
+    StateMarkColors? marks,
   }) => ConversationDisplayPreferences(
     fontSize: fontSize ?? this.fontSize,
     messageSpacing: messageSpacing ?? this.messageSpacing,
     readingWidth: readingWidth ?? this.readingWidth,
     wrapChanges: wrapChanges ?? this.wrapChanges,
+    marks: marks ?? this.marks,
   );
 
   /// Encodes only display choices; no session data is stored here.
@@ -57,5 +66,6 @@ class ConversationDisplayPreferences {
     'messageSpacing': messageSpacing,
     'readingWidth': readingWidth,
     'wrapChanges': wrapChanges,
+    'marks': marks.toJson(),
   };
 }

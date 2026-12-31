@@ -4,6 +4,8 @@ import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
+import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
+import 'package:cosyncing_client/src/design/state_mark_colors.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/errors/localized_user_facing_error.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
@@ -32,6 +34,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 part 'server_pin_entries.dart';
 part 'session_roster_filter_panel.dart';
@@ -299,7 +302,9 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
   final Map<String, SessionChildExpansion> _revealChildExpansion = {};
 
   final TextEditingController _searchController = TextEditingController();
-  SessionRosterFilters _filters = kDefaultRosterFilters;
+  late SessionRosterFilters _filters = ref
+      .read(rosterFiltersProvider)
+      .copyWith(query: '');
   Set<String> _readyToReviewKeys = const {};
 
   /// Project keys the user has explicitly expanded. Projects default to
@@ -587,8 +592,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         menu: pinned && projection.pinned.length >= 2
             ? PinOrderButton(pins: pins!, visible: projection.pinned)
             : null,
-        activity: _filters.activity,
-        customDays: _filters.customDays,
+        window: rosterTimeLabel(context, _filters),
       ),
       _EmptyProjectEntry() => Padding(
         key: entryKey(entry),
@@ -601,8 +605,8 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       _MissingEntry(:final pin) => Row(
         key: entryKey(entry),
         children: [
-          SessionHarnessLogo(tool: pin.tool!),
-          const SizedBox(width: 8),
+          SessionHarnessLogo(tool: pin.tool!, size: 16),
+          const SizedBox(width: 10),
           Expanded(child: Text(l10n.sessionRosterMissingSession)),
           TextButton(
             onPressed: () => toggleRosterPin(context, pins!, pin),
@@ -675,14 +679,19 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         RosterSearchBar(
           hintText: l10n.sessionRosterSearchHint,
           filters: _filters,
-          tools: widget.sessions.map((session) => session.tool).toSet().toList()
-            ..sort(),
+          counts: (filters) => countRosterSessions(
+            widget.sessions,
+            preferences: preferences,
+            filters: filters,
+            now: _now,
+          ),
           searchController: _searchController,
           searchFocusNode: widget.searchFocusNode,
           onChanged: (filters) {
-            final activityChanged =
+            final timeChanged =
                 filters.activity != _filters.activity ||
-                filters.customDays != _filters.customDays;
+                filters.customDays != _filters.customDays ||
+                filters.span != _filters.span;
             setState(() {
               _filters = filters;
               _navigationRevealKeys.clear();
@@ -694,7 +703,13 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
                 _revealChildExpansion.clear();
               }
             });
-            if (activityChanged) {
+            ref.read(rosterFiltersProvider.notifier).state = filters.copyWith(
+              query: '',
+            );
+            if (!timeChanged) return;
+            if (filters.span case final span?) {
+              ref.read(sessionRosterWindowProvider.notifier).reach(span, _now);
+            } else {
               widget.onQueryWindowChanged?.call(
                 rosterQueryWindow(filters.activity, filters.customDays),
               );
@@ -943,11 +958,6 @@ class _RosterError extends StatelessWidget {
   }
 }
 
-/// The roster's standing activity window, the default [SessionRosterFilters].
-const SessionRosterFilters kDefaultRosterFilters = SessionRosterFilters(
-  activity: SessionActivityWindow.last7Days,
-);
-
 /// The roster search field with its filter button, for one server or all.
 ///
 /// Status, agent, activity and hidden-session choices live in one panel; the
@@ -956,7 +966,7 @@ class RosterSearchBar extends StatelessWidget {
   /// Creates the search row.
   const RosterSearchBar({
     required this.filters,
-    required this.tools,
+    required this.counts,
     required this.searchController,
     required this.searchFocusNode,
     required this.onChanged,
@@ -968,8 +978,8 @@ class RosterSearchBar extends StatelessWidget {
   /// The filters in force, including the query.
   final SessionRosterFilters filters;
 
-  /// Agents offered by the panel.
-  final List<String> tools;
+  /// How many conversations each choice of the panel would keep.
+  final SessionRosterCounts Function(SessionRosterFilters filters) counts;
 
   /// Text of the query, owned by the roster.
   final TextEditingController searchController;
@@ -987,8 +997,9 @@ class RosterSearchBar extends StatelessWidget {
   final Key fieldKey;
 
   bool get _hasMenuFilters =>
-      filters.status != null ||
-      filters.tool != null ||
+      filters.statuses.isNotEmpty ||
+      filters.tools.isNotEmpty ||
+      filters.span != null ||
       filters.activity != kDefaultRosterFilters.activity ||
       filters.showHidden;
 
@@ -1047,7 +1058,7 @@ class RosterSearchBar extends StatelessWidget {
         const SizedBox(width: 4),
         _RosterFilterMenu(
           filters: filters,
-          tools: tools,
+          counts: counts,
           active: _hasMenuFilters,
           onChanged: onChanged,
         ),
@@ -1062,11 +1073,15 @@ class _RosterBarButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     required this.child,
+    this.on = false,
     super.key,
   });
 
   final String tooltip;
   final VoidCallback? onPressed;
+
+  /// Fills the target, for a button whose setting is in force.
+  final bool on;
   final Widget child;
 
   @override
@@ -1080,6 +1095,7 @@ class _RosterBarButton extends StatelessWidget {
       icon: child,
       style: IconButton.styleFrom(
         padding: EdgeInsets.zero,
+        backgroundColor: on ? context.tokens.accentSurface : null,
         visualDensity: VisualDensity.standard,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         minimumSize: size,
@@ -1093,44 +1109,84 @@ class _RosterBarButton extends StatelessWidget {
 }
 
 /// Status, agent and activity choices in one menu.
-class _RosterFilterMenu extends StatelessWidget {
+class _RosterFilterMenu extends StatefulWidget {
   const _RosterFilterMenu({
     required this.filters,
-    required this.tools,
+    required this.counts,
     required this.active,
     required this.onChanged,
   });
   final SessionRosterFilters filters;
-  final List<String> tools;
+  final SessionRosterCounts Function(SessionRosterFilters filters) counts;
   final bool active;
   final ValueChanged<SessionRosterFilters> onChanged;
+
+  @override
+  State<_RosterFilterMenu> createState() => _RosterFilterMenuState();
+}
+
+class _RosterFilterMenuState extends State<_RosterFilterMenu> {
+  /// Tells the open panel, which is a route of its own, that the sessions
+  /// behind [_RosterFilterMenu.counts] may have changed.
+  final _sessions = _Pulse();
+  bool _open = false;
+
+  @override
+  void didUpdateWidget(_RosterFilterMenu oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_open) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _open) _sessions.pulse();
+    });
+  }
+
+  @override
+  void dispose() {
+    _sessions.dispose();
+    super.dispose();
+  }
+
+  Widget _panel(VoidCallback close) => ListenableBuilder(
+    listenable: _sessions,
+    builder: (context, _) => _RosterFilterPanel(
+      filters: widget.filters,
+      counts: (filters) => widget.counts(filters),
+      onChanged: (filters) => widget.onChanged(filters),
+      onClose: close,
+    ),
+  );
+
+  Future<void> _show(Future<void> panel) async {
+    _open = true;
+    await panel;
+    _open = false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return _RosterBarButton(
       key: const Key('session-roster-filter-button'),
       tooltip: l10n.sessionRosterFilters,
+      on: widget.active,
       onPressed: () {
         if (WindowSizeClass.of(context) == WindowSizeClass.compact) {
           unawaited(
-            showModalBottomSheet<void>(
-              context: context,
-              isScrollControlled: true,
-              builder: (sheetContext) => SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-                  ),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(sheetContext).height * .85,
+            _show(
+              showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                builder: (sheetContext) => SafeArea(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
                     ),
-                    child: SingleChildScrollView(
-                      child: _RosterFilterPanel(
-                        filters: filters,
-                        tools: tools,
-                        onChanged: onChanged,
-                        onClose: () => Navigator.of(sheetContext).pop(),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(sheetContext).height * .85,
+                      ),
+                      child: SingleChildScrollView(
+                        child: _panel(() => Navigator.of(sheetContext).pop()),
                       ),
                     ),
                   ),
@@ -1152,40 +1208,39 @@ class _RosterFilterMenu extends StatelessWidget {
             (size.height - 240).clamp(16.0, double.infinity),
           );
           unawaited(
-            showDialog<void>(
-              context: context,
-              barrierColor: context.tokens.surface.withValues(alpha: 0),
-              builder: (dialogContext) => Stack(
-                children: [
-                  Positioned(
-                    left: left,
-                    top: top,
-                    width: width,
-                    child: Material(
-                      color: context.tokens.surface,
-                      elevation: 4,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(
-                          context.tokens.radiusLg,
+            _show(
+              showDialog<void>(
+                context: context,
+                barrierColor: context.tokens.surface.withValues(alpha: 0),
+                builder: (dialogContext) => Stack(
+                  children: [
+                    Positioned(
+                      left: left,
+                      top: top,
+                      width: width,
+                      child: Material(
+                        color: context.tokens.surface,
+                        elevation: 4,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            context.tokens.radiusLg,
+                          ),
                         ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: size.height - top - 16,
-                        ),
-                        child: SingleChildScrollView(
-                          child: _RosterFilterPanel(
-                            filters: filters,
-                            tools: tools,
-                            onChanged: onChanged,
-                            onClose: () => Navigator.of(dialogContext).pop(),
+                        clipBehavior: Clip.antiAlias,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: size.height - top - 16,
+                          ),
+                          child: SingleChildScrollView(
+                            child: _panel(
+                              () => Navigator.of(dialogContext).pop(),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );
@@ -1193,17 +1248,23 @@ class _RosterFilterMenu extends StatelessWidget {
       },
       child: StrokeIcon(
         StrokeGlyph.filter,
-        color: active ? context.tokens.accent : context.tokens.textSecondary,
+        color: widget.active
+            ? context.tokens.accent
+            : context.tokens.textSecondary,
       ),
     );
   }
 }
 
-/// The "Projects" caption, with the standing activity window beside it.
+/// A listenable that says only that something changed.
+class _Pulse extends ChangeNotifier {
+  void pulse() => notifyListeners();
+}
+
+/// The "Projects" caption, with the time filter in force beside it.
 class _RosterSectionLabel extends StatelessWidget {
   const _RosterSectionLabel({
-    required this.activity,
-    this.customDays = 3,
+    this.window = '',
     this.pinned = false,
     this.menu,
     super.key,
@@ -1211,9 +1272,9 @@ class _RosterSectionLabel extends StatelessWidget {
 
   final bool pinned;
   final Widget? menu;
-  final int customDays;
 
-  final SessionActivityWindow activity;
+  /// Names the time filter.
+  final String window;
 
   @override
   Widget build(BuildContext context) {
@@ -1251,10 +1312,7 @@ class _RosterSectionLabel extends StatelessWidget {
           ),
           if (!pinned)
             Text(
-              rosterWindowLabel(
-                l10n,
-                rosterQueryWindow(activity, customDays),
-              ),
+              window,
               key: const Key('session-roster-window-label'),
               style: style,
             ),
@@ -1337,7 +1395,7 @@ _ProjectSignals _projectSignals(
   return (working: working, needsInput: needsInput, ready: ready);
 }
 
-/// A project row: folder, name, status marks, and a hover-only `+`.
+/// A project row: folder with its state, name, and a hover-only `+`.
 ///
 /// The directory is a hover tooltip on pointer devices. New session, Rename
 /// and Hide live behind a long press (a sheet on touch), a right-click or the
@@ -1562,10 +1620,32 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
     final showNew = widget.onNew != null && !touch && (_hovered || _focused);
     final compact = WindowSizeClass.of(context) == WindowSizeClass.compact;
     final radius = BorderRadius.circular(tokens.radiusMd);
+    // The most urgent state of what is inside. Open, the rows below say which
+    // session is working.
+    final signals = widget.signals;
+    final working = signals.working && widget.collapsed && !signals.needsInput;
+    final mark = signals.needsInput
+        ? sessionMark(context, SessionStatus.needsInput)
+        : working
+        ? sessionMark(context, SessionStatus.working)
+        : signals.ready
+        ? sessionMark(context, SessionStatus.idle, ready: true)
+        : null;
     Widget row = Row(
       children: [
-        StrokeIcon(StrokeGlyph.folder, color: tokens.textPrimary),
-        const SizedBox(width: 8),
+        MarkedPicture(
+          size: 16,
+          shape: mark?.shape,
+          color: mark?.color,
+          label: working
+              ? l10n.sessionRosterStatusWorking
+              : l10n.sessionRosterProjectAttention,
+          markKey: ValueKey(
+            'project-${working ? 'working' : 'attention'}-${group.key}',
+          ),
+          child: StrokeIcon(StrokeGlyph.folder, color: tokens.textPrimary),
+        ),
+        const SizedBox(width: 10),
         Expanded(
           child: MarqueeText(
             group.label,
@@ -1575,33 +1655,6 @@ class _ProjectHeaderState extends State<_ProjectHeader> {
             ),
           ),
         ),
-        // Open, the rows below say which session it is.
-        if (widget.collapsed && widget.signals.working) ...[
-          const SizedBox(width: 8),
-          SessionStatusMark(
-            SessionStatus.working,
-            key: ValueKey('project-working-${group.key}'),
-          ),
-        ],
-        if (widget.signals.needsInput) ...[
-          const SizedBox(width: 8),
-          StatusMark(
-            key: ValueKey('project-attention-${group.key}'),
-            shape: StatusMarkShape.question,
-            color: tokens.statusNeedsInput,
-            label: l10n.sessionRosterProjectAttention,
-          ),
-        ] else if (widget.signals.ready) ...[
-          const SizedBox(width: 8),
-          Tooltip(
-            message: l10n.sessionRosterProjectAttention,
-            child: StatusDot(
-              key: ValueKey('project-attention-${group.key}'),
-              color: tokens.statusError,
-              size: 6,
-            ),
-          ),
-        ],
         if (showNew) ...[
           const SizedBox(width: 4),
           SizedBox.square(
@@ -1828,8 +1881,24 @@ class _SessionRow extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      SessionHarnessLogo(tool: session.tool, tooltip: false),
-                      const SizedBox(width: 8),
+                      // The display status: a parent whose own turn has ended
+                      // still reads Working while a subagent under it works.
+                      // Display only; Session Detail keeps the canonical
+                      // status.
+                      SessionHarnessLogo(
+                        tool: session.tool,
+                        size: 16,
+                        tooltip: false,
+                        status: liveStatus
+                            ? row.effectiveStatus
+                            : SessionStatus.idle,
+                        ready: liveStatus && readyToReview,
+                        readyKey: ValueKey(
+                          'session-ready-'
+                          '${sessionCompositeRosterKey(session)}',
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Tooltip(
                           // Hover still reveals the full title. A touch hold
@@ -1863,23 +1932,6 @@ class _SessionRow extends StatelessWidget {
                         ),
                       ),
                       if (childCount > 0) _childDisclosure(context),
-                      if (liveStatus && readyToReview) ...[
-                        const SizedBox(width: 4),
-                        Tooltip(
-                          message: l10n.sessionRosterReadyToReview,
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: StatusDot(
-                              key: ValueKey(
-                                'session-ready-'
-                                '${sessionCompositeRosterKey(session)}',
-                              ),
-                              color: tokens.statusError,
-                              size: 6,
-                            ),
-                          ),
-                        ),
-                      ],
                       if (!liveStatus)
                         Text(
                           l10n.sessionRosterCachedRowLabel,
@@ -1887,18 +1939,6 @@ class _SessionRow extends StatelessWidget {
                             color: tokens.textTertiary,
                           ),
                         ),
-                      // The display status: a parent whose own turn has ended
-                      // still reads Working while a subagent under it works.
-                      // Display only; Session Detail keeps the canonical
-                      // status.
-                      if (liveStatus &&
-                          row.effectiveStatus != SessionStatus.idle) ...[
-                        const SizedBox(width: 4),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: SessionStatusMark(row.effectiveStatus),
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -1928,13 +1968,14 @@ class _SessionRow extends StatelessWidget {
         )
         .length;
     final ready = descendants.where(readyKeys.contains).length;
-    final childColor = !liveStatus
-        ? tokens.textTertiary
-        : waiting > 0
-        ? tokens.statusNeedsInput
-        : ready > 0
-        ? tokens.statusError
-        : tokens.textTertiary;
+    final marks = StateMarkColors.of(context);
+    final childColor =
+        switch (liveStatus) {
+          true when waiting > 0 => marks.needsInput.resolve(context),
+          true when ready > 0 => marks.ready.resolve(context),
+          _ => null,
+        } ??
+        tokens.textTertiary;
     final disclosureLabel = row.childrenRevealed
         ? l10n.sessionRosterHideChildren(childCount)
         : l10n.sessionRosterShowChildren(childCount);
@@ -2067,15 +2108,47 @@ String rosterWindowLabel(
   _ => l10n.sessionRosterActivityAny,
 };
 
+/// How a roster names the time filter in force.
+String rosterTimeLabel(BuildContext context, SessionRosterFilters filters) {
+  final l10n = AppLocalizations.of(context);
+  final span = filters.span;
+  if (span == null || span.isOpen) {
+    return rosterWindowLabel(
+      l10n,
+      rosterQueryWindow(filters.activity, filters.customDays),
+    );
+  }
+  return switch ((span.kind, span.from, span.to)) {
+    (RosterSpanKind.lastHour, _, _) => l10n.sessionRosterLastHour,
+    (RosterSpanKind.yesterday, _, _) => l10n.sessionRosterYesterday,
+    (_, final from?, final to?) =>
+      '${rosterDayLabel(context, from)} – ${rosterDayLabel(context, to)}',
+    (_, final from?, _) => l10n.sessionRosterFromDate(
+      rosterDayLabel(context, from),
+    ),
+    (_, _, final to?) => l10n.sessionRosterUntilDate(
+      rosterDayLabel(context, to),
+    ),
+    _ => l10n.sessionRosterActivityAny,
+  };
+}
+
+/// A day, with its year only when that is not this one.
+String rosterDayLabel(BuildContext context, DateTime day) {
+  final locale = Localizations.localeOf(context).toLanguageTag();
+  return (day.year == DateTime.now().year
+          ? DateFormat.MMMd(locale)
+          : DateFormat.yMMMd(locale))
+      .format(day);
+}
+
 /// The broker query and saved preference behind an activity choice.
 SessionRosterQueryWindow rosterQueryWindow(
   SessionActivityWindow window,
   int customDays,
 ) => switch (window) {
   SessionActivityWindow.custom => SessionRosterQueryWindow.custom(customDays),
-  SessionActivityWindow.any ||
-  SessionActivityWindow.older7Days ||
-  SessionActivityWindow.older30Days => SessionRosterQueryWindow.any,
+  SessionActivityWindow.any => SessionRosterQueryWindow.any,
   SessionActivityWindow.today => SessionRosterQueryWindow.today,
   SessionActivityWindow.last7Days => SessionRosterQueryWindow.last7Days,
   SessionActivityWindow.last30Days => SessionRosterQueryWindow.last30Days,

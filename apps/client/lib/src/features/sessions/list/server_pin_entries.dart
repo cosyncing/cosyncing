@@ -10,10 +10,7 @@ Iterable<Widget> serverPinEntries(
   required Widget Function(SessionRosterRow, String) sessionRow,
 }) sync* {
   final l = AppLocalizations.of(context);
-  yield const _RosterSectionLabel(
-    pinned: true,
-    activity: SessionActivityWindow.any,
-  );
+  yield const _RosterSectionLabel(pinned: true);
   for (final entry in projection.pinned.entries) {
     final group = entry.value;
     final pin = entry.key;
