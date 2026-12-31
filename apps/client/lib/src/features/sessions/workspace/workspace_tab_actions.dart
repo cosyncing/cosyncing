@@ -63,15 +63,22 @@ Future<void> closeWorkspaceTabSelection(
     return;
   }
   if (open == null) return;
+  // Overview beside a session has no tab to close.
+  if (sessionKeys == null &&
+      open.split != null &&
+      ref.read(workspaceOverviewVisibleProvider)) {
+    return;
+  }
+  final region = sessionTabsRegion(second: open.split?.inSecond ?? false);
   final selection =
-      sessionKeys ?? ref.read(workspaceTabSelectionProvider('sessions')).keys;
+      sessionKeys ?? ref.read(workspaceTabSelectionProvider(region)).keys;
   final keys = selection.intersection(
     open.refs.map((entry) => entry.key).toSet(),
   );
   final closing = keys.isEmpty && sessionKeys == null
       ? {if (open.activeKey != null) open.activeKey!}
       : keys;
-  ref.read(workspaceTabSelectionProvider('sessions').notifier).reset();
+  ref.read(workspaceTabSelectionProvider(region).notifier).reset();
   final controller = ref.read(openSessionsControllerProvider.notifier);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final l10n = AppLocalizations.of(context);

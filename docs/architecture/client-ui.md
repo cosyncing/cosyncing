@@ -118,7 +118,7 @@ the sidebar's plane; the open tab stands out from it. Compact session tabs retai
 40 dp touch targets. Two or more take at most 42% of the width each, so a long title
 leaves room for the next tab. Both strips scroll sideways with a mouse wheel. A mouse drags a tab
 at once. A finger lifts it after 0.3 seconds, and moving it then changes the order;
-0.9 seconds without moving open Rename for a session. The right
+0.9 seconds without moving open the menu of a session's tab. The right
 panel’s **Close all** applies to the current session’s files, artifacts,
 Files, Status and Changes tabs. A single **Undo** restores the tabs, their order,
 pins and reader modes.
@@ -294,6 +294,20 @@ sliver. The sidebar starts open on first use and restores the saved choice.
 Its header row is as tall as the session strip beside it, so the two read as
 one plane. The chat, a file and every other page lie on it as sheets
 (`WorkspaceSheet`). The server this client shows and Settings share the footer row.
+
+The sessions stand in one place or in two (`OpenSessionsSplit`, `_SessionPlaces`).
+Each place has its own tabs and shows a session or the overview; a session is a tab
+of one place only. `splitWayFor` decides how two stand: side by side from 800
+logical pixels, or in a wide or low window from 648, else one above the other. Each
+gets at least 320 by 280. Where that does not fit, the place used last is shown, and a button
+shows the other. An open keyboard takes room but never turns the two around. The
+place used last takes keystrokes, shortcuts, Back and sessions from the list;
+`activeKey` is its session. Both sessions count as visible, so notifications,
+completed answers, attaching and saving treat them alike. All pages stay in one
+`RetainedSessionPages` over both places, which keeps drafts, scroll position and
+connection when a session moves. Files open over the chat of their session while
+two are shown. A place whose last tab closes leaves its room to the other. The
+split is kept per server in the settings table, beside the open tabs.
 
 A collapsed desktop sidebar keeps a narrow icon rail with Notifications and
 Settings. The overview remains reachable from the session strip. Closing the

@@ -3,16 +3,19 @@ import 'dart:async';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/app/shortcuts/app_shortcuts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
+import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_page.dart';
 import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/new_session_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/list/open_sessions_split.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_tab_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_list_state.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_rename_region.dart';
 import 'package:cosyncing_client/src/features/sessions/list/sessions_empty_state.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_surface.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
@@ -27,10 +30,14 @@ import 'package:cosyncing_client/src/features/sessions/workspace/workspace_overv
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_pane_key.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_prefs_store.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_sheet.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/workspace_split_layout.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_split_sash.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_actions.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/workspace_tab_selection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+part 'session_places.dart';
 
 /// Builds the detail pane for the active [SessionRef].
 typedef SessionDetailPaneBuilder =
@@ -214,33 +221,28 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
   /// Past the end is a no-op, matching Chrome: the ordinal names a position
   /// that may simply not be there.
   void _activateOrdinal(OpenSessionsState open, int index) {
-    if (index < 0 || index >= open.refs.length) return;
-    ref
-        .read(openSessionsControllerProvider.notifier)
-        .activate(open.refs[index].key);
+    final tabs = open.inUse;
+    if (index < 0 || index >= tabs.length) return;
+    ref.read(openSessionsControllerProvider.notifier).activate(tabs[index].key);
   }
 
   /// Activates the LAST open session — Chrome's rule for `9`.
   void _activateLastSession(OpenSessionsState open) {
-    if (open.refs.isEmpty) return;
-    ref
-        .read(openSessionsControllerProvider.notifier)
-        .activate(open.refs.last.key);
+    final tabs = open.inUse;
+    if (tabs.isEmpty) return;
+    ref.read(openSessionsControllerProvider.notifier).activate(tabs.last.key);
   }
 
   /// Moves [delta] tabs along the strip, wrapping at both ends.
   void _cycleSession(OpenSessionsState open, int delta) {
-    if (open.refs.length < 2) return;
-    final current = open.refs.indexWhere(
-      (entry) => entry.key == open.activeKey,
-    );
+    final tabs = open.inUse;
+    if (tabs.length < 2) return;
+    final current = tabs.indexWhere((entry) => entry.key == open.activeKey);
     final from = current < 0 ? 0 : current;
     // Dart's `%` is non-negative for a positive divisor, so this wraps both
     // ways without a sign fix.
-    final next = (from + delta) % open.refs.length;
-    ref
-        .read(openSessionsControllerProvider.notifier)
-        .activate(open.refs[next].key);
+    final next = (from + delta) % tabs.length;
+    ref.read(openSessionsControllerProvider.notifier).activate(tabs[next].key);
   }
 
   /// The opened-sessions chords.
@@ -293,6 +295,9 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
         : openAsync.valueOrNull ?? const OpenSessionsState();
     final overviewVisible = ref.watch(workspaceOverviewVisibleProvider);
     final active = overviewVisible ? null : open.active;
+    // The session the place not in use shows, or null for Overview there.
+    final otherKey = open.split?.other;
+    final other = open.refs.where((ref) => ref.key == otherKey).firstOrNull;
     final buildDetail = widget.detailBuilder ?? _defaultDetail;
     return PopScope<Object?>(
       canPop: active == null,
@@ -312,6 +317,7 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
             listState: listState,
             open: open,
             active: active,
+            other: other,
             activeSource: activeSource,
             buildDetail: buildDetail,
             hasActiveBrokerClient: hasActiveBrokerClient,
@@ -322,16 +328,18 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
     );
   }
 
-  /// The main pane, and the second pane: one session's open files, with
-  /// their own strip.
+  /// The sessions in one or two places, and beside a single place one
+  /// session's open files, with their own strip.
   ///
   /// The strip is in the pane, never in the top scroller — that one stays
-  /// sessions-only, so the two kinds can never be confused there.
+  /// sessions-only, so the two kinds can never be confused there. Beside
+  /// another session there is no room for it: files open over their chat.
   Widget _buildSplit({
     required AppTokens tokens,
     required SessionListState listState,
     required OpenSessionsState open,
     required SessionRef? active,
+    required SessionRef? other,
     required RosterSource? activeSource,
     required SessionDetailPaneBuilder buildDetail,
     required bool hasActiveBrokerClient,
@@ -395,8 +403,19 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
           available,
           drawerLayout: drawerLayout,
         );
+        final view = View.of(context);
+        final room = splitWayFor(
+          constraints.biggest,
+          keyboard: view.viewInsets.bottom / view.devicePixelRatio,
+        );
+        ref.read(workspaceSplitRoomProvider).way =
+            room ?? WorkspaceSplitWay.below;
+        final two = open.split != null && room != null;
         final showFilePane =
-            sideAvailable && activeSession != null && hasReachableFilePane;
+            sideAvailable &&
+            !two &&
+            activeSession != null &&
+            hasReachableFilePane;
         if (activeSession != null) {
           final pane = fileState.activeFor(activeSession);
           ref
@@ -421,7 +440,7 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
                 );
         }
         return SidePaneScope(
-          available: sideAvailable,
+          available: sideAvailable && !two,
           expand: _expandFilePane,
           child: Material(
             color: tokens.sidebar,
@@ -431,71 +450,30 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
                   Expanded(
                     child: WorkspaceFocusablePane(
                       paneKey: sessionPaneKey,
-                      child: Column(
-                        children: [
-                          OpenSessionsTabStrip(
-                            refs: open.refs,
-                            activeKey: active?.key,
-                            onOverview: _showOverview,
-                            unreadCompletionKeys: ref.watch(
-                              workspaceUnreadCompletionKeysProvider,
-                            ),
-                            onCloseAll: () => unawaited(_closeAllTabs()),
-                            onOpenRoster: drawerLayout
-                                ? frame?.openDrawer
-                                : null,
-                            showLiveStatus:
-                                listState.cachedRoster == null &&
-                                listState.status != SessionListStatus.error &&
-                                listState.status != SessionListStatus.loading,
-                            onReorder: (oldIndex, newIndex) => ref
-                                .read(openSessionsControllerProvider.notifier)
-                                .reorder(oldIndex, newIndex),
-                            onSelect: (key) => ref
-                                .read(openSessionsControllerProvider.notifier)
-                                .activate(key),
-                            onClose: (key) => unawaited(
-                              ref
-                                  .read(openSessionsControllerProvider.notifier)
-                                  .close(key),
-                            ),
-                            promptTargetKey: promptTargetKey,
-                          ),
-                          Expanded(
-                            child: WorkspaceSheet(
-                              leading: true,
-                              trailing: drawerLayout,
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  RetainedSessionPages(
-                                    source: activeSource,
-                                    open: open,
-                                    visibleKeys: active == null
-                                        ? const {}
-                                        : {active.key},
-                                    builder: buildDetail,
-                                  ),
-                                  if (active == null)
-                                    hasActiveBrokerClient ||
-                                            ref
-                                                    .watch(savedServersProvider)
-                                                    .length >
-                                                1
-                                        ? WorkspaceOverview(
-                                            onOpen: _openSession,
-                                          )
-                                        : const SessionsEmptyState(
-                                            hasActiveBrokerClient: false,
-                                            creationAvailability:
-                                                SessionCreationAvailability
-                                                    .checking,
-                                          ),
-                                ],
+                      child: _SessionPlaces(
+                        open: open,
+                        active: active,
+                        other: other,
+                        source: activeSource,
+                        room: room,
+                        drawerLayout: drawerLayout,
+                        onOpenRoster: drawerLayout ? frame?.openDrawer : null,
+                        showLiveStatus:
+                            listState.cachedRoster == null &&
+                            listState.status != SessionListStatus.error &&
+                            listState.status != SessionListStatus.loading,
+                        promptTargetKey: promptTargetKey,
+                        onCloseAll: _closeTabs,
+                        overview:
+                            hasActiveBrokerClient ||
+                                ref.watch(savedServersProvider).length > 1
+                            ? WorkspaceOverview(onOpen: _openSession)
+                            : const SessionsEmptyState(
+                                hasActiveBrokerClient: false,
+                                creationAvailability:
+                                    SessionCreationAvailability.checking,
                               ),
-                            ),
-                          ),
-                        ],
+                        buildDetail: buildDetail,
                       ),
                     ),
                   ),
@@ -535,18 +513,15 @@ class _SessionsWorkspaceState extends ConsumerState<SessionsWorkspace> {
     );
   }
 
-  void _showOverview() {
-    ref.read(openSessionsControllerProvider.notifier).showOverview();
-  }
-
   void _openSession(SessionRef session) {
     ref.read(openSessionsControllerProvider.notifier).open(session);
   }
 
-  Future<void> _closeAllTabs() async {
+  /// Closes [tabs], all those of one place, with one Undo.
+  Future<void> _closeTabs(List<SessionRef> tabs) async {
     final closed = await ref
         .read(openSessionsControllerProvider.notifier)
-        .closeAll();
+        .closeSelected(tabs.map((tab) => tab.key));
     if (!mounted || closed == null) return;
     final l10n = AppLocalizations.of(context);
     ScaffoldMessenger.of(context)

@@ -193,7 +193,11 @@ class _SessionTopStrip extends StatelessWidget {
           tooltip: tooltip,
           onPressed: onPressed,
           style: _stripIconButtonStyle(context),
-          icon: StrokeIcon(glyph, color: tokens.textSecondary),
+          icon: StrokeIcon(
+            glyph,
+            size: MediaQuery.textScalerOf(context).scale(18),
+            color: tokens.textSecondary,
+          ),
         );
         return ConstrainedBox(
           key: const Key('session-detail-top-strip'),

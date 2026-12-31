@@ -152,6 +152,7 @@ class SessionListPane extends ConsumerStatefulWidget {
     required this.sessions,
     required this.activeKey,
     required this.onOpen,
+    this.rowMenu,
     this.status = SessionListStatus.loaded,
     this.rosterComplete = true,
     this.visibilityPreferences,
@@ -217,6 +218,9 @@ class SessionListPane extends ConsumerStatefulWidget {
 
   /// Opens one session row.
   final ValueChanged<SessionInfo> onOpen;
+
+  /// More entries for a session's menu.
+  final List<SessionMenuEntry> Function(SessionInfo)? rowMenu;
 
   /// Where the saved project and child-subtree choices live. An owner whose
   /// pane is rebuilt while the workspace lives on — the phone drawer — passes
@@ -694,6 +698,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
               sessionRosterKey(group.rows[index].session) == widget.activeKey,
           parent: projection.parentFor(group.rows[index].session),
           onTap: () => widget.onOpen(group.rows[index].session),
+          menu: widget.rowMenu,
           onToggleChildren: _toggleChildren,
           relativeTimeFor: _relativeTimeFor,
           shortTimeFor: _shortTimeFor,
@@ -1831,6 +1836,7 @@ class _SessionRow extends StatelessWidget {
     required this.relativeTimeFor,
     required this.shortTimeFor,
     required this.leftSwipeHides,
+    this.menu,
     super.key,
   });
 
@@ -1843,6 +1849,7 @@ class _SessionRow extends StatelessWidget {
   final bool selected;
   final SessionInfo? parent;
   final VoidCallback onTap;
+  final List<SessionMenuEntry> Function(SessionInfo)? menu;
   final void Function(SessionInfo parent, {required bool revealed})
   onToggleChildren;
   final String Function(int epochMs) relativeTimeFor;
@@ -1894,6 +1901,7 @@ class _SessionRow extends StatelessWidget {
         sessionId: session.id,
         title: session.title,
         session: session,
+        entries: menu == null ? null : () => menu!(session),
         child: RosterSwipe(
           leftToo: leftSwipeHides,
           icon: sessionVisibilityIcon(hidden: hidden),

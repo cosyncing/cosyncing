@@ -183,10 +183,12 @@ final class BrokerProfileLocalDataPurge {
       return scope != null &&
           RosterSource.storageKeyBelongsToProfile(scope, profileId);
     }
-    if (key.startsWith(openSessionsActiveHintSettingKeyPrefix)) {
-      final scope = _decodeHex(
-        key.substring(openSessionsActiveHintSettingKeyPrefix.length),
-      );
+    for (final prefix in const [
+      openSessionsActiveHintSettingKeyPrefix,
+      openSessionsSplitSettingKeyPrefix,
+    ]) {
+      if (!key.startsWith(prefix)) continue;
+      final scope = _decodeHex(key.substring(prefix.length));
       return scope != null &&
           RosterSource.storageKeyBelongsToProfile(scope, profileId);
     }

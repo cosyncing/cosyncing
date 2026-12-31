@@ -352,6 +352,10 @@ void main() {
           }
           await tester.pumpAndSettle();
           expect(find.byKey(const Key('workspace-overview')), findsOneWidget);
+          if (width <= 900) {
+            await tester.tap(find.byKey(const Key('workspace-tabs-menu')));
+            await tester.pumpAndSettle();
+          }
           await tester.tap(find.byKey(const Key('workspace-close-all-tabs')));
           await tester.pumpAndSettle();
           expect(

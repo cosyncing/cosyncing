@@ -369,6 +369,12 @@ class _WorkspaceFrameState extends ConsumerState<WorkspaceFrame>
     _goSessions();
   }
 
+  void _openBeside(SessionRef session) {
+    _closeDrawer();
+    ref.read(openSessionsControllerProvider.notifier).openBeside(session);
+    _goSessions();
+  }
+
   void _go(String route) {
     _closeDrawer();
     GoRouter.maybeOf(context)?.go(route);
@@ -545,6 +551,7 @@ class _WorkspaceFrameState extends ConsumerState<WorkspaceFrame>
           onAddServer: _addServer,
           onManageServers: () => _go(brokerDevicesSettingsRoute),
           onOpenSession: _openSession,
+          onOpenBeside: _openBeside,
           onRefresh: _refreshRequested,
         );
         return WorkspaceFrameScope(

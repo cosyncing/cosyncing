@@ -668,6 +668,9 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 1.3;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await _pumpFrames(tester);
+      // The header above the list grows with its text.
+      final lower = tester.getRect(_transcript).top - rect.top;
+      before = (index: 1931, top: before.top + lower);
       _expectHeld(tester, before, when: 'as the text grew');
 
       // Inside a row taller than the viewport, the reader keeps their line.
@@ -717,8 +720,13 @@ void main() {
       await _open(tester);
       await _askForEarlier(tester, fraction: 0.9);
       await _pumpFrames(tester);
-      // The page landed above the center, and the reader is below the center
-      // line, so every row above the center is laid out off screen.
+      // A new width centers the list on the reader's row. Once they go on from
+      // there, every row above the center is laid out off screen.
+      tester.view.physicalSize = const Size(900, 800);
+      await _pumpFrames(tester);
+      final position = _position(tester);
+      position.jumpTo(position.pixels + 200);
+      await _pumpFrames(tester);
       final above = tester.allRenderObjects
           .whereType<RenderSliverList>()
           .where(
@@ -992,8 +1000,12 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       addTearDown(gesture.removePointer);
-      await gesture.moveBy(const Offset(0, -40));
-      await tester.pump();
+      // In steps, as a mouse moves. Flutter leaves the start row out when the
+      // first of them already lands in another row.
+      for (var step = 0; step < 4; step++) {
+        await gesture.moveBy(const Offset(0, -10));
+        await tester.pump();
+      }
       await gesture.moveTo(Offset(rect.center.dx, rect.top - 60));
       await _pumpFrames(tester, 10);
       final position = _position(tester);

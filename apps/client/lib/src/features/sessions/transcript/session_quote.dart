@@ -219,6 +219,20 @@ class LaidOutSelectionDelegate extends StaticSelectionContainerDelegate {
   List<Selectable> get pieces => selectables;
 
   @override
+  SelectionResult handleSelectionEdgeUpdate(SelectionEdgeUpdateEvent event) {
+    final result = super.handleSelectionEdgeUpdate(event);
+    final (start, end) = (currentSelectionStartIndex, currentSelectionEndIndex);
+    if (start != -1 && end != -1) {
+      // Flutter tells the pieces that it searches for the edge. A fast drag
+      // that comes in from below leaves out those it has jumped over.
+      for (var i = math.min(start, end); i <= math.max(start, end); i++) {
+        ensureChildUpdated(selectables[i]);
+      }
+    }
+    return result;
+  }
+
+  @override
   SelectedContent? getSelectedContent() => joinSelected();
 
   /// The selected pieces as one text, or null when nothing is selected.

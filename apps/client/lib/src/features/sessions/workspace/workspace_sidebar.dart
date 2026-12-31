@@ -28,6 +28,7 @@ import 'package:cosyncing_client/src/features/sessions/workspace/all_server_rost
 import 'package:cosyncing_client/src/features/sessions/workspace/server_scope_selector.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_overview.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_server_switcher.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/workspace_split_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -70,6 +71,7 @@ class WorkspaceSidebar extends ConsumerStatefulWidget {
     required this.onAddServer,
     required this.onManageServers,
     required this.onOpenSession,
+    required this.onOpenBeside,
     required this.onRefresh,
     super.key,
   });
@@ -122,6 +124,9 @@ class WorkspaceSidebar extends ConsumerStatefulWidget {
   /// Opens a roster session.
   final ValueChanged<SessionRef> onOpenSession;
 
+  /// Opens a roster session beside the one on screen.
+  final ValueChanged<SessionRef> onOpenBeside;
+
   /// The freshness slot's explicit refresh.
   final Future<void> Function() onRefresh;
 
@@ -142,6 +147,8 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
 
   void _openSession(SessionRef session) => widget.onOpenSession(session);
 
+  void _openBeside(SessionRef session) => widget.onOpenBeside(session);
+
   Future<void> _refresh() => widget.onRefresh();
 
   _SidebarRoster _rosterFor(SessionListState listState) {
@@ -159,6 +166,7 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
         drawer: widget.drawer,
         onNewSession: _newSession,
         onOpenSession: _openSession,
+        onOpenBeside: _openBeside,
         onRefresh: _refresh,
       );
       _rosterInputs = inputs;
@@ -335,6 +343,7 @@ class _SidebarRoster extends ConsumerWidget {
     required this.drawer,
     required this.onNewSession,
     required this.onOpenSession,
+    required this.onOpenBeside,
     required this.onRefresh,
   });
 
@@ -346,6 +355,7 @@ class _SidebarRoster extends ConsumerWidget {
   final bool drawer;
   final void Function({SessionProjectGroup? project}) onNewSession;
   final ValueChanged<SessionRef> onOpenSession;
+  final ValueChanged<SessionRef> onOpenBeside;
   final Future<void> Function() onRefresh;
 
   @override
@@ -418,6 +428,16 @@ class _SidebarRoster extends ConsumerWidget {
           ? revealRequest
           : null,
       onOpen: (session) => onOpenSession(SessionRef.fromSession(session)),
+      rowMenu: (session) => [
+        (
+          key: const Key('session-menu-beside'),
+          label: openBesideLabel(
+            l10n,
+            ref.read(workspaceSplitRoomProvider).way,
+          ),
+          act: () => onOpenBeside(SessionRef.fromSession(session)),
+        ),
+      ],
       onOpenSaved: (found, messageKey) =>
           openSavedMatch(ref, found, messageKey, onOpenSession),
       // A cached row opens on its exact identity, with the tab's status left
