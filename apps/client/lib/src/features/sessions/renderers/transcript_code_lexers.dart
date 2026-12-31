@@ -43,6 +43,41 @@ _Lexer? _lexerFor(String language) => switch (language.trim().toLowerCase()) {
   'proto' || 'protobuf' => _proto,
   'graphql' || 'gql' => _graphql,
   'hcl' || 'tf' || 'terraform' => _hcl,
+  'astro' || 'ejs' || 'hbs' || 'handlebars' => const _MarkupLexer(),
+  'jinja' || 'jinja2' || 'twig' => const _MarkupLexer(),
+  'pcss' || 'postcss' => const _CssLexer(lineComments: true),
+  'asm' || 'assembly' || 'nasm' => _asm,
+  'awk' => _awk,
+  'bat' || 'batch' || 'cmd' => _batch,
+  'bib' || 'bibtex' || 'latex' || 'tex' => const _LatexLexer(),
+  'bzl' || 'bazel' || 'starlark' => _python,
+  'clj' || 'clojure' || 'elisp' || 'lisp' || 'scheme' => _lisp,
+  'cmake' => _cmake,
+  'cuda' || 'glsl' || 'hlsl' || 'metal' => _shader,
+  'elixir' || 'ex' || 'exs' => _elixir,
+  'erl' || 'erlang' => _erlang,
+  'f90' || 'fortran' => _fortran,
+  'fs' || 'fsharp' || 'f#' => _fsharp,
+  'gd' || 'gdscript' => _gdscript,
+  'gomod' || 'go.mod' => _goModule,
+  'haskell' || 'hs' => _haskell,
+  'jl' || 'julia' => _julia,
+  'jsonnet' => _jsonnet,
+  'just' || 'justfile' => _makefile,
+  'matlab' || 'octave' => _matlab,
+  'nim' => _nim,
+  'nix' => _nix,
+  'perl' || 'pl' || 'pm' => _perl,
+  'prisma' => _prisma,
+  'pyx' || 'cython' => _python,
+  'sol' || 'solidity' => _solidity,
+  'systemverilog' || 'sv' || 'verilog' => _verilog,
+  'tcl' => _tcl,
+  'vb' || 'vbnet' => _visualBasic,
+  'vhd' || 'vhdl' => _vhdl,
+  'vim' || 'vimscript' => _vim,
+  'wgsl' => _wgsl,
+  'zig' => _zig,
   _ => null,
 };
 
@@ -84,6 +119,7 @@ final class _CodeLexer extends _Lexer {
     String soft = '',
     String types = '',
     this.lineComments = const ['//'],
+    this.commentLine,
     this.blockComments = const {'/*': _cComment},
     this.longStrings = const {},
     this.quotes = '"\'',
@@ -99,6 +135,7 @@ final class _CodeLexer extends _Lexer {
     this.lifetimes = false,
     this.regexes = false,
     this.tags = false,
+    this.primes = false,
   }) : _keywords = _words(keywords),
        _soft = _words(soft),
        _types = _words(types);
@@ -113,6 +150,10 @@ final class _CodeLexer extends _Lexer {
   final bool softLeads;
   final Set<String> _types;
   final List<String> lineComments;
+
+  /// A comment that has to start its line, where the same mark means something
+  /// else further on.
+  final RegExp? commentLine;
 
   /// Constructs that cross lines, by what opens them.
   final Map<String, _Open> blockComments;
@@ -150,9 +191,17 @@ final class _CodeLexer extends _Lexer {
   /// Whether `<word` opens an element.
   final bool tags;
 
+  /// Whether `'` right after a name, number or bracket is not a quote: a
+  /// transposed matrix, a primed name, `8'hFF` or `clk'event`.
+  final bool primes;
+
   @override
   Object? line(_Cursor c, Object? state) {
     if (state is _Open && !state.take(c, c.index)) return state;
+    if (state == null && commentLine?.matchAsPrefix(c.text) != null) {
+      c.rest(TranscriptCodeTokenKind.comment);
+      return null;
+    }
     while (!c.done) {
       final unit = c.unit;
       if (_isSpace(unit)) {
@@ -170,7 +219,8 @@ final class _CodeLexer extends _Lexer {
         c.rest(TranscriptCodeTokenKind.comment);
         break;
       }
-      if (quotes.codeUnits.contains(unit)) {
+      if (quotes.codeUnits.contains(unit) &&
+          !(primes && unit == 0x27 && _afterValue(c))) {
         _quote(unit).take(c, c.index + 1);
       } else if (_isDigit(unit)) {
         c.take(c.match(_number)!, TranscriptCodeTokenKind.number);
@@ -182,6 +232,12 @@ final class _CodeLexer extends _Lexer {
       }
     }
     return null;
+  }
+
+  static bool _afterValue(_Cursor c) {
+    final before = c.unitAt(c.index - 1);
+    return _isWordPart(before) ||
+        const {0x27, 0x29, 0x2e, 0x5d, 0x7d}.contains(before);
   }
 
   static MapEntry<String, _Open>? _opened(_Cursor c, Map<String, _Open> all) {
@@ -645,6 +701,426 @@ final _hcl = _CodeLexer(
   lineComments: const ['#', '//'],
   assigned: true,
 );
+
+final _haskell = _CodeLexer(
+  keywords:
+      'as case class data default deriving do else family forall foreign if '
+      'import in infix infixl infixr instance let module newtype of qualified '
+      'then type where',
+  lineComments: const ['--'],
+  blockComments: const {'{-': _Open('-}', TranscriptCodeTokenKind.comment)},
+  primes: true,
+);
+
+final _fsharp = _CodeLexer(
+  keywords:
+      'abstract and as assert async base begin class default do done downcast '
+      'elif else end exception extern finally for fun function if in inherit '
+      'inline interface internal lazy let match member module mutable '
+      'namespace new not of open or override private public rec return static '
+      'struct task then to try type upcast use val when while with yield',
+  types: 'bool byte char decimal float int int64 list obj option seq string',
+  blockComments: const {'(*': _Open('*)', TranscriptCodeTokenKind.comment)},
+  longStrings: const {'"""': _Open('"""', TranscriptCodeTokenKind.string)},
+  primes: true,
+);
+
+final _elixir = _CodeLexer(
+  keywords:
+      'after alias and case catch cond def defdelegate defexception defguard '
+      'defimpl defmacro defmacrop defmodule defp defprotocol defstruct do '
+      'else end fn for if import in not or quote raise receive require rescue '
+      'reraise throw try unless unquote use when with',
+  lineComments: const ['#'],
+  blockComments: const {},
+  longStrings: _tripleQuotes,
+  labels: true,
+);
+
+final _erlang = _CodeLexer(
+  keywords:
+      'after and andalso begin bnot bor bsl bsr bxor case catch cond div else '
+      'end fun if let maybe not of or orelse receive rem try when xor module '
+      'export import record define include include_lib behaviour spec type',
+  lineComments: const ['%'],
+  blockComments: const {},
+);
+
+final _lisp = _CodeLexer(
+  keywords:
+      'and begin case cond declare def defclass defcustom defgeneric define '
+      'defmacro defmethod defn defonce defpackage defparameter defprotocol '
+      'defrecord defstruct defsubst defun defvar do doseq dotimes fn for if '
+      'lambda let letrec loop not ns or progn provide quote recur require '
+      'setf setq t unless when while',
+  lineComments: const [';'],
+  blockComments: const {'#|': _Open('|#', TranscriptCodeTokenKind.comment)},
+  longStrings: const {'"': _double},
+  quotes: '',
+  typeNames: false,
+);
+
+final _julia = _CodeLexer(
+  keywords:
+      'abstract baremodule begin break catch const continue do else elseif '
+      'end export finally for function global if import in isa let local '
+      'macro module mutable primitive quote return struct try type using '
+      'where while',
+  lineComments: const ['#'],
+  blockComments: const {'#=': _Open('=#', TranscriptCodeTokenKind.comment)},
+  longStrings: const {'"""': _double3},
+  quotes: '"\'`',
+  primes: true,
+);
+
+final _matlab = _CodeLexer(
+  keywords:
+      'break case catch classdef continue else elseif end endfor endfunction '
+      'endif endwhile enumeration events for function global if methods '
+      'otherwise parfor persistent properties return spmd switch try unwind '
+      'while',
+  lineComments: const ['%', '...'],
+  blockComments: const {'%{': _Open('%}', TranscriptCodeTokenKind.comment)},
+  typeNames: false,
+  primes: true,
+);
+
+final _fortran = _CodeLexer(
+  keywords:
+      'abstract allocatable allocate associate block call case class close '
+      'concurrent contains continue cycle deallocate dimension do else elseif '
+      'elsewhere end enddo endfunction endif endmodule endprogram '
+      'endsubroutine exit extends function if implicit import in inout '
+      'intent interface intrinsic module none only open optional out '
+      'parameter pointer print private procedure program public pure read '
+      'recursive result return save select stop subroutine target then type '
+      'use where while write',
+  types: 'character complex double integer logical precision real',
+  lineComments: const ['!'],
+  blockComments: const {},
+  ignoreCase: true,
+  typeNames: false,
+);
+
+final _perl = _CodeLexer(
+  keywords:
+      'and bless chomp defined delete die do each else elsif eval exists for '
+      'foreach goto if join keys last local map my next no not open or our '
+      'package print printf push redo require return say shift sort split sub '
+      'tie undef unless unshift until use values wantarray warn while',
+  lineComments: const ['#'],
+  blockComments: const {},
+  quotes: '"\'`',
+  variables: true,
+);
+
+final _zig = _CodeLexer(
+  keywords:
+      'align allowzero and anyframe anytype asm async await break callconv '
+      'catch comptime const continue defer else enum errdefer error export '
+      'extern fn for if inline linksection noalias noinline nosuspend opaque '
+      'or orelse packed pub resume return struct suspend switch test '
+      'threadlocal try union unreachable usingnamespace var volatile while',
+  types:
+      'anyerror anyopaque bool c_int c_uint comptime_float comptime_int f16 '
+      'f32 f64 i8 i16 i32 i64 i128 isize noreturn type u8 u16 u32 u64 u128 '
+      'usize void',
+);
+
+final _nim = _CodeLexer(
+  keywords:
+      'addr and as asm bind block break case cast concept const continue '
+      'converter defer discard distinct div do elif else end enum except '
+      'export finally for from func if import in include interface is isnot '
+      'iterator let macro method mixin mod not notin object of or out proc '
+      'ptr raise ref return shl shr static template try tuple type using var '
+      'when while xor yield',
+  types: 'bool char cstring float int int64 seq string uint uint8 void',
+  lineComments: const ['#'],
+  blockComments: const {'#[': _Open(']#', TranscriptCodeTokenKind.comment)},
+  longStrings: const {'"""': _Open('"""', TranscriptCodeTokenKind.string)},
+  primes: true,
+);
+
+final _nix = _CodeLexer(
+  keywords: 'assert else if in inherit let or rec then with',
+  lineComments: const ['#'],
+  longStrings: const {
+    "''": _Open("''", TranscriptCodeTokenKind.string),
+    '"': _double,
+  },
+  quotes: '',
+  typeNames: false,
+  assigned: true,
+);
+
+final _solidity = _CodeLexer(
+  keywords:
+      'abstract anonymous as assembly break calldata catch constant '
+      'constructor continue contract delete do else emit enum error event '
+      'external fallback final for function if immutable import indexed '
+      'interface internal is library mapping memory modifier new override '
+      'payable pragma private public pure receive return returns revert '
+      'storage struct throw try type unchecked using view virtual while',
+  types:
+      'address bool byte bytes bytes4 bytes20 bytes32 int int256 string uint '
+      'uint8 uint16 uint32 uint64 uint128 uint160 uint256 var',
+);
+
+final _gdscript = _CodeLexer(
+  keywords:
+      'and as assert await break breakpoint class class_name const continue '
+      'elif else enum export extends for func if in is match not onready or '
+      'pass preload return self setget signal static super tool var while '
+      'yield',
+  types: 'bool float int void',
+  lineComments: const ['#'],
+  blockComments: const {},
+  longStrings: _tripleQuotes,
+);
+
+const _shaderKeywords =
+    'attribute break buffer case const constant continue default device '
+    'discard do else flat for fragment global highp if in inline inout '
+    'invariant kernel layout lowp mediump namespace out precision return '
+    'shared static struct switch template thread threadgroup typedef uniform '
+    'using varying vertex void while';
+
+final _shader = _CodeLexer(
+  keywords:
+      '$_shaderKeywords __constant__ __device__ __global__ __host__ '
+      '__kernel__ __shared__',
+  types:
+      'bool bvec2 bvec3 bvec4 char dim3 double float float2 float2x2 float3 '
+      'float3x3 float4 float4x4 half half2 half3 half4 int int2 int3 int4 '
+      'ivec2 ivec3 ivec4 long mat2 mat3 mat4 sampler sampler2D sampler3D '
+      'samplerCube short size_t uint uint2 uint3 uint4 unsigned uvec2 uvec3 '
+      'uvec4 vec2 vec3 vec4',
+  directives: true,
+);
+
+final _wgsl = _CodeLexer(
+  keywords:
+      'alias break case const const_assert continue continuing default '
+      'diagnostic discard else enable fn for if let loop override requires '
+      'return struct switch var while',
+  types:
+      'array atomic bool f16 f32 i32 mat2x2 mat3x3 mat4x4 ptr sampler '
+      'texture_2d texture_storage_2d u32 vec2 vec2f vec3 vec3f vec4 vec4f',
+);
+
+final _verilog = _CodeLexer(
+  keywords:
+      'always always_comb always_ff always_latch assert assign begin case '
+      'casex casez class default else end endcase endclass endfunction '
+      'endgenerate endinterface endmodule endpackage endtask enum for forever '
+      'function generate genvar if import initial inout input interface '
+      'localparam modport module negedge or output package parameter posedge '
+      'repeat return struct task typedef unique virtual while',
+  types: 'bit byte int integer logic real reg shortint signed time wire',
+  quotes: '"',
+  typeNames: false,
+);
+
+final _vhdl = _CodeLexer(
+  keywords:
+      'after all and architecture array assert attribute begin block body '
+      'buffer case component configuration constant downto else elsif end '
+      'entity exit file for function generate generic if impure in inout is '
+      'library loop map mod nand next nor not null of on open or others out '
+      'package port procedure process pure range record rem report return '
+      'select severity signal sll srl subtype then to type until use variable '
+      'wait when while with xnor xor',
+  types:
+      'bit bit_vector boolean integer natural positive real signed '
+      'std_logic std_logic_vector string time unsigned',
+  lineComments: const ['--'],
+  ignoreCase: true,
+  typeNames: false,
+  primes: true,
+);
+
+final _asm = _CodeLexer(
+  keywords:
+      'adc add and b bl blr bne beq br bx call cbnz cbz cmp dec div extern '
+      'global globl idiv imul inc int ja jb je jg jge jl jle jmp jne jnz jz '
+      'ldp ldr lea leave li loop lw mov movabs movaps movl movq movsx movz '
+      'movzx mul neg nop not or pop push ret retq section sar shl shr stp str '
+      'sub sw syscall test tst xor xorps',
+  // A `#` further on is a constant: `mov x0, #16`.
+  lineComments: const [';', '//'],
+  commentLine: RegExp(r'\s*#'),
+  ignoreCase: true,
+  typeNames: false,
+  labels: true,
+);
+
+final _cmake = _CodeLexer(
+  keywords:
+      'break cmake_minimum_required continue else elseif endforeach '
+      'endfunction endif endmacro endwhile foreach function if include macro '
+      'project return set unset while and or not matches strequal version_less '
+      'version_greater exists defined target in lists',
+  lineComments: const ['#'],
+  blockComments: const {'#[[': _Open(']]', TranscriptCodeTokenKind.comment)},
+  longStrings: const {
+    '[[': _Open(']]', TranscriptCodeTokenKind.string),
+    '"': _double,
+  },
+  quotes: '',
+  ignoreCase: true,
+  typeNames: false,
+);
+
+final _jsonnet = _CodeLexer(
+  keywords:
+      'assert else error for function if import importstr in local self super '
+      'then tailstrict',
+  lineComments: const ['//', '#'],
+  longStrings: const {'|||': _Open('|||', TranscriptCodeTokenKind.string)},
+  typeNames: false,
+  labels: true,
+);
+
+final _prisma = _CodeLexer(
+  keywords: 'datasource enum generator model type view',
+  types: 'BigInt Boolean Bytes DateTime Decimal Float Int Json String',
+  assigned: true,
+);
+
+final _visualBasic = _CodeLexer(
+  keywords:
+      'addhandler addressof and andalso as byref byval call case catch class '
+      'const continue declare delegate dim do each else elseif end enum event '
+      'exit finally for friend function get gosub goto handles if implements '
+      'imports in inherits interface is isnot let loop me mod module '
+      'mustinherit mustoverride mybase namespace new next not of on operator '
+      'option optional or orelse overridable overrides paramarray partial preserve '
+      'private property protected public raiseevent readonly redim return '
+      'select set shadows shared static step stop structure sub then throw to '
+      'try until using wend when while with xor',
+  types:
+      'boolean byte char date decimal double integer long object sbyte short '
+      'single string variant',
+  lineComments: const ["'"],
+  commentLine: RegExp(r'\s*rem\b', caseSensitive: false),
+  blockComments: const {},
+  quotes: '"',
+  ignoreCase: true,
+  typeNames: false,
+);
+
+final _batch = _CodeLexer(
+  keywords:
+      'call cd choice cls copy defined del do echo else enabledelayedexpansion '
+      'endlocal equ errorlevel exist exit for geq goto gtr if in leq lss md '
+      'mkdir move neq not nul pause popd pushd rd ren rmdir set setlocal shift '
+      'start title type xcopy',
+  lineComments: const [],
+  commentLine: RegExp(r'\s*@?(?:rem\b|::)', caseSensitive: false),
+  blockComments: const {},
+  quotes: '"',
+  ignoreCase: true,
+  typeNames: false,
+);
+
+final _vim = _CodeLexer(
+  keywords:
+      'abort au augroup autocmd break call catch command continue echo echom '
+      'echomsg else elseif end endfor endfunction endif endtry endwhile '
+      'execute finally finish for function highlight if in inoremap let map '
+      'nmap nnoremap noremap normal onoremap return runtime set setlocal '
+      'silent source syntax throw tnoremap try unlet vmap vnoremap while xmap',
+  lineComments: const [],
+  commentLine: RegExp(r'\s*"'),
+  blockComments: const {},
+  typeNames: false,
+);
+
+final _tcl = _CodeLexer(
+  keywords:
+      'after append array break catch continue dict else elseif error eval '
+      'exec exit expr for foreach format global if incr info join lappend '
+      'lindex list llength lrange namespace package proc puts regexp regsub '
+      'rename return set source split string switch then trace unset uplevel '
+      'upvar variable while',
+  lineComments: const [],
+  commentLine: RegExp(r'\s*#'),
+  blockComments: const {},
+  longStrings: const {'"': _double},
+  quotes: '',
+  typeNames: false,
+  variables: true,
+);
+
+final _awk = _CodeLexer(
+  keywords:
+      'BEGIN END break continue delete do else exit for function getline gsub '
+      'if in index length match next nextfile print printf return split '
+      'sprintf sub substr system tolower toupper while',
+  lineComments: const ['#'],
+  blockComments: const {},
+  quotes: '"',
+  typeNames: false,
+  variables: true,
+  regexes: true,
+);
+
+final _goModule = _CodeLexer(
+  keywords:
+      'exclude go ignore module replace require retract tool toolchain use',
+  quotes: '"`',
+  typeNames: false,
+);
+
+final _latexCommand = RegExp(r'\\(?:[A-Za-z@]+\*?|.)');
+final _latexEntry = RegExp('@[A-Za-z]+');
+final _latexField = RegExp(r'[A-Za-z][\w-]*(?=\s*=)');
+final _latexEnvironment = RegExp(r'\\(?:begin|end)$');
+final _latexArgument = RegExp(r'\{[^{}\\]*\}');
+
+/// LaTeX and BibTeX: commands, environments, formulas and entries.
+final class _LatexLexer extends _Lexer {
+  const _LatexLexer();
+
+  @override
+  Object? line(_Cursor c, Object? state) {
+    while (!c.done) {
+      final unit = c.unit;
+      if (unit == 0x25) {
+        c.rest(TranscriptCodeTokenKind.comment);
+      } else if (c.match(_latexCommand) case final to?) {
+        final command = c.text.substring(c.index, to);
+        c.take(to, TranscriptCodeTokenKind.keyword);
+        if (_latexEnvironment.hasMatch(command)) {
+          final name = c.done ? null : c.match(_latexArgument);
+          if (name != null) c.take(name, TranscriptCodeTokenKind.type);
+        }
+      } else if (c.match(_latexEntry) case final to? when c.afterSpace) {
+        c.take(to, TranscriptCodeTokenKind.keyword);
+      } else if (c.match(_latexField) case final to? when c.afterSpace) {
+        c.take(to, TranscriptCodeTokenKind.name);
+      } else if (_isDigit(unit)) {
+        c.take(c.match(_number)!, TranscriptCodeTokenKind.number);
+      } else if (_isWordStart(unit) && unit != 0x24) {
+        var to = c.index + 1;
+        while (to < c.end && _isWordPart(c.text.codeUnitAt(to))) {
+          if (c.text.codeUnitAt(to) == 0x24) break;
+          to++;
+        }
+        c.take(to, TranscriptCodeTokenKind.plain);
+      } else {
+        c.take(
+          c.index + 1,
+          _isOperator(unit) || unit == 0x24
+              ? TranscriptCodeTokenKind.operator
+              : TranscriptCodeTokenKind.plain,
+        );
+      }
+    }
+    return null;
+  }
+}
 
 /// A here-document, until the line that is only [word].
 final class _Heredoc {

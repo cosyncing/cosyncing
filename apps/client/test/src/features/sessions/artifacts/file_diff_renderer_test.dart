@@ -139,6 +139,9 @@ void main() {
     testWidgets('the gutter carries both old and new numbers', (tester) async {
       await tester.pumpWidget(_host(_diffPreview()));
       await tester.pump();
+      // Unwrapped, the numbers are a list of their own beside the body.
+      await tester.tap(find.byKey(const Key('file-viewer-wrap')));
+      await tester.pump();
       final gutter = find.byKey(const Key('file-viewer-diff-gutter'));
       expect(gutter, findsOneWidget);
       // A removal has an old number and no new one; an addition the reverse.
@@ -148,15 +151,37 @@ void main() {
       );
     });
 
-    testWidgets('source is one tap away and wrap returns with it', (
-      tester,
-    ) async {
+    testWidgets('long lines continue under their own text, beside one marker '
+        'and one number, until wrap is switched off', (tester) async {
+      final long = 'word ' * 60;
+      await tester.pumpWidget(
+        _host(_diffPreview('$_patch+$long\n+${'x' * 2500}\n+end\n')),
+      );
+      await tester.pump();
+      final line = find.text(long);
+      final marker = find.text('+');
+      final height = tester.getSize(line).height;
+      expect(height, greaterThan(3 * tester.getSize(marker.first).height));
+      // The marker column stays clear, so a continued line cannot be read as
+      // a context line.
+      expect(
+        tester.getTopLeft(line).dx,
+        greaterThan(tester.getTopRight(marker.first).dx - 1),
+      );
+      // One line too long for a layout goes on in unnumbered, unmarked rows.
+      expect(find.text('x' * 1000), findsNWidgets(2));
+      expect(find.text('x' * 500), findsOneWidget);
+      expect(marker, findsNWidgets(5));
+
+      await tester.tap(find.byKey(const Key('file-viewer-wrap')));
+      await tester.pump();
+      expect(find.byKey(const Key('file-viewer-diff-gutter')), findsOneWidget);
+      expect(tester.getSize(find.text('+$long')).height, lessThan(height));
+    });
+
+    testWidgets('source is one tap away', (tester) async {
       await tester.pumpWidget(_host(_diffPreview()));
       await tester.pump();
-      // No wrap in the rendered face: a wrapped diff is a broken diff, since a
-      // continuation line is indistinguishable from a context line once the
-      // +/- column has moved.
-      expect(find.byKey(const Key('file-viewer-wrap')), findsNothing);
 
       await tester.tap(find.byKey(const Key('file-viewer-mode-source')));
       await tester.pump();

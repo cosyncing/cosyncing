@@ -736,7 +736,7 @@ class _DiffRefViewState extends ConsumerState<_DiffRefView> {
 /// The patch is parsed once on first build — only reached when the enclosing
 /// tool row is expanded — and cached for this widget's lifetime. Colours come
 /// from the dedicated diff tokens, never hard-coded hues.
-class _DiffView extends StatefulWidget {
+class _DiffView extends ConsumerStatefulWidget {
   const _DiffView({required this.diff, this.path, this.reference, super.key});
 
   final String diff;
@@ -746,10 +746,10 @@ class _DiffView extends StatefulWidget {
   final SessionFileReference? reference;
 
   @override
-  State<_DiffView> createState() => _DiffViewState();
+  ConsumerState<_DiffView> createState() => _DiffViewState();
 }
 
-class _DiffViewState extends State<_DiffView> {
+class _DiffViewState extends ConsumerState<_DiffView> {
   late ParsedDiff _parsed = parseUnifiedDiff(widget.diff);
   late bool _binary = looksLikeBinaryDiff(widget.diff);
 
@@ -803,6 +803,12 @@ class _DiffViewState extends State<_DiffView> {
       );
     }
 
+    final wrap =
+        ref
+            .watch(conversationDisplayControllerProvider)
+            .valueOrNull
+            ?.wrapChanges ??
+        true;
     final total = _parsed.lines.length;
     final visible = _visibleLines.clamp(0, total);
     final remaining = total - visible;
@@ -816,6 +822,16 @@ class _DiffViewState extends State<_DiffView> {
       textScaler: MediaQuery.textScalerOf(context),
     );
 
+    final rows = [
+      for (var i = 0; i < visible; i++)
+        _DiffLineRow(
+          line: _parsed.lines[i],
+          mono: mono,
+          gutter: gutter,
+          wrap: wrap,
+        ),
+    ];
+
     return Container(
       key: const Key('tool-diff-view'),
       decoration: BoxDecoration(
@@ -826,7 +842,7 @@ class _DiffViewState extends State<_DiffView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _header(context, theme, tokens, mono, l10n),
+          _header(context, theme, tokens, mono, l10n, wrap: wrap),
           if (_binary)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -839,29 +855,26 @@ class _DiffViewState extends State<_DiffView> {
               ),
             )
           else ...[
-            // A single horizontal scroll keeps long lines non-wrapping and does
-            // not consume vertical drags, so the transcript still scrolls under
-            // the diff. IntrinsicWidth spans row backgrounds to the widest row.
-            Scrollbar(
-              controller: _horizontal,
-              child: SingleChildScrollView(
+            if (wrap)
+              ...rows
+            else
+              // A single horizontal scroll keeps long lines non-wrapping and
+              // does not consume vertical drags, so the transcript still
+              // scrolls under the diff. IntrinsicWidth spans row backgrounds
+              // to the widest row.
+              Scrollbar(
                 controller: _horizontal,
-                scrollDirection: Axis.horizontal,
-                child: IntrinsicWidth(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < visible; i++)
-                        _DiffLineRow(
-                          line: _parsed.lines[i],
-                          mono: mono,
-                          gutter: gutter,
-                        ),
-                    ],
+                child: SingleChildScrollView(
+                  controller: _horizontal,
+                  scrollDirection: Axis.horizontal,
+                  child: IntrinsicWidth(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: rows,
+                    ),
                   ),
                 ),
               ),
-            ),
             if (remaining > 0)
               Align(
                 alignment: Alignment.centerLeft,
@@ -905,8 +918,9 @@ class _DiffViewState extends State<_DiffView> {
     ThemeData theme,
     AppTokens tokens,
     TextStyle? mono,
-    AppLocalizations l10n,
-  ) {
+    AppLocalizations l10n, {
+    required bool wrap,
+  }) {
     // 40dp tap target on touch platforms; a compact 28dp control on desktop.
     final touch = switch (theme.platform) {
       TargetPlatform.android ||
@@ -915,6 +929,33 @@ class _DiffViewState extends State<_DiffView> {
       _ => false,
     };
     final side = touch ? 40.0 : 28.0;
+    Widget action({
+      required Key key,
+      required String label,
+      required IconData icon,
+      required VoidCallback onTap,
+      bool? selected,
+    }) => Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        toggled: selected,
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: side,
+            height: side,
+            child: Icon(
+              icon,
+              size: 16,
+              color: selected ?? false ? tokens.accent : tokens.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
     return Container(
       color: tokens.surface2,
       padding: const EdgeInsets.only(left: 8),
@@ -937,22 +978,23 @@ class _DiffViewState extends State<_DiffView> {
                     style: mono?.copyWith(color: tokens.textSecondary),
                   ),
           ),
-          Tooltip(
-            message: l10n.sessionToolDiffCopy,
-            child: InkWell(
-              key: const Key('tool-diff-copy'),
-              onTap: _copyDiff,
-              customBorder: const CircleBorder(),
-              child: SizedBox(
-                width: side,
-                height: side,
-                child: Icon(
-                  Icons.copy_outlined,
-                  size: 16,
-                  color: tokens.textSecondary,
-                ),
+          if (!_binary)
+            action(
+              key: const Key('tool-diff-wrap'),
+              label: l10n.fileViewerWrap,
+              icon: Icons.wrap_text,
+              selected: wrap,
+              onTap: () => unawaited(
+                ref
+                    .read(conversationDisplayControllerProvider.notifier)
+                    .updatePreferences(wrapChanges: !wrap),
               ),
             ),
+          action(
+            key: const Key('tool-diff-copy'),
+            label: l10n.sessionToolDiffCopy,
+            icon: Icons.copy_outlined,
+            onTap: _copyDiff,
           ),
         ],
       ),
@@ -965,15 +1007,26 @@ class _DiffLineRow extends StatelessWidget {
     required this.line,
     required this.mono,
     required this.gutter,
+    required this.wrap,
   });
 
   final DiffLine line;
   final TextStyle? mono;
   final _DiffGutterLayout gutter;
 
+  /// Whether the text continues below itself. Numbers and marker keep their
+  /// own columns, so a continued line never reads as a line of its own.
+  final bool wrap;
+
+  /// A generated line can hold a whole program. Wrapped, it would push the
+  /// rest of the change out of reach, so it is cut; unwrapped it is whole.
+  static const int _longLine = 2000;
+  static const int _longLineRows = 12;
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final cut = wrap && line.text.length > _longLine;
     // Null background = transparent (context/meta lines); no hard-coded hue.
     final (
       Color? background,
@@ -1023,16 +1076,21 @@ class _DiffLineRow extends StatelessWidget {
             child: Text(
               marker,
               softWrap: false,
-              textAlign: TextAlign.left,
+              textAlign: TextAlign.center,
               style: mono?.copyWith(color: foreground),
             ),
           ),
-          // Non-wrapping: long lines extend into the horizontal scroll rather
-          // than reflowing, matching a git-style diff.
-          Text(
-            line.text,
-            softWrap: false,
-            style: mono?.copyWith(color: foreground),
+          Flexible(
+            // Unwrapped rows are measured in a horizontal scroll, where a
+            // flexible child would have no width to share.
+            flex: wrap ? 1 : 0,
+            child: Text(
+              line.text,
+              softWrap: wrap,
+              maxLines: cut ? _longLineRows : null,
+              overflow: cut ? TextOverflow.ellipsis : null,
+              style: mono?.copyWith(color: foreground),
+            ),
           ),
         ],
       ),

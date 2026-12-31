@@ -5,6 +5,7 @@ class ConversationDisplayPreferences {
     this.fontSize = 15,
     this.messageSpacing = 12,
     this.readingWidth = false,
+    this.wrapChanges = true,
   });
 
   /// Decodes persisted choices, validating each field independently.
@@ -21,6 +22,7 @@ class ConversationDisplayPreferences {
           : 15,
       messageSpacing: const [8.0, 12.0, 20.0].contains(spacing) ? spacing! : 12,
       readingWidth: json['readingWidth'] == true,
+      wrapChanges: json['wrapChanges'] != false,
     );
   }
 
@@ -33,15 +35,20 @@ class ConversationDisplayPreferences {
   /// Whether long transcripts use a 900 logical pixel reading width.
   final bool readingWidth;
 
+  /// Whether long lines of a file change continue below instead of sideways.
+  final bool wrapChanges;
+
   /// Returns an updated set of choices.
   ConversationDisplayPreferences copyWith({
     double? fontSize,
     double? messageSpacing,
     bool? readingWidth,
+    bool? wrapChanges,
   }) => ConversationDisplayPreferences(
     fontSize: fontSize ?? this.fontSize,
     messageSpacing: messageSpacing ?? this.messageSpacing,
     readingWidth: readingWidth ?? this.readingWidth,
+    wrapChanges: wrapChanges ?? this.wrapChanges,
   );
 
   /// Encodes only display choices; no session data is stored here.
@@ -49,5 +56,6 @@ class ConversationDisplayPreferences {
     'fontSize': fontSize,
     'messageSpacing': messageSpacing,
     'readingWidth': readingWidth,
+    'wrapChanges': wrapChanges,
   };
 }

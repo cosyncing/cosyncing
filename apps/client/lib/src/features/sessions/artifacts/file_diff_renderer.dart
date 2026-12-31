@@ -21,6 +21,7 @@ FileRendererDescriptor diffFileRenderer() => const FileRendererDescriptor(
   mimeTypes: {'text/x-diff', 'text/x-patch'},
   modes: {FileViewMode.source, FileViewMode.rendered},
   defaultMode: FileViewMode.rendered,
+  wrapsRendered: true,
   prepare: _prepareDiff,
   build: _buildDiff,
 );
@@ -59,9 +60,9 @@ Widget _buildDiff(BuildContext context, FileRenderRequest request) {
 
 /// A parsed patch flattened into uniform rows.
 ///
-/// Every row is one line tall, headers included, so the dual gutter can be a
-/// second list pinned beside the body and driven off the same offset — the
-/// same arrangement the source body uses, for the same reason: a per-row
+/// Unwrapped, every row is one line tall, headers included, so the dual gutter
+/// can be a second list pinned beside the body and driven off the same offset —
+/// the same arrangement the source body uses, for the same reason: a per-row
 /// horizontal scroll would destroy the column alignment.
 class _DiffDocument {
   const _DiffDocument(this.rows, this.longest);
@@ -91,7 +92,10 @@ class _DiffDocument {
 
     for (final line in parsed.lines) {
       final text = line.text;
-      if (text.length > longest) longest = text.length;
+      longest = math.max(
+        longest,
+        math.min(text.length, fileSourceRowCodeUnits),
+      );
       if (line.kind == DiffLineKind.meta) {
         final path = _pathFromMeta(text);
         if (path != null) {
@@ -113,7 +117,22 @@ class _DiffDocument {
       if (line.kind == DiffLineKind.addition) additions++;
       if (line.kind == DiffLineKind.deletion) deletions++;
       pendingFile.add(line);
-      rows.add(_DiffTextRow(line));
+      if (text.length <= fileSourceRowCodeUnits) {
+        rows.add(_DiffTextRow(line, text: text));
+        continue;
+      }
+      // A line too long for one layout goes on in rows without numbers, as in
+      // the source body.
+      final parts = FileSourceRows.of([text]);
+      for (var part = 0; part < parts.length; part++) {
+        rows.add(
+          _DiffTextRow(
+            line,
+            text: parts.textOf(part),
+            continuation: part > 0,
+          ),
+        );
+      }
     }
     closeFile();
     return _DiffDocument(List.unmodifiable(rows), longest);
@@ -157,9 +176,19 @@ final class _DiffHunkRow extends _DiffRow {
 }
 
 final class _DiffTextRow extends _DiffRow {
-  const _DiffTextRow(this.line);
+  const _DiffTextRow(
+    this.line, {
+    required this.text,
+    this.continuation = false,
+  });
 
   final DiffLine line;
+
+  /// The part of the line this row shows.
+  final String text;
+
+  /// A later row of a line too long for one.
+  final bool continuation;
 }
 
 /// Dual gutter width: two 1-based line numbers side by side.
@@ -177,6 +206,22 @@ class _RenderedDiff extends StatelessWidget {
     final style = fileSourceCodeStyle(context);
     final extent = fileSourceLineExtent(context);
     final advance = _advance(context, style);
+
+    // One list in wrapped mode, because rows stop being uniform. The marker
+    // has its own column, so a continued line never reads as a context line.
+    if (surface.wrap) {
+      return SelectionArea(
+        child: ListView.builder(
+          key: const Key('file-viewer-diff'),
+          controller: surface.vertical,
+          padding: const EdgeInsets.only(top: 8, bottom: 16),
+          itemCount: document.rows.length,
+          itemBuilder: (context, index) =>
+              _wrapped(document.rows[index], tokens, style, extent, advance),
+        ),
+      );
+    }
+
     final contentWidth = document.longest * advance + 24;
 
     return Row(
@@ -199,9 +244,6 @@ class _RenderedDiff extends StatelessWidget {
           child: SelectionArea(
             child: Scrollbar(
               controller: surface.horizontal,
-              // A rendered diff never wraps: a wrapped diff is a broken diff,
-              // because a continuation line is indistinguishable from a
-              // context line once the +/- column has moved.
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 controller: surface.horizontal,
@@ -225,13 +267,69 @@ class _RenderedDiff extends StatelessWidget {
     );
   }
 
+  Widget _wrapped(
+    _DiffRow row,
+    AppTokens tokens,
+    TextStyle style,
+    double extent,
+    double advance,
+  ) {
+    if (row is! _DiffTextRow) {
+      return _bodyFor(row, tokens, style, extent, wrap: true);
+    }
+    final (background, foreground, marker) = _look(row, tokens);
+    return ColoredBox(
+      color: background ?? Colors.transparent,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SelectionContainer.disabled(
+            child: SizedBox(
+              width: _diffGutterWidth,
+              child: _gutterFor(row, tokens, style, extent),
+            ),
+          ),
+          SizedBox(
+            width: advance + 8,
+            child: Text(marker, style: style.copyWith(color: foreground)),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Text(row.text, style: style.copyWith(color: foreground)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  (Color? background, Color foreground, String marker) _look(
+    _DiffTextRow row,
+    AppTokens tokens,
+  ) => switch (row.line.kind) {
+    DiffLineKind.addition => (
+      tokens.diffAddSurface,
+      tokens.diffAddText,
+      row.continuation ? ' ' : '+',
+    ),
+    DiffLineKind.deletion => (
+      tokens.diffRemoveSurface,
+      tokens.diffRemoveText,
+      row.continuation ? ' ' : '-',
+    ),
+    _ => (null, tokens.textPrimary, ' '),
+  };
+
   Widget _gutterFor(
     _DiffRow row,
     AppTokens tokens,
     TextStyle style,
     double extent,
   ) {
-    if (row is! _DiffTextRow) return SizedBox(height: extent);
+    if (row is! _DiffTextRow || row.continuation) {
+      return SizedBox(height: extent);
+    }
     final numbers = style.copyWith(color: tokens.textTertiary);
     return SizedBox(
       height: extent,
@@ -268,13 +366,14 @@ class _RenderedDiff extends StatelessWidget {
     _DiffRow row,
     AppTokens tokens,
     TextStyle style,
-    double extent,
-  ) {
+    double extent, {
+    bool wrap = false,
+  }) {
     switch (row) {
       case _DiffFileRow(:final path, :final additions, :final deletions):
         return Container(
           key: const Key('file-viewer-diff-file'),
-          height: extent,
+          height: wrap ? null : extent,
           color: tokens.surface,
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -300,44 +399,32 @@ class _RenderedDiff extends StatelessWidget {
                 ),
               ],
             ),
-            maxLines: 1,
+            maxLines: wrap ? null : 1,
           ),
         );
       case _DiffHunkRow(:final text):
         return Container(
           key: const Key('file-viewer-diff-hunk'),
-          height: extent,
+          height: wrap ? null : extent,
           color: tokens.surface,
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Text(
             text,
-            maxLines: 1,
-            softWrap: false,
+            maxLines: wrap ? null : 1,
+            softWrap: wrap,
             style: style.copyWith(color: tokens.textSecondary),
           ),
         );
-      case _DiffTextRow(:final line):
-        final (background, foreground) = switch (line.kind) {
-          DiffLineKind.addition => (tokens.diffAddSurface, tokens.diffAddText),
-          DiffLineKind.deletion => (
-            tokens.diffRemoveSurface,
-            tokens.diffRemoveText,
-          ),
-          _ => (null, tokens.textPrimary),
-        };
-        final marker = switch (line.kind) {
-          DiffLineKind.addition => '+',
-          DiffLineKind.deletion => '-',
-          _ => ' ',
-        };
+      case _DiffTextRow(:final text):
+        final (background, foreground, marker) = _look(row, tokens);
         return Container(
           height: extent,
           color: background,
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Text(
-            '$marker${line.text}',
+            '$marker$text',
             maxLines: 1,
             softWrap: false,
             style: style.copyWith(color: foreground),

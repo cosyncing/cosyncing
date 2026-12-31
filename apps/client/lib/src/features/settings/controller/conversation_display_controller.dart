@@ -28,6 +28,7 @@ class ConversationDisplayController
     double? fontSize,
     double? messageSpacing,
     bool? readingWidth,
+    bool? wrapChanges,
   }) async {
     if (state.valueOrNull == null) await future;
     final current = state.requireValue;
@@ -35,6 +36,7 @@ class ConversationDisplayController
       fontSize: fontSize,
       messageSpacing: messageSpacing,
       readingWidth: readingWidth,
+      wrapChanges: wrapChanges,
     );
     state = AsyncData(next);
     final store = ref.read(conversationDisplayStoreProvider);
