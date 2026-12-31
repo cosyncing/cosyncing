@@ -40,6 +40,23 @@ extension _FindInSession on _TranscriptSurfaceState {
 }
 
 typedef _SearchTarget = ({String identity, String? messageKey});
+
+extension _ShowInTranscript on _TranscriptSurfaceState {
+  /// Brings the row of a message into view, or the closed run of steps that
+  /// holds it.
+  void _showMessage(String messageKey) {
+    final key =
+        _itemKeyByStableMessageKey[messageKey] ??
+        _closedStepsHolding(messageKey);
+    if (key == null) return;
+    _cancelPromptNavigation(restoreFollow: false);
+    _landOnMessage(
+      key,
+      AppLocalizations.of(context).sessionChangesShowInChat,
+    );
+  }
+}
+
 typedef _SearchHit = ({
   _SearchTarget target,
   String text,

@@ -495,10 +495,22 @@ class _ToolDiffSection extends StatelessWidget {
 /// then renders the fetched aggregate. The loader caches by content hash, so
 /// collapsing and re-expanding does not refetch.
 class _DiffRefView extends ConsumerStatefulWidget {
-  const _DiffRefView({required this.reference, this.fileChanges});
+  const _DiffRefView({
+    required this.reference,
+    this.fileChanges,
+    this.only,
+    this.split = false,
+  });
 
   final _DiffBodyRefView reference;
   final List<_FileChangeView>? fileChanges;
+
+  /// Shows the change of this one of [fileChanges], under a header its owner
+  /// draws; null shows them all.
+  final int? only;
+
+  /// See [_DiffView.split].
+  final bool split;
 
   @override
   ConsumerState<_DiffRefView> createState() => _DiffRefViewState();
@@ -691,6 +703,16 @@ class _DiffRefViewState extends ConsumerState<_DiffRefView> {
       ],
     );
 
+    if (widget.only case final only?) {
+      final segments = changes != null && changes.length > 1
+          ? splitDiffByFile(aggregate)
+          : [aggregate];
+      return only < segments.length
+          ? wrap([
+              _DiffView(diff: segments[only], bare: true, split: widget.split),
+            ])
+          : note(l10n.sessionToolDiffClipped, 'tool-diff-ref-truncated');
+    }
     if (changes != null && changes.length > 1) {
       final segments = splitDiffByFile(aggregate);
       // Zip segments with metadata by order. A clip drops LATER files, so fewer
@@ -731,16 +753,36 @@ class _DiffRefViewState extends ConsumerState<_DiffRefView> {
   }
 }
 
+Future<void> _copyDiffText(BuildContext context, String diff) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final copied = AppLocalizations.of(context).sessionToolDiffCopied;
+  await Clipboard.setData(ClipboardData(text: diff));
+  messenger?.showSnackBar(SnackBar(content: Text(copied)));
+}
+
 /// Renders a unified-diff patch as a git-style, line-numbered coloured view.
 ///
 /// The patch is parsed once on first build — only reached when the enclosing
 /// tool row is expanded — and cached for this widget's lifetime. Colours come
 /// from the dedicated diff tokens, never hard-coded hues.
 class _DiffView extends ConsumerStatefulWidget {
-  const _DiffView({required this.diff, this.path, this.reference, super.key});
+  const _DiffView({
+    required this.diff,
+    this.path,
+    this.reference,
+    this.bare = false,
+    this.split = false,
+    super.key,
+  });
 
   final String diff;
   final String? path;
+
+  /// Whether the lines stand alone, under a header their owner draws.
+  final bool bare;
+
+  /// Whether removed and added lines stand beside each other while they wrap.
+  final bool split;
 
   /// The resolvable file behind [path], when the change set named one.
   final SessionFileReference? reference;
@@ -750,13 +792,26 @@ class _DiffView extends ConsumerStatefulWidget {
 }
 
 class _DiffViewState extends ConsumerState<_DiffView> {
-  late ParsedDiff _parsed = parseUnifiedDiff(widget.diff);
+  late ParsedDiff _parsed = _parse();
   late bool _binary = looksLikeBinaryDiff(widget.diff);
 
   /// Rows built per reveal. The first build never materializes the whole cap —
   /// long diffs grow one bounded chunk at a time on explicit taps.
-  static const int _chunkSize = 60;
-  int _visibleLines = _chunkSize;
+  int get _chunkSize => widget.bare ? 200 : 60;
+  late int _visibleLines = _chunkSize;
+
+  /// Without a header of its own, the names of the files are not its to show.
+  ParsedDiff _parse() {
+    if (!widget.bare) return parseUnifiedDiff(widget.diff);
+    final parsed = parseUnifiedDiff(widget.diff, maxLines: 5000);
+    return ParsedDiff(
+      lines: [
+        for (final line in parsed.lines)
+          if (line.kind != DiffLineKind.meta) line,
+      ],
+      truncated: parsed.truncated,
+    );
+  }
 
   final ScrollController _horizontal = ScrollController();
 
@@ -765,7 +820,7 @@ class _DiffViewState extends ConsumerState<_DiffView> {
     super.didUpdateWidget(oldWidget);
     // Re-parse if a replayed/updated tool result changes the patch text.
     if (oldWidget.diff != widget.diff) {
-      _parsed = parseUnifiedDiff(widget.diff);
+      _parsed = _parse();
       _binary = looksLikeBinaryDiff(widget.diff);
       _visibleLines = _chunkSize;
     }
@@ -775,13 +830,6 @@ class _DiffViewState extends ConsumerState<_DiffView> {
   void dispose() {
     _horizontal.dispose();
     super.dispose();
-  }
-
-  Future<void> _copyDiff() async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final copied = AppLocalizations.of(context).sessionToolDiffCopied;
-    await Clipboard.setData(ClipboardData(text: widget.diff));
-    messenger?.showSnackBar(SnackBar(content: Text(copied)));
   }
 
   @override
@@ -822,15 +870,47 @@ class _DiffViewState extends ConsumerState<_DiffView> {
       textScaler: MediaQuery.textScalerOf(context),
     );
 
-    final rows = [
-      for (var i = 0; i < visible; i++)
-        _DiffLineRow(
-          line: _parsed.lines[i],
-          mono: mono,
-          gutter: gutter,
-          wrap: wrap,
-        ),
-    ];
+    Widget row(DiffLine line, [_DiffGutterLayout? side]) => _DiffLineRow(
+      line: line,
+      mono: mono,
+      gutter: side ?? gutter,
+      wrap: wrap,
+    );
+    final rows = widget.split && wrap
+        ? [
+            for (final (:left, :right) in pairDiffLines(
+              _parsed.lines.sublist(0, visible),
+              (line) => line.kind,
+            ))
+              if (left != null && left.kind == DiffLineKind.hunkHeader)
+                row(left)
+              else
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: left == null
+                            ? const SizedBox.shrink()
+                            : row(
+                                left,
+                                _DiffGutterLayout(oldWidth: gutter.oldWidth),
+                              ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: right == null
+                            ? const SizedBox.shrink()
+                            : row(
+                                right,
+                                _DiffGutterLayout(newWidth: gutter.newWidth),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+          ]
+        : [for (final line in _parsed.lines.take(visible)) row(line)];
 
     return Container(
       key: const Key('tool-diff-view'),
@@ -842,7 +922,8 @@ class _DiffViewState extends ConsumerState<_DiffView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _header(context, theme, tokens, mono, l10n, wrap: wrap),
+          if (!widget.bare)
+            _header(context, theme, tokens, mono, l10n, wrap: wrap),
           if (_binary)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -994,7 +1075,7 @@ class _DiffViewState extends ConsumerState<_DiffView> {
             key: const Key('tool-diff-copy'),
             label: l10n.sessionToolDiffCopy,
             icon: Icons.copy_outlined,
-            onTap: _copyDiff,
+            onTap: () => unawaited(_copyDiffText(context, widget.diff)),
           ),
         ],
       ),

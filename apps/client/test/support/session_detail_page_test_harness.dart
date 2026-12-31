@@ -402,6 +402,7 @@ const _sessionDetailViewItemKeys = <String, String>{
   'session-detail-tab-status': 'session-detail-view-item-status',
   'session-detail-tab-terminal': 'session-detail-view-item-terminal',
   'session-detail-tab-files': 'session-detail-view-item-files',
+  'session-detail-tab-changes': 'session-detail-view-item-changes',
   'session-detail-tab-artifacts': 'session-detail-view-item-files',
   'session-detail-tab-debug': 'session-detail-view-item-debug',
 };

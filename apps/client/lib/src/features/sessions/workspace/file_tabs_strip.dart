@@ -228,13 +228,21 @@ class _FileTab extends StatelessWidget {
                 // Neutral ink, never the tool colour: the owning session is
                 // named once in the pane header, not colour-coded per tab.
                 if (pane case SessionPanelKey(:final kind))
-                  StrokeIcon(
-                    kind == SessionPanelKind.files
-                        ? StrokeGlyph.folder
-                        : StrokeGlyph.overview,
-                    size: 16,
-                    color: tokens.textSecondary,
-                  )
+                  switch (kind) {
+                    SessionPanelKind.changes => Icon(
+                      Icons.difference_outlined,
+                      size: 16,
+                      color: tokens.textSecondary,
+                    ),
+                    SessionPanelKind.files ||
+                    SessionPanelKind.status => StrokeIcon(
+                      kind == SessionPanelKind.files
+                          ? StrokeGlyph.folder
+                          : StrokeGlyph.overview,
+                      size: 16,
+                      color: tokens.textSecondary,
+                    ),
+                  }
                 else
                   FileMarkGlyph(
                     color: tokens.textSecondary,
@@ -347,4 +355,5 @@ String sidePaneLabel(SidePaneKey pane, AppLocalizations l10n) => switch (pane) {
   ArtifactPaneKey(:final name) => name,
   SessionPanelKey(kind: SessionPanelKind.status) => l10n.sessionViewStatus,
   SessionPanelKey(kind: SessionPanelKind.files) => l10n.sessionFilesTitle,
+  SessionPanelKey(kind: SessionPanelKind.changes) => l10n.sessionViewChanges,
 };

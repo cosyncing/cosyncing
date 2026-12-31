@@ -32,6 +32,7 @@ Widget _host(
   SessionFilePreview preview, {
   FilePaneView? initialView,
   ValueChanged<FilePaneView>? onViewChanged,
+  double width = 800,
   double height = 420,
 }) {
   const spec = kAppPalette;
@@ -41,7 +42,7 @@ Widget _host(
     theme: ThemeData(extensions: [spec.light]),
     home: Scaffold(
       body: SizedBox(
-        width: 800,
+        width: width,
         height: height,
         child: FileViewerPane(
           content: FileViewerSource(preview: preview),
@@ -186,6 +187,22 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('file-viewer-diff-gutter')), findsOneWidget);
       expect(tester.getSize(find.text('+$long')).height, lessThan(height));
+    });
+
+    testWidgets('with room, removed lines stand left of the added ones', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1000, 600);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_host(_diffPreview(), width: 1000));
+      await tester.pump();
+      Offset at(String text) => tester.getTopLeft(find.text(text));
+      expect(at('const gone = 2;').dy, at('const added = 2;').dy);
+      expect(at('const gone = 2;').dx, lessThan(500));
+      expect(at('const added = 2;').dx, greaterThan(500));
+      expect(at('const alsoAdded = 3;').dx, at('const added = 2;').dx);
+      expect(find.text('const keep = 1;'), findsNWidgets(2));
     });
 
     testWidgets('source is one tap away', (tester) async {

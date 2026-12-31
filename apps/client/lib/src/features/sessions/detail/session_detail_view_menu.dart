@@ -6,6 +6,7 @@ enum _SessionViewMenuAction {
   status,
   terminal,
   files,
+  changes,
   debug,
   find,
   toggleToolCalls,
@@ -25,7 +26,7 @@ const EdgeInsets _menuItemPadding = EdgeInsets.symmetric(horizontal: 12);
 
 /// The single overflow menu for the session, anchored top-right.
 ///
-/// Variant C folds four views out of a tab strip and into this menu, so the
+/// Variant C folds the views out of a tab strip and into this menu, so the
 /// signals that strip used to carry have to survive the move: the Status badge
 /// count and the Terminal fresh-output dot render inline on their items, and
 /// the button itself takes an aggregate dot whenever an *inactive* view has
@@ -138,6 +139,8 @@ class _SessionViewMenu extends StatelessWidget {
               onSelectView(_SessionDetailView.terminal);
             case _SessionViewMenuAction.files:
               onSelectView(_SessionDetailView.files);
+            case _SessionViewMenuAction.changes:
+              onSelectView(_SessionDetailView.changes);
             case _SessionViewMenuAction.debug:
               onSelectView(_SessionDetailView.debug);
             case _SessionViewMenuAction.find:
@@ -180,6 +183,13 @@ class _SessionViewMenu extends StatelessWidget {
             target: _SessionDetailView.files,
             name: 'files',
             label: l10n.sessionViewFiles,
+          ),
+          _destination(
+            context,
+            action: _SessionViewMenuAction.changes,
+            target: _SessionDetailView.changes,
+            name: 'changes',
+            label: l10n.sessionViewChanges,
           ),
           if (showDebug)
             _destination(

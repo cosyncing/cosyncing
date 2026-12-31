@@ -48,6 +48,11 @@ sealed class WorkspacePaneKey {
         return SessionPanelKey(session: session, kind: SessionPanelKind.status);
       case 'files':
         return SessionPanelKey(session: session, kind: SessionPanelKind.files);
+      case 'changes':
+        return SessionPanelKey(
+          session: session,
+          kind: SessionPanelKind.changes,
+        );
       default:
         return null;
     }
@@ -183,9 +188,12 @@ enum SessionPanelKind {
 
   /// Delivered files and workspace browser.
   files,
+
+  /// Every file the conversation changed.
+  changes,
 }
 
-/// A session's Status or Files tab.
+/// A session's Status, Files or Changes tab.
 final class SessionPanelKey extends SidePaneKey {
   /// Creates a session view tab.
   const SessionPanelKey({required super.session, required this.kind});

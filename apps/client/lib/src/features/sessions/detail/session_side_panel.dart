@@ -14,6 +14,7 @@ class _SidePanelBinding {
     required this.onPreviewArtifact,
     required this.onPreviewFile,
     required this.onDownloadFile,
+    required this.onShowInChat,
   });
   final RosterSource? source;
   final Map<String, String> archivedIdentities;
@@ -25,6 +26,7 @@ class _SidePanelBinding {
   final Future<void> Function(SessionArtifactDescriptor) onPreviewArtifact;
   final Future<void> Function(FsDirEntry) onPreviewFile;
   final Future<void> Function(FsDirEntry) onDownloadFile;
+  final void Function(AgentMessage edit, AgentMessage? prompt) onShowInChat;
 }
 
 final StateProviderFamily<_SidePanelBinding?, SessionDetailKey>
@@ -33,7 +35,7 @@ _sidePanelBindingProvider =
       (ref, key) => null,
     );
 
-/// The same Status / Files content, docked beside the retained transcript.
+/// The same Status / Files / Changes content, docked beside the retained transcript.
 class SessionSidePanel extends ConsumerWidget {
   /// Shows the selected session view without mounting a second session page.
   const SessionSidePanel({required this.pane, super.key});
@@ -68,6 +70,16 @@ class SessionSidePanel extends ConsumerWidget {
           onDetach: () => unawaited(controller.disconnect()),
           onExportTranscript: binding.onExport,
           onForkSession: binding.onFork,
+        ),
+      );
+    }
+    if (pane.kind == SessionPanelKind.changes) {
+      return Padding(
+        padding: const EdgeInsets.all(12),
+        child: _ChangesPanel(
+          sessionKey: pane.session,
+          background: context.tokens.surface2,
+          onShowInChat: binding.onShowInChat,
         ),
       );
     }
@@ -107,4 +119,67 @@ class SessionSidePanel extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// The changes of the loaded conversation, by turn.
+class _ChangesPanel extends ConsumerWidget {
+  const _ChangesPanel({
+    required this.sessionKey,
+    required this.onShowInChat,
+    this.background,
+    super.key,
+  });
+
+  final SessionDetailKey sessionKey;
+  final void Function(AgentMessage edit, AgentMessage? prompt) onShowInChat;
+
+  /// What the panel stands on; null on the page itself.
+  final Color? background;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = watchQualifiedDetail(ref, sessionKey);
+    final toolsKey = ref.watch(toolVisibilityKeyProvider(sessionKey));
+    return SessionChangesView(
+      turns: _changeTurns(state.transcriptMessageSegments),
+      background: background,
+      complete:
+          !state.hasEarlierHistory &&
+          state.olderHistoryCursor == null &&
+          !state.activeTranscriptWindow.leadingEdgeReleased &&
+          state.leadingTranscriptHistoryGap == null &&
+          state.transcriptHistoryGaps.isEmpty,
+      cwd: state.sessionInfo?.cwd,
+      onShowInChat: onShowInChat,
+      onShowToolCalls: () {
+        if (toolsKey == null) return;
+        unawaited(
+          ref
+              .read(toolVisibilityControllerProvider.notifier)
+              .setOverride(toolsKey, ToolVisibility.show),
+        );
+      },
+    );
+  }
+}
+
+/// The messages of [segments] by the prompt they answer. A range that is not
+/// loaded ends a turn, since what follows it may answer another prompt.
+List<SessionChangeTurn> _changeTurns(List<List<AgentMessage>> segments) {
+  final turns = <SessionChangeTurn>[];
+  for (final segment in segments) {
+    var open = false;
+    for (final message in segment) {
+      if (!open || message.userMessageOpensTurn) {
+        turns.add((
+          key: stableTranscriptMessageKey(message) ?? 'turn:${turns.length}',
+          prompt: message.userMessageOpensTurn ? message : null,
+          messages: [],
+        ));
+        open = true;
+      }
+      turns.last.messages.add(message);
+    }
+  }
+  return turns;
 }
