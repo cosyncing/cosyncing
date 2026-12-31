@@ -7759,5 +7759,52 @@
   },
   "savedConversationsRoomHelp": "When it is full, the conversations opened longest ago are removed.",
   "savedConversationsClear": "Clear saved conversations",
-  "savedConversationsCleared": "Saved conversations were cleared"
+  "savedConversationsCleared": "Saved conversations were cleared",
+  "savedSearchTitle": "In saved conversations",
+  "@savedSearchTitle": {
+    "description": "Heading in the session list search over matches inside conversations saved on the device."
+  },
+  "savedSearchSearching": "Searching…",
+  "@savedSearchSearching": {
+    "description": "Shown while saved conversations are searched."
+  },
+  "savedSearchFailed": "The saved conversations could not be searched.",
+  "@savedSearchFailed": {
+    "description": "The saved conversations could not be searched."
+  },
+  "savedSearchSearched": "{count, plural, =0 {No conversations are saved on this device yet.} one {Searched 1 conversation saved on this device.} other {Searched {count} conversations saved on this device.}}",
+  "@savedSearchSearched": {
+    "description": "How many saved conversations a search looked through.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "savedSearchLimited": "Showing the {count} most recent conversations with a match. Type more to narrow the search.",
+  "@savedSearchLimited": {
+    "description": "Shown when a search stopped at its limit of conversations.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "savedSearchMatches": "{count, plural, one {1 match} other {{count} matches}}",
+  "@savedSearchMatches": {
+    "description": "Read aloud for the number of matches in one conversation.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "savedSearchUntitled": "Untitled conversation",
+  "@savedSearchUntitled": {
+    "description": "Title of a saved conversation that has none."
+  },
+  "savedSearchGone": "Couldn't find this message in the conversation.",
+  "@savedSearchGone": {
+    "description": "Shown when a message found in a saved conversation cannot be shown in it."
+  }
 }

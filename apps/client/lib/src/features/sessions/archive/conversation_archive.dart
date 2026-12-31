@@ -21,6 +21,31 @@ const int maxSavedToolResultLength = 256 * 1024;
 const int _maxPartBytes = 64 * 1024 * 1024;
 const int _backgroundBytes = 64 * 1024;
 
+/// Conversations with a match that one search shows.
+const int maxSavedSearchConversations = 50;
+
+/// Matches of one conversation that a search shows.
+const int maxSavedSearchMatches = 20;
+
+const int _searchBatchBytes = 4 * 1000 * 1000;
+const int _excerptBefore = 40;
+const int _excerptAfter = 160;
+
+/// A message that holds the searched text.
+typedef SavedMatch = ({String messageKey, bool mine, int? at, String excerpt});
+
+/// A saved conversation with its newest matches; `count` counts all of them.
+typedef SavedMatches = ({
+  String scope,
+  SessionDetailKey session,
+  String title,
+  int count,
+  List<SavedMatch> matches,
+});
+
+/// How far a search over the saved conversations has come.
+typedef SavedSearch = ({List<SavedMatches> found, int searched, bool done});
+
 typedef _Text = ({String key, bool mine, int? at, String body});
 typedef _Encoded = ({String rows, List<_Text> texts});
 
@@ -380,6 +405,148 @@ final class ConversationArchive {
       }
       below = row.read<int>('position');
     }
+  }
+
+  /// The saved page of [key] with the message [messageKey], or null.
+  Future<SavedPart?> holding(
+    String scope,
+    SessionDetailKey key,
+    String messageKey,
+  ) async {
+    final row = await _part(
+      scope,
+      key,
+      'AND p.position = (SELECT max(position) FROM texts '
+      'WHERE conversation = c.id AND message_key = ?)',
+      [messageKey],
+    );
+    return row == null ? null : _read(row);
+  }
+
+  /// Which of [keys], messages of [key], are saved before [messageKey].
+  Future<Set<String>> savedBefore(
+    String scope,
+    SessionDetailKey key,
+    String messageKey,
+    Iterable<String> keys,
+  ) async {
+    final rows = await database
+        .customSelect(
+          'SELECT t.message_key FROM texts t '
+          'JOIN conversations c ON c.id = t.conversation '
+          'JOIN texts m ON m.conversation = c.id AND m.message_key = ?4 '
+          'WHERE c.scope = ?1 AND c.tool = ?2 AND c.session = ?3 '
+          'AND (t.position, t.rowid) < (m.position, m.rowid) '
+          'AND t.message_key IN (SELECT value FROM json_each(?5))',
+          variables: [
+            ..._key(scope, key),
+            Variable.withString(messageKey),
+            Variable.withString(jsonEncode(keys.toList())),
+          ],
+        )
+        .get();
+    return {for (final row in rows) row.read<String>('message_key')};
+  }
+
+  /// Looks for [text] in the conversations of [scopes], the one used last
+  /// first, and tells after each few of them what it has found.
+  Stream<SavedSearch> search(String text, Set<String> scopes) async* {
+    final conversations = await database
+        .customSelect(
+          'SELECT id, scope, tool, session, title, bytes FROM conversations '
+          'WHERE scope IN (SELECT value FROM json_each(?)) '
+          'ORDER BY used_at DESC, id DESC',
+          variables: [Variable.withString(jsonEncode(scopes.toList()))],
+        )
+        .get();
+    // SQLite folds the case of ASCII letters only.
+    final lower = text.toLowerCase();
+    final forms = {
+      text,
+      lower,
+      text.toUpperCase(),
+      lower.replaceFirstMapped(RegExp('.'), (first) => first[0]!.toUpperCase()),
+    }.toList();
+    final variables = [for (final form in forms) Variable.withString(form)];
+    String either(String Function(String form) condition) => [
+      for (var index = 1; index <= forms.length; index++) condition('?$index'),
+    ].join(' OR ');
+    final holds = either((form) => 'instr(lower(body), lower($form)) > 0');
+    final place = [
+      for (var index = 1; index <= forms.length; index++)
+        'nullif(instr(lower(t.body), lower(?$index)), 0)',
+      '1',
+    ].join(', ');
+    final length = _excerptBefore + text.runes.length + _excerptAfter;
+
+    final found = <SavedMatches>[];
+    var next = 0;
+    while (next < conversations.length &&
+        found.length < maxSavedSearchConversations) {
+      final batch = <int, QueryRow>{};
+      var bytes = 0;
+      while (next < conversations.length && bytes < _searchBatchBytes) {
+        final row = conversations[next++];
+        batch[row.read<int>('id')] = row;
+        bytes += row.read<int>('bytes');
+      }
+      final rows = await database
+          .customSelect(
+            'SELECT m.conversation, m.total, t.message_key, t.mine, t.at, '
+            'length(t.body) AS length, coalesce($place) AS place, '
+            'substr(t.body, max(1, coalesce($place) - $_excerptBefore), '
+            '$length) AS excerpt FROM '
+            '(SELECT rowid AS id, conversation, '
+            'row_number() OVER newest AS place, '
+            'count(*) OVER (PARTITION BY conversation) AS total '
+            'FROM texts WHERE conversation IN (${batch.keys.join(',')}) '
+            'AND ($holds) WINDOW newest AS '
+            '(PARTITION BY conversation ORDER BY position DESC, rowid DESC)) '
+            'm JOIN texts t ON t.rowid = m.id '
+            'WHERE m.place <= $maxSavedSearchMatches ORDER BY m.place',
+            variables: variables,
+          )
+          .get();
+      final matches = <int, List<SavedMatch>>{};
+      final counts = <int, int>{};
+      for (final row in rows) {
+        final id = row.read<int>('conversation');
+        counts[id] = row.read<int>('total');
+        final from = row.read<int>('place') - _excerptBefore;
+        final excerpt = row.read<String>('excerpt');
+        final cut = (from < 1 ? 1 : from) + length <= row.read<int>('length');
+        (matches[id] ??= []).add((
+          messageKey: row.read<String>('message_key'),
+          mine: row.read<int>('mine') == 1,
+          at: row.readNullable<int>('at'),
+          excerpt: '${from > 1 ? '…' : ''}$excerpt${cut ? '…' : ''}',
+        ));
+      }
+      for (final MapEntry(key: id, value: row) in batch.entries) {
+        final hits = matches[id];
+        if (hits == null) continue;
+        found.add((
+          scope: row.read<String>('scope'),
+          session: SessionDetailKey(
+            tool: row.read<String>('tool'),
+            sessionId: row.read<String>('session'),
+          ),
+          title: row.read<String>('title'),
+          count: counts[id]!,
+          matches: hits,
+        ));
+      }
+      yield (
+        found: found.take(maxSavedSearchConversations).toList(),
+        searched: next,
+        done: false,
+      );
+    }
+    yield (
+      found: found.take(maxSavedSearchConversations).toList(),
+      searched: next,
+      done: true,
+    );
   }
 
   Future<QueryRow?> _part(

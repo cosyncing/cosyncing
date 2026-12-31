@@ -33,6 +33,9 @@ class CachedRosterPane extends ConsumerWidget {
     required this.onOpen,
     this.visibilityPreferences,
     this.onRetry,
+    this.query = '',
+    this.search,
+    this.found,
     super.key,
   });
 
@@ -48,15 +51,31 @@ class CachedRosterPane extends ConsumerWidget {
   /// Retries the failed authoritative load.
   final Future<void> Function()? onRetry;
 
+  /// Keeps the rows whose title or project holds it.
+  final String query;
+
+  /// The search field, above the rows.
+  final Widget? search;
+
+  /// What the search found elsewhere, below the rows.
+  final Widget? found;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final term = query.trim().toLowerCase();
     final l10n = AppLocalizations.of(context);
     final preferences =
         visibilityPreferences ??
         ref.watch(sessionVisibilityControllerProvider).valueOrNull ??
         const SessionVisibilityPreferences();
     final projection = CachedRosterProjection.build(
-      rows: presentation.snapshot.rows,
+      rows: [
+        for (final row in presentation.snapshot.rows)
+          if (term.isEmpty ||
+              row.title.toLowerCase().contains(term) ||
+              (row.cwd ?? '').toLowerCase().contains(term))
+            row,
+      ],
       preferences: preferences,
       ungroupedLabel: l10n.sessionRosterOtherSessions,
     );
@@ -68,6 +87,11 @@ class CachedRosterPane extends ConsumerWidget {
           reason: presentation.reason,
           onRetry: onRetry,
         ),
+        if (search case final search?)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: search,
+          ),
         Expanded(
           // No selection region, matching the authoritative pane: this is a
           // navigation roster, and on web a `SelectionArea` carries a platform
@@ -78,11 +102,17 @@ class CachedRosterPane extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(vertical: 4),
             children: [
               for (final group in projection.groups)
-                _CachedProjectGroup(group: group, onOpen: onOpen),
+                _CachedProjectGroup(
+                  key: ValueKey((group.key, term.isEmpty)),
+                  group: group,
+                  open: term.isNotEmpty,
+                  onOpen: onOpen,
+                ),
               if (presentation.snapshot.isPartial)
                 _CachedRosterPartialNote(
                   omitted: presentation.snapshot.omittedRowCount,
                 ),
+              if (term.isNotEmpty) ?found,
             ],
           ),
         ),
@@ -177,9 +207,17 @@ class _CachedRosterPartialNote extends StatelessWidget {
 /// the row total and nothing else: status counts and the ready dot are
 /// activity, which the cache does not have.
 class _CachedProjectGroup extends StatefulWidget {
-  const _CachedProjectGroup({required this.group, required this.onOpen});
+  const _CachedProjectGroup({
+    required this.group,
+    required this.onOpen,
+    required this.open,
+    super.key,
+  });
 
   final CachedRosterGroup group;
+
+  /// Whether its rows show at first.
+  final bool open;
   final ValueChanged<SessionRosterIdentity> onOpen;
 
   @override
@@ -187,7 +225,7 @@ class _CachedProjectGroup extends StatefulWidget {
 }
 
 class _CachedProjectGroupState extends State<_CachedProjectGroup> {
-  bool _collapsed = true;
+  late bool _collapsed = !widget.open;
 
   @override
   Widget build(BuildContext context) {

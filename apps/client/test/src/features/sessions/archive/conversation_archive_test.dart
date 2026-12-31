@@ -319,6 +319,56 @@ void main() {
     );
   });
 
+  test('a search finds messages, newest conversation first', () async {
+    const other = SessionDetailKey(tool: 'claude', sessionId: 'other');
+    final long = _Server(150);
+    long.rows[9]['text'] = '${'a ' * 60}Überprüfe 100% of_it${' b' * 200}';
+    await save(long);
+    await save(
+      _Server(0)
+        ..rows.addAll([
+          {'type': 'user-message', 'key': 'x1', 'text': 'überprüfe das'},
+          {'type': 'model-output', 'key': 'x2', 'text': 'Überprüfe 1000 of it'},
+        ]),
+      key: other,
+      changedAt: 200,
+    );
+    Future<SavedSearch> search(String text, [String scope = _scope]) =>
+        archive.search(text, {scope}).last;
+
+    final all = await search('ÜBERPRÜFE');
+    expect((all.searched, all.done), (2, true));
+    expect([for (final found in all.found) found.session], [other, _key]);
+    expect(
+      [for (final match in all.found.first.matches) match.messageKey],
+      ['model-output:key:x2', 'user-message:key:x1'],
+    );
+    final excerpt = all.found.last.matches.single.excerpt;
+    expect(excerpt, startsWith('…'));
+    expect(excerpt, contains('Überprüfe 100% of_it'));
+    expect(excerpt, endsWith('…'));
+    expect(excerpt.length, lessThan(220));
+
+    // Nothing in the text stands for something else.
+    expect((await search('100% of_it')).found.single.session, _key);
+
+    final many = (await search('message')).found.single;
+    expect((many.count, many.matches.length), (149, maxSavedSearchMatches));
+    expect(many.matches.first.excerpt, 'Message 150');
+    expect((await search('message', 'elsewhere')).searched, 0);
+
+    final part = await archive.holding(_scope, _key, 'model-output:key:m40');
+    expect(part!.rows.any((row) => row.raw['text'] == 'Message 40'), isTrue);
+    expect(
+      await archive.savedBefore(_scope, _key, 'model-output:key:m40', [
+        'user-message:key:m39',
+        'user-message:key:m41',
+        'user-message:key:gone',
+      ]),
+      {'user-message:key:m39'},
+    );
+  });
+
   test('a long tool result is shortened', () async {
     final server = _Server(1)
       ..rows.add({

@@ -2950,6 +2950,14 @@ class SessionDetailController
     sourceCursor: sourceCursor,
   );
 
+  /// Brings a message of a conversation saved on this device into the
+  /// transcript: from the server, which knows whether it is still there, or
+  /// without a connection from the saved page.
+  Future<PromptNavigationOutcome> findSavedMessage(
+    String messageKey, {
+    required ToolDisplayMode displayMode,
+  }) => _findSavedMessage(messageKey, displayMode);
+
   /// Invalidates navigation without canceling an unrelated physical request.
   void cancelPromptNavigation() => _cancelPromptNavigation();
 

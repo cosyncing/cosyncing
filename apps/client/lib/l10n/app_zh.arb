@@ -3257,5 +3257,13 @@
   "savedConversationsRoom": "空间上限",
   "savedConversationsRoomHelp": "空间用满后，会移除最久未打开的对话。",
   "savedConversationsClear": "清除已保存的对话",
-  "savedConversationsCleared": "已清除已保存的对话"
+  "savedConversationsCleared": "已清除已保存的对话",
+  "savedSearchTitle": "在已保存的对话中",
+  "savedSearchSearching": "正在搜索…",
+  "savedSearchFailed": "无法搜索已保存的对话。",
+  "savedSearchSearched": "{count, plural, =0 {此设备上尚未保存任何对话。} other {已搜索此设备上保存的 {count} 个对话。}}",
+  "savedSearchLimited": "仅显示最近 {count} 个匹配的对话。输入更多内容可缩小范围。",
+  "savedSearchMatches": "{count, plural, other {{count} 处匹配}}",
+  "savedSearchUntitled": "未命名的对话",
+  "savedSearchGone": "未能在对话中找到此消息。"
 }

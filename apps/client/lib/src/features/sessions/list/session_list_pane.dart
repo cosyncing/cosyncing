@@ -10,6 +10,8 @@ import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/errors/localized_user_facing_error.dart';
 import 'package:cosyncing_client/src/errors/user_facing_error.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_archive.dart';
+import 'package:cosyncing_client/src/features/sessions/archive/conversation_search.dart';
 import 'package:cosyncing_client/src/features/sessions/list/relative_time.dart';
 import 'package:cosyncing_client/src/features/sessions/list/roster_swipe.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_harness_logo.dart';
@@ -161,6 +163,7 @@ class SessionListPane extends ConsumerStatefulWidget {
     this.emptyState,
     this.cachedRoster,
     this.onOpenCached,
+    this.onOpenSaved,
     this.queryWindow = SessionRosterQueryWindow.any,
     this.onQueryWindowChanged,
     this.searchFocusNode,
@@ -200,6 +203,9 @@ class SessionListPane extends ConsumerStatefulWidget {
 
   /// Opens one cached row by its exact identity.
   final ValueChanged<SessionRosterIdentity>? onOpenCached;
+
+  /// Opens a conversation saved on this device at the message a search found.
+  final void Function(SavedMatches found, String messageKey)? onOpenSaved;
 
   /// Active `tool/id` key, if any.
   final String? activeKey;
@@ -426,11 +432,27 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       if (cached != null &&
           onOpenCached != null &&
           cached.snapshot.rows.isNotEmpty) {
+        final searches =
+            widget.onOpenSaved != null &&
+            ref.watch(conversationArchiveProvider) != null;
         return CachedRosterPane(
           presentation: cached,
           onOpen: onOpenCached,
           visibilityPreferences: widget.visibilityPreferences,
           onRetry: widget.onRetry,
+          query: _filters.query,
+          search: !searches
+              ? null
+              : RosterSearchBar(
+                  hintText: AppLocalizations.of(
+                    context,
+                  ).sessionRosterSearchHint,
+                  filters: _filters,
+                  searchController: _searchController,
+                  searchFocusNode: widget.searchFocusNode,
+                  onChanged: (filters) => setState(() => _filters = filters),
+                ),
+          found: _savedMatches(),
         );
       }
       if (widget.status == SessionListStatus.loading ||
@@ -541,6 +563,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
           projection.groups[index],
           _projectTopGap(projection.groups, index),
         ),
+      if (_filters.query.trim().isNotEmpty) const _SavedMatchesEntry(),
     ];
     // What hiding or showing a project changes: its top-level sessions, also
     // the ones a search leaves out, since the header names the whole project.
@@ -577,6 +600,7 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
       _MissingEntry(:final pin) => ValueKey(pin),
       _EmptyProjectEntry(:final path) => ValueKey('empty-project-$path'),
       _EmptyEntry() => const Key('session-roster-empty'),
+      _SavedMatchesEntry() => const Key('session-roster-saved'),
       _ProjectEntry(:final group) => ValueKey('session-project-${group.key}'),
       _RowEntry(:final group, :final index) => Key(
         'session-row-${sessionRosterKey(group.rows[index].session)}',
@@ -615,6 +639,10 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
         ],
       ),
       _EmptyEntry() => _FilteredEmptyMessage(key: entryKey(entry)),
+      _SavedMatchesEntry() => KeyedSubtree(
+        key: entryKey(entry),
+        child: _savedMatches() ?? const SizedBox.shrink(),
+      ),
       _ProjectEntry(:final group, :final topGap) => _ProjectHeader(
         key: entryKey(entry),
         group: group,
@@ -746,6 +774,23 @@ class _SessionListPaneState extends ConsumerState<SessionListPane> {
     return onRefresh == null
         ? list
         : RefreshIndicator(onRefresh: onRefresh, child: list);
+  }
+
+  /// What the search finds inside the conversations saved on this device.
+  Widget? _savedMatches() {
+    final onOpen = widget.onOpenSaved;
+    final scope = RosterSource.of(
+      ref.watch(activeBrokerProfileProvider),
+    )?.storageKey;
+    if (onOpen == null || scope == null) return null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: SavedConversationMatches(
+        query: _filters.query,
+        scopes: {scope},
+        onOpen: onOpen,
+      ),
+    );
   }
 
   /// [row]'s widget from [build], or the one kept from an earlier build
@@ -966,11 +1011,11 @@ class RosterSearchBar extends StatelessWidget {
   /// Creates the search row.
   const RosterSearchBar({
     required this.filters,
-    required this.counts,
     required this.searchController,
     required this.searchFocusNode,
     required this.onChanged,
     required this.hintText,
+    this.counts,
     this.fieldKey = const Key('session-roster-search'),
     super.key,
   });
@@ -978,8 +1023,9 @@ class RosterSearchBar extends StatelessWidget {
   /// The filters in force, including the query.
   final SessionRosterFilters filters;
 
-  /// How many conversations each choice of the panel would keep.
-  final SessionRosterCounts Function(SessionRosterFilters filters) counts;
+  /// How many conversations each choice of the panel would keep. Null leaves
+  /// the panel out.
+  final SessionRosterCounts Function(SessionRosterFilters filters)? counts;
 
   /// Text of the query, owned by the roster.
   final TextEditingController searchController;
@@ -1055,13 +1101,15 @@ class RosterSearchBar extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 4),
-        _RosterFilterMenu(
-          filters: filters,
-          counts: counts,
-          active: _hasMenuFilters,
-          onChanged: onChanged,
-        ),
+        if (counts case final counts?) ...[
+          const SizedBox(width: 4),
+          _RosterFilterMenu(
+            filters: filters,
+            counts: counts,
+            active: _hasMenuFilters,
+            onChanged: onChanged,
+          ),
+        ],
       ],
     );
   }
@@ -1359,6 +1407,10 @@ final class _RowEntry extends _RosterEntry {
 
 final class _EmptyEntry extends _RosterEntry {
   const _EmptyEntry();
+}
+
+final class _SavedMatchesEntry extends _RosterEntry {
+  const _SavedMatchesEntry();
 }
 
 /// What the sessions of one project add up to on its header.
