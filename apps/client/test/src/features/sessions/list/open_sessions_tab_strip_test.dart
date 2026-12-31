@@ -128,26 +128,31 @@ void main() {
       expect(moves, isEmpty);
     });
 
-    for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
-      testWidgets('$kind uses drag for reorder and hold for rename', (
-        tester,
-      ) async {
+    group('two tabs on a phone', () {
+      late List<(int, int)> moves;
+      late List<String> chosen;
+      late List<String> closed;
+      final firstTab = find.byKey(const Key('open-session-tab-codex/0'));
+      final secondTab = find.byKey(const Key('open-session-tab-codex/1'));
+
+      Future<void> open(WidgetTester tester) async {
         tester.view
           ..physicalSize = const Size(390, 844)
           ..devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        final moves = <(int, int)>[];
-        final closed = <String>[];
+        moves = [];
+        chosen = [];
+        closed = [];
         await tester.pumpWidget(
           host(
             OpenSessionsTabStrip(
               refs: [
                 _ref('codex', '0', title: 'First'),
-                _ref('codex', '1', title: 'Second'),
+                _ref('codex', '1', title: 'Second ${'and longer ' * 8}'),
               ],
               activeKey: 'codex/0',
-              onSelect: (_) {},
+              onSelect: chosen.add,
               onClose: closed.add,
               onReorder: (oldIndex, newIndex) =>
                   moves.add((oldIndex, newIndex)),
@@ -161,40 +166,75 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final first = tester.getRect(
-          find.byKey(const Key('open-session-tab-codex/0')),
-        );
-        final second = tester.getRect(
-          find.byKey(const Key('open-session-tab-codex/1')),
-        );
-        final gesture = await tester.startGesture(second.center, kind: kind);
-        if (kind == PointerDeviceKind.touch) {
-          await tester.pump(const Duration(milliseconds: 600));
-        }
-        // Cross the insertion midpoint over real frames. A single teleport
-        // beyond the first tab can skip Flutter's intermediate insertion gap.
-        for (var frame = 1; frame <= 8; frame++) {
-          await gesture.moveTo(
-            Offset.lerp(second.center, first.center, frame / 8)!,
-          );
-          await tester.pump(const Duration(milliseconds: 32));
-        }
-        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+        testWidgets('$kind moves a tab', (tester) async {
+          await open(tester);
+          final from = tester.getCenter(secondTab);
+          final to = tester.getCenter(firstTab);
+          final gesture = await tester.startGesture(from, kind: kind);
+          if (kind == PointerDeviceKind.touch) {
+            await tester.pump(const Duration(milliseconds: 400));
+          }
+          // Cross the insertion midpoint over real frames. A single teleport
+          // beyond the first tab can skip Flutter's intermediate insertion gap.
+          for (var frame = 1; frame <= 8; frame++) {
+            await gesture.moveTo(Offset.lerp(from, to, frame / 8)!);
+            await tester.pump(const Duration(milliseconds: 32));
+          }
+          // Resting where the tab was carried to does not rename it.
+          await tester.pump(const Duration(seconds: 1));
+          await gesture.up();
+          await tester.pumpAndSettle();
+          expect(moves, [(1, 0)]);
+          expect(find.byType(AlertDialog), findsNothing);
+          expect(closed, isEmpty);
+        });
+      }
+
+      testWidgets('a longer hold renames, a slow tap only selects', (
+        tester,
+      ) async {
+        await open(tester);
+        // One long title leaves room for the other tab.
+        expect(tester.getSize(secondTab).width, lessThan(390 / 2));
+        var gesture = await tester.startGesture(tester.getCenter(secondTab));
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.byType(AlertDialog), findsNothing);
         await gesture.up();
         await tester.pumpAndSettle();
-        if (kind == PointerDeviceKind.mouse) {
-          expect(moves, [(1, 0)]);
-        } else {
-          expect(moves, isEmpty);
-          expect(find.byType(AlertDialog), findsOneWidget);
-          expect(
-            find.byKey(const Key('session-rename-dialog-input')),
-            findsOneWidget,
-          );
-        }
-        expect(closed, isEmpty);
+        expect(chosen, ['codex/1']);
+
+        gesture = await tester.startGesture(tester.getCenter(secondTab));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump();
+        expect(
+          find.byKey(const Key('session-rename-dialog-input')),
+          findsOneWidget,
+        );
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(chosen, ['codex/1']);
+        expect(moves, isEmpty);
       });
-    }
+
+      testWidgets('a slow press on the close button closes', (tester) async {
+        await open(tester);
+        final gesture = await tester.startGesture(
+          tester.getCenter(
+            find.byKey(const Key('open-session-tab-close-codex/1')),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(closed, ['codex/1']);
+        expect(chosen, isEmpty);
+      });
+    });
 
     testWidgets('keeps a single session visible and closable', (tester) async {
       await tester.pumpWidget(

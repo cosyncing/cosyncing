@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
@@ -256,13 +257,21 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                                   ),
                                   itemCount: refs.length,
                                   onReorderItem: reorder,
-                                  proxyDecorator: (child, index, animation) =>
-                                      child,
+                                  proxyDecorator: liftedWorkspaceTab,
                                   itemBuilder: (context, index) {
                                     final ref = refs[index];
                                     return WorkspaceTabReorderListener(
                                       key: Key('open-session-tab-${ref.key}'),
                                       index: index,
+                                      onTap: () => _selectTab(ref.key),
+                                      onHold: () => unawaited(
+                                        renameSession(
+                                          this.context,
+                                          tool: ref.tool,
+                                          sessionId: ref.id,
+                                          title: ref.title,
+                                        ),
+                                      ),
                                       child: _Tab(
                                         ref: ref,
                                         selected: ref.key == widget.activeKey,
@@ -595,8 +604,9 @@ class _Tab extends StatelessWidget {
             hoverColor: tokens.surface2,
             child: Container(
               constraints: BoxConstraints(
+                // On a phone, a long title leaves room for the next tab.
                 maxWidth: compact
-                    ? MediaQuery.sizeOf(context).width - 140
+                    ? math.min(MediaQuery.sizeOf(context).width * .42, 240)
                     : 240,
               ),
               padding: EdgeInsets.only(
@@ -637,21 +647,23 @@ class _Tab extends StatelessWidget {
                       const SizedBox(width: 4),
                       SizedBox.square(
                         dimension: closeExtent,
-                        child: IconButton(
-                          key: Key('open-session-tab-close-${ref.key}'),
-                          onPressed: onClose,
-                          icon: const StrokeIcon(StrokeGlyph.close, size: 14),
-                          tooltip: l10n.close,
-                          color: tokens.textTertiary,
-                          style: IconButton.styleFrom(
-                            padding: EdgeInsets.zero,
-                            visualDensity: VisualDensity.standard,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            minimumSize: Size.square(closeExtent),
-                            maximumSize: Size.square(closeExtent),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                tokens.radiusSm,
+                        child: WorkspaceTabButton(
+                          child: IconButton(
+                            key: Key('open-session-tab-close-${ref.key}'),
+                            onPressed: onClose,
+                            icon: const StrokeIcon(StrokeGlyph.close, size: 14),
+                            tooltip: l10n.close,
+                            color: tokens.textTertiary,
+                            style: IconButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.standard,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: Size.square(closeExtent),
+                              maximumSize: Size.square(closeExtent),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  tokens.radiusSm,
+                                ),
                               ),
                             ),
                           ),

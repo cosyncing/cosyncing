@@ -94,31 +94,35 @@ class _FileTabsStripState extends ConsumerState<FileTabsStrip> {
                   buildDefaultDragHandles: false,
                   itemCount: panes.length,
                   onReorderItem: widget.onReorder,
-                  proxyDecorator: (child, index, animation) => child,
+                  proxyDecorator: liftedWorkspaceTab,
                   itemBuilder: (context, index) {
                     final pane = panes[index];
+                    void select() {
+                      final activate = ref
+                          .read(
+                            workspaceTabSelectionProvider(region).notifier,
+                          )
+                          .select(
+                            pane.key,
+                            panes.map((pane) => pane.key).toList(),
+                            activeKey,
+                          );
+                      ref.read(focusedPaneProvider.notifier).state = activate
+                          ? pane.key
+                          : activeKey ?? pane.key;
+                      if (activate) widget.onSelect(pane);
+                    }
+
                     return WorkspaceTabReorderListener(
                       key: ValueKey<String>(pane.key),
                       index: index,
+                      onTap: select,
                       child: _FileTab(
                         pane: pane,
                         selected: pane.key == activeKey,
                         grouped: selected.contains(pane.key),
                         tokens: tokens,
-                        onSelect: () {
-                          final activate = ref
-                              .read(
-                                workspaceTabSelectionProvider(region).notifier,
-                              )
-                              .select(
-                                pane.key,
-                                panes.map((pane) => pane.key).toList(),
-                                activeKey,
-                              );
-                          ref.read(focusedPaneProvider.notifier).state =
-                              activate ? pane.key : activeKey ?? pane.key;
-                          if (activate) widget.onSelect(pane);
-                        },
+                        onSelect: select,
                         onClose: () => widget.onClose(pane),
                       ),
                     );
@@ -269,13 +273,15 @@ class _FileTab extends StatelessWidget {
                 const SizedBox(width: 4),
                 SizedBox.square(
                   dimension: 28,
-                  child: IconButton(
-                    key: Key('file-tab-close-${pane.key}'),
-                    tooltip: l10n.close,
-                    onPressed: onClose,
-                    padding: EdgeInsets.zero,
-                    color: tokens.textTertiary,
-                    icon: const StrokeIcon(StrokeGlyph.close, size: 14),
+                  child: WorkspaceTabButton(
+                    child: IconButton(
+                      key: Key('file-tab-close-${pane.key}'),
+                      tooltip: l10n.close,
+                      onPressed: onClose,
+                      padding: EdgeInsets.zero,
+                      color: tokens.textTertiary,
+                      icon: const StrokeIcon(StrokeGlyph.close, size: 14),
+                    ),
                   ),
                 ),
               ],
