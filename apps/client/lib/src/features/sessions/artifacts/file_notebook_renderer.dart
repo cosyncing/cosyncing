@@ -202,6 +202,8 @@ class _Cell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = Theme.of(context).textTheme;
+    // As Jupyter writes it, with a space for a cell that did not run.
+    final run = '[${cell.run ?? ' '}]';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -209,7 +211,7 @@ class _Cell extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
             child: Text(
-              '[${cell.run ?? ' '}]',
+              run,
               style: style.labelSmall?.copyWith(color: tokens.textTertiary),
             ),
           ),
