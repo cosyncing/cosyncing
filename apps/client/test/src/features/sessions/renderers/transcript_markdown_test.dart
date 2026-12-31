@@ -447,6 +447,25 @@ void main() {
       expect(spans.every((span) => !span.italic), isTrue);
     });
 
+    test('leaves the asterisks of paths and sums untouched, but not those '
+        'around words', () {
+      for (final text in [
+        'Only src/*.ts and lib/*.ts.',
+        'src/**/*.ts and lib/**/*.dart',
+        '2*3*4 is 24',
+      ]) {
+        final spans = parseTranscriptMarkdownInline(text);
+        expect(_plain(spans), text);
+        expect(spans.every((span) => !span.italic && !span.bold), isTrue);
+      }
+      for (final text in ['a (*b*) c', 'step 1**b**', '这是*b*吗']) {
+        final marked = parseTranscriptMarkdownInline(
+          text,
+        ).singleWhere((span) => span.italic || span.bold);
+        expect(marked.text, 'b', reason: text);
+      }
+    });
+
     test('merges adjacent runs that share styling', () {
       final spans = parseTranscriptMarkdownInline('plain text with no markers');
       expect(spans, hasLength(1));

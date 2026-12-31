@@ -84,6 +84,7 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   when one server is in another time zone. That server is named below the chart
   with its total.
 - The hours below the chart "When you work" in Usage overview stand under their bars.
+- In the phone and browser apps, paths such as `src/*.ts` keep their asterisks in messages.
 
 ## 0.17.0 — 2026-12-31
 
