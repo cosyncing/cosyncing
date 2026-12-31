@@ -109,8 +109,8 @@ that holds the message.
 
 On wide screens, the session and file tab strips are 32 dp high. The fixed
 Overview icon has a 32 dp square target. Compact session tabs retain 40 dp
-touch targets and take at most 42% of the width, so a long title leaves room for
-the next tab. Both strips scroll sideways with a mouse wheel. A mouse drags a tab
+touch targets. Two or more take at most 42% of the width each, so a long title
+leaves room for the next tab. Both strips scroll sideways with a mouse wheel. A mouse drags a tab
 at once. A finger lifts it after 0.3 seconds, and moving it then changes the order;
 0.9 seconds without moving open Rename for a session. The right
 panel’s **Close all** applies to the current session’s files, artifacts,

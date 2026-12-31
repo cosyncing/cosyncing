@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
@@ -229,6 +228,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                                       key: Key('open-session-tab-${ref.key}'),
                                       ref: ref,
                                       selected: ref.key == widget.activeKey,
+                                      alone: refs.length == 1,
                                       grouped: this.ref
                                           .watch(
                                             workspaceTabSelectionProvider(
@@ -275,6 +275,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                                       child: _Tab(
                                         ref: ref,
                                         selected: ref.key == widget.activeKey,
+                                        alone: refs.length == 1,
                                         grouped: this.ref
                                             .watch(
                                               workspaceTabSelectionProvider(
@@ -532,6 +533,7 @@ class _Tab extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.onClose,
+    this.alone = false,
     this.grouped = false,
     this.promptTarget = false,
     this.showLiveStatus = true,
@@ -542,6 +544,9 @@ class _Tab extends StatelessWidget {
   final SessionRef ref;
   final bool selected;
   final bool grouped;
+
+  /// Whether no other tab needs room beside this one.
+  final bool alone;
   final bool showLiveStatus;
   final bool unreadCompletion;
 
@@ -604,10 +609,12 @@ class _Tab extends StatelessWidget {
             hoverColor: tokens.surface2,
             child: Container(
               constraints: BoxConstraints(
-                // On a phone, a long title leaves room for the next tab.
-                maxWidth: compact
-                    ? math.min(MediaQuery.sizeOf(context).width * .42, 240)
-                    : 240,
+                maxWidth: !compact
+                    ? 240
+                    : alone
+                    ? MediaQuery.sizeOf(context).width - 140
+                    // A long title leaves room for the next tab.
+                    : (MediaQuery.sizeOf(context).width * .42).clamp(148, 240),
               ),
               padding: EdgeInsets.only(
                 left: compact ? 8 : 12,
