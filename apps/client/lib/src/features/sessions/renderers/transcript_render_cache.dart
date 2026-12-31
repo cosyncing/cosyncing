@@ -189,6 +189,8 @@ bool sameTranscriptMarkdownBlock(MarkdownBlock a, MarkdownBlock b) {
     ),
     (final MarkdownCodeBlock x, final MarkdownCodeBlock y) =>
       x.code == y.code && x.language == y.language && x.closed == y.closed,
+    (final MarkdownFormula x, final MarkdownFormula y) =>
+      x.written == y.written,
     (final MarkdownBlockquote x, final MarkdownBlockquote y) => sameRuns(
       x.spans,
       y.spans,

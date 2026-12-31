@@ -288,6 +288,49 @@ void main() {
     );
   }
 
+  testWidgets('Ctrl-click opens what plain text names under the pointer', (
+    tester,
+  ) async {
+    const text =
+        'See https://example.com/a?b=1. The fault is in '
+        'transfer/notes.md:12: maybe';
+    final client = _SearchClient()
+      ..paths['transfer/notes.md'] = 'transfer/notes.md';
+    final urls = <Uri>[];
+    transcriptLinkOpener = urls.add;
+    addTearDown(() => transcriptLinkOpener = null);
+    await tester.pumpWidget(_subject(client, text: text));
+    await tester.pumpAndSettle();
+    Future<void> click(String word, {bool held = true}) async {
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.text(text, findRichText: true).last,
+      );
+      final start = text.indexOf(word);
+      final box = paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: start, extentOffset: start + 1),
+          )
+          .first
+          .toRect();
+      if (held) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.tapAt(
+        paragraph.localToGlobal(box.center),
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      if (held) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await click('example', held: false);
+    await click('fault');
+    expect(urls, isEmpty);
+    expect(client.fsReadPaths, isEmpty);
+    await click('example');
+    expect(urls, [Uri.parse('https://example.com/a?b=1')]);
+    await click('notes');
+    expect(client.fsReadPaths, ['transfer/notes.md']);
+  });
+
   testWidgets('modified clicks outside selected text keep their own action', (
     tester,
   ) async {

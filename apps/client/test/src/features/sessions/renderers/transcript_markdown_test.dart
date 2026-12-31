@@ -728,6 +728,47 @@ void main() {
     });
   });
 
+  group('formulas', () {
+    List<String> formulas(String source) => [
+      for (final block in parseTranscriptMarkdown(source))
+        ...switch (block) {
+          MarkdownFormula(:final tex) => ['block: $tex'],
+          MarkdownParagraph(:final spans) => [
+            for (final span in spans)
+              if (span.math) span.text,
+          ],
+          _ => const [],
+        },
+    ];
+
+    for (final (source, expected) in [
+      (r'the mean $\bar{x}$ of $n$ parts', [r'$\bar{x}$', r'$n$']),
+      (r'it costs $5 and $10', <String>[]),
+      (r'from $5 to $x$', [r'$x$']),
+      (r'a $ b $ c', <String>[]),
+      (r'\$x$ and `$y$`', <String>[]),
+      ('a \$x\ny\$ b', <String>[]),
+      (r'$a \$ b$', [r'$a \$ b$']),
+      (r'so $$x + 1$$ holds', [r'$$x + 1$$']),
+      (r'**bold $a*b$**', [r'$a*b$']),
+      ('before\n\$\$\nx = 1\n\n- y\n\$\$\nafter', ['block: x = 1\n\n- y']),
+      (r'$$x$$', ['block: x']),
+      ('```math\nx\n```', ['block: x']),
+      ('\$\$\nx = 1', <String>[]),
+      ('```math\nx', <String>[]),
+    ]) {
+      test('are read from ${source.replaceAll('\n', '⏎')}', () {
+        expect(formulas(source), expected);
+      });
+    }
+
+    test('that are not closed leave the text as it is', () {
+      const source = 'so\n\$\$\nx = 1\ny = 2';
+      final blocks = parseTranscriptMarkdown(source);
+      expect(_plain((blocks.single as MarkdownParagraph).spans), source);
+    });
+  });
+
   group('isTranscriptHttpUrl', () {
     test('accepts http and https URLs', () {
       expect(isTranscriptHttpUrl('http://example.com'), isTrue);

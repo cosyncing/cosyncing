@@ -29,6 +29,11 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   you can sort by a tap on a column, JSON as a tree that opens and closes, and
   Jupyter notebooks with their text, code and outputs. **Source** still shows the
   file as it is.
+- Formulas written in LaTeX are drawn in messages and Markdown files of the phone and
+  browser apps: `$…$`, `$$…$$` and blocks marked `math`. Copying one gives its
+  source. Prices with a dollar sign stay text.
+- With Ctrl or Cmd held, a click in the browser app opens an address or file name in
+  any text of a conversation, also in command output.
 - The file viewer of the phone and browser apps has a search. Lines you select there
   can be quoted in your message together with the file's name and their numbers, and
   copied lines keep their line breaks.

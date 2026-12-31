@@ -229,6 +229,9 @@ export class SecureWebRoute {
               : request.body,
             signal: AbortSignal.any([request.signal, abort.signal]),
             redirect: "manual",
+            // Pass a compressed answer on as it is. Unpacked, it would still
+            // carry its content-encoding, and the browser would refuse it.
+            decompress: false,
           });
         } catch (error) {
           if (abort.signal.aborted || request.signal.aborted)
