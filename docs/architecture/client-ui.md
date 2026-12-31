@@ -62,8 +62,9 @@ Text the parser does not recognize must survive byte for byte. Formulas follow t
 desktop's rules, which keep prices as text; one that is not closed or cannot be
 read stays as written. `transcript_formula.dart` draws them with the package's
 glyphs and lays their source, unseen, behind them, since that is what selecting and
-copying read. Inline scanning is
-also length-bounded, because unbounded rescans of pathological input are
+copying read. A browser would load every font of the app before its first frame, so
+the web build lists these apart (`FormulaFonts.json`) and they load with the first
+formula. Inline scanning is also length-bounded, because unbounded rescans of pathological input are
 quadratic.
 
 Lists carry a depth per item. Nesting is read from two columns past the parent's

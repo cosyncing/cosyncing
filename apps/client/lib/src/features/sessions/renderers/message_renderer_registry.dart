@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:broker_contract/broker_contract.dart';
@@ -25,6 +26,7 @@ import 'package:cosyncing_client/src/features/sessions/transcript/transcript_fil
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_steps.dart';
 import 'package:cosyncing_client/src/features/settings/controller/conversation_display_controller.dart';
 import 'package:cosyncing_client/src/formatting/file_size.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';

@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import packageJson from '../../../package.json';
-import { assertNoRuntimeRoutes, buildCacheManifest, stampWorkerSource } from '../build-web-cache.ts';
+import { assertNoRuntimeRoutes, buildCacheManifest, deferFormulaFonts, stampWorkerSource } from '../build-web-cache.ts';
 import { WEB_BASE_HREF, WEB_BUILD_COMMAND } from '../build-web.ts';
 import { CLIENT_ROOT, REPOSITORY_ROOT } from '../run-client-command.ts';
 
@@ -1075,11 +1075,21 @@ async function casePreviewAssetsDoNotDelayInstall(): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'cosyncing-preview-cache-'));
   try {
     for (const file of ['index.html', 'main.dart.js', 'main.dart.js_1.part.js',
-      'assets/packages/pdfrx/assets/pdfium.wasm', 'assets/fonts/Lato.ttf']) {
+      'assets/packages/pdfrx/assets/pdfium.wasm', 'assets/fonts/Lato.ttf',
+      'assets/packages/flutter_math_fork/lib/KaTeX.ttf']) {
       await mkdir(join(root, file, '..'), { recursive: true });
       await writeFile(join(root, file), `fixture ${file}`);
     }
+    const font = (family: string) => ({ family, fonts: [{ asset: `${family}.ttf` }] });
+    const formula = font('packages/flutter_math_fork/KaTeX_Main');
+    const fonts = join(root, 'assets', 'FontManifest.json');
+    await writeFile(fonts, JSON.stringify([font('Lato'), formula]));
+    await deferFormulaFonts(root);
+    checkEqual(await readFile(fonts, 'utf8'), JSON.stringify([font('Lato')]), 'the start loads no fonts for formulas');
+    checkEqual(await readFile(join(root, 'assets', 'FormulaFonts.json'), 'utf8'), JSON.stringify([formula]),
+      'the app finds the fonts for formulas in a list of their own');
     const manifest = await buildCacheManifest(root);
+    check(manifest.runtime.includes('assets/packages/flutter_math_fork/lib/KaTeX.ttf'), 'fonts for formulas load on demand');
     check(manifest.runtime.includes('main.dart.js_1.part.js'), 'deferred viewer code loads on demand');
     check(manifest.runtime.includes('assets/packages/pdfrx/assets/pdfium.wasm'), 'PDF engine loads on demand');
     check(!manifest.precache.some((file) => file.includes('pdfrx') || file.endsWith('.part.js')),
