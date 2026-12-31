@@ -289,6 +289,9 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
       case MarkdownTable(:final header, :final alignments, :final rows):
         return _buildTable(theme, baseStyle, header, alignments, rows);
 
+      case MarkdownFormula(:final tex, :final written):
+        return _Formula(tex: tex, written: written, style: baseStyle);
+
       // Code blocks are handled by the caller so they can carry a stable index.
       case MarkdownCodeBlock(:final code):
         return Text(code, style: baseStyle);
@@ -415,6 +418,20 @@ mixin _MarkdownBlockBuilder<T extends StatefulWidget> on State<T> {
     final href = span.href;
     final continues = href != null && previous?.href == href;
     final style = _styleFor(theme, baseStyle, span);
+    if (span.math) {
+      final display = span.text.startsWith(r'$$');
+      final marks = display ? 2 : 1;
+      return WidgetSpan(
+        alignment: PlaceholderAlignment.baseline,
+        baseline: TextBaseline.alphabetic,
+        child: _Formula.inline(
+          tex: span.text.substring(marks, span.text.length - marks).trim(),
+          written: span.text,
+          style: style,
+          display: display,
+        ),
+      );
+    }
     if (span.href != null && isTranscriptHttpUrl(span.href)) {
       final uri = Uri.tryParse(span.href!.trim());
       if (uri != null) {
@@ -514,7 +531,11 @@ SelectedMarkdown _writeSelected(
   if (range == null || range.end > text.length) return selected;
 
   final MarkdownCopy? copy;
-  if (block is MarkdownCodeBlock) {
+  if (block is MarkdownFormula) {
+    // Half a formula is no formula.
+    final written = text.substring(range.start, range.end);
+    copy = (alone: written, joined: written);
+  } else if (block is MarkdownCodeBlock) {
     copy = copyMarkdownCode(
       block,
       source: text,
@@ -779,6 +800,7 @@ class _MarkdownDocumentState extends State<_MarkdownDocument>
         italic: span.italic,
         code: span.code,
         strikethrough: span.strikethrough,
+        math: span.math,
         href: span.href,
         isTarget: span.isTarget,
       );

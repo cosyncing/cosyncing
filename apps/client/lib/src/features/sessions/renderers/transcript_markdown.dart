@@ -28,6 +28,7 @@ class MarkdownInline {
     this.italic = false,
     this.code = false,
     this.strikethrough = false,
+    this.math = false,
     this.href,
     this.isTarget = false,
   });
@@ -47,6 +48,10 @@ class MarkdownInline {
   /// Whether the run renders struck through.
   final bool strikethrough;
 
+  /// Whether the run is a formula. Its [text] keeps the dollar signs, so it
+  /// reads as written wherever it cannot be drawn.
+  final bool math;
+
   /// Link target when the run sits inside a link, otherwise null.
   final String? href;
 
@@ -62,12 +67,21 @@ class MarkdownInline {
       other.italic == italic &&
       other.code == code &&
       other.strikethrough == strikethrough &&
+      other.math == math &&
       other.href == href &&
       other.isTarget == isTarget;
 
   @override
-  int get hashCode =>
-      Object.hash(text, bold, italic, code, strikethrough, href, isTarget);
+  int get hashCode => Object.hash(
+    text,
+    bold,
+    italic,
+    code,
+    strikethrough,
+    math,
+    href,
+    isTarget,
+  );
 
   @override
   String toString() {
@@ -76,6 +90,7 @@ class MarkdownInline {
       if (italic) 'italic',
       if (code) 'code',
       if (strikethrough) 'strike',
+      if (math) 'math',
       if (href != null) 'href=$href',
       if (isTarget) 'target',
     ];
@@ -193,6 +208,18 @@ class MarkdownCodeBlock extends MarkdownBlock {
 
   /// Whether a closing fence was found. False for mid-stream chunks.
   final bool closed;
+}
+
+/// A formula on lines of its own: between `$$`, or in a fence marked `math`.
+class MarkdownFormula extends MarkdownBlock {
+  /// Creates a formula.
+  const MarkdownFormula(this.tex, {required this.written, super.source});
+
+  /// The LaTeX alone.
+  final String tex;
+
+  /// The formula as it was written, for when it cannot be drawn.
+  final String written;
 }
 
 /// A `>` quoted block.
@@ -353,11 +380,33 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
         body.add(_withoutIndent(candidate, indent));
         i++;
       }
+      final source = _sourceOf(lines, starts, first, i);
+      final code = body.join('\n');
       blocks.add(
-        MarkdownCodeBlock(
-          body.join('\n'),
-          language: language,
-          closed: closed,
+        closed && language == 'math' && code.length <= markdownFormulaLimit
+            ? MarkdownFormula(
+                code,
+                written: lines.sublist(first, i).join('\n'),
+                source: source,
+              )
+            : MarkdownCodeBlock(
+                code,
+                language: language,
+                closed: closed,
+                source: source,
+              ),
+      );
+      continue;
+    }
+
+    final formulaEnd = _formulaEnd(lines, i);
+    if (formulaEnd != -1) {
+      i = formulaEnd;
+      final written = lines.sublist(first, i).join('\n').trim();
+      blocks.add(
+        MarkdownFormula(
+          written.substring(2, written.length - 2).trim(),
+          written: written,
           source: _sourceOf(lines, starts, first, i),
         ),
       );
@@ -446,6 +495,7 @@ List<MarkdownBlock> parseTranscriptMarkdown(String? source) {
     final buffer = <String>[];
     while (i < lines.length &&
         !_startsNewBlock(lines[i]) &&
+        _formulaEnd(lines, i) == -1 &&
         !_tableStartsAt(lines, i)) {
       buffer.add(lines[i]);
       i++;
@@ -614,6 +664,40 @@ bool _startsNewBlock(String line) {
       _bulletPattern.hasMatch(line) ||
       _orderedPattern.hasMatch(line);
 }
+
+/// The longest formula that is drawn, in code units.
+const int markdownFormulaLimit = 4096;
+
+/// The line after the `$$` formula that starts at [lines] index [i], or -1
+/// where none does. One that is not closed is text, as in the middle of a
+/// reply that is still coming in.
+int _formulaEnd(List<String> lines, int i) {
+  final opening = lines[i].trim();
+  if (!opening.startsWith(r'$$') || _indentWidth(lines[i]) > 3) return -1;
+  var close = opening.indexOf(r'$$', 2);
+  if (close != -1) {
+    // Words after it make it part of a sentence.
+    return close > 2 && close == opening.length - 2 ? i + 1 : -1;
+  }
+  var length = opening.length;
+  for (var j = i + 1; j < lines.length; j++) {
+    final line = lines[j].trimRight();
+    length += line.length + 1;
+    if (length > markdownFormulaLimit) return -1;
+    close = line.indexOf(r'$$');
+    if (close != -1) return close == line.length - 2 ? j + 1 : -1;
+  }
+  return -1;
+}
+
+/// A formula inside a line. No space inside its dollars and no digit after
+/// them, so that prices are not taken for one.
+final RegExp _inlineFormula = RegExp(
+  r'\$(?![\s$])(?:\\.|[^$\n`\\])*?(?:\\.|[^\s$`\\])\$(?!\d)',
+);
+
+/// A `$$` formula that shares its lines with other text.
+final RegExp _displayFormula = RegExp(r'\$\$[^$`]*[^$`\s][^$`]*\$\$');
 
 /// Whether a pipe table begins at [lines] index [i]: a pipe-bearing header row
 /// whose immediate successor is a delimiter row with the same column count.
@@ -814,6 +898,33 @@ void _parseInlineInto(
         _isAsciiPunctuation(source[i + 1])) {
       buffer.write(source[i + 1]);
       i += 2;
+      continue;
+    }
+
+    if (char == r'$' && style.href == null) {
+      final formula =
+          (_displayFormula.matchAsPrefix(source, i) ??
+                  _inlineFormula.matchAsPrefix(source, i))
+              ?.group(0);
+      if (formula != null && formula.length <= markdownFormulaLimit) {
+        flush();
+        out.add(
+          MarkdownInline(
+            formula,
+            math: true,
+            bold: style.bold,
+            italic: style.italic,
+            strikethrough: style.strikethrough,
+          ),
+        );
+        i += formula.length;
+        continue;
+      }
+      // Both dollars of an opening pair are text, not a formula from the
+      // second one on.
+      final dollars = _runLength(source, i, r'$');
+      buffer.write(source.substring(i, i + dollars));
+      i += dollars;
       continue;
     }
 
@@ -1201,6 +1312,8 @@ List<MarkdownInline> _mergeRuns(List<MarkdownInline> runs) {
         previous.italic == run.italic &&
         previous.code == run.code &&
         previous.strikethrough == run.strikethrough &&
+        !previous.math &&
+        !run.math &&
         previous.href == run.href &&
         !previous.isTarget &&
         !run.isTarget) {
@@ -1272,6 +1385,7 @@ bool transcriptMarkdownLooksPlain(String? source) {
       !span.italic &&
       !span.code &&
       !span.strikethrough &&
+      !span.math &&
       span.href == null &&
       span.text == text.trim();
 }

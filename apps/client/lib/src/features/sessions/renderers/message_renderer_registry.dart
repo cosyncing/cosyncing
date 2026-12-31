@@ -28,6 +28,7 @@ import 'package:cosyncing_client/src/formatting/file_size.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 part 'conversation_message_widgets.dart';
@@ -39,6 +40,7 @@ part 'tool_family_views.dart';
 part 'tool_message_cards.dart';
 part 'transcript_code_block.dart';
 part 'transcript_file_link.dart';
+part 'transcript_formula.dart';
 part 'transcript_markdown_body.dart';
 part 'transcript_message_widgets.dart';
 part 'transcript_row.dart';
