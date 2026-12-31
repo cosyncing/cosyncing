@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:cosyncing_client/src/features/sessions/list/open_sessions_split.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/local/app_database.dart';
 import 'package:drift/drift.dart';
@@ -23,6 +24,11 @@ const String openSessionMembershipSettingKeyPrefix = 'open_session_v2:';
 /// navigation authority over another window.
 const String openSessionsActiveHintSettingKeyPrefix =
     'open_sessions_active_hint_v2:';
+
+/// Prefix for how a server's open tabs are shared between two places.
+///
+/// Like the active hint it belongs to a window, and serves the next start.
+const String openSessionsSplitSettingKeyPrefix = 'open_sessions_split:';
 
 /// One-time marker preventing a closed v2 set from re-importing legacy rows.
 const String openSessionsMigrationSettingKeyPrefix =
@@ -140,6 +146,15 @@ abstract interface class LosslessOpenSessionsStore
   Future<void> clearMembers(String sourceKey);
 }
 
+/// A store that also keeps how the tabs are shared between two places.
+abstract interface class SplitOpenSessionsStore {
+  /// Loads the split of [sourceKey], or null without one.
+  Future<OpenSessionsSplit?> loadSplit(String sourceKey);
+
+  /// Saves the split of [sourceKey], or removes it.
+  Future<void> saveSplit(String sourceKey, OpenSessionsSplit? split);
+}
+
 @immutable
 final class _OpenSessionMembership {
   const _OpenSessionMembership({
@@ -185,7 +200,8 @@ final class _OpenSessionMembership {
 }
 
 /// Drift-backed [OpenSessionsStore] over the shared app settings table.
-class DriftOpenSessionsStore implements LosslessOpenSessionsStore {
+class DriftOpenSessionsStore
+    implements LosslessOpenSessionsStore, SplitOpenSessionsStore {
   /// Creates the store over [database].
   DriftOpenSessionsStore(this.database);
 
@@ -208,6 +224,9 @@ class DriftOpenSessionsStore implements LosslessOpenSessionsStore {
 
   String _activeHintKey(String sourceKey) =>
       '$openSessionsActiveHintSettingKeyPrefix${_encodedKey(sourceKey)}';
+
+  String _splitKey(String sourceKey) =>
+      '$openSessionsSplitSettingKeyPrefix${_encodedKey(sourceKey)}';
 
   String _migrationKey(String profileId) =>
       '$openSessionsMigrationSettingKeyPrefix${_encodedKey(profileId)}';
@@ -362,9 +381,25 @@ class DriftOpenSessionsStore implements LosslessOpenSessionsStore {
   }
 
   @override
-  Future<void> saveActiveHint(String sourceKey, String? sessionKey) async {
-    final key = _activeHintKey(sourceKey);
-    if (sessionKey == null) {
+  Future<void> saveActiveHint(String sourceKey, String? sessionKey) =>
+      _put(_activeHintKey(sourceKey), sessionKey);
+
+  @override
+  Future<OpenSessionsSplit?> loadSplit(String sourceKey) async {
+    final row =
+        await (database.select(database.appSettingRows)
+              ..where((table) => table.key.equals(_splitKey(sourceKey))))
+            .getSingleOrNull();
+    return row == null ? null : OpenSessionsSplit.fromJsonString(row.value);
+  }
+
+  @override
+  Future<void> saveSplit(String sourceKey, OpenSessionsSplit? split) =>
+      _put(_splitKey(sourceKey), split?.toJsonString());
+
+  /// Writes one setting, or removes it.
+  Future<void> _put(String key, String? value) async {
+    if (value == null) {
       await (database.delete(
         database.appSettingRows,
       )..where((table) => table.key.equals(key))).go();
@@ -375,7 +410,7 @@ class DriftOpenSessionsStore implements LosslessOpenSessionsStore {
         .insertOnConflictUpdate(
           AppSettingRowsCompanion.insert(
             key: key,
-            value: sessionKey,
+            value: value,
             updatedAt: DateTime.now(),
           ),
         );
@@ -410,6 +445,10 @@ class DriftOpenSessionsStore implements LosslessOpenSessionsStore {
       if (active != null &&
           from.any((membership) => membership.ref.key == active)) {
         await saveActiveHint(toSourceKey, active);
+        // The places go with the tabs, unless others are open there already.
+        if (existing.isEmpty) {
+          await saveSplit(toSourceKey, await loadSplit(fromSourceKey));
+        }
       }
     });
   }
@@ -422,6 +461,7 @@ class DriftOpenSessionsStore implements LosslessOpenSessionsStore {
           ))
           .go();
       await saveActiveHint(sourceKey, null);
+      await saveSplit(sourceKey, null);
     });
   }
 

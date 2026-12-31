@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:broker_contract/broker_contract.dart';
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/features/attention/controller/attention_feed_runtime.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_store.dart';
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
@@ -571,6 +572,178 @@ void main() {
         expect(app.openTabKeys, ['codex/s2']);
         expect(app.activeTabKey, 'codex/s2');
         expect(find.byKey(const Key('workspace-roster-pane')), findsNothing);
+      },
+    );
+
+    featureTest(
+      'two sessions share a wide window: each keeps its tabs and its text, '
+      'both are read, and a restart brings them back',
+      (f) async {
+        final studio = studioWithThree(f);
+        await f.storage.seedServer(studio);
+        var app = await f.launch();
+        Finder page(String id) =>
+            find.byKey(Key('retained-session-page-codex/$id'));
+        Finder field(String id) =>
+            find.descendant(of: page(id), matching: promptField);
+        Finder text(String id, String text) =>
+            find.descendant(of: page(id), matching: find.text(text));
+        await app.openFromRoster('s1', cwd: '/work/studio');
+        await app.enterText(field('s1'), 'for login');
+        await app.openFromRoster('s2');
+
+        // A tab pulled to the right edge gets that half.
+        final mouse = await app.tester.startGesture(
+          app.tester.getCenter(app.tab('s1')),
+          kind: PointerDeviceKind.mouse,
+        );
+        await mouse.moveBy(const Offset(0, 40));
+        await app.tester.pump();
+        final whole = app.tester.getRect(page('s2'));
+        await mouse.moveTo(whole.centerRight - const Offset(40, 0));
+        await app.tester.pump();
+        expect(find.byKey(const Key('workspace-drop-target')), findsOneWidget);
+        await mouse.up();
+        await app.settle();
+        final first = app.tester.getRect(page('s2'));
+        final second = app.tester.getRect(page('s1'));
+        expect(first.right, lessThan(second.left));
+        expect(first.top, second.top);
+        expect(first.width, closeTo(second.width, 1));
+        expect(text('s1', 'for login'), findsOneWidget);
+        expect(app.activeTabKey, 'codex/s1');
+        expect(
+          {
+            for (final seen in app.container.read(
+              visibleAttentionSessionsProvider,
+            ))
+              seen.sessionId,
+          },
+          {'s1', 's2'},
+        );
+
+        // One press is enough to write on the other side.
+        await app.tester.tap(field('s2'));
+        await app.settle();
+        app.tester.testTextInput.enterText('for styles');
+        await app.settle();
+        expect(app.activeTabKey, 'codex/s2');
+        expect(text('s2', 'for styles'), findsOneWidget);
+        expect(text('s1', 'for login'), findsOneWidget);
+
+        // A session from the list comes to the side in use; one that is open
+        // on the other side is shown there.
+        await app.openFromRoster('s3');
+        expect(app.tester.getRect(page('s3')), first);
+        await app.openFromRoster('s1');
+        expect(app.tester.getRect(page('s1')), second);
+        expect(app.activeTabKey, 'codex/s1');
+
+        // The line moves with the keys and evens out with Home.
+        final line = find.byKey(const Key('workspace-places-sash'));
+        await app.tester.drag(line, const Offset(-60, 0));
+        await app.settle();
+        expect(app.tester.getRect(page('s1')).left, lessThan(second.left));
+        await app.chord(LogicalKeyboardKey.home);
+        expect(app.tester.getRect(page('s1')), second);
+
+        app = await f.restart();
+        await app.pumpUntil(
+          () => page('s1').evaluate().isNotEmpty,
+          reason: 'the open sessions come back',
+        );
+        await app.settle();
+        expect(app.tester.getRect(page('s1')), second);
+        expect(app.tester.getRect(page('s3')), first);
+
+        // Overview may take a side; a second time chooses that side.
+        await app.tapKey('sessions-workspace-overview');
+        expect(find.byKey(const Key('workspace-overview')), findsOneWidget);
+        expect(app.tester.getRect(page('s3')), first);
+        await app.tester.tap(app.tab('s1'));
+        await app.settle();
+
+        // Undo brings the tabs back to their side.
+        await app.tester.tap(
+          find.byKey(const Key('workspace-close-all-tabs')).last,
+        );
+        await app.settle();
+        expect(app.openTabKeys, ['codex/s2', 'codex/s3']);
+        await app.tap(find.text(en.workspaceUndoCloseTabs));
+        expect(app.tester.getRect(page('s1')), second);
+        expect(app.tester.getRect(page('s3')), first);
+
+        // The last tab of a side leaves the whole room to the other.
+        await app.tapKey('open-session-tab-close-codex/s1');
+        expect(app.tester.getRect(page('s3')), whole);
+        expect(app.openTabKeys, ['codex/s2', 'codex/s3']);
+      },
+    );
+
+    featureTest(
+      'on a phone the second session stands below; without room for both the '
+      'one in use is shown and the other waits',
+      (f) async {
+        final studio = studioWithThree(f);
+        await f.storage.seedServer(studio);
+        final app = await f.launch(viewport: FeatureViewport.phone);
+        Finder page(String id) =>
+            find.byKey(Key('retained-session-page-codex/$id'));
+        // Not found while its page is kept off screen.
+        Finder field(String id) =>
+            find.descendant(of: page(id), matching: promptField);
+        await app.tapKey('workspace-open-drawer');
+        await app.openFromRoster('s1', cwd: '/work/studio');
+        await app.tapKey('workspace-open-drawer');
+        await app.tester.tap(app.row('s2'), buttons: kSecondaryButton);
+        await app.settle();
+        await app.tap(find.text(en.workspaceOpenBelow));
+        final above = app.tester.getRect(page('s1'));
+        expect(above.bottom, lessThan(app.tester.getRect(page('s2')).top));
+        expect(above.width, 390);
+
+        // A finger moves the line and evens it with a double tap.
+        final line = find.byKey(const Key('workspace-places-sash'));
+        await app.tester.drag(line, const Offset(0, -60));
+        await app.settle();
+        expect(app.tester.getRect(page('s1')).height, lessThan(above.height));
+        await app.tester.tap(line);
+        await app.tester.pump(const Duration(milliseconds: 100));
+        await app.tester.tap(line);
+        await app.settle();
+        expect(app.tester.getRect(page('s1')), above);
+
+        // An open keyboard leaves room for one.
+        await app.tester.tap(field('s2'));
+        app.tester.view.viewInsets = const FakeViewPadding(bottom: 340);
+        await app.settle();
+        expect(field('s1'), findsNothing);
+        app.tester.testTextInput.enterText('for styles');
+        await app.settle();
+        expect(
+          find.descendant(of: page('s2'), matching: find.text('for styles')),
+          findsOneWidget,
+          reason: 'the caret stays in the field while the other side leaves',
+        );
+        await app.tap(find.byTooltip(en.workspaceOtherSide));
+        expect(field('s1'), findsOneWidget);
+        expect(field('s2'), findsNothing);
+        app.tester.view.resetViewInsets();
+        await app.settle();
+        expect(app.tester.getRect(page('s1')), above);
+        expect(field('s2'), findsOneWidget);
+
+        // A resting finger opens the tab's menu.
+        final finger = await app.tester.startGesture(
+          app.tester.getCenter(app.tab('s1')),
+        );
+        await app.tester.pump(const Duration(seconds: 1));
+        await finger.up();
+        await app.settle();
+        await app.tap(find.text(en.workspaceOneSide));
+        expect(field('s2'), findsNothing);
+        expect(app.tester.getRect(page('s1')).height, greaterThan(700));
+        expect(app.openTabKeys, ['codex/s1', 'codex/s2']);
       },
     );
   });

@@ -171,6 +171,8 @@ void main() {
       greaterThan(asked),
       reason: 'moving again asks again',
     );
+    // What was asked for lands before the test ends.
+    await _pumpFor(tester, const Duration(seconds: 5));
   });
 
   testWidgets('a long fast fling asks for a bounded number of pages', (

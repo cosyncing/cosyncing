@@ -38,6 +38,12 @@ class OpenSessionsTabStrip extends ConsumerStatefulWidget {
     this.onOpenRoster,
     this.showLiveStatus = true,
     this.unreadCompletionKeys = const {},
+    this.width,
+    this.second = false,
+    this.inUse = true,
+    this.splitButton,
+    this.tabMenu,
+    this.pull,
     super.key,
   });
 
@@ -49,6 +55,30 @@ class OpenSessionsTabStrip extends ConsumerStatefulWidget {
 
   /// Space above and below a tab, where the strip's plane shows.
   static const double tabInset = 4;
+
+  /// The strip's height in this window.
+  static double heightIn(BuildContext context) =>
+      WindowSizeClass.of(context) != WindowSizeClass.expanded
+      ? compactHeight
+      : height;
+
+  /// The strip's width; the window's by default.
+  final double? width;
+
+  /// Whether these are the tabs of the second of two places.
+  final bool second;
+
+  /// Whether this is the place used last, so that its open tab stands out.
+  final bool inUse;
+
+  /// A button at the end for a second place, or for the other one.
+  final OpenSessionsSplitButton? splitButton;
+
+  /// What a tab's menu offers besides Rename.
+  final List<SessionMenuEntry> Function(SessionRef)? tabMenu;
+
+  /// Follows a tab moved out of the strip.
+  final WorkspaceTabPull Function(SessionRef)? pull;
 
   /// The open sessions, left to right.
   final List<SessionRef> refs;
@@ -102,6 +132,14 @@ class OpenSessionsTabStrip extends ConsumerStatefulWidget {
       _OpenSessionsTabStripState();
 }
 
+/// The button at the end of the tabs that opens a second place, joins the two
+/// again, or shows the one there is no room for.
+typedef OpenSessionsSplitButton = ({
+  String label,
+  VoidCallback onPressed,
+  bool always,
+});
+
 class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
   /// Owned so the wheel handler and the bottom scrollbar can drive the same
   /// position the list scrolls.
@@ -120,9 +158,11 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
     super.dispose();
   }
 
+  String get _region => sessionTabsRegion(second: widget.second);
+
   void _selectTab(String key) {
     final activate = ref
-        .read(workspaceTabSelectionProvider('sessions').notifier)
+        .read(workspaceTabSelectionProvider(_region).notifier)
         .select(
           key,
           widget.refs.map((entry) => entry.key).toList(),
@@ -170,8 +210,19 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
     final tokens = context.tokens;
     final l10n = AppLocalizations.of(context);
     final compact = WindowSizeClass.of(context) != WindowSizeClass.expanded;
+    final split = widget.splitButton;
+    final closeAll = refs.isEmpty ? null : widget.onCloseAll;
+    final buttonStyle = compact
+        ? IconButton.styleFrom(
+            fixedSize: const Size(40, 40),
+            minimumSize: const Size(40, 40),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          )
+        : null;
+    final width = widget.width ?? MediaQuery.sizeOf(context).width;
     return WorkspaceTabSelectionRegion(
-      region: 'sessions',
+      region: _region,
       activeKey: widget.activeKey,
       child: Container(
         height: compact
@@ -184,14 +235,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
             if (widget.onOpenRoster != null)
               IconButton(
                 key: const Key('workspace-open-drawer'),
-                style: compact
-                    ? IconButton.styleFrom(
-                        fixedSize: const Size(40, 40),
-                        minimumSize: const Size(40, 40),
-                        padding: EdgeInsets.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      )
-                    : null,
+                style: buttonStyle,
                 tooltip: l10n.workspaceShowSessionsTooltip,
                 onPressed: widget.onOpenRoster,
                 icon: const StrokeIcon(StrokeGlyph.menu),
@@ -231,11 +275,14 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                                       key: Key('open-session-tab-${ref.key}'),
                                       ref: ref,
                                       selected: ref.key == widget.activeKey,
+                                      inUse: widget.inUse,
+                                      width: width,
+                                      menu: widget.tabMenu,
                                       alone: refs.length == 1,
                                       grouped: this.ref
                                           .watch(
                                             workspaceTabSelectionProvider(
-                                              'sessions',
+                                              _region,
                                             ),
                                           )
                                           .keys
@@ -267,22 +314,30 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                                       key: Key('open-session-tab-${ref.key}'),
                                       index: index,
                                       onTap: () => _selectTab(ref.key),
-                                      onHold: () => unawaited(
-                                        renameSession(
+                                      onHold: (position) => unawaited(
+                                        showSessionTabMenu(
                                           this.context,
                                           tool: ref.tool,
                                           sessionId: ref.id,
                                           title: ref.title,
+                                          entries:
+                                              widget.tabMenu?.call(ref) ??
+                                              const [],
+                                          position: position,
                                         ),
                                       ),
+                                      pull: widget.pull?.call(ref),
                                       child: _Tab(
                                         ref: ref,
                                         selected: ref.key == widget.activeKey,
+                                        inUse: widget.inUse,
+                                        width: width,
+                                        menu: widget.tabMenu,
                                         alone: refs.length == 1,
                                         grouped: this.ref
                                             .watch(
                                               workspaceTabSelectionProvider(
-                                                'sessions',
+                                                _region,
                                               ),
                                             )
                                             .keys
@@ -321,7 +376,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
               ),
             ),
             if (ref
-                    .watch(workspaceTabSelectionProvider('sessions'))
+                    .watch(workspaceTabSelectionProvider(_region))
                     .keys
                     .intersection(refs.map((entry) => entry.key).toSet())
                     .length >
@@ -332,7 +387,7 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                   key: const Key('workspace-close-selected-tabs'),
                   tooltip: l10n.workspaceCloseSelectedTabs(
                     ref
-                        .watch(workspaceTabSelectionProvider('sessions'))
+                        .watch(workspaceTabSelectionProvider(_region))
                         .keys
                         .length,
                   ),
@@ -342,19 +397,42 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
                   icon: StrokeIcon(StrokeGlyph.close, size: compact ? 18 : 16),
                 ),
               ),
-            if (refs.isNotEmpty && widget.onCloseAll != null)
+            if (split != null && (split.always || !compact))
+              IconButton(
+                key: const Key('workspace-split-button'),
+                style: buttonStyle,
+                tooltip: split.label,
+                onPressed: split.onPressed,
+                icon: StrokeIcon(StrokeGlyph.split, size: compact ? 18 : 16),
+              ),
+            if (compact && split != null && !split.always)
+              // A narrow strip leaves its room to the tabs.
+              PopupMenuButton<VoidCallback>(
+                key: const Key('workspace-tabs-menu'),
+                style: buttonStyle,
+                tooltip: l10n.conversationEnhancementMore,
+                icon: const StrokeIcon(StrokeGlyph.more),
+                onSelected: (act) => act(),
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    key: const Key('workspace-split-button'),
+                    value: split.onPressed,
+                    child: Text(split.label),
+                  ),
+                  if (closeAll != null)
+                    PopupMenuItem(
+                      key: const Key('workspace-close-all-tabs'),
+                      value: closeAll,
+                      child: Text(l10n.workspaceCloseAllTabs),
+                    ),
+                ],
+              )
+            else if (closeAll != null)
               IconButton(
                 key: const Key('workspace-close-all-tabs'),
-                style: compact
-                    ? IconButton.styleFrom(
-                        fixedSize: const Size(40, 40),
-                        minimumSize: const Size(40, 40),
-                        padding: EdgeInsets.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      )
-                    : null,
+                style: buttonStyle,
                 tooltip: l10n.workspaceCloseAllTabs,
-                onPressed: widget.onCloseAll,
+                onPressed: closeAll,
                 icon: StrokeIcon(StrokeGlyph.closeAll, size: compact ? 18 : 16),
               ),
           ],
@@ -536,6 +614,9 @@ class _Tab extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.onClose,
+    required this.inUse,
+    required this.width,
+    this.menu,
     this.alone = false,
     this.grouped = false,
     this.promptTarget = false,
@@ -546,6 +627,13 @@ class _Tab extends StatelessWidget {
 
   final SessionRef ref;
   final bool selected;
+
+  /// Whether the tabs around it are the ones used last.
+  final bool inUse;
+
+  /// The strip's width.
+  final double width;
+  final List<SessionMenuEntry> Function(SessionRef)? menu;
   final bool grouped;
 
   /// Whether no other tab needs room beside this one.
@@ -585,6 +673,7 @@ class _Tab extends StatelessWidget {
       tool: ref.tool,
       sessionId: ref.id,
       title: ref.title,
+      entries: menu == null ? null : () => menu!(ref),
       // Middle-click closes the tab. This Chrome tab affordance needs
       // no chord and no reservation, so it works identically on native and on
       // web. A `Listener` rather than a gesture recognizer because Flutter's
@@ -617,9 +706,9 @@ class _Tab extends StatelessWidget {
                 maxWidth: !compact
                     ? 240
                     : alone
-                    ? MediaQuery.sizeOf(context).width - 140
+                    ? width - 140
                     // A long title leaves room for the next tab.
-                    : (MediaQuery.sizeOf(context).width * .42).clamp(148, 240),
+                    : (width * .42).clamp(148, 240),
               ),
               padding: EdgeInsets.only(
                 left: compact ? 8 : 12,
@@ -647,10 +736,10 @@ class _Tab extends StatelessWidget {
                           label,
                           playOnTap: true,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: selected
+                            color: selected && inUse
                                 ? tokens.textPrimary
                                 : tokens.textSecondary,
-                            fontWeight: needsInput || selected
+                            fontWeight: needsInput || (selected && inUse)
                                 ? FontWeight.w600
                                 : FontWeight.w400,
                           ),

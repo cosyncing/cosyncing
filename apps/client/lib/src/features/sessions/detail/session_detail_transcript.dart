@@ -3145,16 +3145,15 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   /// The center is kept while every row from it to the reader's row is the
   /// same, in the same order, as last frame: whatever was added or released
   /// then lies beyond one of the two, and the list grows or shrinks away from
-  /// the reader. Otherwise — a page landed or was released between them, or
-  /// the center row itself left — the list is re-centered on the reader's row
-  /// and the offset corrected by exactly that row's distance from the old
-  /// center, before this frame's layout, so nothing on screen moves.
-  int _resolveCenter(List<String> identities, {required int preferredIndex}) {
+  /// the reader. Otherwise — a page landed or was released between them, the
+  /// center row itself left, or the text of the rows between them reflows — the
+  /// list is re-centered on the reader's row (see [_centerOn]).
+  void _resolveCenter(List<String> identities, {required int preferredIndex}) {
     final previous = _rowIdentities;
     _rowIdentities = identities;
     if (identities.isEmpty) {
       _centerIdentity = null;
-      return 0;
+      return;
     }
     final pending = _pendingPromptIdentity;
     final pendingIndex = pending == null ? -1 : identities.indexOf(pending);
@@ -3166,7 +3165,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       _anchorKey = null;
       final position = _transcriptPosition();
       if (position != null) position.correctBy(-16 - position.pixels);
-      return pendingIndex;
+      return;
     }
     final oldCenter = _centerIdentity;
     final centerIndex = oldCenter == null ? -1 : identities.indexOf(oldCenter);
@@ -3176,24 +3175,75 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
         ? null
         : held ?? _readerRow(position, survivors: identities.toSet());
     if (position == null || reader == null) {
-      if (centerIndex >= 0) return centerIndex;
+      if (centerIndex >= 0) return;
       // Nothing laid out survives to hold the place: start over.
       final start = preferredIndex.clamp(0, identities.length - 1);
       _centerIdentity = identities[start];
       _centerGeneration += 1;
       _anchorKey = null;
-      return start;
+      return;
     }
     if (held == null &&
         centerIndex >= 0 &&
+        !(_anchorReflowPending && _reflowLosesReader(position, reader.row)) &&
         _runUnchanged(previous, identities, oldCenter!, reader.identity)) {
-      return centerIndex;
+      return;
     }
+    _centerOn(reader, position);
+  }
+
+  /// Whether the reader's [row] is so far from the center that rows between
+  /// the two changing their height would carry it out of what is laid out,
+  /// where nothing could hold it.
+  bool _reflowLosesReader(
+    _TranscriptScrollPosition position,
+    _RowGeometry row,
+  ) =>
+      !_followTail &&
+      !_tailRevealPending &&
+      !_semanticViewportRestorePending &&
+      row.top.abs() > position.viewportDimension;
+
+  /// The width the list was last laid out at, and the center it had then.
+  double? _listWidth;
+  int _laidOutCenterGeneration = -1;
+
+  /// The center for a layout [width] wide. A new width reflows every row, and
+  /// it can change without a build: a pane beside the chat opens, or its line
+  /// is moved.
+  int _centerAtWidth(double width) {
+    final reflows = _listWidth != null && (width - _listWidth!).abs() > 0.5;
+    final settled = _laidOutCenterGeneration == _centerGeneration;
+    _listWidth = width;
+    final position = _transcriptPosition();
+    // A center chosen by this very build is at the reader already, and the
+    // rows are not where it says until they are laid out.
+    if (reflows &&
+        settled &&
+        position != null &&
+        position.hasContentDimensions) {
+      final reader = _readerRow(position, survivors: _rowIdentities.toSet());
+      if (reader != null && _reflowLosesReader(position, reader.row)) {
+        _centerOn(reader, position);
+      }
+    }
+    _laidOutCenterGeneration = _centerGeneration;
+    final center = _centerIdentity;
+    return center == null ? 0 : _rowIdentities.indexOf(center);
+  }
+
+  /// Centers the list on the [reader]'s row.
+  ///
+  /// That row becomes scroll offset 0: the offset moves by the same distance,
+  /// so its place on screen is unchanged. This runs before the layout that
+  /// first lays out the new center.
+  void _centerOn(
+    ({GlobalKey<State<StatefulWidget>> key, String identity, _RowGeometry row})
+    reader,
+    _TranscriptScrollPosition position,
+  ) {
     _centerIdentity = reader.identity;
     _centerGeneration += 1;
-    // The reader's row becomes scroll offset 0: move the offset by the same
-    // distance so its place on screen is unchanged. This runs before this
-    // frame's layout, which is the one that first lays out the new center.
     position.correctBy(-reader.row.top);
     _anchorKey = reader.key;
     _anchorTop = 0;
@@ -3201,7 +3251,6 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     _anchorWidth = reader.row.width;
     _anchorRebased = position.rebased;
     _anchorStart = null;
-    return identities.indexOf(reader.identity);
   }
 
   /// Where last frame put the row [_heldRowIdentity] names, once.
@@ -3676,9 +3725,11 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // A text scale change re-wraps every row without changing the reader's
-    // row width, which is how the anchor otherwise recognizes a reflow.
-    final textScale = MediaQuery.textScalerOf(context).scale(16);
+    // A new text size re-wraps every row without changing the reader's row
+    // width, which is how the anchor otherwise recognizes a reflow.
+    final textScale = MediaQuery.textScalerOf(
+      context,
+    ).scale(theme.textTheme.bodyMedium?.fontSize ?? 16);
     if (_lastTextScale != null && _lastTextScale != textScale) {
       _anchorReflowPending = true;
     }
@@ -4040,7 +4091,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
             final index = canonicalMessageKeys.indexOf(key);
             if (index >= 0) _pendingPromptIdentity = itemIdentities[index];
           }
-          final centerIndex = _resolveCenter(
+          _resolveCenter(
             itemIdentities,
             // A paged history opens at the latest message. Measure that
             // end first instead of building the oldest rows offstage and
@@ -4055,7 +4106,6 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
                 ? messageOffset
                 : 0,
           );
-          final centerGeneration = _centerGeneration;
           _syncItemRegistry(
             identities: itemIdentities,
             messageIndices: messageIndices,
@@ -4343,75 +4393,81 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
                               ).copyWith(scrollbars: false),
                               child: _MeasuredTranscriptList(
                                 readingWidth: display.readingWidth,
-                                child: _TranscriptScrollView(
-                                  key: const Key('session-detail-chat-scroll'),
-                                  controller: _scrollController,
-                                  // Scroll offset 0 is the center row's top:
-                                  // rows before it are laid out upward from
-                                  // there, rows after it downward, so adding or
-                                  // releasing rows at either end never shifts
-                                  // the ones around the reader.
-                                  center: ValueKey<String>(
-                                    'transcript-rows-from-$centerGeneration',
-                                  ),
-                                  scrollCacheExtent:
-                                      const ScrollCacheExtent.viewport(2),
-                                  // U5b: the tail invariant. Applied to the
-                                  // ambient physics so platform scroll feel
-                                  // (bounce, clamp, fling) is untouched.
-                                  physics: _transcriptPhysics.applyTo(
-                                    ScrollConfiguration.of(
-                                      context,
-                                    ).getScrollPhysics(context),
-                                  ),
-                                  semanticChildCount: totalItems,
-                                  slivers: [
-                                    SliverList(
-                                      key: ValueKey<String>(
-                                        'transcript-rows-before-'
-                                        '$centerGeneration',
-                                      ),
-                                      delegate: SliverChildBuilderDelegate(
-                                        (context, index) => buildScrollItem(
-                                          centerIndex - 1 - index,
+                                builder: (context, width) {
+                                  final centerIndex = _centerAtWidth(width);
+                                  final centerGeneration = _centerGeneration;
+                                  return _TranscriptScrollView(
+                                    key: const Key(
+                                      'session-detail-chat-scroll',
+                                    ),
+                                    controller: _scrollController,
+                                    // Scroll offset 0 is the center row's top:
+                                    // rows before it are laid out upward from
+                                    // there, rows after it downward, so adding
+                                    // or releasing rows at either end never
+                                    // shifts the ones around the reader.
+                                    center: ValueKey<String>(
+                                      'transcript-rows-from-$centerGeneration',
+                                    ),
+                                    scrollCacheExtent:
+                                        const ScrollCacheExtent.viewport(2),
+                                    // U5b: the tail invariant. Applied to the
+                                    // ambient physics so platform scroll feel
+                                    // (bounce, clamp, fling) is untouched.
+                                    physics: _transcriptPhysics.applyTo(
+                                      ScrollConfiguration.of(
+                                        context,
+                                      ).getScrollPhysics(context),
+                                    ),
+                                    semanticChildCount: totalItems,
+                                    slivers: [
+                                      SliverList(
+                                        key: ValueKey<String>(
+                                          'transcript-rows-before-'
+                                          '$centerGeneration',
                                         ),
-                                        childCount: centerIndex,
-                                        findChildIndexCallback: (key) {
-                                          final index = _findChildIndex(key);
-                                          if (index == null ||
-                                              index >= centerIndex) {
-                                            return null;
-                                          }
-                                          return centerIndex - 1 - index;
-                                        },
-                                        semanticIndexCallback: (_, index) =>
+                                        delegate: SliverChildBuilderDelegate(
+                                          (context, index) => buildScrollItem(
                                             centerIndex - 1 - index,
-                                      ),
-                                    ),
-                                    SliverList(
-                                      key: ValueKey<String>(
-                                        'transcript-rows-from-'
-                                        '$centerGeneration',
-                                      ),
-                                      delegate: SliverChildBuilderDelegate(
-                                        (context, index) => buildScrollItem(
-                                          centerIndex + index,
+                                          ),
+                                          childCount: centerIndex,
+                                          findChildIndexCallback: (key) {
+                                            final index = _findChildIndex(key);
+                                            if (index == null ||
+                                                index >= centerIndex) {
+                                              return null;
+                                            }
+                                            return centerIndex - 1 - index;
+                                          },
+                                          semanticIndexCallback: (_, index) =>
+                                              centerIndex - 1 - index,
                                         ),
-                                        childCount: totalItems - centerIndex,
-                                        findChildIndexCallback: (key) {
-                                          final index = _findChildIndex(key);
-                                          if (index == null ||
-                                              index < centerIndex) {
-                                            return null;
-                                          }
-                                          return index - centerIndex;
-                                        },
-                                        semanticIndexCallback: (_, index) =>
-                                            centerIndex + index,
                                       ),
-                                    ),
-                                  ],
-                                ),
+                                      SliverList(
+                                        key: ValueKey<String>(
+                                          'transcript-rows-from-'
+                                          '$centerGeneration',
+                                        ),
+                                        delegate: SliverChildBuilderDelegate(
+                                          (context, index) => buildScrollItem(
+                                            centerIndex + index,
+                                          ),
+                                          childCount: totalItems - centerIndex,
+                                          findChildIndexCallback: (key) {
+                                            final index = _findChildIndex(key);
+                                            if (index == null ||
+                                                index < centerIndex) {
+                                              return null;
+                                            }
+                                            return index - centerIndex;
+                                          },
+                                          semanticIndexCallback: (_, index) =>
+                                              centerIndex + index,
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
                               ),
                             ),
                           ),
@@ -4712,18 +4768,20 @@ class _TranscriptReadingScrollbar extends StatelessWidget {
 class _MeasuredTranscriptList extends StatelessWidget {
   const _MeasuredTranscriptList({
     required this.readingWidth,
-    required this.child,
+    required this.builder,
   });
 
   final bool readingWidth;
-  final Widget child;
+
+  /// Builds the list for a width, before it is laid out at it.
+  final Widget Function(BuildContext context, double width) builder;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) => _ReadableMeasure.fromWidth(
       constraints.maxWidth,
       readingWidth: readingWidth,
-      child: child,
+      child: builder(context, constraints.maxWidth),
     ),
   );
 }

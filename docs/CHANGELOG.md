@@ -13,6 +13,12 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
 
 ### Added
 
+- Two sessions at once in the phone and browser apps: side by side on a tablet, an
+  unfolded phone or a computer, one above the other on a phone. Hold or right-click
+  a tab or a session in the list and choose **Open beside** or **Open below**, or pull
+  a tab to an edge. Each side has its own tabs, the line between them can be moved,
+  and both are back after a restart. While an open keyboard leaves room for one only,
+  you see the one you write in.
 - In the phone and browser apps, more kinds of file have code colors, among them
   Haskell, Elixir, Julia, Zig, Nix, Solidity, Verilog, shaders, CMake, batch files,
   LaTeX and templates.
@@ -81,8 +87,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   too.
 - While a session opens, the phone and browser apps say which server they are
   waiting for, and after a few seconds that it is slow to answer.
-- On a phone, hold a tab briefly and move it to change the order. Hold it longer to
-  rename the session. Long titles leave room for the next tab.
+- On a phone, hold a tab briefly and move it to change the order. Hold it longer
+  for its menu, also to rename the session. Long titles leave room for the next tab.
 - The filters of the desktop app no longer offer the last 30 days. Choose dates for
   a time further back.
 
@@ -96,6 +102,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   waits in the message box as if it was unsent. If it did not arrive, it stays there.
 - In the phone and browser apps, the bar beside a conversation moves evenly while you
   scroll and keeps its length. Long answers made it crawl, short steps made it leap.
+- In the phone and browser apps, a new text size or width of a conversation keeps the
+  message you are reading in place. Far up in a long one it could jump to another.
 - In the phone and browser apps, a fast drag with the mouse up into a message also
   selects and copies the paragraphs and lists it jumped over.
 - In the phone and browser apps, the hourly chart on Overview no longer disappears

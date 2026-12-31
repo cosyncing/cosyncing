@@ -1095,6 +1095,48 @@ void main() {
       expect(app.topOf(899), isNotNull, reason: 'the newest row is shown');
     });
 
+    featureTest('a second side beside the chat, its end, and larger text leave '
+        'the reader at the message they were reading', (f) async {
+      final (app, _) = await openPaging(f, total: 300);
+      // Row 249, below the reader, is many screens tall: it is what grows.
+      await app.placeBelowStart(2);
+      while (app.topOf(243) == null) {
+        app.position.jumpTo(app.position.pixels + 100);
+        await f.tester.pump();
+      }
+      double listTop() => f.tester.getRect(transcriptList).top;
+      final before = app.reading;
+      final top = before.top - listTop();
+      final width = f.tester.getSize(transcriptList).width;
+      // The lines above it on the screen may grow by [scale].
+      void expectHeld(String when, {double scale = 1}) {
+        final after = app.topOf(before.index);
+        expect(after, isNotNull, reason: 'the row left the screen $when');
+        expect(
+          after! - listTop(),
+          inInclusiveRange(top - 1, top * scale + 1),
+          reason: when,
+        );
+      }
+
+      await app.tapKey('workspace-split-button');
+      expect(
+        f.tester.getSize(transcriptList).width,
+        lessThan(width * 0.6),
+        reason: 'the chat gives half its room away',
+      );
+      expectHeld('as the chat became narrow');
+
+      await app.tapKey('workspace-split-button');
+      expect(f.tester.getSize(transcriptList).width, width);
+      expectHeld('as the chat became wide again');
+
+      f.tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(f.tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await app.settle();
+      expectHeld('as the text grew', scale: 1.5);
+    });
+
     featureTest('the same rows sent again while the reader is among them stay '
         'on screen, and the finger keeps moving them', (f) async {
       final (app, broker) = await openPaging(f, total: 300);

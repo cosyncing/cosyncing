@@ -56,6 +56,7 @@ Map<String, String> brokerSourceSettingPrefixes(String from, String to) {
     'open_session_v2:${hex(from)}:': 'open_session_v2:${hex(to)}:',
     'open_sessions_active_hint_v2:${hex(from)}':
         'open_sessions_active_hint_v2:${hex(to)}',
+    'open_sessions_split:${hex(from)}': 'open_sessions_split:${hex(to)}',
     'attention_feed_enabled_profile:${b64(from)}':
         'attention_feed_enabled_profile:${b64(to)}',
   };

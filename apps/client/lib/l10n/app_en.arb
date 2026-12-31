@@ -6652,6 +6652,30 @@
       }
     }
   },
+  "workspaceOpenBeside": "Open beside",
+  "@workspaceOpenBeside": {
+    "description": "Menu entry of a session or tab: shows it to the side of the session on screen."
+  },
+  "workspaceOpenBelow": "Open below",
+  "@workspaceOpenBelow": {
+    "description": "Like workspaceOpenBeside on a narrow screen, where the two stand one above the other."
+  },
+  "workspaceMoveAcross": "Move to the other side",
+  "@workspaceMoveAcross": {
+    "description": "Menu entry of a tab while two sessions are shown: moves it to the other one's tabs."
+  },
+  "workspaceOneSide": "One side again",
+  "@workspaceOneSide": {
+    "description": "Ends showing two sessions at once; all tabs come together again."
+  },
+  "workspaceOtherSide": "Show the other side",
+  "@workspaceOtherSide": {
+    "description": "Button shown when the screen has room for one of two sessions only."
+  },
+  "workspaceSplitLine": "Line between the two sides",
+  "@workspaceSplitLine": {
+    "description": "Accessible name of the line that can be moved between two sessions shown at once."
+  },
   "workspaceCloseAllTabs": "Close all tabs",
   "workspaceCloseAllSideTabs": "Close all tabs in this panel",
   "workspaceSideTabsClosed": "Closed {count} tabs",
