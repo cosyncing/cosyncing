@@ -8,6 +8,7 @@ import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/components/adaptive_picker.dart';
+import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_descriptor.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_markdown.dart';

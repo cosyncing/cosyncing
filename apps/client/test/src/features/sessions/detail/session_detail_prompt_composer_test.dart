@@ -503,7 +503,6 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await openComposerMenu(tester);
         await tester.tap(find.byKey(const Key('session-detail-attach-button')));
         await tester.pumpAndSettle();
         await tester.enterText(
@@ -530,7 +529,6 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await openComposerMenu(tester);
         await tester.tap(find.byKey(const Key('session-detail-attach-button')));
         await tester.pumpAndSettle();
         await tester.enterText(

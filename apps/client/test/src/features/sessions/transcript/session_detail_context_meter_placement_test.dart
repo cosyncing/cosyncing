@@ -102,7 +102,7 @@ void main() {
       expect(find.text('258k / 973k'), findsOneWidget);
     });
 
-    testWidgets('sits beside the input above the toolbar', (
+    testWidgets('sits in the row under the input, before Send', (
       tester,
     ) async {
       sizeViewport(tester, 1280);
@@ -124,11 +124,11 @@ void main() {
       );
 
       expect(meter.left, greaterThan(permission.left));
-      expect(meter.bottom, lessThanOrEqualTo(send.top));
+      expect(meter.right, lessThanOrEqualTo(send.left));
       final input = tester.getRect(
         find.byKey(const Key('session-detail-prompt-input')),
       );
-      expect(meter.left, greaterThanOrEqualTo(input.right));
+      expect(meter.top, greaterThanOrEqualTo(input.bottom));
     });
 
     testWidgets('drops to ring style below the collapse width', (tester) async {

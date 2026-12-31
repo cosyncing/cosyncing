@@ -379,7 +379,7 @@ class _SessionSearchDialogState extends ConsumerState<_SessionSearchDialog> {
                       child: ListTile(
                         key: ValueKey('session-find-result-$index'),
                         selected: index == selected,
-                        selectedTileColor: context.tokens.surfaceHover,
+                        selectedTileColor: context.tokens.surface2,
                         title: Text(
                           hit.user
                               ? l10n.sessionFindYou

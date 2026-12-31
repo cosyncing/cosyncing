@@ -420,7 +420,7 @@ void main() {
           semantic: commandSemantic('sed', state: 'running'),
         ),
       ], broker: studio);
-      const line = 'Ran 1 command, read 1 file, searched once';
+      const line = '3 steps · Commands · Files · Search';
       app.expectInOrder([
         line,
         'make test',
@@ -458,7 +458,7 @@ void main() {
         toolResultRow('fix-1', semantic: commandSemantic('sed')),
         ...call('make-3', 1791971402000, semantic: commandSemantic('make all')),
       ]);
-      expect(find.text('Ran 2 commands'), findsOneWidget);
+      expect(find.text('2 steps · Commands'), findsOneWidget);
       expect(toolRow('fix-1'), findsNothing);
       expect(toolRow('read-1'), findsOneWidget);
       await app.tap(find.byKey(const Key('transcript-steps-toggle')).first);

@@ -83,12 +83,13 @@ import 'package:cosyncing_client/src/features/sessions/transcript/transcript_fil
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_place.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_prefetch.dart';
 import 'package:cosyncing_client/src/features/sessions/transcript/transcript_steps.dart';
-import 'package:cosyncing_client/src/features/sessions/workspace/compact_file_strip.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_body.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_surface.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_view_memory.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_store.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/file_tabs_strip.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/session_files_button.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/session_navigation.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/session_viewport_registry.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/side_pane_scope.dart';
@@ -2868,6 +2869,21 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
         .valueOrNull;
     final toolPreferenceKey = ref.watch(toolVisibilityKeyProvider(_key));
     final toolOverride = toolPreferences?.overrides[toolPreferenceKey];
+    void showInformation() => unawaited(
+      _showSessionInformation(
+        context,
+        sessionKey: _key,
+        title: visibleTitle,
+        // A rename edits the real title, never the neutral placeholder:
+        // committing "Opening session" as a name would be the loading state
+        // writing itself into the broker.
+        editableTitle: knownTitle ?? '',
+        contextLabel: contextLabel,
+        machine: info?.machine,
+        canRename: canRename,
+        onRename: (value) => unawaited(_renameSession(value)),
+      ),
+    );
     final findInSession =
         !readingFile &&
             effectiveView == _SessionDetailView.chat &&
@@ -2920,10 +2936,9 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                         520))
                   _SessionTopStrip(
                     title: visibleTitle,
-                    sessionKey: _key,
                     status: info?.status,
                     contextLabel: contextLabel,
-                    machine: info?.machine,
+                    onInformation: showInformation,
                     onParent: parent == null
                         ? null
                         : () async {
@@ -2939,29 +2954,35 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                               ),
                             );
                           },
-                    // The rename field edits the real title, never the neutral
-                    // placeholder: committing "Opening session" as a name would
-                    // be the loading state writing itself into the broker.
-                    editableTitle: knownTitle ?? '',
-                    tool: state.tool,
-                    canRename: canRename,
-                    renameBusy: state.renameSessionActionState.isBusy,
-                    onRename: (value) => unawaited(_renameSession(value)),
                     control: control,
                     freshness: detailFreshness,
-                    telemetry: state.telemetry,
                     restoringDrive:
                         state.driveRestorePhase ==
                         SessionDriveRestorePhase.restoring,
                     badgeLabel: progressBadge,
                     onStatusTap: () => _selectView(_SessionDetailView.status),
                     viewLabel: readingFile
-                        ? l10n.sessionViewFiles
+                        ? sidePaneLabel(fileState!.activeFor(_key)!, l10n)
                         : isSubView
                         ? _viewLabel(l10n, _view)
                         : null,
                     onBack: isSubView ? back : null,
                     onPopRoute: _popRouteCallback(),
+                    onFind: findInSession,
+                    onChanges: () => _selectView(_SessionDetailView.changes),
+                    files: SessionFilesButton(
+                      session: _key,
+                      documents: narrowFiles,
+                      reading: readingFile,
+                      onRead: () =>
+                          ref
+                                  .read(
+                                    compactFileSelectedProvider(_key).notifier,
+                                  )
+                                  .state =
+                              true,
+                      onBrowse: () => _selectView(_SessionDetailView.files),
+                    ),
                     menu: _SessionViewMenu(
                       view: readingFile
                           ? _SessionDetailView.files
@@ -2973,6 +2994,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                       backgroundCommandCount: backgroundCommandCount,
                       onSelectView: _selectView,
                       onFind: findInSession,
+                      onInformation: showInformation,
                       toolVisibility: toolOverride == null
                           ? ToolVisibility.inherit
                           : toolOverride
@@ -2986,26 +3008,6 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                                 .read(toolVisibilityControllerProvider.notifier)
                                 .setOverride(toolPreferenceKey, value),
                     ),
-                  ),
-                if (narrowFiles)
-                  CompactFileStrip(
-                    session: _key,
-                    reading: readingFile,
-                    chatSelected:
-                        !readingFile &&
-                        effectiveView == _SessionDetailView.chat,
-                    filesSelected:
-                        !readingFile &&
-                        effectiveView == _SessionDetailView.files,
-                    onChat: () => _selectView(_SessionDetailView.chat),
-                    onRead: () =>
-                        ref
-                                .read(
-                                  compactFileSelectedProvider(_key).notifier,
-                                )
-                                .state =
-                            true,
-                    onBrowse: () => _selectView(_SessionDetailView.files),
                   ),
                 if (toolPreferences?.saveFailed ?? false)
                   TextButton(
@@ -3111,8 +3113,6 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage>
                                     );
                                   });
                                 },
-                                onSessionDetails: () =>
-                                    _selectView(_SessionDetailView.status),
                                 onAttachFiles: _pickAttachments,
                                 onBeginAttachmentIntake: _beginAttachmentIntake,
                                 onReplaceAttachment: _replaceAttachment,

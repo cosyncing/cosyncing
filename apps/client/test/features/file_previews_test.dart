@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:broker_contract/broker_contract.dart';
-import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_media_source.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_file_service.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_artifact_preview_html_policy.dart';
@@ -97,37 +96,24 @@ void main() {
       );
       await app.tapKey('workspace-open-drawer');
       await app.openFromRoster('s1', cwd: '/work/studio');
-      expect(find.byKey(const Key('compact-manage-files')), findsOneWidget);
+      expect(find.byKey(const Key('session-detail-files')), findsOneWidget);
       final semantics = f.tester.ensureSemantics();
       try {
         await app.settle();
         expect(
-          app.tester.getSemantics(find.byKey(const Key('compact-chat'))).label,
-          'Chat',
-        );
-        expect(
           app.tester
-              .getSemantics(find.byKey(const Key('compact-manage-files')))
+              .getSemantics(find.byKey(const Key('session-detail-files')))
               .label,
           'Files',
         );
       } finally {
         semantics.dispose();
       }
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('compact-chat')),
-          matching: find.byType(StrokeIcon),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('compact-manage-files')),
-          matching: find.text('Files'),
-        ),
-        findsNothing,
-      );
+      Future<void> openFile(String name) async {
+        await app.tapKey('session-detail-files');
+        await app.tap(find.text(name).last);
+      }
+
       await app.enterText(
         find.byKey(const Key('session-detail-prompt-input')),
         'Keep my draft',
@@ -139,7 +125,7 @@ void main() {
         () => find.text('Rendered').evaluate().isNotEmpty,
         reason: 'shared Markdown reader opens',
       );
-      expect(find.byKey(const Key('compact-manage-files')), findsOneWidget);
+      expect(find.byKey(const Key('session-detail-files')), findsOneWidget);
       expect(find.byKey(const Key('session-file-page')), findsNothing);
       final rendered = find.byKey(const Key('file-viewer-rendered'));
       await app.tester.drag(rendered, const Offset(0, -260));
@@ -167,12 +153,14 @@ void main() {
         app.tester.widget<ListView>(source).controller!.offset,
         closeTo(sourceOffset, 2),
       );
-      await app.tapKey('compact-manage-files');
+      await app.tapKey('session-detail-files');
       await app.tap(find.byTooltip('Pin file'));
       await app.tapKey('compact-files-close');
-      await app.tapKey('compact-chat');
+      // Back to the folder it was opened from, then to the chat.
+      await app.tapKey('session-detail-view-back');
+      await app.tapKey('session-detail-view-back');
       expect(find.text('Keep my draft'), findsOneWidget);
-      await app.tap(find.text('plan.md').first);
+      await openFile('plan.md');
       expect(
         app.tester.widget<ListView>(source).controller!.offset,
         closeTo(sourceOffset, 2),
@@ -190,13 +178,13 @@ void main() {
         app.tester.widget<ListView>(source).controller!.offset,
         closeTo(sourceOffset, 2),
       );
-      await app.tapKey('compact-manage-files');
+      await app.tapKey('session-detail-files');
       await app.tap(find.text('Files').last);
       await app.tapKey('session-detail-files-preview-notes.md');
-      await app.tapKey('compact-manage-files');
+      await app.tapKey('session-detail-files');
       await app.tap(find.byTooltip('Pin file'));
       await app.tapKey('compact-files-close');
-      await app.tap(find.text('plan.md').first);
+      await openFile('plan.md');
       await app.tapKey('file-viewer-close');
       await app.tap(find.text('Undo'));
       final panes = app.container
@@ -211,10 +199,10 @@ void main() {
       final overview = app.tester.getRect(
         find.byKey(const Key('workspace-overview-tab')),
       );
-      expect(right.height, 32);
+      // Both strips are one band, and the Overview button a tab in it.
+      expect(right.height, 40);
       expect(overview.size, const Size.square(32));
-      expect(overview.top, right.top);
-      expect(overview.bottom, right.bottom);
+      expect(overview.center.dy, right.center.dy);
       expect(
         app.tester
             .getCenter(find.byKey(const Key('workspace-close-all-tabs')))
@@ -322,12 +310,12 @@ void main() {
       app = await f.restart();
       await app.tapKey('workspace-open-drawer');
       await app.openFromRoster('s1', cwd: '/work/studio');
-      await app.tap(find.text('plan.md').first);
+      await openFile('plan.md');
       expect(
         app.container.read(filePanesControllerProvider).requireValue.pinned,
         hasLength(2),
       );
-      await app.tapKey('compact-manage-files');
+      await app.tapKey('session-detail-files');
       final notes = find.ancestor(
         of: find.text('notes.md').last,
         matching: find.byType(ListTile),
@@ -359,7 +347,7 @@ void main() {
         hasLength(2),
       );
       // System Back returns to the retained view before leaving the session.
-      await app.tap(find.text('plan.md').first);
+      await openFile('plan.md');
       await app.tapKey('workspace-open-drawer');
       await app.tester.binding.handlePopRoute();
       await app.settle();
@@ -367,16 +355,16 @@ void main() {
       await app.tester.binding.handlePopRoute();
       await app.settle();
       expect(find.byKey(const Key('file-viewer-pane')), findsNothing);
-      expect(find.byKey(const Key('compact-manage-files')), findsOneWidget);
+      expect(find.byKey(const Key('session-detail-files')), findsOneWidget);
 
       // Moving one step stays within its pin group, even when the stored
       // desktop order interleaves pinned and unpinned documents.
       for (final path in ['log.md', 'todo.md']) {
-        await app.tapKey('compact-manage-files');
+        await app.tapKey('session-detail-files');
         await app.tap(find.text('Files').last);
         await app.tapKey('session-detail-files-preview-$path');
       }
-      await app.tapKey('compact-manage-files');
+      await app.tapKey('session-detail-files');
       Finder fileRow(String path) => find.ancestor(
         of: find.text(path).last,
         matching: find.byType(ListTile),
@@ -415,17 +403,17 @@ void main() {
       app = await f.restart();
       await app.tapKey('workspace-open-drawer');
       await app.openFromRoster('s1', cwd: '/work/studio');
-      await app.tapKey('compact-manage-files');
+      await app.tapKey('session-detail-files');
       expect(visibleOrder(), ['log.md', 'plan.md', 'notes.md', 'todo.md']);
 
       await app.tapKey('compact-files-close');
-      await app.tap(find.text('plan.md').first);
+      await openFile('plan.md');
       await app.tapKey('file-viewer-close');
       await app.waitFor(find.text('Closed plan.md'));
       await app.waitForAbsent(find.byType(SnackBar));
       expect(find.text('plan.md'), findsNothing);
 
-      await app.tap(find.text('log.md').first);
+      await openFile('log.md');
       await app.tapKey('file-viewer-close');
       await app.waitFor(find.text('Closed log.md'));
       final closeNotice = find.descendant(
@@ -446,7 +434,7 @@ void main() {
         app.tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
       );
       await app.settle();
-      await app.tap(find.text('notes.md').first);
+      await openFile('notes.md');
       await app.tapKey('file-viewer-close');
       await app.waitFor(find.text('Closed notes.md'));
       await app.elapse(const Duration(seconds: 8));

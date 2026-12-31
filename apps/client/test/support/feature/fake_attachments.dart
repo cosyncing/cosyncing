@@ -189,27 +189,17 @@ extension AttachmentDriver on AppDriver {
     await settle();
   }
 
-  /// Opens the composer's menu and presses Attach.
+  /// Presses Attach in the message box.
   Future<void> pressAttach() async {
-    await tapKey('session-detail-composer-menu');
     await tapKey('session-detail-attach-button');
   }
 
-  /// Whether the Attach menu entry can be pressed.
-  Future<bool> attachEnabled() async {
-    await tapKey('session-detail-composer-menu');
-    final enabled = tester
-        .widget<PopupMenuItem<String>>(
-          find.byKey(const Key('session-detail-attach-button')),
-        )
-        .enabled;
-    await dismissMenu();
-    return enabled;
-  }
-
-  /// Closes an open popup menu.
-  Future<void> dismissMenu() async {
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await settle();
-  }
+  /// Whether Attach can be pressed.
+  bool get attachEnabled =>
+      tester
+          .widget<IconButton>(
+            find.byKey(const Key('session-detail-attach-button')),
+          )
+          .onPressed !=
+      null;
 }

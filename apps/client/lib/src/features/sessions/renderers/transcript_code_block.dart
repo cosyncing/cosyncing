@@ -1,5 +1,8 @@
 part of 'message_renderer_registry.dart';
 
+/// Code of up to this many lines has no header line above it.
+const int _kShortCodeLines = 6;
+
 /// Boxed monospace block used for terminal output and fenced code blocks.
 ///
 /// Uses a plain [Text] rather than [SelectableText]: every transcript message
@@ -47,7 +50,7 @@ class _MonospaceDetailSection extends StatelessWidget {
         width: double.infinity,
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(tokens.radiusSm),
+          borderRadius: BorderRadius.circular(tokens.radiusMd),
         ),
         padding: const EdgeInsets.all(8),
         child: Text(
@@ -92,75 +95,98 @@ class _MonospaceDetailSection extends StatelessWidget {
           ..codeHighlightMicros += stopwatch!.elapsedMicroseconds;
       }
     }
+    final copy = IconButton(
+      key: ValueKey('$keyPrefix-$sourceId-copy'),
+      tooltip: AppLocalizations.of(context).transcriptCodeCopy,
+      onPressed: () => unawaited(_copyExactSource(context)),
+      icon: const Icon(Icons.content_copy, size: 14),
+      style: IconButton.styleFrom(
+        foregroundColor: tokens.textSecondary,
+        padding: EdgeInsets.zero,
+        minimumSize: Size.square(headerExtent),
+        maximumSize: Size.square(headerExtent),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    );
+    final code = Text.rich(
+      key: ValueKey('$keyPrefix-$sourceId-code'),
+      TextSpan(
+        style: baseStyle,
+        children: [
+          for (final token in highlighted)
+            TextSpan(
+              text: token.text,
+              style: transcriptCodeStyle(baseStyle, token.kind, tokens),
+            ),
+        ],
+      ),
+    );
+    // A few lines say themselves what they are. Longer code names its
+    // language above it.
+    final short = '\n'.allMatches(text.trimRight()).length < _kShortCodeLines;
     return Container(
       key: ValueKey('$keyPrefix-$sourceId'),
       width: double.infinity,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: tokens.surface2,
-        borderRadius: BorderRadius.circular(tokens.radiusSm),
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // The header carries chrome, not source: keep it out of the
-          // transcript-level SelectionArea so a cross-message drag copies
-          // exactly the authored code and prose.
-          SelectionContainer.disabled(
-            child: SizedBox(
-              key: ValueKey('$keyPrefix-$sourceId-header'),
-              height: headerExtent,
-              child: Row(
-                children: [
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: language.isEmpty
-                        ? const SizedBox.shrink()
-                        : Text(
-                            language,
-                            key: ValueKey('$keyPrefix-$sourceId-language'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: tokens.textSecondary,
-                            ),
-                          ),
+      child: short
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 11, 0, 11),
+                    child: code,
                   ),
-                  IconButton(
-                    key: ValueKey('$keyPrefix-$sourceId-copy'),
-                    tooltip: AppLocalizations.of(context).transcriptCodeCopy,
-                    onPressed: () => unawaited(_copyExactSource(context)),
-                    icon: const Icon(Icons.content_copy, size: 14),
-                    style: IconButton.styleFrom(
-                      foregroundColor: tokens.textSecondary,
-                      padding: EdgeInsets.zero,
-                      minimumSize: Size.square(headerExtent),
-                      maximumSize: Size.square(headerExtent),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: SelectionContainer.disabled(child: copy),
+                ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // The header carries chrome, not source: keep it out of the
+                // transcript-level SelectionArea so a cross-message drag
+                // copies exactly the authored code and prose.
+                SelectionContainer.disabled(
+                  child: SizedBox(
+                    key: ValueKey('$keyPrefix-$sourceId-header'),
+                    height: headerExtent,
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: language.isEmpty
+                              ? const SizedBox.shrink()
+                              : Text(
+                                  language,
+                                  key: ValueKey(
+                                    '$keyPrefix-$sourceId-language',
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: tokens.textSecondary,
+                                  ),
+                                ),
+                        ),
+                        copy,
+                      ],
                     ),
                   ),
-                ],
-              ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 11),
+                  child: code,
+                ),
+              ],
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Text.rich(
-              key: ValueKey('$keyPrefix-$sourceId-code'),
-              TextSpan(
-                style: baseStyle,
-                children: [
-                  for (final token in highlighted)
-                    TextSpan(
-                      text: token.text,
-                      style: transcriptCodeStyle(baseStyle, token.kind, tokens),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 

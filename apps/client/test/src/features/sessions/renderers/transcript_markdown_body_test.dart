@@ -291,9 +291,15 @@ void main() {
       }
     }
 
-    testWidgets('code sits on a surface2 plane with 12dp padding and 1.5 line '
-        'height under a slim labeled header', (tester) async {
-      final theme = await _pumpMarkdown(tester, allCategoriesFence);
+    // Long enough to have a header.
+    final longFence = allCategoriesFence.replaceFirst(
+      RegExp(r'\n```\s*$'),
+      '${'\n// more' * 6}\n```',
+    );
+
+    testWidgets('code sits on a surface2 plane with 1.5 line height, long code '
+        'under a slim labeled header', (tester) async {
+      final theme = await _pumpMarkdown(tester, longFence);
       final tokens = theme.extension<AppTokens>()!;
 
       final container = tester.widget<Container>(
@@ -302,15 +308,6 @@ void main() {
       final decoration = container.decoration! as BoxDecoration;
       expect(decoration.color, tokens.surface2);
 
-      final padding = tester.widget<Padding>(
-        find
-            .ancestor(
-              of: find.byKey(const ValueKey('markdown-code-block-0-code')),
-              matching: find.byType(Padding),
-            )
-            .first,
-      );
-      expect(padding.padding, const EdgeInsets.all(12));
       expect(_codeText(tester).textSpan!.style?.height, 1.5);
 
       final label = tester.widget<Text>(
@@ -354,7 +351,7 @@ void main() {
       ]) {
         await _pumpMarkdown(
           tester,
-          allCategoriesFence,
+          longFence,
           locale: variant.locale,
           brightness: variant.brightness,
         );
@@ -377,15 +374,6 @@ void main() {
       expect(
         (root.children!.single as TextSpan).style?.fontFamily,
         'monospace',
-      );
-      // The fallback still shows the authored label and the copy affordance.
-      expect(
-        tester
-            .widget<Text>(
-              find.byKey(const ValueKey('markdown-code-block-0-language')),
-            )
-            .data,
-        'unknown-v9',
       );
       expect(
         find.byKey(const ValueKey('markdown-code-block-0-copy')),

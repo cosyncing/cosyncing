@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 /// Minimum logical width (dp) for the [WindowSizeClass.medium] class.
 const double kMediumWindowMinWidth = 600;
@@ -53,3 +53,17 @@ enum WindowSizeClass {
   /// Only [expanded] does; [compact] and [medium] stay single-pane.
   bool get showListDetail => this == WindowSizeClass.expanded;
 }
+
+/// Whether controls are sized for a finger: on phones and tablets, and in any
+/// window as narrow as a phone.
+bool usesTouchSizes(BuildContext context) =>
+    switch (Theme.of(context).platform) {
+      TargetPlatform.android ||
+      TargetPlatform.iOS ||
+      TargetPlatform.fuchsia => true,
+      _ => WindowSizeClass.of(context) == WindowSizeClass.compact,
+    };
+
+/// Height of a row in the sidebar: 34 beside a mouse, 42 under a finger.
+double sidebarRowExtent(BuildContext context) =>
+    usesTouchSizes(context) ? 42 : 34;

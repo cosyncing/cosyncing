@@ -41,11 +41,14 @@ class OpenSessionsTabStrip extends ConsumerStatefulWidget {
     super.key,
   });
 
-  /// Desktop tabs fill the same 32 dp row as the adjacent file tabs.
-  static const double height = 32;
+  /// Desktop tabs fill the same 40 dp row as the adjacent file tabs.
+  static const double height = 40;
 
   /// Compact strip height.
-  static const double compactHeight = 40;
+  static const double compactHeight = 46;
+
+  /// Space above and below a tab, where the strip's plane shows.
+  static const double tabInset = 4;
 
   /// The open sessions, left to right.
   final List<SessionRef> refs;
@@ -174,8 +177,8 @@ class _OpenSessionsTabStripState extends ConsumerState<OpenSessionsTabStrip> {
         height: compact
             ? OpenSessionsTabStrip.compactHeight
             : OpenSessionsTabStrip.height,
-        color: tokens.canvas,
-        padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 16),
+        color: tokens.sidebar,
+        padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 8),
         child: Row(
           children: [
             if (widget.onOpenRoster != null)
@@ -576,7 +579,7 @@ class _Tab extends StatelessWidget {
     // A fixed target, independent of the platform's visual density: desktop
     // density used to shrink this to 20dp, which also shortened the row and
     // left the title riding the top of its tab.
-    final closeExtent = compact ? 40.0 : 28.0;
+    final closeExtent = compact ? 38.0 : 28.0;
     final radius = BorderRadius.circular(tokens.radiusMd);
     final tab = SessionRenameRegion(
       tool: ref.tool,
@@ -595,10 +598,12 @@ class _Tab extends StatelessWidget {
         },
         child: Material(
           color: selected
-              ? tokens.surface2
+              ? tokens.raised
               : grouped
               ? tokens.surfaceHover
-              : tokens.canvas,
+              : tokens.sidebar,
+          elevation: selected ? 1 : 0,
+          shadowColor: Colors.black26,
           borderRadius: radius,
           child: InkWell(
             onTap: () {
@@ -606,7 +611,7 @@ class _Tab extends StatelessWidget {
               onSelect();
             },
             borderRadius: radius,
-            hoverColor: tokens.surface2,
+            hoverColor: selected ? tokens.raised : tokens.sidebarFill,
             child: Container(
               constraints: BoxConstraints(
                 maxWidth: !compact
@@ -704,7 +709,13 @@ class _Tab extends StatelessWidget {
     final accessible = Semantics(
       selected: grouped,
       value: selected ? l10n.workspaceActiveTab : null,
-      child: tab,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 2,
+          vertical: OpenSessionsTabStrip.tabInset,
+        ),
+        child: tab,
+      ),
     );
     if (!promptTarget) return accessible;
     return Tooltip(
@@ -733,9 +744,11 @@ class _OverviewTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final color = selected ? tokens.textPrimary : tokens.textSecondary;
-    final extent = compact
-        ? OpenSessionsTabStrip.compactHeight
-        : OpenSessionsTabStrip.height;
+    final extent =
+        (compact
+            ? OpenSessionsTabStrip.compactHeight
+            : OpenSessionsTabStrip.height) -
+        OpenSessionsTabStrip.tabInset * 2;
     return Semantics(
       container: true,
       selected: selected,
@@ -752,8 +765,8 @@ class _OverviewTab extends StatelessWidget {
           visualDensity: VisualDensity.standard,
           padding: EdgeInsets.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          backgroundColor: selected ? tokens.surface2 : tokens.canvas,
-          hoverColor: tokens.surface2,
+          backgroundColor: selected ? tokens.raised : tokens.sidebar,
+          hoverColor: tokens.sidebarFill,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(tokens.radiusMd),
           ),

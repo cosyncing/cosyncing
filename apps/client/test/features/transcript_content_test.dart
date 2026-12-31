@@ -175,8 +175,8 @@ void main() {
   });
 
   group('code blocks', () {
-    const dartFence = '```dart\nfinal answer = "s" + 42; // exact\ntrue\n```';
-    const dartSource = 'final answer = "s" + 42; // exact\ntrue';
+    const dartSource = 'final answer = "s" + 42; // exact\ntrue\n1\n2\n3\n4\n5';
+    const dartFence = '```dart\n$dartSource\n```';
     const unknownSource = 'alpha < beta && punctuation::stays';
     const unterminated = 'void main() {\n  final value = "unterminated';
 
@@ -213,13 +213,10 @@ void main() {
               .data,
           'dart',
         );
+        // A line or two need no header; they keep their Copy.
         expect(
-          app.tester
-              .widget<Text>(
-                find.byKey(const ValueKey('markdown-code-block-1-language')),
-              )
-              .data,
-          'unknown-v9',
+          find.byKey(const ValueKey('markdown-code-block-1-header')),
+          findsNothing,
         );
         final header = find.byKey(
           const ValueKey('markdown-code-block-0-header'),

@@ -240,7 +240,11 @@ class _StatusChipButton extends StatelessWidget {
     required this.onTap,
     required this.freshness,
     this.restoringDrive = false,
+    this.roomy = true,
   });
+
+  /// Whether both the status and who drives fit beside each other.
+  final bool roomy;
 
   final SessionControlView control;
   final SessionStatus? status;
@@ -302,10 +306,13 @@ class _StatusChipButton extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         child: SessionStatusMark(status!, showLabel: true),
                       )
-                    : _SessionControlPill(
+                    : _SessionStateWords(
                         control: control,
+                        words: label,
+                        status: status,
                         freshness: freshness,
                         restoringDrive: restoringDrive,
+                        roomy: roomy,
                       ),
               ),
             ),
@@ -329,6 +336,68 @@ class _StatusChipButton extends StatelessWidget {
               const SizedBox(width: 4),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// What a session is doing and who drives it, in words: `Idle · Synced`.
+///
+/// Where only one fits, driving goes without saying and anything else, such as
+/// watching or a lost connection, is what the reader has to know.
+class _SessionStateWords extends StatelessWidget {
+  const _SessionStateWords({
+    required this.control,
+    required this.words,
+    required this.status,
+    required this.freshness,
+    required this.restoringDrive,
+    required this.roomy,
+  });
+
+  final SessionControlView control;
+
+  /// The one phrase for who drives, or for a state that cannot be vouched for.
+  final String words;
+  final SessionStatus? status;
+  final SessionDetailFreshnessPresentation freshness;
+  final bool restoringDrive;
+  final bool roomy;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final vouched =
+        !freshness.detached &&
+        freshness.freshness == SessionFreshness.current &&
+        !restoringDrive;
+    final ordinary =
+        control.pill == SessionControlPill.synced ||
+        control.pill == SessionControlPill.driving;
+    final idle = vouched && status == SessionStatus.idle
+        ? l10n.sessionRosterStatusIdle
+        : null;
+    final name = _controlPillStateName(
+      control: control,
+      freshness: freshness,
+      restoringDrive: restoringDrive,
+    );
+    return Padding(
+      key: Key('session-detail-control-pill-$name'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Text(
+        idle == null
+            ? words
+            : roomy
+            ? l10n.toolSummarySeparator(idle, words)
+            : ordinary
+            ? idle
+            : words,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: context.tokens.textSecondary,
         ),
       ),
     );

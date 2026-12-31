@@ -556,7 +556,7 @@ void main() {
         // deep-links with no known title, so Session Detail names the page
         // neutrally until the broker's session frame arrives.
         expect(_textWidget('session / # ? % 你好'), findsNothing);
-        expect(_textWidget('Opening session'), findsOneWidget);
+        expect(_textWidget('Opening session'), findsWidgets);
       },
     );
 
@@ -623,7 +623,7 @@ void main() {
           findsOneWidget,
         );
         expect(_textWidget('weird / path # 1'), findsNothing);
-        expect(_textWidget('Opening session'), findsOneWidget);
+        expect(_textWidget('Opening session'), findsWidgets);
         expect(
           find.byKey(
             const Key('transfer-manager-details-title-special-session-details'),

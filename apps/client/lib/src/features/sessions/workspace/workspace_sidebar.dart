@@ -5,6 +5,7 @@ import 'package:cosyncing_client/src/app/nav_badge_label.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/components/cosyncing_brand_mark.dart';
+import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/provider/server_reads.dart';
 import 'package:cosyncing_client/src/features/broker_profiles/view/server_icons.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
@@ -72,9 +73,6 @@ class WorkspaceSidebar extends ConsumerStatefulWidget {
     required this.onRefresh,
     super.key,
   });
-
-  /// Primary destination row height.
-  static const double navRowHeight = 40;
 
   /// Below this width the brand mark drops out of the header.
   static const double compactWidth = 208;
@@ -185,7 +183,7 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
           )
         : _rosterFor(listState);
     final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -195,7 +193,7 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
                 : OpenSessionsTabStrip.height,
             child: Row(
               children: [
-                const SizedBox(width: 4),
+                const SizedBox(width: 8),
                 if (widget.width >= WorkspaceSidebar.compactWidth) ...[
                   const CosyncingBrandMark(),
                   const SizedBox(width: 8),
@@ -235,10 +233,8 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
             key: const Key('sessions-workspace-global-new'),
             glyph: StrokeGlyph.compose,
             label: l10n.newSessionTitle,
-            emphasized: true,
             onTap: widget.canCreateSession ? widget.onNewSession : null,
           ),
-          const SizedBox(height: 4),
           _SidebarNavRow(
             key: const Key('sessions-workspace-overview'),
             glyph: StrokeGlyph.overview,
@@ -246,7 +242,6 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
             selected: widget.destination == WorkspaceDestination.overview,
             onTap: widget.onOverview,
           ),
-          const SizedBox(height: 4),
           _SidebarNavRow(
             key: const Key('sessions-workspace-attention'),
             glyph: StrokeGlyph.bell,
@@ -257,7 +252,7 @@ class _WorkspaceSidebarState extends ConsumerState<WorkspaceSidebar> {
                 : null,
             onTap: widget.onNotifications,
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
           if (multiple) ...[
             ServerScopeSelector(
               all: all,
@@ -466,7 +461,6 @@ class _SidebarNavRow extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.selected = false,
-    this.emphasized = false,
     this.trailing,
     super.key,
   });
@@ -475,7 +469,6 @@ class _SidebarNavRow extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
   final bool selected;
-  final bool emphasized;
   final String? trailing;
 
   @override
@@ -483,11 +476,7 @@ class _SidebarNavRow extends StatelessWidget {
     final tokens = context.tokens;
     final theme = Theme.of(context);
     final enabled = onTap != null;
-    final color = !enabled
-        ? tokens.textTertiary
-        : selected || emphasized
-        ? tokens.textPrimary
-        : tokens.textSecondary;
+    final color = enabled ? tokens.textPrimary : tokens.textTertiary;
     final radius = BorderRadius.circular(tokens.radiusMd);
     final badge = trailing;
     return Semantics(
@@ -499,16 +488,16 @@ class _SidebarNavRow extends StatelessWidget {
         borderRadius: radius,
         child: InkWell(
           borderRadius: radius,
-          hoverColor: tokens.surfaceHover,
+          hoverColor: tokens.sidebarFill,
           onTap: onTap,
           child: SizedBox(
-            height: WorkspaceSidebar.navRowHeight,
+            height: sidebarRowExtent(context),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 children: [
                   StrokeIcon(glyph, color: color),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       label,
@@ -516,7 +505,7 @@ class _SidebarNavRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: color,
-                        fontWeight: selected ? FontWeight.w700 : null,
+                        fontWeight: selected ? FontWeight.w600 : null,
                       ),
                     ),
                   ),
@@ -591,13 +580,13 @@ class _SidebarFooter extends ConsumerWidget {
                 child: InkWell(
                   key: const Key('workspace-server-row'),
                   borderRadius: radius,
-                  hoverColor: tokens.surfaceHover,
+                  hoverColor: tokens.sidebarFill,
                   onTap: toggle,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 44),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
+                        horizontal: 8,
                         vertical: 4,
                       ),
                       child: LayoutBuilder(
@@ -709,7 +698,7 @@ class _SidebarIconButton extends StatelessWidget {
         minimumSize: const Size.square(32),
         maximumSize: const Size.square(32),
         backgroundColor: selected ? tokens.surfaceHover : null,
-        hoverColor: tokens.surfaceHover,
+        hoverColor: tokens.sidebarFill,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(tokens.radiusMd),
         ),

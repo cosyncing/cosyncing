@@ -351,6 +351,8 @@ class _TranscriptArtifactRow extends StatelessWidget {
           : Icons.insert_drive_file_outlined,
       iconLabel: onTap == null ? null : l10n.openFile,
       title: name ?? l10n.sessionArtifactUntitled,
+      tone: _TranscriptRowTone.strong,
+      titleLines: 2,
       detail: facts.isEmpty ? null : facts.reduce(l10n.toolSummarySeparator),
       onTap: onTap,
       tapKey: ValueKey(

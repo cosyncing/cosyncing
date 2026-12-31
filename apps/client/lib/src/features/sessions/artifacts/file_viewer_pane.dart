@@ -1006,7 +1006,7 @@ class _FileViewerPaneState extends State<FileViewerPane> {
     FileRendererDescriptor? descriptor,
   ) {
     return ColoredBox(
-      color: tokens.surface2,
+      color: tokens.canvas,
       child: switch (content) {
         FileViewerReading() => _skeleton(context, tokens),
         FileViewerSource(:final preview) when preview.media != null =>
@@ -1597,7 +1597,7 @@ class _StatePanel extends StatelessWidget {
             children: [
               FileMarkGlyph(
                 color: tokens.textTertiary,
-                foldColor: tokens.surface2,
+                foldColor: tokens.canvas,
                 height: 31,
               ),
               const SizedBox(height: 16),

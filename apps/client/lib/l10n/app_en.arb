@@ -2998,73 +2998,20 @@
     }
   },
   "toolRowScript": "Run a script",
-  "stepsCommands": "ran {count, plural, =1{1 command} other{{count} commands}}",
-  "@stepsCommands": {
+  "stepsCount": "{count, plural, =1{1 step} other{{count} steps}}",
+  "@stepsCount": {
     "placeholders": {
       "count": {
         "type": "int"
       }
     }
   },
-  "stepsFilesRead": "read {count, plural, =1{1 file} other{{count} files}}",
-  "@stepsFilesRead": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "stepsFilesEdited": "edited {count, plural, =1{1 file} other{{count} files}}",
-  "@stepsFilesEdited": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "stepsSearches": "searched {count, plural, =1{once} other{{count} times}}",
-  "@stepsSearches": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "stepsPages": "looked up {count, plural, =1{1 web page} other{{count} web pages}}",
-  "@stepsPages": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "stepsTools": "used {count, plural, =1{1 tool} other{{count} tools}}",
-  "@stepsTools": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "stepsOtherTools": "used {count, plural, =1{1 other tool} other{{count} other tools}}",
-  "@stepsOtherTools": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "stepsJoin": "{first}, {rest}",
-  "@stepsJoin": {
-    "placeholders": {
-      "first": {
-        "type": "String"
-      },
-      "rest": {
-        "type": "String"
-      }
-    }
-  },
+  "stepsKindCommands": "Commands",
+  "stepsKindFiles": "Files",
+  "stepsKindEdits": "Edits",
+  "stepsKindSearch": "Search",
+  "stepsKindWeb": "Web",
+  "stepsKindTools": "Tools",
   "toolAsked": "Asked",
   "toolAnswer": "Answer",
   "toolAnswerCount": "Answer: {count, plural, =1{1 result} other{{count} results}}",
@@ -3826,6 +3773,31 @@
       },
       "effort": {
         "type": "String"
+      }
+    }
+  },
+  "sessionRosterTimeNow": "Now",
+  "sessionRosterTimeMinutes": "{count}m",
+  "@sessionRosterTimeMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionRosterTimeHours": "{count}h",
+  "@sessionRosterTimeHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionRosterTimeDays": "{count}d",
+  "@sessionRosterTimeDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
       }
     }
   },

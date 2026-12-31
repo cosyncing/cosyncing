@@ -97,8 +97,9 @@ It rejects traversal, skips symlinks and common dependency/cache directories, an
 bounds entries, depth, elapsed time and matches. The UI reports partial results
 instead of assuming they are complete. Files open beside the transcript on wide
 landscape screens and in the same session shell on smaller screens. Legacy file
-URLs resolve into that shell. A 40 dp strip keeps Chat, open/pinned documents and file management
-reachable without duplicating reader tabs. Pins and explicit reader modes are
+URLs resolve into that shell. There the files button in the session's header counts the open
+documents and opens a list of them, which also orders, pins and closes them; Back
+in the header returns to the chat. Pins and explicit reader modes are
 stored per broker source and session; source/rendered scroll positions remain
 local to the running app. Supported documents default to Rendered; source-line
 links select Source.
@@ -112,9 +113,9 @@ line has a known place. A quote from a file goes through
 `sessionQuoteTargetsProvider`, since the viewer is outside the part of the page
 that holds the message.
 
-On wide screens, the session and file tab strips are 32 dp high. The fixed
-Overview icon has a 32 dp square target. Compact session tabs retain 40 dp
-touch targets. Two or more take at most 42% of the width each, so a long title
+The session and file tab strips are 40 dp high, 46 dp on narrow windows, and lie on
+the sidebar's plane; the open tab stands out from it. Compact session tabs retain
+40 dp touch targets. Two or more take at most 42% of the width each, so a long title
 leaves room for the next tab. Both strips scroll sideways with a mouse wheel. A mouse drags a tab
 at once. A finger lifts it after 0.3 seconds, and moving it then changes the order;
 0.9 seconds without moving open Rename for a session. The right
@@ -160,8 +161,8 @@ The title says what was done, not which tool did it:
   which sit between its call and its result. Its row is left out when one of them
   has a row, unless the script failed.
 
-Two or more finished calls in a row fold into one line that counts them, such as
-"Ran 2 commands, read 1 file", with the thinking between them. Opening the line
+Two or more finished calls in a row fold into one line that counts them and names
+their kinds, such as "3 steps · Commands · Files", with the thinking between them. Opening the line
 puts the same rows under it. A failed or stopped call, a message to another
 session and the call still running at the end of a turn always keep their own
 row. Folding is display policy over a turn whose history pages were already
@@ -291,7 +292,8 @@ The sidebar/page split is user-draggable, persisted, clamped to a sane range,
 and snap-collapses below a threshold rather than degrading into an unusable
 sliver. The sidebar starts open on first use and restores the saved choice.
 Its header row is as tall as the session strip beside it, so the two read as
-one band; the server this client shows and Settings share the footer row.
+one plane. The chat, a file and every other page lie on it as sheets
+(`WorkspaceSheet`). The server this client shows and Settings share the footer row.
 
 A collapsed desktop sidebar keeps a narrow icon rail with Notifications and
 Settings. The overview remains reachable from the session strip. Closing the

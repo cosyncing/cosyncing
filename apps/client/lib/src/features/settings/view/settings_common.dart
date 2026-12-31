@@ -425,7 +425,7 @@ class SettingsHoverBleed extends StatelessWidget {
             type: MaterialType.transparency,
             child: InkWell(
               borderRadius: radius,
-              hoverColor: tokens.surfaceHover,
+              hoverColor: tokens.surface2,
               onTap: onTap,
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: bleed),

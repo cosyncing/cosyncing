@@ -1,15 +1,14 @@
 part of 'session_detail_page.dart';
 
-/// Height of the Variant C session strip.
-///
-/// One 32dp line carries the title slot, the drive pill and the view menu at
-/// every breakpoint, replacing the old header + tab row. Everything else on
-/// the page is transcript. The spec's original 36dp
-/// (`output/UI-design/session-topbar/spec.md` §5b) was overridden by the
-/// product owner: measured at 36dp the strip was a 32dp control row plus 4dp
-/// of pure slack, so the strip now hugs its tallest children — the 32dp icon
-/// buttons — exactly. Do not grow it back without an owner decision.
-const double kSessionStripHeight = 32;
+/// Height of the row above a session: its name over its project, the state in
+/// words, and its views.
+const double kSessionStripHeight = 48;
+
+/// The same on a phone, where the tab right above already names the session.
+const double kSessionStripPhoneHeight = 44;
+
+/// The row leaves out find and changes, which its menu has too, below this.
+const double _kSessionStripRoomWidth = 340;
 
 /// One live-only OpenCode retry line below the fixed session strip.
 class _OpenCodeRetryStatusBand extends StatelessWidget {
@@ -80,21 +79,17 @@ class _OpenCodeRetryStatusBand extends StatelessWidget {
 class _SessionTopStrip extends StatelessWidget {
   const _SessionTopStrip({
     required this.title,
-    required this.sessionKey,
     required this.status,
     required this.contextLabel,
-    required this.machine,
-    required this.editableTitle,
-    required this.tool,
-    required this.canRename,
-    required this.renameBusy,
-    required this.onRename,
+    required this.onInformation,
     required this.control,
     required this.freshness,
-    required this.telemetry,
     required this.badgeLabel,
     required this.onStatusTap,
     required this.menu,
+    required this.files,
+    required this.onChanges,
+    this.onFind,
     this.onParent,
     this.restoringDrive = false,
     this.viewLabel,
@@ -103,28 +98,20 @@ class _SessionTopStrip extends StatelessWidget {
   });
 
   final String title;
-  final SessionDetailKey sessionKey;
   final SessionStatus? status;
+
+  /// The project and the agent, or the session this one works for.
   final String contextLabel;
-  final String? machine;
+
+  /// Leads to the session this one works for.
   final VoidCallback? onParent;
 
-  /// The title a rename starts from, or empty when this client knows none.
-  ///
-  /// Separate from [title] because [title] may be the neutral "Opening session"
-  /// placeholder while the session frame is outstanding, and that label is
-  /// presentation — it must never be seeded into the rename field and committed
-  /// to the broker as the session's name.
-  final String editableTitle;
-  final String tool;
-  final bool canRename;
-  final bool renameBusy;
-  final ValueChanged<String> onRename;
+  /// Shows the session's full name, place and use.
+  final VoidCallback onInformation;
   final SessionControlView control;
 
   /// The detail's one typed freshness state, consumed by the control pill.
   final SessionDetailFreshnessPresentation freshness;
-  final SessionTelemetry telemetry;
   final String? badgeLabel;
   final VoidCallback onStatusTap;
 
@@ -133,6 +120,15 @@ class _SessionTopStrip extends StatelessWidget {
 
   /// The `⋮` button, built by the page so this widget stays layout-only.
   final Widget menu;
+
+  /// The button that leads to the session's files.
+  final Widget files;
+
+  /// Shows what the session changed.
+  final VoidCallback onChanges;
+
+  /// Finds text in the conversation; null where there is none to search.
+  final VoidCallback? onFind;
 
   /// Name of the active sub-view. Null on Chat, where the title slot is the
   /// session title instead.
@@ -153,19 +149,64 @@ class _SessionTopStrip extends StatelessWidget {
     final back = onBack;
     final leadingBack = back ?? onPopRoute;
 
+    final tokens = context.tokens;
+    final phone = WindowSizeClass.of(context) == WindowSizeClass.compact;
+    final small = theme.textTheme.labelMedium?.copyWith(
+      color: tokens.textSecondary,
+    );
+    final label = MarqueeText(
+      contextLabel,
+      key: const Key('session-detail-context-label'),
+      playOnTap: true,
+      style: small,
+    );
+    // A subagent names the session it works for, and leads to it.
+    final under = onParent == null
+        ? label
+        : InkWell(
+            key: const Key('session-detail-parent'),
+            onTap: onParent,
+            borderRadius: BorderRadius.circular(tokens.radiusSm),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.subdirectory_arrow_left,
+                  size: 14,
+                  color: tokens.textSecondary,
+                ),
+                const SizedBox(width: 4),
+                Expanded(child: label),
+              ],
+            ),
+          );
+
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxWidth < 600;
-        return SizedBox(
+        final room = constraints.maxWidth >= _kSessionStripRoomWidth;
+        Widget view(
+          String key,
+          String tooltip,
+          StrokeGlyph glyph,
+          VoidCallback onPressed,
+        ) => IconButton(
+          key: Key(key),
+          tooltip: tooltip,
+          onPressed: onPressed,
+          style: _stripIconButtonStyle(context),
+          icon: StrokeIcon(glyph, color: tokens.textSecondary),
+        );
+        return ConstrainedBox(
           key: const Key('session-detail-top-strip'),
-          width: double.infinity,
-          height: compact ? 40 : kSessionStripHeight,
+          constraints: BoxConstraints(
+            minWidth: double.infinity,
+            minHeight: phone ? kSessionStripPhoneHeight : kSessionStripHeight,
+          ),
           child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              leadingBack == null ? (compact ? 12 : 24) : 4,
-              0,
-              4,
-              0,
+            padding: EdgeInsetsDirectional.only(
+              start: leadingBack != null
+                  ? 4
+                  : _ReadableColumn.gutterFor(constraints.maxWidth),
+              end: phone ? 4 : 12,
             ),
             child: Row(
               children: [
@@ -190,122 +231,50 @@ class _SessionTopStrip extends StatelessWidget {
                           viewLabel!,
                           key: const Key('session-detail-view-title'),
                           playOnTap: true,
-                          style: theme.textTheme.titleSmall?.copyWith(
+                          style: theme.textTheme.bodyMedium?.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
                         )
                       : Tooltip(
-                          message: contextLabel,
+                          message:
+                              '${l10n.conversationEnhancementDetails}\n$title',
                           child: InkWell(
-                            onTap: onParent,
-                            child: Row(
-                              children: [
-                                Icon(
-                                  onParent == null
-                                      ? Icons.folder_outlined
-                                      : Icons.subdirectory_arrow_left,
-                                  size: 14,
-                                  color: context.tokens.textSecondary,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: MarqueeText(
-                                    contextLabel,
-                                    key: const Key(
-                                      'session-detail-context-label',
-                                    ),
-                                    playOnTap: true,
-                                    style: theme.textTheme.labelMedium
-                                        ?.copyWith(
-                                          color: context.tokens.textSecondary,
-                                        ),
-                                  ),
-                                ),
-                              ],
+                            key: const Key('session-detail-information'),
+                            borderRadius: BorderRadius.circular(
+                              tokens.radiusSm,
                             ),
-                          ),
-                        ),
-                ),
-                IconButton(
-                  key: const Key('session-detail-information'),
-                  tooltip: '${l10n.conversationEnhancementDetails}\n$title',
-                  icon: const Icon(Icons.info_outline, size: 16),
-                  style: IconButton.styleFrom(
-                    minimumSize: Size(compact ? 40 : 32, compact ? 40 : 32),
-                    fixedSize: Size(compact ? 40 : 32, compact ? 40 : 32),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    builder: (context) => Consumer(
-                      builder: (context, ref, _) {
-                        final current = ref.watch(
-                          sessionDetailControllerProvider(sessionKey),
-                        );
-                        return Dialog(
-                          insetPadding: const EdgeInsets.all(24),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 560),
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.all(24),
+                            onTap: onInformation,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
                               child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Align(
-                                    alignment: AlignmentDirectional.centerEnd,
-                                    child: IconButton(
-                                      tooltip: l10n.close,
-                                      onPressed: () =>
-                                          Navigator.of(context).pop(),
-                                      icon: const Icon(Icons.close),
+                                  if (!phone)
+                                    MarqueeText(
+                                      title,
+                                      key: const Key('session-detail-heading'),
+                                      playOnTap: true,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                     ),
-                                  ),
-                                  _SessionTitleEditor(
-                                    title: current.sessionInfo == null
-                                        ? title
-                                        : current.sessionInfo!.title
-                                              .trim()
-                                              .isEmpty
-                                        ? l10n.sessionDetailTitleUntitled
-                                        : current.sessionInfo!.title,
-                                    editableTitle:
-                                        current.sessionInfo?.title ??
-                                        editableTitle,
-                                    tool: tool,
-                                    canRename: canRename,
-                                    busy:
-                                        current.renameSessionActionState.isBusy,
-                                    onRename: onRename,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Text(contextLabel),
-                                  if (machine != null) ...[
-                                    const SizedBox(height: 8),
-                                    Text(machine!),
-                                  ],
-                                  const SizedBox(height: 12),
-                                  _TelemetryPanel(telemetry: current.telemetry),
+                                  under,
                                 ],
                               ),
                             ),
                           ),
-                        );
-                      },
-                    ),
-                  ),
+                        ),
                 ),
                 const SizedBox(width: 8),
-                // This must not be a loose Flexible beside the expanded title:
-                // Flex would reserve half the remaining row for this
-                // intrinsically
-                // small pill and leave that unused allocation after the menu,
-                // stranding the right controls near the middle of a wide pane.
-                // The cap still makes long freshness copy ellipsize at large
-                // text
-                // scales while the title absorbs every other spare pixel.
+                // Not a loose Flexible beside the expanded name: Flex would
+                // keep half the free width for these few words. The cap makes
+                // long ones end in dots at a large text size.
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 192),
+                  constraints: BoxConstraints(
+                    maxWidth: math.min(240, constraints.maxWidth * .45),
+                  ),
                   child: KeyedSubtree(
                     key: const Key('session-detail-bottom-status-button'),
                     child: _StatusChipButton(
@@ -315,9 +284,26 @@ class _SessionTopStrip extends StatelessWidget {
                       badgeLabel: badgeLabel,
                       onTap: onStatusTap,
                       restoringDrive: restoringDrive,
+                      roomy: constraints.maxWidth >= 480,
                     ),
                   ),
                 ),
+                if (room)
+                  if (onFind case final onFind?)
+                    view(
+                      'session-detail-find',
+                      l10n.sessionFind,
+                      StrokeGlyph.search,
+                      onFind,
+                    ),
+                if (room)
+                  view(
+                    'session-detail-changes',
+                    l10n.sessionViewChanges,
+                    StrokeGlyph.changes,
+                    onChanges,
+                  ),
+                files,
                 menu,
               ],
             ),
@@ -328,14 +314,80 @@ class _SessionTopStrip extends StatelessWidget {
   }
 }
 
-/// Shared sizing for the strip's icon buttons: a 32dp box holding a 16px glyph
-/// that grows with the ambient text scale, so the row never out-weighs its own
-/// text at large UI scales.
+/// Everything about a session: its full name, to change it too, where it runs,
+/// and what it used.
+Future<void> _showSessionInformation(
+  BuildContext context, {
+  required SessionDetailKey sessionKey,
+  required String title,
+  required String editableTitle,
+  required String contextLabel,
+  required String? machine,
+  required bool canRename,
+  required ValueChanged<String> onRename,
+}) => showDialog<void>(
+  context: context,
+  builder: (context) => Consumer(
+    builder: (context, ref, _) {
+      final l10n = AppLocalizations.of(context);
+      final current = ref.watch(sessionDetailControllerProvider(sessionKey));
+      final info = current.sessionInfo;
+      return Dialog(
+        insetPadding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: IconButton(
+                    tooltip: l10n.close,
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ),
+                _SessionTitleEditor(
+                  title: info == null
+                      ? title
+                      : info.title.trim().isEmpty
+                      ? l10n.sessionDetailTitleUntitled
+                      : info.title,
+                  editableTitle: info?.title ?? editableTitle,
+                  tool: current.tool,
+                  canRename: canRename,
+                  busy: current.renameSessionActionState.isBusy,
+                  onRename: onRename,
+                ),
+                const SizedBox(height: 12),
+                Text(contextLabel),
+                if (machine != null) ...[
+                  const SizedBox(height: 8),
+                  Text(machine),
+                ],
+                const SizedBox(height: 12),
+                _TelemetryPanel(telemetry: current.telemetry),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  ),
+);
+
+/// Shared sizing for the strip's icon buttons: 40dp under a finger, 32dp beside
+/// a mouse, holding a glyph that grows with the ambient text scale.
 ButtonStyle _stripIconButtonStyle(BuildContext context) {
+  final extent = Size.square(
+    WindowSizeClass.of(context) == WindowSizeClass.compact ? 40 : 32,
+  );
   return IconButton.styleFrom(
     iconSize: MediaQuery.textScalerOf(context).scale(16),
-    minimumSize: const Size(32, 32),
-    fixedSize: const Size(32, 32),
+    minimumSize: extent,
+    fixedSize: extent,
     padding: EdgeInsets.zero,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
   );

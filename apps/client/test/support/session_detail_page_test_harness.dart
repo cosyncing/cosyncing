@@ -576,17 +576,21 @@ final class RecordingSpeechOutput implements SpeechOutput {
   Future<void> close() => _states.close();
 }
 
-/// Opens the slash-command modal sheet from the composer bar.
-///
-/// The picker used to sit permanently above the composer; it now lives behind
-/// the composer bar's terminal icon, so its keys
-/// (`session-detail-command-picker`, `-args-input`, `-send-button`) are only in
-/// the tree once the sheet is open.
+/// Opens the menu that holds a narrow message box's buttons. A wide box shows
+/// the same buttons, under the same keys, without it.
 Future<void> openComposerMenu(WidgetTester tester) async {
-  await tester.tap(find.byKey(const Key('session-detail-composer-menu')));
+  final menu = find.byKey(const Key('session-detail-composer-menu'));
+  if (menu.evaluate().isEmpty) return;
+  await tester.tap(menu);
   await tester.pumpAndSettle();
 }
 
+/// Opens the slash-command modal sheet from the composer bar.
+///
+/// The picker used to sit permanently above the composer; it now lives behind
+/// the message box's commands button, so its keys
+/// (`session-detail-command-picker`, `-args-input`, `-send-button`) are only in
+/// the tree once the sheet is open.
 Future<void> openCommandPickerSheet(WidgetTester tester) async {
   await openComposerMenu(tester);
   await tester.tap(

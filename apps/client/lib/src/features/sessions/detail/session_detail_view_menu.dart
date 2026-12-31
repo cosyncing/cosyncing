@@ -9,6 +9,7 @@ enum _SessionViewMenuAction {
   changes,
   debug,
   find,
+  information,
   toggleToolCalls,
 }
 
@@ -42,6 +43,7 @@ class _SessionViewMenu extends StatelessWidget {
     required this.backgroundCommandCount,
     required this.onSelectView,
     required this.onFind,
+    required this.onInformation,
     required this.toolVisibility,
     required this.defaultHidden,
     required this.onToolVisibilityChanged,
@@ -59,6 +61,9 @@ class _SessionViewMenu extends StatelessWidget {
   final int backgroundCommandCount;
   final ValueChanged<_SessionDetailView> onSelectView;
   final VoidCallback? onFind;
+
+  /// Shows the session's name, place and use.
+  final VoidCallback onInformation;
   final ToolVisibility toolVisibility;
   final bool defaultHidden;
   final ValueChanged<ToolVisibility>? onToolVisibilityChanged;
@@ -145,6 +150,8 @@ class _SessionViewMenu extends StatelessWidget {
               onSelectView(_SessionDetailView.debug);
             case _SessionViewMenuAction.find:
               onFind?.call();
+            case _SessionViewMenuAction.information:
+              onInformation();
             case _SessionViewMenuAction.toggleToolCalls:
               onToolVisibilityChanged?.call(
                 toolsHidden ? ToolVisibility.show : ToolVisibility.hide,
@@ -222,6 +229,24 @@ class _SessionViewMenu extends StatelessWidget {
                 ],
               ),
             ),
+          PopupMenuItem(
+            key: const Key('session-information'),
+            value: _SessionViewMenuAction.information,
+            height: compact ? 40 : _menuItemHeight,
+            padding: _menuItemPadding,
+            child: Row(
+              children: [
+                const Icon(Icons.info_outline, size: 18),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Text(
+                    l10n.conversationEnhancementDetails,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          ),
           CheckedPopupMenuItem(
             key: const Key('session-tool-visibility-toggle'),
             value: _SessionViewMenuAction.toggleToolCalls,
