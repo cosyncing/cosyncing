@@ -203,7 +203,7 @@ async function reviewQueue(broker: Broker, folded = false) {
     history: [...Array.from({ length: folded ? 200 : 1000 }, (_, i) => [
       { t: 'user', key: 'previous-' + i, text: 'Review item ' + i + ' in the release queue. '.repeat(8) },
       // Some rounds fold many steps into one line. The scroll bar must not leap over those.
-      ...(!folded ? [] : Array.from({ length: i % 20 ? 1 : 60 }, (_, step) => {
+      ...(!folded ? [] : Array.from({ length: i % 20 ? 2 : 60 }, (_, step) => {
         const callId = i + '-' + step;
         return [{ t: 'tool-call', callId, name: 'read', args: { path: callId } },
           { t: 'tool-result', callId, name: 'read', result: 'Checked' }];
