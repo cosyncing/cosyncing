@@ -5,7 +5,9 @@ import 'package:cosyncing_client/src/design/app_fonts.dart';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
+import 'package:cosyncing_client/src/features/sessions/transcript/session_quote.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 /// The monospace style every line-oriented renderer shares.
 ///
@@ -256,20 +258,79 @@ class FileSourceBody extends StatelessWidget {
   final FileSourceSpanBuilder? spanBuilder;
 
   Widget _row(FileSourceRows rows, int row, TextStyle style, bool wrap) {
-    final spans = _rowSpans(rows, row, style);
-    if (spans == null) {
-      return Text(
-        rows.textOf(row),
-        style: style,
-        softWrap: wrap,
-        maxLines: wrap ? null : 1,
-      );
-    }
-    return Text.rich(
-      TextSpan(style: style, children: spans),
-      softWrap: wrap,
-      maxLines: wrap ? null : 1,
+    final spans = _marked(rows, row, _rowSpans(rows, row, style));
+    return _SourceRow(
+      row: row,
+      child: spans == null
+          ? Text(
+              rows.textOf(row),
+              style: style,
+              softWrap: wrap,
+              maxLines: wrap ? null : 1,
+            )
+          : Text.rich(
+              TextSpan(style: style, children: spans),
+              softWrap: wrap,
+              maxLines: wrap ? null : 1,
+            ),
     );
+  }
+
+  /// [spans] of [row] with what the search found on a mark.
+  List<InlineSpan>? _marked(
+    FileSourceRows rows,
+    int row,
+    List<InlineSpan>? spans,
+  ) {
+    final from = rows.startOf(row);
+    final to = rows.endOf(row);
+    final found = surface.matches
+        .inLine(rows.lineOf(row))
+        .where((match) => match.end > from && match.start < to)
+        .toList(growable: false);
+    if (found.isEmpty) return spans;
+    final out = <InlineSpan>[];
+    var at = from;
+    for (final span in spans ?? [TextSpan(text: rows.textOf(row))]) {
+      if (span is! TextSpan || span.children != null) return spans;
+      final text = span.text ?? '';
+      final start = at;
+      at += text.length;
+      // The pieces of this run: up to a match, the match, and on.
+      var done = start;
+      for (final match in found) {
+        final left = math.max(done, math.min(match.start, at));
+        final right = math.max(left, math.min(match.end, at));
+        if (right == left) continue;
+        if (left > done) {
+          out.add(
+            TextSpan(
+              text: text.substring(done - start, left - start),
+              style: span.style,
+            ),
+          );
+        }
+        final current = match == surface.matches.current;
+        out.add(
+          TextSpan(
+            text: text.substring(left - start, right - start),
+            style: (span.style ?? const TextStyle()).copyWith(
+              color: current ? tokens.surface : tokens.textPrimary,
+              backgroundColor: current
+                  ? tokens.accent
+                  : tokens.accent.withValues(alpha: .2),
+            ),
+          ),
+        );
+        done = right;
+      }
+      if (done < at) {
+        out.add(
+          TextSpan(text: text.substring(done - start), style: span.style),
+        );
+      }
+    }
+    return out;
   }
 
   /// The styled runs of [row]: its line's runs, cut to the row's range.
@@ -342,7 +403,9 @@ class FileSourceBody extends StatelessWidget {
     // stop being uniform, so it is a different layout rather than a flag on
     // this one: one list, gutter top-aligned beside its wrapped block.
     if (surface.wrap) {
-      return SelectionArea(
+      return _SourceSelection(
+        rows: rows,
+        path: surface.path,
         child: ListView.builder(
           key: const Key('file-viewer-lines'),
           controller: surface.vertical,
@@ -374,6 +437,26 @@ class FileSourceBody extends StatelessWidget {
 
     final contentWidth = _contentWidth(context, style, rows) + 16;
 
+    // One vertical bar at the side of the pane. The two lists would each draw
+    // their own, beside the numbers and at the end of the longest line.
+    return Scrollbar(
+      controller: surface.vertical,
+      notificationPredicate: (notification) =>
+          notification.metrics.axis == Axis.vertical,
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: _lines(rows, anchor, style, extent, contentWidth),
+      ),
+    );
+  }
+
+  Widget _lines(
+    FileSourceRows rows,
+    int? anchor,
+    TextStyle style,
+    double extent,
+    double contentWidth,
+  ) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -394,7 +477,9 @@ class FileSourceBody extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: SelectionArea(
+          child: _SourceSelection(
+            rows: rows,
+            path: surface.path,
             child: Scrollbar(
               controller: surface.horizontal,
               child: SingleChildScrollView(
@@ -466,6 +551,121 @@ class FileSourceBody extends StatelessWidget {
     painter.dispose();
     return width;
   }
+}
+
+/// Tells the selection which row a piece of text is.
+class _SourceRow extends InheritedWidget {
+  const _SourceRow({required this.row, required super.child});
+
+  final int row;
+
+  @override
+  bool updateShouldNotify(_SourceRow oldWidget) => row != oldWidget.row;
+}
+
+/// Source that can be selected, copied with its line breaks, and quoted with
+/// its line numbers.
+class _SourceSelection extends StatefulWidget {
+  const _SourceSelection({
+    required this.rows,
+    required this.path,
+    required this.child,
+  });
+
+  final FileSourceRows rows;
+  final String path;
+  final Widget child;
+
+  @override
+  State<_SourceSelection> createState() => _SourceSelectionState();
+}
+
+class _SourceSelectionState extends State<_SourceSelection> {
+  late final _delegate = _SourceSelectionDelegate(() => widget.rows);
+
+  @override
+  void dispose() {
+    _delegate.dispose();
+    super.dispose();
+  }
+
+  String? _quote() {
+    final selected = _delegate.read();
+    if (selected == null) return null;
+    final (:first, :last, :text) = selected;
+    final lines = first == last ? '$first' : '$first-$last';
+    return '${widget.path}:$lines\n$text';
+  }
+
+  @override
+  Widget build(BuildContext context) => SelectionArea(
+    contextMenuBuilder: (_, selection) =>
+        AdaptiveTextSelectionToolbar.buttonItems(
+          anchors: selection.contextMenuAnchors,
+          buttonItems: [
+            ...selection.contextMenuButtonItems,
+            ?SessionQuoteScope.menuItem(context, selection, _quote()),
+          ],
+        ),
+    child: SelectionContainer(delegate: _delegate, child: widget.child),
+  );
+}
+
+class _SourceSelectionDelegate extends StaticSelectionContainerDelegate {
+  _SourceSelectionDelegate(this._rows);
+
+  final FileSourceRows Function() _rows;
+
+  /// The selected part of every row on screen. The scroll views between here
+  /// and the rows pass their text on as one run.
+  Iterable<({int row, String text})> _selected(
+    Iterable<Selectable> pieces,
+  ) sync* {
+    for (final piece in pieces) {
+      if (piece case final State<SelectionContainer> text when text.mounted) {
+        final row = text.context
+            .getInheritedWidgetOfExactType<_SourceRow>()
+            ?.row;
+        if (row != null) {
+          // A selection that starts at the end of a line touches it with
+          // nothing: that line is not part of it.
+          final selected = piece.getSelectedContent()?.plainText ?? '';
+          if (selected.isNotEmpty) yield (row: row, text: selected);
+        } else if (text.widget.delegate
+            case final MultiSelectableSelectionContainerDelegate scroll) {
+          yield* _selected(scroll.selectables);
+        }
+      }
+    }
+  }
+
+  /// The selected text with its first and last line, counted from 1.
+  ({int first, int last, String text})? read() {
+    final selected = {
+      for (final (:row, :text) in _selected(selectables)) row: text,
+    };
+    if (selected.isEmpty) return null;
+    final rows = _rows();
+    final first = selected.keys.reduce(math.min);
+    final last = selected.keys.reduce(math.max);
+    final text = StringBuffer();
+    for (var row = first; row <= last; row++) {
+      if (row > first && rows.startOf(row) == 0) text.write('\n');
+      // An empty line has nothing to select, and is selected all the same.
+      text.write(selected[row] ?? rows.textOf(row));
+    }
+    return (
+      first: rows.lineOf(first) + 1,
+      last: rows.lineOf(last) + 1,
+      text: text.toString(),
+    );
+  }
+
+  @override
+  SelectedContent? getSelectedContent() => switch (read()) {
+    (first: _, last: _, :final text) => SelectedContent(plainText: text),
+    null => null,
+  };
 }
 
 /// One absolute line number.

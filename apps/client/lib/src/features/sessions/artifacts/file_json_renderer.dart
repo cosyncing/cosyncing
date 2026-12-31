@@ -1,11 +1,48 @@
 import 'dart:math' as math;
 
+import 'package:cosyncing_client/src/features/sessions/artifacts/file_json_tree.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_source_body.dart';
 import 'package:cosyncing_client/src/features/sessions/renderers/transcript_code_highlighter.dart';
+import 'package:flutter/widgets.dart';
 
-/// Registry id of the renderer for JSON written on one line.
+/// Registry id of the renderers for JSON.
 const String compactJsonFileRendererId = 'json';
+
+/// Valid JSON as a tree; with [records], one value per line. The file as it
+/// is stays under Source.
+FileRendererDescriptor jsonTreeFileRenderer(
+  String text,
+  List<JsonEntry> entries, {
+  required bool records,
+}) => FileRendererDescriptor(
+  id: compactJsonFileRendererId,
+  source: const BuiltInRendererSource(),
+  modes: const {FileViewMode.source, FileViewMode.rendered},
+  prepare: (request) => FileRenderPreparation(
+    state: TranscriptCodeLineHighlighter(request.lines, language: 'json'),
+  ),
+  build: (context, request) => request.mode == FileViewMode.rendered
+      ? JsonTree(
+          key: ObjectKey(entries),
+          text: text,
+          entries: entries,
+          records: records,
+          surface: request.surface,
+          tokens: request.tokens,
+          onCopy: request.onCopy,
+        )
+      : FileSourceBody(
+          lines: request.lines,
+          surface: request.surface,
+          tokens: request.tokens,
+          anchorLine: request.anchorLine,
+          spanBuilder: codeSpanBuilder(
+            request.prepared as TranscriptCodeLineHighlighter?,
+            request.tokens,
+          ),
+        ),
+);
 
 /// The longest text that is read at a glance: a short document or list stays
 /// on one line.
@@ -13,8 +50,9 @@ const int _oneLine = 80;
 
 const int _deepest = 32;
 
-/// JSON written on one line, laid out one value per line; the file as it is
-/// stays under Source.
+/// JSON written on one line that is no whole document, such as the first part
+/// of a large file, laid out one value per line; the file as it is stays under
+/// Source.
 ///
 /// Not in the registry: the host swaps it in for the code renderer when
 /// [isCompactJson] says the file needs it, so an ordinary JSON file is not

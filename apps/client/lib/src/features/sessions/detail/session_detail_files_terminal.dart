@@ -222,50 +222,55 @@ class _FilesPanelState extends ConsumerState<_FilesPanel> {
     // it unbounded height and cost it the sticky header that is the point.
     if (widget.showInlinePreview && state?.preview != null) {
       final preview = state!.preview!;
-      return FileViewerPane(
-        key: const Key('session-detail-files-viewer'),
-        content: FileViewerSource(preview: preview),
-        // The file tab's identity, so both surfaces share one page storage.
-        documentStorage: ref
-            .watch(htmlDocumentStorageStoreProvider)
-            .forDocument(
-              scope: browserKey.brokerScopeKey,
-              document: FilePaneKey(
-                session: widget.sessionKey,
-                path: preview.path,
-              ).key,
-            ),
-        onOpenWith: kIsWeb
-            ? null
-            : () => openWorkspaceFileWithApp(
-                context,
-                ref,
-                widget.sessionKey,
-                preview.path,
+      return SessionQuoteScope(
+        onQuote: (text) => ref
+            .read(sessionQuoteTargetsProvider)[widget.sessionKey]
+            ?.call(text),
+        child: FileViewerPane(
+          key: const Key('session-detail-files-viewer'),
+          content: FileViewerSource(preview: preview),
+          // The file tab's identity, so both surfaces share one page storage.
+          documentStorage: ref
+              .watch(htmlDocumentStorageStoreProvider)
+              .forDocument(
+                scope: browserKey.brokerScopeKey,
+                document: FilePaneKey(
+                  session: widget.sessionKey,
+                  path: preview.path,
+                ).key,
               ),
-        onDownload: () => downloadWorkspaceFile(
-          context,
-          ref,
-          widget.sessionKey,
-          path: preview.path,
-          fileName: preview.displayName,
-          size: preview.size > 0 ? preview.size : null,
-        ),
-        sessionLabel: widget.sessionLabel,
-        toolColor: context.tokens.toolColor(widget.sessionKey.tool),
-        onClose: () => ref
-            .read(sessionFileBrowserControllerProvider(browserKey).notifier)
-            .closePreview(),
-        onBrowseFiles: () => ref
-            .read(sessionFileBrowserControllerProvider(browserKey).notifier)
-            .closePreview(),
-        onOpenExternally: () => openWorkspaceHtmlInBrowser(
-          sessionKey:
-              '${widget.sessionKey.tool}/${widget.sessionKey.sessionId}',
-          path: preview.path,
-          html: preview.text,
-          size: preview.size,
-          truncated: preview.truncated,
+          onOpenWith: kIsWeb
+              ? null
+              : () => openWorkspaceFileWithApp(
+                  context,
+                  ref,
+                  widget.sessionKey,
+                  preview.path,
+                ),
+          onDownload: () => downloadWorkspaceFile(
+            context,
+            ref,
+            widget.sessionKey,
+            path: preview.path,
+            fileName: preview.displayName,
+            size: preview.size > 0 ? preview.size : null,
+          ),
+          sessionLabel: widget.sessionLabel,
+          toolColor: context.tokens.toolColor(widget.sessionKey.tool),
+          onClose: () => ref
+              .read(sessionFileBrowserControllerProvider(browserKey).notifier)
+              .closePreview(),
+          onBrowseFiles: () => ref
+              .read(sessionFileBrowserControllerProvider(browserKey).notifier)
+              .closePreview(),
+          onOpenExternally: () => openWorkspaceHtmlInBrowser(
+            sessionKey:
+                '${widget.sessionKey.tool}/${widget.sessionKey.sessionId}',
+            path: preview.path,
+            html: preview.text,
+            size: preview.size,
+            truncated: preview.truncated,
+          ),
         ),
       );
     }

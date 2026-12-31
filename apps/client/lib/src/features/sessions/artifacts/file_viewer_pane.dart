@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
 import 'package:cosyncing_client/src/design/app_fonts.dart';
@@ -7,10 +8,13 @@ import 'package:cosyncing_client/src/design/components.dart';
 import 'package:cosyncing_client/src/design/window_size_class.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_html_renderer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_json_renderer.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/file_json_tree.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_media_view.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/file_notebook_renderer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_renderers_builtin.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/file_source_body.dart';
+import 'package:cosyncing_client/src/features/sessions/artifacts/file_table_renderer.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/html_document_storage.dart';
 import 'package:cosyncing_client/src/features/sessions/artifacts/session_file_browser.dart';
 import 'package:cosyncing_client/src/formatting/file_size.dart';
@@ -264,9 +268,15 @@ class _FileViewerPaneState extends State<FileViewerPane> {
   /// time the wrap toggle flips.
   String? _preparedKey;
   String? _preparedText;
+  FileRendererDescriptor? _descriptor;
   Object? _preparedState;
   FileRenderNotice? _preparedNotice;
   List<String> _lines = const [];
+
+  /// The search in this file: null while its line is closed.
+  TextEditingController? _find;
+  final _findFocus = FocusNode();
+  FileMatches _matches = const FileMatches.none();
 
   @override
   void initState() {
@@ -297,6 +307,8 @@ class _FileViewerPaneState extends State<FileViewerPane> {
     if (oldWidget.content.path != widget.content.path) {
       _anchorHandled = false;
       _displayAnchor = null;
+      _find?.clear();
+      _matches = const FileMatches.none();
       _wrap = !_navigatesToLine(widget.content);
       _explicitMode = false;
       _modeOffsets.clear();
@@ -331,7 +343,95 @@ class _FileViewerPaneState extends State<FileViewerPane> {
       ..dispose();
     _gutter.dispose();
     _horizontal.dispose();
+    _find?.dispose();
+    _findFocus.dispose();
     super.dispose();
+  }
+
+  /// Opens the search line, or puts it away.
+  void _toggleFind() {
+    final open = _find;
+    setState(() {
+      _matches = const FileMatches.none();
+      _find = open == null ? TextEditingController() : null;
+    });
+    if (open == null) {
+      _findFocus.requestFocus();
+    } else {
+      open.dispose();
+    }
+  }
+
+  /// Finds what the search line says, from where the reader is.
+  void _search(String text) {
+    // The other faces show parts of the text in an order of their own.
+    if (_mode != FileViewMode.source) _showMode(FileViewMode.source);
+    final top = _vertical.hasClients && !_wrap && text.isNotEmpty
+        ? _vertical.offset ~/ fileSourceLineExtent(context)
+        : 0;
+    if (_lines.isEmpty) _lines = _preparedText?.split('\n') ?? const [];
+    final found = FileMatches.of(_lines, text);
+    final rows = FileSourceRows.of(_lines);
+    final next = found.all.indexWhere(
+      (match) => rows.firstRowOf(match.line) >= top,
+    );
+    _goTo(found, math.max(0, next));
+  }
+
+  void _goTo(FileMatches found, int at) {
+    setState(() {
+      _matches = FileMatches(
+        found.all,
+        at: found.all.isEmpty ? 0 : at % found.all.length,
+      );
+      // As with a link to a line: only unwrapped rows have a known place.
+      if (_matches.current != null) _wrap = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealMatch());
+  }
+
+  void _revealMatch() {
+    final match = _matches.current;
+    if (!mounted || match == null || !_vertical.hasClients) return;
+    final rows = FileSourceRows.of(_lines);
+    var row = rows.firstRowOf(match.line);
+    while (rows.endOf(row) <= match.start) {
+      row++;
+    }
+    final extent = fileSourceLineExtent(context);
+    final view = _vertical.position;
+    final top = row * extent;
+    if (top < view.pixels + extent ||
+        top > view.pixels + view.viewportDimension - 3 * extent) {
+      _vertical.jumpTo(
+        (top - view.viewportDimension / 3).clamp(
+          view.minScrollExtent,
+          view.maxScrollExtent,
+        ),
+      );
+    }
+    if (!_horizontal.hasClients) return;
+    final side = _horizontal.position;
+    final before = TextPainter(
+      text: TextSpan(
+        text: rows.textOf(row).substring(0, match.start - rows.startOf(row)),
+        style: fileSourceCodeStyle(context),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final left = before.width;
+    before.dispose();
+    if (left < side.pixels ||
+        left > side.pixels + side.viewportDimension - 80) {
+      _horizontal.jumpTo(
+        (left - side.viewportDimension / 3).clamp(
+          side.minScrollExtent,
+          side.maxScrollExtent,
+        ),
+      );
+    }
   }
 
   /// Records the current face and offset for a possible width crossing.
@@ -457,6 +557,16 @@ class _FileViewerPaneState extends State<FileViewerPane> {
                   constraints.maxWidth,
                 ),
               ),
+              if (_find case final find? when descriptor != null)
+                _FindLine(
+                  controller: find,
+                  focus: _findFocus,
+                  matches: _matches,
+                  tokens: tokens,
+                  onChanged: _search,
+                  onStep: (by) => _goTo(_matches, _matches.at + by),
+                  onClose: _toggleFind,
+                ),
               ..._notices(context, tokens, l10n, content),
             ],
           ),
@@ -566,39 +676,21 @@ class _FileViewerPaneState extends State<FileViewerPane> {
                     compact: compact,
                     tokens: tokens,
                     mode: _mode,
-                    onChanged: (mode) {
-                      _reportView();
-                      final offset =
-                          _modeOffsets[mode] ??
-                          widget.offsetForMode?.call(mode) ??
-                          0;
-                      setState(() {
-                        _mode = mode;
-                        _explicitMode = true;
-                        _renderFailed = false;
-                      });
-                      widget.onModeChanged?.call(mode);
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (!mounted) return;
-                        if (_vertical.hasClients) {
-                          _vertical.jumpTo(
-                            offset.clamp(
-                              0,
-                              _vertical.position.maxScrollExtent,
-                            ),
-                          );
-                        }
-                        // HTML owns its scroll inside the document, but its
-                        // explicit mode must still replace old Source
-                        // memory.
-                        _reportView();
-                      });
-                    },
+                    onChanged: _showMode,
                     sourceLabel: l10n.fileViewerModeSource,
                     renderedLabel: l10n.fileViewerModeRendered,
                   ),
                   const SizedBox(width: 8),
                 ],
+                if (descriptor != null)
+                  _HeaderButton(
+                    iconKey: const Key('file-viewer-find'),
+                    icon: Icons.search,
+                    tooltip: l10n.fileFind,
+                    selected: _find != null,
+                    tokens: tokens,
+                    onPressed: _toggleFind,
+                  ),
                 if (wrappable)
                   _HeaderButton(
                     iconKey: const Key('file-viewer-wrap'),
@@ -676,6 +768,26 @@ class _FileViewerPaneState extends State<FileViewerPane> {
         ],
       ),
     );
+  }
+
+  void _showMode(FileViewMode mode) {
+    _reportView();
+    final offset = _modeOffsets[mode] ?? widget.offsetForMode?.call(mode) ?? 0;
+    setState(() {
+      _mode = mode;
+      _explicitMode = true;
+      _renderFailed = false;
+    });
+    widget.onModeChanged?.call(mode);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_vertical.hasClients && _matches.current == null) {
+        _vertical.jumpTo(offset.clamp(0, _vertical.position.maxScrollExtent));
+      }
+      // HTML owns its scroll inside the document, but its explicit mode must
+      // still replace old Source memory.
+      _reportView();
+    });
   }
 
   /// Copy, Download and Open with: inline, or one menu when [fold] is set and
@@ -1009,6 +1121,13 @@ class _FileViewerPaneState extends State<FileViewerPane> {
     AppTokens tokens,
     SessionFilePreview preview,
   ) {
+    final known = _descriptor;
+    if (known != null &&
+        _preparedText == preview.text &&
+        _preparedKey ==
+            '${preview.path}\u0000${known.id}\u0000${preview.truncated}') {
+      return known;
+    }
     var descriptor = resolveFileRenderer(
       builtInFileRenderers(),
       path: preview.path,
@@ -1023,11 +1142,10 @@ class _FileViewerPaneState extends State<FileViewerPane> {
         prepare: descriptor.prepare,
       );
     }
-    if (descriptor.id == codeFileRendererId &&
-        fileLanguageIdFor(preview.path) == 'json' &&
-        isCompactJson(preview.text)) {
-      descriptor = compactJsonFileRenderer();
+    if (descriptor.id == codeFileRendererId) {
+      descriptor = _structured(preview) ?? descriptor;
     }
+    _descriptor = descriptor;
     final key =
         '${preview.path}\u0000${descriptor.id}\u0000${preview.truncated}';
     if (_preparedKey != key || _preparedText != preview.text) {
@@ -1054,6 +1172,27 @@ class _FileViewerPaneState extends State<FileViewerPane> {
       _preparedNotice = prepared?.notice;
     }
     return descriptor;
+  }
+
+  /// How JSON is shown beside its source: a notebook, a tree, or, for the
+  /// first part of a document written on one line, laid out lines.
+  FileRendererDescriptor? _structured(SessionFilePreview preview) {
+    final language = fileLanguageIdFor(preview.path);
+    final records = language == 'jsonl';
+    if (language != 'json' && !records) return null;
+    if (!preview.truncated) {
+      if (preview.path.toLowerCase().endsWith('.ipynb')) {
+        final cells = readNotebook(preview.text);
+        if (cells != null) return notebookFileRenderer(cells);
+      }
+      final entries = readJsonEntries(preview.text, records: records);
+      if (entries != null && entries.isNotEmpty) {
+        return jsonTreeFileRenderer(preview.text, entries, records: records);
+      }
+    }
+    return !records && isCompactJson(preview.text)
+        ? compactJsonFileRenderer()
+        : null;
   }
 
   FileRenderRequest _request(
@@ -1087,6 +1226,10 @@ class _FileViewerPaneState extends State<FileViewerPane> {
         gutter: _gutter,
         horizontal: _horizontal,
         wrap: _wrap && _wraps(descriptor),
+        path: preview.path,
+        matches: _mode == FileViewMode.source
+            ? _matches
+            : const FileMatches.none(),
       ),
       prepared: prepared,
       anchorLine:
@@ -1133,6 +1276,8 @@ class _FileViewerPaneState extends State<FileViewerPane> {
     if (language != null) return language;
     return switch (descriptor.id) {
       markdownFileRendererId => 'Markdown',
+      tableFileRendererId =>
+        path.toLowerCase().endsWith('.tsv') ? 'TSV' : 'CSV',
       _ => l10n.fileViewerRendererPlain,
     };
   }
@@ -1143,6 +1288,97 @@ class _FileViewerPaneState extends State<FileViewerPane> {
     await Clipboard.setData(ClipboardData(text: text));
     messenger?.showSnackBar(
       SnackBar(content: Text(l10n.transcriptCodeCopied)),
+    );
+  }
+}
+
+/// The line to search a file with, under the header.
+class _FindLine extends StatelessWidget {
+  const _FindLine({
+    required this.controller,
+    required this.focus,
+    required this.matches,
+    required this.tokens,
+    required this.onChanged,
+    required this.onStep,
+    required this.onClose,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focus;
+  final FileMatches matches;
+  final AppTokens tokens;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<int> onStep;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final style = Theme.of(context).textTheme.bodySmall;
+    final count = matches.all.length;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): onClose,
+        const SingleActivator(LogicalKeyboardKey.enter, shift: true): () {
+          if (count > 0) onStep(-1);
+        },
+      },
+      child: Container(
+        color: tokens.surface,
+        padding: const EdgeInsets.only(left: 12, right: 8),
+        height: 40,
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const Key('file-find-input'),
+                controller: controller,
+                focusNode: focus,
+                style: style,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration.collapsed(hintText: l10n.fileFind),
+                onChanged: onChanged,
+                onEditingComplete: () {
+                  if (count > 0) onStep(1);
+                },
+              ),
+            ),
+            if (controller.text.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  count == 0
+                      ? l10n.fileFindNone
+                      : l10n.fileFindCount(matches.at + 1, count),
+                  key: const Key('file-find-count'),
+                  style: style?.copyWith(color: tokens.textSecondary),
+                ),
+              ),
+            _HeaderButton(
+              iconKey: const Key('file-find-previous'),
+              icon: Icons.keyboard_arrow_up,
+              tooltip: l10n.fileFindPrevious,
+              tokens: tokens,
+              onPressed: count == 0 ? null : () => onStep(-1),
+            ),
+            _HeaderButton(
+              iconKey: const Key('file-find-next'),
+              icon: Icons.keyboard_arrow_down,
+              tooltip: l10n.fileFindNext,
+              tokens: tokens,
+              onPressed: count == 0 ? null : () => onStep(1),
+            ),
+            _HeaderButton(
+              iconKey: const Key('file-find-close'),
+              icon: Icons.close,
+              tooltip: l10n.close,
+              tokens: tokens,
+              onPressed: onClose,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1242,7 +1478,9 @@ class _HeaderButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final AppTokens tokens;
-  final VoidCallback onPressed;
+
+  /// Null while there is nothing to do.
+  final VoidCallback? onPressed;
   final bool selected;
   final bool touchTarget;
 

@@ -6,8 +6,10 @@ library;
 import 'dart:math' as math;
 
 import 'package:cosyncing_client/l10n/app_localizations.dart';
+import 'package:cosyncing_client/src/features/sessions/detail/session_detail_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// [draft] with [text] below it as a Markdown quote, and the caret on the empty
 /// line after the quote.
@@ -32,6 +34,13 @@ TextEditingValue quoteInDraft(TextEditingValue draft, String text) {
     selection: TextSelection.collapsed(offset: quoted.length),
   );
 }
+
+/// What each open chat does with a quote from one of its files.
+///
+/// A file is read beside its chat or over it, and either way outside the part
+/// of the page that holds the message.
+final sessionQuoteTargetsProvider =
+    Provider<Map<SessionDetailKey, ValueChanged<String>>>((ref) => {});
 
 /// Carries one session's quote action down to every selectable surface of its
 /// transcript.

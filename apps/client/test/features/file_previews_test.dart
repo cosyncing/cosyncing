@@ -13,7 +13,7 @@ import 'package:cosyncing_client/src/features/sessions/workspace/file_pane_body.
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_pane_key.dart';
 import 'package:cosyncing_client/src/features/transfers/data/local_transfer_file_opener.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +29,7 @@ import '../support/feature/composer_driver.dart';
 import '../support/feature/cosyncing_app.dart';
 import '../support/feature/fake_os_notifications.dart';
 import '../support/feature/roster_driver.dart';
+import '../support/feature/session_driver.dart';
 import '../support/notification_test_support.dart';
 import '../support/session_detail_page_test_harness.dart'
     show
@@ -1005,6 +1006,200 @@ void main() {
     },
   );
 
+  Future<AppDriver> openDocuments(
+    FeatureContext f,
+    Map<String, String> texts, {
+    FeatureViewport viewport = FeatureViewport.phone,
+  }) async {
+    final broker = f.network.add('http://studio.test:7734')
+      ..addSession('s1', 'Data');
+    await f.storage.seedServer(broker);
+    final app = await f.launch(
+      viewport: viewport,
+      overrides: [
+        sessionFileBrowserRepositoryProvider.overrideWith(
+          (ref) async => _Documents(texts),
+        ),
+      ],
+    );
+    if (viewport == FeatureViewport.phone) {
+      await app.tapKey('workspace-open-drawer');
+    }
+    await app.openFromRoster('s1', cwd: '/work/studio');
+    await app.tapKey('session-detail-view-menu');
+    await app.tapKey('session-detail-view-item-files');
+    return app;
+  }
+
+  featureTest('phone reads tables, JSON and notebooks as what they are', (
+    f,
+  ) async {
+    final app = await openDocuments(f, {
+      'stock.csv':
+          'part,count,note\n'
+          'bolt,12,"long, and\nin two lines"\n'
+          'nut,9,\n'
+          'gear,110,"says ""hi"""\n',
+      'order.json':
+          '{"id": 1.50, "lines": [{"part": "bolt"}, {"part": "nut"}], '
+          '"paid": true}',
+      'log.jsonl': '{"step": 1}\n{"step": 2}\n',
+      'broken.json': '{"id": 1,}',
+      'study.ipynb': jsonEncode({
+        'metadata': {
+          'language_info': {'name': 'python'},
+        },
+        'cells': [
+          {
+            'cell_type': 'markdown',
+            'source': ['# Weights\n', 'Two parts.'],
+          },
+          {
+            'cell_type': 'code',
+            'execution_count': 4,
+            'source': 'print(total)',
+            'outputs': [
+              {
+                'output_type': 'stream',
+                'name': 'stdout',
+                'text': ['131\n'],
+              },
+              {
+                'output_type': 'error',
+                'ename': 'KeyError',
+                'evalue': 'bolt',
+                'traceback': ['\u001b[31mKeyError\u001b[0m: bolt'],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    Future<void> open(String name) async {
+      await app.tapKey('session-detail-files-preview-$name');
+      await app.waitFor(find.byKey(const Key('file-viewer-pane')));
+    }
+
+    Future<void> back() async {
+      await app.tester.binding.handlePopRoute();
+      await app.settle();
+    }
+
+    double top(String text) => app.tester.getTopLeft(find.text(text)).dy;
+
+    await open('stock.csv');
+    expect(find.text('3 rows · 3 columns'), findsOneWidget);
+    expect(top('bolt'), lessThan(top('nut')));
+    expect(top('nut'), lessThan(top('gear')));
+    // By number, not by text: 9 before 12 before 110.
+    await app.tapKey('file-table-column-1');
+    expect(top('nut'), lessThan(top('bolt')));
+    expect(top('bolt'), lessThan(top('gear')));
+    await app.tapKey('file-table-column-1');
+    expect(top('gear'), lessThan(top('bolt')));
+    await app.tapKey('file-table-column-1');
+    expect(top('bolt'), lessThan(top('nut')));
+    await app.tap(find.text('says "hi"'));
+    expect(find.byKey(const Key('file-value')), findsOneWidget);
+    await app.tap(find.text('Close'));
+    await back();
+
+    await open('order.json');
+    expect(find.textContaining('id  1.50'), findsOneWidget);
+    expect(find.textContaining('lines  2 items'), findsOneWidget);
+    expect(find.textContaining('"nut"'), findsNothing);
+    await app.tapKey('file-json-expand');
+    expect(find.textContaining('part  "nut"'), findsOneWidget);
+    await app.tap(find.textContaining('lines  2 items'));
+    expect(find.textContaining('"nut"'), findsNothing);
+    await app.tap(find.textContaining('lines  2 items'));
+    await app.tapKey(r'file-json-more-$.lines[1].part');
+    final copied = app.captureClipboard();
+    await app.tap(find.text('Copy path'));
+    expect(copied, [r'$.lines[1].part']);
+    await back();
+
+    await open('log.jsonl');
+    expect(find.text('2 items'), findsOneWidget);
+    await app.tap(find.textContaining('1  1 field'));
+    expect(find.textContaining('step  2'), findsOneWidget);
+    await back();
+
+    await open('broken.json');
+    expect(
+      find.byKey(const Key('file-json-tree')),
+      findsNothing,
+      reason: 'a document that is not valid stays text',
+    );
+    await back();
+
+    await open('study.ipynb');
+    expect(find.text('Weights', findRichText: true), findsOneWidget);
+    expect(find.text('[4]'), findsOneWidget);
+    expect(find.text('131'), findsOneWidget);
+    expect(find.text('KeyError: bolt'), findsOneWidget);
+  });
+
+  for (final viewport in [FeatureViewport.phone, FeatureViewport.desktop]) {
+    featureTest(
+      'finds text in a file and quotes its lines on a ${viewport.name}',
+      (f) async {
+        final app = await openDocuments(f, {
+          'main.py': [
+            for (var line = 1; line <= 300; line++)
+              line % 100 == 0 ? 'total = add($line)' : 'step_$line()',
+            '',
+          ].join('\n'),
+        }, viewport: viewport);
+        await app.tapKey('session-detail-files-preview-main.py');
+        await app.waitFor(find.byKey(const Key('file-viewer-pane')));
+        await app.tapKey('file-viewer-find');
+        await app.enterText(
+          find.byKey(const Key('file-find-input')),
+          'TOTAL',
+        );
+        await app.settle();
+        expect(find.text('1 of 3'), findsOneWidget);
+        final first = find.text('total = add(100)', findRichText: true);
+        expect(first.hitTestable(), findsOneWidget);
+        await app.tapKey('file-find-previous');
+        expect(find.text('3 of 3'), findsOneWidget);
+        await app.tapKey('file-find-next');
+        expect(first.hitTestable(), findsOneWidget);
+
+        final from = app.tester.getTopLeft(first) + const Offset(1, 6);
+        final below = find.text('step_101()', findRichText: true);
+        final drag = await app.tester.startGesture(
+          from,
+          kind: PointerDeviceKind.mouse,
+        );
+        await drag.moveTo(
+          app.tester.getTopLeft(below) + const Offset(200, 6),
+        );
+        await drag.up();
+        await app.settle();
+        await app.tester.tapAt(
+          app.tester.getTopLeft(below) + const Offset(4, 6),
+          buttons: kSecondaryButton,
+          kind: PointerDeviceKind.mouse,
+        );
+        await app.settle();
+        await app.tap(find.text('Quote'));
+        if (viewport == FeatureViewport.phone) {
+          expect(find.text('Added to your message.'), findsOneWidget);
+          await app.tester.binding.handlePopRoute();
+          await app.settle();
+          await app.tester.binding.handlePopRoute();
+          await app.settle();
+        }
+        expect(
+          app.composerText,
+          '> main.py:100-101\n> total = add(100)\n> step_101()\n\n',
+        );
+      },
+    );
+  }
+
   featureTest(
     'phone opens Word and PowerPoint files through the native handler',
     (f) async {
@@ -1242,6 +1437,50 @@ class _MediaWorkspace
     int maxBytes = sessionFilePreviewDefaultMaxBytes,
   }) => throw StateError(
     'A media preview must not go through the truncated text read',
+  );
+}
+
+/// Files whose text is given.
+class _Documents extends _MediaWorkspace {
+  _Documents(this.texts);
+
+  final Map<String, String> texts;
+
+  @override
+  Future<FsDirectoryResult> listPath(
+    SessionDetailKey sessionKey, {
+    String path = '',
+  }) async {
+    final base = await super.listPath(sessionKey, path: path);
+    return FsDirectoryResult(
+      path: base.path,
+      stat: base.stat,
+      entries: [
+        for (final MapEntry(key: name, value: text) in texts.entries)
+          FsDirEntry(
+            name: name,
+            path: name,
+            type: 'file',
+            size: text.length,
+            mtimeMs: 0,
+          ),
+      ],
+    );
+  }
+
+  @override
+  Future<FsReadResult> readFile(
+    SessionDetailKey sessionKey, {
+    required String path,
+    int maxBytes = sessionFilePreviewDefaultMaxBytes,
+  }) async => FsReadResult(
+    path: path,
+    size: texts[path]!.length,
+    limit: maxBytes,
+    truncated: false,
+    encoding: 'utf8',
+    data: texts[path]!,
+    mimeType: 'text/plain',
   );
 }
 

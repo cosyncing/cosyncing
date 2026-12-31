@@ -212,6 +212,8 @@ final class FileSourceSurface {
     required this.gutter,
     required this.horizontal,
     required this.wrap,
+    this.path = '',
+    this.matches = const FileMatches.none(),
   });
 
   /// Drives the code body, the anchor reveal and scroll restore.
@@ -225,6 +227,69 @@ final class FileSourceSurface {
 
   /// Whether the source view is wrapping.
   final bool wrap;
+
+  /// The file's path, which a quote of its lines names.
+  final String path;
+
+  /// What a search in the file found.
+  final FileMatches matches;
+}
+
+/// A place in a file's lines, in code units.
+typedef FileMatch = ({int line, int start, int end});
+
+/// What a search found, with the one the reader is at.
+final class FileMatches {
+  /// Creates the result of one search.
+  FileMatches(this.all, {this.at = 0});
+
+  /// No search.
+  const FileMatches.none() : all = const [], at = 0;
+
+  /// Searches [lines] for [text], whatever its case. It stops at [most].
+  factory FileMatches.of(List<String> lines, String text) {
+    if (text.isEmpty) return const FileMatches.none();
+    final pattern = RegExp(
+      RegExp.escape(text),
+      caseSensitive: false,
+      unicode: true,
+    );
+    return FileMatches(
+      [
+        for (final (line, words) in lines.indexed)
+          for (final match in pattern.allMatches(words))
+            (line: line, start: match.start, end: match.end),
+      ].take(most).toList(growable: false),
+    );
+  }
+
+  /// Enough to step through, and to say that there are many.
+  static const int most = 9999;
+
+  /// Every place, in the file's order.
+  final List<FileMatch> all;
+
+  /// Index in [all] of the one the reader is at.
+  final int at;
+
+  /// The one the reader is at.
+  FileMatch? get current => all.isEmpty ? null : all[at];
+
+  /// The places in one [line].
+  Iterable<FileMatch> inLine(int line) {
+    // The first at or after the line, by halves: every row on screen asks.
+    var low = 0;
+    var high = all.length;
+    while (low < high) {
+      final middle = (low + high) >> 1;
+      if (all[middle].line < line) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return all.skip(low).takeWhile((match) => match.line == line);
+  }
 }
 
 /// A host notice a renderer's preparation established.
