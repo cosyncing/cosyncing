@@ -7,11 +7,25 @@
  * WebSocket ticket, and the session socket carries that ticket alone.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { Browser, Request } from 'playwright-core';
+import type { Browser, Page, Request } from 'playwright-core';
 import { type Broker, eventually } from '../harness/index.ts';
 import { fillFlutterTextField, launchBrowser, newScenarioContext, waitForFlutter } from '../harness/browser.ts';
 import { startWebBroker } from '../harness/web-scenario.ts';
 import { SecureWebRoute } from '../harness/fakes/web-proxy.ts';
+
+/** The fonts of formulas that a page asks for, and how they are answered. */
+function watchFormulaFonts(page: Page) {
+  const open = new Set<string>();
+  const seen = { asked: 0, answered: 0 };
+  const font = (request: Request) => request.url().split('/katex_fonts/')[1];
+  page.on('request', (request) => { const name = font(request); if (name) { seen.asked++; open.add(name); } });
+  page.on('requestfinished', (request) => { const name = font(request); if (name && open.delete(name)) seen.answered++; });
+  return {
+    seen,
+    arrive: () => eventually(() => seen.asked > 0 && seen.answered === seen.asked, { what: 'the fonts for the formula in the session' })
+      .catch((error) => { throw new Error(`${error}\n${seen.answered} of ${seen.asked} answered, not ${[...open].join(', ')}`); }),
+  };
+}
 
 describe('web sign-in with the Owner token', () => {
   let broker: Broker;
@@ -24,7 +38,10 @@ describe('web sign-in with the Owner token', () => {
       sessionFile: `${broker.paths.root}/login.jsonl`,
       cwd: broker.paths.home,
       title: 'Login session',
-      history: [{ t: 'user', key: 'login-row', text: 'hello after sign in' }],
+      history: [
+        { t: 'final', key: 'login-formula', kind: 'text', text: 'Euler wrote $e^{i\\pi} + 1 = 0$.' },
+        { t: 'user', key: 'login-row', text: 'hello after sign in' },
+      ],
     });
     expect(hello.status).toBe(200);
     sessionId = String(hello.body.id);
@@ -42,11 +59,14 @@ describe('web sign-in with the Owner token', () => {
       const sockets: string[] = [];
       page.on('request', (request) => requests.push(request));
       page.on('websocket', (socket) => sockets.push(socket.url()));
+      const formulaFonts = watchFormulaFonts(page);
 
       await page.goto(`${broker.url}/cosy/#/sessions/pi/${encodeURIComponent(sessionId)}`);
       await waitForFlutter(page);
       const field = page.getByRole('textbox', { name: 'Owner token' });
       await field.waitFor();
+      // The app starts without the fonts of formulas.
+      expect(formulaFonts.seen.asked).toBe(0);
       // Flutter attaches its input handler a moment after the field exists, so an
       // early entry can be dropped ("Enter the owner token first."). A user types
       // again; so does the test, until the session's transcript is on screen.
@@ -71,6 +91,9 @@ describe('web sign-in with the Owner token', () => {
       }, { timeoutMs: 90_000, intervalMs: 250, what: 'the session transcript after sign in' }).catch(async (error) => {
         throw new Error(`${error}\nURL ${page.url()}\nSOCKETS ${JSON.stringify(sockets)}\nTEXT ${(await page.locator('body').innerText()).slice(0, 1500)}`);
       });
+
+      // They load with the first formula.
+      await formulaFonts.arrive();
 
       const stream = encodeURIComponent(sessionId);
       const ticketed = sockets.filter((url) => new URL(url).pathname === `/api/sessions/pi/${stream}/stream`);
@@ -121,6 +144,7 @@ describe('web sign-in with the Owner token', () => {
         const frame = JSON.parse(String(payload));
         if (frame.kind === 'draft' && typeof frame.text === 'string') drafts.add(frame.text);
       }));
+      const formulaFonts = watchFormulaFonts(page);
       const documents: string[] = [];
       const requests: Request[] = [];
       page.on('request', (request) => {
@@ -135,6 +159,7 @@ describe('web sign-in with the Owner token', () => {
       await token.waitFor({ state: 'detached' });
       await page.evaluate((id) => { location.hash = `#/sessions/pi/${encodeURIComponent(id)}`; }, sessionId);
       await page.getByText('hello after sign in', { exact: true }).waitFor();
+      await formulaFonts.arrive();
       const editor = page.locator('textarea[data-semantics-role="text-field"]:not([disabled])');
       await page.getByRole('button', { name: /^Session status: Synced/ }).waitFor();
       await fillFlutterTextField(page, 'Send a prompt', 'Keep this draft across HTTPS routes');

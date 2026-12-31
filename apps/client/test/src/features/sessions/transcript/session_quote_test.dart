@@ -130,6 +130,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // What scrolls inside a message joins the selection a frame later. The app
+    // draws that frame for some other reason; a test has to ask for it.
+    for (var frame = 0; frame < 3; frame++) {
+      tester.binding.scheduleFrame();
+      await tester.pump();
+    }
     final gesture = await tester.startGesture(
       caret(tester, start.$1, start.$2),
       kind: PointerDeviceKind.mouse,
@@ -265,6 +271,15 @@ Done.''';
         'make all\n'
         '```';
 
+    const formulas =
+        r'The root $\sqrt{x}$ is **small**.'
+        '\n\n'
+        r'$$y = 1$$'
+        '\n\n'
+        'The table:\n\n'
+        '| Sum |\n|---|\n'
+        r'| $\frac{1}{z}$ |';
+
     for (final (name, text, start, end, expected) in [
       (
         'marks stay in pairs and a cut link keeps its address',
@@ -321,6 +336,34 @@ Done.''';
         ('Value', 0),
         ('alpha', 5),
         '|  | Value |\n| --- | --: |\n| alpha |  |',
+      ),
+      (
+        'part of a formula is all of it',
+        formulas,
+        (r'$\sqrt{x}$', 2),
+        (r'$\sqrt{x}$', 7),
+        r'$\sqrt{x}$',
+      ),
+      (
+        'words below a formula can be selected',
+        formulas,
+        ('The table:', 4),
+        ('The table:', 9),
+        'table',
+      ),
+      (
+        'a formula in a table is copied too',
+        formulas,
+        (r'$\frac{1}{z}$', 0),
+        (r'$\frac{1}{z}$', 13),
+        r'$\frac{1}{z}$',
+      ),
+      (
+        'formulas are copied with the words around them',
+        formulas,
+        ('The root ', 4),
+        (r'$$y = 1$$', 6),
+        'root \$\\sqrt{x}\$ is **small**.\n\n\$\$y = 1\$\$',
       ),
       (
         'code of a block by itself has no fence',

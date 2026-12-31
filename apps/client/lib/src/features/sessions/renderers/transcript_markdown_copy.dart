@@ -222,7 +222,9 @@ List<_Part> _partsOf(MarkdownBlock block, MarkdownLinkOpens opens) =>
         for (final row in rows)
           for (final cell in row) _Part(cell, opens),
       ],
-      MarkdownCodeBlock() || MarkdownThematicBreak() => const [],
+      MarkdownCodeBlock() ||
+      MarkdownFormula() ||
+      MarkdownThematicBreak() => const [],
     };
 
 /// [picked] of [block], whose lines in the source are [written].
@@ -313,9 +315,11 @@ String _copyRuns(
   final cuts = <_Cut>[];
   var offset = 0;
   for (final (index, run) in runs.indexed) {
-    final start = math.max(from - offset, 0);
-    final end = math.min(to - offset, run.text.length);
+    var start = math.max(from - offset, 0);
+    var end = math.min(to - offset, run.text.length);
     if (start < end) {
+      // Half a formula is no formula.
+      if (run.math) (start, end) = (0, run.text.length);
       cuts.add((
         index: index,
         run: run,
@@ -328,7 +332,7 @@ String _copyRuns(
   }
   if (cuts.isEmpty) return '';
 
-  if (alone) {
+  if (alone && !cuts.any((cut) => cut.run.math)) {
     final href = cuts.first.run.href;
     final inside = href == null
         ? cuts.length == 1 &&

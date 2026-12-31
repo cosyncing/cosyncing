@@ -51,7 +51,11 @@ const PRECACHE_DIRECTORIES: readonly string[] = ['icons/', 'assets/'];
  * and Skwasm variant would mean ~40 MB per install, almost all of it for
  * renderers this browser will never select.
  */
-const RUNTIME_DIRECTORIES: readonly string[] = ['canvaskit/', 'assets/packages/pdfrx/'];
+const RUNTIME_DIRECTORIES: readonly string[] = [
+  'canvaskit/',
+  'assets/packages/pdfrx/',
+  'assets/packages/flutter_math_fork/',
+];
 const RUNTIME_FILES: readonly string[] = ['sqlite3.wasm', 'drift_worker.js'];
 
 /**
@@ -147,6 +151,23 @@ export interface WebSourceIdentity {
 function argValue(name: string): string | undefined {
   const index = Bun.argv.indexOf(`--${name}`);
   return index === -1 ? undefined : Bun.argv[index + 1];
+}
+
+/**
+ * Moves the fonts of formulas from the fonts that Flutter loads before its
+ * first frame into a list of their own.
+ *
+ * In a browser the engine fetches everything in `FontManifest.json` at every
+ * start. The app reads `FormulaFonts.json` with the first formula instead
+ * (`transcript_formula.dart`).
+ */
+export async function deferFormulaFonts(buildDir: string): Promise<void> {
+  const path = join(buildDir, 'assets', 'FontManifest.json');
+  const fonts = JSON.parse(await readFile(path, 'utf8')) as { family: string }[];
+  const formula = fonts.filter((font) => font.family.startsWith('packages/flutter_math_fork/'));
+  if (formula.length === 0) throw new Error(`no fonts for formulas in ${path}`);
+  await writeFile(join(buildDir, 'assets', 'FormulaFonts.json'), JSON.stringify(formula));
+  await writeFile(path, JSON.stringify(fonts.filter((font) => !formula.includes(font))));
 }
 
 /** Lists every file under `dir`, as `/`-separated paths relative to it. */
