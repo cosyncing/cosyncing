@@ -72,6 +72,8 @@ available from [GitHub Releases](https://github.com/cosyncing/cosyncing/releases
   scroll. Folded steps made it leap, and long answers made it crawl.
 - In the desktop app, the arrow of a session closes its list of subagents while
   they work too, also under Pinned.
+- In the desktop app, a message you sent just before leaving the session no longer
+  waits in the message box as if it was unsent. If it did not arrive, it stays there.
 - In the phone and browser apps, the hourly chart on Overview no longer disappears
   when one server is in another time zone. That server is named below the chart
   with its total.

@@ -38,6 +38,7 @@ async function relay(port: number) {
   const sockets = new Set<Socket>();
   const sessions = new Set<Socket>();
   const stale = new WeakSet<Socket>();
+  const unanswered = new WeakSet<Socket>();
   let attachments = 0;
   let checks = 0;
   const lists: { window: string | null; conditional: boolean; status?: number }[] = [];
@@ -106,7 +107,7 @@ async function relay(port: number) {
       else upstream.write(chunk);
     });
     upstream.on('data', chunk => {
-      if (state !== 'online' || stale.has(client)) return;
+      if (state !== 'online' || stale.has(client) || unanswered.has(client)) return;
       if (response) {
         response.status = Number(chunk.toString('ascii', 0, 16).split(' ')[1]);
         response = undefined;
@@ -138,6 +139,7 @@ async function relay(port: number) {
       expect(sessions.size).toBeGreaterThan(0);
       for (const socket of sessions) stale.add(socket);
     },
+    loseAnswers() { for (const socket of sessions) unanswered.add(socket); },
     slowResponses() { return slow = { release: [], refreshes: 0, downloads: 0 }; },
     releaseResponses() { slow?.release.forEach(release => release()); slow = undefined; },
     hold() { held = []; },
@@ -416,6 +418,37 @@ test('browse a large workspace, restore old tabs and load a slow history on one 
       } finally { primary.resume(); }
       await first.locator('.control').filter({ hasText: 'Updating' }).waitFor({ state: 'hidden' });
       expect(await transcript.getByText(/^Review item 0 /).count()).toBe(1);
+
+      // Leaving before the answer to a message ends the wait for it. The box
+      // is empty again once the conversation shows the message.
+      const box = first.getByLabel('Message', { exact: true });
+      const other = first.locator('.tab').filter({ hasText: archive });
+      const queue = first.locator('.tab').filter({ hasText: pi.title });
+      await first.keyboard.press('Control+End');
+      await transcript.getByText('Inspect the queue').waitFor();
+      primary.loseAnswers();
+      await box.fill('Start with item 40');
+      await box.press('Control+Enter');
+      expect((await pi.commands()).filter(c => c.kind === 'prompt').map(c => c.text)).toEqual(['Start with item 40']);
+      await other.click();
+      await box.waitFor({ state: 'hidden' });
+      await pi.emit({ t: 'user', key: 'item-40', text: 'Start with item 40' });
+      await queue.click();
+      await transcript.getByText('Start with item 40', { exact: true }).waitFor();
+      await first.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-prompt]')?.value === '');
+      // One that never arrived stays in the box.
+      primary.hold();
+      await box.fill('Then item 41');
+      await box.press('Control+Enter');
+      await first.waitForFunction(() => document.querySelector<HTMLButtonElement>('[title="Send prompt"]')?.disabled);
+      await other.click();
+      primary.resume();
+      await box.waitFor({ state: 'hidden' });
+      await queue.click();
+      await box.waitFor();
+      await first.locator('.control').filter({ hasText: 'Updating' }).waitFor({ state: 'hidden' });
+      expect(await box.inputValue()).toBe('Then item 41');
+      await box.fill('');
 
       // Only the active session reconnects. Restore the other tab's name
       // from the layout without issuing another all-time request.

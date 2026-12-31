@@ -776,6 +776,21 @@ export function sessionControls(state: Snapshot, conversation: Conversation, fai
   return { allowed, why, driveButton, stop, context, used, currentModel };
 }
 
+// A message whose answer never came, and the row it was sent after.
+type Sent = { text: string; last?: string };
+// Your own last message, as rows of a running turn can still change.
+const before = (rows: Row[]) => (rows.findLast(row => row.message.type === 'user-message') ?? rows.at(-1))?.key;
+function arrived(rows: Row[], { text, last }: Sent) {
+  const start = last === undefined ? 0 : rows.findIndex(row => row.key === last) + 1;
+  // Without that row the same words could be from long ago.
+  if (last !== undefined && !start) return false;
+  return rows.slice(start).some(({ message: m }) => {
+    const echo = m.type === 'user-message' ? m.text :
+      m.type === 'event' && m.name === STEERING_MESSAGE_EVENT ? (m.payload as SteeringMessagePayload | undefined)?.text : undefined;
+    return !!echo?.trimStart().startsWith(text.trim());
+  });
+}
+
 export function Composer({ account, conversation, client, state, quoted, dictate, desktop, schedule }: {
   desktop: boolean;
   dictate: import('@cosyncing/client-core').Host['dictate'];
@@ -816,6 +831,14 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     shared.current = texts;
     save(sharedKey, texts);
   }
+  // Leaving the tab or losing the connection ends the wait for an answer.
+  // The conversation then shows whether the message arrived.
+  const sentKey = account + ':sent:' + sessionKey(conversation.ref);
+  const sent = useRef(load<Sent | undefined>(sentKey, undefined));
+  function track(value?: Sent) {
+    sent.current = value;
+    save(sentKey, value);
+  }
   const lastQuote = useRef(quoted);
   const current = useRef(text);
   useEffect(() => {
@@ -825,9 +848,11 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     }
   }, [allowed]);
   function edit(value: string, local = true) {
+    if (local && sent.current) track();
     setText(value);
+    // Another window can hold newer text that it has not shared yet.
+    if (local || load(key, '') === current.current) save(key, value);
     current.current = value;
-    save(key, value);
     editing.current = local;
     clearTimeout(timer.current);
     // Until the choice is made, the other text is the only copy of it.
@@ -839,6 +864,8 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     const attachment = conversation.attachment;
     timer.current = setTimeout(() => {
       if (attachment !== conversation.attachment || !conversation.snapshot().session?.authority?.canMutate) return;
+      // On its way, or already there. As a draft it would come back.
+      if (sent.current?.text === current.current) return;
       const updateId = newId();
       if (pending.current.size >= 32) pending.current.delete(pending.current.values().next().value!);
       pending.current.add(updateId);
@@ -885,6 +912,13 @@ export function Composer({ account, conversation, client, state, quoted, dictate
     else if (shared.current.includes(draft.text)) push();
     else { clearTimeout(timer.current); setConflict({ text: draft.text }); }
   }, [state.draft]);
+  useEffect(() => {
+    if (busy || restoring || sent.current?.text !== current.current || !arrived(state.rows, sent.current)) return;
+    track();
+    fail('');
+    take('');
+    if (files.length) replace([]);
+  }, [state.rows, busy, restoring]);
   function take(value: string) {
     setConflict(undefined);
     share(value);
@@ -914,6 +948,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
       update('');
       const [token, ...args] = text.trim().split(/\s+/);
       const command = state.commands.find(c => '/' + c.name === token);
+      if (!command && text.trim()) track({ text, last: before(state.rows) });
       const overrides = { permissionMode: mode || undefined,
         model: model && { providerID: model.providerID, modelID: model.modelID, variant: model.variant,
           reasoningEffort: effort || undefined, serviceTier: speed || undefined } };
@@ -921,6 +956,7 @@ export function Composer({ account, conversation, client, state, quoted, dictate
         args: args.length ? text.trim().slice(command.name.length + 1).trimStart() : undefined, ...overrides } :
         { kind: 'prompt', text, files: staged.length ? staged : undefined,
           ...overrides, draftRevision: rev.current });
+      track();
       if (current.current === text) {
         take('');
         if (reply.draftCleared === false || command && !files.length) {
