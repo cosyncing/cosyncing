@@ -1033,12 +1033,11 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   /// Total flat row count of the current build, the progress denominator.
   int _totalRowCount = 0;
 
-  /// Monotone displayed reading progress (see N2-D contract).
-  final TranscriptProgressLatch _progressLatch = TranscriptProgressLatch();
-  final ValueNotifier<double?> _progressValue = ValueNotifier<double?>(null);
-  final ValueNotifier<double> _progressViewportFraction = ValueNotifier<double>(
-    1,
-  );
+  final TranscriptReadingBar _readingBar = TranscriptReadingBar();
+
+  /// Place and length of the reading bar's thumb, as parts of the bar.
+  final ValueNotifier<({double place, double length})?> _progressThumb =
+      ValueNotifier(null);
 
   /// Whether the passive indicator is currently shown (scroll activity).
   final ValueNotifier<bool> _progressActive = ValueNotifier<bool>(false);
@@ -1201,8 +1200,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     right: 0,
     width: 8,
     child: _TranscriptReadingScrollbar(
-      progress: _progressValue,
-      viewportFraction: _progressViewportFraction,
+      thumb: _progressThumb,
       active: _progressActive,
     ),
   );
@@ -1584,8 +1582,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     _progressFadeTimer?.cancel();
     _prefetchSettleTimer?.cancel();
     _prefetchRetryTimer?.cancel();
-    _progressValue.dispose();
-    _progressViewportFraction.dispose();
+    _progressThumb.dispose();
     _progressActive.dispose();
     widget.controller.cancelPromptNavigation();
     _navigationRevision.dispose();
@@ -1677,61 +1674,22 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     }
   }
 
-  /// One `O(visible rows)` logical-progress reading from the mounted rows.
-  ///
-  /// Never touches the mutable estimated `maxScrollExtent`: the offset/extent
-  /// ratio is not the progress source, and even the at-tail latch is decided
-  /// from the LAST logical row's own geometry — a transiently converged pixel
-  /// extent while trailing rows are unbuilt must not read as 100%.
-  ({double? progress, double viewportFraction}) _computeRawProgress(
-    ScrollPosition position,
-  ) {
-    final rows = <TranscriptRowGeometry>[];
-    for (final entry in _mountedRowContexts.entries) {
-      final index = _itemIndexByKey[entry.key];
-      final element = entry.value;
+  /// The rows laid out now. Never touches the estimated `maxScrollExtent`.
+  Iterable<TranscriptRowGeometry> _laidOutRows(ScrollPosition position) sync* {
+    for (final MapEntry(:key, value: element) in _mountedRowContexts.entries) {
+      final index = _itemIndexByKey[key];
       if (index == null || !element.mounted || element is! Element) continue;
       final geometry = _laidOutRowGeometry(element);
       if (geometry == null) continue;
-      rows.add(
-        TranscriptRowGeometry(
-          index: index,
-          viewportTop: geometry.top - position.pixels,
-          height: geometry.height,
-        ),
+      yield TranscriptRowGeometry(
+        index: index,
+        viewportTop: geometry.top - position.pixels,
+        height: geometry.height,
       );
     }
-    var visibleLogicalRows = 0.0;
-    for (final row in rows) {
-      if (row.height <= 0) continue;
-      final rowBottom = row.viewportTop + row.height;
-      final visibleTop = row.viewportTop < 0 ? 0.0 : row.viewportTop;
-      final visibleBottom = rowBottom > position.viewportDimension
-          ? position.viewportDimension
-          : rowBottom;
-      if (visibleBottom > visibleTop) {
-        visibleLogicalRows += (visibleBottom - visibleTop) / row.height;
-      }
-    }
-    final viewportFraction = _totalRowCount <= 0
-        ? 1.0
-        : (visibleLogicalRows / _totalRowCount).clamp(0.0, 1.0);
-    return (
-      progress: transcriptLogicalProgress(
-        mountedRows: rows,
-        totalRows: _totalRowCount,
-        viewportHeight: position.viewportDimension,
-        atTail: transcriptAtTail(
-          mountedRows: rows,
-          totalRows: _totalRowCount,
-          viewportHeight: position.viewportDimension,
-        ),
-      ),
-      viewportFraction: viewportFraction,
-    );
   }
 
-  void _updateProgress({required bool markActive}) {
+  void _updateProgress() {
     if (!mounted) return;
     final position = _positionOrNull();
     if (position == null || !position.hasContentDimensions) return;
@@ -1753,23 +1711,23 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     // only the range between the two extents says whether anything does.
     if (position.maxScrollExtent - position.minScrollExtent <= 0) {
       // Nothing scrolls: no reading position to indicate.
-      _progressValue.value = null;
-      _progressViewportFraction.value = 1;
+      _progressThumb.value = null;
       _progressActive.value = false;
       return;
     }
-    final sample = _computeRawProgress(position);
-    final displayed = _progressLatch.update(
-      raw: sample.progress,
+    _readingBar.update(
+      rows: _laidOutRows(position),
+      totalRows: _totalRowCount,
+      viewport: position.viewportDimension,
       // Corrections that held the reader or re-based the list are not the
       // reader moving.
       offset: position is _TranscriptScrollPosition
           ? position.travelled
           : position.pixels,
     );
-    _progressViewportFraction.value = sample.viewportFraction;
-    if (displayed != null) _progressValue.value = displayed;
-    if (markActive) _markProgressActive();
+    if (_readingBar.fraction case final place?) {
+      _progressThumb.value = (place: place, length: _readingBar.length);
+    }
   }
 
   /// Lights the passive indicator and arms its fade.
@@ -1779,6 +1737,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
   /// start/stop dispatched while an extent correction applies mid-layout),
   /// while setting the flag always is.
   void _markProgressActive() {
+    if (!_progressActive.value) _readingBar.rest();
     _progressActive.value = true;
     _progressFadeTimer?.cancel();
     _progressFadeTimer = Timer(const Duration(milliseconds: 1200), () {
@@ -1787,7 +1746,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
       // A lazy extent estimate can correct after the last notification of a
       // gesture (a trailing row re-measuring) with no rebuild at all;
       // re-read once before fading so the resting value is honest.
-      _updateProgress(markActive: false);
+      _updateProgress();
       _progressActive.value = false;
     });
   }
@@ -1799,7 +1758,7 @@ class _TranscriptSurfaceState extends ConsumerState<_TranscriptSurface> {
     _progressRefreshScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _progressRefreshScheduled = false;
-      if (mounted) _updateProgress(markActive: false);
+      if (mounted) _updateProgress();
     });
   }
 
@@ -4596,22 +4555,19 @@ class _TranscriptRowGeometryTrackerState
   Widget build(BuildContext context) => _RowExtentReporter(child: widget.child);
 }
 
-/// Passive monotone right-edge scrollbar for the transcript (N2-D).
+/// Passive right-edge scrollbar for the transcript (N2-D).
 ///
 /// It looks and behaves visually like the platform's auto-hiding vertical
-/// indicator, but its thumb position and extent come from mounted logical rows
-/// rather than Flutter's unstable estimated pixel extent. It is intentionally
-/// passive: a trustworthy draggable thumb requires an index-aware virtualized
-/// controller.
+/// indicator, but its thumb follows [TranscriptReadingBar] rather than
+/// Flutter's unstable estimated pixel extent. It is intentionally passive: a
+/// trustworthy draggable thumb requires an index-aware virtualized controller.
 class _TranscriptReadingScrollbar extends StatelessWidget {
   const _TranscriptReadingScrollbar({
-    required this.progress,
-    required this.viewportFraction,
+    required this.thumb,
     required this.active,
   });
 
-  final ValueListenable<double?> progress;
-  final ValueListenable<double> viewportFraction;
+  final ValueListenable<({double place, double length})?> thumb;
   final ValueListenable<bool> active;
 
   @override
@@ -4638,51 +4594,30 @@ class _TranscriptReadingScrollbar extends StatelessWidget {
                   child: ColoredBox(color: tokens.separator),
                 ),
               ),
-              ValueListenableBuilder<double?>(
-                valueListenable: progress,
-                builder: (context, value, _) {
-                  if (value == null) return const SizedBox.shrink();
-                  return ValueListenableBuilder<double>(
-                    valueListenable: viewportFraction,
-                    builder: (context, extentValue, _) {
-                      final logicalExtent = extentValue.clamp(0.0, 1.0);
-                      final logicalRange = 1 - logicalExtent;
-                      final logicalTop = logicalRange <= 0
-                          ? 0.0
-                          : ((value - logicalExtent) / logicalRange).clamp(
-                              0.0,
-                              1.0,
-                            );
-                      return LayoutBuilder(
-                        builder: (context, constraints) {
-                          final proportionalHeight =
-                              constraints.maxHeight * logicalExtent;
-                          final preferredHeight = proportionalHeight < 40
-                              ? 40.0
-                              : proportionalHeight;
-                          final thumbHeight =
-                              preferredHeight > constraints.maxHeight
-                              ? constraints.maxHeight
-                              : preferredHeight;
-                          return Align(
-                            key: const Key(
-                              'session-transcript-scrollbar-thumb',
+              ValueListenableBuilder(
+                valueListenable: thumb,
+                builder: (context, value, _) => value == null
+                    ? const SizedBox.shrink()
+                    : LayoutBuilder(
+                        builder: (context, constraints) => Align(
+                          key: const Key('session-transcript-scrollbar-thumb'),
+                          alignment: AlignmentDirectional(
+                            1,
+                            value.place * 2 - 1,
+                          ),
+                          child: SizedBox(
+                            width: 4,
+                            height: math.min(
+                              constraints.maxHeight,
+                              math.max(
+                                40,
+                                constraints.maxHeight * value.length,
+                              ),
                             ),
-                            alignment: AlignmentDirectional(
-                              1,
-                              logicalTop * 2 - 1,
-                            ),
-                            child: SizedBox(
-                              width: 4,
-                              height: thumbHeight,
-                              child: ColoredBox(color: tokens.textSecondary),
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  );
-                },
+                            child: ColoredBox(color: tokens.textSecondary),
+                          ),
+                        ),
+                      ),
               ),
             ],
           ),

@@ -1,7 +1,7 @@
-// F03b: the scrollbar's reading of a long session. It is derived from the
-// reader's logical place among the rows, not from the extent the lazy list
-// estimates, so it never runs backwards while they re-estimate, and it reads
-// 100% only once the last row is really there.
+// F03b: the scrollbar's reading of a long session. It follows the distance the
+// reader covers, not the extent the lazy list estimates, so it moves evenly,
+// never runs backwards while that is estimated anew, and reads 100% only once
+// the last row is really there.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -165,8 +165,18 @@ void main() {
 
     app.position.jumpTo(0);
     await app.settle();
-    final down = await _sweepToTail(app);
+    final length = f.tester.getSize(_thumb).height;
+    final down = await _sweepToTail(app, step: 120);
     _expectMonotone(down, increasing: true);
+    // Long answers do not hold the thumb back, nor do short steps throw it
+    // ahead, and it keeps its length.
+    final steps = [
+      for (var i = 6; i < down.length - 6; i++)
+        down[i].displayed! - down[i - 1].displayed!,
+    ]..sort();
+    expect(steps.last, lessThan(steps[steps.length ~/ 2] * 1.5));
+    expect(steps.first, greaterThan(steps[steps.length ~/ 2] / 1.5));
+    expect(f.tester.getSize(_thumb).height, length);
     _expectNoPrematureEnd(down);
     // The native source really is unstable on this fixture: the estimated
     // extent changed as unbuilt rows entered layout, so a thumb driven by
@@ -202,9 +212,9 @@ void main() {
     );
 
     await app.placeBelowStart(0.5);
-    await app.frames(3);
-    final atTop = displayedProgress(f.tester);
     await app.wheel(-40);
+    await app.frames(1);
+    final atTop = displayedProgress(f.tester);
     await app.frames(10);
     expect(broker.older, hasLength(1), reason: 'the older page landed');
     expect(
