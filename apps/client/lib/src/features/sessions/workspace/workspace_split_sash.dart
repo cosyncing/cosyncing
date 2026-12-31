@@ -19,10 +19,11 @@ const double workspaceSashKeyStep = 16;
 /// Shift+arrow resize step.
 const double workspaceSashCoarseKeyStep = 64;
 
-/// The draggable split between the roster and detail panes.
+/// The draggable line between two panes.
 ///
 /// The cursor and neutral line appear on hover, drag or keyboard focus.
-/// Double-click or Home resets the split, and arrow keys resize it.
+/// Double-click or Home resets the split, and arrow keys resize it. With a
+/// [grip] there is always something to take hold of, for a finger too.
 ///
 /// Geometry decisions (clamping, snap-to-collapse, persistence) stay with the
 /// workspace; this widget only reports intent.
@@ -35,19 +36,31 @@ class WorkspaceSplitSash extends StatefulWidget {
     required this.onDragEnd,
     required this.onReset,
     required this.onStep,
+    this.label,
+    this.axis = Axis.horizontal,
+    this.grip = false,
     super.key,
   });
+
+  /// What it is called for a screen reader; the sessions list by default.
+  final String? label;
+
+  /// The direction it moves in: horizontal between panes side by side.
+  final Axis axis;
+
+  /// Whether a small bar shows where to take hold of it.
+  final bool grip;
 
   /// Colour of the active resize indicator.
   final Color separatorColor;
 
-  /// Called when a horizontal drag begins.
+  /// Called when a drag begins.
   final VoidCallback onDragStart;
 
-  /// Called with each horizontal drag delta, in logical pixels.
+  /// Called with each drag delta along [axis], in logical pixels.
   final ValueChanged<double> onDragDelta;
 
-  /// Called when a horizontal drag ends.
+  /// Called when a drag ends.
   final VoidCallback onDragEnd;
 
   /// Called on double-click, and on Home — reset to the default split.
@@ -88,61 +101,86 @@ class WorkspaceSplitSashState extends State<WorkspaceSplitSash> {
       widget.onReset();
       return KeyEventResult.handled;
     }
-    final isLeft = key == LogicalKeyboardKey.arrowLeft;
-    final isRight = key == LogicalKeyboardKey.arrowRight;
-    if (!isLeft && !isRight) return KeyEventResult.ignored;
+    final across = widget.axis == Axis.horizontal;
+    final back =
+        key ==
+        (across ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowUp);
+    final forth =
+        key ==
+        (across ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowDown);
+    if (!back && !forth) return KeyEventResult.ignored;
     final magnitude = HardwareKeyboard.instance.isShiftPressed
         ? workspaceSashCoarseKeyStep
         : workspaceSashKeyStep;
-    widget.onStep(isLeft ? -magnitude : magnitude);
+    widget.onStep(back ? -magnitude : magnitude);
     return KeyEventResult.handled;
+  }
+
+  void _start() {
+    _focusNode.requestFocus();
+    setState(() => _dragging = true);
+    widget.onDragStart();
+  }
+
+  void _stop() {
+    setState(() => _dragging = false);
+    widget.onDragEnd();
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final across = widget.axis == Axis.horizontal;
     final active = _hovering || _dragging || _focused;
+    final line = widget.grip
+        ? DecoratedBox(
+            decoration: BoxDecoration(
+              color: active ? context.tokens.accent : widget.separatorColor,
+              borderRadius: BorderRadius.circular(2),
+            ),
+            child: across
+                ? const SizedBox(width: 4, height: 44)
+                : const SizedBox(width: 44, height: 4),
+          )
+        : active
+        ? Container(
+            key: const Key('workspace-split-sash-line'),
+            width: across ? 2 : double.infinity,
+            height: across ? double.infinity : 2,
+            color: widget.separatorColor,
+          )
+        : null;
     return Focus(
       focusNode: _focusNode,
       onKeyEvent: _handleKey,
       onFocusChange: (value) => setState(() => _focused = value),
       child: MouseRegion(
-        cursor: SystemMouseCursors.resizeColumn,
+        cursor: across
+            ? SystemMouseCursors.resizeColumn
+            : SystemMouseCursors.resizeRow,
         onEnter: (_) => setState(() => _hovering = true),
         onExit: (_) => setState(() => _hovering = false),
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
-          onHorizontalDragStart: (_) {
-            _focusNode.requestFocus();
-            setState(() => _dragging = true);
-            widget.onDragStart();
-          },
-          onHorizontalDragUpdate: (details) =>
-              widget.onDragDelta(details.delta.dx),
-          onHorizontalDragEnd: (_) {
-            setState(() => _dragging = false);
-            widget.onDragEnd();
-          },
-          onHorizontalDragCancel: () {
-            setState(() => _dragging = false);
-            widget.onDragEnd();
-          },
+          onHorizontalDragStart: across ? (_) => _start() : null,
+          onHorizontalDragUpdate: across
+              ? (details) => widget.onDragDelta(details.delta.dx)
+              : null,
+          onHorizontalDragEnd: across ? (_) => _stop() : null,
+          onHorizontalDragCancel: across ? _stop : null,
+          onVerticalDragStart: across ? null : (_) => _start(),
+          onVerticalDragUpdate: across
+              ? null
+              : (details) => widget.onDragDelta(details.delta.dy),
+          onVerticalDragEnd: across ? null : (_) => _stop(),
+          onVerticalDragCancel: across ? null : _stop,
           onDoubleTap: widget.onReset,
           child: Semantics(
-            label: l10n.workspaceResizeSessionsListLabel,
+            label: widget.label ?? l10n.workspaceResizeSessionsListLabel,
             child: SizedBox(
-              width: workspaceSashHitWidth,
-              height: double.infinity,
-              child: active
-                  ? Center(
-                      child: Container(
-                        key: const Key('workspace-split-sash-line'),
-                        width: 2,
-                        height: double.infinity,
-                        color: widget.separatorColor,
-                      ),
-                    )
-                  : null,
+              width: across ? workspaceSashHitWidth : double.infinity,
+              height: across ? double.infinity : workspaceSashHitWidth,
+              child: line == null ? null : Center(child: line),
             ),
           ),
         ),

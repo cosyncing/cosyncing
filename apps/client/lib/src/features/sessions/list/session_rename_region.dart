@@ -94,6 +94,60 @@ Future<void> renameSession(
   ).showSnackBar(SnackBar(content: Text(message)));
 }
 
+/// One more thing a session's menu offers.
+typedef SessionMenuEntry = ({Key key, String label, VoidCallback act});
+
+/// The menu of an open tab: [entries], then Rename. Without entries Rename
+/// starts at once.
+Future<void> showSessionTabMenu(
+  BuildContext context, {
+  required String tool,
+  required String sessionId,
+  required String title,
+  required List<SessionMenuEntry> entries,
+  required Offset position,
+}) async {
+  if (entries.isNotEmpty) {
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final act = await showMenu<VoidCallback?>(
+      context: context,
+      position: RelativeRect.fromRect(
+        position & Size.zero,
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        for (final entry in entries)
+          PopupMenuItem(
+            key: entry.key,
+            value: entry.act,
+            child: Text(entry.label),
+          ),
+        PopupMenuItem(
+          key: const Key('session-menu-rename'),
+          value: () => unawaited(
+            renameSession(
+              context,
+              tool: tool,
+              sessionId: sessionId,
+              title: title,
+            ),
+          ),
+          child: Text(AppLocalizations.of(context).sessionDetailRenameTooltip),
+        ),
+      ],
+    );
+    if (context.mounted) act?.call();
+    return;
+  }
+  await renameSession(
+    context,
+    tool: tool,
+    sessionId: sessionId,
+    title: title,
+  );
+}
+
 /// Rename for tabs; Rename and Hide/Unhide actions for roster rows.
 class SessionRenameRegion extends StatelessWidget {
   /// Adds right-click, long-press and accessible rename to [child].
@@ -103,6 +157,7 @@ class SessionRenameRegion extends StatelessWidget {
     required this.title,
     required this.child,
     this.session,
+    this.entries,
     super.key,
   });
 
@@ -118,8 +173,11 @@ class SessionRenameRegion extends StatelessWidget {
   /// Navigation surface whose normal tap remains unchanged.
   final Widget child;
 
-  /// Roster context; tabs retain their existing rename-only behavior.
+  /// Roster context of a row; null for a tab.
   final SessionInfo? session;
+
+  /// What else the menu offers, asked for when it opens.
+  final List<SessionMenuEntry> Function()? entries;
 
   Future<void> _rename(BuildContext context) => renameSession(
     context,
@@ -130,7 +188,18 @@ class SessionRenameRegion extends StatelessWidget {
 
   Future<void> _actions(BuildContext context, [Offset? position]) async {
     final info = session;
-    if (info == null) return _rename(context);
+    final more = entries?.call() ?? const [];
+    if (info == null) {
+      final box = context.findRenderObject()! as RenderBox;
+      return showSessionTabMenu(
+        context,
+        tool: tool,
+        sessionId: sessionId,
+        title: title,
+        entries: more,
+        position: position ?? box.localToGlobal(Offset(0, box.size.height)),
+      );
+    }
     final l10n = AppLocalizations.of(context);
     final container = ProviderScope.containerOf(context, listen: false);
     final source = RosterSource.of(container.read(activeBrokerProfileProvider));
@@ -142,13 +211,19 @@ class SessionRenameRegion extends StatelessWidget {
     final box = context.findRenderObject()! as RenderBox;
     final point =
         position ?? box.localToGlobal(Offset(box.size.width, box.size.height));
-    final selected = await showMenu<String>(
+    final selected = await showMenu<Object>(
       context: context,
       position: RelativeRect.fromRect(
         Rect.fromLTWH(point.dx, point.dy, 0, 0),
         Offset.zero & overlay.size,
       ),
       items: [
+        for (final entry in more)
+          PopupMenuItem(
+            key: entry.key,
+            value: entry.act,
+            child: Text(entry.label),
+          ),
         if (pins != null)
           PopupMenuItem(
             value: 'pin',
@@ -179,7 +254,9 @@ class SessionRenameRegion extends StatelessWidget {
             source) {
       return;
     }
-    if (selected == 'pin' && pins != null) {
+    if (selected is VoidCallback) {
+      selected();
+    } else if (selected == 'pin' && pins != null) {
       toggleRosterPin(context, pins, item);
     } else if (selected == 'rename') {
       await _rename(context);

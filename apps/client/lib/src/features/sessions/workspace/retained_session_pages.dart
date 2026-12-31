@@ -5,6 +5,7 @@ import 'package:cosyncing_client/src/features/sessions/list/session_list_state.d
 import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_focus.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/workspace_pane_key.dart';
+import 'package:cosyncing_client/src/features/sessions/workspace/workspace_sheet.dart';
 import 'package:cosyncing_client/src/features/voice/controller/read_aloud_controller.dart';
 import 'package:cosyncing_client/src/features/voice/controller/voice_input_controller.dart';
 import 'package:flutter/material.dart';
@@ -16,6 +17,9 @@ const int retainedSessionPageBudget = 5;
 /// Builds one embedded Session Detail page.
 typedef RetainedSessionPageBuilder =
     Widget Function(BuildContext context, SessionRef session);
+
+/// The room of one page, and whether its sheet's far corner is round too.
+typedef RetainedSessionPlace = ({Rect rect, bool trailing});
 
 /// A source-qualified, bounded LRU of expanded Session Detail page trees.
 ///
@@ -42,8 +46,17 @@ class RetainedSessionPages extends ConsumerStatefulWidget {
     required this.builder,
     this.visibleKeys,
     this.focusedKey,
+    this.place,
+    this.onUse,
     super.key,
   });
+
+  /// Where a page lies within this host, or null to fill it. A page keeps its
+  /// state when it moves.
+  final RetainedSessionPlace Function(String key)? place;
+
+  /// Told of a press on a visible page that does not take the keystrokes yet.
+  final ValueChanged<String>? onUse;
 
   /// Exact broker source that owns every page in this host.
   final RosterSource? source;
@@ -280,18 +293,27 @@ class _RetainedSessionPagesState extends ConsumerState<RetainedSessionPages>
       children: [
         for (final key in _lru)
           if (byKey[key] case final session?)
-            _RetainedSessionPageSlot(
-              key: ValueKey<_RetainedPageIdentity>(
+            _placed(
+              ValueKey<_RetainedPageIdentity>(
                 _RetainedPageIdentity(widget.source, key),
               ),
-              pageKey: key,
-              visible: onscreen.contains(key),
-              focused: key == focused,
-              child: _pageFor(context, session),
+              widget.place?.call(key).rect,
+              _RetainedSessionPageSlot(
+                pageKey: key,
+                trailing: widget.place?.call(key).trailing,
+                visible: onscreen.contains(key),
+                focused: key == focused,
+                onUse: widget.onUse,
+                child: _pageFor(context, session),
+              ),
             ),
       ],
     );
   }
+
+  static Widget _placed(Key key, Rect? rect, Widget slot) => rect == null
+      ? Positioned.fill(key: key, child: slot)
+      : Positioned.fromRect(key: key, rect: rect, child: slot);
 }
 
 class _RetainedSessionPageSlot extends StatefulWidget {
@@ -300,10 +322,17 @@ class _RetainedSessionPageSlot extends StatefulWidget {
     required this.visible,
     required this.focused,
     required this.child,
-    super.key,
+    this.trailing,
+    this.onUse,
   });
 
   final String pageKey;
+
+  /// Whether its sheet's far corner is round too; null without a sheet.
+  final bool? trailing;
+
+  /// Told of a press while the page does not take the keystrokes.
+  final ValueChanged<String>? onUse;
 
   /// Onstage: painted, ticking, and publishing its own Attention claim.
   final bool visible;
@@ -353,18 +382,34 @@ class _RetainedSessionPageSlotState extends State<_RetainedSessionPageSlot> {
 
   @override
   Widget build(BuildContext context) {
+    final trailing = widget.trailing;
+    final page = Focus(
+      focusNode: _focusGate,
+      canRequestFocus: false,
+      skipTraversal: !widget.focused,
+      descendantsAreFocusable: widget.focused,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) {
+          final onUse = widget.onUse;
+          if (widget.focused || onUse == null) return;
+          // Open at once: the same press may put the caret in a field.
+          _focusGate
+            ..skipTraversal = false
+            ..descendantsAreFocusable = true;
+          onUse(widget.pageKey);
+        },
+        child: widget.child,
+      ),
+    );
     return Offstage(
       key: Key('retained-session-page-${widget.pageKey}'),
       offstage: !widget.visible,
       child: TickerMode(
         enabled: widget.visible,
-        child: Focus(
-          focusNode: _focusGate,
-          canRequestFocus: false,
-          skipTraversal: !widget.focused,
-          descendantsAreFocusable: widget.focused,
-          child: widget.child,
-        ),
+        child: trailing == null
+            ? page
+            : WorkspaceSheet(leading: true, trailing: trailing, child: page),
       ),
     );
   }

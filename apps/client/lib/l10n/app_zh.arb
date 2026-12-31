@@ -2710,6 +2710,12 @@
       }
     }
   },
+  "workspaceOpenBeside": "在旁边打开",
+  "workspaceOpenBelow": "在下方打开",
+  "workspaceMoveAcross": "移到另一侧",
+  "workspaceOneSide": "恢复为一侧",
+  "workspaceOtherSide": "显示另一侧",
+  "workspaceSplitLine": "两侧之间的分隔线",
   "workspaceCloseAllTabs": "关闭所有标签页",
   "workspaceCloseAllSideTabs": "关闭此面板中的所有标签页",
   "workspaceSideTabsClosed": "已关闭 {count} 个标签页",

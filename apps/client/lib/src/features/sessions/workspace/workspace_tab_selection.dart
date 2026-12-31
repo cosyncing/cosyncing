@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cosyncing_client/src/design/app_tokens.dart';
 import 'package:cosyncing_client/src/features/connection/provider/connection_providers.dart';
 import 'package:cosyncing_client/src/features/sessions/list/open_sessions_controller.dart';
+import 'package:cosyncing_client/src/features/sessions/list/session_ref.dart';
 import 'package:cosyncing_client/src/features/sessions/workspace/file_panes_controller.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -21,6 +22,10 @@ class WorkspaceTabSelection {
   /// Fixed beginning of a Shift-click range.
   final String? anchor;
 }
+
+/// The selection region of one place's session tabs.
+String sessionTabsRegion({required bool second}) =>
+    second ? 'sessions:second' : 'sessions';
 
 /// Source-scoped selection shared across compact and expanded tab strips.
 final NotifierProviderFamily<
@@ -45,12 +50,17 @@ class WorkspaceTabSelectionController
     ref
       ..watch(activeBrokerProfileProvider)
       ..listen(openSessionsControllerProvider, (previous, next) {
-        if (region == 'sessions') {
-          final active = next.valueOrNull?.activeKey;
-          final valid =
-              next.valueOrNull?.refs.map((entry) => entry.key).toSet() ??
-              <String>{};
-          state = previous?.valueOrNull?.activeKey != active
+        final second = region == sessionTabsRegion(second: true);
+        final sessions = second || region == sessionTabsRegion(second: false);
+        if (sessions) {
+          final active = next.valueOrNull?.tabOf(second: second);
+          final valid = {
+            for (final tab
+                in next.valueOrNull?.side(second: second) ??
+                    const <SessionRef>[])
+              tab.key,
+          };
+          state = previous?.valueOrNull?.tabOf(second: second) != active
               ? WorkspaceTabSelection(
                   keys: {if (active != null) active},
                   anchor: active,
@@ -60,7 +70,7 @@ class WorkspaceTabSelectionController
                   anchor: state.anchor,
                 );
         }
-        if (region != 'sessions' &&
+        if (!sessions &&
             previous?.valueOrNull?.activeKey != next.valueOrNull?.activeKey) {
           state = const WorkspaceTabSelection();
         }
@@ -191,6 +201,7 @@ class WorkspaceTabReorderListener extends StatelessWidget {
     required this.onTap,
     required this.child,
     this.onHold,
+    this.pull,
     super.key,
   });
 
@@ -201,7 +212,10 @@ class WorkspaceTabReorderListener extends StatelessWidget {
   final VoidCallback onTap;
 
   /// Opens what a longer hold is for, once the tab is back in its place.
-  final VoidCallback? onHold;
+  final ValueChanged<Offset>? onHold;
+
+  /// Follows a tab that is moved out of its strip.
+  final WorkspaceTabPull? pull;
 
   /// The tab content.
   final Widget child;
@@ -217,7 +231,13 @@ class WorkspaceTabReorderListener extends StatelessWidget {
       }
       if (!mouse && event.pointer == _buttonPointer) return;
       final list = SliverReorderableList.of(context);
-      if (!mouse) _TabHold(list, event, onTap: onTap, onHold: onHold);
+      final pulling = switch (pull) {
+        final pull? => _TabPull(list, event, pull, mouse: mouse),
+        null => null,
+      };
+      if (!mouse) {
+        _TabHold(list, event, onTap: onTap, onHold: onHold, pulling: pulling);
+      }
       list.startItemDragReorder(
         index: index,
         event: event,
@@ -235,12 +255,74 @@ class WorkspaceTabReorderListener extends StatelessWidget {
   );
 }
 
+/// Where a tab can go besides another place in its strip.
+abstract interface class WorkspaceTabPull {
+  /// The tab is over [position] of the window now, or let go of (null).
+  void moveTo(Offset? position);
+
+  /// What letting go at [position] does, or null where it does nothing and
+  /// the tab stays with its strip.
+  VoidCallback? dropAt(Offset position);
+}
+
+/// Follows a tab from the press on, since a lifted tab leaves its strip.
+class _TabPull {
+  _TabPull(this._list, this._down, this._pull, {required bool mouse}) {
+    GestureBinding.instance.pointerRouter.addRoute(_down.pointer, _follow);
+    if (mouse) {
+      _lifted = true;
+    } else {
+      _lift = Timer(workspaceTabLiftDelay, () => _lifted = true);
+    }
+  }
+
+  final SliverReorderableListState _list;
+  final PointerDownEvent _down;
+  final WorkspaceTabPull _pull;
+  Timer? _lift;
+  bool _lifted = false;
+  bool _moving = false;
+
+  void _follow(PointerEvent event) {
+    if (event is PointerMoveEvent) {
+      if (!_moving &&
+          (event.position - _down.position).distance <= kTouchSlop) {
+        return;
+      }
+      // A finger that moves before the tab is lifted scrolls the strip.
+      if (!_lifted) return _end();
+      _moving = true;
+      _pull.moveTo(event.position);
+    } else if (event is PointerUpEvent) {
+      final act = _moving ? _pull.dropAt(event.position) : null;
+      _end();
+      if (act == null) return;
+      if (_list.mounted) _list.cancelReorder();
+      act();
+    } else if (event is PointerCancelEvent) {
+      _end();
+    }
+  }
+
+  void _end() {
+    _lift?.cancel();
+    GestureBinding.instance.pointerRouter.removeRoute(_down.pointer, _follow);
+    if (_moving) _pull.moveTo(null);
+  }
+}
+
 /// One finger resting on a tab.
 ///
 /// Follows the pointer itself: a tab that is lifted leaves the list, and its
 /// widget with it.
 class _TabHold {
-  _TabHold(this._list, this._down, {required this.onTap, this.onHold}) {
+  _TabHold(
+    this._list,
+    this._down, {
+    required this.onTap,
+    this.onHold,
+    _TabPull? pulling,
+  }) {
     GestureBinding.instance.pointerRouter.addRoute(_down.pointer, _follow);
     _timers = [
       Timer(workspaceTabLiftDelay, () {
@@ -250,10 +332,12 @@ class _TabHold {
       if (onHold != null)
         Timer(workspaceTabHoldDelay, () {
           _end();
+          // The finger now belongs to what opens.
+          pulling?._end();
           if (!_list.mounted) return;
           _list.cancelReorder();
           unawaited(HapticFeedback.mediumImpact());
-          onHold!();
+          onHold!(_down.position);
         }),
     ];
   }
@@ -261,7 +345,7 @@ class _TabHold {
   final SliverReorderableListState _list;
   final PointerDownEvent _down;
   final VoidCallback onTap;
-  final VoidCallback? onHold;
+  final ValueChanged<Offset>? onHold;
   late final List<Timer> _timers;
   bool _lifted = false;
 
